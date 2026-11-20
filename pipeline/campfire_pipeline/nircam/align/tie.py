@@ -2,7 +2,7 @@
 
 The ``align`` step fits each visit to a reference catalog on its own, so two
 visits agree only as well as the catalog allows over the sky they share. An
-external catalog (Legacy Surveys galaxies at ~50 mas per source, a few dozen
+absolute catalog (Legacy Surveys galaxies at ~50 mas per source, a few dozen
 Gaia stars) leaves visit-to-visit offsets of several mas to tens of mas, which
 is what limits epoch-to-epoch astrometry. The JWST detections themselves are
 good to a few mas each and every pair of overlapping visits shares hundreds to
@@ -50,17 +50,14 @@ weakly tied (``weak`` in the unit table).
 **Outputs.** The solved source positions as a reference catalog (the
 *consensus* catalog, ``campfire-refcat-v1``), which the ``align`` step then
 uses for every filter of the field; and one row per unit with its map, its
-formal errors and what tied it. A first solve holds half of the shared sources
-out and measures unit-to-unit agreement on them before and after, so the
-quality of the tie is measured on sources that did not make it.
+formal errors and what tied it.
 
-Measured on Abell 2744 (2026-11, 27 F444W visits over 3 years): unit-to-unit
-agreement on held-out sources 0.9 mas rms; epoch-pair offsets of the mosaics in
-12 arcsec cells 3.1 mas at the 90th percentile, against 15 mas when every visit
-is fitted to Legacy Surveys DR10 on its own.
+Measured on Abell 2744 (2026-11, 27 F444W visits over 3 years): epoch-pair
+offsets of the mosaics in 12 arcsec cells 3.1 mas at the 90th percentile,
+against 15 mas when every visit is fitted to Legacy Surveys DR10 on its own.
 
 This module does no pipeline I/O beyond reading ``ALGNCAT`` tables: the
-orchestration layer (``orchestrate.run_tie``) chooses the exposures, loads the
+orchestration layer (``orchestrate.run_reference``) chooses the exposures, loads the
 catalog and writes the results.
 """
 
@@ -88,8 +85,6 @@ DEFAULTS = dict(
     sig_linear=5.0,        # mas per arcmin, prior on a unit's matrix terms
     sig_chromatic=3.0,     # mas, a source's position from filter to filter
     min_shared=30,         # shared sources below which a unit is 'weak'
-    holdout=True,          # measure the tie on held-out sources first
-    seed=0,
 )
 
 _MAS = 3.6e6 * 180.0 / np.pi     # radians -> mas
@@ -389,41 +384,6 @@ def _solve(p, use_src=None, want_errors=False, label='tie'):
     return out
 
 
-def _unit_agreement(p, src_mask, sol=None, min_pair=15):
-    """Unit-to-unit agreement on the sources of *src_mask*: for every pair of
-    units of the same filter, the median difference of the positions they give
-    the sources they share. Returns ``(rms, largest, n_pairs)`` in mas over
-    pairs with at least *min_pair* sources (per axis)."""
-    k = src_mask[p.t_src]
-    x, y = p.t_x[k].copy(), p.t_y[k].copy()
-    unit, src = p.t_unit[k], p.t_src[k]
-    if sol is not None:
-        x += sol['Px'][unit, 0] + sol['Px'][unit, 1] * p.t_xp[k] + sol['Px'][unit, 2] * p.t_yp[k]
-        y += sol['Py'][unit, 0] + sol['Py'][unit, 1] * p.t_xp[k] + sol['Py'][unit, 2] * p.t_yp[k]
-    band = (p.q_band[p.t_band[k]] if len(p.q_band) else np.zeros(int(k.sum()), int))
-    order = np.argsort(src, kind='stable')
-    src, unit, x, y, band = src[order], unit[order], x[order], y[order], band[order]
-    starts = np.r_[0, np.flatnonzero(np.diff(src)) + 1, len(src)]
-    pairs = {}
-    for a, b in zip(starts[:-1], starts[1:]):
-        if b - a < 2:
-            continue
-        for i in range(a, b):
-            for j in range(i + 1, b):
-                # across filters a source's own colour gradient enters; the
-                # agreement that matters for epoch pairs is within a filter
-                if band[i] != band[j]:
-                    continue
-                u, v = (unit[i], unit[j]) if unit[i] < unit[j] else (unit[j], unit[i])
-                s = 1.0 if unit[i] < unit[j] else -1.0
-                pairs.setdefault((u, v), []).append((s * (x[i] - x[j]), s * (y[i] - y[j])))
-    med = [np.median(np.array(v), axis=0) for v in pairs.values() if len(v) >= min_pair]
-    if not med:
-        return np.nan, np.nan, 0
-    med = np.array(med)
-    return float(np.sqrt(np.mean(med ** 2))), float(np.abs(med).max()), len(med)
-
-
 @dataclass
 class TieResult:
     """What :func:`tie_field` returns."""
@@ -440,7 +400,7 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
     exposures : list of dict
         One per aligned exposure, as :func:`read_exposure` returns them.
     refcat : astropy Table
-        The external catalog (``campfire-refcat-v1``): stationary rows anchor
+        The absolute catalog (``campfire-refcat-v1``): stationary rows anchor
         the field weakly; rows with ``pmra`` / ``pmdec`` / ``ref_epoch`` are
         stars and are used at each unit's epoch.
     config : dict, optional
@@ -611,20 +571,6 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
     stats = dict(n_exposures=len(exposures), n_units=nu, filters=bands,
                  n_sources=int(ns), n_shared=int(shared.sum()),
                  n_star_detections=int(len(S['unit'])), n_catalog_rows=int(len(c_src)))
-
-    # --- held-out validation ---------------------------------------------------
-    if cfg['holdout'] and shared.sum() >= 40:
-        rng = np.random.default_rng(int(cfg['seed']))
-        hold = shared & (rng.random(ns) < 0.5)
-        first = _solve(p, use_src=~hold, label=f"tie[{field_name}] (half held out)")
-        before = _unit_agreement(p, hold)
-        after = _unit_agreement(p, hold, first)
-        stats.update(heldout_rms_before=before[0], heldout_max_before=before[1],
-                     heldout_rms_after=after[0], heldout_max_after=after[1],
-                     heldout_pairs=after[2])
-        log(f"tie[{field_name}]: unit-to-unit agreement on held-out sources "
-            f"({after[2]} pairs of units): rms {before[0]:.2f} -> {after[0]:.2f} mas, "
-            f"largest {before[1]:.2f} -> {after[1]:.2f} mas")
 
     sol = _solve(p, want_errors=True, label=f"tie[{field_name}]")
 

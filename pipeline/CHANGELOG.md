@@ -29,22 +29,35 @@ Release procedure: edit the `## Unreleased` section below, then run
 ## Unreleased
 
 ### Algorithm
-- **NIRCam field-level visit tie (`cfpipe nircam tie`, opt-in).** New module
-  `nircam/align/tie.py` and command. For a field with
-  `[<field>.align.tie].enabled = true` it (1) aligns the tie filters
-  (`[nircam.align.tie].filters`, default F277W / F356W / F444W) to the field's
-  external catalog, (2) solves one linear map per visit and filter for the whole
-  field at once from the sources the visits share, and (3) aligns every filter to
-  the solved source positions, written as `<field>_tie_consensus.ecsv` (with a
-  `_units.ecsv` table of the maps). `align` then uses that catalog for the field.
-  No visit is the reference and no geometry is shared between filters or modules.
-  Catalog stars enter at each visit's epoch (proper motions applied per visit,
-  with one solved proper-motion error per star held by the catalog's errors); the
-  stationary catalog is a weak anchor; a visit that shares few sources with the
-  rest is still solved and reported as weak. A first solve holds out half of the
-  shared sources and reports visit-to-visit agreement on them. Off by default, so
-  existing reductions are unchanged. Design notes: `nircam/align/DESIGN.md`
-  section 11.
+- **NIRCam reference step (`cfpipe nircam reference`, opt-in).** One command
+  for building the catalog a field is aligned to from the field's own deepest
+  bands (`nircam/refcat/reference.py`, `orchestrate.run_reference`). For a field
+  with `[<field>.align.reference].enabled = true` it (1) aligns the reference
+  filters (`filters`, one or several; default F277W / F356W / F444W) to the
+  absolute catalog (`absolute`, else `[<field>.align].refcat`), (2) with
+  `tie = true` ties their visits to each other (next entry) and re-aligns them
+  to the tie's consensus positions, (3) combines them, (4) stacks their mosaics
+  with inverse-variance weights, extracts sources from the stack and merges them
+  with the absolute catalog into `<field>_reference.ecsv` (Gaia stars keep their
+  catalog position and proper motion; absolute rows fill in outside the
+  mosaics), and (5) aligns every other filter to that catalog. `tie = false` is
+  the previous manual route. With the step enabled, `run --process` aligns the
+  reference filters and defers the others until the catalog exists, `combine`
+  refuses a deferred filter, and `run --all` runs the step between process and
+  combine. The catalog is built once and kept; `reference --overwrite` rebuilds
+  it. Off by default, so existing reductions are unchanged. Design notes:
+  `nircam/align/DESIGN.md` section 11.
+- **NIRCam field-level visit tie (stage 2 of the reference step).** New module
+  `nircam/align/tie.py`. Solves one linear map per visit and filter of the
+  reference filters for the whole field at once, from the sources the visits
+  share, and writes the solved source positions as `<field>_tie_consensus.ecsv`
+  (with a `_units.ecsv` table of the maps), to which the reference filters are
+  re-aligned. No visit is the reference and no geometry is shared between
+  filters or modules. Catalog stars enter at each visit's epoch (proper motions
+  applied per visit, with one solved proper-motion error per star held by the
+  catalog's errors); the stationary catalog is a weak anchor; a visit that
+  shares few sources with the rest is still solved and reported as weak. Design
+  notes: `nircam/align/DESIGN.md` section 12.
 - **NIRCam align: pooling over a visit (`[nircam.align].pool = "visit"`, opt-in).**
   The exposures of a visit are fitted to each other on their common sources, then
   to the reference catalog as one body (`visit_fitgeom`: `rshift` / `rscale` /

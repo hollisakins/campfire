@@ -811,35 +811,48 @@ def tie_catalog_name(align_cfg, field_name):
 
 
 def _resolve_align_refcat(align_cfg, refcat_dir, field_name=None,
-                          external=False):
-    """Resolve the single per-field align reference-catalog path.
+                          filter_name=None, absolute=False):
+    """Path of the catalog *filter_name* is aligned to, or ``None`` when that
+    catalog has not been built yet.
 
-    Align ties a whole multi-filter exposure to ONE refcat, so — unlike jhat —
-    there is no per-filter mapping; just ``[<field>.align].refcat``, the
-    *external* catalog.
+    Without the reference step (``[<field>.align.reference].enabled`` false)
+    every filter uses ``[<field>.align].refcat``.
 
-    With the field-level tie enabled (``[<field>.align.tie].enabled``) and its
-    consensus catalog present, align uses that instead: every filter and every
-    later exposure lands on the frame the tie made. ``external=True`` asks for
-    the external catalog regardless (the tie's own first stage). Until
-    ``cfpipe nircam tie`` has written the consensus catalog, a tie-enabled
-    field aligns to the external one.
+    With it (``refcat/reference.py``):
+
+    - a reference filter uses the tie's consensus catalog once the tie has
+      written it, and the absolute catalog before that or when ``tie`` is off;
+    - every other filter uses the field reference catalog,
+      ``<field>_reference.ecsv``. Until ``cfpipe nircam reference`` has built
+      it there is nothing to align those filters to and ``None`` is returned:
+      the caller defers them, it never falls back to another catalog.
+
+    ``absolute=True`` asks for the absolute catalog regardless (the first
+    stage of the reference step).
     """
-    name = align_cfg.get('refcat')
+    from campfire_pipeline.nircam.refcat import reference as _ref
+
+    ref_cfg = _ref.settings(align_cfg)
+    name = (_ref.absolute_name(align_cfg) if ref_cfg['enabled']
+            else align_cfg.get('refcat'))
     if not name:
         raise ValueError(
-            "align config missing 'refcat'. Set [<field>.align].refcat = "
-            '"<file>" in fields.toml (a Gaia-tied campfire-refcat-v1 ECSV in '
-            "the field's astrometric-catalog directory).")
-    tie_cfg = align_cfg.get('tie') or {}
-    if tie_cfg.get('enabled', False) and not external and field_name:
-        consensus = os.path.join(refcat_dir, tie_catalog_name(align_cfg, field_name))
-        if os.path.exists(consensus):
-            return consensus
-        log(f"align: [{field_name}.align.tie] is enabled but {os.path.basename(consensus)} "
-            f"does not exist yet; aligning to the external catalog {name}. "
-            f"Run `cfpipe nircam tie --field {field_name}`.")
-    return os.path.join(refcat_dir, name)
+            "align config names no catalog. Set [<field>.align].refcat = "
+            '"<file>" in fields.toml (or [<field>.align.reference].absolute '
+            "with the reference step): a Gaia-tied campfire-refcat-v1 ECSV in "
+            "the field's astrometric-catalog directory.")
+    absolute_path = os.path.join(refcat_dir, name)
+    if not ref_cfg['enabled'] or absolute or not field_name:
+        return absolute_path
+    if filter_name is not None and filter_name.lower() in ref_cfg['filters']:
+        if ref_cfg['tie']:
+            consensus = os.path.join(refcat_dir,
+                                     tie_catalog_name(align_cfg, field_name))
+            if os.path.exists(consensus):
+                return consensus
+        return absolute_path
+    built = os.path.join(refcat_dir, _ref.catalog_name(align_cfg, field_name))
+    return built if os.path.exists(built) else None
 
 
 def _refcat_hash(path):
@@ -978,7 +991,7 @@ def _pending_pools(pools, status, overwrite, refcat_hash):
 
 
 def _run_align(field, config, filtname, n_processes, overwrite, status,
-               tiles=None, external=False):
+               tiles=None, absolute=False):
     """Per-filter astrometric align step (replaces ``jhat`` for align-enabled
     fields; runs inside the process loop).
 
@@ -1020,9 +1033,15 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
             f"excluded_exposures list) and re-run, or select a supported subset "
             f"with --filters / --tiles.")
 
-    pools = split_pools(groups, pool_modules=align_cfg.get('pool_modules', True))
     refcat_path = _resolve_align_refcat(align_cfg, field.refcat_dir,
-                                        field_name=field.name, external=external)
+                                        field_name=field.name,
+                                        filter_name=filtname, absolute=absolute)
+    if refcat_path is None:
+        log(f"align: {filtname} is aligned to the field reference catalog, "
+            f"which does not exist yet; deferred until "
+            f"`cfpipe nircam reference --field {field.name}`.")
+        return
+    pools = split_pools(groups, pool_modules=align_cfg.get('pool_modules', True))
     refcat_hash = _refcat_hash(refcat_path)   # cheap; drives the staleness skip
     pending, retry = _pending_pools(pools, status, overwrite, refcat_hash)
     skipped = len(pools) - len(pending)
@@ -1096,67 +1115,28 @@ def _tie_read_worker(path, snr_min):
     return read_exposure(path, snr_min)
 
 
-def run_tie(field, config, filters=None, n_processes=1, overwrite=False):
-    """Field-level tie: one frame for every visit and filter of the field.
-
-    Three stages, ``cfpipe nircam tie --field X``:
-
-    1. the tie filters (``[nircam.align.tie].filters``, those the field has)
-       are aligned to the external catalog, ``[<field>.align].refcat``; pools
-       already aligned to it are skipped unless *overwrite*;
-    2. their aligned exposures are tied (``align/tie.py``): one linear map per
-       visit and filter, catalog stars at each visit's epoch, the stationary
-       catalog as a weak anchor. The solved source positions are written as the
-       consensus catalog, with one table row per visit and filter beside it;
-    3. *filters* (default: every filter of the field) are aligned to the
-       consensus catalog. From then on ``align`` uses it for this field.
-
-    Returns the :class:`~campfire_pipeline.nircam.align.tie.TieResult`.
-    """
+def _tie_reference_filters(field, config, align_cfg, tie_filters, absolute_path,
+                           n_processes):
+    """Tie the visits of the (aligned) reference filters to each other and
+    write the consensus catalog (``align/tie.py``). Returns its path."""
     from campfire_pipeline.nircam.align import tie as _tie
     from campfire_pipeline.nircam.refcat.io import (
         make_meta, read_refcat, write_refcat,
     )
 
-    align_cfg = get_nircam_step_config('align', config, field)
-    if not align_cfg.get('enabled', False):
-        raise ValueError(f"tie: align is not enabled for field '{field.name}' "
-                         f"([{field.name}.align].enabled = true).")
     tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}
-    if not tie_cfg.get('enabled', False):
-        raise ValueError(
-            f"tie: set [{field.name}.align.tie].enabled = true in fields.toml "
-            f"(or [nircam.align.tie].enabled in the config) to use the "
-            f"field-level tie.")
-    all_filters = _resolve_filters(None, field)
-    wanted = [f.lower() for f in (tie_cfg.get('filters') or [])]
-    tie_filters = [f for f in all_filters if f.lower() in wanted]
-    if not tie_filters:
-        raise ValueError(f"tie: none of the tie filters {wanted} are filters of "
-                         f"field '{field.name}' ({all_filters}).")
-
-    log(f"=== tie: field={field.name}, stage 1: {tie_filters} to the external "
-        f"catalog {align_cfg.get('refcat')} ===")
-    status = _scan_status(field, tie_filters, overwrite=overwrite)
-    for filt in tie_filters:
-        _run_align(field, config, filt, n_processes, overwrite, status,
-                   external=True)
-
-    log(f"=== tie: stage 2: tying {tie_filters} ===")
     paths = [p for filt in tie_filters for p in field.get_exposure_files(filt)]
     tasks = [(p, float(tie_cfg['snr_min'])) for p in paths]
     exposures = dispatch(_tie_read_worker, tasks, n_processes=n_processes,
                          use_starmap=True)
     n_aligned = sum(e is not None for e in exposures)
     log(f"tie: {n_aligned}/{len(paths)} exposures aligned and readable")
-    external_path = _resolve_align_refcat(align_cfg, field.refcat_dir,
-                                          field_name=field.name, external=True)
-    result = _tie.tie_field(exposures, read_refcat(external_path),
+    result = _tie.tie_field(exposures, read_refcat(absolute_path),
                             field_name=field.name, config=tie_cfg)
     out = os.path.join(field.refcat_dir, tie_catalog_name(align_cfg, field.name))
     params = {k: tie_cfg[k] for k in _tie.DEFAULTS if k in tie_cfg}
-    params.update(filters=tie_filters, external=os.path.basename(external_path),
-                  external_rc=_refcat_hash(external_path))
+    params.update(filters=tie_filters, absolute=os.path.basename(absolute_path),
+                  absolute_rc=_refcat_hash(absolute_path))
     table = result.consensus
     table.meta.update(make_meta(
         field.name, 'extract', params=params,
@@ -1169,13 +1149,172 @@ def run_tie(field, config, filters=None, n_processes=1, overwrite=False):
     result.units.write(units_path, format='ascii.ecsv', overwrite=True)
     log(f"tie: wrote {os.path.basename(out)} ({len(table)} sources) and "
         f"{os.path.basename(units_path)} ({len(result.units)} units)")
+    return out
 
-    stage3 = _resolve_filters(filters, field)
-    log(f"=== tie: stage 3: {stage3} to {os.path.basename(out)} ===")
-    status = _scan_status(field, stage3, overwrite=False)
-    for filt in stage3:
+
+def _build_reference_catalog(field, align_cfg, ref_filters, absolute_path, out):
+    """Stack the reference filters' mosaics per tile, extract, merge with the
+    absolute catalog and write the field reference catalog to *out*."""
+    from campfire_pipeline.nircam.refcat import reference as _ref
+    from campfire_pipeline.nircam.refcat.extract import extract_from_mosaic
+    from campfire_pipeline.nircam.refcat.io import (
+        make_meta, read_refcat, write_refcat,
+    )
+
+    ref_cfg = _ref.settings(align_cfg)
+    mag_range = tuple(ref_cfg['mag_range']) if ref_cfg['mag_range'] else None
+    stack_dir = os.path.join(field.refcat_dir, 'reference_stack')
+    tables, tiles_used = [], {}
+    for tile in field.tiles:
+        pairs = [(f, _ref.find_mosaic(field, f, tile)) for f in ref_filters]
+        pairs = [(f, pr) for f, pr in pairs if pr is not None]
+        if not pairs:
+            continue
+        sci = os.path.join(stack_dir, f"{field.name}_reference_stack_{tile}_sci.fits")
+        err = sci[:-len('_sci.fits')] + '_err.fits'
+        log(f"reference: tile {tile}: stacking {[f for f, _ in pairs]}")
+        _ref.stack_mosaics([pr for _, pr in pairs], sci, err)
+        table, info = extract_from_mosaic(
+            sci, err_path=err, snr_thresh=float(ref_cfg['snr_thresh']),
+            minarea=int(ref_cfg['minarea']), snr_min=float(ref_cfg['snr_min']),
+            mag_range=mag_range)
+        log(f"reference: tile {tile}: {len(table)} sources extracted")
+        tables.append(table)
+        tiles_used[tile] = {'filters': [f for f, _ in pairs], 'n': len(table)}
+    if not tables:
+        raise RuntimeError(
+            f"reference: no full-depth mosaic of {ref_filters} for field "
+            f"'{field.name}'; the combine of the reference filters made none.")
+    extracted = _ref.merge_tiles(tables, float(ref_cfg['tile_radius']))
+    merged, info = _ref.merge_with_absolute(
+        extracted, read_refcat(absolute_path),
+        merge_radius=float(ref_cfg['merge_radius']),
+        keep_stars=bool(ref_cfg['keep_stars']))
+    params = {k: ref_cfg[k] for k in ('tie', 'snr_thresh', 'minarea', 'snr_min',
+                                      'mag_range', 'merge_radius', 'keep_stars')}
+    params.update(filters=ref_filters, tiles=tiles_used,
+                  absolute=os.path.basename(absolute_path),
+                  absolute_rc=_refcat_hash(absolute_path), summary=info)
+    merged.meta.update(make_meta(
+        field.name, 'merge', params=params,
+        notes='field reference catalog (nircam/refcat/reference.py): sources '
+              'extracted from the inverse-variance stack of the reference '
+              "filters' mosaics, merged with the absolute catalog"))
+    write_refcat(merged, out, overwrite=True)
+    _ref.log_summary(field.name, info)
+    log(f"reference: wrote {out}")
+
+
+def run_reference(field, config, filters=None, n_processes=1, overwrite=False):
+    """Build the field reference catalog and align the field to it.
+
+    ``cfpipe nircam reference --field X`` (``refcat/reference.py``), for a
+    field with ``[<field>.align.reference].enabled``:
+
+    1. the reference filters are aligned to the absolute catalog;
+    2. with ``tie`` on, their visits are tied and the reference filters are
+       re-aligned to the tie's consensus catalog;
+    3. the reference filters are combined (full depth, every tile);
+    4. their mosaics are stacked, sources extracted and merged with the
+       absolute catalog into ``<field>_reference.ecsv``;
+    5. *filters* (default: every filter of the field) are aligned: the
+       reference filters stay where stage 1-2 put them, the others go to the
+       reference catalog.
+
+    A catalog that exists is kept: stages 1-4 are skipped (and stages 1-2
+    when only the consensus catalog exists), so exclusions, masks and new
+    exposures that arrive later do not move what is already aligned.
+    *overwrite* rebuilds everything from stage 1.
+    """
+    from campfire_pipeline.nircam.refcat import reference as _ref
+
+    align_cfg = get_nircam_step_config('align', config, field)
+    if not align_cfg.get('enabled', False):
+        raise ValueError(
+            f"reference: align is not enabled for field '{field.name}' "
+            f"([{field.name}.align].enabled = true).")
+    ref_cfg = _ref.settings(align_cfg)
+    if not ref_cfg['enabled']:
+        raise ValueError(
+            f"reference: set [{field.name}.align.reference].enabled = true in "
+            f"fields.toml to use the reference step.")
+    all_filters = _resolve_filters(None, field)
+    ref_filters = [f for f in all_filters if f.lower() in ref_cfg['filters']]
+    if not ref_filters:
+        raise ValueError(
+            f"reference: none of the reference filters {ref_cfg['filters']} "
+            f"are filters of field '{field.name}' ({all_filters}).")
+    absolute_path = _resolve_align_refcat(align_cfg, field.refcat_dir,
+                                          field_name=field.name, absolute=True)
+    out = os.path.join(field.refcat_dir,
+                       _ref.catalog_name(align_cfg, field.name))
+    consensus = os.path.join(field.refcat_dir,
+                             tie_catalog_name(align_cfg, field.name))
+    use_tie = bool(ref_cfg['tie'])
+
+    if os.path.exists(out) and not overwrite:
+        log(f"=== reference: field={field.name}: {os.path.basename(out)} "
+            f"exists and is kept (--overwrite rebuilds it) ===")
+    else:
+        if overwrite or not use_tie or not os.path.exists(consensus):
+            log(f"=== reference: field={field.name}, stage 1: {ref_filters} "
+                f"to the absolute catalog {os.path.basename(absolute_path)} ===")
+            status = _scan_status(field, ref_filters, overwrite=overwrite)
+            for filt in ref_filters:
+                _run_align(field, config, filt, n_processes, overwrite, status,
+                           absolute=True)
+            if use_tie:
+                log(f"=== reference: stage 2: tying {ref_filters} ===")
+                _tie_reference_filters(field, config, align_cfg, ref_filters,
+                                       absolute_path, n_processes)
+        if use_tie:
+            status = _scan_status(field, ref_filters, overwrite=False)
+            for filt in ref_filters:
+                _run_align(field, config, filt, n_processes, False, status)
+        log(f"=== reference: stage 3: combining {ref_filters} ===")
+        run_combine(field, config, filters=ref_filters,
+                    n_processes=n_processes, overwrite=overwrite)
+        log(f"=== reference: stage 4: stack, extract, merge ===")
+        _build_reference_catalog(field, align_cfg, ref_filters, absolute_path,
+                                 out)
+
+    rest = _resolve_filters(filters, field)
+    log(f"=== reference: stage 5: aligning {rest} ===")
+    status = _scan_status(field, rest, overwrite=False)
+    for filt in rest:
         _run_align(field, config, filt, n_processes, False, status)
-    return result
+    return out
+
+
+def reference_pending(field, config):
+    """True when the field uses the reference step and its reference catalog
+    has not been built: the filters outside the reference filters are waiting
+    for it."""
+    from campfire_pipeline.nircam.refcat import reference as _ref
+
+    align_cfg = get_nircam_step_config('align', config, field)
+    if not (align_cfg.get('enabled', False)
+            and _ref.settings(align_cfg)['enabled']):
+        return False
+    return not os.path.exists(os.path.join(
+        field.refcat_dir, _ref.catalog_name(align_cfg, field.name)))
+
+
+def _require_reference(field, config, filters):
+    """Stop a combine of filters whose alignment is still deferred: they
+    would be drizzled on their uncorrected WCS."""
+    align_cfg = get_nircam_step_config('align', config, field)
+    if not align_cfg.get('enabled', False):
+        return
+    waiting = [f for f in filters
+               if _resolve_align_refcat(align_cfg, field.refcat_dir,
+                                        field_name=field.name,
+                                        filter_name=f) is None]
+    if waiting:
+        raise RuntimeError(
+            f"combine: {waiting} are aligned to the field reference catalog, "
+            f"which does not exist yet. Run `cfpipe nircam reference --field "
+            f"{field.name}` first.")
 
 
 def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
@@ -1201,6 +1340,7 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
     uses the full field with no epoch segment.
     """
     filters = _resolve_filters(filters, field)
+    _require_reference(field, config, filters)
     reduction_version = _resolve_reduction_version(config)
     status = _scan_status(field, filters, overwrite=overwrite)
 

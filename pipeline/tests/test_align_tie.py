@@ -90,6 +90,16 @@ def _map_errors(result, truth):
     return np.array(out)
 
 
+SPREAD = 0.5   # mas
+
+
+def _spread(err):
+    """How far the units are from each other, mas rms: the error of each
+    unit's shift with the error common to all of them (where the catalog put
+    the field) taken out."""
+    return float(np.sqrt(np.mean((err - err.mean(0)) ** 2)))
+
+
 def test_projection_round_trip():
     x = np.array([0.0, 3.0e5, -7.0e5, 1.0])
     y = np.array([0.0, -2.0e5, 4.0e5, -1.0])
@@ -114,8 +124,7 @@ def test_recovers_visit_maps_and_ties_visits():
     r = tie.tie_field(exposures, refcat, field_name='t')
     err = _map_errors(r, truth)
     # visits were 20 mas apart (per axis); tied to well under the noise of a source
-    assert r.stats['heldout_rms_before'] > 10.0
-    assert r.stats['heldout_rms_after'] < 0.5
+    assert _spread(err) < SPREAD
     # every visit within a few mas of truth: set by the catalog (50 mas / sqrt(N))
     assert np.abs(err).max() < 5.0
     # relative placement is far better than absolute
@@ -154,7 +163,7 @@ def test_star_proper_motion_error_is_one_unknown_per_star():
     that error per star keeps the stars consistent with the JWST ties."""
     exposures, refcat, truth, _ = _field(seed=2, pm_error=1.0)
     r = tie.tie_field(exposures, refcat, field_name='t')
-    assert r.stats['heldout_rms_after'] < 0.5
+    assert r.stats['tie_residual_mas'] < 1.5           # shared sources agree at their noise
     assert r.stats['star_residual_mas'] < 4.0      # not the 8 mas the errors imply
     assert np.abs(_map_errors(r, truth)).max() < 6.0
 
@@ -190,7 +199,7 @@ def test_two_filters_get_separate_maps_and_one_frame():
     assert len(r.units) == 8 and set(r.units['filter']) == {'f277w', 'f444w'}
     err = _map_errors(r, truth)
     assert np.abs(err).max() < 6.0
-    assert r.stats['heldout_rms_after'] < 0.6
+    assert _spread(err) < SPREAD
     # the two filters of one visit were displaced independently (20 mas) and
     # end on the same frame
     for v in set(r.units['visit']):

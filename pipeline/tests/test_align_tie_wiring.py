@@ -12,35 +12,56 @@ from campfire_pipeline.nircam import orchestrate
 from campfire_pipeline.nircam.align.detect import detect_sources
 
 
-def _cfg(tie_enabled, **tie):
-    return {'refcat': 'ext.ecsv', 'tie': {'enabled': tie_enabled, **tie}}
+def _cfg(enabled=True, **reference):
+    return {'refcat': 'abs.ecsv',
+            'reference': {'enabled': enabled, 'filters': ['f277w', 'f444w'],
+                          **reference}}
 
 
-def test_align_uses_the_external_catalog_without_the_tie(tmp_path):
+def _resolve(cfg, d, filt, **kw):
+    return orchestrate._resolve_align_refcat(cfg, d, field_name='f',
+                                             filter_name=filt, **kw)
+
+
+def test_without_the_reference_step_every_filter_uses_refcat(tmp_path):
+    d = str(tmp_path)
+    for name in ('f_tie_consensus.ecsv', 'f_reference.ecsv'):
+        open(os.path.join(d, name), 'w').close()
+    for cfg in (_cfg(False), {'refcat': 'abs.ecsv'}):
+        for filt in ('f444w', 'f150w'):
+            assert _resolve(cfg, d, filt) == os.path.join(d, 'abs.ecsv')
+
+
+def test_reference_filters_use_absolute_then_consensus(tmp_path):
+    d = str(tmp_path)
+    assert _resolve(_cfg(), d, 'f444w') == os.path.join(d, 'abs.ecsv')
+    open(os.path.join(d, 'f_tie_consensus.ecsv'), 'w').close()
+    assert _resolve(_cfg(), d, 'F444W') == os.path.join(d, 'f_tie_consensus.ecsv')
+    # the first stage asks for the absolute catalog regardless
+    assert _resolve(_cfg(), d, 'f444w', absolute=True) == os.path.join(d, 'abs.ecsv')
+    # tie off: the consensus catalog is never used
+    assert _resolve(_cfg(tie=False), d, 'f444w') == os.path.join(d, 'abs.ecsv')
+    # an absolute catalog named in the reference section wins over refcat
+    assert _resolve(_cfg(absolute='ls.ecsv'), d, 'f444w', absolute=True) == \
+        os.path.join(d, 'ls.ecsv')
+
+
+def test_other_filters_wait_for_the_reference_catalog(tmp_path):
     d = str(tmp_path)
     open(os.path.join(d, 'f_tie_consensus.ecsv'), 'w').close()
-    assert orchestrate._resolve_align_refcat(
-        _cfg(False), d, field_name='f') == os.path.join(d, 'ext.ecsv')
-    # no tie section at all
-    assert orchestrate._resolve_align_refcat(
-        {'refcat': 'ext.ecsv'}, d, field_name='f') == os.path.join(d, 'ext.ecsv')
-
-
-def test_align_uses_the_consensus_catalog_once_it_exists(tmp_path):
-    d = str(tmp_path)
-    # enabled, not built yet: the external catalog
-    assert orchestrate._resolve_align_refcat(
-        _cfg(True), d, field_name='f') == os.path.join(d, 'ext.ecsv')
-    open(os.path.join(d, 'f_tie_consensus.ecsv'), 'w').close()
-    assert orchestrate._resolve_align_refcat(
-        _cfg(True), d, field_name='f') == os.path.join(d, 'f_tie_consensus.ecsv')
-    # the tie's own first stage asks for the external one regardless
-    assert orchestrate._resolve_align_refcat(
-        _cfg(True), d, field_name='f', external=True) == os.path.join(d, 'ext.ecsv')
-    # a custom output name
+    # never the absolute or the consensus catalog: deferred
+    assert _resolve(_cfg(), d, 'f150w') is None
+    open(os.path.join(d, 'f_reference.ecsv'), 'w').close()
+    assert _resolve(_cfg(), d, 'f150w') == os.path.join(d, 'f_reference.ecsv')
+    assert _resolve(_cfg(tie=False), d, 'f150w') == os.path.join(d, 'f_reference.ecsv')
     open(os.path.join(d, 'mine.ecsv'), 'w').close()
-    assert orchestrate._resolve_align_refcat(
-        _cfg(True, catalog='mine.ecsv'), d, field_name='f') == os.path.join(d, 'mine.ecsv')
+    assert _resolve(_cfg(catalog='mine.ecsv'), d, 'f150w') == os.path.join(d, 'mine.ecsv')
+
+
+def test_reference_filters_may_be_a_single_name():
+    from campfire_pipeline.nircam.refcat import reference
+    assert reference.settings({'reference': {'filters': 'F444W'}})['filters'] == ['f444w']
+    assert reference.settings({})['filters'] == ['f277w', 'f356w', 'f444w']
 
 
 def _pool(key, rootname):

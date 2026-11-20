@@ -767,7 +767,7 @@
     # dithers; with a noisy catalog it chases the catalog's noise.
     exposure_fits     = true
     # Recipe validated on Abell 2744 LW broadbands with the field-level tie
-    # ([nircam.align.tie]): pool = "visit", visit_fitgeom = "general",
+    # ([nircam.align.reference].tie, [nircam.align.tie]): pool = "visit", visit_fitgeom = "general",
     # visit_fine_fitgeom = "none", exposure_fits = false, centroid_sigma = 1.5.
     # --- Differential velocity aberration (DVA) re-reference ------------------
     # jwst's assign_wcs corrects DVA per detector, scaling about THAT detector's
@@ -941,22 +941,55 @@
 
 # --- combine phase (ensemble) ---
 
+[nircam.align.reference]
+    # The reference step (`cfpipe nircam reference --field X`,
+    # refcat/reference.py): the field's own reference catalog, built from its
+    # deepest bands and then used to align every other filter.
+    #   1. the reference `filters` are aligned to the `absolute` catalog
+    #      (Legacy Surveys / Gaia / HSC), which only places the field on the sky;
+    #   2. with `tie`, their visits are tied to each other ([nircam.align.tie])
+    #      and re-aligned to the tie's consensus positions;
+    #   3. they are combined into full-depth mosaics;
+    #   4. the mosaics are stacked with inverse-variance weights, sources are
+    #      extracted from the stack and merged with the absolute catalog into
+    #      <field>_reference.ecsv;
+    #   5. every other filter is aligned to that catalog.
+    # With `enabled`, `run --process` aligns the reference filters (stage 1)
+    # and defers the others until the catalog exists; `run --all` builds it
+    # between process and combine. The catalog is built once and kept:
+    # exclusions, masks and exposures that arrive later do not rebuild it
+    # (that would move every aligned exposure); `reference --overwrite` does.
+    # Enable per field in fields.toml: [<field>.align.reference] enabled = true.
+    enabled      = false
+    absolute     = ""          # absolute catalog file; "" = [<field>.align].refcat
+    # One filter or several; several are stacked. The field's deepest bands
+    # with the widest coverage (LW broad bands).
+    filters      = ["f277w", "f356w", "f444w"]
+    tie          = true        # false: skip stage 2; each visit keeps its own
+                               #   fit to the absolute catalog
+    snr_thresh   = 3.0         # extraction: per-pixel S/N detection threshold
+    minarea      = 15          # extraction: connected pixels above it
+    snr_min      = 10.0        # extraction: integrated S/N kept
+    mag_range    = []          # extraction: [min, max] AB; [] = no cut
+    merge_radius = 3.0         # arcsec; an absolute row this close to an
+                               #   extracted source is dropped
+    keep_stars   = true        # absolute rows with a proper motion keep their
+                               #   catalog position and motion (and win over an
+                               #   extracted source within merge_radius)
+    tile_radius  = 0.2         # arcsec; one source extracted from two tiles
+    # catalog = "<field>_reference.ecsv"       # output name (default shown)
+
 [nircam.align.tie]
-    # Field-level tie (`cfpipe nircam tie --field X`, align/tie.py): one frame
-    # for every visit and filter of a field, from the sources the visits share.
-    # `align` fits each visit to the catalog on its own, so two visits agree
-    # only as well as the catalog allows where they overlap; the tie solves one
-    # linear map per visit and filter for the whole field at once (no visit is
-    # the reference), with catalog stars placed at each visit's epoch and the
+    # Field-level tie (align/tie.py), stage 2 of the reference step: one frame
+    # for every visit and filter of the reference filters, from the sources
+    # the visits share. `align` fits each visit to the catalog on its own, so
+    # two visits agree only as well as the catalog allows where they overlap;
+    # the tie solves one linear map per visit and filter for the whole field
+    # at once (no visit is the reference; no geometry is shared across
+    # filters), with catalog stars placed at each visit's epoch and the
     # stationary catalog as a weak anchor, and writes the solved source
-    # positions as <field>_tie_consensus.ecsv. With `enabled`, `align` uses
-    # that catalog for the field once it exists. Enable per field in
-    # fields.toml: [<field>.align.tie] enabled = true.
-    enabled        = false
-    # Filters that enter the tie. Tied together so a visit that only partly
-    # overlaps one band is still held by the others; each visit gets its own
-    # map in each filter (no geometry is shared across filters).
-    filters        = ["f277w", "f356w", "f444w"]
+    # positions as <field>_tie_consensus.ecsv. Switched by
+    # [nircam.align.reference].tie.
     unit           = "visit"   # "visit" | "module": what gets its own map (per filter)
     snr_min        = 50.0      # detections used
     link_radius    = 0.10      # arcsec; detections closer than this are one source
@@ -972,7 +1005,6 @@
     sig_linear     = 5.0       # mas/arcmin prior on a visit's scale/rotation/shear
     sig_chromatic  = 3.0       # mas; a source's position from one filter to another
     min_shared     = 30        # shared sources below which a visit is reported weak
-    holdout        = true      # first measure the tie on held-out sources
     # catalog = "<field>_tie_consensus.ecsv"   # output name (default shown)
 
 [nircam.apply_mask]

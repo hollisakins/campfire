@@ -30,6 +30,7 @@ from campfire_pipeline.common.cli import VariadicOption
 from campfire_pipeline.nircam.orchestrate import (
     STEP_NAMES, ALL_STEPS, CFP_STEPS, PROCESS_STEPS, COMBINE_STEPS,
     _active_process_steps, run_process, run_combine, run_step,
+    run_reference, reference_pending,
 )
 from campfire_pipeline.nircam.refcat.cli import refcat as refcat_group
 
@@ -185,28 +186,27 @@ def process(config, field, filters, processes, overwrite, tiles):
 @main.command()
 @common_options
 @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
-              help='Filters to align to the tie catalog afterwards '
+              help='Filters to align once the catalog exists '
                    '(default: all from field).')
 @click.option('--processes', '-p', default=1, type=int,
               help='Number of parallel processes.')
 @click.option('--overwrite', is_flag=True,
-              help='Re-solve the first stage (tie filters to the external '
-                   'catalog) even where it is already done.')
-def tie(config, field, filters, processes, overwrite):
-    """Tie the visits of a field to each other, then align every filter to it.
+              help='Rebuild the reference catalog from the first stage. '
+                   'Every exposure aligned to it is then re-solved.')
+def reference(config, field, filters, processes, overwrite):
+    """Build the field reference catalog and align the field to it.
 
-    Needs [<field>.align.tie].enabled = true. Aligns the tie filters
-    ([nircam.align.tie].filters) to the field's external catalog, solves one
-    map per visit and filter from the sources the visits share (catalog stars
-    at each visit's epoch, the stationary catalog as a weak anchor), writes
-    <field>_tie_consensus.ecsv, and aligns --filters (default: all) to it.
-    Afterwards `align` uses the consensus catalog for this field. Re-run after
-    adding visits or changing the external catalog.
+    Needs [<field>.align.reference].enabled = true. Aligns the reference
+    filters to the absolute catalog; with `tie` ties their visits to each
+    other; combines them; extracts sources from the inverse-variance stack of
+    their mosaics and merges them with the absolute catalog into
+    <field>_reference.ecsv; then aligns --filters (default: all) to it. Run
+    after `run --process` and before exposures are reviewed. A catalog that
+    exists is kept unless --overwrite.
     """
-    from campfire_pipeline.nircam.orchestrate import run_tie
     cfg, field_obj = _setup(config, field)
-    run_tie(field_obj, cfg, filters=_resolve_filters(filters, field_obj),
-            n_processes=processes, overwrite=overwrite)
+    run_reference(field_obj, cfg, filters=_resolve_filters(filters, field_obj),
+                  n_processes=processes, overwrite=overwrite)
 
 
 @main.command()
@@ -278,7 +278,9 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
     """Run process, align, and/or combine in one invocation.
 
     Align runs inside the process phase for align-enabled fields, so ``--all``
-    is process (incl. align) then combine; ``--align`` re-runs only the align
+    is process (incl. align) then combine, with the reference step
+    (``cfpipe nircam reference``) in between for a field that uses it and has
+    no reference catalog yet; ``--align`` re-runs only the align
     step. ``--epoch`` applies only to the combine phase (process produces the
     shared canonical exposures every epoch draws from).
     """
@@ -298,6 +300,11 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
         run_process(field_obj, cfg, filters=filter_list,
                     n_processes=processes, overwrite=overwrite,
                     tiles=tile_list)
+        if do_all and reference_pending(field_obj, cfg):
+            # The filters outside the reference filters were deferred by the
+            # process phase: build the catalog and align them before combine.
+            run_reference(field_obj, cfg, filters=filter_list,
+                          n_processes=processes)
     if do_align:
         run_step('align', field_obj, cfg, filters=filter_list,
                  n_processes=processes, overwrite=overwrite,
