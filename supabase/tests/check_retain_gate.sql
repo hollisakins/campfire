@@ -147,4 +147,39 @@ BEGIN
   RAISE NOTICE 'OK 4: admin and service_role answered; non-admin refused; anon has no EXECUTE';
 END $$;
 
+-- ------------------------------------------------------------------ 5.
+-- A NIRCam field release's files are retained too (the gate's callers list
+-- the mosaic and field-product types): the hash of a frozen, unarchived
+-- mosaic is required, and the retained archive row keeps its field and filter.
+DO $$
+DECLARE
+  ftag text; fld text; mkey text; mhash text; msize bigint; akey text; got text[]; r record;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  SELECT rel.tag, rel.field INTO ftag, fld FROM dr_releases rel WHERE rel.scope = 'nircam' ORDER BY rel.tag LIMIT 1;
+  SELECT m.storage_key, m.content_hash, m.size_bytes INTO mkey, mhash, msize FROM dr_manifest m
+   WHERE m.tag = ftag AND m.product_type = 'nircam_mosaic' AND m.content_hash ~ '^sha256:[0-9a-f]{64}$'
+   ORDER BY m.storage_key LIMIT 1;
+  IF mkey IS NULL THEN RAISE EXCEPTION 'seed: no field release with a hashed mosaic member'; END IF;
+
+  UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE tag = ftag AND storage_key = mkey;
+  got := retain_required_hashes(ARRAY[mhash]);
+  IF got <> ARRAY[mhash] THEN RAISE EXCEPTION 'a frozen, unarchived mosaic should be required, got %', got; END IF;
+
+  akey := 'archive/' || substr(mhash, 8) || '/' || substr(mkey, 6);
+  PERFORM archive_register_retained(jsonb_build_object(
+    'storage_key', akey, 'content_hash', mhash, 'size_bytes', msize, 'product_type', 'nircam_mosaic',
+    'instrument', 'nircam', 'field', fld, 'filter', 'f444w', 'archived_from_key', mkey));
+  SELECT so.field, so.filter, so.root, so.status INTO r FROM storage_objects so WHERE so.storage_key = akey;
+  IF (r.field, r.filter, r.root, r.status) IS DISTINCT FROM (fld, 'f444w', 'archive', 'archived') THEN
+    RAISE EXCEPTION 'the retained mosaic row should keep its field and filter: %', to_jsonb(r);
+  END IF;
+
+  UPDATE dr_manifest SET byte_state = 'copied', archive_key = akey WHERE tag = ftag AND storage_key = mkey;
+  IF retain_required_hashes(ARRAY[mhash]) <> '{}'::text[] THEN
+    RAISE EXCEPTION 'an archived mosaic is no longer required';
+  END IF;
+  RAISE NOTICE 'OK 5: a field release''s mosaic is required until archived; its retained row keeps field and filter';
+END $$;
+
 ROLLBACK;

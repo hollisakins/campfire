@@ -19,9 +19,19 @@ from campfire.dr import (components_from_options, enqueue_freeze, format_readine
 # ---------------------------------------------------------------------------
 
 def test_components_from_options_normalises():
-    comps = components_from_options(nirspec=True, fields=('egs', 'cosmos', 'egs'),
-                                    photometry=('cosmos/COSMOS v1.2',))
-    assert comps == ['nirspec', 'nircam/cosmos', 'nircam/egs', 'photometry/cosmos/COSMOS v1.2']
+    comps = components_from_options(nirspec=True,
+                                    photometry=('egs/EGS v1', 'cosmos/COSMOS v1.2', 'egs/EGS v1'))
+    assert comps == ['nirspec', 'photometry/cosmos/COSMOS v1.2', 'photometry/egs/EGS v1']
+    # a field given twice is one field
+    assert components_from_options(nirspec=False, fields=('cosmos', 'cosmos')) == ['nircam/cosmos']
+
+
+def test_components_from_options_allows_one_scope_only():
+    # the catalog and a field never share a release; a NIRCam release is one field
+    with pytest.raises(ValueError, match='one scope'):
+        components_from_options(nirspec=True, fields=('cosmos',))
+    with pytest.raises(ValueError, match='covers one field'):
+        components_from_options(nirspec=False, fields=('egs', 'cosmos'))
 
 
 def test_components_from_options_rejects_empty_and_bad_photometry():
@@ -201,10 +211,12 @@ def test_cli_freeze_waits_for_cron_job(monkeypatch):
                     poll_rows=[{'tag': 'DR-t', 'state': 'freezing'}, FROZEN])
     _patch(monkeypatch, c)
     monkeypatch.setattr('time.sleep', lambda s: None)
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'freeze', '--tag', 'DR-t', '--nirspec',
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'freeze', '--tag', 'DR-t',
                                             '--field', 'cosmos', '--poll', '0', '--json'])
     assert res.exit_code == 0, res.output
-    assert c.rpc_calls[0][1]['p_components'] == ['nirspec', 'nircam/cosmos']
+    assert c.rpc_calls[0][1]['p_components'] == ['nircam/cosmos']
+    # a client that names no version sends none (an older server has no such parameter)
+    assert 'p_version_label' not in c.rpc_calls[0][1]
     assert c.rpc_calls[0][1]['p_inline'] is False
     payload = json.loads(res.stdout[res.stdout.index('{'):])   # the next-step hint goes to stderr
     assert payload['state'] == 'frozen'

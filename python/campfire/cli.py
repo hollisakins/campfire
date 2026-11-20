@@ -1997,6 +1997,11 @@ def dr_group():
                    known issues; review `dr diff` first)
 
     \b
+    A release has one scope: the NIRSpec catalog, or one NIRCam field.
+    `campfire dr release --field F --tag v1.3 --notes "..."` (or `--nirspec`)
+    runs all four steps for one scope, named by its version alone.
+
+    \b
     `campfire dr build --tag T --nirspec ...` runs steps 1-3 and resumes
     where it stopped; each step can also be run on its own, and each ends by
     printing the next one. `dr status` shows every release; `dr diff`
@@ -2043,11 +2048,16 @@ def dr_list(as_json, base_url):
     if not releases:
         click.echo("No data release is published yet.")
         return
-    from .dr import _when
-    click.echo(f"  {'TAG':<16} {'STATE':<10} {'FROZEN':<12} {'PUBLISHED':<12} {'SPECTRA':>8}  DOI")
-    for r in releases:
+    from .dr import _when, release_label
+    # RELEASE is the name people read; TAG is what `--dr` takes
+    names = [release_label(r, short=True) for r in releases]
+    wn = max(len('RELEASE'), *(len(n) for n in names))
+    wt = max(len('TAG'), *(len(str(r['tag'])) for r in releases))
+    click.echo(f"  {'RELEASE':<{wn}}  {'TAG':<{wt}}  {'STATE':<10} {'FROZEN':<12} {'PUBLISHED':<12} "
+               f"{'SPECTRA':>8}  DOI")
+    for r, name in zip(releases, names):
         counts = r.get("counts") or {}
-        click.echo(f"  {r['tag']:<16} {r.get('state', ''):<10} {_when(r.get('frozen_at'))[:10]:<12} "
+        click.echo(f"  {name:<{wn}}  {r['tag']:<{wt}}  {r.get('state', ''):<10} {_when(r.get('frozen_at'))[:10]:<12} "
                    f"{_when(r.get('published_at'))[:10]:<12} {str(counts.get('spectra', '')):>8}  {r.get('doi') or ''}")
 
 
@@ -2471,54 +2481,105 @@ def dr_build(tag, nirspec, fields, photometry, notes, workers):
     work undone and says what to fix. Publishing stays a separate, deliberate
     step: `campfire dr publish TAG`.
     """
-    from campfire.deploy.dr_bytes import fetch_summary, format_report, run_byte_pass
-
-    from .dr import (components_from_options, enqueue_freeze, fetch_release, format_release,
-                     wait_for_freeze)
-    from .dr_export import format_export_report, run_export
-
     config, sb = _dr_client(False, what="`campfire dr build`")
     s3, bucket = _dr_osn_s3(config, max_pool_connections=max(workers, 10))
     if s3 is None:
         click.echo(f"✗ `campfire dr build` needs OSN credentials for the data bucket ({bucket}).")
         sys.exit(2)
     _check_conditional_put(s3, click.echo)
+    _dr_build_steps(
+        sb, s3, bucket, tag, workers=workers, notes=notes,
+        components=lambda: _components_or_exit(nirspec, fields, photometry),
+        ignored_options=bool(nirspec or fields or photometry or notes))
+
+
+def _components_or_exit(nirspec, fields, photometry):
+    from .dr import components_from_options
+    try:
+        return components_from_options(nirspec=nirspec, fields=fields, photometry=photometry)
+    except ValueError as e:
+        click.echo(f"✗ the release is not frozen yet; pass its components "
+                   f"(--nirspec, --field, --photometry): {e}")
+        sys.exit(2)
+
+
+# A freeze refuses to start while a deploy or another freeze is running. Both
+# are short, so the chained commands wait for them instead of failing.
+_FREEZE_BUSY = ('a deploy is in progress', 'another release is freezing')
+
+
+def _enqueue_freeze_waiting(sb, tag, components, *, notes, version_label, wait_seconds=600.0,
+                            poll_seconds=15.0, sleep=None):
+    import time as _time
+
+    from .dr import enqueue_freeze
+
+    sleep = sleep or _time.sleep
+    waited = 0.0
+    while True:
+        try:
+            extra = {} if version_label is None else {'version_label': version_label}
+            return enqueue_freeze(sb, tag, components, notes=notes, **extra)
+        except Exception as e:  # noqa: BLE001
+            msg = str(getattr(e, 'message', None) or e)
+            if not any(m in msg for m in _FREEZE_BUSY) or waited >= wait_seconds:
+                raise
+            click.echo(f"  … {msg.splitlines()[0]}; waiting")
+            sleep(poll_seconds)
+            waited += poll_seconds
+
+
+def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_options=False,
+                    version_label=None, total=3, after_freeze=None, rerun=None):
+    """Freeze, archive and export TAG, each step skipped when already done.
+
+    ``components`` is called only when TAG still has to be frozen.
+    ``after_freeze(row)`` runs once, right after a freeze this call started
+    (never on a resumed run). Exits non-zero at the first step that leaves work
+    undone. ``rerun`` is the command to suggest for resuming.
+    """
+    from campfire.deploy.dr_bytes import fetch_summary, format_report, run_byte_pass
+
+    from .dr import fetch_release, format_release, wait_for_freeze
+    from .dr_export import format_export_report, run_export
+
+    rerun = rerun or f"campfire dr build --tag {tag}"
 
     # 1. freeze (unless TAG is already frozen)
     row = fetch_release(sb, tag)
     if row is not None and row.get('state') in ('published', 'withdrawn'):
         click.echo(f"✗ {tag} is {row['state']}; a published release is never rebuilt (make a new tag).")
         sys.exit(1)
+    froze_now = False
     if row is None or row.get('state') == 'failed':
+        comps = components()
+        click.echo(f"1/{total} Freezing {tag} ({', '.join(comps)}) …")
         try:
-            components = components_from_options(nirspec=nirspec, fields=fields, photometry=photometry)
-        except ValueError as e:
-            click.echo(f"✗ {tag} is not frozen yet; pass its components (--nirspec, --field, --photometry): {e}")
-            sys.exit(2)
-        click.echo(f"1/3 Freezing {tag} ({', '.join(components)}) …")
-        try:
-            row = enqueue_freeze(sb, tag, components, notes=notes)
+            row = _enqueue_freeze_waiting(sb, tag, comps, notes=notes, version_label=version_label)
         except Exception as e:  # noqa: BLE001
             click.echo(f"✗ Could not start the freeze: {getattr(e, 'message', None) or e}")
             sys.exit(1)
+        froze_now = True
     else:
-        if nirspec or fields or photometry or notes:
+        if ignored_options:
             click.echo(f"  ({tag} is already frozen; the component options are ignored. "
                        f"Re-freeze it with `campfire dr freeze`.)")
-        click.echo(f"1/3 {tag} is frozen.")
+        click.echo(f"1/{total} {tag} is frozen.")
     if row.get('state') == 'freezing':
         try:
             row = wait_for_freeze(sb, tag, echo=click.echo)
         except TimeoutError as e:
-            click.echo(f"… {e}; re-run `campfire dr build --tag {tag}` once `dr status` shows it frozen.")
+            click.echo(f"… {e}; re-run `{rerun}` once `dr status` shows it frozen.")
             sys.exit(3)
     if row.get('state') == 'failed':
         click.echo(format_release(row))
         _dr_hint(sb, tag)
         sys.exit(1)
+    if froze_now and after_freeze is not None:
+        after_freeze(row)
 
     # 2. archive
-    click.echo(f"2/3 Archiving the manifest files of {tag} …")
+    click.echo(f"2/{total} Archiving the manifest files of {tag} …")
     try:
         report = run_byte_pass(sb, s3, bucket, tag, workers=workers, log=click.echo)
     except Exception as e:  # noqa: BLE001
@@ -2532,16 +2593,132 @@ def dr_build(tag, nirspec, fields, photometry, notes, workers):
         sys.exit(1)
 
     # 3. export
-    click.echo(f"3/3 Exporting {tag} …")
+    click.echo(f"3/{total} Exporting {tag} …")
     try:
         exp = run_export(sb, s3, bucket, tag, log=click.echo)
     except Exception as e:  # noqa: BLE001
         click.echo(f"✗ {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(format_export_report(exp))
-    _dr_hint(sb, tag)
+    if total == 3:
+        _dr_hint(sb, tag)
     if exp.failed or exp.remaining > 0:
+        if total != 3:
+            _dr_hint(sb, tag)
         sys.exit(1)
+
+
+@dr_group.command(name="release")
+@click.option("--tag", "version", required=True, metavar="VERSION",
+              help="The version alone, e.g. v1.3 (the scope names the rest)")
+@click.option("--field", default=None, metavar="FIELD",
+              help="Release the published NIRCam mosaics of FIELD")
+@click.option("--nirspec", is_flag=True, help="Release the NIRSpec catalog")
+@click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
+              help="With --nirspec: a photometry catalog to include (repeatable)")
+@click.option("--notes", required=True,
+              help="What changed in this release (its public changelog)")
+@click.option("--doi", default=None, metavar="DOI", help="DOI of the release, if it has one")
+@click.option("--known-issues", default=None, help="Known-issues text shown with the release")
+@click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers while archiving")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompts")
+def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, workers, yes):
+    """Cut a release of one scope: freeze, archive, export, publish.
+
+    A release is the NIRSpec catalog (--nirspec, with its --photometry
+    catalogs) or one NIRCam field (--field). It is named by its version alone
+    (--tag v1.3) and stored as <field>-<version> or nirspec-<version>.
+
+    Resumable: re-running the same command picks up where it stopped. A deploy
+    or another freeze in progress is waited for.
+
+    For a field, the frozen files are compared with the field's previous
+    release before anything is archived: the release is refused when nothing
+    changed, and a changed tile definition without a new major version asks
+    for confirmation (files of one major are meant to share a pixel grid).
+    """
+    from .dr import (diff_manifests, fetch_release, format_manifest_diff, format_release,
+                     frozen_field_config, manifest_hashes, previous_field_release,
+                     publish_release, purge_release, release_key, release_label, tiling_of,
+                     version_major)
+
+    if bool(field) == bool(nirspec):
+        click.echo("✗ a release has one scope: pass --nirspec or --field FIELD (not both).")
+        sys.exit(2)
+    if photometry and not nirspec:
+        click.echo("✗ --photometry belongs to the NIRSpec release (--nirspec).")
+        sys.exit(2)
+    if not notes.strip():
+        click.echo("✗ --notes is empty; say what changed in this release.")
+        sys.exit(2)
+    try:
+        tag = release_key(version, field=field)
+    except ValueError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    scope = {'scope': 'nircam' if field else 'nirspec', 'field': field, 'version_label': version}
+    label = release_label({'tag': tag, **scope})
+
+    config, sb = _dr_client(False, what="`campfire dr release`")
+    s3, bucket = _dr_osn_s3(config, max_pool_connections=max(workers, 10))
+    if s3 is None:
+        click.echo(f"✗ `campfire dr release` needs OSN credentials for the data bucket ({bucket}).")
+        sys.exit(2)
+    _check_conditional_put(s3, click.echo)
+    click.echo(f"{label}  [{tag}]")
+
+    def _compare_with_previous(row):
+        """A field release: what changed since the field's previous release."""
+        if not field:
+            return
+        prev = previous_field_release(sb, field, before_tag=tag)
+        if prev is None:
+            click.echo(f"  first release of {field}.")
+            return
+        diff = diff_manifests(manifest_hashes(sb, prev['tag']), manifest_hashes(sb, tag))
+        prev_label = release_label(prev, short=True)
+        if not any(diff.values()):
+            click.echo(f"✗ nothing changed since {prev_label}: every file is identical. "
+                       f"Removing the unpublished {tag}.")
+            try:
+                purge_release(sb, tag)
+            except Exception as e:  # noqa: BLE001
+                click.echo(f"  (could not remove it: {getattr(e, 'message', None) or e}; "
+                           f"`campfire dr purge {tag}`)")
+            sys.exit(1)
+        click.echo(f"  since {prev_label}:")
+        for line in format_manifest_diff(diff):
+            click.echo(line)
+        same_major = version_major(version) == version_major(prev.get('version_label'))
+        regridded = (tiling_of(frozen_field_config(sb, tag, field))
+                     != tiling_of(frozen_field_config(sb, prev['tag'], field)))
+        if regridded and same_major:
+            click.echo(f"⚠  The tile definitions of {field} changed since {prev_label}, but "
+                       f"{version} keeps the same major version. Files of one major are meant "
+                       f"to share a pixel grid.")
+            if not yes and not click.confirm("Release it as a minor anyway?", default=False):
+                click.echo(f"Aborted. `campfire dr purge {tag}` removes the frozen rows.")
+                sys.exit(1)
+
+    rerun = (f"campfire dr release --field {field} --tag {version} --notes ..." if field
+             else f"campfire dr release --nirspec --tag {version} --notes ...")
+    _dr_build_steps(
+        sb, s3, bucket, tag, workers=workers, notes=notes, version_label=version, total=4,
+        components=lambda: _components_or_exit(nirspec, (field,) if field else (), photometry),
+        after_freeze=_compare_with_previous, rerun=rerun)
+
+    # 4. publish
+    row = fetch_release(sb, tag) or {}
+    click.echo(f"4/4 Publishing {tag} …")
+    if not yes and not click.confirm(f"Publish {label}?", default=False):
+        click.echo(f"Not published. `campfire dr publish {tag}` publishes it later.")
+        sys.exit(1)
+    try:
+        row = publish_release(sb, tag, doi=doi, known_issues=known_issues)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(format_release({**scope, **row}))
 
 
 @dr_group.command(name="publish")

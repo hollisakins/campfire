@@ -252,6 +252,18 @@ BEGIN
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))::text$q$);
   IF got NOT LIKE 'ERR: photometry components need the nirspec component%' THEN RAISE EXCEPTION 'photometry-only freeze should be refused, got %', got; END IF;
 
+  -- one scope per release: the catalog and a field never share a release, and
+  -- a NIRCam release is exactly one field
+  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","nircam/zzz_drf"]', NULL, true))::text$q$);
+  IF got NOT LIKE 'ERR: a release has one scope%' THEN RAISE EXCEPTION 'a mixed-scope freeze should be refused, got %', got; END IF;
+  got := pg_temp.zzz_dr_as('authenticated', admin, format(
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nircam/zzz_drf","nircam/%s"]', NULL, true))::text$q$,
+    (SELECT ni.field FROM nircam_images ni WHERE ni.deploy_status = 'published' AND ni.field <> 'zzz_drf' ORDER BY 1 LIMIT 1)));
+  IF got NOT LIKE 'ERR: a NIRCam release covers exactly one field%' THEN RAISE EXCEPTION 'a two-field freeze should be refused, got %', got; END IF;
+  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec"]', NULL, true, 'not a label'))::text$q$);
+  IF got NOT LIKE 'ERR: invalid version label%' THEN RAISE EXCEPTION 'a bad version label should be refused, got %', got; END IF;
+  IF EXISTS (SELECT 1 FROM dr_releases WHERE tag = 'DR-zzz') THEN RAISE EXCEPTION 'a refused freeze left a release row'; END IF;
+
   -- interlock: while a release is `freezing`, a deploy cannot begin (CF409)
   INSERT INTO dr_releases (tag, state, components, freeze_started_at) VALUES ('DR-zzz-lock', 'freezing', '["nirspec"]', now());
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.begin_deploy_scope('observation', 'zzz_dr_obs_priv', NULL, 'zzz-host', false))::text$q$);
@@ -292,13 +304,44 @@ END $$;
 DO $$
 DECLARE
   admin uuid := '00000000-0000-0000-0000-0000000000d1';
-  got text; r dr_releases%ROWTYPE; n int; n2 int;
+  got text; r dr_releases%ROWTYPE; rf dr_releases%ROWTYPE; n int; n2 int;
   mix int; pub_id int; z_src int; g395m int;
 BEGIN
+  -- two releases, one per scope: DR-zzz is the catalog with its photometry,
+  -- DR-zzz-f the field zzz_drf
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","nircam/zzz_drf","photometry/zzz_drf/ZZZ CAT v1"]', 'rehearsal', true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', 'rehearsal', true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze did not land frozen: %', got; END IF;
+  got := pg_temp.zzz_dr_as('authenticated', admin,
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz-f', '["nircam/zzz_drf"]', 'field rehearsal', true, 'v9.9'))->>'state'$q$);
+  IF got <> 'frozen' THEN RAISE EXCEPTION 'the field freeze did not land frozen: %', got; END IF;
   SELECT * INTO r FROM dr_releases WHERE tag = 'DR-zzz';
+  SELECT * INTO rf FROM dr_releases WHERE tag = 'DR-zzz-f';
+  IF (r.scope, r.field, r.version_label) IS DISTINCT FROM ('nirspec', NULL::text, NULL::text)
+     OR (rf.scope, rf.field, rf.version_label) IS DISTINCT FROM ('nircam', 'zzz_drf', 'v9.9') THEN
+    RAISE EXCEPTION 'scope / field / version label wrong: % / %',
+      jsonb_build_object('scope', r.scope, 'field', r.field, 'label', r.version_label),
+      jsonb_build_object('scope', rf.scope, 'field', rf.field, 'label', rf.version_label);
+  END IF;
+  -- a field release holds no catalog rows, and the catalog release no mosaics
+  IF EXISTS (SELECT 1 FROM dr_spectra WHERE tag = 'DR-zzz-f') OR EXISTS (SELECT 1 FROM dr_objects WHERE tag = 'DR-zzz-f')
+     OR EXISTS (SELECT 1 FROM dr_targets WHERE tag = 'DR-zzz-f') OR EXISTS (SELECT 1 FROM dr_line_fits WHERE tag = 'DR-zzz-f')
+     OR EXISTS (SELECT 1 FROM dr_catalog_matches WHERE tag = 'DR-zzz-f')
+     OR EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component <> 'nircam/zzz_drf') THEN
+    RAISE EXCEPTION 'the field release carries catalog rows';
+  END IF;
+  IF EXISTS (SELECT 1 FROM dr_nircam_images WHERE tag = 'DR-zzz')
+     OR EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz' AND component LIKE 'nircam/%') THEN
+    RAISE EXCEPTION 'the catalog release carries NIRCam rows';
+  END IF;
+  IF (rf.counts->>'manifest')::int <> (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-zzz-f')
+     OR (rf.counts->>'spectra')::int <> 0 THEN
+    RAISE EXCEPTION 'the field release''s counts do not match its rows: %', rf.counts;
+  END IF;
+  -- the same version label cannot be given twice within a scope and field
+  got := pg_temp.zzz_dr_as('authenticated', admin,
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz-f2', '["nircam/zzz_drf"]', NULL, true, 'v9.9'))->>'state'$q$);
+  IF got NOT LIKE 'ERR:%idx_dr_releases_scope_version%' THEN RAISE EXCEPTION 'a repeated version label should be refused, got %', got; END IF;
   IF r.snapshot_xmin IS NULL OR r.frozen_at IS NULL OR r.freeze_duration_ms IS NULL OR r.created_by <> admin OR r.frozen_by <> admin THEN
     RAISE EXCEPTION 'release row incomplete: %', to_jsonb(r);
   END IF;
@@ -491,19 +534,23 @@ BEGIN
   END IF;
 
   -- NIRCam: the published mosaics' rows, the field row, the filter options
-  SELECT count(*) INTO n FROM dr_nircam_images WHERE tag = 'DR-zzz' AND field = 'zzz_drf';
-  IF n <> 2 OR EXISTS (SELECT 1 FROM dr_nircam_images WHERE tag = 'DR-zzz' AND deploy_status <> 'published') THEN
+  SELECT count(*) INTO n FROM dr_nircam_images WHERE tag = 'DR-zzz-f' AND field = 'zzz_drf';
+  IF n <> 2 OR EXISTS (SELECT 1 FROM dr_nircam_images WHERE tag = 'DR-zzz-f' AND deploy_status <> 'published') THEN
     RAISE EXCEPTION 'expected the 2 published mosaic rows, got %', n;
   END IF;
-  IF EXISTS (SELECT 1 FROM dr_nircam_images d JOIN nircam_images ni ON ni.id = d.id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(ni)) THEN
+  IF EXISTS (SELECT 1 FROM dr_nircam_images d JOIN nircam_images ni ON ni.id = d.id WHERE d.tag = 'DR-zzz-f' AND to_jsonb(d) - 'tag' <> to_jsonb(ni)) THEN
     RAISE EXCEPTION 'frozen mosaic row differs from live';
   END IF;
-  -- the component field and the NIRSpec-only field of a frozen target are both frozen
+  -- the catalog release freezes the fields of its frozen targets (the
+  -- NIRSpec-only one included); the field release freezes its own field only
   IF NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzz' AND name = 'zzz_drf')
      OR NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzz' AND name = 'zzz_drf_nomosaic') THEN
     RAISE EXCEPTION 'field rows wrong: %', (SELECT array_agg(name) FROM dr_fields WHERE tag = 'DR-zzz' AND name LIKE 'zzz_%');
   END IF;
-  IF EXISTS (SELECT 1 FROM dr_fields d JOIN fields f ON f.name = d.name WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(f)) THEN
+  IF (SELECT array_agg(name ORDER BY name) FROM dr_fields WHERE tag = 'DR-zzz-f') IS DISTINCT FROM ARRAY['zzz_drf'] THEN
+    RAISE EXCEPTION 'the field release should freeze its own field row only: %', (SELECT array_agg(name) FROM dr_fields WHERE tag = 'DR-zzz-f');
+  END IF;
+  IF EXISTS (SELECT 1 FROM dr_fields d JOIN fields f ON f.name = d.name WHERE d.tag IN ('DR-zzz', 'DR-zzz-f') AND to_jsonb(d) - 'tag' <> to_jsonb(f)) THEN
     RAISE EXCEPTION 'frozen field row differs from live';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM dr_filter_options o WHERE o.tag = 'DR-zzz'
@@ -515,7 +562,8 @@ BEGIN
     RAISE EXCEPTION 'filter options wrong: %', (SELECT to_jsonb(o) FROM dr_filter_options o WHERE tag = 'DR-zzz');
   END IF;
 
-  -- members: 6 spectra x 5 products (zfit + lines via the key rule) + 2 mosaics
+  -- members: 6 spectra x 5 products (zfit + lines via the key rule); the 2
+  -- mosaics and the field products are the field release's
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nirspec' AND storage_key LIKE 'data/products/nirspec/zzz_dr_%';
   IF n <> 30 THEN RAISE EXCEPTION 'expected 30 nirspec members, got %', n; END IF;
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND product_type IN ('zfit', 'nirspec_lines_json') AND spectrum_id IS NULL;
@@ -530,30 +578,30 @@ BEGIN
   IF EXISTS (SELECT 1 FROM dr_manifest m JOIN spectra s ON s.spectrum_id = m.spectrum_id WHERE m.tag = 'DR-zzz' AND s.deploy_status <> 'published') THEN
     RAISE EXCEPTION 'member of an unpublished spectrum';
   END IF;
-  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nircam/zzz_drf' AND product_type = 'nircam_mosaic';
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf' AND product_type = 'nircam_mosaic';
   IF n <> 2 THEN RAISE EXCEPTION 'expected 2 mosaic members (published only), got %', n; END IF;
   -- field products (P6b-3): the active expmap + layout, keyed by field, no
   -- program, pending like the mosaics; the revoked render and the other
   -- field's layout are not members
-  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nircam/zzz_drf'
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf'
     AND product_type IN ('nircam_expmap', 'nircam_layout', 'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
     AND program_slug IS NULL AND field = 'zzz_drf' AND spectrum_id IS NULL AND (storage_key LIKE '%f444w%' OR storage_key LIKE '%zzz_drf_layout.png');
   IF n <> 4 THEN RAISE EXCEPTION 'expected the published deployment''s expmap, layout, thumbnail and quick-look as members, got %', n; END IF;
-  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nircam/zzz_drf' AND product_type <> 'nircam_mosaic';
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf' AND product_type <> 'nircam_mosaic';
   IF n <> 4 THEN RAISE EXCEPTION 'field products of a draft / revoked / missing deployment, revoked rows or another field became members (% field products)', n; END IF;
-  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz' AND (storage_key LIKE '%expmap_zzz_drf_f444w.png' OR storage_key LIKE '%zzz_drf_nomosaic_layout.png'
+  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz-f' AND (storage_key LIKE '%expmap_zzz_drf_f444w.png' OR storage_key LIKE '%zzz_drf_nomosaic_layout.png'
              OR storage_key LIKE '%f277w%')) THEN
     RAISE EXCEPTION 'a revoked, draft-deployment, revoked-deployment, undeployed or out-of-release field product became a member';
   END IF;
-  IF (r.counts->'by_component'->'nircam/zzz_drf'->>'files')::int <> 6
-     OR (r.counts->'by_component'->'nircam/zzz_drf'->>'mosaics')::int <> 2
+  IF (rf.counts->'by_component'->'nircam/zzz_drf'->>'files')::int <> 6
+     OR (rf.counts->'by_component'->'nircam/zzz_drf'->>'mosaics')::int <> 2
      OR (r.counts->'by_component'->'nirspec') ? 'mosaics' THEN
     RAISE EXCEPTION 'by_component should count 6 files and 2 mosaics for the field, and no mosaics key off nircam: %', r.counts->'by_component';
   END IF;
   -- P(z) sidecars are key-only products the layout cannot archive: never members (D-P4-5)
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component LIKE 'photometry/%';
   IF n <> 0 THEN RAISE EXCEPTION 'P(z) sidecars must not be members, got %', n; END IF;
-  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz' AND byte_state <> 'pending') THEN
+  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND byte_state <> 'pending') THEN
     RAISE EXCEPTION 'members should start pending';
   END IF;
 
@@ -562,8 +610,8 @@ BEGIN
      OR (r.counts->>'spectra')::int <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
     RAISE EXCEPTION 'counts do not match the rows: %', r.counts;
   END IF;
-  SELECT count(*) INTO n FROM deploy_events WHERE action = 'freeze' AND metadata->>'dr_tag' = 'DR-zzz';
-  IF n <> 1 THEN RAISE EXCEPTION 'expected one freeze event, got %', n; END IF;
+  SELECT count(*) INTO n FROM deploy_events WHERE action = 'freeze' AND metadata->>'dr_tag' IN ('DR-zzz', 'DR-zzz-f');
+  IF n <> 2 THEN RAISE EXCEPTION 'expected one freeze event per release, got %', n; END IF;
 
   -- readiness lists it
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (SELECT r->>'state' FROM jsonb_array_elements(public.dr_readiness()->'releases') r WHERE r->>'tag' = 'DR-zzz')$q$);
@@ -581,7 +629,7 @@ DECLARE
 BEGIN
   SELECT counts INTO before FROM dr_releases WHERE tag = 'DR-zzz';
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","nircam/zzz_drf","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 're-freeze failed: %', got; END IF;
   SELECT counts INTO after FROM dr_releases WHERE tag = 'DR-zzz';
   IF before <> after THEN RAISE EXCEPTION 're-freeze changed the counts: % -> %', before, after; END IF;
@@ -599,7 +647,7 @@ BEGIN
   -- the rows of the failed attempt are gone (the statement never ran) and a
   -- good attempt from the failed state succeeds again
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","nircam/zzz_drf","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
   IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze after failure did not succeed: %', got; END IF;
   IF (SELECT error FROM dr_releases WHERE tag = 'DR-zzz') IS NOT NULL THEN RAISE EXCEPTION 'error not cleared'; END IF;
 
@@ -738,21 +786,21 @@ DECLARE
   nogrant uuid := '00000000-0000-0000-0000-0000000000d3';
   link    uuid := '00000000-0000-0000-0000-0000000000d4';
   surfaces text[][] := ARRAY[
-    ['dr_releases',   $q$SELECT count(*)::text FROM dr_releases WHERE tag = 'DR-zzz'$q$],
+    ['dr_releases',   $q$SELECT count(*)::text FROM dr_releases WHERE tag IN ('DR-zzz', 'DR-zzz-f')$q$],
     ['dr_spectra',       $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-zzz' AND fits_path LIKE '/tmp/zzz_dr_%'$q$],
     ['dr_targets',       $q$SELECT count(*)::text FROM dr_targets WHERE tag = 'DR-zzz' AND target_id LIKE 'zzz-dr-t-%'$q$],
     ['dr_objects',       $q$SELECT count(*)::text FROM dr_objects WHERE tag = 'DR-zzz' AND object_id LIKE 'ZZZ-DR-%'$q$],
-    ['dr_manifest',      $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-zzz' AND (storage_key LIKE 'data/products/nirspec/zzz_dr_%' OR storage_key LIKE 'data/products/nircam/zzz_drf/%')$q$],
+    ['dr_manifest',      $q$SELECT count(*)::text FROM dr_manifest WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND (storage_key LIKE 'data/products/nirspec/zzz_dr_%' OR storage_key LIKE 'data/products/nircam/zzz_drf/%')$q$],
     ['dr_line_fits',     $q$SELECT count(*)::text FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id LIKE 'zzz-dr-t-%'$q$],
     ['dr_catalog_matches',    $q$SELECT count(*)::text FROM dr_catalog_matches WHERE tag = 'DR-zzz' AND catalog_name = 'ZZZ CAT v1'$q$],
-    ['dr_nircam_images', $q$SELECT count(*)::text FROM dr_nircam_images WHERE tag = 'DR-zzz' AND field = 'zzz_drf'$q$],
-    ['dr_fields',        $q$SELECT count(*)::text FROM dr_fields WHERE tag = 'DR-zzz' AND name LIKE 'zzz_drf%'$q$],
+    ['dr_nircam_images', $q$SELECT count(*)::text FROM dr_nircam_images WHERE tag = 'DR-zzz-f' AND field = 'zzz_drf'$q$],
+    ['dr_fields',        $q$SELECT count(*)::text FROM dr_fields WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND name LIKE 'zzz_drf%'$q$],
     ['dr_filter_options',$q$SELECT count(*)::text FROM dr_filter_options WHERE tag = 'DR-zzz'$q$],
     ['dr_exports',       $q$SELECT count(*)::text FROM dr_exports WHERE tag = 'DR-zzz'$q$]
   ];
   -- frozen (unpublished): [anon, nogrant, grantee, link, admin]
   frozen_expected text[][] := ARRAY[
-    ['ERR', '0', '0', '0', '1'],
+    ['ERR', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '6'],
     ['ERR', '0', '0', '0', '5'],
     ['ERR', '0', '0', '0', '3'],
@@ -760,14 +808,14 @@ DECLARE
     ['ERR', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '1'],
     ['ERR', '0', '0', '0', '2'],
-    ['ERR', '0', '0', '0', '2'],
+    ['ERR', '0', '0', '0', '3'],
     ['ERR', '0', '0', '0', '1'],
     ['ERR', '0', '0', '0', '1']
   ];
   -- published: what the LIVE policies would show (P6b): public-program rows
   -- for nogrant; both for grantee; link nothing; admin everything
   pub_expected text[][] := ARRAY[
-    ['ERR', '1', '1', '0', '1'],
+    ['ERR', '2', '2', '0', '2'],
     ['ERR', '3', '6', '0', '6'],     -- spectra: pub, mixp, inact are public-program
     ['ERR', '3', '5', '0', '5'],     -- targets: likewise
     -- objects by program OVERLAP, as live: nogrant sees PUB and MIX (MIX has a
@@ -778,7 +826,9 @@ DECLARE
     ['ERR', '2', '2', '0', '2'],     -- fits: through their (public-program) spectra
     ['ERR', '1', '1', '0', '1'],     -- MIX photometry: through the (overlap-visible) object
     ['ERR', '2', '2', '0', '2'],     -- published mosaics: every non-link account
-    ['ERR', '1', '1', '0', '2'],     -- the field with a visible mosaic; the NIRSpec-only field admin-only
+    -- the field with a visible mosaic, in the release that holds the mosaic;
+    -- the catalog release's two field rows (no mosaics there) are admin-only
+    ['ERR', '1', '1', '0', '3'],
     ['ERR', '1', '1', '0', '1'],     -- filter options of a visible release
     ['ERR', '0', '0', '0', '1']      -- exports: admin only
   ];
@@ -799,7 +849,7 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  UPDATE dr_releases SET state = 'published', published_at = now() WHERE tag = 'DR-zzz';
+  UPDATE dr_releases SET state = 'published', published_at = now() WHERE tag IN ('DR-zzz', 'DR-zzz-f');
   FOR i IN 1 .. array_length(surfaces, 1) LOOP
     FOR j IN 1 .. 5 LOOP
       role := CASE WHEN j = 1 THEN 'anon' ELSE 'authenticated' END;
@@ -855,6 +905,17 @@ BEGIN
   END IF;
   got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_purge_release('DR-zzz'))::text$q$);
   IF got NOT LIKE 'ERR: no release%' THEN RAISE EXCEPTION 'purge of a missing tag should say so, got %', got; END IF;
+
+  -- the field release purges the same way, and leaves nothing behind
+  UPDATE dr_releases SET state = 'frozen', published_at = NULL WHERE tag = 'DR-zzz-f';
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f';
+  got := pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT (public.dr_purge_release('DR-zzz-f'))->'deleted'->>'manifest'$q$);
+  IF got <> n::text OR n = 0 THEN RAISE EXCEPTION 'the field purge should report % members, got %', n, got; END IF;
+  SELECT count(*) INTO n FROM (
+    SELECT tag FROM dr_releases WHERE tag = 'DR-zzz-f' UNION ALL SELECT tag FROM dr_manifest WHERE tag = 'DR-zzz-f'
+    UNION ALL SELECT tag FROM dr_nircam_images WHERE tag = 'DR-zzz-f' UNION ALL SELECT tag FROM dr_fields WHERE tag = 'DR-zzz-f'
+    UNION ALL SELECT tag FROM dr_filter_options WHERE tag = 'DR-zzz-f' UNION ALL SELECT tag FROM dr_exports WHERE tag = 'DR-zzz-f') x;
+  IF n <> 0 THEN RAISE EXCEPTION 'the field purge left % rows', n; END IF;
   RAISE NOTICE 'OK 5: purge';
 END $$;
 

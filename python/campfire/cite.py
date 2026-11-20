@@ -70,6 +70,19 @@ def versions_from_store(store, programs: Iterable[str]) -> dict:
             'crds_contexts': sorted({r[1] for r in rows if r[1]})}
 
 
+def cite_name(release: dict) -> str:
+    """What a release is called in a citation, after "CAMPFIRE": a release has
+    one scope and is named by it and its version (``NIRSpec data release
+    v1.0``, ``COSMOS imaging v1.3``), never by a bare version. A release
+    without a version label is named by its tag."""
+    version, scope = release.get('version_label'), release.get('scope')
+    if version and scope == 'nirspec':
+        return f"NIRSpec data release {version}"
+    if version and scope == 'nircam' and release.get('field'):
+        return f"{str(release['field']).upper()} imaging {version}"
+    return release.get('tag') or '?'
+
+
 def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
                   versions_of: Optional[Callable[[list[str]], dict]] = None) -> str:
     """The citation sentence for *release* as read through *programs* (default:
@@ -78,9 +91,9 @@ def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
     versions they were reduced with: *versions_of(programs)* when given (the
     pulled store's own rows, :func:`versions_from_store`), else the roster's
     union over those programs."""
-    tag = release.get('tag') or '?'
+    name = cite_name(release)
     doi = release.get('doi')
-    head = f"CAMPFIRE {tag} (doi:{doi})" if doi else f"CAMPFIRE {tag} (unpublished: no DOI yet)"
+    head = f"CAMPFIRE {name} (doi:{doi})" if doi else f"CAMPFIRE {name} (unpublished: no DOI yet)"
     held = reader_programs(release)
     chosen = sorted(set(programs)) if programs is not None else held
     if programs is not None and held:
@@ -127,7 +140,7 @@ def write_readme(root: Path, release: dict, *, versions_of: Optional[Callable[[l
     public = [p for p in held if (r.get(p) or {}).get('is_public')]
     private = [p for p in held if p in r and not r[p].get('is_public')]
     counts = release.get('counts_loaded') or {}
-    lines = [f"# CAMPFIRE {tag}", "",
+    lines = [f"# CAMPFIRE {cite_name({**release, 'tag': tag})}", "",
              "Cite this release as:", "",
              f"    {cite_sentence(release, versions_of=versions_of)}", ""]
     if release.get('doi'):

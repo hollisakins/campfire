@@ -11918,6 +11918,9 @@ REVOKE ALL ON FUNCTION public.dr_cron_unschedule(text) FROM PUBLIC, anon, authen
 -- Validate a components array and return its parts. Raises on anything it
 -- does not recognise, on a NIRCam field without published mosaics and on a
 -- photometry (field, catalog) with no rows.
+-- A release has one scope: the NIRSpec catalog (with its photometry
+-- components) or exactly one NIRCam field. Mixing them, or naming several
+-- fields, is refused.
 CREATE OR REPLACE FUNCTION public.dr_parse_components(p_components jsonb,
                                                        OUT nirspec boolean,
                                                        OUT fields text[],
@@ -11961,6 +11964,12 @@ BEGIN
   -- object's programs), so a photometry component needs the catalog.
   IF cardinality(photometry) > 0 AND NOT nirspec THEN
     RAISE EXCEPTION 'photometry components need the nirspec component (the rows are scoped by the frozen objects)';
+  END IF;
+  IF nirspec AND cardinality(fields) > 0 THEN
+    RAISE EXCEPTION 'a release has one scope: nirspec (with its photometry) or one nircam/<field>, not both (got nirspec and %)', array_to_string(fields, ', ');
+  END IF;
+  IF NOT nirspec AND cardinality(fields) <> 1 THEN
+    RAISE EXCEPTION 'a NIRCam release covers exactly one field (got %)', array_to_string(fields, ', ');
   END IF;
 END;
 $$;
@@ -12446,7 +12455,8 @@ CREATE OR REPLACE FUNCTION public.dr_enqueue_freeze(
   p_tag text,
   p_components jsonb,
   p_notes text DEFAULT NULL,
-  p_inline boolean DEFAULT false
+  p_inline boolean DEFAULT false,
+  p_version_label text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -12460,13 +12470,21 @@ DECLARE
   comp record;
   v_job text := 'dr-freeze-' || p_tag;
   v_mode text;
+  v_scope text;
+  v_field text;
 BEGIN
   PERFORM dr_require_admin();
 
   IF p_tag IS NULL OR p_tag !~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$' THEN
     RAISE EXCEPTION 'invalid tag % (letters, digits, ., _ and -; 2-64 characters)', p_tag;
   END IF;
+  IF p_version_label IS NOT NULL AND p_version_label !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$' THEN
+    RAISE EXCEPTION 'invalid version label % (letters, digits, ., _ and -; 1-32 characters)', p_version_label;
+  END IF;
   SELECT * INTO comp FROM dr_parse_components(p_components);
+  -- The scope follows from the components (dr_parse_components allows one).
+  v_scope := CASE WHEN comp.nirspec THEN 'nirspec' ELSE 'nircam' END;
+  v_field := CASE WHEN comp.nirspec THEN NULL ELSE comp.fields[1] END;
 
   -- A deploy in flight would make the frozen rows depend on when the
   -- statement started relative to its upserts; readiness refuses to begin.
@@ -12500,14 +12518,18 @@ BEGIN
     END IF;
     UPDATE dr_releases
        SET state = 'freezing', components = p_components, notes = COALESCE(p_notes, notes),
+           scope = v_scope, field = v_field,
+           version_label = COALESCE(p_version_label, version_label),
            created_by = COALESCE(created_by, auth.uid()), freeze_requested_by = auth.uid(),
            freeze_started_at = now(), frozen_at = NULL, frozen_by = NULL,
            freeze_duration_ms = NULL, snapshot_xmin = NULL, counts = '{}'::jsonb,
            error = NULL, updated_at = now()
      WHERE tag = p_tag;
   ELSE
-    INSERT INTO dr_releases (tag, state, components, notes, created_by, freeze_requested_by, freeze_started_at)
-    VALUES (p_tag, 'freezing', p_components, p_notes, auth.uid(), auth.uid(), now());
+    INSERT INTO dr_releases (tag, state, components, notes, scope, field, version_label,
+                             created_by, freeze_requested_by, freeze_started_at)
+    VALUES (p_tag, 'freezing', p_components, p_notes, v_scope, v_field, p_version_label,
+            auth.uid(), auth.uid(), now());
   END IF;
 
   IF NOT p_inline AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
@@ -12527,16 +12549,17 @@ BEGIN
 
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag;
   RETURN jsonb_build_object('tag', r.tag, 'state', r.state, 'mode', v_mode,
+                            'scope', r.scope, 'field', r.field, 'version_label', r.version_label,
                             'components', r.components, 'counts', r.counts, 'error', r.error,
                             'freeze_started_at', r.freeze_started_at, 'frozen_at', r.frozen_at,
                             'freeze_duration_ms', r.freeze_duration_ms);
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean) IS 'Start a data-release freeze (P4a; `campfire dr freeze`). Admin or service_role. Validates the tag and components, refuses while a deploy lease is live or the tag is published, writes the dr_releases row in state freezing and schedules a one-shot pg_cron job for dr_freeze_job (D-P4-1); runs it inline where pg_cron is absent or when p_inline. Returns the row summary.';
+COMMENT ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) IS 'Start a data-release freeze (P4a; `campfire dr freeze`). Admin or service_role. Validates the tag and components (one scope per release: nirspec with its photometry, or one nircam/<field>), refuses while a deploy lease is live or the tag is published, writes the dr_releases row in state freezing with its scope, field and the optional version label, and schedules a one-shot pg_cron job for dr_freeze_job (D-P4-1); runs it inline where pg_cron is absent or when p_inline. Returns the row summary.';
 
-REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) TO authenticated, service_role;
 
 
 -- `campfire dr purge <tag>`: delete an unpublished release and every frozen
@@ -12960,8 +12983,10 @@ BEGIN
     END IF;
     RETURN jsonb_build_object('inserted', false);
   END IF;
+  -- field / filter: a NIRCam field release's files (mosaics and field products)
+  -- are retained too, and carry them like the archive pass's rows do
   INSERT INTO storage_objects (backend, bucket, storage_key, root, status, content_hash, size_bytes, stored_size_bytes,
-                               content_type, product_type, instrument, observation, spectrum_id, program_slug,
+                               content_type, product_type, instrument, observation, field, filter, spectrum_id, program_slug,
                                deployment_id, cfpipe_version, archived_from_key, archived_at, archived_by_deployment,
                                uploaded_by, updated_at)
   VALUES (COALESCE(p_row->>'backend', 'osn'), COALESCE(p_row->>'bucket', 'data'), v_key, 'archive', 'archived',
@@ -12969,6 +12994,7 @@ BEGIN
           COALESCE(p_row->>'content_type', 'application/octet-stream'), p_row->>'product_type',
           p_row->>'instrument',
           (SELECT o.name FROM observations o WHERE o.name = p_row->>'observation'),
+          p_row->>'field', p_row->>'filter',
           p_row->>'spectrum_id', p_row->>'program_slug',
           (SELECT d.id FROM deployments d WHERE d.id = (p_row->>'deployment_id')::integer),
           p_row->>'cfpipe_version', p_row->>'archived_from_key', now(), NULL, auth.uid(), now())
@@ -14804,7 +14830,7 @@ REVOKE ALL ON FUNCTION public.dr_require_admin() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_cron_unschedule(p_tag text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_parse_components(p_components jsonb) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_freeze_job(p_tag text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(p_tag text, p_components jsonb, p_notes text, p_inline boolean) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(p_tag text, p_components jsonb, p_notes text, p_inline boolean, p_version_label text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_purge_release(p_tag text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_export_begin(p_tag text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_bytes_pending(p_tag text, p_after text, p_limit integer, p_include_failed boolean, p_prefix text) FROM PUBLIC, anon;

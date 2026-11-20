@@ -5416,7 +5416,7 @@ REFRESH MATERIALIZED VIEW public.mv_filter_options;
 REFRESH MATERIALIZED VIEW public.mv_programs_overview;
 
 -- ============================================
--- 13. Data release fixture (P4a): DR-seed, frozen by the real freeze
+-- 13. Data release fixtures (P4a): DR-seed (NIRSpec) and <field>-v0.1, frozen by the real freeze
 -- ============================================
 
 -- objects.search_text is trigger-maintained on the live site; the sampled
@@ -5424,15 +5424,15 @@ REFRESH MATERIALIZED VIEW public.mv_programs_overview;
 -- (the browsing-mode harness searches it on both sides)
 SELECT public.recompute_object_search_text();
 
-INSERT INTO public.dr_releases (tag, state, components, created_by, freeze_started_at, notes)
+INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
 SELECT 'DR-seed', 'freezing',
        (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL
-         SELECT DISTINCT 'nircam/' || field FROM public.nircam_images WHERE deploy_status = 'published' UNION ALL
          -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)
          SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name
          FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id
          WHERE o.is_active AND o.has_published_spectrum) x),
-       '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded catalog frozen as a published release.';
+       'nirspec', 'seed',
+       '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded NIRSpec catalog frozen as a published release.';
 SELECT public.dr_freeze_job('DR-seed');
 UPDATE public.dr_releases SET state = 'published', published_at = now(),
        published_by = '11111111-1111-1111-1111-111111111111' WHERE tag = 'DR-seed' AND state = 'frozen';
@@ -5440,6 +5440,27 @@ DO $$ BEGIN
   IF (SELECT state FROM public.dr_releases WHERE tag = 'DR-seed') <> 'published' THEN
     RAISE EXCEPTION 'seed: DR-seed freeze failed: %', (SELECT error FROM public.dr_releases WHERE tag = 'DR-seed');
   END IF;
+END $$;
+
+-- A release has one scope, so each seeded NIRCam field is its own release
+-- (<field>-v0.1), frozen by the same real freeze.
+DO $$
+DECLARE
+  f text;
+  t text;
+BEGIN
+  FOR f IN SELECT DISTINCT field FROM public.nircam_images WHERE deploy_status = 'published' ORDER BY 1 LOOP
+    t := f || '-v0.1';
+    INSERT INTO public.dr_releases (tag, state, components, scope, field, version_label, created_by, freeze_started_at, notes)
+    VALUES (t, 'freezing', jsonb_build_array('nircam/' || f), 'nircam', f, 'v0.1',
+            '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded NIRCam field frozen as a published release.');
+    PERFORM public.dr_freeze_job(t);
+    UPDATE public.dr_releases SET state = 'published', published_at = now(),
+           published_by = '11111111-1111-1111-1111-111111111111' WHERE tag = t AND state = 'frozen';
+    IF (SELECT state FROM public.dr_releases WHERE tag = t) <> 'published' THEN
+      RAISE EXCEPTION 'seed: % freeze failed: %', t, (SELECT error FROM public.dr_releases WHERE tag = t);
+    END IF;
+  END LOOP;
 END $$;
 
 -- ============================================

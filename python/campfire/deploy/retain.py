@@ -7,7 +7,11 @@ straight to the bucket with boto3 and never pass through that route, so the
 same gate runs here, client side, right before ``upload_files_direct``. The
 semantics are the route's, kept deliberately in step:
 
-* only the six retained NIRSpec finals/sidecars (decision D-P2-1);
+* only the retained product types: the six NIRSpec finals/sidecars (decision
+  D-P2-1) and the files of a NIRCam field release (mosaics and the field
+  products the freeze lists), since a field release is frozen, archived and
+  published in one command and a deploy of the field in between must not
+  destroy a frozen file;
 * skip new keys, true no-op re-uploads and provisional (etag) registry hashes;
 * only objects whose current bytes a data release has frozen and not yet
   archived (``retain_required_hashes``; decision D-P2-4, plan §9a): the
@@ -41,13 +45,17 @@ from typing import Iterable, Optional
 from campfire_layout import LayoutError, archive_key, key_for_parsed, parse_key
 
 RETAINED_PRODUCT_TYPES = frozenset({
+    # the NIRSpec finals and sidecars
     'nirspec_spec', 'spectrum_json', 'spectrum_1d_json',
     'zfit', 'nirspec_lines', 'nirspec_lines_json',
+    # the files of a NIRCam field release (dr_freeze_job's field members)
+    'nircam_mosaic', 'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
+    'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
 })
 
 _ROW_COLUMNS = (
     'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, '
-    'product_type, instrument, observation, spectrum_id, program_slug, '
+    'product_type, instrument, observation, field, filter, spectrum_id, program_slug, '
     'deployment_id, cfpipe_version, updated_at'
 )
 
@@ -97,8 +105,8 @@ def plan_retain(tasks: Iterable, client) -> list[RetainDecision]:
     ``expected_old_hash`` / ``new_hash`` as stamped by ``plan_push``).
     """
     tasks = list(tasks)
-    # The key names its product type, so non-retained kinds (exposures, rate
-    # files, mosaics: the bulk of a big push) are decided without a lookup.
+    # The key names its product type, so non-retained kinds (exposures and
+    # rate files: the bulk of a big push) are decided without a lookup.
     canonical: dict[str, Optional[str]] = {}
     kind: dict[str, Optional[str]] = {}
     for t in tasks:
@@ -208,7 +216,9 @@ def execute_retain(decision: RetainDecision, *, s3, bucket: str, client,
         'size_bytes': row.get('size_bytes'), 'stored_size_bytes': row.get('stored_size_bytes'),
         'content_type': row.get('content_type') or 'application/octet-stream',
         'product_type': row['product_type'], 'instrument': row.get('instrument'),
-        'observation': row.get('observation'), 'spectrum_id': row.get('spectrum_id'),
+        'observation': row.get('observation'),
+        'field': row.get('field'), 'filter': row.get('filter'),
+        'spectrum_id': row.get('spectrum_id'),
         'program_slug': row.get('program_slug'), 'deployment_id': row.get('deployment_id'),
         'cfpipe_version': row.get('cfpipe_version'),
         'archived_from_key': row['storage_key'], 'archived_at': ts,

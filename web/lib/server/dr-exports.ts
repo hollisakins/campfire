@@ -48,9 +48,19 @@ export interface DrReleaseRow {
   doi: string | null;
   notes: string | null;
   known_issues: string | null;
+  /** One scope per release: the NIRSpec catalog, or one NIRCam field (named in
+   * `field`). Null only on a row that predates the rule. */
+  scope?: 'nirspec' | 'nircam' | null;
+  field?: string | null;
+  /** The version shown to users ("v1.3"); the tag is the key and is never
+   * parsed back into its parts. */
+  version_label?: string | null;
   /** The release page document (P6b-3), when the row was read with it. */
   page_md?: string | null;
 }
+
+const RELEASE_COLUMNS =
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues, scope, field, version_label';
 
 /** A field-level component name (nircam/<field>, photometry/<field>/<catalog>). */
 export function isComponentScope(scope: string): boolean {
@@ -98,9 +108,7 @@ export async function fetchRelease(
 ): Promise<DrReleaseRow | null> {
   const { data, error } = await supabase
     .from('dr_releases')
-    .select(
-      'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues',
-    )
+    .select(RELEASE_COLUMNS)
     .eq('tag', tag)
     .maybeSingle();
   if (error) throw new Error(`dr_releases lookup failed: ${error.message}`);
@@ -117,9 +125,7 @@ export async function fetchVisibleReleases(
 ): Promise<DrReleaseRow[]> {
   let query = supabase
     .from('dr_releases')
-    .select(
-      'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues',
-    )
+    .select(RELEASE_COLUMNS)
     .order('frozen_at', { ascending: false, nullsFirst: false })
     .order('tag');
   if (!isAdmin) query = query.eq('state', 'published');
@@ -144,8 +150,11 @@ export async function fetchLedger(
 }
 
 /**
- * The newest published release (by `published_at`), or null: the `latest_dr`
- * of /api/v1/auth/whoami (P5-3), which the sync tail announces.
+ * The newest published NIRSpec release (by `published_at`), or null: the
+ * `latest_dr` of /api/v1/auth/whoami (P5-3), which the sync tail announces
+ * with a `campfire pull spec --dr` hint. A NIRCam field release is not "the
+ * latest data release" for that purpose: it holds no spectra, and field
+ * releases are discovered on the web.
  */
 export async function fetchLatestPublishedRelease(
   supabase: SupabaseClient,
@@ -154,6 +163,7 @@ export async function fetchLatestPublishedRelease(
     .from('dr_releases')
     .select('tag, doi, published_at')
     .eq('state', 'published')
+    .eq('scope', 'nirspec')
     .order('published_at', { ascending: false, nullsFirst: false })
     .limit(1)
     .maybeSingle();

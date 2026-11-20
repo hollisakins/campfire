@@ -188,11 +188,15 @@ def test_archive_rejected_hashes_and_products():
 
 
 def test_dr_tree_helpers(tmp_path):
-    assert L.is_dr_tag("DR2026.1") and not L.is_dr_tag("2026.1") and not L.is_dr_tag("DR2026")
-    assert L.dr_dir("DR2026.1", root=tmp_path) == tmp_path / "dr" / "DR2026.1"
+    # the pattern the database enforces: a release is named by scope and version
+    for tag in ("cosmos-v1.3", "goods-n-v1.0", "nirspec-v1.0", "DR2026.1"):
+        assert L.is_dr_tag(tag), tag
+    for tag in ("v", "_x", "-x", "has space", "a/b", "x" * 65, ""):
+        assert not L.is_dr_tag(tag), tag
+    assert L.dr_dir("cosmos-v1.3", root=tmp_path) == tmp_path / "dr" / "cosmos-v1.3"
     assert L.roots(tmp_path).dr == tmp_path / "dr"
     with pytest.raises(LayoutError):
-        L.dr_dir("nope", root=tmp_path)
+        L.dr_dir("no/pe", root=tmp_path)
 
 
 def test_live_parses_default_to_live_root():

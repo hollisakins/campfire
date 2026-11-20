@@ -46,9 +46,12 @@ BEGIN
    WHERE m.tag = 'DR-seed' AND m.spectrum_id = sname AND m.product_type = 'nirspec_spec' LIMIT 1;
   IF mkey IS NULL THEN RAISE EXCEPTION 'seed: DR-seed has no manifest row for %', sname; END IF;
   SELECT m.storage_key, m.content_hash INTO mos_key, mos_hash
-    FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.program_slug IS NULL AND m.product_type = 'nircam_mosaic'
+    FROM dr_manifest m
+   -- (a release has one scope: mosaics are members of their field's release)
+   WHERE m.tag IN (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published')
+     AND m.program_slug IS NULL AND m.product_type = 'nircam_mosaic'
      AND m.content_hash ~ '^sha256:[0-9a-f]{64}$' LIMIT 1;
-  IF mos_key IS NULL THEN RAISE EXCEPTION 'seed: DR-seed has no mosaic manifest row with a hash'; END IF;
+  IF mos_key IS NULL THEN RAISE EXCEPTION 'seed: no field release has a mosaic manifest row with a hash'; END IF;
 
   -- ------------------------------------------------------------------ 1.
   got := identify_files(jsonb_build_array(jsonb_build_object('sha256', fhash, 'science_hash', shash)), ARRAY[prog], false);

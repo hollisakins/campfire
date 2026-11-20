@@ -251,3 +251,45 @@ def test_gate_touches_nothing_for_an_unreferenced_overwrite():
 
 def test_gate_with_no_tasks_asks_nothing():
     assert R.retain_before_direct_upload([], client=None, s3=None, bucket='b') == []
+
+
+# ---------------------------------------------------------------------------
+# NIRCam field releases: a frozen mosaic or field product is retained too
+# ---------------------------------------------------------------------------
+
+LIVE_MOSAIC = 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz'
+LIVE_LAYOUT = 'data/products/nircam/cosmos/cosmos_layout.png'
+LIVE_NIRCAM_EXPOSURE = 'data/products/nircam/cosmos/f444w/jw01727028001_04101_00003_nrcalong.fits'
+
+
+def _mosaic_row(**over):
+    return _row(**{**dict(storage_key=LIVE_MOSAIC, product_type='nircam_mosaic', instrument='nircam',
+                          observation=None, spectrum_id=None, program_slug=None,
+                          field='cosmos', filter='f444w', stored_size_bytes=400,
+                          content_type='application/gzip'), **over})
+
+
+def test_plan_retains_a_frozen_mosaic_and_field_product_but_not_an_exposure():
+    rows = [_mosaic_row(),
+            _mosaic_row(id=2, storage_key=LIVE_LAYOUT, product_type='nircam_layout', filter=None,
+                        stored_size_bytes=None, content_type='image/png')]
+    db = FakeDB(rows, required=(SHA_A,))
+    ds = R.plan_retain([_task(LIVE_MOSAIC, new=SHA_B), _task(LIVE_LAYOUT, new=SHA_B),
+                        _task(LIVE_NIRCAM_EXPOSURE, new=SHA_B)], db)
+    assert [d.action for d in ds] == ['retain', 'retain', 'skip-type']
+    # the archive key keeps the mosaic's gzipped cloud name under its content hash
+    assert ds[0].archive_key == (
+        f"archive/{'a' * 64}/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz")
+    assert ds[1].archive_key == f"archive/{'a' * 64}/products/nircam/cosmos/cosmos_layout.png"
+
+
+def test_an_unreferenced_mosaic_is_overwritten_as_before():
+    db = FakeDB([_mosaic_row()], required=())
+    [d] = R.plan_retain([_task(LIVE_MOSAIC, new=SHA_B)], db)
+    assert d.action == 'skip-unreferenced'
+
+
+def test_a_retained_mosaic_keeps_its_field_and_filter_on_the_archive_row():
+    assert 'field' in R._ROW_COLUMNS and 'filter' in R._ROW_COLUMNS
+    assert {'nircam_mosaic', 'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
+            'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook'} <= R.RETAINED_PRODUCT_TYPES

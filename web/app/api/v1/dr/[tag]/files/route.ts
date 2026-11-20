@@ -91,6 +91,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
     return NextResponse.json(
       {
         tag: release.tag,
+        scope: release.scope ?? null,
+        field: release.field ?? null,
+        version_label: release.version_label ?? null,
         state: release.state,
         format_version: release.dr_format_version,
         components: release.components,

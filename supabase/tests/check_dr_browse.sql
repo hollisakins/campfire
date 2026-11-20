@@ -45,9 +45,12 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 GRANT EXECUTE ON FUNCTION pg_temp.zzz_browse_as(uuid, text, text) TO authenticated;
 
--- compare live vs DR-seed for every principal; `p_strip` removes keys that
--- legitimately differ before comparing (a jsonb path list)
-CREATE FUNCTION pg_temp.zzz_same(p_label text, p_sql text, p_strip text[] DEFAULT '{}', p_assert text DEFAULT NULL) RETURNS void
+-- compare live vs a release for every principal; `p_strip` removes keys that
+-- legitimately differ before comparing (a jsonb path list). A release has one
+-- scope, so the catalog cases browse DR-seed (the default) and the NIRCam
+-- cases pass the seeded field's release as `p_tag`.
+CREATE FUNCTION pg_temp.zzz_same(p_label text, p_sql text, p_strip text[] DEFAULT '{}', p_assert text DEFAULT NULL,
+                                 p_tag text DEFAULT 'DR-seed') RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
   who record; live text; frozen text; k text; lj jsonb; fj jsonb; ok boolean;
@@ -55,7 +58,7 @@ BEGIN
   FOR who IN SELECT u.id, u.email FROM auth.users u
              WHERE u.email IN ('admin@campfire.dev', 'user@campfire.dev', 'viewer@campfire.dev') ORDER BY u.email LOOP
     live := pg_temp.zzz_browse_as(who.id, NULL, p_sql);
-    frozen := pg_temp.zzz_browse_as(who.id, 'DR-seed', p_sql);
+    frozen := pg_temp.zzz_browse_as(who.id, p_tag, p_sql);
     IF live LIKE 'ERR:%' OR frozen LIKE 'ERR:%' THEN
       RAISE EXCEPTION '% as %: live=% frozen=%', p_label, who.email, left(live, 300), left(frozen, 300);
     END IF;
@@ -86,7 +89,7 @@ BEGIN
         length(live), left(live, 400), length(frozen), left(frozen, 400);
     END IF;
   END LOOP;
-  RAISE NOTICE 'OK %: identical live / DR-seed for admin, user, viewer', p_label;
+  RAISE NOTICE 'OK %: identical live / % for admin, user, viewer', p_label, p_tag;
 END $$;
 
 -- ---------------------------------------------------------------- readers
@@ -281,10 +284,15 @@ DO $$
 DECLARE
   usr uuid := (SELECT id FROM auth.users WHERE email = 'user@campfire.dev');
   adm uuid := (SELECT id FROM auth.users WHERE email = 'admin@campfire.dev');
-  fld text := (SELECT ni.field FROM dr_nircam_images ni WHERE ni.tag = 'DR-seed' LIMIT 1);
+  -- the seeded field release (a NIRCam release is one field)
+  ftag text := (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1);
+  fld text := (SELECT r.field FROM dr_releases r WHERE r.tag = ftag);
   k text := 'data/products/nircam/zzz/layout/zzz_layout_live.png';
   q1 text; q2 text; got text;
 BEGIN
+  IF ftag IS NULL OR NOT EXISTS (SELECT 1 FROM dr_nircam_images ni WHERE ni.tag = ftag) THEN
+    RAISE EXCEPTION 'seed: no published NIRCam field release with frozen mosaics';
+  END IF;
   IF EXISTS (SELECT 1 FROM storage_objects so WHERE so.product_type = 'nircam_layout' AND so.field = fld AND so.status = 'active') THEN
     RAISE EXCEPTION 'the seed carries an active layout for %; adapt this case', fld;
   END IF;
@@ -296,13 +304,16 @@ BEGIN
   IF got IS DISTINCT FROM k THEN RAISE EXCEPTION 'live get_nircam_fields should hand out the new layout key, got %', got; END IF;
   got := pg_temp.zzz_browse_as(adm, NULL, q2);
   IF got IS DISTINCT FROM k THEN RAISE EXCEPTION 'live get_nircam_field_summary should hand out the new layout key, got %', got; END IF;
+  got := pg_temp.zzz_browse_as(usr, ftag, q1);
+  IF got = k THEN RAISE EXCEPTION 'get_nircam_fields under % hands out the LIVE layout key', ftag; END IF;
+  got := pg_temp.zzz_browse_as(adm, ftag, q1);
+  IF got = k THEN RAISE EXCEPTION 'get_nircam_fields under % (admin) hands out the LIVE layout key', ftag; END IF;
+  got := pg_temp.zzz_browse_as(usr, ftag, q2);
+  IF got = k THEN RAISE EXCEPTION 'get_nircam_field_summary under % hands out the LIVE layout key', ftag; END IF;
+  -- a release of the other scope holds no NIRCam rows at all
   got := pg_temp.zzz_browse_as(usr, 'DR-seed', q1);
-  IF got = k THEN RAISE EXCEPTION 'get_nircam_fields under DR-seed hands out the LIVE layout key'; END IF;
-  got := pg_temp.zzz_browse_as(adm, 'DR-seed', q1);
-  IF got = k THEN RAISE EXCEPTION 'get_nircam_fields under DR-seed (admin) hands out the LIVE layout key'; END IF;
-  got := pg_temp.zzz_browse_as(usr, 'DR-seed', q2);
-  IF got = k THEN RAISE EXCEPTION 'get_nircam_field_summary under DR-seed hands out the LIVE layout key'; END IF;
-  RAISE NOTICE 'OK layout: the live layout key of % is served live and never under DR-seed (manifest: %)', fld, coalesce(got, 'none archived yet');
+  IF got IS DISTINCT FROM '<null>' THEN RAISE EXCEPTION 'get_nircam_fields under the NIRSpec release DR-seed lists %: %', fld, got; END IF;
+  RAISE NOTICE 'OK layout: the live layout key of % is served live and never under % (manifest: %)', fld, ftag, coalesce(got, 'none archived yet');
 END $$;
 ROLLBACK TO SAVEPOINT layout;
 
@@ -382,9 +393,11 @@ BEGIN
   -- a release holds published mosaics only, so the seed's draft images are
   -- dropped for the comparison (rolled back with the transaction)
   DELETE FROM nircam_images WHERE deploy_status <> 'published';
-  PERFORM pg_temp.zzz_same('nircam fields', 'SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_nircam_fields() r)::text');
+  PERFORM pg_temp.zzz_same('nircam fields', 'SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_nircam_fields() r)::text',
+                           p_tag => (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1));
   PERFORM pg_temp.zzz_same('nircam field summary', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_nircam_field_summary(%L) r)::text',
-                                                          (SELECT ni.field FROM nircam_images ni WHERE ni.deploy_status = 'published' LIMIT 1)));
+                                                          (SELECT r.field FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1)),
+                           p_tag => (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1));
   PERFORM pg_temp.zzz_same('csv objects', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_csv_export_objects(p_program_slugs => %s, p_page_size => 50) r)::text', aps));
   PERFORM pg_temp.zzz_same('csv spectra', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_csv_export_spectra(p_program_slugs => %s, p_page_size => 50) r)::text', aps));
   PERFORM pg_temp.zzz_same('observation manifest', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_observation_manifest(%L, %s, false) r)::text', obs, aps));

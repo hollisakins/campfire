@@ -214,7 +214,10 @@ export function archiveHex(contentHash: string): string {
   if (!SHA256_HEX.test(hex)) throw new LayoutError(`not a sha256 content hash: '${contentHash}'`);
   return hex;
 }
-const DR_TAG = /^DR\d{4}\.\d+$/;
+// The release tag as the database accepts it (dr_enqueue_freeze): a release is
+// named by its scope and version (cosmos-v1.3, nirspec-v1.0); the older
+// DR<year>.<n> form matches too. Mirrors campfire_layout.paths._DR_TAG.
+const DR_TAG = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
 
 export interface ParsedKey {
   productType: string;

@@ -119,3 +119,141 @@ def test_fetch_next_step_never_raises():
         def table(self, name):
             raise RuntimeError('network down')
     assert D.fetch_next_step(Broken(), TAG) is None
+
+
+# ---------------------------------------------------------------------------
+# dr release: one scope, named by its version, freeze -> archive -> export -> publish
+# ---------------------------------------------------------------------------
+
+class _Release(_Steps):
+    """`_Steps` plus what `dr release` adds: the version label on the freeze,
+    the comparison with the field's previous release, and the publish."""
+
+    def __init__(self, monkeypatch, *, release=None, previous=None, old=None, new=None,
+                 configs=None, busy=0):
+        super().__init__(monkeypatch, release=release)
+        self.busy = busy
+        monkeypatch.setattr(main_cli, '_check_conditional_put', lambda s3, say: None)
+        monkeypatch.setattr('time.sleep', lambda s: None)
+
+        def enqueue(sb, tag, components, notes=None, inline=False, version_label=None):
+            if self.busy:
+                self.busy -= 1
+                raise RuntimeError('a deploy is in progress (live deploy lease); wait for it')
+            self.order.append(('freeze', tag, tuple(components), version_label, notes))
+            return {'tag': tag, 'state': 'frozen'}
+        monkeypatch.setattr(D, 'enqueue_freeze', enqueue)
+        monkeypatch.setattr(D, 'previous_field_release', lambda sb, field, before_tag=None: previous)
+        hashes = {(previous or {}).get('tag'): old or {}}
+        monkeypatch.setattr(D, 'manifest_hashes', lambda sb, tag, **kw: hashes.get(tag, new or {}))
+        monkeypatch.setattr(D, 'frozen_field_config',
+                            lambda sb, tag, field: (configs or {}).get(tag, {'tangent_point': [1, 2]}))
+        monkeypatch.setattr(D, 'purge_release', lambda sb, tag: self.order.append(('purge', tag)) or {})
+
+        def publish(sb, tag, doi=None, known_issues=None):
+            self.order.append(('publish', tag, doi))
+            return {'tag': tag, 'state': 'published'}
+        monkeypatch.setattr(D, 'publish_release', publish)
+
+
+def _release(*args, input=None):
+    return CliRunner().invoke(main_cli.cli, ['dr', 'release', *args], input=input)
+
+
+PREV = {'tag': 'cosmos-v1.2', 'scope': 'nircam', 'field': 'cosmos', 'version_label': 'v1.2'}
+K = 'data/products/nircam/cosmos/f444w/mosaic_a_sci.fits.gz'
+K2 = 'data/products/nircam/cosmos/f410m/mosaic_a_sci.fits.gz'
+
+
+def test_release_names_the_nirspec_release_by_its_version(monkeypatch):
+    steps = _Release(monkeypatch)
+    res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', '--yes', '--doi', '10.1/x')
+    assert res.exit_code == 0, res.output
+    assert steps.order == [('freeze', 'nirspec-v1.0', ('nirspec',), 'v1.0', 'first'),
+                           'archive', 'export', ('publish', 'nirspec-v1.0', '10.1/x')]
+    assert 'NIRSpec data release v1.0' in res.output
+    assert '1/4 Freezing' in res.output and '4/4 Publishing' in res.output
+
+
+def test_release_of_a_field_reports_what_changed_since_the_previous_one(monkeypatch):
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a'},
+                     new={K: 'sha256:a', K2: 'sha256:b'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'added F410M', '--yes')
+    assert res.exit_code == 0, res.output
+    assert steps.order[0] == ('freeze', 'cosmos-v1.3', ('nircam/cosmos',), 'v1.3', 'added F410M')
+    assert steps.order[-1] == ('publish', 'cosmos-v1.3', None)
+    assert 'since COSMOS-v1.2' in res.output and '1 added  (f410m: 1)' in res.output
+    assert 'NIRCam / COSMOS: Release v1.3' in res.output
+
+
+def test_release_of_a_field_is_refused_when_nothing_changed(monkeypatch):
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:a'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 1 and 'nothing changed since COSMOS-v1.2' in res.output
+    # the frozen rows are removed and nothing is archived or published
+    assert steps.order == [('freeze', 'cosmos-v1.3', ('nircam/cosmos',), 'v1.3', 'x'),
+                           ('purge', 'cosmos-v1.3')]
+
+
+def test_a_regridded_field_asks_before_releasing_a_minor(monkeypatch):
+    configs = {'cosmos-v1.2': {'tangent_point': [1, 2], 'A1': {'30mas': {'crpix': [1, 1]}}},
+               'cosmos-v1.3': {'tangent_point': [1, 2], 'A1': {'30mas': {'crpix': [9, 9]}}}}
+    kw = dict(previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'}, configs=configs)
+
+    steps = _Release(monkeypatch, **kw)
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', input='n\n')
+    assert res.exit_code == 1 and 'tile definitions of cosmos changed' in res.output
+    assert 'archive' not in steps.order
+
+    # a new major is the right name for a new grid: no question asked
+    steps = _Release(monkeypatch, **{**kw, 'configs': {**configs, 'cosmos-v2.0': configs['cosmos-v1.3']}})
+    res = _release('--field', 'cosmos', '--tag', 'v2.0', '--notes', 'x', '--yes')
+    assert res.exit_code == 0 and 'tile definitions' not in res.output
+    assert steps.order[-1] == ('publish', 'cosmos-v2.0', None)
+
+
+def test_a_resumed_release_is_not_compared_or_refrozen(monkeypatch):
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'copying'},
+                     previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:a'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 0, res.output
+    assert steps.order == ['archive', 'export', ('publish', 'cosmos-v1.3', None)]
+
+
+def test_release_waits_for_a_running_deploy(monkeypatch):
+    steps = _Release(monkeypatch, busy=2)
+    res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'x', '--yes')
+    assert res.exit_code == 0, res.output
+    assert res.output.count('waiting') == 2 and steps.order[0][0] == 'freeze'
+
+
+def test_release_takes_exactly_one_scope_and_real_notes(monkeypatch):
+    steps = _Release(monkeypatch)
+    assert _release('--tag', 'v1.0', '--notes', 'x').exit_code == 2
+    assert _release('--nirspec', '--field', 'cosmos', '--tag', 'v1.0', '--notes', 'x').exit_code == 2
+    assert _release('--field', 'cosmos', '--photometry', 'cosmos/C', '--tag', 'v1', '--notes', 'x').exit_code == 2
+    assert _release('--nirspec', '--tag', 'v1.0', '--notes', '  ').exit_code == 2
+    assert _release('--nirspec', '--tag', 'bad tag', '--notes', 'x').exit_code == 2
+    assert steps.order == []
+
+
+def test_release_labels_never_show_a_bare_version():
+    assert D.release_key('v1.3', field='goods-n') == 'goods-n-v1.3'
+    assert D.release_key('v1.0') == 'nirspec-v1.0'
+    row = {'tag': 'goods-n-v1.3', 'scope': 'nircam', 'field': 'goods-n', 'version_label': 'v1.3'}
+    assert D.release_label(row) == 'NIRCam / GOODS-N: Release v1.3'
+    assert D.release_label(row, short=True) == 'GOODS-N-v1.3'
+    assert D.release_label({'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'version_label': 'v1.0'}) == \
+        'NIRSpec data release v1.0'
+    # a release that predates the labels is named by its tag
+    assert D.release_label({'tag': 'DR2026.1', 'scope': 'nirspec'}) == 'DR2026.1'
+    assert (D.version_major('v1.3'), D.version_major('v10'), D.version_major('seed')) == ('1', '10', None)
+
+
+def test_tiling_ignores_everything_but_the_grids():
+    base = {'tangent_point': [1, 2], 'filters': ['f444w'], 'bkg': {'n_iterations': 3},
+            'A1': {'30mas': {'crpix': [1, 1], 'naxis': [5, 5]}}}
+    assert D.tiling_of(base) == D.tiling_of({**base, 'filters': ['f444w', 'f410m'],
+                                             'bkg': {'n_iterations': 9}})
+    assert D.tiling_of(base) != D.tiling_of({**base, 'A1': {'30mas': {'crpix': [2, 1], 'naxis': [5, 5]}}})
+    assert D.tiling_of(base) != D.tiling_of({**base, 'B1': {'corners': [[0, 0]]}})

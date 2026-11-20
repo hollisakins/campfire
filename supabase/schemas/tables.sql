@@ -1693,14 +1693,24 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     -- dr_manifest rows of component 'page' under dr/<tag>/page/.
     "page_md" "text",
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    -- One scope per release (set by dr_enqueue_freeze from the components):
+    -- 'nirspec' is the spectroscopic catalog with its photometry components,
+    -- 'nircam' is exactly one field (named in "field"). NULL only on rows that
+    -- predate the rule.
+    "scope" "text",
+    "field" "text",
+    -- The version the reducer gave ("v1.3"), for display: the tag is the key
+    -- ("cosmos-v1.3") and is never parsed back into its parts.
+    "version_label" "text",
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
+    CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'nircam'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),
     CONSTRAINT "dr_releases_state_check" CHECK (("state" = ANY (ARRAY['draft'::"text", 'freezing'::"text", 'frozen'::"text", 'failed'::"text", 'exporting'::"text", 'exported'::"text", 'copying'::"text", 'ready'::"text", 'purging'::"text", 'published'::"text", 'withdrawn'::"text"])))
 );
 
 ALTER TABLE "public"."dr_releases" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag with the freeze/export/byte-pass state machine, provenance (who, when, snapshot xmin, counts) and the publication fields. Readable by authenticated non-link accounts once published, by admins always; written only through the dr_* RPCs.';
+COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag with the freeze/export/byte-pass state machine, provenance (who, when, snapshot xmin, counts) and the publication fields. A release has one scope: the NIRSpec catalog (scope nirspec) or one NIRCam field (scope nircam, field); version_label is the version shown to users. Readable by authenticated non-link accounts once published, by admins always; written only through the dr_* RPCs.';
 
 -- ---------------------------------------------------------------------------
 -- Frozen catalog tables.

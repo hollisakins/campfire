@@ -11,7 +11,8 @@ import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
  * Retain-on-supersede (data releases).
  *
  * The archive holds exactly the files that releases reference. Before a
- * redeploy overwrites a live NIRSpec final or sidecar whose current bytes a
+ * redeploy overwrites a live NIRSpec final or sidecar, or a file of a NIRCam
+ * field release (a mosaic or field product), whose current bytes a
  * release has frozen but not yet archived (`retain_required_hashes`), those
  * bytes are copied, server side, into the content-addressed archive
  * (`archive/<sha256>/<relpath>`) and an archive registry row is inserted. The
@@ -33,8 +34,11 @@ import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
  * planned against, since nothing depends on its old bytes.
  */
 
-/** Product types retained on redeploy (decision D-P2-1): the six NIRSpec
- * finals/sidecars. Mosaics are archived by the DR freeze only. */
+/** Product types retained on redeploy: the six NIRSpec finals/sidecars
+ * (decision D-P2-1) and the files of a NIRCam field release, the field members
+ * `dr_freeze_job` lists. A field release is frozen, archived and published in
+ * one command; a deploy of the field in between must not destroy a frozen
+ * file. Mirrors `campfire/deploy/retain.py`. */
 export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'nirspec_spec',
   'spectrum_json',
@@ -42,6 +46,12 @@ export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'zfit',
   'nirspec_lines',
   'nirspec_lines_json',
+  'nircam_mosaic',
+  'nircam_expmap',
+  'nircam_expmap_plot',
+  'nircam_layout',
+  'nircam_mosaic_thumbnail',
+  'nircam_mosaic_quicklook',
 ]);
 
 export interface RetainCandidate {
@@ -62,6 +72,8 @@ export interface LiveRow {
   product_type: string;
   instrument: string | null;
   observation: string | null;
+  field?: string | null;
+  filter?: string | null;
   spectrum_id: string | null;
   program_slug: string | null;
   deployment_id: number | null;
@@ -116,7 +128,7 @@ export async function planRetain(
       supabase
         .from('storage_objects')
         .select(
-          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, spectrum_id, program_slug, deployment_id, cfpipe_version, updated_at',
+          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, field, filter, spectrum_id, program_slug, deployment_id, cfpipe_version, updated_at',
         )
         .in('storage_key', chunk)
         .eq('status', 'active')
@@ -231,6 +243,8 @@ export async function executeRetain(
     product_type: row.product_type,
     instrument: row.instrument,
     observation: row.observation,
+    field: row.field ?? null,
+    filter: row.filter ?? null,
     spectrum_id: row.spectrum_id,
     program_slug: row.program_slug,
     deployment_id: row.deployment_id,

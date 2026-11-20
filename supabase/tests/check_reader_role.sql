@@ -250,13 +250,16 @@ END $$;
 -- ============================================================================
 DO $$
 DECLARE
-  tag_pub text; want int; got int; t text;
+  tag_pub text; tag_field text; want int; got int; t text;
   twins text[] := ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
                         'dr_photometry','dr_nircam_images','dr_fields','dr_manifest'];
 BEGIN
-  SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' ORDER BY tag LIMIT 1;
-  IF tag_pub IS NULL THEN
-    RAISE EXCEPTION 'READER 4: the seed carries no published release (DR-seed expected)';
+  -- a release has one scope: the catalog checks read the NIRSpec release,
+  -- the mosaic checks at the end the seeded field's release
+  SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' AND scope = 'nirspec' ORDER BY tag LIMIT 1;
+  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'nircam' ORDER BY tag LIMIT 1;
+  IF tag_pub IS NULL OR tag_field IS NULL THEN
+    RAISE EXCEPTION 'READER 4: the seed should carry a published NIRSpec release (DR-seed) and a field release, got % / %', tag_pub, tag_field;
   END IF;
   -- the release row itself
   IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> 1 THEN
@@ -335,10 +338,28 @@ BEGIN
     got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM %I WHERE tag = %L$q$, t, tag_pub));
     IF got <> 0 THEN RAISE EXCEPTION 'READER 4 %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;
-  IF pg_temp.zzz_rr_count('SELECT count(*) FROM dr_releases') <> 0 THEN
+  IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> 0 THEN
     RAISE EXCEPTION 'READER 4: a withdrawn release is listed';
   END IF;
   UPDATE dr_releases SET state = 'published' WHERE tag = tag_pub;
+
+  -- the field release: its published mosaic rows, its field row and its
+  -- members (field products carry no program), and nothing once withdrawn
+  SELECT count(*) INTO want FROM dr_nircam_images WHERE tag = tag_field AND deploy_status = 'published';
+  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_nircam_images WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_nircam_images: reader % vs frozen published %', got, want; END IF;
+  IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_fields WHERE tag = %L$q$, tag_field)) <> 1 THEN
+    RAISE EXCEPTION 'READER 4 dr_fields: the field release should show its one field row';
+  END IF;
+  SELECT count(*) INTO want FROM dr_manifest WHERE tag = tag_field;
+  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_manifest (field): reader % vs frozen %', got, want; END IF;
+  UPDATE dr_releases SET state = 'withdrawn' WHERE tag = tag_field;
+  FOREACH t IN ARRAY ARRAY['dr_nircam_images', 'dr_fields', 'dr_manifest', 'dr_releases'] LOOP
+    got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM %I WHERE tag = %L$q$, t, tag_field));
+    IF got <> 0 THEN RAISE EXCEPTION 'READER 4 %: % row(s) visible of the withdrawn field release', t, got; END IF;
+  END LOOP;
+  UPDATE dr_releases SET state = 'published' WHERE tag = tag_field;
   RAISE NOTICE 'OK 4: % reads as frozen for the reader (manifest through the frozen spectrum, filter options withheld); withdrawn = invisible on all % twins', tag_pub, array_length(twins, 1);
 END $$;
 

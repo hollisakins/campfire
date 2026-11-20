@@ -36,6 +36,9 @@ export async function GET(request: NextRequest) {
       {
         releases: releases.map((r, i) => ({
           tag: r.tag,
+          scope: r.scope ?? null,
+          field: r.field ?? null,
+          version_label: r.version_label ?? null,
           state: r.state,
           format_version: r.dr_format_version,
           components: r.components,

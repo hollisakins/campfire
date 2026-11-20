@@ -11,6 +11,7 @@ the same way ``campfire pull`` does and hands it in.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -192,10 +193,19 @@ def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str
     entries are ``<field>/<catalog_name>`` (``photometry/<field>/<catalog>``).
     Order and duplicates are normalised so the same selection always produces
     the same array.
+
+    A release has one scope: the NIRSpec catalog (with its photometry) or
+    exactly one NIRCam field. The server refuses anything else; the same rule
+    is checked here so the mistake is caught before a request is made.
     """
     out: list[str] = []
     if nirspec:
         out.append('nirspec')
+    if nirspec and fields:
+        raise ValueError('a release has one scope: --nirspec (with --photometry) or one --field, not both')
+    if len(set(fields)) > 1:
+        raise ValueError(f"a NIRCam release covers one field, got {', '.join(sorted(set(fields)))}; "
+                         'release each field on its own')
     for f in sorted(set(fields)):
         out.append(f'nircam/{f}')
     for p in sorted(set(photometry)):
@@ -207,12 +217,51 @@ def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str
     return out
 
 
+_VERSION_LABEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$')
+
+
+def release_key(version: str, *, field: str | None = None) -> str:
+    """The stored tag of a release named by its version alone.
+
+    The reducer types ``--field cosmos --tag v1.3`` or ``--nirspec --tag v1.0``;
+    the tag is the primary key of every frozen table, so the scope goes into
+    it: ``cosmos-v1.3``, ``nirspec-v1.0``. The parts are stored in their own
+    columns too (``field``, ``version_label``) and are never parsed back out.
+    """
+    if not _VERSION_LABEL_RE.match(version or ''):
+        raise ValueError(f"invalid version {version!r} (letters, digits, . _ -; e.g. v1.3)")
+    return f"{field or 'nirspec'}-{version}"
+
+
+def version_major(version: str | None) -> str | None:
+    """The major part of an X.Y version label (``v1.3`` -> ``1``), or None."""
+    m = re.match(r'^v?(\d+)(?:[._-]|$)', version or '')
+    return m.group(1) if m else None
+
+
+def release_label(row: dict, *, short: bool = False) -> str:
+    """How a release is named to people: never a bare version.
+
+    ``short`` is the list form (``COSMOS-v1.3``, ``NIRSpec-v1.0``); the long
+    form is the heading (``NIRCam / COSMOS: Release v1.3``, ``NIRSpec data
+    release v1.0``). A release without a version label is named by its tag.
+    """
+    version, scope, field = row.get('version_label'), row.get('scope'), row.get('field')
+    if not version or scope not in ('nirspec', 'nircam'):
+        return str(row.get('tag'))
+    if scope == 'nircam':
+        name = str(field).upper()
+        return f"{name}-{version}" if short else f"NIRCam / {name}: Release {version}"
+    return f"NIRSpec-{version}" if short else f"NIRSpec data release {version}"
+
+
 def enqueue_freeze(client, tag: str, components: list[str], *, notes: str | None = None,
-                   inline: bool = False) -> dict:
+                   inline: bool = False, version_label: str | None = None) -> dict:
     """Call ``dr_enqueue_freeze``; returns the row summary it answers with."""
-    resp = client.rpc('dr_enqueue_freeze', {
-        'p_tag': tag, 'p_components': components, 'p_notes': notes, 'p_inline': inline,
-    }).execute()
+    params = {'p_tag': tag, 'p_components': components, 'p_notes': notes, 'p_inline': inline}
+    if version_label is not None:
+        params['p_version_label'] = version_label
+    resp = client.rpc('dr_enqueue_freeze', params).execute()
     data = resp.data
     if not isinstance(data, dict):
         raise RuntimeError(f"dr_enqueue_freeze returned an unexpected payload: {data!r}")
@@ -223,7 +272,7 @@ def fetch_release(client, tag: str) -> dict | None:
     """The ``dr_releases`` row for *tag* (admins see every state), or None."""
     resp = (client.table('dr_releases')
             .select('tag,state,components,counts,error,freeze_started_at,frozen_at,'
-                    'freeze_duration_ms,published_at,withdrawn_at,notes')
+                    'freeze_duration_ms,published_at,withdrawn_at,notes,scope,field,version_label')
             .eq('tag', tag).limit(1).execute())
     rows = resp.data or []
     return rows[0] if rows else None
@@ -255,6 +304,92 @@ def wait_for_freeze(client, tag: str, *, poll_seconds: float = 5.0, timeout_seco
         if clock() - t0 > timeout_seconds:
             raise TimeoutError(f"freeze of {tag} still running after {int(timeout_seconds)} s")
         sleep(poll_seconds)
+
+
+def previous_field_release(client, field: str, *, before_tag: str | None = None) -> dict | None:
+    """The newest published release of *field* (other than *before_tag*), or None."""
+    q = (client.table('dr_releases')
+         .select('tag,state,scope,field,version_label,published_at')
+         .eq('scope', 'nircam').eq('field', field).eq('state', 'published')
+         .order('published_at', desc=True).limit(5))
+    for row in q.execute().data or []:
+        if row.get('tag') != before_tag:
+            return row
+    return None
+
+
+def manifest_hashes(client, tag: str, *, page: int = 1000) -> dict[str, str]:
+    """``{storage_key: content_hash}`` of a release's files (``dr_manifest``)."""
+    out: dict[str, str] = {}
+    start = 0
+    while True:
+        lo = start
+        resp = retry_transient(
+            lambda: (client.table('dr_manifest').select('storage_key,content_hash')
+                     .eq('tag', tag).order('storage_key')
+                     .range(lo, lo + page - 1).execute()),
+            what='the release file list')
+        rows = resp.data or []
+        for r in rows:
+            out[r['storage_key']] = r.get('content_hash')
+        if len(rows) < page:
+            return out
+        start += page
+
+
+def diff_manifests(old: dict[str, str], new: dict[str, str]) -> dict[str, list[str]]:
+    """What differs between two releases' file lists, by storage key:
+    ``added`` / ``removed`` / ``changed`` (same key, other content hash).
+    Nothing is assumed to carry forward, so every key of either side is
+    classified."""
+    return {
+        'added': sorted(k for k in new if k not in old),
+        'removed': sorted(k for k in old if k not in new),
+        'changed': sorted(k for k in new if k in old and new[k] != old[k]),
+    }
+
+
+def format_manifest_diff(diff: dict[str, list[str]], *, samples: int = 6) -> list[str]:
+    """Readable lines for :func:`diff_manifests`, counted per filter directory."""
+    lines = []
+    for kind in ('changed', 'added', 'removed'):
+        keys = diff.get(kind) or []
+        if not keys:
+            continue
+        by_dir: dict[str, int] = {}
+        for k in keys:
+            parts = k.split('/')
+            where = parts[-2] if len(parts) > 1 else ''
+            by_dir[where] = by_dir.get(where, 0) + 1
+        shown = ', '.join(f"{d}: {n}" for d, n in sorted(by_dir.items())[:samples])
+        more = '' if len(by_dir) <= samples else f", … ({len(by_dir)} in all)"
+        lines.append(f"  {len(keys):>5,} {kind}  ({shown}{more})")
+    return lines
+
+
+def frozen_field_config(client, tag: str, field: str):
+    """The field's frozen ``fields.config`` (its fields.toml section: tile
+    definitions and all) under *tag*, or None."""
+    rows = (client.table('dr_fields').select('config')
+            .eq('tag', tag).eq('name', field).limit(1).execute().data or [])
+    return rows[0].get('config') if rows else None
+
+
+def tiling_of(config) -> dict:
+    """The part of a field's config that defines its pixel grids: the tangent
+    point and every tile table (a table with ``corners`` or a ``<N>mas``
+    sub-table). A change here means files of the two releases are not on the
+    same grid, which the versioning rule calls a major."""
+    if not isinstance(config, dict):
+        return {}
+    out = {'tangent_point': config.get('tangent_point')}
+    for key, value in config.items():
+        if isinstance(value, dict) and (
+                'corners' in value
+                or any(isinstance(v, dict) and re.fullmatch(r'\d+mas', str(k))
+                       for k, v in value.items())):
+            out[key] = value
+    return out
 
 
 def purge_archive_plan(client, tag: str, *, page: int = 1000) -> list[dict]:
@@ -291,7 +426,9 @@ def purge_release(client, tag: str) -> dict:
 def format_release(row: dict) -> str:
     """One readable block for a ``dr_releases`` row / enqueue summary."""
     counts = row.get('counts') or {}
-    lines = [f"{row.get('tag')}: {row.get('state')}"]
+    named = release_label(row)
+    named = f" ({named})" if named != str(row.get('tag')) else ''
+    lines = [f"{row.get('tag')}{named}: {row.get('state')}"]
     comps = row.get('components') or []
     if comps:
         lines.append(f"  components: {', '.join(str(c) for c in comps)}")

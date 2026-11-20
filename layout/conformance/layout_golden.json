@@ -663,11 +663,33 @@
       "filename": "mosaic_cosmos_f444w_30mas_sci.fits",
       "root_id": "DR2027.12",
       "tree_class": "release"
+    },
+    {
+      "relpath": "dr/goods-n-v1.3/products/nircam/goods-n/f444w/mosaic_nircam_f444w_goods-n_30mas_A1_sci.fits",
+      "product_type": "nircam_mosaic",
+      "scope": {
+        "field": "goods-n",
+        "filt": "f444w"
+      },
+      "filename": "mosaic_nircam_f444w_goods-n_30mas_A1_sci.fits",
+      "root_id": "goods-n-v1.3",
+      "tree_class": "release"
+    },
+    {
+      "relpath": "dr/nirspec-v1.0/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
+      "product_type": "nirspec_spec",
+      "scope": {
+        "obs": "ember_egs_p1"
+      },
+      "filename": "ember_egs_p1_prism_clear_15182_spec.fits",
+      "root_id": "nirspec-v1.0",
+      "tree_class": "release"
     }
   ],
   "dr_rejected_relpaths": [
     "dr/DR2026.1/meta/campfire.db",
-    "dr/2026.1/products/nirspec/ember_egs_p1/x_spec.fits",
+    "dr/_x/products/nirspec/ember_egs_p1/x_spec.fits",
+    "dr/v/products/nirspec/ember_egs_p1/x_spec.fits",
     "dr/DR2026.1/reference/nirspec/ember_egs_p1/redshifts.toml",
     "dr/DR2026.1/products/nirspec/ember_egs_p1/manual_masks/x.reg",
     "dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_summary.ecsv",

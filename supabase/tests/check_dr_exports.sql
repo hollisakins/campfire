@@ -47,25 +47,35 @@ GRANT EXECUTE ON FUNCTION pg_temp.zzz_as(text, uuid, text) TO authenticated;
 
 DO $$
 DECLARE
-  prog text; fld text; got text; n int; n2 int; bad int;
+  prog text; fld text; ftag text; got text; n int; n2 int; bad int;
   k text;
 BEGIN
   -- the direct calls below run as the service role (the builder's identity)
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   -- the seeded program with the most frozen spectra, and the seeded NIRCam field
   SELECT program_slug INTO prog FROM dr_spectra WHERE tag = 'DR-seed' GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
-  SELECT substr(component, 8) INTO fld FROM dr_manifest WHERE tag = 'DR-seed' AND component LIKE 'nircam/%' LIMIT 1;
-  IF prog IS NULL OR fld IS NULL THEN RAISE EXCEPTION 'seed: DR-seed lacks spectra (%) or a nircam component (%)', prog, fld; END IF;
+  -- (a release has one scope: the field's mosaics are their own release)
+  SELECT r.tag, r.field INTO ftag, fld FROM dr_releases r
+   WHERE r.scope = 'nircam' AND EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = r.tag AND m.component = 'nircam/' || r.field)
+   ORDER BY r.tag LIMIT 1;
+  IF prog IS NULL OR fld IS NULL THEN RAISE EXCEPTION 'seed: DR-seed lacks spectra (%) or there is no NIRCam field release (%)', prog, fld; END IF;
+  IF EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.component LIKE 'nircam/%')
+     OR EXISTS (SELECT 1 FROM dr_spectra sp WHERE sp.tag = ftag) THEN
+    RAISE EXCEPTION 'seed: a release mixes scopes (DR-seed carries NIRCam members, or % carries spectra)', ftag;
+  END IF;
 
   -- ------------------------------------------------------------------ 1.
   SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.n_rows = 0;
   IF n <> 0 THEN RAISE EXCEPTION 'partitions with zero rows listed: %', n; END IF;
   SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'spectra' AND p.partition = prog;
   IF n <> 1 THEN RAISE EXCEPTION 'spectra partition for % missing', prog; END IF;
-  SELECT p.storage_key INTO k FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'manifest' AND p.partition = 'nircam/' || fld;
-  IF k <> dr_export_key('DR-seed', 'manifest', 'nircam/' || fld) OR k !~ ('^dr/DR-seed/exports/manifest/nircam_[A-Za-z0-9._-]+-[0-9a-f]{8}\.jsonl\.gz$') THEN
+  SELECT p.storage_key INTO k FROM dr_export_partitions(ftag) p WHERE p.stream = 'manifest' AND p.partition = 'nircam/' || fld;
+  IF k <> dr_export_key(ftag, 'manifest', 'nircam/' || fld) OR k !~ ('^dr/[A-Za-z0-9._-]+/exports/manifest/nircam_[A-Za-z0-9._-]+-[0-9a-f]{8}\.jsonl\.gz$') THEN
     RAISE EXCEPTION 'unexpected member key %', k;
   END IF;
+  -- a field release exports its member list and nothing else
+  SELECT count(*) INTO n FROM dr_export_partitions(ftag) p WHERE NOT (p.stream = 'manifest' AND p.partition = 'nircam/' || fld);
+  IF n <> 0 THEN RAISE EXCEPTION 'the field release % lists % partition(s) beyond its member list', ftag, n; END IF;
   -- key-safe names are used as is; others are sanitised + md5-suffixed, so
   -- names that sanitise alike stay distinct (Codex on #600)
   IF dr_export_key('T', 'spectra', prog) <> 'dr/T/exports/spectra/' || prog || '.jsonl.gz' THEN
@@ -164,7 +174,7 @@ BEGIN
   IF n <> (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-seed' AND program_slug = prog) OR n = 0 THEN
     RAISE EXCEPTION 'manifest partition for % has % rows', prog, n;
   END IF;
-  SELECT count(*) INTO n FROM dr_export_rows('DR-seed', 'manifest', 'nircam/' || fld, NULL, 10000) r;
+  SELECT count(*) INTO n FROM dr_export_rows(ftag, 'manifest', 'nircam/' || fld, NULL, 10000) r;
   IF n <> (SELECT count(*) FROM nircam_images WHERE field = fld AND deploy_status = 'published') OR n = 0 THEN
     RAISE EXCEPTION 'nircam member partition has % rows', n;
   END IF;

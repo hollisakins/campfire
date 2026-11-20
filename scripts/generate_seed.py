@@ -1648,17 +1648,59 @@ VALUES ('SEED-PROGRAM-ACCESS', {sql_escape(f'Access code scoped to {ANCHOR_PROGR
     return '\n'.join(lines)
 
 
+_DR_FIXTURE_SQL = """INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
+SELECT 'DR-seed', 'freezing',
+       (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL
+         -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)
+         SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name
+         FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id
+         WHERE o.is_active AND o.has_published_spectrum) x),
+       'nirspec', 'seed',
+       '__ADMIN__', now(), 'Seed fixture: the seeded NIRSpec catalog frozen as a published release.';
+SELECT public.dr_freeze_job('DR-seed');
+UPDATE public.dr_releases SET state = 'published', published_at = now(),
+       published_by = '__ADMIN__' WHERE tag = 'DR-seed' AND state = 'frozen';
+DO $$ BEGIN
+  IF (SELECT state FROM public.dr_releases WHERE tag = 'DR-seed') <> 'published' THEN
+    RAISE EXCEPTION 'seed: DR-seed freeze failed: %', (SELECT error FROM public.dr_releases WHERE tag = 'DR-seed');
+  END IF;
+END $$;
+
+-- A release has one scope, so each seeded NIRCam field is its own release
+-- (<field>-v0.1), frozen by the same real freeze.
+DO $$
+DECLARE
+  f text;
+  t text;
+BEGIN
+  FOR f IN SELECT DISTINCT field FROM public.nircam_images WHERE deploy_status = 'published' ORDER BY 1 LOOP
+    t := f || '-v0.1';
+    INSERT INTO public.dr_releases (tag, state, components, scope, field, version_label, created_by, freeze_started_at, notes)
+    VALUES (t, 'freezing', jsonb_build_array('nircam/' || f), 'nircam', f, 'v0.1',
+            '__ADMIN__', now(), 'Seed fixture: the seeded NIRCam field frozen as a published release.');
+    PERFORM public.dr_freeze_job(t);
+    UPDATE public.dr_releases SET state = 'published', published_at = now(),
+           published_by = '__ADMIN__' WHERE tag = t AND state = 'frozen';
+    IF (SELECT state FROM public.dr_releases WHERE tag = t) <> 'published' THEN
+      RAISE EXCEPTION 'seed: % freeze failed: %', t, (SELECT error FROM public.dr_releases WHERE tag = t);
+    END IF;
+  END LOOP;
+END $$;
+"""
+
+
 def generate_dr_fixture_sql() -> str:
     """A tiny published data release frozen from the seeded catalog (P4a).
 
     Runs the real freeze (dr_freeze_job) over the rows above, so the fixture
     can never drift from the seed: whatever is published here is what
     DR-seed carries. The RLS matrix (supabase/tests/check_dr_freeze.sql) and
-    the later export / web work read it. Components: the NIRSpec catalog and
-    the seeded NIRCam field's published mosaics.
+    the later export / web work read it. A release has one scope, so there
+    are two kinds: DR-seed (the NIRSpec catalog with its photometry) and one
+    <field>-v0.1 per seeded NIRCam field with published mosaics.
     """
     lines = ['-- ============================================']
-    lines.append('-- 13. Data release fixture (P4a): DR-seed, frozen by the real freeze')
+    lines.append('-- 13. Data release fixtures (P4a): DR-seed (NIRSpec) and <field>-v0.1, frozen by the real freeze')
     lines.append('-- ============================================')
     lines.append('')
     lines.append('-- objects.search_text is trigger-maintained on the live site; the sampled')
@@ -1666,23 +1708,7 @@ def generate_dr_fixture_sql() -> str:
     lines.append('-- (the browsing-mode harness searches it on both sides)')
     lines.append('SELECT public.recompute_object_search_text();')
     lines.append('')
-    lines.append("INSERT INTO public.dr_releases (tag, state, components, created_by, freeze_started_at, notes)")
-    lines.append("SELECT 'DR-seed', 'freezing',")
-    lines.append("       (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL")
-    lines.append("         SELECT DISTINCT 'nircam/' || field FROM public.nircam_images WHERE deploy_status = 'published' UNION ALL")
-    lines.append("         -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)")
-    lines.append("         SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name")
-    lines.append("         FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id")
-    lines.append("         WHERE o.is_active AND o.has_published_spectrum) x),")
-    lines.append(f"       '{ADMIN_UUID}', now(), 'Seed fixture: the seeded catalog frozen as a published release.';")
-    lines.append("SELECT public.dr_freeze_job('DR-seed');")
-    lines.append("UPDATE public.dr_releases SET state = 'published', published_at = now(),")
-    lines.append(f"       published_by = '{ADMIN_UUID}' WHERE tag = 'DR-seed' AND state = 'frozen';")
-    lines.append("DO $$ BEGIN")
-    lines.append("  IF (SELECT state FROM public.dr_releases WHERE tag = 'DR-seed') <> 'published' THEN")
-    lines.append("    RAISE EXCEPTION 'seed: DR-seed freeze failed: %', (SELECT error FROM public.dr_releases WHERE tag = 'DR-seed');")
-    lines.append("  END IF;")
-    lines.append("END $$;")
+    lines.append(_DR_FIXTURE_SQL.replace('__ADMIN__', ADMIN_UUID).rstrip('\n'))
     lines.append('')
     return '\n'.join(lines)
 

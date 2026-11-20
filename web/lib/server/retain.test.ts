@@ -163,6 +163,24 @@ describe('planRetain', () => {
     expect(rpcs).toEqual([]);
   });
 
+  it('retains a frozen mosaic and field product of a NIRCam field release, not an exposure', async () => {
+    const MOSAIC = 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz';
+    const LAYOUT = 'data/products/nircam/cosmos/cosmos_layout.png';
+    const EXPOSURE = 'data/products/nircam/cosmos/f444w/jw01727028001_04101_00003_nrcalong.fits';
+    const nircam = { instrument: 'nircam', observation: null, spectrum_id: null, program_slug: null, field: 'cosmos' };
+    const { client } = fakeSupabase([
+      row({ ...nircam, storage_key: MOSAIC, product_type: 'nircam_mosaic', filter: 'f444w', stored_size_bytes: 400 }),
+      row({ ...nircam, id: 2, storage_key: LAYOUT, product_type: 'nircam_layout' }),
+      row({ ...nircam, id: 3, storage_key: EXPOSURE, product_type: 'nircam_exposure', filter: 'f444w' }),
+    ]);
+    const ds = await planRetain([{ key: MOSAIC, newHash: SHA_B }, { key: LAYOUT, newHash: SHA_B }, { key: EXPOSURE, newHash: SHA_B }], client);
+    expect(ds.map((d) => d.action)).toEqual(['retain', 'retain', 'skip-type']);
+    // the archive key keeps the mosaic's gzipped cloud name under its content hash
+    expect(ds[0]).toMatchObject({
+      archiveKey: `archive/${'a'.repeat(64)}/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz`,
+    });
+  });
+
   it('surfaces a failing lookup instead of guessing', async () => {
     const { client } = fakeSupabase([row()]);
     (client as unknown as { rpc: unknown }).rpc = async () => ({ data: null, error: new Error('boom') });
