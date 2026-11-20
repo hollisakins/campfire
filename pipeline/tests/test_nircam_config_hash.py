@@ -1,0 +1,333 @@
+"""NIRCam step config hashes (``CFH_*``) and what acts on them.
+
+Each pixel-affecting step stamps a hash of its config beside its ``CFP_*``
+card. Combine refuses inputs whose hashes differ from the current config,
+process reprocesses them, and the mosaic manifest records one resolved config
+that is therefore true for every input.
+
+Synthetic FITS only (no jwst / CRDS), so the module imports cleanly.
+"""
+
+import copy
+import os
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from campfire_pipeline.common import cfp
+from campfire_pipeline.config import (
+    NIRCAM_COMBINE_HASHED, NIRCAM_HASHED_STEPS, NIRCAM_PROCESS_HASHED,
+    _load_package_defaults, nircam_config_hashes, resolve_nircam_config,
+)
+from campfire_pipeline.nircam import orchestrate
+from campfire_pipeline.nircam.field import Field
+from campfire_pipeline.nircam.status import StepStatus
+
+_ROOT = 'jw01727028001_04101_00003_nrcalong'
+_ROOT2 = 'jw01727028001_04101_00004_nrcalong'
+
+
+@pytest.fixture(autouse=True)
+def _no_active_hashes():
+    cfp.set_config_hashes(None)
+    yield
+    cfp.set_config_hashes(None)
+
+
+@pytest.fixture
+def config():
+    return _load_package_defaults()
+
+
+def _make_field(tmp_path, **overrides):
+    f = Field(name='cosmos', filters=['f444w'], files=['jw01727*'],
+              tangent_point=(150.0, 2.0), tiles={}, step_overrides=overrides)
+    f.setup_workspace(campfire_root=str(tmp_path))
+    return f
+
+
+def _write_exposure(path, hashes=None, stamps=None):
+    """A minimal canonical exposure carrying step cards and config hashes.
+
+    *hashes* maps CFP key -> hash; *stamps* lists step cards written without a
+    hash (an exposure processed before the hashes existed).
+    """
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    prim = fits.PrimaryHDU()
+    for key in stamps or ():
+        prim.header[key] = '2026-07-03T00:00:00'
+    for key, value in (hashes or {}).items():
+        prim.header[key] = '2026-07-03T00:00:00'
+        prim.header[cfp.hash_key(key)] = value
+    fits.HDUList([
+        prim,
+        fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI'),
+        fits.ImageHDU(np.zeros((4, 4), np.uint32), name='DQ'),
+    ]).writeto(path, overwrite=True)
+    return path
+
+
+def _write_uncal(field, rootname):
+    d = os.path.join(field.raw_root, '1727', 'f444w')   # unpadded PID
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f'{rootname}_uncal.fits')
+    fits.PrimaryHDU().writeto(path, overwrite=True)
+    return path
+
+
+def _process_hashes(expected):
+    """The current hashes of the process steps that are switched on."""
+    return {k: expected[k] for k in NIRCAM_PROCESS_HASHED.values()
+            if expected[k]}
+
+
+# --- the hash itself --------------------------------------------------------
+
+def test_hashed_steps_cover_every_known_step_or_are_deliberately_left_out(config):
+    # A new [nircam.<step>] section must be classified: hashed, or listed here
+    # with the reason it is not.
+    not_hashed = {
+        'wcs_shift', 'jhat', 'align',   # astrometry: WCS hash / align catalog hash
+        'preview', 'apply_mask',        # no pixel-affecting config
+        'resample',                     # own config_hash in the mosaic manifest
+    }
+    sections = {k for k, v in config['nircam'].items() if isinstance(v, dict)}
+    assert sections == set(NIRCAM_HASHED_STEPS) | not_hashed
+
+
+def test_hash_keys_are_valid_fits_keywords():
+    for key in NIRCAM_HASHED_STEPS.values():
+        assert key in cfp.NIRCAM.keys
+        assert len(cfp.hash_key(key)) <= 8
+
+
+def test_plot_key_does_not_move_a_hash(config, tmp_path):
+    field = _make_field(tmp_path)
+    before = nircam_config_hashes(config, field)
+    changed = copy.deepcopy(config)
+    for step in ('wisp', 'bkg', 'diag_striping', 'outlier'):
+        changed['nircam'][step]['plot'] = not changed['nircam'][step]['plot']
+    assert nircam_config_hashes(changed, field) == before
+
+
+def test_pixel_key_moves_only_its_own_step(config, tmp_path):
+    field = _make_field(tmp_path)
+    before = nircam_config_hashes(config, field)
+    changed = copy.deepcopy(config)
+    changed['nircam']['bkg']['mask']['ring_width'] += 1
+    after = nircam_config_hashes(changed, field)
+    assert after['CFP_BKG'] != before['CFP_BKG']
+    assert {k for k in before if before[k] != after[k]} == {'CFP_BKG'}
+
+
+def test_field_override_moves_the_hash(config, tmp_path):
+    plain = nircam_config_hashes(config, _make_field(tmp_path / 'a'))
+    overridden = nircam_config_hashes(
+        config, _make_field(tmp_path / 'b', wisp={'mask_nsigma': 9}))
+    assert overridden['CFP_WISP'] != plain['CFP_WISP']
+    assert overridden['CFP_BKG'] == plain['CFP_BKG']
+
+
+def test_switched_off_step_has_no_expected_hash(config, tmp_path):
+    hashes = nircam_config_hashes(config, _make_field(tmp_path / 'a'))
+    assert hashes['CFP_JACK']                    # on by default
+    assert hashes['CFP_DIAG'] is None            # off by default
+    assert hashes['CFP_SPKE'] is None and hashes['CFP_BPIX'] is None
+    off = nircam_config_hashes(
+        config, _make_field(tmp_path / 'b', jackknife={'enabled': False}))
+    assert off['CFP_JACK'] is None
+
+
+def test_resolved_config_carries_field_overrides(config, tmp_path):
+    field = _make_field(tmp_path, bkg={'n_iterations': 7})
+    resolved = resolve_nircam_config(config, field)
+    assert resolved['bkg']['n_iterations'] == 7
+    assert resolved['resample']['pixel_scale'] == \
+        config['nircam']['resample']['pixel_scale']
+
+
+# --- stamping ---------------------------------------------------------------
+
+def test_format_pairs_a_step_card_with_its_registered_hash():
+    assert set(cfp.format(CFP_BKG='v')) == {'CFP_BKG'}
+    cfp.set_config_hashes({'CFP_BKG': 'abc123', 'CFP_DIAG': None})
+    updates = cfp.format(CFP_BKG='v')
+    assert updates['CFH_BKG'][0] == 'abc123'
+    # A step with no registered hash (not hashed, or switched off) gets none.
+    assert set(cfp.format(CFP_PREV='png')) == {'CFP_PREV'}
+    assert set(cfp.format(CFP_DIAG='v')) == {'CFP_DIAG'}
+
+
+def test_format_leaves_the_nirspec_keyset_alone():
+    cfp.set_config_hashes({'CFP_BKG': 'abc123'})
+    assert set(cfp.format(keyset=cfp.NIRSPEC, CFP_BKG='v')) == {'CFP_BKG'}
+
+
+def test_clear_from_removes_the_hash_cards_too(tmp_path):
+    path = _write_exposure(str(tmp_path / f'{_ROOT}.fits'),
+                           hashes={'CFP_DET1': 'a', 'CFP_BKG': 'b'})
+    cfp.clear_from(path, 'CFP_BKG')
+    hdr = fits.getheader(path, 0)
+    assert 'CFP_DET1' in hdr and 'CFH_DET1' in hdr
+    assert 'CFP_BKG' not in hdr and 'CFH_BKG' not in hdr
+
+
+def test_status_reads_marks_and_forgets_hashes(tmp_path):
+    path = _write_exposure(str(tmp_path / f'{_ROOT}.fits'),
+                           hashes={'CFP_BKG': 'old'}, stamps=('CFP_DET1',))
+    status = StepStatus.scan([path])
+    assert status.hash(path, 'CFP_BKG') == 'old'
+    assert status.hash(path, 'CFP_DET1') is None      # stamped, no hash
+
+    cfp.set_config_hashes({'CFP_WISP': 'new'})
+    status.mark(path, 'CFP_WISP')
+    assert status.hash(path, 'CFP_WISP') == 'new'
+
+    status.forget(path)
+    assert not status.has(path, 'CFP_BKG')
+    assert status.hash(path, 'CFP_BKG') is None
+
+
+# --- process: reprocess what no longer matches ------------------------------
+
+def test_process_forgets_only_mismatched_exposures_with_an_uncal(config, tmp_path):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    good = _process_hashes(expected)
+    stale = dict(good, CFP_BKG='0' * 12)
+    d = field.filter_dir('f444w')
+    current = _write_exposure(os.path.join(d, f'{_ROOT}.fits'), hashes=good)
+    mismatched = _write_exposure(os.path.join(d, f'{_ROOT2}.fits'), hashes=stale)
+    no_uncal_root = 'jw01727028001_04101_00005_nrcalong'
+    no_uncal = _write_exposure(os.path.join(d, f'{no_uncal_root}.fits'),
+                               hashes=stale)
+    unhashed_root = 'jw01727028001_04101_00006_nrcalong'
+    unhashed = _write_exposure(os.path.join(d, f'{unhashed_root}.fits'),
+                               stamps=tuple(good))
+    for root in (_ROOT, _ROOT2, unhashed_root):
+        _write_uncal(field, root)
+
+    status = StepStatus.scan([current, mismatched, no_uncal, unhashed])
+    n = orchestrate._reprocess_mismatched(field, ['f444w'], status, expected)
+
+    assert n == 1
+    assert not status.has(mismatched, 'CFP_DET1')     # queued for detector1
+    assert status.has(current, 'CFP_DET1')
+    # No uncal on disk: left alone, so later steps cannot run twice on it.
+    assert status.has(no_uncal, 'CFP_DET1')
+    # Predates the hashes: left alone.
+    assert status.has(unhashed, 'CFP_DET1')
+    # Nothing on disk was touched.
+    assert fits.getheader(mismatched, 0)['CFH_BKG'] == '0' * 12
+
+
+def test_a_step_now_switched_off_is_a_mismatch(config, tmp_path):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    assert expected['CFP_DIAG'] is None
+    hashes = dict(_process_hashes(expected), CFP_DIAG='abcdefabcdef')
+    path = _write_exposure(
+        os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'), hashes=hashes)
+    status = StepStatus.scan([path])
+    bad, none = orchestrate._config_state(
+        status, path, expected, list(NIRCAM_PROCESS_HASHED.values()))
+    assert bad == ['CFP_DIAG'] and none == []
+
+
+def test_a_step_that_has_not_run_is_not_a_mismatch(config, tmp_path):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    path = _write_exposure(
+        os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+        hashes={'CFP_DET1': expected['CFP_DET1']})
+    status = StepStatus.scan([path])
+    assert orchestrate._config_state(
+        status, path, expected,
+        list(NIRCAM_PROCESS_HASHED.values())) == ([], [])
+
+
+# --- combine: refuse what does not match ------------------------------------
+
+def _check(field, expected, **kw):
+    paths = field.get_exposure_files('f444w')
+    orchestrate._check_combine_config(
+        field, ['f444w'], StepStatus.scan(paths), expected, **kw)
+
+
+def test_combine_accepts_matching_exposures(config, tmp_path):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    hashes=_process_hashes(expected))
+    _check(field, expected)
+
+
+def test_combine_refuses_a_config_mismatch_unless_overridden(config, tmp_path):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    hashes=dict(_process_hashes(expected), CFP_WISP='0' * 12))
+    with pytest.raises(orchestrate.ConfigMismatchError, match='different config'):
+        _check(field, expected)
+    # The unhashed override does not cover a mismatch.
+    with pytest.raises(orchestrate.ConfigMismatchError):
+        _check(field, expected, allow_unhashed=True)
+    _check(field, expected, allow_mismatch=True)
+
+
+def test_combine_refuses_unhashed_exposures_unless_overridden(config, tmp_path):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    stamps=tuple(_process_hashes(expected)))
+    with pytest.raises(orchestrate.ConfigMismatchError, match='no config hashes'):
+        _check(field, expected)
+    with pytest.raises(orchestrate.ConfigMismatchError):
+        _check(field, expected, allow_mismatch=True)
+    _check(field, expected, allow_unhashed=True)
+
+
+def test_work_copies_from_another_combine_config_are_refreshed(config, tmp_path):
+    field = _make_field(tmp_path, bad_pixel={'enabled': True})
+    expected = nircam_config_hashes(config, field)
+    assert expected['CFP_BPIX'] and expected['CFP_OUT']
+    canon = _write_exposure(
+        os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+        hashes=_process_hashes(expected))
+    canon2 = _write_exposure(
+        os.path.join(field.filter_dir('f444w'), f'{_ROOT2}.fits'),
+        hashes=_process_hashes(expected))
+    work, work2 = field.materialize_work('f444w')
+    assert os.path.basename(work) == os.path.basename(canon)
+
+    def _stamp(path, bpix, out):
+        with fits.open(path, mode='update') as hdul:
+            for key, value in (('CFP_BPIX', bpix), ('CFP_OUT', out)):
+                hdul[0].header[key] = 'done'
+                hdul[0].header[cfp.hash_key(key)] = value
+            hdul.flush()
+
+    _stamp(work, expected['CFP_BPIX'], expected['CFP_OUT'])
+    _stamp(work2, expected['CFP_BPIX'], 'f' * 12)     # outlier config moved on
+
+    stale = orchestrate._stale_work_copies(field, 'f444w', expected)
+    assert stale == {os.path.basename(canon2)}
+
+    field.materialize_work('f444w', refresh=stale)
+    assert 'CFP_OUT' in fits.getheader(work, 0)       # kept: combine skips it
+    hdr2 = fits.getheader(work2, 0)                   # re-copied and re-primed
+    assert 'CFP_OUT' not in hdr2 and 'CFH_OUT' not in hdr2
+    assert set(NIRCAM_COMBINE_HASHED.values()) >= {'CFP_BPIX', 'CFP_OUT'}
+
+
+# --- the hashes reach worker processes --------------------------------------
+
+@pytest.mark.parametrize('n_processes', [1, 2])
+def test_dispatch_carries_the_active_hashes_into_workers(n_processes):
+    # Workers are spawned (macOS) or come from a forkserver (Linux), so module
+    # state set in the parent only reaches them through the pool initializer.
+    cfp.set_config_hashes({'CFP_BKG': 'abc123abc123'})
+    seen = orchestrate.dispatch(cfp.config_hashes, [(), ()],
+                                n_processes=n_processes, use_starmap=True)
+    assert seen == [{'CFP_BKG': 'abc123abc123'}] * 2

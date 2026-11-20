@@ -200,7 +200,7 @@ def _drizzle_tile_via_jwst(
 
 def resample_step(filtname, exposure_files, field, step_config,
                   reduction_version, overwrite=False, tiles=None, epoch=None,
-                  n_threads=1):
+                  n_threads=1, provenance=None):
     """Drizzle-combine canonical exposure files into mosaic tiles.
 
     Parameters
@@ -232,11 +232,15 @@ def resample_step(filtname, exposure_files, field, step_config,
         Worker threads for the mosaic background subtraction (the CLI's
         ``--processes``; tiles are drizzled one at a time, so the cores are
         free). Does not change pixels.
+    provenance : dict, optional
+        Run-level facts for the mosaic manifest (resolved config, config
+        hashes, alignment catalog, exclusions, combine flags); see
+        :func:`manifest.create_manifest`.
     """
     from campfire_pipeline.nircam.manifest import (
         BKGSUB_PIXEL_DEFAULTS, MOSAIC_BKGSUB_KEY, bkgsub_stamp_value,
         build_mosaic_name, check_config_changed, check_inputs_changed,
-        create_manifest, write_manifest,
+        create_manifest, record_outputs, write_manifest,
     )
 
     pixel_scale, pixel_scale_str = _resolve_pixel_scale(
@@ -336,6 +340,9 @@ def resample_step(filtname, exposure_files, field, step_config,
             manifest = create_manifest(
                 mosaic_name, field, filtname, tile, pixel_scale_str,
                 selected, {'resample': step_config}, epoch=epoch,
+                reduction_version=reduction_version,
+                tile_wcs=(crpix, crval, shape, rotation),
+                provenance=provenance,
             )
             write_manifest(manifest, manifest_path)
 
@@ -562,6 +569,15 @@ def resample_step(filtname, exposure_files, field, step_config,
                         title=mosaic_name,
                     )
                     log(f"  saved {os.path.basename(bkg_png)}")
+
+        # Record what this tile's resample left on disk (the manifest was
+        # written right after the drizzle, before bkgsub and the split).
+        if needs_rebuild or do_split:
+            record_outputs(manifest_path, [
+                os.path.join(mosaic_outdir, f'{mosaic_name}{suffix}')
+                for suffix in ('_i2d.fits', '_sci.fits', '_err.fits',
+                               '_wht.fits', '_srcmask.fits', '_exp.fits',
+                               '_thumb.png', '_quicklook.png')])
 
         # The `version` axis is retired (epic #261, N2 / D3): the mosaic basename
         # is now the single canonical name per (field, filter, tile, pixel_scale),

@@ -1,0 +1,183 @@
+"""Mosaic manifest schema 2: additive, and enough to describe the reduction.
+
+Schema-1 keys keep their names and meaning, so a manifest written before
+schema 2 still loads and is not judged stale.
+"""
+
+import json
+import os
+
+import numpy as np
+from astropy.io import fits
+
+from campfire_pipeline.nircam import manifest as M
+from campfire_pipeline.nircam.field import Field
+
+_ROOT = 'jw01727028001_04101_00003_nrcalong'
+_NAME = 'mosaic_nircam_f444w_cosmos_30mas_A1'
+
+
+def _make_field(tmp_path):
+    f = Field(name='cosmos', filters=['f444w'], files=['jw01727*'],
+              tangent_point=(150.0, 2.0),
+              tiles={'A1': {'30mas': {'crpix': [10, 10], 'naxis': [20, 20]}}})
+    f.setup_workspace(campfire_root=str(tmp_path))
+    return f
+
+
+def _write_exposure(path, *, cfmask=None, dq_value=0):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    prim = fits.PrimaryHDU()
+    prim.header['DATE-OBS'] = '2026-01-02'
+    prim.header['PROGRAM'] = '01727'
+    prim.header['CAL_VER'] = '2.0.1'
+    prim.header['CRDS_CTX'] = 'jwst_1400.pmap'
+    hdus = [prim,
+            fits.ImageHDU(np.arange(16, dtype=np.float32).reshape(4, 4),
+                          name='SCI'),
+            fits.ImageHDU(np.full((4, 4), dq_value, np.uint32), name='DQ')]
+    if cfmask is not None:
+        hdus.append(fits.ImageHDU(cfmask.astype(np.uint8), name='CFMASK'))
+    fits.HDUList(hdus).writeto(path, overwrite=True)
+    return path
+
+
+def _inputs(field, *, cfmask=None):
+    """A canonical exposure and its combine working copy (outlier-flagged)."""
+    canon = _write_exposure(
+        os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'), cfmask=cfmask)
+    work = _write_exposure(
+        os.path.join(field.filter_dir('f444w', work=True), f'{_ROOT}.fits'),
+        dq_value=16)
+    return canon, work
+
+
+def _create(field, work, **kw):
+    return M.create_manifest(
+        _NAME, field, 'f444w', 'A1', '30mas', [work], {'resample': {}},
+        reduction_version='9.9.9',
+        tile_wcs=((9.0, 9.0), (150.0, 2.0), (20, 20), 0.0), **kw)
+
+
+def test_schema2_adds_keys_and_keeps_schema1_ones(tmp_path):
+    field = _make_field(tmp_path)
+    canon, work = _inputs(field)
+    provenance = {
+        'config': {'bkg': {'n_iterations': 3}},
+        'config_hashes': {'CFP_BKG': 'abc', 'CFP_DIAG': None},
+        'alignment': {'method': 'align',
+                      'catalogs': [{'name': 'gaia.ecsv', 'sha256': 'ff'}]},
+        'excluded': {'reviewer': ['jw_x'], 'skip': []},
+        'flags': {'allow_unhashed': False},
+    }
+    m = _create(field, work, provenance=provenance)
+
+    # Schema-1 keys, untouched.
+    for key in ('mosaic_name', 'field', 'filter', 'tile', 'pixel_scale',
+                'epoch', 'created_at', 'pipeline_version', 'config_hash',
+                'inputs', 'processing'):
+        assert key in m
+    entry = m['inputs'][0]
+    assert entry['filename'] == f'{_ROOT}.fits'
+    assert entry['file_hash'] == M.compute_file_hash(work)
+
+    assert m['schema'] == 2
+    assert m['pipeline_version'] == '9.9.9'
+    assert m['software']['campfire_pipeline'] == '9.9.9'
+    assert 'numpy' in m['software']['packages']
+    assert (entry['program'], entry['cal_ver'], entry['crds_ctx']) == \
+        ('01727', '2.0.1', 'jwst_1400.pmap')
+    # The canonical's identity, not the outlier-flagged working copy's.
+    assert entry['canonical_hash'] == M.compute_exposure_identity(canon)
+    assert entry['canonical_hash'] != entry['file_hash']
+    assert m['config'] == provenance['config']
+    assert m['config_hashes'] == provenance['config_hashes']
+    assert m['alignment'] == provenance['alignment']
+    assert m['excluded'] == provenance['excluded']
+    assert m['tile_def']['wcs'] == {'crpix': [9.0, 9.0], 'crval': [150.0, 2.0],
+                                    'shape': [20, 20], 'rotation': 0.0}
+    assert m['tile_def']['definition'] == field.tiles['A1']
+    assert m['identity'].startswith('sha256:')
+    json.dumps(m)                                    # plain JSON throughout
+
+
+def test_exposure_identity_covers_the_applied_mask(tmp_path):
+    field = _make_field(tmp_path)
+    canon, _ = _inputs(field)
+    plain = M.compute_exposure_identity(canon)
+    # No mask: byte-identical to the SCI+DQ digest (what the deploy registered
+    # before masks existed).
+    assert plain == M.compute_file_hash(canon)
+
+    mask = np.zeros((4, 4), bool)
+    mask[1, 2] = True
+    _write_exposure(canon, cfmask=mask)
+    assert M.compute_exposure_identity(canon) != plain
+
+
+def test_identity_ignores_time_and_versions_but_not_inputs_or_config(tmp_path):
+    field = _make_field(tmp_path)
+    _, work = _inputs(field)
+    base = _create(field, work, provenance={'config_hashes': {'CFP_BKG': 'a'}})
+
+    later = _create(field, work, provenance={'config_hashes': {'CFP_BKG': 'a'}})
+    later['created_at'] = '2099-01-01T00:00:00+00:00'
+    later['software'] = {'campfire_pipeline': 'other'}
+    later['outputs'] = [{'filename': 'x', 'size': 1}]
+    assert M.manifest_identity(later) == base['identity']
+
+    other_cfg = _create(field, work, provenance={'config_hashes': {'CFP_BKG': 'b'}})
+    assert other_cfg['identity'] != base['identity']
+
+    mask = np.ones((4, 4), bool)
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    cfmask=mask)
+    masked = _create(field, work, provenance={'config_hashes': {'CFP_BKG': 'a'}})
+    assert masked['identity'] != base['identity']
+
+
+def test_schema1_manifest_still_loads_and_is_not_stale(tmp_path):
+    field = _make_field(tmp_path)
+    _, work = _inputs(field)
+    path = str(tmp_path / f'{_NAME}_manifest.json')
+    schema1 = {
+        'mosaic_name': _NAME, 'field': 'cosmos', 'filter': 'f444w',
+        'tile': 'A1', 'pixel_scale': '30mas', 'epoch': '',
+        'created_at': '2026-01-01T00:00:00+00:00', 'pipeline_version': '0.1',
+        'config_hash': M._resample_config_hash({}, '30mas'),
+        'inputs': [M.input_entry(work)],
+        'processing': {},
+    }
+    with open(path, 'w') as fp:
+        json.dump(schema1, fp)
+
+    assert M.load_manifest(path) == schema1
+    changed, reasons = M.check_inputs_changed(path, [work])
+    assert not changed, reasons
+    assert not M.check_config_changed(path, {'resample': {}}, '30mas')
+    # Recording outputs never rewrites a manifest that predates schema 2.
+    M.record_outputs(path, [work])
+    assert 'outputs' not in M.load_manifest(path)
+
+
+def test_schema2_manifest_passes_the_same_staleness_checks(tmp_path):
+    field = _make_field(tmp_path)
+    _, work = _inputs(field)
+    path = str(tmp_path / f'{_NAME}_manifest.json')
+    M.write_manifest(_create(field, work), path)
+    assert not os.path.exists(path + '.tmp')          # atomic write
+    changed, _ = M.check_inputs_changed(path, [work])
+    assert not changed
+    assert not M.check_config_changed(path, {'resample': {}}, '30mas')
+
+
+def test_record_outputs_lists_what_is_on_disk(tmp_path):
+    field = _make_field(tmp_path)
+    _, work = _inputs(field)
+    path = str(tmp_path / f'{_NAME}_manifest.json')
+    M.write_manifest(_create(field, work), path)
+    sci = tmp_path / f'{_NAME}_sci.fits'
+    sci.write_bytes(b'12345')
+    M.record_outputs(path, [str(sci), str(tmp_path / 'missing.fits')])
+    assert M.load_manifest(path)['outputs'] == [
+        {'filename': f'{_NAME}_sci.fits', 'size': 5}]

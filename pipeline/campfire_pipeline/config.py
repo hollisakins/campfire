@@ -379,6 +379,114 @@ def get_nircam_step_config(step_name, config, field):
 
 
 # ---------------------------------------------------------------------------
+# NIRCam config hashes
+# ---------------------------------------------------------------------------
+# Each of these steps stamps a short hash of its pixel-affecting config on the
+# exposures it touches (``CFH_<step>`` beside ``CFP_<step>``, see
+# ``common/cfp.py``). Combine compares the stamps with the current config, so
+# the one resolved config a mosaic manifest records is true for every input;
+# process reprocesses an exposure whose stamps no longer match.
+#
+# Not here on purpose: the steps that only move the astrometry (wcs_shift,
+# jhat, align) are covered by the WCS hash and the align card's catalog hash;
+# preview and apply_mask have no pixel-affecting config; resample has its own
+# ``config_hash`` in the mosaic manifest.
+NIRCAM_PROCESS_HASHED = {
+    'detector1': 'CFP_DET1',
+    'jackknife': 'CFP_JACK',
+    'persistence': 'CFP_PERS',
+    'wisp': 'CFP_WISP',
+    'image2': 'CFP_IMG2',
+    'edge': 'CFP_EDGE',
+    'bkg': 'CFP_BKG',
+    'diag_striping': 'CFP_DIAG',
+}
+NIRCAM_COMBINE_HASHED = {
+    'spike_mask': 'CFP_SPKE',
+    'bad_pixel': 'CFP_BPIX',
+    'outlier': 'CFP_OUT',
+}
+NIRCAM_HASHED_STEPS = {**NIRCAM_PROCESS_HASHED, **NIRCAM_COMBINE_HASHED}
+
+# Keys that never change a pixel, at any nesting level. Everything else in a
+# hashed step's section counts. Adding a key here stops a change to it from
+# reprocessing exposures; leaving a cosmetic key out makes a change to it
+# reprocess them. tests/test_nircam_config_hash.py pins the classification.
+_NIRCAM_NON_PIXEL_KEYS = frozenset({'plot'})
+
+# Steps a config can switch off, with the default each runner applies.
+_NIRCAM_STEP_ENABLED_DEFAULT = {
+    'jackknife': True,
+    'diag_striping': False,
+    'spike_mask': False,
+    'bad_pixel': False,
+}
+
+
+def _pixel_config(value):
+    """*value* without the non-pixel and private (``_``-prefixed) keys."""
+    if isinstance(value, dict):
+        return {k: _pixel_config(v) for k, v in value.items()
+                if k not in _NIRCAM_NON_PIXEL_KEYS and not str(k).startswith('_')}
+    if isinstance(value, (list, tuple)):
+        return [_pixel_config(v) for v in value]
+    return value
+
+
+def canonical_json(value):
+    """Deterministic JSON: sorted keys, no whitespace, non-JSON values as str."""
+    import json
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), default=str)
+
+
+def config_digest(value, length=12):
+    """Short sha256 hex digest of *value*'s canonical JSON."""
+    import hashlib
+    return hashlib.sha256(canonical_json(value).encode()).hexdigest()[:length]
+
+
+def nircam_step_enabled(step_name, config, field):
+    """False when the config switches *step_name* off; True otherwise."""
+    if step_name not in _NIRCAM_STEP_ENABLED_DEFAULT:
+        return True
+    cfg = get_nircam_step_config(step_name, config, field)
+    return bool(cfg.get('enabled', _NIRCAM_STEP_ENABLED_DEFAULT[step_name]))
+
+
+def nircam_config_hashes(config, field):
+    """``{CFP key: hash}`` of every hashed step's pixel-affecting config.
+
+    A step the config switches off maps to ``None``: an exposure that still
+    carries its hash card was processed with the step on, which no longer
+    matches.
+    """
+    hashes = {}
+    for step, key in NIRCAM_HASHED_STEPS.items():
+        if not nircam_step_enabled(step, config, field):
+            hashes[key] = None
+            continue
+        hashes[key] = config_digest(
+            _pixel_config(get_nircam_step_config(step, config, field)))
+    return hashes
+
+
+def resolve_nircam_config(config, field):
+    """The NIRCam config as resolved for *field*: every step section with the
+    field's overrides merged in, plus the field's wcs_shift rules. This is the
+    one config a mosaic manifest records."""
+    steps = set(config.get('nircam', {})) | set(field.step_overrides)
+    resolved = {
+        step: get_nircam_step_config(step, config, field)
+        for step in sorted(steps)
+        if isinstance(config.get('nircam', {}).get(step, {}), dict)
+    }
+    rules = getattr(field, 'wcs_shift_rules', None)
+    if rules:
+        resolved['wcs_shift_rules'] = rules
+    return resolved
+
+
+# ---------------------------------------------------------------------------
 # Template grid paths
 # ---------------------------------------------------------------------------
 

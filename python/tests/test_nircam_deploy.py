@@ -198,6 +198,28 @@ def test_exposure_identity_matches_pipeline_recipe(tmp_path):
     )
 
 
+def test_sci_dq_hash_matches_pipeline_exposure_identity(tmp_path):
+    # The mosaic manifest (schema 2) records each input's canonical exposure
+    # identity with the pipeline's own copy of this recipe; the deploy
+    # registers the client's. They must be the same string, masks included.
+    pipeline_manifest = pytest.importorskip(
+        "campfire_pipeline.nircam.manifest",
+        reason="campfire-pipeline not installed")
+    from astropy.io import fits
+    from campfire.storage.hashing import sci_dq_hash
+    mask = np.zeros((4, 4), dtype="uint8")
+    mask[1, 2] = 1
+    p = tmp_path / "masked.fits"
+    fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.ImageHDU(np.arange(16, dtype="float32").reshape(4, 4), name="SCI"),
+        fits.ImageHDU(np.zeros((4, 4), dtype="int32"), name="DQ"),
+        fits.ImageHDU(mask, name="CFMASK"),
+        fits.ImageHDU(mask.T.copy(), name="CFSPIKE"),
+    ]).writeto(p)
+    assert sci_dq_hash(str(p)) == pipeline_manifest.compute_exposure_identity(str(p))
+
+
 # --- upload-task builders ---------------------------------------------------
 
 def test_build_fits_upload_tasks_uses_canonical_keys(tmp_path):

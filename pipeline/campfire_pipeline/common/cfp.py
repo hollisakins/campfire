@@ -137,6 +137,45 @@ def iso_now():
     return datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
 
 
+# --- Config hashes (NIRCam) -------------------------------------------------
+# Beside each ``CFP_<step>`` card a step writes ``CFH_<step>``: a short hash of
+# the step's pixel-affecting config (``config.nircam_config_hashes``). Combine
+# compares them with the current config and refuses a mismatch; process
+# reprocesses a mismatched exposure. The cards are written by :func:`format`,
+# so no step module stamps them itself: the orchestrator registers the active
+# hashes once per run (and again in each worker process, since the pool does
+# not fork from the parent) with :func:`set_config_hashes`.
+HASH_PREFIX = 'CFH_'
+
+_CONFIG_HASHES = {}
+
+
+def hash_key(key):
+    """The ``CFH_<step>`` card name that pairs with a ``CFP_<step>`` key."""
+    return HASH_PREFIX + key[len('CFP_'):]
+
+
+def set_config_hashes(hashes):
+    """Register ``{CFP key: config hash}`` for the steps about to run.
+
+    :func:`format` then pairs each NIRCam step card it formats with its hash
+    card. Pass ``None`` or ``{}`` to stop stamping.
+    """
+    global _CONFIG_HASHES
+    _CONFIG_HASHES = {k: v for k, v in (hashes or {}).items() if v}
+
+
+def config_hashes():
+    """The registered ``{CFP key: config hash}`` (a copy)."""
+    return dict(_CONFIG_HASHES)
+
+
+def get_hashes(header):
+    """``{CFP key: config hash}`` for every hash card present on *header*."""
+    return {k: header[hash_key(k)] for k in NIRCAM.keys
+            if hash_key(k) in header}
+
+
 # Sentinel the NIRCam align phase writes to CFP_ALGN when it cannot tie an
 # exposure to the reference catalog (its WCS is preserved). Distinct from a real
 # solution value (``dof=... res=... n=...``); read via :func:`step_value`. The
@@ -163,6 +202,9 @@ def format(*, keyset=NIRCAM, **updates):
         if val is None:
             val = iso_now()
         formatted[key] = (val, keyset.comments[key])
+        if keyset is NIRCAM and key in _CONFIG_HASHES:
+            formatted[hash_key(key)] = (
+                _CONFIG_HASHES[key], 'campfire: config hash of this step')
     return formatted
 
 
@@ -238,7 +280,9 @@ def clear_from(path, key, *, keyset=NIRCAM):
     tmp = f'{base}.tmp{ext}' if ext else f'{path}.tmp'
     with fits.open(path, memmap=False) as hdul:
         for k in to_clear:
-            if k in hdul[0].header:
-                del hdul[0].header[k]
+            # The step's config hash describes the run being cleared.
+            for card in (k, hash_key(k)):
+                if card in hdul[0].header:
+                    del hdul[0].header[card]
         hdul.writeto(tmp, overwrite=True)
     os.replace(tmp, path)

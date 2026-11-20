@@ -140,7 +140,7 @@ def _prime_work_copy(path, fuse_spike=False):
             hdul['DQ'].data = dq
         hdr = hdul[0].header
         hdr['SPKFUSED'] = (bool(fuse_spike), 'campfire: CFSPIKE fused into DQ')
-        for key in ('CFP_BPIX', 'CFP_OUT'):
+        for key in ('CFP_BPIX', 'CFP_OUT', 'CFH_BPIX', 'CFH_OUT'):
             if key in hdr:
                 del hdr[key]
         hdul.flush()
@@ -822,7 +822,8 @@ class Field:
                             f'{rootname}.fits')
 
     def materialize_work(self, filter_name, status=None, overwrite=False,
-                         exclude_not_aligned=False, fuse_spike=False):
+                         exclude_not_aligned=False, fuse_spike=False,
+                         refresh=()):
         """Refresh the combine working copies for a filter; return their paths.
 
         The combine phase must not mutate the canonical per-exposure FITS (those
@@ -855,6 +856,10 @@ class Field:
         quarantined from the working tree so they never drizzle or pollute the
         ensemble with a raw WCS. This is the single gate into the tree every
         combine step reads (see :meth:`_quarantine_not_aligned`).
+
+        ``refresh`` names working copies (basenames) to re-copy even though
+        they look current: the combine phase passes the ones whose bad_pixel /
+        outlier config hashes no longer match the config.
         """
         import shutil
 
@@ -871,6 +876,7 @@ class Field:
             work_paths.append(dst)
             stale = (
                 overwrite
+                or os.path.basename(dst) in refresh
                 or not os.path.exists(dst)
                 or os.path.getmtime(src) > os.path.getmtime(dst)
                 # the spike mask was switched on or off since this copy was made

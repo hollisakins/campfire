@@ -13,6 +13,10 @@ step finishes so that ``Field.get_exposure_files(..., with_step=...)``
 sees freshly-stamped keys (the only place within-phase changes are
 observed — resample reads ``CFP_OUT`` written by outlier earlier in the
 same combine phase).
+
+The same scan records each step's config hash (the ``CFH_*`` card beside
+its ``CFP_*`` card, see ``common/cfp.py``), read through
+:meth:`StepStatus.hash`.
 """
 
 import os
@@ -22,30 +26,37 @@ from astropy.io import fits
 from campfire_pipeline.common import cfp
 
 
+def _read(path):
+    """``(CFP keys present, {CFP key: config hash})`` from *path*'s header.
+
+    A missing, corrupt or unreadable file reads as no keys present, so the
+    step itself can decide to fail loudly instead of being silently skipped.
+    """
+    if not os.path.exists(path):
+        return set(), {}
+    try:
+        with fits.open(path, memmap=False) as hdul:
+            hdr = hdul[0].header
+            return ({k for k in cfp.CFP_KEYS if k in hdr},
+                    cfp.get_hashes(hdr))
+    except (OSError, IOError):
+        return set(), {}
+
+
 class StepStatus:
     """A path → set-of-CFP-keys snapshot, plus optional in-memory updates."""
 
     def __init__(self, present=None):
         self._present = dict(present) if present else {}
+        self._hashes = {}
 
     @classmethod
     def scan(cls, paths):
         """Read primary headers once and record which CFP keys are present."""
-        present = {}
+        status = cls()
         for p in paths:
-            if not os.path.exists(p):
-                present[p] = set()
-                continue
-            try:
-                with fits.open(p, memmap=False) as hdul:
-                    hdr = hdul[0].header
-                    present[p] = {k for k in cfp.CFP_KEYS if k in hdr}
-            except (OSError, IOError):
-                # Corrupt or unreadable: treat as no keys present so the
-                # step itself can decide to fail loudly instead of being
-                # silently skipped here.
-                present[p] = set()
-        return cls(present)
+            status._present[p], status._hashes[p] = _read(p)
+        return status
 
     def has(self, path, key):
         """True if ``key`` is recorded on ``path``.
@@ -61,27 +72,45 @@ class StepStatus:
             return False
         return cfp.has_step(path, key)
 
+    def hash(self, path, key):
+        """The config hash recorded for ``key`` on ``path``, or None.
+
+        None means the step's card carries no hash: the exposure was processed
+        before config hashes existed, or the step has not run.
+        """
+        if key not in cfp.CFP_KEYS:
+            raise ValueError(f"Unknown CFP key: {key}")
+        if path not in self._hashes:
+            self._hashes[path] = _read(path)[1]
+        return self._hashes[path].get(key)
+
     def mark(self, path, key):
         self._present.setdefault(path, set()).add(key)
+        # The step that just stamped ``key`` wrote the active config hash too.
+        active = cfp.config_hashes().get(key)
+        if active:
+            self._hashes.setdefault(path, {})[key] = active
 
     def mark_all(self, paths, key):
         for p in paths:
             self.mark(p, key)
+
+    def forget(self, path):
+        """Treat ``path`` as carrying no step at all, whatever is on disk.
+
+        Used by the process phase for an exposure whose config hashes no
+        longer match: with every key forgotten, detector1 regenerates the
+        canonical from its uncal and each later step runs again.
+        """
+        self._present[path] = set()
+        self._hashes[path] = {}
 
     def add_paths(self, paths):
         """Scan additional paths into the cache (used when new files appear)."""
         for p in paths:
             if p in self._present:
                 continue
-            if not os.path.exists(p):
-                self._present[p] = set()
-                continue
-            try:
-                with fits.open(p, memmap=False) as hdul:
-                    hdr = hdul[0].header
-                    self._present[p] = {k for k in cfp.CFP_KEYS if k in hdr}
-            except (OSError, IOError):
-                self._present[p] = set()
+            self._present[p], self._hashes[p] = _read(p)
 
     def rescan(self, paths):
         """Force a re-read of ``paths``, overwriting any cached entry.
@@ -93,4 +122,5 @@ class StepStatus:
         """
         for p in paths:
             self._present.pop(p, None)
+            self._hashes.pop(p, None)
         self.add_paths(paths)

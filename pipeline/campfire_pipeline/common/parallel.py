@@ -97,7 +97,7 @@ class _RetryOnIOError:
 
 
 def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
-             **kwargs):
+             initializer=None, initargs=(), **kwargs):
     """Run *func* over *tasks* serially or in parallel.
 
     Parameters
@@ -114,6 +114,11 @@ def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
         If True, each task is unpacked as positional args.
     retry : bool
         If True, wrap worker with retry logic for CRDS file errors.
+    initializer, initargs : callable, tuple
+        Called as ``initializer(*initargs)`` once in every worker process
+        before it takes tasks (and once in this process for a serial run).
+        Workers are spawned, not forked, so module state set in the parent
+        does not reach them any other way.
     **kwargs
         Extra keyword arguments bound to *func* via functools.partial.
 
@@ -132,13 +137,16 @@ def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
 
     if n_processes > 1:
         log(f"Dispatching {len(tasks)} tasks across {n_processes} workers")
-        with _MP_CTX.Pool(processes=n_processes) as pool:
+        with _MP_CTX.Pool(processes=n_processes, initializer=initializer,
+                          initargs=initargs) as pool:
             if use_starmap:
                 return pool.starmap(worker, tasks)
             else:
                 return pool.map(worker, tasks)
     else:
         log(f"Processing {len(tasks)} tasks serially")
+        if initializer is not None:
+            initializer(*initargs)
         results = []
         for task in tasks:
             if use_starmap:
