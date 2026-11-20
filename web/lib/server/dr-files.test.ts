@@ -31,6 +31,7 @@ function fakeTable(rows: Row[]) {
 let manifest: Row[] = [];
 let archiveRegistry: Row[] = [];
 let signed: string[][] = [];
+let names: (string | null)[][] = [];
 let serviceQueries = 0;
 
 vi.mock('@/lib/supabase/service', () => ({
@@ -43,8 +44,10 @@ vi.mock('@/lib/supabase/service', () => ({
   }),
 }));
 vi.mock('@/lib/r2', () => ({
-  generateDownloadUrls: async (keys: string[]) => {
+  generateDownloadUrls: async (keys: string[], _ttl: number, opts: { attachmentName?: (base: string) => string } = {}) => {
     signed.push(keys);
+    // the name each url would download under, when the caller renames
+    names.push(keys.map((k) => (opts.attachmentName ? opts.attachmentName(k.split('/').pop() as string) : null)));
     return keys.map((k) => `https://osn.example/${k}?sig=1`);
   },
 }));
@@ -83,6 +86,7 @@ beforeEach(() => {
   manifest = [];
   archiveRegistry = [];
   signed = [];
+  names = [];
   serviceQueries = 0;
 });
 
@@ -169,6 +173,18 @@ describe('releaseFrontUrls / releaseDownloadUrls', () => {
     expect(signed).toEqual([[ARCH_FITS]]);
     expect(urls.get(LIVE_FITS)).toBe(`https://osn.example/${ARCH_FITS}?sig=1`);
     expect(urls.get(CANON_JSON)).toBeNull();
+    // no version given: the stored name
+    expect(names).toEqual([[null]]);
+  });
+
+  it('names a browser download with the release version, and only a browser download', async () => {
+    manifest = [member(CANON_FITS, { byte_state: 'copied', archive_key: ARCH_FITS })];
+    const members = await resolveReleaseMembers(viewer, 'DR-t', [LIVE_FITS]);
+    await releaseDownloadUrls(members, 3600, { attachment: true, version: 'v1.3' });
+    await releaseDownloadUrls(members, 3600, { version: 'v1.3' });
+    const base = ARCH_FITS.split('/').pop() as string;
+    expect(names[0]).toEqual([base.replace(/_spec\.fits$/, '_v1.3_spec.fits')]);
+    expect(names[1]).toEqual([null]);
   });
 });
 

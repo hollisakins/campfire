@@ -12,6 +12,7 @@
 
 import type { NircamProductRow } from '@/lib/types';
 import { isCompressedKey } from '@/lib/layout';
+import { versionedFilename } from '@/lib/dr-releases';
 
 export const NIRCAM_DOWNLOAD_SCRIPT_FILENAME = 'download_nircam_data.sh';
 
@@ -45,9 +46,10 @@ export function expectedBytes(row: NircamProductRow): number {
 }
 
 /** Local filename for a product: the basename of its storage key (a gzipped
- * mosaic keeps its `.fits.gz`). */
-export function localFilename(row: NircamProductRow): string {
-  return row.file_path.split('/').pop() || row.file_path;
+ * mosaic keeps its `.fits.gz`). A release's files carry its version, the
+ * same name the per-row download gives them. */
+export function localFilename(row: NircamProductRow, version?: string | null): string {
+  return versionedFilename(row.file_path.split('/').pop() || row.file_path, version);
 }
 
 /** POSIX single-quote a string for the shell. Storage keys and field names
@@ -75,6 +77,9 @@ export interface BuildScriptOptions {
   /** Omit to build a script that relies on CAMPFIRE_API_KEY / a prompt. */
   token?: EmbeddedDownloadToken;
   now?: Date;
+  /** Download a release's files (its archived copies, named with its
+   * version) instead of the live ones. */
+  release?: { tag: string; version: string | null; label?: string };
 }
 
 /**
@@ -94,6 +99,9 @@ export function buildNircamDownloadScript(
   const totalBytes = rows.reduce((sum, r) => sum + transferBytes(r), 0);
   const fields = [...new Set(rows.map((r) => r.field))];
   const token = opts.token;
+  const release = opts.release ?? null;
+  // The download route serves a release's archived copy for `dr=<tag>`.
+  const drQuery = release ? `&dr=${encodeURIComponent(release.tag)}` : '';
 
   const authNote = token?.shareLink
     ? `# Scoped to the shared link this script came from, DOWNLOAD_TOKEN below
@@ -131,7 +139,7 @@ fi`;
 
   let out = `#!/bin/bash
 # CAMPFIRE NIRCam data download
-# Generated: ${now.toISOString()}
+# Generated: ${now.toISOString()}${release ? `\n# Release: ${release.label ?? release.tag} (a fixed set of files; names carry the version)` : ''}
 # Files: ${rows.length}
 # Total size: ${formatFileSize(totalBytes)}
 #
@@ -147,6 +155,7 @@ ${authNote}
 set -u
 
 BASE_URL=${shellQuote(base)}
+DR_QUERY=${shellQuote(drQuery)}
 OUT_DIR="\${CAMPFIRE_DOWNLOAD_DIR:-nircam_data}"
 ATTEMPTS=5
 TOTAL=${rows.length}
@@ -187,7 +196,7 @@ stale_files=""
 probe_total() {
   local hdr="$OUT_DIR/.probe.$$" total
   auth_curl -sSL -o /dev/null -D "$hdr" -r "$2-$2" \\
-    "$BASE_URL/api/v1/storage/download?key=$1" >/dev/null 2>&1
+    "$BASE_URL/api/v1/storage/download?key=$1$DR_QUERY" >/dev/null 2>&1
   total=$(grep -i '^content-range:' "$hdr" 2>/dev/null | tail -1 | sed 's|.*/||' | tr -dc '0-9')
   rm -f "$hdr"
   printf '%s' "$total"
@@ -233,7 +242,7 @@ fetch() {
     # 302); curl drops the Authorization header on the redirect, as the store
     # requires. -D keeps the headers for the 416 Content-Range below.
     code=$(auth_curl -fL --progress-bar -C - -o "$part" -D "$headers" -w '%{http_code}' \\
-      "$BASE_URL/api/v1/storage/download?key=$key")
+      "$BASE_URL/api/v1/storage/download?key=$key$DR_QUERY")
     rc=$?
     total=$(grep -i '^content-range:' "$headers" 2>/dev/null | tail -1 | sed 's|.*/||' | tr -dc '0-9')
     rm -f "$headers"
@@ -304,7 +313,7 @@ echo ""
     const fieldBytes = fieldRows.reduce((sum, r) => sum + transferBytes(r), 0);
     out += `# Field: ${field.toUpperCase()} (${fieldRows.length} files, ${formatFileSize(fieldBytes)})\n`;
     for (const row of fieldRows) {
-      const rel = `${field}/${localFilename(row)}`;
+      const rel = `${field}/${localFilename(row, release?.version)}`;
       out += `fetch ${shellQuote(encodeURIComponent(row.file_path))} ${shellQuote(rel)} ${expectedBytes(row)}\n`;
     }
     out += '\n';

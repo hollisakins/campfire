@@ -2,6 +2,7 @@ import 'server-only';
 
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
+import type { DrRelease } from './client';
 import { DR_HEADER, parseDrTag } from './tag';
 
 /**
@@ -14,6 +15,34 @@ export async function requestDrTag(): Promise<string | null> {
   try {
     const h = await headers();
     return parseDrTag(h.get(DR_HEADER));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The browsed release's scope, field and version label, read under the
+ * viewer's session (null when there is no release, the viewer cannot read it,
+ * or the lookup fails: the page then falls back to the tag alone).
+ */
+export async function requestDrRelease(tag: string | null): Promise<DrRelease | null> {
+  if (!tag) return null;
+  try {
+    const { createClient } = await import('@/lib/supabase/server');
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('dr_releases')
+      .select('tag, scope, field, version_label')
+      .eq('tag', tag)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as { tag: string; scope: string | null; field: string | null; version_label: string | null };
+    return {
+      tag: row.tag,
+      scope: row.scope === 'nirspec' || row.scope === 'nircam' ? row.scope : null,
+      field: row.field,
+      version_label: row.version_label,
+    };
   } catch {
     return null;
   }

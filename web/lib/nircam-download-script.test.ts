@@ -85,7 +85,8 @@ describe('buildNircamDownloadScript (text)', () => {
   it('downloads through the API route at the given origin and carries no presigned url', () => {
     const script = buildNircamDownloadScript(rows, `${ORIGIN}/`);
     expect(script).toContain(`BASE_URL='${ORIGIN}'`);
-    expect(script).toContain('"$BASE_URL/api/v1/storage/download?key=$key"');
+    // (DR_QUERY is empty for a live script, `&dr=<tag>` for a release's)
+    expect(script).toContain('"$BASE_URL/api/v1/storage/download?key=$key$DR_QUERY"');
     // The credential check hits the same route with no key.
     expect(script).toContain('"$BASE_URL/api/v1/storage/download")');
     // The bearer never rides in curl's argv (readable by other users on a
@@ -497,5 +498,30 @@ describe.skipIf(!haveTools)('generated script, end to end', () => {
     expect(storeRanges.get(objB)?.at(-1)).toBe(`bytes=${bytesB.length}-`);
     expect(r.stdout).toContain('exists with 100 bytes but the object is 65536; downloading again');
     expect(r.stdout).toContain('Done: 2 downloaded, 3 already present, 0 failed');
+  });
+});
+
+describe('a release script', () => {
+  const rows: NircamProductRow[] = [{
+    kind: 'mosaic', field: 'cosmos', filter: 'f444w', tile: 'A1', pixel_scale: '30mas', extension: 'sci',
+    file_path: 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz',
+    file_size: 1000, file_size_stored: 400,
+  }];
+
+  it('asks the download route for the release and names files with its version', () => {
+    const script = buildNircamDownloadScript(rows, 'https://campfire.example', {
+      release: { tag: 'cosmos-v1.3', version: 'v1.3', label: 'COSMOS-v1.3' },
+    });
+    expect(script).toContain("DR_QUERY='&dr=cosmos-v1.3'");
+    expect(script).toContain('storage/download?key=$key$DR_QUERY');
+    expect(script).toContain("'cosmos/mosaic_nircam_f444w_cosmos_30mas_A1_v1.3_sci.fits.gz' 400");
+    expect(script).toContain('# Release: COSMOS-v1.3');
+  });
+
+  it('a live script asks for no release and keeps the stored names', () => {
+    const script = buildNircamDownloadScript(rows, 'https://campfire.example');
+    expect(script).toContain("DR_QUERY=''");
+    expect(script).toContain("'cosmos/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz' 400");
+    expect(script).not.toContain('# Release:');
   });
 });

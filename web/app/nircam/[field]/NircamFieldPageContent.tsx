@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
 import { DrLink, useDrTag } from '@/lib/dr/client';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
@@ -14,6 +15,10 @@ import {
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
 import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
+import { FieldReleases } from '@/components/nircam/FieldReleases';
+import { fetchJson } from '@/lib/fetch-json';
+import { releaseLabel } from '@/lib/dr-releases';
+import type { FieldReleasesResponse } from '@/app/api/nircam/releases/route';
 import {
   getNircamImages,
   getNircamExpmaps,
@@ -117,6 +122,33 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     thumbnails: {},
     quicklooks: {},
   });
+  // The field's releases and, for the one shown (the browsed release, else
+  // the newest), the release each file last changed in. A live route: the
+  // release is named by `tag`, never by the browsing parameter.
+  const releasesQuery = useQuery<FieldReleasesResponse>({
+    queryKey: ['nircam-field-releases', field, drTag],
+    enabled: !!user,
+    staleTime: 60_000,
+    queryFn: ({ signal }) =>
+      fetchJson<FieldReleasesResponse>(
+        `/api/nircam/releases?field=${encodeURIComponent(field)}${drTag ? `&tag=${encodeURIComponent(drTag)}` : ''}`,
+        { signal },
+      ),
+  });
+  const releases = releasesQuery.data?.releases ?? [];
+  const browsed = drTag ? releases.find((r) => r.tag === drTag) ?? null : null;
+  const scriptRelease = useMemo(
+    () =>
+      drTag && browsed
+        ? {
+            tag: drTag,
+            version: browsed.version_label,
+            label: releaseLabel({ tag: drTag, scope: 'nircam', field, version_label: browsed.version_label }, 'list'),
+          }
+        : null,
+    [drTag, browsed, field],
+  );
+
   const [viewableFilters, setViewableFilters] = useState<Set<string>>(new Set());
   const [hasCutouts, setHasCutouts] = useState(false);
   const [filters, setFilters] = useState<NircamFilterOptions>(DEFAULT_NIRCAM_FILTERS);
@@ -242,6 +274,14 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     [selectedProducts],
   );
 
+  // Under a release only the files it holds archived can be downloaded.
+  const releaseSelection = useMemo(() => {
+    const held = fieldImages.downloadable;
+    if (!held) return selectedProducts;
+    const set = new Set(held);
+    return selectedProducts.filter((p) => set.has(p.file_path));
+  }, [selectedProducts, fieldImages.downloadable]);
+
   // Show login prompt if not authenticated
   if (!authLoading && !user) {
     return (
@@ -334,6 +374,20 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             <h1 className="text-2xl font-bold text-text-primary">
               {displayName} NIRCam Imaging
             </h1>
+            {readOnly ? (
+              browsed?.version_label && (
+                <span className="self-center rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+                  Release {browsed.version_label}
+                </span>
+              )
+            ) : (
+              <span
+                title="The most recent deploy. Its files can change; a release is fixed."
+                className="self-center rounded-full border border-border-strong bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-text-secondary"
+              >
+                Live
+              </span>
+            )}
             <div className="flex-1" />
             {!readOnly && (
               <div className="flex items-center gap-2">
@@ -455,6 +509,8 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             </div>
           </div>
 
+          <FieldReleases field={field} releases={releases} current={drTag} />
+
           {/* Data products */}
           <div className="flex items-center gap-3 mb-3">
             <h2 className="text-lg font-semibold text-text-primary">Data products</h2>
@@ -481,10 +537,18 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             </span>
           </div>
 
-          {!readOnly && (
+          {!readOnly ? (
             <div className="mb-4">
               <CurlScriptGenerator selectedImages={selectedProducts} />
             </div>
+          ) : (
+            // A release's script fetches its archived files under their
+            // versioned names; only files the release holds archived.
+            scriptRelease && (
+              <div className="mb-4">
+                <CurlScriptGenerator selectedImages={releaseSelection} release={scriptRelease} />
+              </div>
+            )
           )}
 
           {products.length === 0 ? (
@@ -496,6 +560,8 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             <NircamTable
               products={products}
               downloadable={fieldImages.downloadable ?? null}
+              changedIn={readOnly ? releasesQuery.data?.changedIn ?? null : null}
+              version={browsed?.version_label ?? null}
               filters={filters}
               thumbnails={fieldImages.thumbnails}
               quicklooks={fieldImages.quicklooks}

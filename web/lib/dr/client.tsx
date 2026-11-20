@@ -13,12 +13,44 @@ import { withDr } from './tag';
  */
 const DrContext = React.createContext<string | null>(null);
 
-export function DrProvider({ tag, children }: { tag: string | null; children: React.ReactNode }) {
-  return <DrContext.Provider value={tag}>{children}</DrContext.Provider>;
+/**
+ * What the browsed release is, beyond its tag: a release has one scope (the
+ * NIRSpec catalog, or one NIRCam field) and a version label. Null for the
+ * live catalog, and when the server could not read the release row.
+ */
+export interface DrRelease {
+  tag: string;
+  scope: 'nirspec' | 'nircam' | null;
+  field: string | null;
+  version_label: string | null;
+}
+const DrReleaseContext = React.createContext<DrRelease | null>(null);
+
+export function DrProvider({
+  tag,
+  release = null,
+  children,
+}: {
+  tag: string | null;
+  release?: DrRelease | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <DrContext.Provider value={tag}>
+      <DrReleaseContext.Provider value={tag && release?.tag === tag ? release : null}>
+        {children}
+      </DrReleaseContext.Provider>
+    </DrContext.Provider>
+  );
 }
 
 export function useDrTag(): string | null {
   return React.useContext(DrContext);
+}
+
+/** The browsed release's scope, field and version label (null on live). */
+export function useDrRelease(): DrRelease | null {
+  return React.useContext(DrReleaseContext);
 }
 
 /** `href => href carrying the current release`. */

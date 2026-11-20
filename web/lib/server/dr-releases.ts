@@ -23,7 +23,7 @@ import {
  */
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues, page_md';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues, page_md, scope, field, version_label';
 
 /**
  * Releases visible to this client. The public pages pass `publishedOnly`

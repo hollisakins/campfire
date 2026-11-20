@@ -17,6 +17,8 @@ import { mintNircamDownloadToken } from '@/lib/actions/download-token';
 interface CurlScriptGeneratorProps {
   selectedImages: NircamProductRow[];
   className?: string;
+  /** Build the script for a release: its archived files, named with its version. */
+  release?: { tag: string; version: string | null; label?: string };
 }
 
 // Where the script will send its API calls: this deployment. The component is
@@ -55,6 +57,7 @@ interface TokenState {
 export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
   selectedImages,
   className = '',
+  release,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -105,9 +108,9 @@ export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
   const script = useMemo(
     () =>
       isExpanded && tokenState && !tokenState.linkRefused
-        ? buildNircamDownloadScript(selectedImages, siteOrigin(), { token: tokenState.token ?? undefined })
+        ? buildNircamDownloadScript(selectedImages, siteOrigin(), { token: tokenState.token ?? undefined, release })
         : '',
-    [isExpanded, tokenState, selectedImages],
+    [isExpanded, tokenState, selectedImages, release],
   );
   const preparing = isExpanded && tokenState === null;
   // A share-link visitor, whether or not they got a credential: no account,

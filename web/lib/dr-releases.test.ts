@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCount, releaseNextStep, releaseStateBadge, releaseSummary } from './dr-releases';
+import { formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -108,5 +108,83 @@ describe('formatArea', () => {
     expect(formatArea(148.36)).toBe('148 arcmin²');
     expect(formatArea(1959.5)).toBe('0.54 deg²');
     expect(formatArea(null)).toBe('—');
+  });
+});
+
+describe('release names', () => {
+  const field = { tag: 'goods-n-v1.3', scope: 'nircam', field: 'goods-n', version_label: 'v1.3' };
+  const nirspec = { tag: 'nirspec-v1.0', scope: 'nirspec', field: null, version_label: 'v1.0' };
+
+  it('names a release by its scope and version, never a bare version', () => {
+    expect(releaseLabel(field)).toBe('NIRCam / GOODS-N: Release v1.3');
+    expect(releaseLabel(field, 'list')).toBe('GOODS-N-v1.3');
+    expect(releaseLabel(nirspec)).toBe('NIRSpec data release v1.0');
+    expect(releaseLabel(nirspec, 'list')).toBe('NIRSpec-v1.0');
+  });
+  it('falls back to the tag for a release that predates the labels', () => {
+    expect(releaseLabel({ tag: 'DR2026.1', scope: 'nirspec' })).toBe('DR2026.1');
+    expect(releaseLabel({ tag: 'DR2026.1' }, 'list')).toBe('DR2026.1');
+  });
+  it('cites by scope and version', () => {
+    expect(releaseCiteName(nirspec)).toBe('NIRSpec data release v1.0');
+    expect(releaseCiteName(field)).toBe('GOODS-N imaging v1.3');
+    const c = releaseCitation({ ...field, doi: null, published_at: '2027-01-02T00:00:00Z', frozen_at: null }, 'https://campfire.example');
+    expect(c.text).toBe('CAMPFIRE Collaboration (2027). CAMPFIRE GOODS-N imaging v1.3. https://campfire.example/releases/goods-n-v1.3');
+    expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging v1.3}},');
+  });
+  it('groups by the scope column, or the components of an older row', () => {
+    expect(releaseScope(field)).toBe('nircam');
+    expect(releaseScope({ tag: 'x', components: ['nirspec', 'photometry/a/b'] })).toBe('nirspec');
+    expect(releaseScope({ tag: 'x', components: ['nircam/cosmos'] })).toBe('nircam');
+  });
+});
+
+describe('versionedFilename', () => {
+  it('puts the version in front of the product token', () => {
+    expect(versionedFilename('mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz', 'v1.3'))
+      .toBe('mosaic_nircam_f444w_cosmos_30mas_A1_v1.3_sci.fits.gz');
+    expect(versionedFilename('mosaic_nircam_f444w_cosmos_30mas_A1_thumb.png', 'v1.3'))
+      .toBe('mosaic_nircam_f444w_cosmos_30mas_A1_v1.3_thumb.png');
+    expect(versionedFilename('ember_egs_p1_prism_clear_15182_spec.fits', 'v1.0'))
+      .toBe('ember_egs_p1_prism_clear_15182_v1.0_spec.fits');
+    // an epoch mosaic keeps its epoch segment before the version
+    expect(versionedFilename('mosaic_nircam_f444w_cosmos_30mas_A1_ep2_wht.fits.gz', 'v2.0'))
+      .toBe('mosaic_nircam_f444w_cosmos_30mas_A1_ep2_v2.0_wht.fits.gz');
+  });
+  it('appends it before the extension when there is no product token', () => {
+    expect(versionedFilename('expmap_cosmos_f444w.fits', 'v1.3')).toBe('expmap_cosmos_f444w_v1.3.fits');
+    expect(versionedFilename('cosmos_layout.png', 'v1.3')).toBe('cosmos_layout_v1.3.png');
+  });
+  it('leaves the name alone without a version, and keeps the version header-safe', () => {
+    expect(versionedFilename('a_sci.fits', null)).toBe('a_sci.fits');
+    expect(versionedFilename('a_sci.fits', 'v1"x')).toBe('a_v1_x_sci.fits');
+  });
+});
+
+describe('changedInVersions', () => {
+  const ordered = [
+    { tag: 'cosmos-v1.1', version_label: 'v1.1' },
+    { tag: 'cosmos-v1.2', version_label: 'v1.2' },
+    { tag: 'cosmos-v1.3', version_label: 'v1.3' },
+  ];
+  const row = (tag: string, storage_key: string, content_hash: string) => ({ tag, storage_key, content_hash });
+
+  it('names the release each file of the last release last changed in', () => {
+    const rows = [
+      row('cosmos-v1.1', 'f444w', 'a'), row('cosmos-v1.1', 'f115w', 'a'),
+      row('cosmos-v1.2', 'f444w', 'a'), row('cosmos-v1.2', 'f115w', 'b'),            // F115W fixed in v1.2
+      row('cosmos-v1.3', 'f444w', 'a'), row('cosmos-v1.3', 'f115w', 'b'), row('cosmos-v1.3', 'f410m', 'c'),
+    ];
+    expect(changedInVersions(ordered, rows)).toEqual({ f444w: 'v1.1', f115w: 'v1.2', f410m: 'v1.3' });
+  });
+  it('a file absent from a release in between counts as changed when it returns', () => {
+    const rows = [row('cosmos-v1.1', 'f444w', 'a'), row('cosmos-v1.3', 'f444w', 'a')];
+    expect(changedInVersions(ordered, rows)).toEqual({ f444w: 'v1.3' });
+  });
+  it('describes the last release only, and falls back to the tag without a label', () => {
+    expect(changedInVersions(ordered.slice(0, 2), [row('cosmos-v1.1', 'x', 'a'), row('cosmos-v1.2', 'y', 'b')]))
+      .toEqual({ y: 'v1.2' });
+    expect(changedInVersions([{ tag: 'DR-old' }], [row('DR-old', 'x', 'a')])).toEqual({ x: 'DR-old' });
+    expect(changedInVersions([], [])).toEqual({});
   });
 });

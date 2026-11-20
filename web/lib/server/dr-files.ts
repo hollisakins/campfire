@@ -5,6 +5,7 @@ import { toCanonicalKey } from '@/lib/layout';
 import { createServiceClient } from '@/lib/supabase/service';
 import { frontUrlsForResolved } from '@/lib/server/cdn-front';
 import { generateDownloadUrls, type ResolvedObject } from '@/lib/r2';
+import { versionedFilename } from '@/lib/dr-releases';
 
 /**
  * Files of a data release.
@@ -286,6 +287,16 @@ export async function releaseFrontUrls(
 }
 
 /**
+ * The version label of a release ("v1.3"), or null: a release that predates
+ * the labels, or one the client cannot read. Read under the caller's RLS.
+ */
+export async function releaseVersionLabel(supabase: SupabaseClient, tag: string): Promise<string | null> {
+  const { data, error } = await supabase.from('dr_releases').select('version_label').eq('tag', tag).maybeSingle();
+  if (error) return null;
+  return (data as { version_label?: string | null } | null)?.version_label ?? null;
+}
+
+/**
  * Presigned download urls for archived members, keyed like the input map
  * (null for an unavailable member). The archive key is OSN-only in every
  * resolution path of lib/r2, so this never signs a live key.
@@ -293,12 +304,18 @@ export async function releaseFrontUrls(
 export async function releaseDownloadUrls(
   byKey: Map<string, ReleaseMember | null>,
   expiresIn: number,
-  opts: { attachment?: boolean } = {},
+  opts: { attachment?: boolean; version?: string | null } = {},
 ): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>([...byKey.keys()].map((k) => [k, null]));
   const entries = [...byKey].filter((e): e is [string, ReleaseMember] => e[1] !== null);
   if (entries.length === 0) return out;
-  const signed = await generateDownloadUrls(entries.map(([, m]) => m.archiveKey), expiresIn, opts);
+  // A release's files download under its version (the archive key carries
+  // none: one stored copy per content, whichever releases hold it).
+  const version = opts.version ?? null;
+  const signed = await generateDownloadUrls(entries.map(([, m]) => m.archiveKey), expiresIn, {
+    attachment: opts.attachment,
+    ...(opts.attachment && version ? { attachmentName: (base: string) => versionedFilename(base, version) } : {}),
+  });
   entries.forEach(([input], i) => out.set(input, signed[i]));
   return out;
 }

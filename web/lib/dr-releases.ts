@@ -5,11 +5,75 @@
  * `lib/server/dr-releases.ts`.
  */
 
-export interface ReleaseCitationInput {
+/** The columns that name a release: its key and its scope / field / version. */
+export interface ReleaseName {
   tag: string;
+  scope?: 'nirspec' | 'nircam' | string | null;
+  field?: string | null;
+  version_label?: string | null;
+}
+
+export interface ReleaseCitationInput extends ReleaseName {
   doi: string | null;
   published_at: string | null;
   frozen_at: string | null;
+}
+
+/**
+ * How a release is named to people. A release has one scope (the NIRSpec
+ * catalog, or one NIRCam field) and is named by it and its version, never by
+ * a bare version: "NIRCam / COSMOS: Release v1.3" and "NIRSpec data release
+ * v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
+ * the key (urls, `?dr=`, the CLI) and is shown only for a release that
+ * predates the labels. Mirrors `campfire.dr.release_label`.
+ */
+export function releaseLabel(r: ReleaseName, form: 'heading' | 'list' = 'heading'): string {
+  if (!r.version_label) return r.tag;
+  if (r.scope === 'nircam' && r.field) {
+    const name = r.field.toUpperCase();
+    return form === 'list' ? `${name}-${r.version_label}` : `NIRCam / ${name}: Release ${r.version_label}`;
+  }
+  if (r.scope === 'nirspec') {
+    return form === 'list' ? `NIRSpec-${r.version_label}` : `NIRSpec data release ${r.version_label}`;
+  }
+  return r.tag;
+}
+
+// The trailing product token of a CAMPFIRE filename: the version goes in
+// front of it, so files of one release still sort and glob by product.
+const PRODUCT_TOKEN = /_(sci|err|wht|srcmask|exp|i2d|thumb|quicklook|manifest|spec|spec_1d|zfit|lines)(\.[A-Za-z0-9.]+)$/;
+
+/**
+ * The name a release's file downloads under: its stored name with the
+ * release's version in it. Storage keys carry no version (one copy per
+ * content); the name is set when the download is authorized, so every file of
+ * a release shares one version and a single glob loads a consistent set.
+ *
+ *   mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz -> ..._A1_v1.3_sci.fits.gz
+ *   expmap_cosmos_f444w.fits                        -> expmap_cosmos_f444w_v1.3.fits
+ *
+ * A release without a version label keeps the stored name.
+ */
+export function versionedFilename(basename: string, version: string | null | undefined): string {
+  if (!version) return basename;
+  const v = version.replace(/[^\w.+-]/g, '_');
+  if (PRODUCT_TOKEN.test(basename)) return basename.replace(PRODUCT_TOKEN, `_${v}_$1$2`);
+  const dot = basename.indexOf('.');
+  return dot > 0 ? `${basename.slice(0, dot)}_${v}${basename.slice(dot)}` : `${basename}_${v}`;
+}
+
+/** What a release is called in a citation, after "CAMPFIRE" (mirrors `campfire.cite.cite_name`). */
+export function releaseCiteName(r: ReleaseName): string {
+  if (r.version_label && r.scope === 'nirspec') return `NIRSpec data release ${r.version_label}`;
+  if (r.version_label && r.scope === 'nircam' && r.field) return `${r.field.toUpperCase()} imaging ${r.version_label}`;
+  return `Data Release ${r.tag}`;
+}
+
+/** The scope of a release for grouping: its column, or its components for a row that predates it. */
+export function releaseScope(r: ReleaseName & { components?: unknown }): 'nirspec' | 'nircam' {
+  if (r.scope === 'nircam' || r.scope === 'nirspec') return r.scope;
+  const list = Array.isArray(r.components) ? r.components : [];
+  return list.includes('nirspec') || list.length === 0 ? 'nirspec' : 'nircam';
 }
 
 /** The release lifecycle (dr_releases.state) as a label and tone (admin pages). */
@@ -164,13 +228,14 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
   const year = releaseYear(r);
   const url = `${siteUrl.replace(/\/$/, '')}/releases/${encodeURIComponent(r.tag)}`;
   const doi = r.doi ?? null;
+  const name = releaseCiteName(r);
   const text =
-    `CAMPFIRE Collaboration (${year}). CAMPFIRE Data Release ${r.tag}. ` +
+    `CAMPFIRE Collaboration (${year}). CAMPFIRE ${name}. ` +
     (doi ? `doi:${doi}` : url);
   const lines = [
     `@misc{${bibKey(r.tag)},`,
     `  author       = {{CAMPFIRE Collaboration}},`,
-    `  title        = {{CAMPFIRE Data Release ${r.tag}}},`,
+    `  title        = {{CAMPFIRE ${name}}},`,
     `  year         = {${year}},`,
     doi ? `  doi          = {${doi}},` : null,
     `  howpublished = {\\url{${url}}}`,
@@ -197,4 +262,44 @@ export function formatArea(arcmin2: number | null | undefined): string {
   if (arcmin2 == null || !Number.isFinite(arcmin2)) return '—';
   const deg2 = arcmin2 / 3600;
   return deg2 >= 0.05 ? `${deg2.toFixed(2)} deg²` : `${Math.round(arcmin2)} arcmin²`;
+}
+
+/** One release's file list entry: which content a storage key held. */
+export interface ReleaseFileHash {
+  tag: string;
+  storage_key: string;
+  content_hash: string | null;
+}
+
+/**
+ * For each file of the last release in `ordered`, the version label of the
+ * release in which it last changed: the earliest release from which every
+ * release up to the last held the same content under that key. `ordered` is
+ * the field's releases oldest first; a release is self-contained, so a file
+ * absent from one release and back in a later one counts as changed there.
+ */
+export function changedInVersions(
+  ordered: { tag: string; version_label?: string | null }[],
+  rows: ReleaseFileHash[],
+): Record<string, string> {
+  if (ordered.length === 0) return {};
+  const byTag = new Map<string, Map<string, string | null>>();
+  for (const r of rows) {
+    let m = byTag.get(r.tag);
+    if (!m) byTag.set(r.tag, (m = new Map()));
+    m.set(r.storage_key, r.content_hash);
+  }
+  const labelOf = (i: number) => ordered[i].version_label || ordered[i].tag;
+  const last = byTag.get(ordered[ordered.length - 1].tag) ?? new Map<string, string | null>();
+  const out: Record<string, string> = {};
+  for (const [key, hash] of last) {
+    let i = ordered.length - 1;
+    while (i > 0) {
+      const prev = byTag.get(ordered[i - 1].tag);
+      if (!prev || !prev.has(key) || prev.get(key) !== hash || hash == null) break;
+      i -= 1;
+    }
+    out[key] = labelOf(i);
+  }
+  return out;
 }

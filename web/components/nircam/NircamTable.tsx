@@ -38,6 +38,11 @@ interface NircamTableProps {
   /** Under a release (P6c-2): the live keys whose archived copies the
    *  release holds, the only rows offered for download. Null = live (all). */
   downloadable?: string[] | null;
+  /** Under a release: storage key -> version of the release the file last
+   *  changed in. Null = no "Changed in" column (the live page). */
+  changedIn?: Record<string, string> | null;
+  /** The version of the release being browsed (marks files it changed). */
+  version?: string | null;
   onSelectionChange?: (selected: NircamProductRow[]) => void;
 }
 
@@ -154,7 +159,7 @@ export const NircamTable: React.FC<NircamTableProps> = ({
   thumbnails,
   quicklooks,
   viewableFilters,
-  onSelectionChange, downloadable,
+  onSelectionChange, downloadable, changedIn, version,
 }) => {
   const [sorting, setSorting] = useState<SortingState>([
     { id: 'filter', desc: false },
@@ -352,6 +357,25 @@ export const NircamTable: React.FC<NircamTableProps> = ({
         },
         sortingFn: 'basic',
       },
+      ...(changedIn
+        ? [{
+            id: 'changed_in',
+            accessorFn: (row) => changedIn[row.file_path] ?? '',
+            header: ({ column }) => (
+              <SortableHeader column={column}>Changed in</SortableHeader>
+            ),
+            cell: ({ row }) => {
+              const v = changedIn[row.original.file_path];
+              if (!v) return <span className="text-sm text-text-tertiary">—</span>;
+              // a file this release changed stands out from one it carried over
+              return (
+                <span className={`font-mono text-xs ${v === version ? 'font-semibold text-primary' : 'text-text-secondary'}`}>
+                  {v}
+                </span>
+              );
+            },
+          } satisfies ColumnDef<NircamProductRow>]
+        : []),
       {
         id: 'actions',
         header: () => <span className="block text-right">Actions</span>,
@@ -377,7 +401,7 @@ export const NircamTable: React.FC<NircamTableProps> = ({
         },
       },
     ],
-    [thumbnails, quicklooks, viewableFilters, hasNamedEpochs, downloadable]
+    [thumbnails, quicklooks, viewableFilters, hasNamedEpochs, downloadable, changedIn, version]
   );
 
   const table = useReactTable({

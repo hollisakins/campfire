@@ -128,7 +128,15 @@ const SharedViewNav: React.FC<{
  * `drTag`: the release being browsed (P6c-1), as the server decided it
  * (root layout), so the catalog links carry it from the first render.
  */
-export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }) => {
+export const Navigation: React.FC<{ drTag?: string | null; drScope?: 'nirspec' | 'nircam' | null }> = ({
+  drTag = null,
+  drScope = null,
+}) => {
+  // A release has one scope: only the matching instrument's links stay in it
+  // (a field release holds no spectra, a NIRSpec release no mosaics). An
+  // unknown scope (a release that predates the rule) keeps both.
+  const nircamTag = drScope === 'nirspec' ? null : drTag;
+  const nirspecTag = drScope === 'nircam' ? null : drTag;
   const pathname = usePathname();
   const router = useRouter();
   const { user, userProfile, signOut, isLinkAccount } = useAuth();
@@ -158,12 +166,12 @@ export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }
   // Tags, Releases and Docs are live-only and drop it.
   const navLinks: NavLink[] = [
     { href: '/', label: 'Home' },
-    { href: withDr('/nircam', drTag), label: 'NIRCam' },
+    { href: withDr('/nircam', nircamTag), label: 'NIRCam' },
     {
-      href: withDr('/nirspec', drTag), label: 'NIRSpec', children: [
-        { href: withDr('/nirspec', drTag), label: 'Catalog' },
+      href: withDr('/nirspec', nirspecTag), label: 'NIRSpec', children: [
+        { href: withDr('/nirspec', nirspecTag), label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
-        { href: withDr('/nirspec/metadata', drTag), label: 'Metadata' },
+        { href: withDr('/nirspec/metadata', nirspecTag), label: 'Metadata' },
       ],
     },
     { href: '/map', label: 'Map' },

@@ -340,16 +340,23 @@ export async function generateDownloadUrl(
  * downloads): the store then answers with `attachment; filename="<basename>"`
  * and the proxy forwards it, so the save dialog gets the real product name.
  * Leave it off for programmatic fetches (zip, JSON, <img> sources).
+ * `attachmentName` maps the key's basename to the name to save under.
  */
 export async function generateDownloadUrls(
   keys: string[],
   expiresIn: number = 3600,
-  opts: { attachment?: boolean } = {}
+  opts: { attachment?: boolean; attachmentName?: (basename: string) => string } = {}
 ): Promise<string[]> {
   const resolved = await resolveObjectBackends(keys);
+  // `attachmentName` renames the download (a release's files carry its
+  // version); the result is restricted to the same safe charset.
+  const nameOf = (key: string) => {
+    const base = attachmentFilename(key);
+    return opts.attachmentName ? attachmentFilename(opts.attachmentName(base)) : base;
+  };
   return Promise.all(
     resolved.map((o) =>
-      presignResolved(o, expiresIn, opts.attachment ? attachmentFilename(o.key) : undefined),
+      presignResolved(o, expiresIn, opts.attachment ? nameOf(o.key) : undefined),
     ),
   );
 }

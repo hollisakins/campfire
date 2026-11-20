@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { Archive } from 'lucide-react';
 import type { RequestPrincipal } from '@/lib/auth/identity';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { formatBytes, releaseSummary } from '@/lib/dr-releases';
+import { formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
+import type { DrReleaseRow } from '@/lib/server/dr-exports';
 import { listReleases } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesPrincipal } from './gate';
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Data releases — CAMPFIRE',
-  description: 'Stable, citable archives of the CAMPFIRE database.',
+  description: 'Stable, citable snapshots of CAMPFIRE data.',
 };
 
 export default async function ReleasesPage() {
@@ -25,7 +26,7 @@ export default async function ReleasesPage() {
           <Archive className="w-7 h-7 text-primary" />
           <h1 className="text-3xl font-bold text-text-primary">Data releases</h1>
         </div>
-        <p className="text-text-secondary mb-8">Stable, citable archives of the full CAMPFIRE database.</p>
+        <p className="text-text-secondary mb-8">Stable, citable snapshots of CAMPFIRE data.</p>
 
         {principal ? <ReleaseList principal={principal} /> : <SignInPrompt />}
       </div>
@@ -54,6 +55,30 @@ async function ReleaseList({ principal }: { principal: RequestPrincipal }) {
     );
   }
 
+  // A release has one scope: the spectroscopic catalog, or one NIRCam field.
+  const nirspec = releases.filter((r) => releaseScope(r) === 'nirspec');
+  const nircam = releases
+    .filter((r) => releaseScope(r) === 'nircam')
+    .sort((a, b) => (a.field ?? '').localeCompare(b.field ?? ''));
+
+  return (
+    <div className="space-y-8">
+      {nirspec.length > 0 && <ReleaseGroup title="NIRSpec" releases={nirspec} />}
+      {nircam.length > 0 && <ReleaseGroup title="NIRCam" releases={nircam} />}
+    </div>
+  );
+}
+
+function ReleaseGroup({ title, releases }: { title: string; releases: DrReleaseRow[] }) {
+  return (
+    <section>
+      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-text-tertiary">{title}</h2>
+      <ReleaseCards releases={releases} />
+    </section>
+  );
+}
+
+function ReleaseCards({ releases }: { releases: DrReleaseRow[] }) {
   return (
     <ul className="space-y-4">
       {releases.map((r) => {
@@ -75,7 +100,7 @@ async function ReleaseList({ principal }: { principal: RequestPrincipal }) {
               className="block rounded-card border border-border bg-card p-5 transition-colors hover:bg-card-hover"
             >
               <div className="flex flex-wrap items-baseline gap-3">
-                <h2 className="font-mono text-lg font-semibold text-text-primary">{r.tag}</h2>
+                <h3 className="text-lg font-semibold text-text-primary">{releaseLabel(r, 'list')}</h3>
                 {r.published_at && (
                   <span className="ml-auto text-sm text-text-tertiary">{formatUpdateDate(r.published_at)}</span>
                 )}

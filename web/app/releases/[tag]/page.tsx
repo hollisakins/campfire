@@ -5,7 +5,7 @@ import { ArrowLeft, Archive, Camera, Telescope } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
-import { formatArea, formatBytes, releaseCitation, releaseSummary } from '@/lib/dr-releases';
+import { formatArea, formatBytes, releaseCitation, releaseLabel, releaseSummary } from '@/lib/dr-releases';
 import { loadReleaseDetail, type ReleaseDetail } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesPrincipal } from '../gate';
@@ -134,7 +134,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
       <header>
         <div className="flex flex-wrap items-center gap-3">
           <Archive className="h-7 w-7 text-primary" />
-          <h1 className="font-mono text-3xl font-bold text-text-primary">{r.tag}</h1>
+          <h1 className="text-3xl font-bold text-text-primary">{releaseLabel(r)}</h1>
           {!published && (
             <span className="rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning">
               Preview · not published

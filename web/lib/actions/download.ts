@@ -20,7 +20,7 @@ import { generateDownloadUrls } from '@/lib/r2';
 import { hmacBase64Url } from '@/lib/server/worker-token';
 import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
-import { releaseDownloadUrls, resolveReleaseMembers } from '@/lib/server/dr-files';
+import { releaseDownloadUrls, releaseVersionLabel, resolveReleaseMembers } from '@/lib/server/dr-files';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Live files are not handed out under a release (P6c-1; the archived copies come in P6c-2).
@@ -37,7 +37,9 @@ async function presignForRequest(
   opts: { attachment?: boolean } = {},
 ): Promise<{ keys: string[]; urls: string[] }> {
   if (!dr) return { keys, urls: await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS, opts) };
-  const byKey = await releaseDownloadUrls(await resolveReleaseMembers(supabase, dr, keys), PRESIGN_TTL_SECONDS, opts);
+  // Browser downloads of a release's files are named with its version.
+  const version = opts.attachment ? await releaseVersionLabel(supabase, dr) : null;
+  const byKey = await releaseDownloadUrls(await resolveReleaseMembers(supabase, dr, keys), PRESIGN_TTL_SECONDS, { ...opts, version });
   const kept = keys.filter((k) => byKey.get(k));
   return { keys: kept, urls: kept.map((k) => byKey.get(k) as string) };
 }
@@ -986,7 +988,10 @@ export async function generateNircamExpmapDownloadUrls(
       // tag's field-level rows), and the bytes are the archived copies.
       const members = await resolveReleaseMembers(supabase, dr, storageKeys);
       for (const [k, m] of members) if (m && m.productType !== 'nircam_expmap') members.set(k, null);
-      const byKey = await releaseDownloadUrls(members, PRESIGN_TTL_SECONDS, { attachment: true });
+      const byKey = await releaseDownloadUrls(members, PRESIGN_TTL_SECONDS, {
+        attachment: true,
+        version: await releaseVersionLabel(supabase, dr),
+      });
       authorizedKeys = storageKeys.filter((k) => byKey.get(k));
       signed = authorizedKeys.map((k) => byKey.get(k) as string);
     } else {

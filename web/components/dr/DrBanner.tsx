@@ -4,7 +4,8 @@ import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { Archive } from 'lucide-react';
-import { useDrTag } from '@/lib/dr/client';
+import { useDrRelease, useDrTag } from '@/lib/dr/client';
+import { releaseLabel } from '@/lib/dr-releases';
 import { withoutDr } from '@/lib/dr/tag';
 
 /**
@@ -15,6 +16,7 @@ import { withoutDr } from '@/lib/dr/tag';
  */
 export function DrBannerContent() {
   const tag = useDrTag();
+  const release = useDrRelease();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   if (!tag) return null;
@@ -24,8 +26,8 @@ export function DrBannerContent() {
     <div data-slot="dr-banner" className="border-b border-primary/30 bg-primary/10">
       <div className="container mx-auto flex items-center gap-3 px-4 py-1.5 text-sm">
         <Archive className="h-4 w-4 text-primary" />
-        <Link href={`/releases/${encodeURIComponent(tag)}`} className="font-mono font-semibold text-text-primary hover:underline">
-          {tag}
+        <Link href={`/releases/${encodeURIComponent(tag)}`} className="font-semibold text-text-primary hover:underline">
+          {release ? releaseLabel(release) : tag}
         </Link>
         <Link href={liveHref} className="ml-auto text-text-secondary hover:text-text-primary hover:underline">
           Live catalog
