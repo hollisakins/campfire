@@ -137,6 +137,26 @@ def get_user_id_from_token(config: dict) -> str | None:
     return get_sub(token) if token else None
 
 
+CHANGELOG_MAX_CHARS = 2000
+
+
+def normalize_changelog(text: str | None) -> str | None:
+    """A changelog entry as stored: stripped, None when empty, and refused
+    (ValueError) past the column's limit."""
+    text = (text or '').strip()
+    if not text:
+        return None
+    if len(text) > CHANGELOG_MAX_CHARS:
+        raise ValueError(
+            f"the changelog is {len(text)} characters; the limit is {CHANGELOG_MAX_CHARS}")
+    return text
+
+
+def set_deployment_changelog(client: Client, deployment_id: int, changelog: str) -> None:
+    """Record what changed in a deployment (``deployments.changelog``)."""
+    client.table('deployments').update({'changelog': changelog}).eq('id', deployment_id).execute()
+
+
 def insert_deployment(
     client: Client,
     observation: str | None = None,
@@ -158,6 +178,7 @@ def insert_deployment(
     source_ids_filter: list[int] | None = None,
     supabase_only: bool = False,
     status: str = 'published',
+    changelog: str | None = None,
 ) -> int | None:
     """
     Insert a deployment record and return its ID.
@@ -190,6 +211,10 @@ def insert_deployment(
     if status == 'published':
         from datetime import datetime, timezone
         data['published_at'] = datetime.now(timezone.utc).isoformat()
+    # Sent only when there is one, so a deploy without a changelog does not
+    # depend on the column.
+    if changelog:
+        data['changelog'] = changelog
     if cfpipe_version:
         data['cfpipe_version'] = cfpipe_version
     if jwst_version:

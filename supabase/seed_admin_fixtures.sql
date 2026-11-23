@@ -126,3 +126,18 @@ SELECT t.id, '11111111-1111-1111-1111-111111111111',
        'Seed fixture: check the continuum slope before sign-off.',
        (now() AT TIME ZONE 'utc') - interval '5 days'
 FROM (SELECT id FROM public.targets ORDER BY id LIMIT 1) t;
+
+-- --- Live changelog (field page) ---------------------------------------------
+-- A field with a seeded release gets one deploy that says what changed since:
+-- its newest published deployment, stamped as published after the release's
+-- freeze so the field page lists the entry under "Changes since v0.1".
+UPDATE public.deployments d
+   SET changelog = 'Seed fixture: F277W re-reduced with the updated wisp templates.',
+       published_at = clock_timestamp() + interval '1 second'
+ WHERE d.id = (
+   SELECT d2.id
+     FROM public.deployments d2
+     JOIN public.dr_releases r ON r.scope = 'nircam' AND r.field = d2.field AND r.state = 'published'
+    WHERE d2.status = 'published'
+    ORDER BY d2.id DESC
+    LIMIT 1);

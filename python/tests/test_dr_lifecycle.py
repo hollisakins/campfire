@@ -258,6 +258,72 @@ def test_release_takes_exactly_one_scope_and_real_notes(monkeypatch):
     assert steps.order == []
 
 
+def test_field_release_notes_default_to_the_deploy_changelog(monkeypatch):
+    steps = _Release(monkeypatch, previous={**PREV, 'frozen_at': '2026-10-01T00:00:00+00:00'},
+                     old={K: 'sha256:a'}, new={K: 'sha256:b'})
+    asked = {}
+
+    def entries(sb, field, since):
+        asked.update(field=field, since=since)
+        return [{'id': 7, 'at': '2026-10-05T00:00:00+00:00', 'changelog': 'F444W re-reduced'},
+                {'id': 9, 'at': '2026-10-09T00:00:00+00:00', 'changelog': 'added F410M'}]
+    monkeypatch.setattr(D, 'field_changelog_since', entries)
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--yes')
+    assert res.exit_code == 0, res.output
+    assert asked == {'field': 'cosmos', 'since': '2026-10-01T00:00:00+00:00'}
+    assert steps.order[0][-1] == 'F444W re-reduced\nadded F410M'
+    assert 'changelog of 2 deploy(s)' in res.output
+
+    # explicit notes win, and the changelog is not read
+    monkeypatch.setattr(D, 'field_changelog_since', lambda *a: pytest.fail('read the changelog'))
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'})
+    assert _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'mine', '--yes').exit_code == 0
+    assert steps.order[0][-1] == 'mine'
+
+
+def test_field_release_without_notes_or_changelog_is_refused(monkeypatch):
+    steps = _Release(monkeypatch, previous=PREV)
+    monkeypatch.setattr(D, 'field_changelog_since', lambda sb, field, since: [])
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--yes')
+    assert res.exit_code == 2 and 'pass --notes' in res.output and steps.order == []
+    # the NIRSpec release has no deploy changelog to fall back on
+    assert _release('--nirspec', '--tag', 'v1.0').exit_code == 2
+
+
+def test_field_changelog_since_reads_published_deploys_after_the_cutoff():
+    import types
+    rows = [
+        {'id': 1, 'deployed_at': '2026-09-01T00:00:00+00:00', 'published_at': None, 'changelog': 'old'},
+        {'id': 2, 'deployed_at': '2026-10-02T00:00:00+00:00', 'published_at': None, 'changelog': 'b'},
+        # a draft published later counts from its publication
+        {'id': 3, 'deployed_at': '2026-09-20T00:00:00+00:00',
+         'published_at': '2026-10-01T12:00:00Z', 'changelog': 'a'},
+    ]
+
+    class Q:
+        def __init__(self):
+            self.calls = []
+            self.not_ = self
+
+        def __getattr__(self, name):
+            def step(*a, **k):
+                self.calls.append((name, a))
+                return self
+            return step
+
+        def execute(self):
+            return types.SimpleNamespace(data=rows)
+
+    q = Q()
+    client = types.SimpleNamespace(table=lambda name: q)
+    got = D.field_changelog_since(client, 'cosmos', '2026-10-01T00:00:00+00:00')
+    assert [e['changelog'] for e in got] == ['a', 'b']
+    assert ('eq', ('field', 'cosmos')) in q.calls and ('eq', ('status', 'published')) in q.calls
+    assert ('is_', ('changelog', 'null')) in q.calls
+    assert [e['id'] for e in D.field_changelog_since(client, 'cosmos', None)] == [1, 3, 2]
+    assert D.notes_from_changelog(got + got) == 'a\nb'
+
+
 def test_release_labels_never_show_a_bare_version():
     assert D.release_key('v1.3', field='goods-n') == 'goods-n-v1.3'
     assert D.release_key('v1.0') == 'nirspec-v1.0'

@@ -15,7 +15,7 @@ import {
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
 import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
-import { FieldReleaseNote } from '@/components/nircam/FieldReleases';
+import { FieldLiveChanges, FieldReleaseNote } from '@/components/nircam/FieldReleases';
 import { fetchJson } from '@/lib/fetch-json';
 import { releaseLabel } from '@/lib/dr-releases';
 import { drPagesMode } from '@/lib/dr-pages';
@@ -128,7 +128,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   // release is named by `tag`, never by the browsing parameter.
   const releasesQuery = useQuery<FieldReleasesResponse>({
     queryKey: ['nircam-field-releases', field, drTag],
-    enabled: !!user && drPagesMode() !== 'off',
+    enabled: !!user,
     staleTime: 60_000,
     // The selector and the note stay up while a version switch refetches.
     placeholderData: keepPreviousData,
@@ -415,6 +415,16 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
           </div>
 
           {browsed && <FieldReleaseNote release={browsed} />}
+          {!readOnly && (
+            <FieldLiveChanges
+              changes={releasesQuery.data?.liveChanges ?? []}
+              since={
+                drPagesMode() !== 'off'
+                  ? releases.find((r) => r.state === 'published')?.version_label ?? null
+                  : null
+              }
+            />
+          )}
 
           {/* Field overview: metadata + exposure-map browser */}
           <div className="bg-card border border-border rounded-xl p-5 mb-7">

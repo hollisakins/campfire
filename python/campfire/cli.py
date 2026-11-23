@@ -2618,8 +2618,9 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--nirspec", is_flag=True, help="Release the NIRSpec catalog")
 @click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
               help="With --nirspec: a photometry catalog to include (repeatable)")
-@click.option("--notes", required=True,
-              help="What changed in this release (its public changelog)")
+@click.option("--notes", default=None,
+              help="What changed in this release (its public changelog). For a field it "
+                   "defaults to the changelog of the deploys since the previous release")
 @click.option("--doi", default=None, metavar="DOI", help="DOI of the release, if it has one")
 @click.option("--known-issues", default=None, help="Known-issues text shown with the release")
 @click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers while archiving")
@@ -2639,8 +2640,10 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     changed, and a changed tile definition without a new major version asks
     for confirmation (files of one major are meant to share a pixel grid).
     """
-    from .dr import (diff_manifests, fetch_release, format_manifest_diff, format_release,
-                     frozen_field_config, manifest_hashes, previous_field_release,
+    from .dr import (diff_manifests, fetch_release, field_changelog_since,
+                     format_manifest_diff, format_release,
+                     frozen_field_config, manifest_hashes, notes_from_changelog,
+                     previous_field_release,
                      publish_release, purge_release, release_key, release_label, tiling_of,
                      version_major)
 
@@ -2650,8 +2653,9 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     if photometry and not nirspec:
         click.echo("✗ --photometry belongs to the NIRSpec release (--nirspec).")
         sys.exit(2)
-    if not notes.strip():
-        click.echo("✗ --notes is empty; say what changed in this release.")
+    notes = (notes or '').strip()
+    if not notes and not field:
+        click.echo("✗ --notes is required; say what changed in this release.")
         sys.exit(2)
     try:
         tag = release_key(version, field=field)
@@ -2668,6 +2672,20 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         sys.exit(2)
     _check_conditional_put(s3, click.echo)
     click.echo(f"{label}  [{tag}]")
+
+    if not notes:
+        # A field's notes default to what its deploys said since the previous
+        # release (`campfire deploy --field F --changelog "..."`).
+        prev = previous_field_release(sb, field, before_tag=tag)
+        entries = field_changelog_since(sb, field, (prev or {}).get('frozen_at'))
+        notes = notes_from_changelog(entries)
+        if not notes:
+            click.echo(f"✗ no deploy of {field} since its previous release recorded a changelog; "
+                       f"pass --notes.")
+            sys.exit(2)
+        click.echo(f"  notes, from the changelog of {len(entries)} deploy(s):")
+        for line in notes.splitlines():
+            click.echo(f"    {line}")
 
     def _compare_with_previous(row):
         """A field release: what changed since the field's previous release."""

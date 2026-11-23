@@ -35,6 +35,8 @@ export interface DeploymentRow {
   // Stamped by the deploy CLI's last write. NULL: still running, died part-way,
   // or left failed uploads to retry (the row is opened before any upload).
   completed_at: string | null;
+  /** What changed in the deploy, when the deployer said (NIRCam fields). */
+  changelog: string | null;
 }
 
 export interface DeploymentsResult {

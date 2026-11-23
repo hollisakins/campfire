@@ -47,7 +47,7 @@ from campfire.modality import IMAGING
 from campfire.deploy.supabase import (
     ScopeLease, deploy_event_metadata,
     get_supabase_client, get_user_id_from_token, insert_deployment, log_deploy_event,
-    mark_deployment_completed,
+    mark_deployment_completed, normalize_changelog,
 )
 
 # The OSN data backend NIRCam canonical intermediates are homed on (epic #210/#216,
@@ -484,7 +484,7 @@ def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True):
 
 def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
                   products=None, tiles=None, steal_lease=False, auto_approve=False,
-                  explicit_products=False):
+                  explicit_products=False, changelog=None, no_changelog=False):
     """Deploy a NIRCam field: plan, confirm, execute (epic #261, N1/N2).
 
     Records a **field-scoped deployment** (provenance + the draft->published
@@ -538,7 +538,16 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
         nothing on disk is then an error, as for push and pull.
     auto_approve : bool
         Skip the confirmation prompt.
+    changelog : str, optional
+        What changed in this deploy, recorded on the deployment and shown on
+        the field page until the field's next release. Without it (and without
+        ``no_changelog``) a deploy on a terminal whose plan changes mosaic
+        files asks for one after the confirmation; Enter skips. Never asked
+        under ``auto_approve`` (a note says how to record one).
+    no_changelog : bool
+        Never ask for a changelog.
     """
+    changelog = normalize_changelog(changelog)
     plan = _build_nircam_plan(field, filters, draft=draft, products=products, tiles=tiles,
                               explicit_products=explicit_products)
     if plan is None:
@@ -560,7 +569,14 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
         if resp.strip().lower() != 'y':
             print("Aborted.")
             return
-    _execute_nircam_plan(plan, client, store, config, steal_lease=steal_lease)
+    # The plan is what knows whether mosaics change, which is when a changelog
+    # is worth asking for; asked once the deploy is confirmed.
+    if changelog is None and not no_changelog and plan.push is not None:
+        n_changing = sum(1 for t in plan.push.to_upload if t.r2_key in plan.mosaic_keys)
+        changelog = _ask_changelog(field, n_changing,
+                                   interactive=False if auto_approve else None)
+    _execute_nircam_plan(plan, client, store, config, steal_lease=steal_lease,
+                         changelog=changelog)
 
 
 def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
@@ -712,8 +728,9 @@ def _check_nircam_plan_remote(client, plan, store, *, progress=True):
                                     backend=_CANONICAL_BACKEND, progress=progress)
 
 
-def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
-    """Carry out a confirmed field plan: deployment, one upload, catalog, summary."""
+def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, changelog=None):
+    """Carry out a confirmed field plan: deployment, one upload, catalog, summary.
+    *changelog* is recorded on the deployment row."""
     from campfire.deploy.push import plan_remote_push, registration_flusher
     from campfire.deploy.registry import set_active_deployment
 
@@ -750,7 +767,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
         client, field=field, deployed_by=user_id,
         status='draft' if draft else 'published', n_targets=len(plan.records),
         cfpipe_version=plan.cfpipe_version, jwst_version=plan.jwst_version,
-        crds_context=plan.crds_context)
+        crds_context=plan.crds_context, changelog=changelog)
     status_word = 'draft, admin-only' if draft else 'published, public'
     print(f"Deployment #{deployment_id} opened ({status_word})")
 
@@ -916,6 +933,32 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     if plan.mosaics:
         catalog.append(f"{n_img:,} mosaic index rows")
     print(f"  catalog:  {', '.join(catalog)}")
+
+
+def _ask_changelog(field, n_changing, *, ask=input, interactive=None):
+    """Ask what changed when a deploy is about to change mosaics.
+
+    Returns the entry, or None: nothing changes, the terminal is not
+    interactive (a note says how to record one), or the answer is empty.
+    """
+    if n_changing == 0:
+        return None
+    if interactive is None:
+        interactive = sys.stdin.isatty()
+    if not interactive:
+        print(f"  No changelog for {n_changing} changed mosaic file(s): pass "
+              f"--changelog \"...\" to record what changed, or --no-changelog.")
+        return None
+    print(f"  {n_changing} mosaic file(s) of {field} change in this deploy.")
+    while True:
+        try:
+            answer = ask("  What changed? (shown on the field page; Enter to skip): ")
+        except EOFError:
+            return None
+        try:
+            return normalize_changelog(answer)
+        except ValueError as e:
+            print(f"  {e}")
 
 
 def _existing_exposure_keys(client, records, batch_size=500):

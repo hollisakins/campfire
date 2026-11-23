@@ -541,3 +541,62 @@ def test_provenance_skips_mosaic_when_not_deploying_it(tmp_path, monkeypatch):
     prov = nc._read_field_provenance({}, 'egs', ['f070w'], prefer_mosaic=False)
     assert calls == [], "discover_mosaics consulted with prefer_mosaic=False"
     assert prov[0] == '1.1.1', "provenance came from the stale mosaic, not the exposures"
+
+
+# ---------------------------------------------------------------------------
+# Deploy changelog: asked only when mosaics change, never required
+# ---------------------------------------------------------------------------
+
+def test_ask_changelog_only_when_mosaics_change_on_a_terminal(capsys):
+    from campfire.deploy.nircam import _ask_changelog
+
+    def never(prompt):
+        raise AssertionError('asked')
+
+    # nothing changes: no question, no note
+    assert _ask_changelog('cosmos', 0, ask=never, interactive=True) is None
+    assert capsys.readouterr().out == ''
+    # not a terminal: a note names the flags, nothing is asked
+    assert _ask_changelog('cosmos', 3, ask=never, interactive=False) is None
+    assert '--changelog' in capsys.readouterr().out
+    # a terminal: the answer is the entry, Enter (or a closed stdin) skips
+    assert _ask_changelog('cosmos', 3, ask=lambda p: '  F444W re-reduced\n', interactive=True) == 'F444W re-reduced'
+    assert _ask_changelog('cosmos', 3, ask=lambda p: '', interactive=True) is None
+
+    def closed(prompt):
+        raise EOFError
+    assert _ask_changelog('cosmos', 3, ask=closed, interactive=True) is None
+    # an over-long answer is asked again
+    answers = iter(['x' * 2001, 'short'])
+    assert _ask_changelog('cosmos', 3, ask=lambda p: next(answers), interactive=True) == 'short'
+
+
+def test_insert_deployment_sends_the_changelog_only_when_there_is_one():
+    from campfire.deploy.supabase import insert_deployment, set_deployment_changelog
+
+    sent = []
+
+    class Table:
+        def insert(self, data):
+            sent.append(('insert', data))
+            return self
+
+        def update(self, data):
+            sent.append(('update', data))
+            return self
+
+        def eq(self, col, val):
+            sent.append(('eq', col, val))
+            return self
+
+        def execute(self):
+            import types
+            return types.SimpleNamespace(data=[{'id': 5}])
+
+    client = type('C', (), {'table': lambda self, name: Table()})()
+    insert_deployment(client, field='cosmos')
+    assert 'changelog' not in sent[-1][1]
+    insert_deployment(client, field='cosmos', changelog='F444W re-reduced')
+    assert sent[-1][1]['changelog'] == 'F444W re-reduced'
+    set_deployment_changelog(client, 5, 'later')
+    assert sent[-2:] == [('update', {'changelog': 'later'}), ('eq', 'id', 5)]

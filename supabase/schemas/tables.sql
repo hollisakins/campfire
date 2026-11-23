@@ -863,6 +863,12 @@ CREATE TABLE IF NOT EXISTS "public"."deployments" (
     -- would only take that key dark until a re-deploy. Rows that predate the
     -- column are filled by scripts/backfill_deployments_completed_at.sql.
     "completed_at" timestamp with time zone,
+    -- What changed in this deploy, in the deployer's words (`campfire deploy
+    -- --field F --changelog "..."`). Optional. A field page lists the entries
+    -- of the published deploys since the field's latest release, and
+    -- `campfire dr release` seeds a release's notes from them.
+    "changelog" "text",
+    CONSTRAINT "deployments_changelog_check" CHECK (("changelog" IS NULL OR ("char_length"("changelog") BETWEEN 1 AND 2000))),
     -- Exactly one scope: a NIRSpec observation or a NIRCam field (epic #261, N1).
     CONSTRAINT "deployments_scope_check" CHECK (("num_nonnulls"("observation", "field") = 1))
 );

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
-import type { FieldRelease } from '@/lib/server/field-releases';
+import type { FieldLiveChange, FieldRelease } from '@/lib/server/field-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 
 /**
@@ -25,6 +25,40 @@ export function FieldReleaseNote({ release }: { release: FieldRelease }) {
       >
         Release page <ArrowRight className="h-3.5 w-3.5" />
       </Link>
+    </div>
+  );
+}
+
+/** Entries shown before the rest fold away. */
+const LIVE_SHOWN = 3;
+
+/**
+ * The live changelog under the field header: what the deploys since the
+ * latest release said changed, newest first. Nothing when no deploy said.
+ */
+export function FieldLiveChanges({ changes, since }: { changes: FieldLiveChange[]; since: string | null }) {
+  if (changes.length === 0) return null;
+  const line = (c: FieldLiveChange) => (
+    <li key={c.id} className="flex flex-wrap items-baseline gap-x-3">
+      <span className="text-text-tertiary tabular-nums">{formatUpdateDate(c.at)}</span>
+      <span className="whitespace-pre-line text-text-secondary">{c.text}</span>
+    </li>
+  );
+  const rest = changes.slice(LIVE_SHOWN);
+  return (
+    <div className="mb-6 -mt-2 text-[13px]">
+      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+        {since ? `Changes since ${since}` : 'Changes'}
+      </div>
+      <ul className="space-y-1">{changes.slice(0, LIVE_SHOWN).map(line)}</ul>
+      {rest.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-text-tertiary hover:text-text-primary">
+            {rest.length} earlier
+          </summary>
+          <ul className="mt-1 space-y-1">{rest.map(line)}</ul>
+        </details>
+      )}
     </div>
   );
 }

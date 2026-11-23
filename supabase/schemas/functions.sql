@@ -8862,7 +8862,8 @@ RETURNS TABLE (
   published_at timestamptz,
   revoked_at timestamptz,
   completed_at timestamptz,
-  total_count bigint
+  total_count bigint,
+  changelog text
 )
 LANGUAGE plpgsql STABLE
 SET search_path = public, pg_temp
@@ -8882,7 +8883,7 @@ BEGIN
   RETURN QUERY
   SELECT d.id, d.observation, d.field, d.status, d.n_targets, d.n_spectra,
          d.cfpipe_version, d.deployed_at, d.published_at, d.revoked_at,
-         d.completed_at, count(*) OVER ()
+         d.completed_at, count(*) OVER (), d.changelog
   FROM deployments d
   WHERE (p_status IS NULL OR d.status = p_status)
     AND (p_instrument IS NULL

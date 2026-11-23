@@ -309,13 +309,51 @@ def wait_for_freeze(client, tag: str, *, poll_seconds: float = 5.0, timeout_seco
 def previous_field_release(client, field: str, *, before_tag: str | None = None) -> dict | None:
     """The newest published release of *field* (other than *before_tag*), or None."""
     q = (client.table('dr_releases')
-         .select('tag,state,scope,field,version_label,published_at')
+         .select('tag,state,scope,field,version_label,published_at,frozen_at')
          .eq('scope', 'nircam').eq('field', field).eq('state', 'published')
          .order('published_at', desc=True).limit(5))
     for row in q.execute().data or []:
         if row.get('tag') != before_tag:
             return row
     return None
+
+
+def field_changelog_since(client, field: str, since: str | None) -> list[dict]:
+    """The changelog entries of *field*'s published deploys after *since*
+    (an ISO timestamp; None = every deploy), oldest first:
+    ``[{id, at, changelog}]``. These are what the field page lists as the
+    changes since the latest release, and what seeds a release's notes."""
+    from datetime import datetime
+
+    def when(value):
+        return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+
+    rows = (client.table('deployments')
+            .select('id,deployed_at,published_at,changelog')
+            .eq('field', field).eq('status', 'published')
+            .not_.is_('changelog', 'null')
+            .order('id').execute().data or [])
+    cutoff = when(since) if since else None
+    out = []
+    for r in rows:
+        at = r.get('published_at') or r.get('deployed_at')
+        if not at or (cutoff is not None and when(at) <= cutoff):
+            continue
+        out.append({'id': r['id'], 'at': at, 'changelog': r['changelog']})
+    out.sort(key=lambda e: when(e['at']))
+    return out
+
+
+def notes_from_changelog(entries: list[dict]) -> str:
+    """Release notes seeded from deploy changelog entries: one per line, in
+    the order they happened, repeats dropped."""
+    seen, lines = set(), []
+    for e in entries:
+        text = ' '.join(str(e['changelog']).split())
+        if text and text not in seen:
+            seen.add(text)
+            lines.append(text)
+    return '\n'.join(lines)
 
 
 def manifest_hashes(client, tag: str, *, page: int = 1000) -> dict[str, str]:

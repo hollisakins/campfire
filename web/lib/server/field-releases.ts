@@ -33,6 +33,53 @@ export interface FieldReleasesResponse {
   tag: string | null;
   /** storage key -> version label of the release its content last changed in. */
   changedIn: Record<string, string>;
+  /**
+   * What the field's deploys said changed since its latest published release
+   * (every entry when it has none), newest first: the live changelog.
+   */
+  liveChanges: FieldLiveChange[];
+}
+
+export interface FieldLiveChange {
+  /** The deployment. */
+  id: number;
+  /** When it was published. */
+  at: string;
+  text: string;
+}
+
+/**
+ * The changelog entries of a field's published deploys after `since` (null =
+ * all), newest first. `deployments` is readable by every signed-in account.
+ */
+export async function loadFieldLiveChanges(
+  supabase: SupabaseClient,
+  field: string,
+  since: string | null,
+): Promise<FieldLiveChange[]> {
+  const { data, error } = await supabase
+    .from('deployments')
+    .select('id, deployed_at, published_at, changelog')
+    .eq('field', field)
+    .eq('status', 'published')
+    .not('changelog', 'is', null)
+    .order('id', { ascending: false })
+    .limit(200);
+  if (error) throw new Error(`deployments lookup failed: ${error.message}`);
+  type D = { id: number; deployed_at: string | null; published_at: string | null; changelog: string };
+  return liveChangesSince((data as D[] | null) ?? [], since);
+}
+
+/** Pure half of `loadFieldLiveChanges`: filter to after `since`, newest first. */
+export function liveChangesSince(
+  rows: { id: number; deployed_at: string | null; published_at: string | null; changelog: string | null }[],
+  since: string | null,
+): FieldLiveChange[] {
+  const cutoff = since ? Date.parse(since) : null;
+  return rows
+    .map((r) => ({ id: r.id, at: r.published_at ?? r.deployed_at ?? '', text: (r.changelog ?? '').trim() }))
+    .filter((e) => e.text && e.at && (cutoff === null || Date.parse(e.at) > cutoff))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id - a.id);
 }
 
 const PAGE = 1000;
@@ -87,6 +134,11 @@ export async function loadFieldReleases(
     changedIn = changedInVersions(upTo, hashes);
   }
 
+  // The live changelog starts at the latest published release's freeze: a
+  // deploy published before it is part of that release.
+  const latest = [...ordered].reverse().find((r) => r.state === 'published') ?? null;
+  const liveChanges = await loadFieldLiveChanges(supabase, field, latest?.frozen_at ?? null);
+
   const files = (r: Row) => {
     const v = r.counts?.manifest;
     return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -106,5 +158,6 @@ export async function loadFieldReleases(
     })),
     tag: target?.tag ?? null,
     changedIn,
+    liveChanges,
   };
 }

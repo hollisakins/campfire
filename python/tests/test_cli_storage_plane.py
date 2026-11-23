@@ -246,6 +246,29 @@ def test_no_mosaics_threads_through_to_deploy_nircam(monkeypatch):
     assert seen['filters'] == ['f070w']
 
 
+def test_changelog_threads_through_to_deploy_nircam(monkeypatch):
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--changelog', '  F444W re-reduced ')
+    assert res.exit_code == 0, res.output
+    assert seen['changelog'] == 'F444W re-reduced' and seen['no_changelog'] is False
+
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--no-changelog')
+    assert res.exit_code == 0, res.output
+    assert seen['changelog'] is None and seen['no_changelog'] is True
+
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs')
+    assert seen['changelog'] is None and seen['no_changelog'] is False
+
+
+def test_changelog_flags_are_checked_before_anything_runs(monkeypatch):
+    for args in (['--obs', 'ember_uds_p4', '--changelog', 'x'],
+                 ['--obs', 'ember_uds_p4', '--no-changelog'],
+                 ['--field', 'egs', '--changelog', 'x', '--no-changelog'],
+                 ['--field', 'egs', '--changelog', '   '],
+                 ['--field', 'egs', '--changelog', 'x' * 2001]):
+        res, seen = _field_deploy(monkeypatch, *args)
+        assert res.exit_code != 0 and seen == {}, args
+
+
 def test_mosaics_deployed_by_default(monkeypatch):
     """With no selection every product deploys — the default path is unchanged."""
     res, seen = _field_deploy(monkeypatch, '--field', 'egs')
