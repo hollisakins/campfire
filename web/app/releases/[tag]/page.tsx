@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Archive, Camera, Telescope } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Archive } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
@@ -83,39 +83,27 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-function InstrumentCard({ icon: Icon, title, stats, foot, href }: {
-  icon: React.ElementType;
-  title: string;
+/**
+ * The release's numbers. A release has one scope, so this is one card whose
+ * stats belong to that scope, and the card opens the release for browsing.
+ */
+function SummaryCard({ stats, foot, href }: {
   stats: { value: string; label: string }[];
   foot?: React.ReactNode;
-  /** Browse this part of the release (P6c-1). */
-  href?: string;
+  href: string;
 }) {
-  const head = (
-    <>
-      <div className="mb-4 flex items-center gap-2 text-text-primary">
-        <Icon className="h-5 w-5 text-primary" />
-        <h2 className="font-semibold">{title}</h2>
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        {stats.map((s) => <Stat key={s.label} {...s} />)}
-      </div>
-    </>
-  );
-  const footer = foot ? <div className="mt-3 flex flex-wrap gap-x-3 text-sm text-text-tertiary">{foot}</div> : null;
-  const cls = 'block rounded-card border border-border bg-card p-5';
-  // A footer that carries its own links (the NIRCam field list) stays outside
-  // the card's link — nested anchors are invalid HTML — so only the header and
-  // stats link; a card with a plain footer is one link.
-  const nested = Array.isArray(foot);
-  if (href && !nested) {
-    return <Link href={href} className={`${cls} transition-colors hover:bg-card-hover`}>{head}{footer}</Link>;
-  }
   return (
-    <div className={cls}>
-      {href ? <Link href={href} className="block">{head}</Link> : head}
-      {footer}
-    </div>
+    <Link href={href} className="group block rounded-card border border-border bg-card p-5 transition-colors hover:bg-card-hover">
+      <div className="flex items-start gap-6">
+        <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
+          {stats.map((s) => <Stat key={s.label} {...s} />)}
+        </div>
+        <span className="inline-flex items-center gap-1 text-sm text-text-secondary group-hover:text-primary">
+          Browse <ArrowRight className="h-4 w-4" />
+        </span>
+      </div>
+      {foot && <div className="mt-4 text-sm text-text-tertiary">{foot}</div>}
+    </Link>
   );
 }
 
@@ -162,42 +150,30 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        {s.nirspec && (
-          <InstrumentCard
-            icon={Telescope}
-            title="NIRSpec"
-            stats={[
-              { value: n(s.nirspec.spectra), label: 'spectra' },
-              { value: n(s.nirspec.objects), label: 'objects' },
-              { value: n(s.nirspec.programs), label: plural(s.nirspec.programs, 'program', 'programs') },
-              { value: formatBytes(s.nirspec.bytes), label: 'data volume' },
-            ]}
-            foot={s.photometry ? `photometry: ${s.photometry.catalogs.map((c) => c.catalog).join(' · ')}` : undefined}
-            href={`/nirspec?dr=${encodeURIComponent(r.tag)}`}
-          />
-        )}
-        {s.nircam && (
-          <InstrumentCard
-            icon={Camera}
-            title="NIRCam"
-            stats={[
-              { value: n(s.nircam.fields.length), label: plural(s.nircam.fields.length, 'field', 'fields') },
-              { value: formatArea(s.nircam.area_arcmin2), label: 'sky area' },
-              { value: n(s.nircam.mosaics), label: plural(s.nircam.mosaics, 'mosaic', 'mosaics') },
-              { value: formatBytes(s.nircam.bytes), label: 'data volume' },
-            ]}
-            foot={s.nircam.fields.map((f) => (
-              <Link key={f.field} href={browse(`/nircam/${encodeURIComponent(f.field)}`)} className="hover:underline">
-                {f.field}
-              </Link>
-            ))}
-            href={s.nircam.fields.length === 1
-              ? browse(`/nircam/${encodeURIComponent(s.nircam.fields[0].field)}`)
-              : browse('/nircam')}
-          />
-        )}
-      </div>
+      {s.nirspec && (
+        <SummaryCard
+          stats={[
+            { value: n(s.nirspec.spectra), label: 'spectra' },
+            { value: n(s.nirspec.objects), label: 'objects' },
+            { value: n(s.nirspec.programs), label: plural(s.nirspec.programs, 'program', 'programs') },
+            { value: formatBytes(s.nirspec.bytes), label: 'data volume' },
+          ]}
+          foot={s.photometry ? `Photometry: ${s.photometry.catalogs.map((c) => c.catalog).join(' · ')}` : undefined}
+          href={`/nirspec?dr=${encodeURIComponent(r.tag)}`}
+        />
+      )}
+      {s.nircam && (
+        <SummaryCard
+          stats={[
+            { value: n(s.nircam.mosaics), label: plural(s.nircam.mosaics, 'mosaic', 'mosaics') },
+            { value: formatArea(s.nircam.area_arcmin2), label: 'sky area' },
+            { value: formatBytes(s.nircam.bytes), label: 'data volume' },
+          ]}
+          href={s.nircam.fields.length === 1
+            ? browse(`/nircam/${encodeURIComponent(s.nircam.fields[0].field)}`)
+            : browse('/nircam')}
+        />
+      )}
 
       <Section title="Download">
         {!complete ? (

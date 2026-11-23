@@ -2,14 +2,19 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { withDr } from './tag';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
+import type { ReleasesResponse } from '@/app/api/releases/route';
+import { drPagesMode } from '@/lib/dr-pages';
+import { fetchJson } from '@/lib/fetch-json';
+import { drRequestDecision, isReleasePath, withDr } from './tag';
 
 /**
- * The release being browsed, as the SERVER decided it (P6c-1): the root
- * layout reads the header middleware stamped from `?dr=` and provides it
- * here. Client code never derives the mode from the URL, so the banner,
- * the read-only switches, the query keys and the links all agree with the
- * data the server actually read. Null = the live catalog.
+ * The release being browsed. Components never parse `?dr=` themselves: they
+ * read it here, so the banner, the read-only switches, the query keys and the
+ * links agree. `DrUrlProvider` supplies it from the location with the rule
+ * middleware applies (`drRequestDecision`), which is also what every request
+ * the page makes is stamped with. Null = the live catalog.
  */
 const DrContext = React.createContext<string | null>(null);
 
@@ -42,6 +47,79 @@ export function DrProvider({
       </DrReleaseContext.Provider>
     </DrContext.Provider>
   );
+}
+
+/** The releases this viewer can browse (`GET /api/releases`), newest first. */
+export function useReleases(enabled = true) {
+  return useQuery<ReleasesResponse>({
+    queryKey: ['releases'],
+    enabled: enabled && drPagesMode() !== 'off',
+    staleTime: 60_000,
+    queryFn: ({ signal }) => fetchJson<ReleasesResponse>('/api/releases', { signal }),
+  });
+}
+
+/**
+ * The provider the page shell mounts. The shell is rendered by the server
+ * once and kept across in-app navigations, so a release it read from the
+ * request would go stale the moment a link changed `?dr=`. The release
+ * therefore follows the location; the server's values (`tag`, `release`)
+ * cover the first render and name the release without a round trip when they
+ * still match.
+ */
+export function DrUrlProvider({
+  tag: serverTag,
+  release: serverRelease = null,
+  children,
+}: {
+  tag: string | null;
+  release?: DrRelease | null;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  // A path that cannot browse a release is live whatever its query says
+  // (middleware strips `dr` there), so the location is not read: the static
+  // pages (docs, not-found) could not read it while they are prerendered.
+  if (pathname == null || !isReleasePath(pathname)) {
+    return <DrProvider tag={pathname == null ? serverTag : null} release={serverRelease}>{children}</DrProvider>;
+  }
+  // Reading the query suspends while a page is prerendered; the server's
+  // values stand in there (and are the same thing on a first render).
+  return (
+    <React.Suspense fallback={<DrProvider tag={serverTag} release={serverRelease}>{children}</DrProvider>}>
+      <DrFromLocation pathname={pathname} serverRelease={serverRelease}>
+        {children}
+      </DrFromLocation>
+    </React.Suspense>
+  );
+}
+
+function DrFromLocation({
+  pathname,
+  serverRelease,
+  children,
+}: {
+  pathname: string;
+  serverRelease: DrRelease | null;
+  children: React.ReactNode;
+}) {
+  const searchParams = useSearchParams();
+  const query = searchParams?.toString() ?? '';
+  const tag = React.useMemo(() => {
+    const decision = drRequestDecision(new URL(`${pathname}?${query}`, 'http://local'), drPagesMode());
+    return decision.kind === 'release' ? decision.tag : null;
+  }, [pathname, query]);
+
+  const known = tag && serverRelease?.tag === tag ? serverRelease : null;
+  const { data } = useReleases(tag !== null && known === null);
+  const release = React.useMemo<DrRelease | null>(() => {
+    if (!tag) return null;
+    if (known) return known;
+    const row = data?.releases.find((r) => r.tag === tag);
+    return row ? { tag: row.tag, scope: row.scope, field: row.field, version_label: row.version_label } : null;
+  }, [tag, known, data]);
+
+  return <DrProvider tag={tag} release={release}>{children}</DrProvider>;
 }
 
 export function useDrTag(): string | null {

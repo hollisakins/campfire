@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { DrLink, useDrTag } from '@/lib/dr/client';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
@@ -15,9 +15,10 @@ import {
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
 import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
-import { FieldReleases } from '@/components/nircam/FieldReleases';
+import { FieldReleaseNote } from '@/components/nircam/FieldReleases';
 import { fetchJson } from '@/lib/fetch-json';
 import { releaseLabel } from '@/lib/dr-releases';
+import { drPagesMode } from '@/lib/dr-pages';
 import type { FieldReleasesResponse } from '@/app/api/nircam/releases/route';
 import {
   getNircamImages,
@@ -127,8 +128,10 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   // release is named by `tag`, never by the browsing parameter.
   const releasesQuery = useQuery<FieldReleasesResponse>({
     queryKey: ['nircam-field-releases', field, drTag],
-    enabled: !!user,
+    enabled: !!user && drPagesMode() !== 'off',
     staleTime: 60_000,
+    // The selector and the note stay up while a version switch refetches.
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       fetchJson<FieldReleasesResponse>(
         `/api/nircam/releases?field=${encodeURIComponent(field)}${drTag ? `&tag=${encodeURIComponent(drTag)}` : ''}`,
@@ -154,6 +157,9 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   const [filters, setFilters] = useState<NircamFilterOptions>(DEFAULT_NIRCAM_FILTERS);
   const [selectedProducts, setSelectedProducts] = useState<NircamProductRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // A version switch reloads the same field: the page stays up, dimmed.
+  const [switching, setSwitching] = useState(false);
+  const loadedField = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Field-scoped fetch. The dropdown switches fields on the SAME mounted
@@ -165,9 +171,14 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     let stale = false;
 
     const fetchData = async () => {
-      setLoading(true);
+      const sameField = loadedField.current === field;
+      if (sameField) {
+        setSwitching(true);
+      } else {
+        setLoading(true);
+        setFilters(DEFAULT_NIRCAM_FILTERS);
+      }
       setError(null);
-      setFilters(DEFAULT_NIRCAM_FILTERS);
 
       try {
       const [summaryRes, imagesRes, expmapsRes, imagesUrlsRes, fieldsRes, fitsglDatasets] =
@@ -180,6 +191,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
           readOnly ? Promise.resolve([]) : getFitsglDatasets(field).catch(() => []),
         ]);
       if (stale) return;
+      loadedField.current = field;
 
       if (summaryRes.error) {
         setError(summaryRes.error);
@@ -236,7 +248,10 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
         setError('Failed to fetch data');
         console.error(err);
       } finally {
-        if (!stale) setLoading(false);
+        if (!stale) {
+          setLoading(false);
+          setSwitching(false);
+        }
       }
     };
 
@@ -368,26 +383,12 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       )}
 
       {!loading && summary && (
-        <>
+        <div aria-busy={switching} className={`transition-opacity ${switching ? 'opacity-60' : ''}`}>
           {/* Field header + map bridge */}
           <div className="flex items-start gap-4 flex-wrap mb-6">
             <h1 className="text-2xl font-bold text-text-primary">
               {displayName} NIRCam Imaging
             </h1>
-            {readOnly ? (
-              browsed?.version_label && (
-                <span className="self-center rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
-                  Release {browsed.version_label}
-                </span>
-              )
-            ) : (
-              <span
-                title="The most recent deploy. Its files can change; a release is fixed."
-                className="self-center rounded-full border border-border-strong bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-text-secondary"
-              >
-                Live
-              </span>
-            )}
             <div className="flex-1" />
             {!readOnly && (
               <div className="flex items-center gap-2">
@@ -410,6 +411,8 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
               </div>
             )}
           </div>
+
+          {browsed && <FieldReleaseNote release={browsed} />}
 
           {/* Field overview: metadata + exposure-map browser */}
           <div className="bg-card border border-border rounded-xl p-5 mb-7">
@@ -509,8 +512,6 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             </div>
           </div>
 
-          <FieldReleases field={field} releases={releases} current={drTag} />
-
           {/* Data products */}
           <div className="flex items-center gap-3 mb-3">
             <h2 className="text-lg font-semibold text-text-primary">Data products</h2>
@@ -569,7 +570,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
               onSelectionChange={handleSelectionChange}
             />
           )}
-        </>
+        </div>
       )}
     </div>
   );

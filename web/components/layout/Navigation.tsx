@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import { drPagesInNav, drPagesMode } from '@/lib/dr-pages';
 import { withDr } from '@/lib/dr/tag';
+import { useDrRelease, useDrTag } from '@/lib/dr/client';
 
 type NavLink = { href: string; label: string; children?: { href: string; label: string }[] };
 
@@ -125,13 +126,12 @@ const SharedViewNav: React.FC<{
 );
 
 /**
- * `drTag`: the release being browsed (P6c-1), as the server decided it
- * (root layout), so the catalog links carry it from the first render.
+ * The catalog links carry the release being browsed (P6c-1), read from the
+ * provider so they follow in-app navigations into and out of a release.
  */
-export const Navigation: React.FC<{ drTag?: string | null; drScope?: 'nirspec' | 'nircam' | null }> = ({
-  drTag = null,
-  drScope = null,
-}) => {
+export const Navigation: React.FC = () => {
+  const drTag = useDrTag();
+  const drScope = useDrRelease()?.scope ?? null;
   // A release has one scope: only the matching instrument's links stay in it
   // (a field release holds no spectra, a NIRSpec release no mosaics). An
   // unknown scope (a release that predates the rule) keeps both.

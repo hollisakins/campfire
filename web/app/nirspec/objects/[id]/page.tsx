@@ -185,16 +185,19 @@ export default async function ObjectDetailPage({ params, searchParams }: ObjectD
     <div className="container mx-auto px-4 py-8">
       {preloadPaths.length > 0 && <PlotlyPreload />}
 
-      {/* Breadcrumbs + Navigation */}
+      {/* Breadcrumbs (with the version control at the right) */}
+      <Breadcrumbs
+        items={[
+          { label: 'CAMPFIRE', href: '/' },
+          { label: 'Objects', href: backHref },
+          { label: object.object_id },
+        ]}
+        className="mb-3"
+      />
+
+      {/* Back to the list, and the previous / next object */}
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-4">
-          <Breadcrumbs
-            items={[
-              { label: 'CAMPFIRE', href: '/' },
-              { label: 'Objects', href: backHref },
-              { label: object.object_id },
-            ]}
-          />
           <Link
             href={backHref}
             className="text-sm text-primary hover:text-primary-hover flex items-center gap-1"
