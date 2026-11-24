@@ -141,3 +141,30 @@ UPDATE public.deployments d
     WHERE d2.status = 'published'
     ORDER BY d2.id DESC
     LIMIT 1);
+
+-- --- Mosaic manifests and the alignment catalog (field page) -------------------
+-- What each seeded mosaic was built from: a manifest row beside every sci
+-- mosaic and one alignment catalog copy per field, under the mosaic's own
+-- deployment, so the field page shows the "Manifest" links and the
+-- "Astrometric reference" row. Registry rows only (the seed has no bytes).
+INSERT INTO public.storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
+                                    product_type, instrument, status, field, filter, deployment_id)
+SELECT 'osn', 'data',
+       regexp_replace(ni.file_path, '_sci\.fits(\.gz)?$', '_manifest.json'),
+       'sha256:' || md5(ni.file_path) || md5('manifest'), 20000, 'application/json',
+       'nircam_mosaic_manifest', 'nircam', 'active', ni.field, ni.filter, ni.deployment_id
+  FROM public.nircam_images ni
+ WHERE ni.extension = 'sci' AND ni.deploy_status = 'published' AND ni.deployment_id IS NOT NULL
+   AND ni.file_path ~ '_sci\.fits(\.gz)?$'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
+                                    product_type, instrument, status, field, deployment_id)
+SELECT 'osn', 'data', 'data/products/nircam/' || f.field || '/astrom_cat_gaia_' || f.field || '.fits',
+       'sha256:' || md5(f.field) || md5('astrom'), 3000000, 'application/fits',
+       'nircam_align_catalog', 'nircam', 'active', f.field, f.deployment_id
+  FROM (SELECT ni.field, max(ni.deployment_id) AS deployment_id
+          FROM public.nircam_images ni
+         WHERE ni.deploy_status = 'published' AND ni.deployment_id IS NOT NULL
+         GROUP BY ni.field) f
+ON CONFLICT DO NOTHING;

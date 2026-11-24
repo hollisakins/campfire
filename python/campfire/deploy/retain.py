@@ -51,6 +51,7 @@ RETAINED_PRODUCT_TYPES = frozenset({
     # the files of a NIRCam field release (dr_freeze_job's field members)
     'nircam_mosaic', 'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
     'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+    'nircam_mosaic_manifest', 'nircam_align_catalog',
 })
 
 _ROW_COLUMNS = (

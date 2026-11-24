@@ -114,7 +114,12 @@ def test_plan_lists_every_product_including_mosaics(fake_field):
         'Layout plots': 1,
         'Mosaics (FITS)': 4,
         'Mosaic thumbnails (PNG)': 2,
+        'Alignment catalogs': 0,
     }
+    # manifests are planned apart from the file groups (sent with their mosaics)
+    manifest_keys = {t.r2_key for t, _ in plan.manifest_pairs}
+    assert not manifest_keys & {t.r2_key for t in plan.upload_tasks}
+    assert all(keys <= plan.mosaic_keys for _, keys in plan.manifest_pairs)
     assert len(plan.records) == 4
     assert all(r['png_path'] and r['full_png_path'] for r in plan.records)
     assert plan.cfpipe_version == '1.0.0'

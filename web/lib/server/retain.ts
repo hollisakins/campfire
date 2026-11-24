@@ -52,6 +52,8 @@ export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'nircam_layout',
   'nircam_mosaic_thumbnail',
   'nircam_mosaic_quicklook',
+  'nircam_mosaic_manifest',
+  'nircam_align_catalog',
 ]);
 
 export interface RetainCandidate {

@@ -26,6 +26,16 @@ pip install \
 Release procedure: edit the `## Unreleased` section below, then run
 `scripts/release-pipeline.sh X.Y.Z` (or the `/pipeline-release` slash command).
 
+### Infrastructure
+- **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
+  reference catalog its exposures were aligned to (the align step's `refcat`, or jhat's) is
+  copied into the field's products root as `astrom_cat_<catalog filename>` (new layout kind
+  `nircam_align_catalog`; rewritten only when missing or different), and the mosaic
+  manifest's `alignment.catalogs[]` entry names it (`copy`). The catalog in the reference
+  tree stays the input and is never deployed; the copy is what `campfire deploy --field`
+  uploads and a field release freezes. The mosaic manifest is now its own layout kind
+  (`nircam_mosaic_manifest`; it used to parse as `nircam_mosaic`). No pixel changes.
+
 ## Unreleased
 
 ## v1.0.3 — 2026-11-23

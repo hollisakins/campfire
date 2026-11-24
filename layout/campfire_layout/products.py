@@ -194,11 +194,11 @@ _register(ProductSpec(
     subdir=_nircam_field_filter_dir, suffix="_full.png",
     legacy_prefix=lambda s: f"nircam/exposures/{s.field}/{s.filt}",
 ))
-# Drizzled mosaic outputs + their JSON manifests (mosaic_*). Reserved key. The
-# FITS extensions (_i2d/_sci/_err/_wht/_srcmask/_exp) are stored gzipped in the cloud
+# Drizzled mosaic outputs (mosaic_*). Reserved key. The FITS extensions
+# (_i2d/_sci/_err/_wht/_srcmask/_exp) are stored gzipped in the cloud
 # ('.fits.gz' key) so high-NaN mosaics transfer smaller; the local tree keeps the
-# plain '.fits' (pull decompresses). The '_manifest.json' sibling isn't a '.fits'
-# so it stays uncompressed; the '_thumb.png' is a separate product.
+# plain '.fits' (pull decompresses). The '_manifest.json' and '_thumb.png'
+# siblings are separate products (nircam_mosaic_manifest, nircam_mosaic_thumbnail).
 _register(ProductSpec(
     name="nircam_mosaic", instrument=NC, tree="products", bucket="data",
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
@@ -244,6 +244,28 @@ _register(ProductSpec(
     name="nircam_mosaic_quicklook", instrument=NC, tree="products", bucket="data",
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_nircam_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
+))
+# Mosaic manifest (``mosaic_..._manifest.json``): what a mosaic was built from
+# (inputs, resolved config, software, alignment), sibling of the mosaic FITS.
+# Deployed with its mosaic and a member of the field's releases. Dispatched on
+# the ``mosaic`` prefix AND the ``_manifest.json`` ending, before the plain
+# ``mosaic`` prefix: the ending alone would also claim the outlier step's
+# ``outlier_<visit>_manifest.json`` in the same directory, which is not a
+# product. So ``suffix`` stays None (no clean suffix to dispatch on).
+_register(ProductSpec(
+    name="nircam_mosaic_manifest", instrument=NC, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_nircam_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+# The astrometric reference catalog a field's mosaics were aligned to, as the
+# pipeline used it: a copy written into the field root as
+# ``astrom_cat_<catalog filename>`` (the input stays under
+# reference/.../astrom_cats, kind nircam_astrom_cat, which is user state and
+# never released). Field-scoped; dispatched on the ``astrom_cat_`` prefix.
+_register(ProductSpec(
+    name="nircam_align_catalog", instrument=NC, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",), subdir=_nircam_field_dir,
+    suffix=None, legacy_prefix=None,
 ))
 # Field layout plot (``<field>_layout.png``): stacked-filter coverage + tile
 # outlines. Field-scoped, in the field root beside nircam_rgb; the landing-page

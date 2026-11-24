@@ -93,7 +93,11 @@ SPECTROSCOPY = Modality("spectroscopy", "spec", {
 
 IMAGING = Modality("imaging", "im", {
     "nircam": {
-        "mosaics": ProductKind(("nircam_mosaic",), final=True),
+        # A mosaic comes with what it was built from: its manifest and the
+        # alignment catalog the field was reduced with (small; indexed on
+        # demand, since the catalog sync mirrors the mosaic FITS only).
+        "mosaics": ProductKind(("nircam_mosaic", "nircam_mosaic_manifest",
+                                "nircam_align_catalog"), final=True),
         "exposures": ProductKind(("nircam_exposure",)),
         "expmaps": ProductKind(("nircam_expmap",)),
     },

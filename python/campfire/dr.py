@@ -318,6 +318,15 @@ def previous_field_release(client, field: str, *, before_tag: str | None = None)
     return None
 
 
+def alignment_catalogs(files: dict[str, str]) -> dict[str, str]:
+    """The alignment catalog copies in a release's file list
+    (``{storage_key: content_hash}`` as :func:`manifest_hashes` returns it):
+    the files the layout names ``nircam_align_catalog``."""
+    from campfire_layout import ALIGN_CATALOG_PREFIX
+    return {k: h for k, h in files.items()
+            if k.rsplit('/', 1)[-1].startswith(ALIGN_CATALOG_PREFIX)}
+
+
 def field_changelog_since(client, field: str, since: str | None) -> list[dict]:
     """The changelog entries of *field*'s published deploys after *since*
     (an ISO timestamp; None = every deploy), oldest first:

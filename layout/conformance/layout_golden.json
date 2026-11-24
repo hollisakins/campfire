@@ -238,6 +238,31 @@
       "tree_class": "cloud-backed-product"
     },
     {
+      "product_type": "nircam_mosaic_manifest",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f444w"
+      },
+      "filename": "mosaic_cosmos_f444w_30mas_manifest.json",
+      "relpath": "products/nircam/cosmos/f444w/mosaic_cosmos_f444w_30mas_manifest.json",
+      "key_legacy": null,
+      "key_canonical": "data/products/nircam/cosmos/f444w/mosaic_cosmos_f444w_30mas_manifest.json",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "nircam_align_catalog",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "astrom_cat_gaia_cosmos.fits",
+      "relpath": "products/nircam/cosmos/astrom_cat_gaia_cosmos.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/nircam/cosmos/astrom_cat_gaia_cosmos.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
       "product_type": "tile",
       "scope": {
         "field": "cosmos",
@@ -513,7 +538,8 @@
     "data/archive/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
     "dr/DR2026.1/meta/campfire.db",
     "dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
-    "data/dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits"
+    "data/dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
+    "data/products/nircam/cosmos/f444w/outlier_jw01234001001_manifest.json"
   ],
   "foreign_root_keys": [
     "data/archive/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
@@ -568,7 +594,7 @@
     },
     {
       "key": "data/products/nircam/cosmos/f444w/mosaic_cosmos_f444w_30mas_manifest.json",
-      "product_type": "nircam_mosaic",
+      "product_type": "nircam_mosaic_manifest",
       "scope": {
         "field": "cosmos",
         "filt": "f444w"

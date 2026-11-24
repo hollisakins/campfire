@@ -181,3 +181,44 @@ def test_record_outputs_lists_what_is_on_disk(tmp_path):
     M.record_outputs(path, [str(sci), str(tmp_path / 'missing.fits')])
     assert M.load_manifest(path)['outputs'] == [
         {'filename': f'{_NAME}_sci.fits', 'size': 5}]
+
+
+def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, monkeypatch):
+    import types
+    from campfire_layout import parse_relpath
+    from campfire_pipeline.nircam import orchestrate as O
+
+    refcat_dir = tmp_path / 'reference' / 'nircam' / 'cosmos' / 'astrom_cats'
+    refcat_dir.mkdir(parents=True)
+    (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v1')
+    products = tmp_path / 'products' / 'nircam' / 'cosmos'
+    field = types.SimpleNamespace(name='cosmos', refcat_dir=str(refcat_dir),
+                                  products_dir=str(products))
+    steps = {'align': {'enabled': True, 'refcat': 'gaia_cosmos.fits'}, 'jhat': {}}
+    monkeypatch.setattr(O, 'get_nircam_step_config', lambda step, config, f: steps[step])
+
+    rec = O._alignment_record(field, {}, 'f444w')
+    cat = rec['catalogs'][0]
+    assert rec['method'] == 'align' and cat['name'] == 'gaia_cosmos.fits'
+    assert cat['copy'] == 'astrom_cat_gaia_cosmos.fits'
+    copy = products / cat['copy']
+    assert copy.read_bytes() == b'catalog v1' and not os.path.exists(str(copy) + '.tmp')
+    # the copy is a product the layout knows, distinct from the reference-tree input
+    parsed = parse_relpath('products/nircam/cosmos/' + cat['copy'])
+    assert parsed.product_type == 'nircam_align_catalog'
+
+    # an unchanged catalog is not rewritten; a changed one is
+    before = os.stat(copy).st_mtime_ns
+    O._alignment_record(field, {}, 'f444w')
+    assert os.stat(copy).st_mtime_ns == before
+    (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v2!')
+    assert O._alignment_record(field, {}, 'f444w')['catalogs'][0]['sha256'] == O._file_sha256(str(copy))
+    assert copy.read_bytes() == b'catalog v2!'
+
+    # jhat's per-filter catalog; a catalog that is not on disk records no copy
+    steps['align'] = {'enabled': False}
+    steps['jhat'] = {'refcat_dict': {'f444w': 'missing.fits'}}
+    rec = O._alignment_record(field, {}, 'f444w')
+    assert rec == {'method': 'jhat', 'catalogs': [{'name': 'missing.fits', 'sha256': None, 'copy': None}]}
+    steps['jhat'] = {}
+    assert O._alignment_record(field, {}, 'f444w') is None

@@ -301,9 +301,15 @@ class NircamDeployPlan:
     # Execution inputs: the exposure FITS tasks (audit counts) and the mosaic keys
     fits_keys: set = field(default_factory=set, repr=False)
 
+    # One (upload task, its mosaic's keys) per mosaic manifest. Kept out of
+    # `file_groups`: a manifest is not sent on its own hash (its timestamp
+    # changes on every rebuild) but when the cloud's mosaic moved past it.
+    manifest_pairs: list = field(default_factory=list, repr=False)
+
     # Remote check (read-only)
     existing_exposures: Optional[int] = None
     push: object = None  # campfire.storage.plan.PushPlan
+    manifests_to_send: Optional[int] = None  # of manifest_pairs, as planned
 
     @property
     def upload_tasks(self) -> list:
@@ -345,6 +351,10 @@ def render_nircam_plan(plan: NircamDeployPlan, *, dry_run: bool) -> str:
     notes = [f"Not in this deploy: {', '.join(left_out)}"] if left_out else []
     if plan.tiles:
         notes.append(f"Mosaics narrowed to tile(s): {', '.join(plan.tiles)}")
+    if plan.manifest_pairs:
+        n = plan.manifests_to_send
+        notes.append(f"Mosaic manifests: {'?' if n is None else f'{n:,}'} to upload "
+                     f"of {len(plan.manifest_pairs):,} (sent with their mosaics)")
     out += _render_files(plan.file_groups, plan.push, notes)
 
     rows: list[tuple[str, str, str]] = []

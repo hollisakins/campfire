@@ -827,10 +827,35 @@ def _file_sha256(path):
     return h.hexdigest()
 
 
+def _publish_alignment_catalog(field, path):
+    """Keep a copy of the reference catalog at *path* in the field's products
+    tree, as ``astrom_cat_<filename>`` (layout kind ``nircam_align_catalog``),
+    and return the copy's filename.
+
+    The catalog itself lives in the reference tree, which is reducer state and
+    is never deployed; the copy is what a deploy uploads and a release freezes,
+    so a mosaic can always be traced to the catalog it was aligned to. Written
+    only when missing or different, through a temporary file.
+    """
+    import shutil
+    from campfire_layout import ALIGN_CATALOG_PREFIX
+    copy_name = ALIGN_CATALOG_PREFIX + os.path.basename(path)
+    dest = os.path.join(field.products_dir, copy_name)
+    if not (os.path.exists(dest) and os.path.getsize(dest) == os.path.getsize(path)
+            and _file_sha256(dest) == _file_sha256(path)):
+        os.makedirs(field.products_dir, exist_ok=True)
+        tmp = dest + '.tmp'
+        shutil.copyfile(path, tmp)
+        os.replace(tmp, dest)
+    return copy_name
+
+
 def _alignment_record(field, config, filtname):
     """The reference catalog(s) *filtname*'s exposures were aligned to, for the
-    mosaic manifest: ``{method, catalogs: [{name, sha256}]}``, or None when the
-    field uses neither align nor a jhat catalog."""
+    mosaic manifest: ``{method, catalogs: [{name, sha256, copy}]}``, or None
+    when the field uses neither align nor a jhat catalog. ``copy`` names the
+    catalog's copy in the field's products tree (None when the catalog is not
+    on disk)."""
     align_cfg = get_nircam_step_config('align', config, field)
     if align_cfg.get('enabled', False):
         method, cfg = 'align', align_cfg
@@ -841,11 +866,13 @@ def _alignment_record(field, config, filtname):
     if not name:
         return None
     path = os.path.join(field.refcat_dir, name)
+    present = os.path.exists(path)
     return {
         'method': method,
         'catalogs': [{
             'name': name,
-            'sha256': _file_sha256(path) if os.path.exists(path) else None,
+            'sha256': _file_sha256(path) if present else None,
+            'copy': _publish_alignment_catalog(field, path) if present else None,
         }],
     }
 

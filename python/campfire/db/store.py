@@ -34,6 +34,8 @@ SCHEMA_VERSION = 13  # 13: spectra.filter (#683); 12: line_fits / catalog_matche
 FINAL_PRODUCT_TYPES = ("nirspec_spec", "nircam_mosaic")
 INTERMEDIATE_PRODUCT_TYPES = (
     "nirspec_spectrum_exposure", "nircam_exposure", "nircam_expmap",
+    # what a mosaic was built from; pulled with the mosaics
+    "nircam_mosaic_manifest", "nircam_align_catalog",
 )
 DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
 
@@ -1592,7 +1594,8 @@ class LocalStore:
         result: Dict[str, List[dict]] = {}
         for row in rows:
             d = dict(row)
-            if tile_set is not None and d["product_type"] == "nircam_mosaic":
+            # a mosaic's manifest carries the mosaic's name, so the same tile
+            if tile_set is not None and d["product_type"] in ("nircam_mosaic", "nircam_mosaic_manifest"):
                 from ..modality import mosaic_tile
                 if mosaic_tile(d.get("field") or "", d["storage_key"].rsplit("/", 1)[-1]) not in tile_set:
                     continue

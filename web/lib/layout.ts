@@ -313,11 +313,14 @@ export function parseRelpath(relpath: string): ParsedKey {
     const field = seg[2];
     if (seg.length === 4 && seg[3].endsWith('_rgb.png')) return live({ productType: 'nircam_rgb', scope: { field }, filename: seg[3] });
     if (seg.length === 4 && seg[3].endsWith('_layout.png')) return live({ productType: 'nircam_layout', scope: { field }, filename: seg[3] });
+    if (seg.length === 4 && seg[3].startsWith('astrom_cat_')) return live({ productType: 'nircam_align_catalog', scope: { field }, filename: seg[3] });
     if (seg.length === 5) {
       const filt = seg[3];
       const fname = seg[4];
       const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
       if (pt) return live({ productType: pt, scope: { field, filt }, filename: fname });
+      // Before the plain prefix: the manifest is its own product (prefix AND ending; outlier_*_manifest.json is not one).
+      if (fname.startsWith('mosaic') && fname.endsWith('_manifest.json')) return live({ productType: 'nircam_mosaic_manifest', scope: { field, filt }, filename: fname });
       if (fname.startsWith('mosaic')) return live({ productType: 'nircam_mosaic', scope: { field, filt }, filename: plainFilename('nircam_mosaic', fname) });
       // '.png' is the dark web plot; '.fits' is the coverage map.
       if (fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'nircam_expmap_plot' : 'nircam_expmap', scope: { field, filt }, filename: fname });

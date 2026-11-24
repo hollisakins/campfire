@@ -246,3 +246,16 @@ def test_pull_imaging_all_discovers_fields_without_mosaics(tmp_path, monkeypatch
     assert isinstance(res.exception, _Stop), res.output
     assert refreshed == [None]
     assert verified == [['cosmos', 'nep']]
+
+
+def test_mosaics_are_pulled_with_what_they_were_built_from():
+    from campfire.db.store import DOWNLOADABLE_PRODUCT_TYPES, FINAL_PRODUCT_TYPES
+    from campfire.modality import IMAGING, mosaic_tile
+
+    types = IMAGING.pull_types(['mosaics'])
+    assert types == ['nircam_mosaic', 'nircam_mosaic_manifest', 'nircam_align_catalog']
+    # downloadable, but indexed on demand: the catalog sync mirrors the FITS only
+    assert set(types) <= set(DOWNLOADABLE_PRODUCT_TYPES)
+    assert set(types) & set(FINAL_PRODUCT_TYPES) == {'nircam_mosaic'}
+    # a manifest narrows by tile like its mosaic
+    assert mosaic_tile('cosmos', 'mosaic_nircam_f444w_cosmos_30mas_A1_manifest.json') == 'A1'

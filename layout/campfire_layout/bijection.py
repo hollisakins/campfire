@@ -81,6 +81,11 @@ def _dispatch(fname: str, table, fallback: Optional[str] = None) -> Optional[str
     return fallback
 
 
+# Filename marks of the two NIRCam products dispatched by hand (see products.py).
+MOSAIC_MANIFEST_SUFFIX = "_manifest.json"
+ALIGN_CATALOG_PREFIX = "astrom_cat_"
+
+
 def _plain_filename(product_type: str, fname: str) -> str:
     """Strip a trailing ``.gz`` for a compressed product's compressed file.
 
@@ -154,12 +159,18 @@ def parse_relpath(relpath: str) -> ParsedKey:
             return ParsedKey("nircam_rgb", Scope(field=field), seg[3])
         if len(seg) == 4 and seg[3].endswith("_layout.png"):
             return ParsedKey("nircam_layout", Scope(field=field), seg[3])
+        if len(seg) == 4 and seg[3].startswith(ALIGN_CATALOG_PREFIX):
+            return ParsedKey("nircam_align_catalog", Scope(field=field), seg[3])
         if len(seg) == 5:
             filt, fname = seg[3], seg[4]
             scope = Scope(field=field, filt=filt)
             ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
             if ptype:
                 return ParsedKey(ptype, scope, fname)
+            # Before the plain prefix: the manifest is its own product. The
+            # prefix is part of the test (outlier_*_manifest.json is not one).
+            if fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
+                return ParsedKey("nircam_mosaic_manifest", scope, fname)
             if fname.startswith("mosaic"):
                 return ParsedKey("nircam_mosaic", scope, _plain_filename("nircam_mosaic", fname))
             if fname.startswith("expmap"):

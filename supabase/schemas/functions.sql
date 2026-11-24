@@ -12265,7 +12265,9 @@ BEGIN
       UNION ALL
       -- Field-level NIRCam products of each component field (P6b-3): exposure
       -- maps and their renders, the layout plot, mosaic thumbnails and
-      -- quick-looks -- what the field page shows besides the mosaics. Not tied
+      -- quick-looks -- what the field page shows besides the mosaics -- plus
+      -- each mosaic's manifest and the alignment catalog the field was
+      -- reduced with (what the release was built from). Not tied
       -- to a deployment row (they are registered per field by push/deploy), so
       -- the active live registry rows are taken as they stand; archived by the
       -- byte pass like the mosaics (server-side copy, no stamp).
@@ -12275,7 +12277,8 @@ BEGIN
       WHERE so.field = ANY (comp.fields) AND so.root = 'live' AND so.status = 'active'
         AND so.backend = 'osn' AND so.bucket = 'data'
         AND so.product_type IN ('nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-                                'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
+                                'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+                                'nircam_mosaic_manifest', 'nircam_align_catalog')
         -- the live storage gate shows field-level rows through their
         -- deployment's status: a --draft redeploy registers active rows under
         -- its draft deployment, and those must not be frozen into the open
@@ -12336,7 +12339,8 @@ BEGIN
     WHERE so.field = ANY (comp.fields) AND so.root = 'live' AND so.status = 'active'
       AND so.backend = 'osn' AND so.bucket = 'data'
       AND so.product_type IN ('nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-                              'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
+                              'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+                              'nircam_mosaic_manifest', 'nircam_align_catalog')
       AND so.deployment_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM deployments d
                   WHERE d.id = so.deployment_id AND d.field = so.field AND d.status = 'published')

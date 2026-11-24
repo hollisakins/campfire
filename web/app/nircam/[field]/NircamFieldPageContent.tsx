@@ -500,6 +500,22 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                             </span>,
                           ]]
                         : []),
+                      // The catalog(s) the field's mosaics were aligned to
+                      ...((fieldImages.alignCatalogs?.length ?? 0) > 0
+                        ? [[
+                            'Astrometric reference',
+                            <span key="astrom" className="font-mono text-xs break-all">
+                              {fieldImages.alignCatalogs!.map((c, n) => (
+                                <React.Fragment key={c.name}>
+                                  {n > 0 && ' · '}
+                                  <a href={c.url} className="hover:text-primary hover:underline">
+                                    {c.name}
+                                  </a>
+                                </React.Fragment>
+                              ))}
+                            </span>,
+                          ]]
+                        : []),
                     ] as [string, React.ReactNode][]
                   ).map(([k, v], i, arr) => (
                     <div
@@ -578,6 +594,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
               filters={filters}
               thumbnails={fieldImages.thumbnails}
               quicklooks={fieldImages.quicklooks}
+              manifests={fieldImages.manifests}
               viewableFilters={viewableFilters}
               onSelectionChange={handleSelectionChange}
             />

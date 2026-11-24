@@ -33,6 +33,8 @@ interface NircamTableProps {
   thumbnails: Record<string, string>;
   /** mosaic base key -> presigned large quick-look URL (popup). */
   quicklooks: Record<string, string>;
+  /** mosaic base key -> presigned URL of the mosaic's manifest (sci rows). */
+  manifests?: Record<string, string>;
   /** Filters covered by a FitsGL dataset — enables the per-row map View. */
   viewableFilters: Set<string>;
   /** Under a release (P6c-2): the live keys whose archived copies the
@@ -158,6 +160,7 @@ export const NircamTable: React.FC<NircamTableProps> = ({
   filters,
   thumbnails,
   quicklooks,
+  manifests,
   viewableFilters,
   onSelectionChange, downloadable, changedIn, version,
 }) => {
@@ -383,8 +386,23 @@ export const NircamTable: React.FC<NircamTableProps> = ({
         cell: ({ row }) => {
           const p = row.original;
           const canView = p.extension === 'sci' && viewableFilters.has(p.filter);
+          // What the mosaic was built from, once per mosaic (its sci row).
+          const base = p.kind === 'mosaic' && p.extension === 'sci' ? mosaicBase(p) : null;
+          const manifestUrl = base ? manifests?.[base] : undefined;
           return (
             <div className="flex items-center justify-end gap-1">
+              {manifestUrl && (
+                <a
+                  href={manifestUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="What this mosaic was built from: inputs, configuration, software, alignment"
+                  className="group/act inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-2 transition-colors"
+                >
+                  <span className="font-mono text-text-tertiary group-hover/act:text-primary">{'{}'}</span>
+                  <span>Manifest</span>
+                </a>
+              )}
               {canView && (
                 <Link
                   href={`/map?field=${encodeURIComponent(p.field)}&filter=${encodeURIComponent(p.filter)}`}
@@ -401,7 +419,7 @@ export const NircamTable: React.FC<NircamTableProps> = ({
         },
       },
     ],
-    [thumbnails, quicklooks, viewableFilters, hasNamedEpochs, downloadable, changedIn, version]
+    [thumbnails, quicklooks, manifests, viewableFilters, hasNamedEpochs, downloadable, changedIn, version]
   );
 
   const table = useReactTable({

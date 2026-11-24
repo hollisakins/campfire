@@ -29,3 +29,15 @@ export function thumbnailBase(storageKey: string): string {
 export function quicklookBase(storageKey: string): string {
   return storageKey.replace(/_quicklook\.png$/, '');
 }
+
+/** Registered manifest storage key minus `_manifest.json` (the mosaic's
+ *  manifest: what it was built from; same base as the mosaic). */
+export function manifestBase(storageKey: string): string {
+  return storageKey.replace(/_manifest\.json$/, '');
+}
+
+/** The catalog's own filename, from its copy's storage key
+ *  (`.../astrom_cat_<name>`). */
+export function alignCatalogName(storageKey: string): string {
+  return storageKey.slice(storageKey.lastIndexOf('/') + 1).replace(/^astrom_cat_/, '');
+}

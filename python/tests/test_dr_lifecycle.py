@@ -212,6 +212,25 @@ def test_a_regridded_field_asks_before_releasing_a_minor(monkeypatch):
     assert steps.order[-1] == ('publish', 'cosmos-v2.0', None)
 
 
+def test_a_realigned_field_asks_before_releasing_a_minor(monkeypatch):
+    cat = 'data/products/nircam/cosmos/astrom_cat_gaia_cosmos.fits'
+    kw = dict(previous=PREV, old={K: 'sha256:a', cat: 'sha256:c1'},
+              new={K: 'sha256:b', cat: 'sha256:c2'})
+    steps = _Release(monkeypatch, **kw)
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', input='n\n')
+    assert res.exit_code == 1 and 'alignment catalog of cosmos changed' in res.output
+    assert 'archive' not in steps.order
+    # a new major is the right name for a new astrometric frame
+    steps = _Release(monkeypatch, **kw)
+    res = _release('--field', 'cosmos', '--tag', 'v2.0', '--notes', 'x', '--yes')
+    assert res.exit_code == 0 and 'alignment catalog' not in res.output
+    # the same catalog, or a previous release that carried none, is not a new frame
+    for old in ({K: 'sha256:a', cat: 'sha256:c2'}, {K: 'sha256:a'}):
+        steps = _Release(monkeypatch, previous=PREV, old=old, new=kw['new'])
+        res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+        assert res.exit_code == 0 and 'alignment catalog' not in res.output, res.output
+
+
 def test_a_resumed_release_is_not_compared_or_refrozen(monkeypatch):
     steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'copying'},
                      previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:a'})

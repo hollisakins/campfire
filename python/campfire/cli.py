@@ -1259,6 +1259,10 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
         to_index = [t for t in product_types if t not in FINAL_PRODUCT_TYPES]
         if to_index:
             names = [p for p in sel.products if p not in sel.modality.finals(sel.instruments)]
+            # a final product can carry companions that are not mirrored (a
+            # mosaic's manifest and alignment catalog)
+            if any(t in ("nircam_mosaic_manifest", "nircam_align_catalog") for t in to_index):
+                names.append("mosaic manifests")
             click.echo(f"Indexing {', '.join(names)} for this selection...")
             # Imaging --all takes its fields from the index, which holds the
             # finals only: a field deployed without mosaics has no row there
@@ -2657,7 +2661,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     changed, and a changed tile definition without a new major version asks
     for confirmation (files of one major are meant to share a pixel grid).
     """
-    from .dr import (diff_manifests, fetch_release, field_changelog_since,
+    from .dr import (alignment_catalogs, diff_manifests, fetch_release, field_changelog_since,
                      format_manifest_diff, format_release,
                      frozen_field_config, manifest_hashes, notes_from_changelog,
                      previous_field_release,
@@ -2722,7 +2726,8 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         if prev is None:
             click.echo(f"  first release of {field}.")
             return
-        diff = diff_manifests(manifest_hashes(sb, prev['tag']), manifest_hashes(sb, tag))
+        old_files, new_files = manifest_hashes(sb, prev['tag']), manifest_hashes(sb, tag)
+        diff = diff_manifests(old_files, new_files)
         prev_label = release_label(prev, short=True)
         if not any(diff.values()):
             click.echo(f"✗ nothing changed since {prev_label}: every file is identical. "
@@ -2739,10 +2744,17 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         same_major = version_major(version) == version_major(prev.get('version_label'))
         regridded = (tiling_of(frozen_field_config(sb, tag, field))
                      != tiling_of(frozen_field_config(sb, prev['tag'], field)))
-        if regridded and same_major:
-            click.echo(f"⚠  The tile definitions of {field} changed since {prev_label}, but "
+        # A new astrometric frame is the other thing files of one major must
+        # share. Only judged when both releases carry their alignment catalog
+        # (a release cut before the catalog was a member has none).
+        old_cats, new_cats = alignment_catalogs(old_files), alignment_catalogs(new_files)
+        realigned = bool(old_cats) and bool(new_cats) and old_cats != new_cats
+        if (regridded or realigned) and same_major:
+            what = ' and '.join(w for w, hit in (('tile definitions', regridded),
+                                                 ('alignment catalog', realigned)) if hit)
+            click.echo(f"⚠  The {what} of {field} changed since {prev_label}, but "
                        f"{version} keeps the same major version. Files of one major are meant "
-                       f"to share a pixel grid.")
+                       f"to share a pixel grid and an astrometric frame.")
             if not yes and not click.confirm("Release it as a minor anyway?", default=False):
                 click.echo(f"Aborted. `campfire dr purge {tag}` removes the frozen rows.")
                 sys.exit(1)

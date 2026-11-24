@@ -7,7 +7,7 @@ import { paginateQuery } from '@/lib/supabase/paginate';
 import { generateDownloadUrls } from '@/lib/r2';
 import { parseKey } from '@/lib/layout';
 import { listReleaseMembers, listReleaseMembersIn, releaseDownloadUrls, type ReleaseMember } from '@/lib/server/dr-files';
-import { thumbnailBase, quicklookBase } from '@/lib/nircam-product-keys';
+import { alignCatalogName, manifestBase, quicklookBase, thumbnailBase } from '@/lib/nircam-product-keys';
 import type {
   NircamImage, NircamExpmap, NircamFieldCard, NircamFieldSummary,
 } from '@/lib/types';
@@ -51,6 +51,11 @@ export interface NircamFieldImagesResult {
   thumbnails: Record<string, string>;
   /** mosaic base key -> presigned GET for the large popup quick-look. */
   quicklooks: Record<string, string>;
+  /** mosaic base key -> presigned GET for the mosaic's manifest (what it was
+   *  built from: inputs, config, software, alignment). */
+  manifests?: Record<string, string>;
+  /** The astrometric reference catalogs the field was aligned to. */
+  alignCatalogs?: { name: string; url: string }[];
   /** Under a release (P6c-2): the live keys of the field's FITS products
    *  (mosaics, expmaps) whose archived copies the release holds — the rows
    *  the table may offer for download. Null for the live catalog (all). */
@@ -420,12 +425,13 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
     if (dr) {
       const byKey = await releaseFieldMembers(supabase, dr, field, [
         'nircam_layout', 'nircam_expmap_plot', 'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+        'nircam_mosaic_manifest', 'nircam_align_catalog',
         'nircam_mosaic', 'nircam_expmap',
       ]);
       const images = new Map([...byKey].filter(([, m]) => m && !['nircam_mosaic', 'nircam_expmap'].includes(m.productType)));
       const urlByKey = await releaseDownloadUrls(images, IMG_PRESIGN_TTL_SECONDS);
       const result: NircamFieldImagesResult = {
-        layoutUrl: null, expmapPlots: {}, thumbnails: {}, quicklooks: {},
+        layoutUrl: null, expmapPlots: {}, thumbnails: {}, quicklooks: {}, manifests: {}, alignCatalogs: [],
         downloadable: [...byKey.values()]
           .filter((m): m is ReleaseMember => !!m && ['nircam_mosaic', 'nircam_expmap'].includes(m.productType))
           .map((m) => m.storageKey),
@@ -440,6 +446,8 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
           if (filt) result.expmapPlots[filt] = url;
         } else if (m.productType === 'nircam_mosaic_thumbnail') result.thumbnails[thumbnailBase(key)] = url;
         else if (m.productType === 'nircam_mosaic_quicklook') result.quicklooks[quicklookBase(key)] = url;
+        else if (m.productType === 'nircam_mosaic_manifest') result.manifests![manifestBase(key)] = url;
+        else if (m.productType === 'nircam_align_catalog') result.alignCatalogs!.push({ name: alignCatalogName(key), url });
       }
       return result;
     }
@@ -452,7 +460,10 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
         .select('storage_key, product_type, filter')
         .eq('field', field)
         .eq('status', 'active')
-        .in('product_type', ['nircam_layout', 'nircam_expmap_plot', 'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook'])
+        .in('product_type', [
+          'nircam_layout', 'nircam_expmap_plot', 'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+          'nircam_mosaic_manifest', 'nircam_align_catalog',
+        ])
         .order('storage_key'),
     );
 
@@ -466,7 +477,9 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
     const urls = await generateDownloadUrls(keys, IMG_PRESIGN_TTL_SECONDS);
     const urlByKey = new Map(keys.map((k, i) => [k, urls[i]]));
 
-    const result: NircamFieldImagesResult = { layoutUrl: null, expmapPlots: {}, thumbnails: {}, quicklooks: {} };
+    const result: NircamFieldImagesResult = {
+      layoutUrl: null, expmapPlots: {}, thumbnails: {}, quicklooks: {}, manifests: {}, alignCatalogs: [],
+    };
     for (const row of data) {
       const url = urlByKey.get(row.storage_key);
       if (!url) continue;
@@ -480,6 +493,10 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
         result.thumbnails[thumbnailBase(row.storage_key)] = url;
       } else if (row.product_type === 'nircam_mosaic_quicklook') {
         result.quicklooks[quicklookBase(row.storage_key)] = url;
+      } else if (row.product_type === 'nircam_mosaic_manifest') {
+        result.manifests![manifestBase(row.storage_key)] = url;
+      } else if (row.product_type === 'nircam_align_catalog') {
+        result.alignCatalogs!.push({ name: alignCatalogName(row.storage_key), url });
       }
     }
 

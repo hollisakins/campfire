@@ -192,7 +192,11 @@ INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_by
   ('osn', 'data', 'data/products/nircam/zzz_drf/zzz_drf_layout.png', 'sha256:' || repeat('e2', 32), 300, 'image/png', 'nircam_layout', 'nircam', 'active', 'zzz_drf', NULL, 990101),
   ('osn', 'data', 'data/products/nircam/zzz_drf/f444w/zzz_drf_f444w_thumb.png', 'sha256:' || repeat('e5', 32), 100, 'image/png', 'nircam_mosaic_thumbnail', 'nircam', 'active', 'zzz_drf', 'f444w', 990101),
   ('osn', 'data', 'data/products/nircam/zzz_drf/f444w/zzz_drf_f444w_quicklook.png', 'sha256:' || repeat('e6', 32), 400, 'image/png', 'nircam_mosaic_quicklook', 'nircam', 'active', 'zzz_drf', 'f444w', 990101),
+  -- what the release was built from: the mosaic's manifest and the field's alignment catalog
+  ('osn', 'data', 'data/products/nircam/zzz_drf/f444w/mosaic_zzz_drf_f444w_manifest.json', 'sha256:' || repeat('e9', 32), 90, 'application/json', 'nircam_mosaic_manifest', 'nircam', 'active', 'zzz_drf', 'f444w', 990101),
+  ('osn', 'data', 'data/products/nircam/zzz_drf/astrom_cat_gaia_zzz.fits', 'sha256:' || repeat('ea', 32), 800, 'application/fits', 'nircam_align_catalog', 'nircam', 'active', 'zzz_drf', NULL, 990101),
   -- not members:
+  ('osn', 'data', 'data/products/nircam/zzz_drf/f277w/mosaic_zzz_drf_f277w_manifest.json', 'sha256:' || repeat('eb', 32), 90, 'application/json', 'nircam_mosaic_manifest', 'nircam', 'active', 'zzz_drf', 'f277w', 990102),
   ('osn', 'data', 'data/products/nircam/zzz_drf/f444w/expmap_zzz_drf_f444w.png', 'sha256:' || repeat('e3', 32), 200, 'image/png', 'nircam_expmap_plot', 'nircam', 'revoked', 'zzz_drf', 'f444w', 990101),
   ('osn', 'data', 'data/products/nircam/zzz_drf/f277w/zzz_drf_f277w_thumb.png', 'sha256:' || repeat('e7', 32), 100, 'image/png', 'nircam_mosaic_thumbnail', 'nircam', 'active', 'zzz_drf', 'f277w', 990102),
   ('osn', 'data', 'data/products/nircam/zzz_drf/f277w/zzz_drf_f277w_quicklook.png', 'sha256:' || repeat('e8', 32), 400, 'image/png', 'nircam_mosaic_quicklook', 'nircam', 'active', 'zzz_drf', 'f277w', 990103),
@@ -587,16 +591,22 @@ BEGIN
     AND product_type IN ('nircam_expmap', 'nircam_layout', 'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
     AND program_slug IS NULL AND field = 'zzz_drf' AND spectrum_id IS NULL AND (storage_key LIKE '%f444w%' OR storage_key LIKE '%zzz_drf_layout.png');
   IF n <> 4 THEN RAISE EXCEPTION 'expected the published deployment''s expmap, layout, thumbnail and quick-look as members, got %', n; END IF;
+  -- the mosaic manifest and the alignment catalog of the published deployment
+  SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf'
+    AND product_type IN ('nircam_mosaic_manifest', 'nircam_align_catalog')
+    AND program_slug IS NULL AND field = 'zzz_drf' AND byte_state = 'pending'
+    AND (storage_key LIKE '%mosaic_zzz_drf_f444w_manifest.json' OR storage_key LIKE '%astrom_cat_gaia_zzz.fits');
+  IF n <> 2 THEN RAISE EXCEPTION 'expected the mosaic manifest and the alignment catalog as members, got %', n; END IF;
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz-f' AND component = 'nircam/zzz_drf' AND product_type <> 'nircam_mosaic';
-  IF n <> 4 THEN RAISE EXCEPTION 'field products of a draft / revoked / missing deployment, revoked rows or another field became members (% field products)', n; END IF;
+  IF n <> 6 THEN RAISE EXCEPTION 'field products of a draft / revoked / missing deployment, revoked rows or another field became members (% field products)', n; END IF;
   IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-zzz-f' AND (storage_key LIKE '%expmap_zzz_drf_f444w.png' OR storage_key LIKE '%zzz_drf_nomosaic_layout.png'
              OR storage_key LIKE '%f277w%')) THEN
     RAISE EXCEPTION 'a revoked, draft-deployment, revoked-deployment, undeployed or out-of-release field product became a member';
   END IF;
-  IF (rf.counts->'by_component'->'nircam/zzz_drf'->>'files')::int <> 6
+  IF (rf.counts->'by_component'->'nircam/zzz_drf'->>'files')::int <> 8
      OR (rf.counts->'by_component'->'nircam/zzz_drf'->>'mosaics')::int <> 2
      OR (r.counts->'by_component'->'nirspec') ? 'mosaics' THEN
-    RAISE EXCEPTION 'by_component should count 6 files and 2 mosaics for the field, and no mosaics key off nircam: %', r.counts->'by_component';
+    RAISE EXCEPTION 'by_component should count 8 files and 2 mosaics for the field, and no mosaics key off nircam: %', r.counts->'by_component';
   END IF;
   -- P(z) sidecars are key-only products the layout cannot archive: never members (D-P4-5)
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component LIKE 'photometry/%';
@@ -804,7 +814,7 @@ DECLARE
     ['ERR', '0', '0', '0', '6'],
     ['ERR', '0', '0', '0', '5'],
     ['ERR', '0', '0', '0', '3'],
-    ['ERR', '0', '0', '0', '36'],
+    ['ERR', '0', '0', '0', '38'],
     ['ERR', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '1'],
     ['ERR', '0', '0', '0', '2'],
@@ -821,8 +831,8 @@ DECLARE
     -- objects by program OVERLAP, as live: nogrant sees PUB and MIX (MIX has a
     -- public member); the RPCs scope MIX's aggregates per viewer, as live
     ['ERR', '2', '3', '0', '3'],
-    -- members: 3 public spectra x 5 = 15 + 2 mosaics + 4 field products = 21 ; grantee all 36
-    ['ERR', '21', '36', '0', '36'],
+    -- members: 3 public spectra x 5 = 15 + 2 mosaics + 6 field products = 23 ; grantee all 38
+    ['ERR', '23', '38', '0', '38'],
     ['ERR', '2', '2', '0', '2'],     -- fits: through their (public-program) spectra
     ['ERR', '1', '1', '0', '1'],     -- MIX photometry: through the (overlap-visible) object
     ['ERR', '2', '2', '0', '2'],     -- published mosaics: every non-link account

@@ -15,6 +15,8 @@ Nobody hand-builds a path or a key: deploy/download/pipeline/web all call here.
 from __future__ import annotations
 
 from .bijection import (
+    ALIGN_CATALOG_PREFIX,
+    MOSAIC_MANIFEST_SUFFIX,
     ROOT_ARCHIVE,
     ROOT_DR,
     ROOT_LIVE,
@@ -65,6 +67,7 @@ __all__ = [
     "Instrument", "KeyScheme", "LayoutError", "LifecycleClass", "Scope",
     # registry
     "PRODUCTS", "ProductSpec", "get", "is_archivable",
+    "ALIGN_CATALOG_PREFIX", "MOSAIC_MANIFEST_SUFFIX",
     # paths
     "Roots", "roots", "campfire_root", "dir_for", "local_path", "local_relpath",
     "nircam_work_dir", "dr_dir", "dr_relpath", "is_dr_tag",
