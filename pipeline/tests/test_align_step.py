@@ -482,6 +482,22 @@ def test_build_writes_a_catalog_and_nothing_else(tmp_path, monkeypatch):
         orchestrate.build_reference_catalog(f, config)
     orchestrate.build_reference_catalog(f, config, overwrite=True)
 
+    # Tiles left in scratch by an earlier build are reused only while the
+    # exposures and settings are the same.
+    orchestrate.build_reference_catalog(f, config, overwrite=True, keep_scratch=True)
+    n = len(seen['resample'])
+    orchestrate.build_reference_catalog(f, config, overwrite=True, keep_scratch=True)
+    assert len(seen['resample']) == n                    # same inputs: reused
+    first = sorted(canon)[0]
+    st = os.stat(first)
+    os.utime(first, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000_000))
+    orchestrate.build_reference_catalog(f, config, overwrite=True, keep_scratch=True)
+    assert len(seen['resample']) == n + 4                # an exposure changed: redone
+    changed = _config(build={'filters': refs, 'sig_extracted': 5.0},
+                      tie={'sig_catalog': 50.0})
+    orchestrate.build_reference_catalog(f, changed, overwrite=True, keep_scratch=True)
+    assert len(seen['resample']) == n + 8                # a setting changed: redone
+
 
 def test_build_needs_aligned_reference_filters(tmp_path, monkeypatch):
     f = _field(tmp_path)

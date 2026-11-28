@@ -543,7 +543,10 @@ def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
     dispatch(bad_pixel_step, pending, n_processes=n_processes,
              field=field, step_config=cfg, overwrite=overwrite,
              status=status)
-    status.mark_all(pending, 'CFP_BPIX')
+    # The workers record CFP_BPIX in the flag files and drop the outlier flags
+    # made under the previous bad-pixel flags (CFP_OUT with them). Read the
+    # stamps back, so the outlier step sees those exposures as not done.
+    status.load_flags(pending, field.filter_dir(filtname, work=True))
 
 
 def _run_outlier(field, config, filtname, n_processes, overwrite, status,
@@ -1320,6 +1323,25 @@ def _reference_scratch_dir(field):
                         '_reference')
 
 
+def _build_fingerprint(paths, absolute_hash, tie_cfg, build_cfg,
+                       centroid_arcsec, tiles):
+    """What a reference-catalog build's extracted tiles depend on: the
+    exposures (name, size and modification time, so a re-processed or
+    re-aligned exposure counts as changed), the absolute catalog, and the tie
+    and build settings."""
+    def _stat(p):
+        st = os.stat(p)
+        return [os.path.basename(p), st.st_size, st.st_mtime_ns]
+    token = json.dumps(
+        {'exposures': sorted(_stat(p) for p in paths),
+         'absolute': absolute_hash,
+         'tie': {k: tie_cfg[k] for k in sorted(tie_cfg)},
+         'build': {k: build_cfg[k] for k in sorted(build_cfg)},
+         'centroid': centroid_arcsec, 'tiles': list(tiles)},
+        sort_keys=True, default=str)
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
 def _reference_tiles(field):
     """The tiles the reference catalog is extracted on: the field's fiducial
     set (tiles sharing one tangent point and rotation that span the field),
@@ -1424,6 +1446,27 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
     view = field.scratch_view(scratch_dir, ref_filters)
     result.units.write(os.path.join(scratch_dir, 'joint_units.ecsv'),
                        format='ascii.ecsv', overwrite=True)
+    # Tiles extracted by an earlier build are reused only if that build had
+    # the same inputs and settings; otherwise its tiles and mosaics go.
+    fingerprint = _build_fingerprint(
+        [p for p, _ in pairs], _refcat_hash(absolute_path), tie_cfg, build_cfg,
+        centroid_arcsec, _reference_tiles(field))
+    fp_path = os.path.join(scratch_dir, 'build_inputs.txt')
+    previous = None
+    if os.path.exists(fp_path):
+        with open(fp_path) as fh:
+            previous = fh.read().strip()
+    if previous != fingerprint:
+        stale = glob.glob(os.path.join(scratch_dir, 'extracted_*.ecsv'))
+        for filt in ref_filters:
+            stale += glob.glob(os.path.join(view.filter_dir(filt), 'mosaic_*'))
+        for path in stale:
+            os.remove(path)
+        if stale:
+            log(f"refcat build: inputs or settings changed since the last "
+                f"build; discarding {len(stale)} file(s) it left in scratch")
+        with open(fp_path, 'w') as fh:
+            fh.write(fingerprint + '\n')
 
     # --- 2. flags of the internal combine --------------------------------------
     reduction_version = _resolve_reduction_version(config)

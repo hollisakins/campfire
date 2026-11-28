@@ -223,3 +223,32 @@ def test_prepare_flags_quarantines_not_aligned(tmp_path):
     assert not os.path.exists(flags.flag_path(work_dir, rejected))
     assert not os.path.exists(flags.flag_path(work_dir, unstamped))
     assert os.path.exists(flags.flag_path(work_dir, solved))
+
+
+def test_bad_pixel_step_clears_the_cached_outlier_stamp(tmp_path, monkeypatch):
+    """Bad-pixel flags written after an earlier combine drop the outlier flags;
+    the status cache must follow, or the outlier step is skipped and the mosaic
+    is drizzled without them."""
+    from campfire_pipeline.nircam import orchestrate
+    from campfire_pipeline.nircam.steps import bad_pixel
+
+    f = _make_field(tmp_path)
+    canon = os.path.join(f.filter_dir('f444w'), f'{_ROOT}.fits')
+    _write_canonical(canon)
+    work_dir = f.filter_dir('f444w', work=True)
+    f.prepare_flags('f444w')
+    flags.write_plane(work_dir, canon, 'OUT', np.zeros((4, 4), np.uint32), 'x')
+    status = StepStatus.scan([canon])
+    f.prepare_flags('f444w', status=status)
+    assert status.has(canon, 'CFP_OUT')
+
+    def fake_dispatch(worker, items, **kw):
+        for path in items:
+            flags.write_plane(work_dir, path, 'BPIX', np.ones((4, 4), np.uint32),
+                              'threshold=0.80', drop=('OUT',))
+
+    monkeypatch.setattr(bad_pixel, 'build_bad_pixel_masks', lambda *a, **k: None)
+    monkeypatch.setattr(orchestrate, 'dispatch', fake_dispatch)
+    config = {'nircam': {'bad_pixel': {'enabled': True}}}
+    orchestrate._run_bad_pixel(f, config, 'f444w', 1, False, status)
+    assert status.has(canon, 'CFP_BPIX') and not status.has(canon, 'CFP_OUT')

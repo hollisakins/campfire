@@ -505,3 +505,14 @@ def test_apply_tie_map_moves_the_wcs_by_the_map(tmp_path):
     align_exposure_group(members, refcat, config={}, overwrite=True)
     assert fits.getheader(path, 0)['ALGNTIED'] is False
     assert tie.read_exposure(path, snr_min=0.0)['tie_map'] is None
+
+
+def test_detection_fingerprint_follows_diagonal_striping():
+    """The optional diagonal-striping step changes the pixels, so detections
+    stored before it ran are not reused; exposures without it are unaffected."""
+    from campfire_pipeline.nircam.align import apply as apply_mod
+    cfg = {'snr_min': 5.0}
+    base = {'CFP_DET1': 'a', 'CFP_BKG': 'b'}
+    fp = apply_mod._detect_fingerprint(base, cfg)
+    assert fp == apply_mod._detect_fingerprint(dict(base), cfg)
+    assert fp != apply_mod._detect_fingerprint({**base, 'CFP_DIAG': 'c'}, cfg)

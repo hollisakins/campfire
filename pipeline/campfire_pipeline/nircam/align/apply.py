@@ -389,6 +389,9 @@ def _detect_mask(model):
 # stamps (timestamps) are part of what a stored detection list was made from.
 _PIXEL_STEPS = ('CFP_DET1', 'CFP_JACK', 'CFP_PERS', 'CFP_WISP', 'CFP_IMG2',
                 'CFP_EDGE', 'CFP_BKG')
+# Optional steps that also change the pixels. They enter the fingerprint only
+# when they have run, so exposures without them keep the fingerprint they had.
+_OPTIONAL_PIXEL_STEPS = ('CFP_DIAG',)
 
 
 def _detect_fingerprint(header, detect_cfg):
@@ -396,8 +399,11 @@ def _detect_fingerprint(header, detect_cfg):
     stamps of the steps that made them) and the detection settings."""
     import hashlib
     import json
+    steps = {k: str(header.get(k, '')) for k in _PIXEL_STEPS}
+    steps.update({k: str(header[k]) for k in _OPTIONAL_PIXEL_STEPS
+                  if k in header})
     token = json.dumps(
-        {'steps': {k: str(header.get(k, '')) for k in _PIXEL_STEPS},
+        {'steps': steps,
          'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}},
         sort_keys=True, default=str)
     return hashlib.sha1(token.encode()).hexdigest()[:16]
