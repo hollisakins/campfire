@@ -226,12 +226,16 @@ def plan_remote_push(
     if store:
         # Cache the fresh server rows (preserves local_*/pushed_* on conflict)
         # and record identity-confirmed unchanged files so the next run takes
-        # the stat fast path.
-        if server_rows:
-            store.upsert_storage_objects(list(server_rows.values()))
-        for key, identity, mtime, size in plan.confirmed:
-            store.mark_object_pushed(key, identity, mtime, size, commit=False)
-        store.commit()
+        # the stat fast path. Best-effort, as every mirror write (#575).
+        try:
+            if server_rows:
+                store.upsert_storage_objects(list(server_rows.values()))
+            for key, identity, mtime, size in plan.confirmed:
+                store.mark_object_pushed(key, identity, mtime, size, commit=False)
+            store.commit()
+        except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
+            print(f"  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
+                  f"planning continues from the cloud registry.")
 
     return plan, server_rows
 
@@ -305,44 +309,63 @@ def registration_flusher(
         )
         upsert_storage_objects(client, rows)
 
-        if store:
-            store.upsert_storage_objects(rows)
-            by_key = {r['storage_key']: r for r in rows}
-            for t in batch:
-                row = by_key.get(t.r2_key)
-                if row is None:
-                    continue  # unregistered product type
-                try:
-                    st = os.stat(t.local_path)
-                except OSError:
-                    continue
-                kind = identity_kind_for_key(t.r2_key)
-                identity = (
-                    compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'))
-                    if kind == 'sci_dq' else row.get('content_hash')
-                )
-                store.mark_object_pushed(
-                    t.r2_key, identity, st.st_mtime, st.st_size, commit=False)
-                # Pull-side write-through: a pushed tree file IS materialized
-                # locally and byte-identical to the cloud copy — record it so
-                # `status`/`pull` see it without a verify pass. Generated
-                # (temp-dir) products fall outside the products tree and skip.
-                try:
-                    rel = Path(t.local_path).resolve().relative_to(prod_dir)
-                except ValueError:
-                    continue
-                store.mark_object_synced(
-                    storage_key=t.r2_key,
-                    local_path=str(rel),
-                    local_file_hash=row.get('content_hash'),
-                    local_file_size=st.st_size,
-                    local_file_mtime=st.st_mtime,
-                )
-            store.commit()
+        # The local mirror is best-effort (see open_reducer_store): it only
+        # supplies the next run's stat fast path. The server registry write above
+        # is what makes this batch durable, so a mirror failure (a corrupted
+        # meta/campfire.db, e.g. two hosts writing it over NFS, #575) is reported
+        # once and the mirror is dropped for the rest of the run, never the push.
+        if mirror['store'] is not None:
+            try:
+                _mirror_batch(mirror['store'], batch, rows, prod_dir)
+            except Exception as e:  # noqa: BLE001 - the mirror must not sink a push
+                mirror['store'] = None
+                print(f"\n  Note: local storage mirror write failed ({type(e).__name__}: {e}); "
+                      f"continuing without it. The cloud registry is unaffected; "
+                      f"the next push re-plans from it.")
+
+    mirror = {'store': store}
 
     if heartbeat is not None:
         return _HeartbeatingFlusher(_flush, batch_size=batch_size, heartbeat=heartbeat)
     return BatchFlusher(_flush, batch_size=batch_size)
+
+
+def _mirror_batch(store, batch: list[UploadTask], rows: list[dict], prod_dir: Path) -> None:
+    """Record one registered batch in the local mirror: the registry rows, the
+    pushed_* fast-path state and, for tree files, the synced local copy."""
+    store.upsert_storage_objects(rows)
+    by_key = {r['storage_key']: r for r in rows}
+    for t in batch:
+        row = by_key.get(t.r2_key)
+        if row is None:
+            continue  # unregistered product type
+        try:
+            st = os.stat(t.local_path)
+        except OSError:
+            continue
+        kind = identity_kind_for_key(t.r2_key)
+        identity = (
+            compose_identity(row.get('sci_dq_hash'), row.get('wcs_hash'))
+            if kind == 'sci_dq' else row.get('content_hash')
+        )
+        store.mark_object_pushed(
+            t.r2_key, identity, st.st_mtime, st.st_size, commit=False)
+        # Pull-side write-through: a pushed tree file IS materialized
+        # locally and byte-identical to the cloud copy — record it so
+        # `status`/`pull` see it without a verify pass. Generated
+        # (temp-dir) products fall outside the products tree and skip.
+        try:
+            rel = Path(t.local_path).resolve().relative_to(prod_dir)
+        except ValueError:
+            continue
+        store.mark_object_synced(
+            storage_key=t.r2_key,
+            local_path=str(rel),
+            local_file_hash=row.get('content_hash'),
+            local_file_size=st.st_size,
+            local_file_mtime=st.st_mtime,
+        )
+    store.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +526,8 @@ def push_field(
 
     Covers, by ``campfire push im --products`` name (``None`` = all three):
     ``exposures`` (canonical exposures, sci_dq identity, plus their preview/full
-    PNGs), ``expmaps`` (coverage maps plus their plots) and ``mosaics``
+    PNGs), ``expmaps`` (coverage maps plus their plots and the field layout
+    plot) and ``mosaics``
     (whole-file identity), the mosaics optionally narrowed to ``tiles`` (the
     tile each mosaic's manifest names; a tile this field lacks pushes no mosaic
     of it, and the CLI rejects a tile no named field has before any upload, via
@@ -515,8 +539,8 @@ def push_field(
     from campfire.deploy.nircam import (
         _discover_filters, _resolve_nircam_dirs, build_fits_upload_tasks,
         build_upload_tasks, deployable_mosaics, discover_expmap_tasks,
-        discover_exposures, discover_mosaics, scope_mosaics_to_fields_toml,
-        _read_field_provenance,
+        discover_exposures, discover_layout_tasks, discover_mosaics,
+        scope_mosaics_to_fields_toml, _read_field_provenance,
     )
     from campfire.deploy.supabase import get_supabase_client, get_user_id_from_token
 
@@ -548,7 +572,10 @@ def push_field(
         tasks += list(build_fits_upload_tasks(field, exposures))
         tasks += [t[0] for t in build_upload_tasks(dirs, field, filters)]
     if 'expmaps' in want:
+        # The coverage maps and the field layout plot drawn from them: the same
+        # files `campfire deploy --field --products expmaps` ships.
         tasks += list(discover_expmap_tasks(dirs, field, filters))
+        tasks += list(discover_layout_tasks(dirs, field))
     if 'mosaics' in want:
         # Scope mosaics to the current fields.toml — a stray on-disk tile/epoch must
         # not have its bytes pushed to OSN (they would sit orphaned, un-indexed).

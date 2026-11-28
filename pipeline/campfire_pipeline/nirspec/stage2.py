@@ -11,7 +11,12 @@ from astropy.io import fits
 from astropy.table import Table
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.nirspec.metafile import MetaFile
+from campfire_pipeline.nirspec.metafile import (
+    MetaFile, has_primary_source, remove_stuck_shutters,
+)
+from campfire_pipeline.nirspec.nodata import (
+    REASON_NO_DATA_ON_DETECTOR, mark_all_shutters_stuck, mark_nodata,
+)
 from campfire_pipeline.nirspec.observation import Observation
 
 
@@ -325,8 +330,8 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
 
         if detected:
             # Merge with existing TOML entries, preserving each entry's
-            # provenance tag (hand/web/auto) through the rewrite so a later
-            # `pull-stuck-shutters` authority merge still tells web from hand.
+            # provenance tag (hand/web/auto) through the rewrite: the tags travel
+            # with the list on `campfire config push / pull`.
             prior_tags = load_stuck_shutters_tagged(obs.stuck_closed_shutters_file)
             existing = _toml.load(obs.stuck_closed_shutters_file)
             merged, updated = merge_stuck_shutters(existing, detected)
@@ -590,8 +595,9 @@ def _run_stage2a_fixedslit(
             source_ids_processed.append(source_id)
         except NoDataOnDetectorError:
             log(f'No data on detector for {prod_name}')
-            with open(nodata_marker, 'w') as f:
-                f.write('NoDataOnDetectorError\n')
+            # Retire a canonical an earlier run left (e.g. before a stuck-shutter
+            # edit moved every open shutter off this detector).
+            mark_nodata(prod_name, REASON_NO_DATA_ON_DETECTOR)
 
         # Promote the cal product to the bare canonical file + stamp cards + CFP_CAL.
         _finalize_canonical(prod_name, cards)
@@ -741,16 +747,23 @@ def run_stage2a_single_rate(
                               'NIRSpec fixed-slit aperture'))
             if len(stuck) > 0:
                 cards.append(('STKSHTRS', str(stuck['shutters'][0]), 'Stuck shutters masked'))
-                for stuck_shutter in np.sort(stuck['shutters'][0])[::-1]:
-                    print(stuck_shutter)
-                    stuck_shutter_column = np.sort(np.unique(source_metafile.shutter_table['shutter_column']))[stuck_shutter-1] # get number of stuck shutter
-                    source_metafile.shutter_table = source_metafile.shutter_table[source_metafile.shutter_table['shutter_column'] != stuck_shutter_column] # remove shutter from metafile
+                source_metafile.shutter_table = remove_stuck_shutters(
+                    source_metafile.shutter_table, stuck['shutters'][0])
             else:
                 cards.append(('STKSHTRS', 'N/A', 'Stuck shutters masked'))
 
-            # Skip extraction if all shutters are stuck closed
-            if len(source_metafile.shutter_table) == 0:
-                log(f'All shutters marked as stuck closed for {prod_name}, skipping extraction')
+            # Skip extraction if every shutter of the source is stuck closed,
+            # at every dither, even when the slitlet keeps other shutters (a
+            # neighbour's, background): Spec2 on a slit with no primary writes
+            # a canonical of other light (SRCFLUX=F). Retire any canonical an
+            # earlier run left (else 2b / 3 take it as current) and mark the
+            # product nodata, like a NoDataOnDetectorError.
+            if not has_primary_source(source_metafile.shutter_table):
+                removed = mark_all_shutters_stuck(prod_name)
+                what = ('All shutters' if len(source_metafile.shutter_table) == 0
+                        else 'All shutters of the source')
+                log(f'{what} marked as stuck closed for {prod_name}, skipping extraction'
+                    + (f' (removed stale {", ".join(removed)})' if removed else ''))
                 continue  # Skip to next source_id in the loop
 
             source_metafile.write(obs.workspace_dir, overwrite=True)
@@ -820,8 +833,9 @@ def run_stage2a_single_rate(
 
             except NoDataOnDetectorError:
                 log(f'No data on detector for {prod_name}')
-                with open(nodata_marker, 'w') as f:
-                    f.write('NoDataOnDetectorError\n')
+                # Retire a canonical an earlier run left (e.g. before a stuck-shutter
+                # edit moved every open shutter off this detector).
+                mark_nodata(prod_name, REASON_NO_DATA_ON_DETECTOR)
 
             # Promote the cal product to the bare canonical file + stamp cards + CFP_CAL.
             _finalize_canonical(prod_name, cards)

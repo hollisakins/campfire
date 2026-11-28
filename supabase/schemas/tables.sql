@@ -540,7 +540,7 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
     "photo_z_err_hi" double precision,
     "has_photometry" boolean NOT NULL DEFAULT false,
     "updated_at" timestamp with time zone DEFAULT "now"(),
-    -- Phase A: inspection state (populated in Phase D migration; see docs/design-objects-migration.md)
+    -- Inspection state
     "redshift_auto" double precision,
     "redshift_inspected" numeric(10,6),
     "redshift_quality" integer NOT NULL DEFAULT 0,
@@ -555,7 +555,7 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
     "last_inspected_by" "uuid",
     "last_data_change_at" timestamp with time zone,
     "staleness_reason" "text",
-    -- Needs-review (docs/design-needs-review.md, data releases P3): the published
+    -- Needs-review: the published
     -- member spectrum ids the inspector saw at the last sign-off (stamped by the
     -- stamp_reviewed_spectra trigger on last_inspected_at; NULL = never signed off
     -- under this scheme) and the one derived badge flag, maintained by
@@ -832,7 +832,16 @@ CREATE TABLE IF NOT EXISTS "public"."deployments" (
     "force_overwrite" boolean DEFAULT false,
     "source_ids_filter" integer[],
     "supabase_only" boolean DEFAULT false,
+    -- What this deploy's reduction used, frozen at deploy time (provenance only; the
+    -- current, editable lists are the nirspec_source_review rows). stuck_shutters is
+    -- the stuck_closed_shutters.toml as {root: {source_id: [ordinals]}} (shape
+    -- unchanged since the column was added); stuck_shutter_sources carries each
+    -- entry's provenance tag beside it as {root: {source_id: 'hand'|'web'|'auto'}}
+    -- (NULL on deploys that predate it); bkg_overrides is the
+    -- nodded_background_overrides.toml as {root: {source_id: {nod: [nods]}}}.
     "stuck_shutters" "jsonb",
+    "stuck_shutter_sources" "jsonb",
+    "bkg_overrides" "jsonb",
     "reduced_at" timestamp with time zone,
     -- B2 (#218): deployment lifecycle. A deployment is the batch anchor for the
     -- draft -> published -> revoked flow. 'published' is the default so existing
@@ -843,6 +852,17 @@ CREATE TABLE IF NOT EXISTS "public"."deployments" (
     "status" "text" NOT NULL DEFAULT 'published' CONSTRAINT "deployments_status_check" CHECK (("status" = ANY (ARRAY['draft'::"text", 'published'::"text", 'revoked'::"text"]))),
     "published_at" timestamp with time zone,
     "revoked_at" timestamp with time zone,
+    -- Completion marker. The deploy CLI inserts this row BEFORE it uploads (the
+    -- registration flusher tags storage_objects with the id as batches land), so
+    -- `status` alone cannot tell a finished deploy from one that died part-way.
+    -- Stamped by the CLI's finalize step (mark_deployment_completed) only when the
+    -- deploy ran to the end with no failed upload; NULL means it is still running,
+    -- crashed, or left failures to retry. Provenance only: storage visibility does
+    -- NOT wait on it (select_storage_objects_by_access gates on `status`), because
+    -- an overwritten key has already lost its old bytes and hiding the new row
+    -- would only take that key dark until a re-deploy. Rows that predate the
+    -- column are filled by scripts/backfill_deployments_completed_at.sql.
+    "completed_at" timestamp with time zone,
     -- Exactly one scope: a NIRSpec observation or a NIRCam field (epic #261, N1).
     CONSTRAINT "deployments_scope_check" CHECK (("num_nonnulls"("observation", "field") = 1))
 );
@@ -1130,18 +1150,31 @@ COMMENT ON COLUMN "public"."spectrum_exposures"."exposure_root" IS 'Pipeline 2-t
 COMMENT ON COLUMN "public"."spectrum_exposures"."exp_group" IS 'Pipeline-computed exposure-group id (subpixel-dither), read from the canonical FITS CFEXPGRP header card. One value per group, spanning nods+detectors; a render/grouping attribute, NOT part of the unique key. Nullable (files predating the P4 stamp).';
 
 
--- nirspec_source_review: the editable flag channel for the NIRSpec nods review
--- loop (P6, design §4.3). One row per (observation, exposure_root, source_id) — a
--- SOURCE-scoped grain, coarser than the spectrum_exposures render grid (which is
--- per nod×detector), so the two flag channels live here rather than duplicating
--- across every nod/detector row. Both channels are jsonb mirroring the local
--- reference/nirspec/<obs>/ TOMLs 1:1, so P7's pull serializes without transform:
---   stuck_shutters  = [1,2,3]     ordinal list   (mirrors stuck_closed_shutters.toml)
---   bkg_overrides   = {"3":[1]}   {nod: [nods]}  (mirrors nodded_background_overrides.toml;
---                                  keys/values are exposure-sequence numbers, not indices)
--- Admin-only (RLS); web-editable; NOT deployed to OSN (deployments.stuck_shutters is a
--- per-deploy snapshot, this is the live editable record). exposure_root is the 2-token
--- root (jw07076020001_04101), same semantics as spectrum_exposures.exposure_root.
+-- nirspec_source_review: the cloud home of the two per-observation reducer-decision
+-- files, reference/nirspec/<obs>/stuck_closed_shutters.toml and
+-- nodded_background_overrides.toml. One row per (observation, exposure_root,
+-- source_id) — a SOURCE-scoped grain, coarser than the spectrum_exposures render grid
+-- (which is per nod×detector). Each row carries two independent entries, one per file:
+--   stuck_shutters  = [1,2,3]     ordinal list, as the TOML holds it. [] is an entry
+--                                  too: "vetted, none stuck", which stops the pipeline's
+--                                  auto-detector re-adding the source. NULL = no entry.
+--   stuck_source    = provenance of the stuck entry: 'hand' (typed into the TOML),
+--                                  'web' (set in the portal's nods view), 'auto' (the
+--                                  pipeline's detector). NULL beside a non-null list is
+--                                  "unknown" (rows that predate the column, backfilled
+--                                  deployment snapshots) and reads as 'hand'.
+--   bkg_overrides   = {"3":[1]}   {nod: [nods]}; keys/values are exposure-sequence
+--                                  numbers, not indices; an empty list excludes the nod.
+--                                  NULL = no entry.
+-- The entries are the sync unit of `campfire config push / pull / diff` (the config
+-- plane): each is reconciled three-way against the value a machine last agreed on with
+-- this table. Every writer (the CLI, the deploy, the portal's nods view) goes through
+-- nirspec_review_apply, a guarded write: a change to one entry lands only if the
+-- entry still holds the value that writer read. Rows are never deleted; clearing an
+-- entry sets its column NULL. Admin-only (RLS); never uploaded to object storage
+-- (deployments.stuck_shutters / .bkg_overrides are the per-deploy snapshots of what a
+-- reduction used). exposure_root is the 2-token root (jw07076020001_04101), same
+-- semantics as spectrum_exposures.exposure_root.
 CREATE TABLE IF NOT EXISTS "public"."nirspec_source_review" (
     "id" integer NOT NULL,
     "observation" "text" NOT NULL,
@@ -1151,7 +1184,8 @@ CREATE TABLE IF NOT EXISTS "public"."nirspec_source_review" (
     "bkg_overrides" "jsonb",
     "notes" "text",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "stuck_source" "text" CONSTRAINT "nirspec_source_review_stuck_source_check" CHECK (("stuck_source" = ANY (ARRAY['hand'::"text", 'web'::"text", 'auto'::"text"])))
 );
 
 
@@ -1173,7 +1207,7 @@ ALTER SEQUENCE "public"."nirspec_source_review_id_seq" OWNER TO "postgres";
 ALTER SEQUENCE "public"."nirspec_source_review_id_seq" OWNED BY "public"."nirspec_source_review"."id";
 
 
-COMMENT ON TABLE "public"."nirspec_source_review" IS 'Editable flag channel for the NIRSpec nods review loop (P6). One row per (observation, exposure_root, source_id); admin-only, web-editable, NOT deployed. stuck_shutters/bkg_overrides jsonb mirror the reference/nirspec/<obs>/ TOMLs 1:1 for the P7 pull-back.';
+COMMENT ON TABLE "public"."nirspec_source_review" IS 'Cloud home of the NIRSpec stuck-shutter and nodded-background-override lists (reference/nirspec/<obs>/*.toml), synced by `campfire config push / pull / diff` and edited in the portal''s nods view. One row per (observation, exposure_root, source_id) holding two independent entries: stuck_shutters ([ordinals]; [] = vetted, none stuck; NULL = no entry) with its provenance stuck_source (hand / web / auto; NULL = unknown, reads as hand), and bkg_overrides ({nod: [nods]}; NULL = no entry). Admin-only; rows are never deleted; every writer (CLI, deploy, portal) goes through nirspec_review_apply.';
 
 
 -- storage_objects: the keystone shadow index of every object in cloud storage
@@ -1181,8 +1215,8 @@ COMMENT ON TABLE "public"."nirspec_source_review" IS 'Editable flag channel for 
 -- from the campfire_layout contract; a backfill/reconcile pass covers historical
 -- pointers and adopts bucket orphans. Additive + inert: nothing reads it as
 -- authoritative until a coverage gate proves 100% of live pointers have rows.
--- line_fits: emission-line fluxes measured at the INSPECTED redshift
--- (docs/design-emission-line-fitting.md). Produced by `cfpipe nirspec linefit`
+-- line_fits: emission-line fluxes measured at the INSPECTED redshift.
+-- Produced by `cfpipe nirspec linefit`
 -- from reference/nirspec/<obs>/redshifts.toml (itself materialized from
 -- objects.redshift / redshift_quality by `campfire pull`) and published by
 -- `campfire deploy lines` / `campfire deploy --obs`. One row per spectrum,
@@ -1494,7 +1528,7 @@ COMMENT ON TABLE "public"."deploy_events" IS 'Append-only audit log for the inte
 -- claim_deploy_scope; a mismatch means another reducer deployed the same scope
 -- concurrently, so the clobber is DETECTED (and surfaced) rather than silent.
 --
--- Deploy lease (data releases P1, docs/design-data-releases-impl-plan.md §3):
+-- Deploy lease:
 -- the CAS only detects an overlap after the fact. The in_progress_* columns
 -- make a running deploy VISIBLE while it runs: begin_deploy_scope takes the
 -- lease at the start of a deploy (and refuses while another deploy holds a
@@ -1606,7 +1640,7 @@ CREATE TABLE IF NOT EXISTS "public"."archive_collections" (
 ALTER TABLE "public"."archive_collections" OWNER TO "postgres";
 
 -- =============================================================================
--- Data releases (P4a, docs/design-data-releases.md §4.3, impl plan §6)
+-- Data releases
 -- =============================================================================
 -- A DR is an immutable freeze of the published catalog: frozen tables (here),
 -- per-partition exports (dr_exports, P4b) and archive bytes (dr_manifest.
@@ -1669,7 +1703,7 @@ ALTER TABLE "public"."dr_releases" OWNER TO "postgres";
 COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag with the freeze/export/byte-pass state machine, provenance (who, when, snapshot xmin, counts) and the publication fields. Readable by authenticated non-link accounts once published, by admins always; written only through the dr_* RPCs.';
 
 -- ---------------------------------------------------------------------------
--- Frozen catalog tables (P6b, docs/design-data-releases-impl-plan.md §8 P6b).
+-- Frozen catalog tables.
 -- Every table is `tag` + the live table's columns, same names and types
 -- (generated columns become plain columns holding the generated value;
 -- auth.users references become bare uuids; no foreign keys), then the
@@ -2412,7 +2446,7 @@ CREATE TABLE IF NOT EXISTS "public"."user_profiles" (
     "can_inspect" boolean DEFAULT false,
     "is_admin" boolean DEFAULT false,
     "preferences" "jsonb" DEFAULT '{}'::"jsonb",
-    -- Share links (docs/design-public-mirror.md): a link account is a synthetic
+    -- Share links: a link account is a synthetic
     -- principal backing one share_links row. It authenticates like any other
     -- user -- which is the whole point, since every reader then works unchanged
     -- -- so this flag is the discriminator every narrowing rule keys on. It is
@@ -2453,7 +2487,7 @@ CREATE TABLE IF NOT EXISTS "public"."user_program_access" (
 ALTER TABLE "public"."user_program_access" OWNER TO "postgres";
 
 
--- Share links (docs/design-public-mirror.md): an admin-minted URL that exposes
+-- Share links: an admin-minted URL that exposes
 -- exactly one NIRCam field or one NIRSpec observation to someone with no
 -- CAMPFIRE account.
 --

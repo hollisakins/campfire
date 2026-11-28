@@ -32,13 +32,56 @@ def _source_rows(shutter_table, source_id=None):
     return rows
 
 
+def _source_in_shutter(shutter_table):
+    """Mask of SHUTTER_INFO rows whose intra-shutter source x is a position.
+
+    ``estimated_source_in_shutter_x`` runs continuously over [0, 1], so 0.0
+    (the shutter's edge) is a real position; NaN (or a masked value) is what
+    the metafile writes for rows that do not hold the source. A plain array is
+    returned: a masked value never compares True.
+    """
+    x = np.ma.filled(np.ma.asarray(
+        shutter_table['estimated_source_in_shutter_x'], dtype=float), np.nan)
+    with np.errstate(invalid='ignore'):
+        return np.asarray(np.isfinite(x) & (x >= 0), dtype=bool)
+
+
+def remove_stuck_shutters(shutter_table, stuck_shutters):
+    """Drop the shutter columns listed as stuck closed from a per-source table.
+
+    ``stuck_shutters`` are 1-indexed positions in the sorted unique
+    ``shutter_column`` values of ``shutter_table`` (the stuck-closed TOML's
+    convention). Removed from the highest down, so an earlier removal never
+    shifts a later index.
+    """
+    for stuck_shutter in np.sort(stuck_shutters)[::-1]:
+        column = np.sort(np.unique(shutter_table['shutter_column']))[stuck_shutter - 1]
+        shutter_table = shutter_table[shutter_table['shutter_column'] != column]
+    return shutter_table
+
+
+def has_primary_source(shutter_table):
+    """True when any row of a per-source table still holds the source.
+
+    After :func:`remove_stuck_shutters`, a slitlet can keep other shutters (a
+    neighbour's, background) while every shutter of the source itself, at
+    every dither, is gone: nothing of the source is left to extract.
+    """
+    if len(shutter_table) == 0:
+        return False
+    return bool(np.any(np.char.strip(
+        np.asarray(shutter_table['primary_source']).astype(str)) == 'Y'))
+
+
 def _prune_detached_shutters(shutter_table, source_id):
     """Remove background shutters that are not contiguous with the source.
 
-    Splits the shutter columns into contiguous groups (allowing gaps of 1
-    for stuck/closed shutters within a slitlet) and keeps only the group
+    Splits the shutter columns into contiguous groups (allowing gaps of up
+    to 2 for stuck/closed shutters within a slitlet) and keeps only the group
     that contains the source shutter(s).  Detached background shutters —
-    separated by gaps of 2+ columns — are removed.
+    separated by gaps of 3+ columns — are removed.  A slitlet APT lays out
+    across a quadrant gap (columns 170-171 of one quadrant plus column 1 of
+    the next) is two physical slits; the source's piece is kept.
 
     Parameters
     ----------
@@ -56,9 +99,15 @@ def _prune_detached_shutters(shutter_table, source_id):
     if len(all_cols) <= 1:
         return shutter_table
 
-    # Find which columns contain the source
+    # Find which columns contain the source: the rows that give its position in
+    # the shutter. The source ID alone is not enough: some MSA plans (RUBIES)
+    # write the dither's source ID on every row of the slitlet, detached shutter
+    # included, which would keep the empty shutter and drop the source's own.
+    # The ID-only match is the fallback when no row holds a position.
+    rows = _source_rows(shutter_table, source_id)
+    placed = rows & _source_in_shutter(shutter_table)
     source_cols = set(np.unique(
-        shutter_table['shutter_column'][_source_rows(shutter_table, source_id)]
+        shutter_table['shutter_column'][placed if placed.any() else rows]
     ))
 
     # Split columns into contiguous groups (gap of 3+ starts a new group,
@@ -265,7 +314,8 @@ class MetaFile:
         mf.shutter_table = _prune_detached_shutters(
             mf.shutter_table, source_id)
 
-        is_primary = (mf.shutter_table['source_id'] == source_id) & (mf.shutter_table['estimated_source_in_shutter_x'] > 0)
+        is_primary = ((mf.shutter_table['source_id'] == source_id)
+                      & _source_in_shutter(mf.shutter_table))
         mf.shutter_table['primary_source'][is_primary] = 'Y'
         mf.shutter_table['primary_source'][~is_primary] = 'N'
         mf.shutter_table['source_id'][~is_primary] = 0

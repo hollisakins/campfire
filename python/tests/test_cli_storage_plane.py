@@ -100,12 +100,36 @@ def test_migration_era_commands_deleted():
     nircam = deploy_group.commands['nircam']
     for name in ('import-masks', 'import-skip'):
         assert name not in nircam.commands, name
-    # The annotation round-trips survive (hidden; folded into `campfire pull`).
+    # The NIRCam round-trips moved to the config plane (retired, hidden).
     for name in ('pull', 'pull-masks'):
         assert nircam.commands[name].hidden, name
     nirspec = deploy_group.commands['nirspec']
-    for name in ('pull-rate-masks', 'pull-stuck-shutters', 'pull-bkg-overrides'):
-        assert nirspec.commands[name].hidden, name
+    assert nirspec.commands['pull-rate-masks'].hidden
+
+
+def test_retired_commands_answer_with_their_replacement():
+    # The stuck-shutter / background-override lists moved to the config plane, and
+    # fetch-config with them: the old spellings name the new command (exit 2)
+    # whatever arguments they are given, instead of "No such command".
+    from campfire.deploy.cli import deploy_group
+    runner = CliRunner()
+    # (--local on the group: the admin gate runs before any subcommand.)
+    for args in (['nirspec', 'pull-stuck-shutters', '--obs', 'x', '--dry-run'],
+                 ['nirspec', 'pull-bkg-overrides', '--obs', 'x', '--local']):
+        res = runner.invoke(deploy_group, ['--local', *args], obj={})
+        assert res.exit_code == 2, res.output
+        assert 'campfire config pull --obs <obs>' in res.output
+        assert deploy_group.commands['nirspec'].commands[args[1]].hidden
+    # The NIRCam masks and exclusions moved to the config plane too.
+    for args in (['nircam', 'pull', '--field', 'x', '--dry-run'],
+                 ['nircam', 'pull-masks', '--field', 'x']):
+        res = runner.invoke(deploy_group, ['--local', *args], obj={})
+        assert res.exit_code == 2, res.output
+        assert 'campfire config pull --masks --field <field>' in res.output
+    res = runner.invoke(deploy_group, ['--local', 'fetch-config', '--obs', 'x', '--output-dir', 'y'], obj={})
+    assert res.exit_code == 2, res.output
+    assert 'campfire config pull --obs <obs>' in res.output
+    assert deploy_group.commands['fetch-config'].hidden
 
 
 def test_status_scope_points_at_a_push_dry_run():
@@ -189,11 +213,11 @@ def test_no_mosaics_rejected_without_field(monkeypatch):
     assert '--no-mosaics' in res.output
 
 
-def test_no_mosaics_threads_through_to_deploy_nircam(monkeypatch):
-    """The flag must reach deploy_nircam as skip_mosaics; a dropped kwarg would
-    ship ~60 GB of superseded mosaics without any visible error."""
+def _field_deploy(monkeypatch, *args, tiles=None):
+    """Invoke `campfire deploy` with deploy_nircam stubbed; returns (result, kwargs)."""
     import campfire.deploy.cli as dcli
     import campfire.deploy.nircam as dn
+    import campfire.deploy.push as push
 
     seen = {}
 
@@ -205,30 +229,50 @@ def test_no_mosaics_threads_through_to_deploy_nircam(monkeypatch):
     monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
     monkeypatch.setattr(dcli, '_announce_auth_mode', lambda *a, **k: None)
     monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
+    monkeypatch.setattr(push, 'field_mosaic_tiles', lambda f, filters=None: set(tiles or ()))
+    res = CliRunner().invoke(_cli(), ['deploy', *args])
+    return res, seen
 
-    cli = _cli()
-    res = CliRunner().invoke(cli, ['deploy', '--field', 'egs',
-                                   '--filter', 'f070w', '--no-mosaics'])
+
+def test_no_mosaics_threads_through_to_deploy_nircam(monkeypatch):
+    """--no-mosaics must drop mosaics from the products deploy_nircam gets; a
+    dropped flag would ship ~60 GB of superseded mosaics without any error."""
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--filter', 'f070w',
+                              '--no-mosaics')
     assert res.exit_code == 0, res.output
     assert seen['field'] == 'egs'
-    assert seen['skip_mosaics'] is True
+    assert seen['products'] == ['exposures', 'expmaps']
+    assert seen['explicit_products'] is False
     assert seen['filters'] == ['f070w']
 
 
 def test_mosaics_deployed_by_default(monkeypatch):
-    """Absent the flag, skip_mosaics must be False — the default path is
-    unchanged."""
-    import campfire.deploy.cli as dcli
-    import campfire.deploy.nircam as dn
-
-    seen = {}
-    monkeypatch.setattr(dn, 'deploy_nircam',
-                        lambda field, config, **kw: seen.update(kw))
-    monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
-    monkeypatch.setattr(dcli, '_announce_auth_mode', lambda *a, **k: None)
-    monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
-
-    cli = _cli()
-    res = CliRunner().invoke(cli, ['deploy', '--field', 'egs'])
+    """With no selection every product deploys — the default path is unchanged."""
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs')
     assert res.exit_code == 0, res.output
-    assert seen['skip_mosaics'] is False
+    assert seen['products'] == ['mosaics', 'exposures', 'expmaps']
+    assert seen['tiles'] is None
+
+
+def test_field_deploy_products_use_the_push_vocabulary(monkeypatch):
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--products', 'mosaics',
+                              '--tile', 'core', '--filters', 'F444W,f277w', tiles={'core'})
+    assert res.exit_code == 0, res.output
+    assert seen['products'] == ['mosaics']
+    assert seen['explicit_products'] is True
+    assert seen['tiles'] == ['core']
+    assert seen['filters'] == ['f444w', 'f277w']
+
+
+@pytest.mark.parametrize('args, message', [
+    (['--field', 'egs', '--products', 'spectra'], 'imaging has no product spectra'),
+    (['--field', 'egs', '--products', 'exposures', '--tile', 'core'], '--tile narrows mosaics'),
+    (['--field', 'egs', '--tile', 'nope'], 'No mosaics for tile(s) nope'),
+    (['--field', 'egs', '--products', 'mosaics', '--no-mosaics'], 'use one or the other'),
+    (['--obs', 'ember_uds_p4', '--products', 'mosaics'], 'use them with --field'),
+])
+def test_field_deploy_selection_errors(monkeypatch, args, message):
+    res, seen = _field_deploy(monkeypatch, *args, tiles={'core'})
+    assert res.exit_code != 0
+    assert message in res.output
+    assert 'field' not in seen  # refused before deploy_nircam ran

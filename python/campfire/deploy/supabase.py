@@ -148,6 +148,8 @@ def insert_deployment(
     crds_context: str | None = None,
     config_snapshot: dict | None = None,
     stuck_shutters: dict | None = None,
+    stuck_shutter_sources: dict | None = None,
+    bkg_overrides: dict | None = None,
     reduced_at: str | None = None,
     n_targets: int | None = None,
     n_spectra: int | None = None,
@@ -196,8 +198,14 @@ def insert_deployment(
         data['crds_context'] = crds_context
     if config_snapshot is not None:
         data['config_snapshot'] = config_snapshot
+    # The lists the reduction used, frozen for provenance (nirspec_flags.
+    # deployment_snapshot): the stuck list, its hand/web/auto tags, the overrides.
     if stuck_shutters is not None:
         data['stuck_shutters'] = stuck_shutters
+    if stuck_shutter_sources is not None:
+        data['stuck_shutter_sources'] = stuck_shutter_sources
+    if bkg_overrides is not None:
+        data['bkg_overrides'] = bkg_overrides
     if reduced_at:
         data['reduced_at'] = reduced_at
     if n_targets is not None:
@@ -747,6 +755,24 @@ def update_latest_deployment(
     ).eq('name', observation).execute()
 
 
+def mark_deployment_completed(client: Client, deployment_id: int | None) -> None:
+    """Stamp ``deployments.completed_at`` — the deploy ran to its end cleanly.
+
+    The deployment row is inserted before any upload (it is the anchor the
+    registration flusher tags storage rows with), so a row whose ``completed_at``
+    stays NULL is one that died part-way or left failed uploads to retry. Callers
+    stamp it last, after every write of the deploy (including the re-point of
+    unchanged objects), and only when no upload failed. Provenance only: storage
+    visibility gates on ``status``, not on this column.
+    """
+    if not deployment_id:
+        return
+    from datetime import datetime, timezone
+    client.table('deployments').update(
+        {'completed_at': datetime.now(timezone.utc).isoformat()}
+    ).eq('id', deployment_id).execute()
+
+
 def check_existing_objects(client: Client, target_ids: list[str]) -> dict[str, dict]:
     """
     Return existing target_ids as a dict keyed by target_id.
@@ -826,6 +852,7 @@ def upsert_programs(
     programs_config: dict[str, dict],
     *,
     force_visibility: bool = False,
+    quiet: bool = False,
 ) -> None:
     """Upsert program records.
 
@@ -872,7 +899,8 @@ def upsert_programs(
                              metadata={'kind': 'program_visibility',
                                        'slug': slug, 'from': True, 'to': False,
                                        'forced': True})
-        print(f"  + {slug} ({data['program_name']})")
+        if not quiet:
+            print(f"  + {slug} ({data['program_name']})")
         if 'config_hash' in data:
             from .config_sync import record_synced
             record_synced('programs', {slug: data['config_hash']})
@@ -1036,7 +1064,7 @@ def batch_upsert_spectra(
     informational.) New rows (no existing hash) are NOT included; their parent
     object instead picks up the membership-based staleness signal.
 
-    "Changed" (P0c, docs/design-data-releases-impl-plan.md §2) is decided on
+    "Changed" is decided on
     the science hash when BOTH the existing row and the new record carry one:
     a rerun that only rewrote the volatile header cards (CMPFRTIM, the DR
     stamp) moves `file_hash` but not `science_hash`, and must not flag the
@@ -1296,82 +1324,55 @@ def deploy_shutters(
     return total
 
 
-def fetch_deployment_config(client: Client, obs_name: str) -> dict | None:
+def refresh_filter_options(client: Client, *, quiet: bool = False) -> bool:
+    """Refresh the filter options materialized view.
+
+    The three ``refresh_*`` helpers return whether the refresh succeeded; a
+    failure is always reported, ``quiet`` drops only the progress lines.
     """
-    Fetch observation metadata and latest deployment for config reconstruction.
-
-    Returns a dict with 'observation' and 'deployment' keys, or None if
-    the observation is not found or has no deployment record.
-    """
-    # Query observation
-    obs_resp = client.table('observations').select(
-        'name, program_slug, jwst_program_id, field, '
-        'file_globs, gratings, data_subdir, latest_deployment_id'
-    ).eq('name', obs_name).execute()
-
-    if not obs_resp.data:
-        return None
-
-    obs_row = obs_resp.data[0]
-    dep_id = obs_row.get('latest_deployment_id')
-    if not dep_id:
-        return None
-
-    # Query latest deployment
-    dep_resp = client.table('deployments').select(
-        'id, config_snapshot, stuck_shutters, deployed_at, reduced_at, '
-        'deployed_by, cfpipe_version, jwst_version, crds_context'
-    ).eq('id', dep_id).execute()
-
-    if not dep_resp.data:
-        return None
-
-    return {
-        'observation': {
-            'name': obs_row['name'],
-            'program_slug': obs_row['program_slug'],
-            'field': obs_row['field'],
-            'file_globs': obs_row.get('file_globs', []),
-            'gratings': obs_row.get('gratings', []),
-            'data_subdir': obs_row.get('data_subdir'),
-        },
-        'deployment': dep_resp.data[0],
-    }
-
-
-def refresh_filter_options(client: Client) -> None:
-    """Refresh the filter options materialized view."""
-    print("  Refreshing filter options cache...")
+    if not quiet:
+        print("  Refreshing filter options cache...")
     try:
         client.rpc('refresh_filter_options').execute()
-        print("  Done")
+        if not quiet:
+            print("  Done")
+        return True
     except Exception as e:
         print(f"  Warning: Failed to refresh filter options: {e}")
         print("  Run manually: SELECT refresh_filter_options();")
+        return False
 
 
-def refresh_programs_overview(client: Client) -> None:
+def refresh_programs_overview(client: Client, *, quiet: bool = False) -> bool:
     """Refresh the programs overview materialized view."""
-    print("  Refreshing programs overview cache...")
+    if not quiet:
+        print("  Refreshing programs overview cache...")
     try:
         client.rpc('refresh_programs_overview').execute()
-        print("  Done")
+        if not quiet:
+            print("  Done")
+        return True
     except Exception as e:
         print(f"  Warning: Failed to refresh programs overview: {e}")
         print("  Run manually: SELECT refresh_programs_overview();")
+        return False
 
 
-def refresh_observations_overview(client: Client) -> None:
+def refresh_observations_overview(client: Client, *, quiet: bool = False) -> bool:
     """Refresh the observations overview materialized view (perf T1-5, #501).
 
     Backs get_observations_overview / get_observation_stats for published
     data; a nightly pg_cron job (refresh_all_matviews) is the backstop if a
     deploy is interrupted before this runs.
     """
-    print("  Refreshing observations overview cache...")
+    if not quiet:
+        print("  Refreshing observations overview cache...")
     try:
         client.rpc('refresh_observations_overview').execute()
-        print("  Done")
+        if not quiet:
+            print("  Done")
+        return True
     except Exception as e:
         print(f"  Warning: Failed to refresh observations overview: {e}")
         print("  Run manually: SELECT refresh_observations_overview();")
+        return False
