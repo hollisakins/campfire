@@ -5,7 +5,6 @@ import pytest
 from astropy.io import fits
 
 from campfire_pipeline.nircam import spike_mask as sm
-from campfire_pipeline.nircam.field import _prime_work_copy
 
 
 def _toy_model(n=401, pixscl=0.1):
@@ -71,29 +70,6 @@ def test_predicted_spike_follows_the_roll_angle():
         expect = roll % 90.0
         assert np.all(np.minimum((hit - expect) % 90.0, (expect - hit) % 90.0) < 2.0)
         assert 4 <= len(hit) <= 16
-
-
-def test_work_copy_fuses_spike_mask_only_when_asked(tmp_path):
-    def write(path, spkfuse):
-        spike = np.zeros((4, 4), np.uint8)
-        spike[1, 2] = 1
-        ext = fits.ImageHDU(spike, name='CFSPIKE')
-        ext.header['SPKFUSE'] = spkfuse
-        fits.HDUList([fits.PrimaryHDU(),
-                      fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI'),
-                      fits.ImageHDU(np.zeros((4, 4), np.uint32), name='DQ'),
-                      ext]).writeto(path, overwrite=True)
-
-    p = str(tmp_path / 'e.fits')
-    write(p, True)
-    _prime_work_copy(p)                        # step not enabled this run
-    assert fits.getdata(p, 'DQ').sum() == 0
-    _prime_work_copy(p, fuse_spike=True)
-    assert fits.getdata(p, 'DQ')[1, 2] == 1 and fits.getdata(p, 'DQ').sum() == 1
-    assert fits.getheader(p, 0)['SPKFUSED'] is True     # recorded for freshness
-    write(p, False)                            # report-only extension
-    _prime_work_copy(p, fuse_spike=True)
-    assert fits.getdata(p, 'DQ').sum() == 0
 
 
 def test_measured_profile_scales_with_wavelength_and_is_monotone():

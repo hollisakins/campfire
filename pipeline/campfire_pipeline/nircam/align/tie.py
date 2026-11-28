@@ -40,6 +40,17 @@ thousands of them. This module uses them.
 ``prior``
     the four matrix terms of each unit are zero within ``sig_linear``, so a
     unit with few ties stays sane.
+``detector shifts``
+    with ``detector_shift``, each detector of a unit takes a shift of its own
+    on top of the unit's map, zero within ``sig_detector``. One map per visit
+    cannot express an offset between the eight short-wavelength detectors, and
+    the distortion references leave such offsets: on Abell 2744 a pattern fixed
+    to the detectors of up to 9 mas in F162M, 7 in F070W and 4 in F090W, plus
+    changes from visit to visit of 1 to 4 mas. The shifts are solved from the
+    sources the detectors share with other visits and with each other, not
+    against the catalog per visit (per-detector fits to the catalog alone did
+    not help: too few rows per detector, at other wavelengths). A source's
+    mean position is then taken per detector.
 
 No visit is a reference. The catalog fixes where the field sits and the
 low-order shape of the mosaic; the JWST ties fix how visits sit against each
@@ -57,7 +68,7 @@ offsets of the mosaics in 12 arcsec cells 3.1 mas at the 90th percentile,
 against 15 mas when every visit is fitted to Legacy Surveys DR10 on its own.
 
 This module does no pipeline I/O beyond reading ``ALGNCAT`` tables: the
-orchestration layer (``orchestrate.run_reference``) chooses the exposures, loads the
+orchestration layer (``orchestrate.run_align``) chooses the exposures, loads the
 catalog and writes the results.
 """
 
@@ -79,15 +90,19 @@ DEFAULTS = dict(
     anchor_radius=0.20,    # arcsec: source to stationary catalog row
     sig_detection=8.0,     # mas per detection
     sig_floor=2.0,         # mas, floor of a (source, unit) mean
-    sig_catalog=60.0,      # mas per stationary catalog row
+    sig_catalog=60.0,      # mas per stationary catalog row without a 'pos_err'
     sig_star=5.0,          # mas floor per star detection (saturation, crowding)
     sig_pm_floor=0.1,      # mas/yr added to the catalog's proper-motion error
     sig_linear=5.0,        # mas per arcmin, prior on a unit's matrix terms
     sig_chromatic=3.0,     # mas, a source's position from filter to filter
     min_shared=30,         # shared sources below which a unit is 'weak'
+    min_detector_ties=15,  # ties on shared sources below which a detector takes no shift
+    detector_shift='sw',   # 'none' | 'sw' | 'all': detectors with a shift of their own
+    sig_detector=5.0,      # mas, prior on a detector's shift about its unit's map
 )
 
 _MAS = 3.6e6 * 180.0 / np.pi     # radians -> mas
+_SAME_OBJECT_MAS = 20.0          # detections of one exposure this close are one object
 
 
 def _mad(x):
@@ -131,12 +146,17 @@ def _deproject(xi, eta, ra0, dec0):
 
 # --- reading exposures --------------------------------------------------------
 
-def read_exposure(path, snr_min=50.0):
+def read_exposure(path, snr_min=50.0, untie=False):
     """Detections of one aligned exposure from its ``ALGNCAT`` table.
 
     Returns ``None`` when the file has no ``ALGNCAT`` (not aligned) or carries
     ``CFP_ALGN = NOT_ALIGNED``. Sky positions are the ones ``align`` wrote,
-    under the exposure's accepted WCS.
+    under the exposure's accepted WCS. ``tie_map`` is the visit-tie map the
+    exposure carries, or ``None``.
+
+    With *untie* the positions are taken back through that map, to where the
+    exposure's own per-visit fit put them: what the align phase ties from, so
+    that a tie does not depend on the ties before it (``align/tiemap.py``).
     """
     from astropy.io import fits
     name = os.path.basename(path)
@@ -161,6 +181,27 @@ def read_exposure(path, snr_min=50.0):
         if mjd is None and hdr.get('EXPSTART') is not None and hdr.get('EXPEND') is not None:
             mjd = 0.5 * (float(hdr['EXPSTART']) + float(hdr['EXPEND']))
         filt = str(hdr.get('FILTER', '') or '').lower()
+        from campfire_pipeline.nircam.align import tiemap
+        tie_map = tiemap.map_from_header(hdr)
+    ra, dec, snr, mag = ra[k], dec[k], snr[k], mag
+    # One object, one detection. A saturated star is deblended into many
+    # objects whose windowed centroids all converge on the same peak (eleven
+    # identical positions for one star on Abell 2744 F210M); counted
+    # separately they are eleven ties to wherever that peak is.
+    if len(ra) > 1:
+        from scipy.spatial import cKDTree
+        cosd = np.cos(np.radians(np.median(dec)))
+        pts = np.c_[(ra - ra[0]) * cosd, dec - dec[0]] * 3.6e6
+        order = np.argsort(-snr, kind='stable')
+        keep = np.ones(len(ra), bool)
+        tree = cKDTree(pts)
+        for i in order:
+            if keep[i]:
+                near = tree.query_ball_point(pts[i], _SAME_OBJECT_MAS)
+                keep[[j for j in near if j != i]] = False
+        ra, dec, snr, mag = ra[keep], dec[keep], snr[keep], mag[keep]
+    if untie and tie_map is not None and len(ra):
+        ra, dec = tiemap.invert_on_sky(ra, dec, tie_map)
     if not filt:
         filt = os.path.basename(os.path.dirname(path)).lower()
     # jwPPPPPOOOVVV_GGSAA_EEEEE_<detector>
@@ -168,8 +209,36 @@ def read_exposure(path, snr_min=50.0):
     detector = parts[-1].lower() if len(parts) > 1 else ''
     module = detector[3:4] if detector.startswith('nrc') else ''
     return dict(name=name, visit=parts[0], exposure='_'.join(parts[:3]),
-                module=module, filt=filt, mjd=mjd,
-                ra=ra[k], dec=dec[k], mag=mag, snr=snr[k])
+                module=module, detector=detector, filt=filt, mjd=mjd,
+                ra=ra, dec=dec, mag=mag, snr=snr, tie_map=tie_map)
+
+
+def unit_key_of(exposure, by_module=False):
+    """The unit an exposure (as :func:`read_exposure` returns it) belongs to:
+    its visit in its filter, per module with ``unit = "module"``."""
+    base = exposure['visit'] + (exposure['module'] if by_module else '')
+    return f"{base}:{exposure['filt']}"
+
+
+def has_detector_shift(exposure, mode):
+    """Whether *exposure*'s detector takes its own shift under
+    ``detector_shift = mode``. Decided by the detector, not the filter name:
+    the long-wavelength detectors are ``nrcalong`` / ``nrcblong``."""
+    mode = str(mode).lower()
+    det = str(exposure.get('detector') or '')
+    if mode in ('none', 'false', '') or not det:
+        return False
+    if mode == 'all':
+        return True
+    if mode == 'sw':
+        return not det.endswith('long')
+    raise ValueError(f"tie: detector_shift must be 'none', 'sw' or 'all', not {mode!r}")
+
+
+def detector_key_of(exposure, by_module=False):
+    """Key of an exposure's detector within its unit (see
+    ``tiemap.unit_maps``)."""
+    return f"{unit_key_of(exposure, by_module)}/{exposure.get('detector') or ''}"
 
 
 def _link(x, y, group, radius_mas):
@@ -251,22 +320,30 @@ class _Problem:
     c_src: np.ndarray
     c_x: np.ndarray
     c_y: np.ndarray
-    sig_catalog: float = 60.0
+    c_sig: np.ndarray            # mas per row
     sig_linear: float = 5.0
     sig_chromatic: float = 3.0
+    # detector shifts: index of the (unit, detector) of each tie / star row, -1 for none
+    nd: int = 0
+    t_det: np.ndarray = None
+    s_det: np.ndarray = None
+    sig_detector: float = 5.0
 
 
 def _solve_axis(p, meas, star, cat, wt, ws, wc, want_errors=False):
     """Solve one axis. Returns ``(unit params (nu, 3), source positions (ns,),
     band positions (nq,), formal errors of the unit params or None)``.
 
-    A unit's map is ``corrected = measured + t + a * xp + b * yp``.
+    A unit's map is ``corrected = measured + t + a * xp + b * yp``, plus the
+    shift of the row's detector where there is one.
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.linalg import splu
 
     nu, ns, nq, nstar = p.nu, p.ns, len(p.q_src), len(p.pm_sig)
-    n_unk = 3 * nu + ns + nq + nstar
+    nd = p.nd
+    cd = 3 * nu + ns + nq + nstar            # first detector-shift column
+    n_unk = cd + nd
     rows, cols, vals, rhs = [], [], [], []
     r0 = 0
 
@@ -284,8 +361,12 @@ def _solve_axis(p, meas, star, cat, wt, ws, wc, want_errors=False):
     # ties:  w (t + a xp + b yp - pos) = -w meas
     w = wt / p.t_sig
     pos_col = np.where(p.t_band >= 0, 3 * nu + ns + p.t_band, 3 * nu + p.t_src)
-    add([(3 * p.t_unit, w), (3 * p.t_unit + 1, w * p.t_xp),
-         (3 * p.t_unit + 2, w * p.t_yp), (pos_col, -w)], -w * meas)
+    blocks = [(3 * p.t_unit, w), (3 * p.t_unit + 1, w * p.t_xp),
+              (3 * p.t_unit + 2, w * p.t_yp), (pos_col, -w)]
+    if nd:
+        has = p.t_det >= 0
+        blocks.append((cd + np.where(has, p.t_det, 0), w * has))
+    add(blocks, -w * meas)
     # chromatic term:  (q - p) / sig = 0
     if nq:
         wq = np.full(nq, 1.0 / p.sig_chromatic)
@@ -294,19 +375,27 @@ def _solve_axis(p, meas, star, cat, wt, ws, wc, want_errors=False):
     # stars:  w (t + a xp + b yp - mu dt) = -w (meas - catalog at epoch)
     if len(p.s_unit):
         w = ws / p.s_sig
-        add([(3 * p.s_unit, w), (3 * p.s_unit + 1, w * p.s_xp),
-             (3 * p.s_unit + 2, w * p.s_yp),
-             (3 * nu + ns + nq + p.s_star, -w * p.s_dt)], -w * star)
+        blocks = [(3 * p.s_unit, w), (3 * p.s_unit + 1, w * p.s_xp),
+                  (3 * p.s_unit + 2, w * p.s_yp),
+                  (3 * nu + ns + nq + p.s_star, -w * p.s_dt)]
+        if nd:
+            has = p.s_det >= 0
+            blocks.append((cd + np.where(has, p.s_det, 0), w * has))
+        add(blocks, -w * star)
         add([(3 * nu + ns + nq + np.arange(nstar), 1.0 / p.pm_sig)],
             np.zeros(nstar))
     # galaxies:  pos / sig = catalog / sig
     if len(p.c_src):
-        w = wc / p.sig_catalog
+        w = wc / p.c_sig
         add([(3 * nu + p.c_src, w)], w * cat)
     # prior on the matrix terms
     wl = np.full(nu, 1.0 / p.sig_linear)
     add([(3 * np.arange(nu) + 1, wl)], np.zeros(nu))
     add([(3 * np.arange(nu) + 2, wl)], np.zeros(nu))
+    # prior on the detector shifts; it also settles what the unit's own shift
+    # is (the detectors' shifts sum to about zero)
+    if nd:
+        add([(cd + np.arange(nd), np.full(nd, 1.0 / p.sig_detector))], np.zeros(nd))
 
     A = coo_matrix((np.concatenate(vals),
                     (np.concatenate(rows), np.concatenate(cols))),
@@ -327,56 +416,115 @@ def _solve_axis(p, meas, star, cat, wt, ws, wc, want_errors=False):
             err[i] = np.sqrt(max(lu.solve(e)[i], 0.0))
         err = err.reshape(nu, 3)
     return (sol[:3 * nu].reshape(nu, 3), sol[3 * nu:3 * nu + ns],
-            sol[3 * nu + ns:3 * nu + ns + nq], err, sol[3 * nu + ns + nq:])
+            sol[3 * nu + ns:3 * nu + ns + nq], err, sol[3 * nu + ns + nq:cd],
+            sol[cd:])
 
 
-def _solve(p, use_src=None, want_errors=False, label='tie'):
+def _solve(p, use_src=None, want_errors=False, label='tie', min_detector_ties=15):
     """Both axes with outlier clipping. *use_src* masks the sources whose ties
     and catalog rows enter. Returns a dict with the maps, positions, residuals
-    and the kept-row masks."""
+    and the kept-row masks.
+
+    With detector shifts the solve is staged, because a shift fitted to a few
+    tens of ties can be captured by junk (a single-exposure visit cannot reject
+    cosmic rays; a row of spike fragments 90 mas off pulled one detector 26 mas
+    on Abell 2744 F210M, after which the clipping threw out its real sources):
+
+    1. solve and clip without detector shifts;
+    2. solve with them, starting from the ties within three times the clipping
+       distance of that first solution (wide enough for any real detector
+       offset, too narrow for junk), then clip as usual;
+    3. a detector left with fewer than *min_detector_ties* kept ties on sources
+       that something else also saw takes no shift (its unit's map alone).
+    """
+    from dataclasses import replace
+    if not p.nd:
+        return _solve_clipped(p, use_src, want_errors, label)
+    base = _solve_clipped(replace(p, nd=0), use_src, False, None)
+    gate = np.hypot(base['rx'], base['ry']) < 3.0 * base['cut']
+    init = (gate, base['ws'], base['wc'])
+    out = _solve_clipped(p, use_src, False, None, init=init)
+    for _ in range(3):
+        kept = out['wt']
+        multi = np.bincount(p.t_src[kept], minlength=p.ns)[p.t_src] >= 2
+        n = np.bincount(p.t_det[kept & multi & (p.t_det >= 0)], minlength=p.nd)
+        live = np.bincount(p.t_det[p.t_det >= 0], minlength=p.nd) > 0
+        bad = live & (n < int(min_detector_ties))
+        if not bad.any():
+            break
+        p = replace(p, t_det=np.where((p.t_det >= 0) & bad[np.maximum(p.t_det, 0)], -1, p.t_det),
+                    s_det=(np.where((p.s_det >= 0) & bad[np.maximum(p.s_det, 0)], -1, p.s_det)
+                           if len(p.s_det) else p.s_det))
+        out = _solve_clipped(p, use_src, False, None, init=init)
+    out = _solve_clipped(p, use_src, want_errors, label, init=init)
+    out['t_det'] = p.t_det
+    return out
+
+
+def _solve_clipped(p, use_src=None, want_errors=False, label='tie', init=None):
+    """One clipped solve (see :func:`_solve`). *init* gives the rows the first
+    iteration uses, ``(ties, stars, catalog rows)``; *label* ``None`` is quiet."""
     kt = np.ones(len(p.t_src), bool) if use_src is None else use_src[p.t_src]
     kc = np.ones(len(p.c_src), bool) if use_src is None else use_src[p.c_src]
     wt, ws, wc = kt.astype(float), np.ones(len(p.s_unit)), kc.astype(float)
+    if init is not None:
+        wt, ws, wc = ((kt & init[0]).astype(float), np.asarray(init[1], float),
+                      (kc & init[2]).astype(float))
     out = None
+    cut = 12.0
     for it in range(6):
         last = it == 5
-        Px, Sx, Qx, Ex, Mx = _solve_axis(p, p.t_x, p.s_dx, p.c_x, wt, ws, wc, want_errors)
-        Py, Sy, Qy, Ey, My = _solve_axis(p, p.t_y, p.s_dy, p.c_y, wt, ws, wc, want_errors)
+        Px, Sx, Qx, Ex, Mx, Dx = _solve_axis(p, p.t_x, p.s_dx, p.c_x, wt, ws, wc, want_errors)
+        Py, Sy, Qy, Ey, My, Dy = _solve_axis(p, p.t_y, p.s_dy, p.c_y, wt, ws, wc, want_errors)
 
-        def corr(P, unit, xp, yp):
-            return P[unit, 0] + P[unit, 1] * xp + P[unit, 2] * yp
+        def corr(P, unit, xp, yp, D=None, det=None):
+            c = P[unit, 0] + P[unit, 1] * xp + P[unit, 2] * yp
+            if p.nd and det is not None and len(det):
+                c = c + np.where(det >= 0, D[np.maximum(det, 0)], 0.0)
+            return c
 
         posx = np.where(p.t_band >= 0, Qx[np.maximum(p.t_band, 0)] if len(Qx) else 0.0,
                         Sx[p.t_src])
         posy = np.where(p.t_band >= 0, Qy[np.maximum(p.t_band, 0)] if len(Qy) else 0.0,
                         Sy[p.t_src])
-        rx = p.t_x + corr(Px, p.t_unit, p.t_xp, p.t_yp) - posx
-        ry = p.t_y + corr(Py, p.t_unit, p.t_xp, p.t_yp) - posy
+        rx = p.t_x + corr(Px, p.t_unit, p.t_xp, p.t_yp, Dx, p.t_det) - posx
+        ry = p.t_y + corr(Py, p.t_unit, p.t_xp, p.t_yp, Dy, p.t_det) - posy
         if len(p.s_unit):
-            sx = p.s_dx + corr(Px, p.s_unit, p.s_xp, p.s_yp) - Mx[p.s_star] * p.s_dt
-            sy = p.s_dy + corr(Py, p.s_unit, p.s_xp, p.s_yp) - My[p.s_star] * p.s_dt
+            sx = p.s_dx + corr(Px, p.s_unit, p.s_xp, p.s_yp, Dx, p.s_det) - Mx[p.s_star] * p.s_dt
+            sy = p.s_dy + corr(Py, p.s_unit, p.s_xp, p.s_yp, Dy, p.s_det) - My[p.s_star] * p.s_dt
         else:
             sx, sy = np.empty(0), np.empty(0)
         cx, cy = Sx[p.c_src] - p.c_x, Sy[p.c_src] - p.c_y
-        out = dict(Px=Px, Py=Py, Sx=Sx, Sy=Sy, Ex=Ex, Ey=Ey, Mx=Mx, My=My, rx=rx, ry=ry,
+        out = dict(Px=Px, Py=Py, Sx=Sx, Sy=Sy, Ex=Ex, Ey=Ey, Mx=Mx, My=My, Dx=Dx, Dy=Dy,
+                   rx=rx, ry=ry,
                    sx=sx, sy=sy, cx=cx, cy=cy, wt=wt > 0, ws=ws > 0, wc=wc > 0)
-        if last:
-            break
         good = wt > 0
         cut = max(4.0 * _mad(np.r_[rx[good], ry[good]]), 12.0) if good.any() else 12.0
+        out['cut'] = cut
+        if last:
+            break
         nwt = kt & (np.hypot(rx, ry) < cut)
         if len(sx):
             scut = np.maximum(4.0 * p.s_sig, 20.0)
             nws = np.hypot(sx, sy) < scut
         else:
             nws = ws > 0
-        nwc = kc & (np.hypot(cx, cy) < 2.5 * p.sig_catalog)
+        # A catalog row is dropped when it is off by more than its quoted
+        # error allows, or, where the rows scatter by more than they quote (a
+        # catalog built in other bands: the centroids differ), by more than
+        # that scatter allows. The quoted error then sets the weight of the
+        # rows without also deciding how many of them are used.
+        gc = wc > 0
+        ccut = 4.0 * _mad(np.r_[cx[gc], cy[gc]]) if gc.sum() >= 20 else 0.0
+        nwc = kc & (np.hypot(cx, cy) < np.maximum(2.5 * p.c_sig, ccut))
         same = ((nwt == (wt > 0)).all() and (nws == (ws > 0)).all()
                 and (nwc == (wc > 0)).all())
         wt, ws, wc = nwt.astype(float), nws.astype(float), nwc.astype(float)
         if same:
             break
     good = out['wt']
+    if label is None:
+        return out
     log(f"{label}: {int(kt.sum())} ties ({int((kt & ~good).sum())} clipped), "
         f"{len(p.s_unit)} star detections ({int((~out['ws']).sum())} clipped), "
         f"{int(kc.sum())} catalog rows ({int((kc & ~out['wc']).sum())} clipped); "
@@ -389,6 +537,8 @@ class TieResult:
     """What :func:`tie_field` returns."""
     consensus: object                 # astropy Table: RA, DEC, mag, mag_err, n_units
     units: object                     # astropy Table, one row per unit
+    detectors: object = None          # astropy Table, one row per (unit, detector)
+                                      #   with a shift of its own; None without
     stats: dict = _dc_field(default_factory=dict)
 
 
@@ -418,8 +568,7 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
     by_module = str(cfg['unit']).lower() == 'module'
 
     def unit_key(e):
-        base = e['visit'] + (e['module'] if by_module else '')
-        return f"{base}:{e['filt']}"
+        return unit_key_of(e, by_module)
 
     ra0 = float(np.median(np.concatenate([e['ra'] for e in exposures])))
     dec0 = float(np.median(np.concatenate([e['dec'] for e in exposures])))
@@ -430,31 +579,69 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
     nu = len(keys)
 
     # --- (source, unit) means: detections of a unit's exposures, linked -------
-    U = dict(unit=[], x=[], y=[], n=[], mag=[])
+    # With detector shifts the means are taken per detector of the unit (a
+    # *group*); otherwise the unit is one group.
+    det_mode = cfg['detector_shift']
+    U = dict(unit=[], x=[], y=[], n=[], mag=[], det=[], grp=[])
     unit_info = []
+    det_info = []                    # (unit index, detector name)
+    n_grp = 0
     for k in keys:
-        mem = [e for e in exposures if unit_key(e) == k]
-        x, y = _project(np.concatenate([e['ra'] for e in mem]),
-                        np.concatenate([e['dec'] for e in mem]), ra0, dec0)
-        mag = np.concatenate([e['mag'] for e in mem])
-        grp = np.concatenate([np.full(len(e['ra']), i) for i, e in enumerate(mem)])
-        src, n = _link(x, y, grp, cfg['link_radius'] * 1e3)
-        cnt = np.bincount(src, minlength=n).astype(float)
-        mx = np.bincount(src, weights=x, minlength=n) / cnt
-        my = np.bincount(src, weights=y, minlength=n) / cnt
-        # a source one exposure alone saw, in a unit of several, is as often a
-        # cosmic ray or a spike fragment as a source
-        seen = cnt >= (int(cfg['min_detections']) if len(mem) > 1 else 1)
-        fin = np.isfinite(mag)
-        nm = np.bincount(src, weights=fin.astype(float), minlength=n)
-        mm = np.where(nm > 0, np.bincount(src, weights=np.where(fin, mag, 0.0),
-                                          minlength=n) / np.maximum(nm, 1), np.nan)
-        U['unit'].append(np.full(int(seen.sum()), uidx[k]))
-        U['x'].append(mx[seen])
-        U['y'].append(my[seen])
-        U['n'].append(cnt[seen])
-        U['mag'].append(mm[seen])
-        mx, my = mx[seen], my[seen]
+        unit_mem = [e for e in exposures if unit_key(e) == k]
+        dets = sorted({e.get('detector') or '' for e in unit_mem
+                       if has_detector_shift(e, det_mode)})
+        groups = [(d, [e for e in unit_mem if has_detector_shift(e, det_mode)
+                       and (e.get('detector') or '') == d]) for d in dets]
+        rest = [e for e in unit_mem if not has_detector_shift(e, det_mode)]
+        if rest:
+            groups.append((None, rest))
+        ux, uy, ax, ay = [], [], [], []
+        for d, mem in groups:
+            x, y = _project(np.concatenate([e['ra'] for e in mem]),
+                            np.concatenate([e['dec'] for e in mem]), ra0, dec0)
+            mag = np.concatenate([e['mag'] for e in mem])
+            grp = np.concatenate([np.full(len(e['ra']), i) for i, e in enumerate(mem)])
+            src, n = _link(x, y, grp, cfg['link_radius'] * 1e3)
+            cnt = np.bincount(src, minlength=n).astype(float)
+            mx = np.bincount(src, weights=x, minlength=n) / cnt
+            my = np.bincount(src, weights=y, minlength=n) / cnt
+            # A source one exposure alone saw, where several exposures of the
+            # same detector could have seen it, is as often a cosmic ray or a
+            # spike fragment as a source. Where each detector was exposed once
+            # (a visit without dithers: eight short-wavelength exposures, or
+            # one per module) nothing can be seen twice and every detection
+            # counts; requiring two there left such visits with no ties at all.
+            per_det = {}
+            for e in mem:
+                d_ = e.get('detector') or ''
+                per_det[d_] = per_det.get(d_, 0) + 1
+            repeated = max(per_det.values()) > 1
+            seen = cnt >= (int(cfg['min_detections']) if repeated else 1)
+            fin = np.isfinite(mag)
+            nm = np.bincount(src, weights=fin.astype(float), minlength=n)
+            mm = np.where(nm > 0, np.bincount(src, weights=np.where(fin, mag, 0.0),
+                                              minlength=n) / np.maximum(nm, 1), np.nan)
+            ns_ = int(seen.sum())
+            if d is None:
+                di = -1
+            else:
+                di = len(det_info)
+                det_info.append((uidx[k], d))
+            U['unit'].append(np.full(ns_, uidx[k]))
+            U['det'].append(np.full(ns_, di))
+            U['grp'].append(np.full(ns_, n_grp))
+            n_grp += 1
+            U['x'].append(mx[seen])
+            U['y'].append(my[seen])
+            U['n'].append(cnt[seen])
+            U['mag'].append(mm[seen])
+            ux.append(mx[seen]); uy.append(my[seen]); ax.append(x); ay.append(y)
+        mem = unit_mem
+        mx, my = np.concatenate(ux), np.concatenate(uy)
+        if not len(mx):
+            # no source seen by enough of its exposures: the unit has no ties
+            # and keeps its position, but its map still needs a centre
+            mx, my = np.concatenate(ax), np.concatenate(ay)
         mjds = [e['mjd'] for e in mem if e['mjd'] is not None]
         unit_info.append(dict(key=k, visit=mem[0]['visit'], filt=mem[0]['filt'],
                               module=mem[0]['module'] if by_module else '',
@@ -462,7 +649,9 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
                               mjd=float(np.mean(mjds)) if mjds else np.nan,
                               x0=float(np.median(mx)), y0=float(np.median(my))))
     U = {k: np.concatenate(v) for k, v in U.items()}
-    U['unit'] = U['unit'].astype(int)
+    for name in ('unit', 'det', 'grp'):
+        U[name] = U[name].astype(int)
+    nd = len(det_info)
     x0 = np.array([u['x0'] for u in unit_info])
     y0 = np.array([u['y0'] for u in unit_info])
     xp = (U['x'] - x0[U['unit']]) / 6.0e4          # arcmin from the unit centre
@@ -471,7 +660,7 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
 
     # --- stars: catalog rows with a proper motion, at each unit's epoch ------
     is_star_obs = np.zeros(len(U['x']), bool)
-    S = dict(unit=[], xp=[], yp=[], sig=[], dx=[], dy=[], star=[], dt=[])
+    S = dict(unit=[], xp=[], yp=[], sig=[], dx=[], dy=[], star=[], dt=[], det=[])
     pm_sig = np.empty(0)
     n_stars_cat = 0
     if has_proper_motion(refcat):
@@ -504,6 +693,7 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
             is_star_obs[m] = True
             dt = Time(u['mjd'], format='mjd').jyear - epoch[star][j[ok]]
             S['unit'].append(np.full(len(m), i))
+            S['det'].append(U['det'][m])
             S['xp'].append(xp[m])
             S['yp'].append(yp[m])
             S['sig'].append(np.sqrt(cfg['sig_star'] ** 2
@@ -518,10 +708,11 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
     S = {k: (np.concatenate(v) if v else np.empty(0)) for k, v in S.items()}
     S['unit'] = S['unit'].astype(int)
     S['star'] = S['star'].astype(int)
+    S['det'] = S['det'].astype(int)
 
     # --- sources: (source, unit) means linked across units --------------------
     t = np.where(~is_star_obs)[0]
-    src, ns = _link(U['x'][t], U['y'][t], U['unit'][t], cfg['link_radius'] * 1e3)
+    src, ns = _link(U['x'][t], U['y'][t], U['grp'][t], cfg['link_radius'] * 1e3)
     band_idx = np.array([bands.index(u['filt']) for u in unit_info])
     t_bandid = band_idx[U['unit'][t]]
     if multi_band:
@@ -536,7 +727,7 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
     cnt = np.bincount(src, minlength=ns).astype(float)
     mx = np.bincount(src, weights=U['x'][t], minlength=ns) / cnt
     my = np.bincount(src, weights=U['y'][t], minlength=ns) / cnt
-    c_src, c_x, c_y = np.empty(0, int), np.empty(0), np.empty(0)
+    c_src, c_x, c_y, c_sig = np.empty(0, int), np.empty(0), np.empty(0), np.empty(0)
     if len(stationary):
         cxx, cyy = _project(np.asarray(stationary['RA'], float),
                             np.asarray(stationary['DEC'], float), ra0, dec0)
@@ -544,6 +735,14 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
         d2, i2 = cKDTree(np.c_[cxx, cyy]).query(np.c_[mx, my])
         ok = (d < cfg['anchor_radius'] * 1e3) & (i2[j] == np.arange(len(cxx)))
         c_src, c_x, c_y = j[ok], cxx[ok], cyy[ok]
+        # per-row position error where the catalog has one (a built reference
+        # catalog: its JWST rows and its absolute rows differ), else the
+        # configured value for the whole catalog
+        c_sig = np.full(len(cxx), float(cfg['sig_catalog']))
+        if 'pos_err' in stationary.colnames:
+            pe = np.asarray(np.ma.filled(stationary['pos_err'], np.nan), float)
+            c_sig = np.where(np.isfinite(pe) & (pe > 0), pe, c_sig)
+        c_sig = c_sig[ok]
 
     # Solve for small numbers: every position is taken relative to the source's
     # mean measured position (mx, my), added back at the end. With raw
@@ -555,12 +754,15 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
                  s_sig=S['sig'], s_dx=S['dx'], s_dy=S['dy'],
                  s_star=S['star'], s_dt=S['dt'], pm_sig=pm_sig,
                  c_src=c_src, c_x=c_x - mx[c_src], c_y=c_y - my[c_src],
-                 sig_catalog=float(cfg['sig_catalog']),
+                 c_sig=c_sig,
                  sig_linear=float(cfg['sig_linear']),
-                 sig_chromatic=float(cfg['sig_chromatic']))
+                 sig_chromatic=float(cfg['sig_chromatic']),
+                 nd=nd, t_det=U['det'][t], s_det=S['det'],
+                 sig_detector=float(cfg['sig_detector']))
 
-    # units a source is seen by (same filter counted once per unit)
-    n_units_src = np.bincount(src, minlength=ns)
+    # units a source is seen by (two detectors of one unit count once)
+    n_units_src = np.bincount(
+        np.unique(src * nu + U['unit'][t]) // nu, minlength=ns)
     shared = n_units_src >= 2
     log(f"tie[{field_name}]: {len(exposures)} exposures, {nu} units "
         f"({', '.join(bands)}), {ns} sources ({int(shared.sum())} seen by 2+ units), "
@@ -572,7 +774,8 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
                  n_sources=int(ns), n_shared=int(shared.sum()),
                  n_star_detections=int(len(S['unit'])), n_catalog_rows=int(len(c_src)))
 
-    sol = _solve(p, want_errors=True, label=f"tie[{field_name}]")
+    sol = _solve(p, want_errors=True, label=f"tie[{field_name}]",
+                 min_detector_ties=int(cfg['min_detector_ties']))
 
     # --- unit table --------------------------------------------------------------
     kept = sol['wt']
@@ -591,6 +794,16 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
         if m.sum() >= 3:
             star_res[i] = np.median(sol['sx'][m]), np.median(sol['sy'][m])
     Ex, Ey = sol['Ex'], sol['Ey']
+    # the largest displacement each unit's map gives any of its sources: what
+    # decides whether the unit's exposures have to be rewritten
+    cdx = sol['Px'][p.t_unit, 0] + sol['Px'][p.t_unit, 1] * p.t_xp + sol['Px'][p.t_unit, 2] * p.t_yp
+    cdy = sol['Py'][p.t_unit, 0] + sol['Py'][p.t_unit, 1] * p.t_xp + sol['Py'][p.t_unit, 2] * p.t_yp
+    if nd:
+        hd = p.t_det >= 0
+        cdx = cdx + np.where(hd, sol['Dx'][np.maximum(p.t_det, 0)], 0.0)
+        cdy = cdy + np.where(hd, sol['Dy'][np.maximum(p.t_det, 0)], 0.0)
+    max_shift = np.zeros(nu)
+    np.maximum.at(max_shift, p.t_unit, np.hypot(cdx, cdy))
     uc_ra, uc_dec = _deproject(x0, y0, ra0, dec0)     # where each map is centred
     units = Table(dict(
         unit=[u['key'] for u in unit_info],
@@ -605,12 +818,35 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
         dx_mas=sol['Px'][:, 0], dy_mas=sol['Py'][:, 0],
         dx_err_mas=Ex[:, 0], dy_err_mas=Ey[:, 0],
         xx=sol['Px'][:, 1], xy=sol['Px'][:, 2], yx=sol['Py'][:, 1], yy=sol['Py'][:, 2],
+        max_shift_mas=max_shift,
         lin_err=np.sqrt(0.25 * (Ex[:, 1] ** 2 + Ex[:, 2] ** 2 + Ey[:, 1] ** 2 + Ey[:, 2] ** 2)),
         star_dx_mas=star_res[:, 0], star_dy_mas=star_res[:, 1]))
     units.meta.update(field=field_name, ra0=ra0, dec0=dec0,
                       note='corrected = measured + (dx, dy) + [[xx, xy], [yx, yy]] . '
                            '(offset from (ra_center, dec_center) in arcmin, in the '
                            'tangent plane about (ra0, dec0)); mas, mas/arcmin')
+    detectors = None
+    if nd:
+        du = np.array([i for i, _ in det_info])
+        detectors = Table(dict(
+            unit=[unit_info[i]['key'] for i in du],
+            detector=[d for _, d in det_info],
+            dx_mas=sol['Dx'], dy_mas=sol['Dy'],
+            solved=np.bincount(sol['t_det'][sol['t_det'] >= 0], minlength=nd) > 0,
+            n_ties=np.bincount(p.t_det[kept & (p.t_det >= 0)], minlength=nd),
+            n_shared=np.bincount(p.t_det[kept & shared[p.t_src] & (p.t_det >= 0)],
+                                 minlength=nd)))
+        detectors.meta.update(field=field_name,
+                              note='shift of a detector on top of its unit\'s map, mas, '
+                                   'in the tangent plane of the unit table')
+        dh = np.hypot(sol['Dx'], sol['Dy'])
+        stats.update(n_detector_shifts=int(nd),
+                     detector_shift_rms_mas=float(np.sqrt(np.mean(dh ** 2) / 2)),
+                     detector_shift_max_mas=float(dh.max()))
+        log(f"tie[{field_name}]: {int(detectors['solved'].sum())} of {nd} detectors "
+            f"take a shift: rms "
+            f"{stats['detector_shift_rms_mas']:.2f} mas per axis, largest "
+            f"{stats['detector_shift_max_mas']:.1f} mas")
     weak = [u for u, w in zip(units['unit'], units['weak']) if w]
     if weak:
         log(f"tie[{field_name}]: {len(weak)} unit(s) share fewer than "
@@ -643,4 +879,5 @@ def tie_field(exposures, refcat, *, field_name='', config=None):
                            mag_err=np.full(int(ok.sum()), np.nan, 'float32'),
                            n_units=n_kept[ok].astype('int32')))
     stats['n_consensus'] = int(ok.sum())
-    return TieResult(consensus=consensus, units=units, stats=stats)
+    return TieResult(consensus=consensus, units=units, stats=stats,
+                     detectors=detectors)

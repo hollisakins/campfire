@@ -1,28 +1,29 @@
 """
-The field reference catalog: what every filter outside the reference filters is
-aligned to.
+Pieces of the reference-catalog build (``cfpipe nircam refcat build``,
+``orchestrate.build_reference_catalog``).
 
-``cfpipe nircam reference --field X`` (``orchestrate.run_reference``) builds it
-from the field's own data:
+A field has two astrometric catalogs. The *absolute* catalog is external
+(Legacy Surveys / Gaia / HSC, ``cfpipe nircam refcat query``) and places the
+field on the sky. The *reference* catalog is optional and denser: by default
+it is built from the field's own deepest bands, as it has long been done by
+hand (align the LW bands to an external catalog, drizzle, extract a catalog
+from the mosaic, merge, align everything to that):
 
-1. the reference filters (``[<field>.align.reference].filters``, one or
-   several; the LW broad bands by default) are aligned to the *absolute*
-   catalog (Legacy Surveys / Gaia / HSC, ``cfpipe nircam refcat query``),
-   which only places the field on the sky;
-2. with ``tie = true`` their visits are tied to each other
-   (``align/tie.py``) and re-aligned to the tie's consensus positions; with
-   ``tie = false`` this stage is skipped and each visit keeps its own fit to
-   the absolute catalog;
-3. the reference filters are combined into mosaics;
-4. the mosaics are stacked with inverse-variance weights, sources are
-   extracted from the stack (``refcat/extract.py``) and merged with the
-   absolute catalog (:func:`merge_with_absolute`);
-5. every other filter is aligned to the result, ``<field>_reference.ecsv``.
+1. the reference filters (``[nircam.align.build].filters``, one or several;
+   the LW broad bands by default) are aligned to the absolute catalog by the
+   ordinary align phase;
+2. the build ties their visits jointly across the filters (``align/tie.py``)
+   so they share one frame, and drizzles them with that solution on a scratch
+   view of the field, without writing or copying an exposure;
+3. tile by tile over the fiducial tiles, the mosaics are stacked with
+   inverse-variance weights (:func:`stack_mosaics`) and sources are extracted
+   from the stack (``refcat/extract.py``); the tiles are merged
+   (:func:`merge_tiles`) and the result merged with the absolute catalog
+   (:func:`merge_with_absolute`).
 
-This module holds the pieces of stage 4 and the settings; the staging lives in
-``orchestrate.run_reference``. The catalog is built once and then kept: later
-exclusions, masks or new exposures do not rebuild it (that would move the WCS
-of every aligned exposure); ``cfpipe nircam reference --overwrite`` does.
+The result is an ordinary catalog file, ``<field>_reference.ecsv``. Align uses
+it once ``[<field>.align].reference`` names it, exactly as it would a catalog
+supplied from elsewhere.
 """
 
 import glob
@@ -40,10 +41,7 @@ from campfire_pipeline.nircam.refcat.io import has_proper_motion
 from campfire_pipeline.nircam.refcat.merge import merge_refcats
 
 DEFAULTS = dict(
-    enabled=False,
-    absolute='',              # absolute catalog file; '' -> [<field>.align].refcat
     filters=['f277w', 'f356w', 'f444w'],
-    tie=True,                 # tie the visits of the reference filters first
     catalog='',               # output name; '' -> <field>_reference.ecsv
     snr_thresh=3.0,           # extraction: per-pixel S/N detection threshold
     minarea=15,               # extraction: connected pixels above the threshold
@@ -54,13 +52,14 @@ DEFAULTS = dict(
     keep_stars=True,          # absolute rows with a proper motion keep their
                               #   catalog position and motion
     tile_radius=0.2,          # arcsec; same source extracted from two tiles
+    sig_extracted=5.0,        # mas; position error given to the extracted rows
 )
 
 
 def settings(align_cfg):
-    """``[nircam.align.reference]`` over :data:`DEFAULTS`, ``filters`` as a
+    """``[nircam.align.build]`` over :data:`DEFAULTS`, ``filters`` as a
     lower-case list (a single name is accepted)."""
-    cfg = {**DEFAULTS, **(align_cfg.get('reference') or {})}
+    cfg = {**DEFAULTS, **(align_cfg.get('build') or {})}
     filters = cfg.get('filters') or []
     if isinstance(filters, str):
         filters = [filters]
@@ -69,16 +68,9 @@ def settings(align_cfg):
 
 
 def catalog_name(align_cfg, field_name):
-    """File name of the field reference catalog in the astrometric-catalog
-    directory: ``[<field>.align.reference].catalog`` or
-    ``<field>_reference.ecsv``."""
+    """File name the build writes, in the astrometric-catalog directory:
+    ``[nircam.align.build].catalog`` or ``<field>_reference.ecsv``."""
     return settings(align_cfg)['catalog'] or f"{field_name}_reference.ecsv"
-
-
-def absolute_name(align_cfg):
-    """File name of the absolute catalog: ``[<field>.align.reference].absolute``
-    or, when unset, ``[<field>.align].refcat``."""
-    return settings(align_cfg)['absolute'] or align_cfg.get('refcat')
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +189,7 @@ def merge_tiles(tables, radius_arcsec):
 
 
 def merge_with_absolute(extracted, absolute, *, merge_radius=3.0,
-                        keep_stars=True):
+                        keep_stars=True, sig_extracted=None, sig_absolute=None):
     """Merge the sources extracted from the field's own mosaics with the
     absolute catalog.
 
@@ -210,6 +202,12 @@ def merge_with_absolute(extracted, absolute, *, merge_radius=3.0,
     motion (align moves them to each exposure's epoch), and an extracted
     source within *merge_radius* of one is dropped. A star is saturated or
     has moved in the mosaics, so its extracted position is the worse one.
+
+    With *sig_extracted* / *sig_absolute* (mas) the result carries a per-row
+    position error, ``pos_err``: the extracted rows get the first, the
+    stationary absolute rows the second (a row that already has one keeps it).
+    The visit tie weights each catalog row by it. Stars get none: the tie
+    handles them through their proper-motion errors.
 
     Returns ``(table, info)``; the ``source`` column says where a row is from
     (``star``, ``mosaic``, ``absolute``) and *info* carries the counts and the
@@ -229,6 +227,16 @@ def merge_with_absolute(extracted, absolute, *, merge_radius=3.0,
             'n_by_source': {lab: int(np.sum(merged['source'] == lab))
                             for lab in labels}}
     info.update(offset_from_absolute(extracted, absolute[~star]))
+    if sig_extracted is not None or sig_absolute is not None:
+        src = np.asarray(merged['source']).astype(str)
+        err = (np.asarray(np.ma.filled(merged['pos_err'], np.nan), float)
+               if 'pos_err' in merged.colnames else np.full(len(merged), np.nan))
+        for label, sig in (('mosaic', sig_extracted), ('absolute', sig_absolute)):
+            if sig is not None:
+                fill = (src == label) & ~(np.isfinite(err) & (err > 0))
+                err[fill] = float(sig)
+        merged['pos_err'] = err.astype('float32')
+        info['pos_err_mas'] = {'mosaic': sig_extracted, 'absolute': sig_absolute}
     return merged, info
 
 

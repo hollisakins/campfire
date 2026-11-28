@@ -30,14 +30,12 @@ promote a pixel to "permanently bad" through repeated occurrence.
 
 import functools
 import os
-from datetime import datetime
 
 import numpy as np
 import tqdm
 from astropy.io import fits
 
-from campfire_pipeline.common.io import log, atomic_save
-from campfire_pipeline.common import cfp
+from campfire_pipeline.common.io import log
 from campfire_pipeline.nircam.constants import LW_FILTERS, SW_FILTERS
 
 
@@ -95,8 +93,11 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
         DO_NOT_USE bit to be promoted to permanent bad).
     overwrite : bool
     """
+    from campfire_pipeline.nircam import flags
+
     threshold = step_config.get('threshold', 0.8)
     detectors = _detectors_for_filter(filtname)
+    flags_dir = field.filter_dir(filtname, work=True)
 
     target_files = [
         os.path.join(field.bad_pixel_dir, f'fl_pixels_{filtname}_{det}.fits')
@@ -117,6 +118,9 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
         for ef in exposure_files:
             try:
                 dq = fits.getdata(ef, extname='DQ', memmap=False)
+                # The user and spike masks count as DO_NOT_USE, as the combine
+                # sees them; the flags the combine itself adds do not.
+                dq = flags.fused_dq(ef, dq, flags_dir, planes=())
             except KeyError:
                 log(f"  skipped {os.path.basename(ef)} (no DQ)")
                 pbar.update(1)
@@ -163,12 +167,18 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
 
 def bad_pixel_step(exposure_file, field, step_config, overwrite=False,
                    status=None):
-    """OR the per-detector bad-pixel mask into a canonical exposure's DQ."""
+    """Record the per-detector bad-pixel mask in the exposure's combine flag
+    file (``nircam/flags.py``). The canonical exposure is not written."""
+    from campfire_pipeline.nircam import flags
+
     rootname = os.path.basename(exposure_file).removesuffix('.fits')
     filtname = exposure_file.split('/')[-2]
+    flags_dir = field.filter_dir(filtname, work=True)
 
-    if cfp.should_skip(exposure_file, 'CFP_BPIX', rootname,
-                       'bad_pixel', status, overwrite):
+    done = (status.has(exposure_file, 'CFP_BPIX') if status is not None
+            else flags.has_step(flags_dir, exposure_file, 'CFP_BPIX'))
+    if done and not overwrite:
+        log(f"Skipping bad_pixel on {rootname}: CFP_BPIX already set")
         return
 
     detector = _detector_of(exposure_file)
@@ -187,22 +197,9 @@ def bad_pixel_step(exposure_file, field, step_config, overwrite=False,
     threshold = step_config.get('threshold', 0.8)
     log(f"Applying bad-pixel mask to {rootname}")
 
-    from jwst.datamodels import ImageModel
-
     fl = _load_fl_mask(fl_path)
-
-    with ImageModel(exposure_file) as model:
-        model.dq[fl] |= 1  # DO_NOT_USE
-
-        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        model.add_history_entry(
-            f'Masked bad pixels; {now}'
-        )
-
-        atomic_save(
-            model, exposure_file,
-            header_updates=cfp.format(
-                CFP_BPIX=f'threshold={threshold:.2f}',
-            ),
-        )
-        log(f"Bad pixels applied: {rootname}")
+    # Outlier detection saw the previous bad-pixel flags, so its flags go too.
+    flags.write_plane(flags_dir, exposure_file, 'BPIX',
+                      fl.astype(np.uint32),          # DO_NOT_USE == 1
+                      f'threshold={threshold:.2f}', drop=('OUT',))
+    log(f"Bad pixels applied: {rootname}")

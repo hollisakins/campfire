@@ -67,10 +67,13 @@ NOT_ALIGNED_SENTINEL = cfp.NOT_ALIGNED
 # Columns of the ALGNCAT table, in order: the detection catalog as the solve saw
 # it, plus the sky position under the WCS this file now carries and the match
 # outcome. ``ra``/``dec``/``ref_ra``/``ref_dec`` stay float64 (degrees at
-# milliarcsecond precision needs it); everything else is float32/int to keep the
-# extension small — it is written to every aligned canonical.
+# milliarcsecond precision needs it), and so do ``x``/``y``: the table is also
+# the stored detection list a later solve reuses (:func:`_stored_detections`),
+# which must give the same answer as detecting again. Everything else is
+# float32/int to keep the extension small — it is written to every aligned
+# canonical.
 _ALGNCAT_COLUMNS = (
-    ('x', 'f4'), ('y', 'f4'), ('ra', 'f8'), ('dec', 'f8'),
+    ('x', 'f8'), ('y', 'f8'), ('ra', 'f8'), ('dec', 'f8'),
     ('flux', 'f4'), ('fluxerr', 'f4'), ('mag', 'f4'), ('snr', 'f4'),
     ('npix', 'i4'), ('id', 'i8'), ('matched', 'bool'),
     ('sep_arcsec', 'f4'), ('ref_ra', 'f8'), ('ref_dec', 'f8'),
@@ -111,6 +114,7 @@ ALGN_DIAG_COMMENTS = {
     'ALGNTIE':  'align: sources shared with the visit reference',
     'ALGNXFIT': 'align: this detector took its own fit',
     'ALGNTSIG': 'align: significance of its own fit shift',
+    'ALGNTIED': 'align: visit tie applied on top of this solve',
 }
 
 # GroupSolution.diagnostics key -> FITS keyword (see histmatch's ``diag``).
@@ -269,6 +273,9 @@ def _diag_header_updates(solution, det, n_detected=None):
     # fit shared by the visit), and how significant was that fit's shift?
     values['ALGNXFIT'] = bool(getattr(det, 'own_fit', False))
     values['ALGNTSIG'] = _hdr_num(getattr(det, 'tstat', None))
+    # A fresh solve starts from the pre-align WCS: any visit-tie correction
+    # that was on the file is gone until the tie is applied again.
+    values['ALGNTIED'] = False
     return {kw: (values[kw], ALGN_DIAG_COMMENTS[kw])
             for kw in ALGN_DIAG_COMMENTS}
 
@@ -306,6 +313,12 @@ def _algncat_hdu(catalog, det):
     from astropy.table import Table
     hdu = fits.BinTableHDU(Table(cols), name=ALGNCAT_EXTNAME)
     hdu.header['ALGNDOF'] = (det.dof, 'align: geometry this WCS was fit with')
+    meta = getattr(catalog, 'meta', None) or {}
+    if meta.get('detect_fp'):
+        hdu.header['DETFP'] = (meta['detect_fp'],
+                               'align: what the detections were made from')
+        hdu.header['MAGCAL'] = (bool(meta.get('mag_calibrated', False)),
+                                'align: mag is calibrated AB')
     return hdu
 
 
@@ -364,13 +377,60 @@ def _detect_mask(model):
     return mask
 
 
+# The process steps that set an exposure's pixels and data-quality flags. Their
+# stamps (timestamps) are part of what a stored detection list was made from.
+_PIXEL_STEPS = ('CFP_DET1', 'CFP_JACK', 'CFP_PERS', 'CFP_WISP', 'CFP_IMG2',
+                'CFP_EDGE', 'CFP_BKG')
+
+
+def _detect_fingerprint(header, detect_cfg):
+    """What a detection list depends on: the exposure's pixels (through the
+    stamps of the steps that made them) and the detection settings."""
+    import hashlib
+    import json
+    token = json.dumps(
+        {'steps': {k: str(header.get(k, '')) for k in _PIXEL_STEPS},
+         'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}},
+        sort_keys=True, default=str)
+    return hashlib.sha1(token.encode()).hexdigest()[:16]
+
+
+def _stored_detections(hdul, fingerprint):
+    """The detection list a previous solve stored in ``ALGNCAT``, when it was
+    made from these pixels with these settings; else ``None``.
+
+    Pixel positions and fluxes do not depend on the WCS, so the list stays
+    valid through any number of re-solves. Detection is the expensive part of
+    align; reusing it is what makes re-aligning a filter cheap.
+    """
+    if ALGNCAT_EXTNAME not in hdul:
+        return None
+    hdu = hdul[ALGNCAT_EXTNAME]
+    if hdu.header.get('DETFP') != fingerprint:
+        return None
+    from astropy.table import Table
+    data = hdu.data
+    cat = Table({'x': np.asarray(data['x'], dtype=float),
+                 'y': np.asarray(data['y'], dtype=float),
+                 'flux': np.asarray(data['flux'], dtype=float),
+                 'fluxerr': np.asarray(data['fluxerr'], dtype=float),
+                 'mag': np.asarray(data['mag'], dtype=float),
+                 'snr': np.asarray(data['snr'], dtype=float),
+                 'npix': np.asarray(data['npix'], dtype=int)})
+    cat.meta['mag_calibrated'] = bool(hdu.header.get('MAGCAL', False))
+    return cat
+
+
 def _load_detector(path, detector, detect_cfg, ImageModel):
     """Open a canonical, pick the pre-align gwcs (from ALGN_BAK if this file was
-    aligned before), detect sources, and return a :class:`DetectorInput`."""
+    aligned before), take its sources (the stored detection list when it is
+    still valid, else a fresh detection), and return a :class:`DetectorInput`."""
     # AB zeropoint for calibrated detection magnitudes (None -> uncalibrated
     # fallback, objmag_lim skipped loudly) — read cheaply before the datamodel.
     with fits.open(path, memmap=False) as hdul:
         zeropoint = ab_zeropoint_from_sci_header(hdul['SCI'].header)
+        fingerprint = _detect_fingerprint(hdul[0].header, detect_cfg)
+        cat = _stored_detections(hdul, fingerprint)
 
     model = ImageModel(path)
     try:
@@ -378,11 +438,13 @@ def _load_detector(path, detector, detect_cfg, ImageModel):
         wcsinfo = {'v2_ref': wi['v2_ref'], 'v3_ref': wi['v3_ref'],
                    'roll_ref': wi['roll_ref']}
         orig_wcs = model.meta.wcs
-        err = (np.asarray(model.err, dtype=float)
-               if getattr(model, 'err', None) is not None else None)
-        cat = detect_sources(np.asarray(model.data, dtype=float), err,
-                             mask=_detect_mask(model),
-                             zeropoint=zeropoint, **detect_cfg)
+        if cat is None:
+            err = (np.asarray(model.err, dtype=float)
+                   if getattr(model, 'err', None) is not None else None)
+            cat = detect_sources(np.asarray(model.data, dtype=float), err,
+                                 mask=_detect_mask(model),
+                                 zeropoint=zeropoint, **detect_cfg)
+        cat.meta['detect_fp'] = fingerprint
     finally:
         model.close()
 
@@ -456,6 +518,56 @@ def _write_solution(path, corrected_wcs, cfp_value, ImageModel,
                     extra_hdus=extra_hdus)
     finally:
         model.close()
+
+
+def apply_tie_map(path, wcs_map, refcat_hash=None):
+    """Give an aligned exposure the visit-tie map *wcs_map*
+    (``align/tiemap.py``).
+
+    A map is relative to the exposure's per-visit fit. If the file already
+    carries a map (``ALGNTIED``, ``ALGNT*`` cards) that one is taken out and
+    this one applied, so the result does not depend on how many ties came
+    before. ``ALGN_BAK`` (the pre-align WCS) is kept, so a later solve still
+    starts from the original; the sky positions in ``ALGNCAT`` are recomputed
+    under the new WCS; the map is recorded in the header and ``CFP_ALGN``
+    keeps its solve summary with ``rc=`` set to *refcat_hash*, the catalog the
+    tie was made against.
+    """
+    from campfire_pipeline.nircam.align import tiemap
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        from jwst.datamodels import ImageModel
+        from jwst.assign_wcs.util import update_fits_wcsinfo
+
+    with fits.open(path, memmap=False) as hdul:
+        value = str(hdul[0].header.get('CFP_ALGN', ''))
+        previous = tiemap.map_from_header(hdul[0].header)
+        algncat = None
+        if ALGNCAT_EXTNAME in hdul:
+            hdu = hdul[ALGNCAT_EXTNAME]
+            algncat = fits.BinTableHDU(data=hdu.data.copy(),
+                                       header=hdu.header.copy(),
+                                       name=ALGNCAT_EXTNAME)
+    if not value or value == NOT_ALIGNED_SENTINEL:
+        raise ValueError(f"{os.path.basename(path)} is not aligned")
+
+    with ImageModel(path) as model:
+        new_wcs = tiemap.corrected_wcs(model.meta.wcs, tiemap.wcsinfo_of(model),
+                                       wcs_map, model.data.shape,
+                                       undo=previous)
+    if algncat is not None:
+        ra, dec = new_wcs(np.asarray(algncat.data['x'], dtype=float),
+                          np.asarray(algncat.data['y'], dtype=float))
+        algncat.data['ra'] = ra
+        algncat.data['dec'] = dec
+    if refcat_hash:
+        tokens = [t for t in value.split() if not t.startswith('rc=')]
+        value = ' '.join(tokens + [f'rc={refcat_hash}'])
+    updates = {'ALGNTIED': (True, ALGN_DIAG_COMMENTS['ALGNTIED']),
+               'ALGNSTAL': (False, ALGN_DIAG_COMMENTS['ALGNSTAL'])}
+    updates.update(tiemap.header_cards(wcs_map))
+    _write_solution(path, new_wcs, value, ImageModel, update_fits_wcsinfo,
+                    algncat=algncat, diag_updates=updates)
 
 
 def align_exposure_group(members, refcat, *, key=None, config=None,

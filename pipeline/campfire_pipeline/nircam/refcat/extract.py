@@ -273,6 +273,11 @@ def _ab_conversion_factor(header, wcs):
     return 1e12 * float(pixar_sr)
 
 
+def _pixel_scale_arcsec(wcs):
+    from astropy.wcs.utils import proj_plane_pixel_scales
+    return float(np.mean(proj_plane_pixel_scales(wcs))) * 3600.0
+
+
 def _wcs_pixel_area_sr(wcs):
     """Pixel area in steradians from a 2D celestial WCS.
 
@@ -296,8 +301,15 @@ def extract_from_mosaic(
     filter_fwhm=1.5,
     snr_min=10.0,
     mag_range=None,
+    centroid_sigma_arcsec=None,
 ):
     """Extract a refcat from a mosaic using SEP-on-SNR.
+
+    ``centroid_sigma_arcsec`` centroids every source in a fixed Gaussian window
+    of that width (see :func:`sep_extract_sources`). A catalog the exposures
+    are aligned to must be centroided the way the exposures are: with the
+    adaptive window a third of A2744's sources sat more than 12 mas from
+    their fixed-window position in the exposures.
 
     Parameters
     ----------
@@ -336,6 +348,8 @@ def extract_from_mosaic(
         sci, err, snr_thresh=snr_thresh, minarea=minarea,
         deblend_nthresh=deblend_nthresh, deblend_cont=deblend_cont,
         filter_fwhm=filter_fwhm,
+        centroid_sigma=(float(centroid_sigma_arcsec) / _pixel_scale_arcsec(wcs)
+                        if centroid_sigma_arcsec else None),
     )
     n_detected = len(srcs)
     log(f"refcat extract: {n_detected} raw detections")

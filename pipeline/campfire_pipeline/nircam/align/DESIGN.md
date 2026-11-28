@@ -45,23 +45,26 @@ pool first, then only frees a per-detector fit where the residual demands it.
 
 ---
 
-## 2. Where it sits: per-filter = per-channel, inside the process loop
+## 2. Where it sits: a phase of its own, one filter at a time
 
-`align` runs as a per-filter step **inside the NIRCam process loop**, in the slot
-`jhat` used (last, on post-`image2` cal data). `_active_process_steps`
-(`orchestrate.py`) swaps `jhat → align` for align-enabled fields and leaves
-everything else — including `wcs_shift` — in place:
+`align` is the phase **between process and combine** (`orchestrate.run_align`;
+`cfpipe nircam align`, `run --align`; `run --all` is process, align, combine).
+Process never aligns an align-enabled field: `_active_process_steps` drops
+`jhat` and adds nothing in its place. Sections 11 and 12 describe the phase;
+sections 3 to 5 describe its first stage, the fit of each visit to the catalog.
 
-- **`wcs_shift` is kept.** It still applies manual per-exposure offsets for
-  exposures with corrupted pointing metadata, and feeds a good input WCS into
-  `align`. `align` supersedes only jhat's *automatic* solve, not the manual lever.
+- **`wcs_shift` is kept**, in process. It still applies manual per-exposure
+  offsets for exposures with corrupted pointing metadata, and feeds a good
+  input WCS into `align`. `align` supersedes only jhat's *automatic* solve, not
+  the manual lever.
 - **Per-filter is per-channel for free.** Canonical files are channel-segregated
   by directory — SW filter dirs hold SW detectors, LW dirs hold LW — so running
   `align` on one filter's exposures already yields one channel's detectors. There
-  is **no cross-filter reach**: `_run_align` builds groups from the single filter
-  it was handed. This is what retired the old joint solve's cross-filter
-  concurrency race and its tile-union gap at filter boundaries — a per-filter step
-  can't race a sibling filter it never touches.
+  is **no cross-filter reach**: every filter is handled the same way, on its
+  own. (The one joint solve over several filters is in `refcat build`,
+  section 11.)
+- **Always the whole field.** An exposure has one WCS and a visit can straddle
+  tiles, so `--tiles` does not apply to align.
 
 One exposure token (`rootname` minus the `_<detector>` suffix,
 `association.exposure_key`) still identifies one physical dither across both
@@ -485,7 +488,7 @@ left alone.
 
 For an align-enabled field, only exposures carrying a real align solution (a
 `dof=…` `CFP_ALGN`) enter the drizzle. Two failure modes are quarantined from the
-combine working tree — both would otherwise drizzle with a raw WCS, doubling
+combine — both would otherwise drizzle with a raw WCS, doubling
 sources and defeating CR rejection:
 
 - `CFP_ALGN = NOT_ALIGNED` — align tried and could not tie the exposure; retune
@@ -495,7 +498,9 @@ sources and defeating CR rejection:
   field replaces jhat's automatic solve, such an exposure has no automatic
   astrometric correction (at most a manual `wcs_shift` offset).
 
-Quarantine is the single gate into the working tree every combine step reads.
+Quarantine is the single gate into the combine: a quarantined exposure gets no
+combine flag file (`nircam/flags.py`), and the combine steps only see exposures
+that have one.
 Omitting data is never silent (it is surfaced with the fix), and never automatic:
 `combine --include-unaligned` is the explicit opt-in to drizzle the raw-WCS
 exposures anyway.
@@ -642,36 +647,83 @@ All knobs live in `config_default.toml`; per-field overrides go in
   *calibration* signal (a SIAF-residual term learned across many dithers), not
   per-exposure freedom to add here.
 
-## 11. The reference step (`refcat/reference.py`, `cfpipe nircam reference`)
+## 11. The align phase, the two catalogs, and `refcat build`
 
-The catalog a field is aligned to is built from the field's own deepest bands,
-as it has long been done by hand (align the LW bands to an external catalog,
-drizzle, extract a catalog from the mosaic, merge, align the rest to it). The
-reference step is that sequence as one command, with the visit tie (section 12)
-as an optional stage that improves the mosaics the catalog is extracted from.
+**Phases.** Process, align, combine. Process is per-exposure calibration and
+never aligns. `campfire deploy` should only take exposures whose `CFP_ALGN`
+carries the hash of the catalog the config names (not yet enforced there).
 
-For a field with `[<field>.align.reference].enabled = true`
-(`orchestrate.run_reference`):
+**The align phase** (`orchestrate.run_align`), one filter at a time over the
+whole field:
 
-1. the reference `filters` (one or several; default the LW broad bands) are
-   aligned to the **absolute** catalog (`absolute`, else `[<field>.align].refcat`),
-   which only places the field on the sky;
-2. with `tie = true` their visits are tied to each other (section 12) and the
-   reference filters are re-aligned to the tie's consensus catalog; with
-   `tie = false` this stage is skipped and each visit keeps its own fit to the
-   absolute catalog (the previous manual route);
-3. the reference filters are combined, full depth, every tile;
-4. per tile the mosaics are stacked with inverse-variance weights
-   (`reference.stack_mosaics`), sources are extracted from the stack
-   (`refcat/extract.py`) and merged with the absolute catalog
-   (`reference.merge_with_absolute`) into `<field>_reference.ecsv`;
-5. every other filter is aligned to that catalog.
+1. each visit is fitted to the catalog on its own (sections 3 to 5,
+   `_run_align`);
+2. with `tie_visits = true` (the default) the filter's visits are tied to each
+   other and each takes one linear map (section 12, `_tie_filter`).
 
-**Which catalog a filter uses** (`_resolve_align_refcat`): a reference filter
-uses the consensus catalog once it exists (the absolute catalog before, or
-with the tie off); every other filter uses the reference catalog. Until that
-exists the other filters are **deferred**: `align` logs it and leaves them,
-and `combine` refuses them. There is no fallback to another catalog.
+`tie_visits = false` stops after stage 1, which is the behaviour before the
+tie: every visit keeps its own fit to the catalog.
+
+**Two catalogs** (`orchestrate.align_catalogs`), both files in the field's
+astrometric-catalog directory:
+
+- `[<field>.align].absolute` (older name `refcat`): the external catalog
+  (Legacy Surveys / Gaia / HSC) that places the field on the sky;
+- `[<field>.align].reference`: optional, a denser catalog in the same frame.
+
+Align uses the reference catalog when the config names one, otherwise the
+absolute one. A named file that does not exist is an error; there is no
+fallback on file presence, so which catalog the exposures are aligned to
+follows from the config alone. The difference between the two cases is source
+density and position precision, nothing else: the same phase runs.
+
+**Position precision is stated, not measured.** The tie weights a stationary
+catalog row by its position error: the row's `pos_err` (mas) when the catalog
+has the column, else `[nircam.align.tie].sig_catalog` for the whole catalog
+(60 mas, Legacy Surveys). Measured on A2744 F444W (27 visits): changing the
+weight by a factor of two moves visits relative to each other by 0.25 mas
+typically and 1 mas at worst for a built catalog, and by 0.7 mas typically and
+4 to 5 mas at worst for Legacy Surveys.
+
+**Detections are stored and reused.** The `ALGNCAT` table of an aligned
+exposure is its detection list (pixel positions, fluxes), with a fingerprint
+(`DETFP`) of what it was made from: the stamps of the process steps that set
+the pixels, and the detection settings. A later solve reuses it when the
+fingerprint matches (`apply._stored_detections`), so re-aligning costs the
+fits and one write per exposure, not the detection.
+
+**`cfpipe nircam refcat build`** (`orchestrate.build_reference_catalog`,
+`refcat/reference.py`) makes a reference catalog from the field's own deepest
+bands, as it has long been done by hand (align the LW bands to an external
+catalog, drizzle, extract a catalog from the mosaic, merge, align everything
+to that). It is explicit: no phase runs it. The reference filters
+(`[nircam.align.build].filters`, used nowhere else) must already be aligned:
+
+1. **Joint solve.** Their visits are tied together across the filters
+   (section 12), against the absolute catalog, so the filters share one frame.
+   The per-filter tie of the align phase cannot do that: a visit that only
+   partly overlaps one band's footprint is misplaced by 2 to 7 mas where it
+   does not overlap. The solution is one linear map per visit and filter,
+   relative to where the exposures are; it is not written to the exposures.
+2. **Internal combine**, on a scratch view of the field (`Field.scratch_view`,
+   under `products/nircam_work/<field>/_reference/`): the view has its own
+   combine flag files, each carrying its exposure's map, and the drizzle
+   applies the map in memory (`flags.read_map`, `tiemap.corrected_wcs`). No
+   exposure is written or copied, and nothing the ordinary combine reuses
+   comes from here. User masks already on the exposures are honoured.
+3. **Extract**, one fiducial tile at a time (every tile when none is
+   declared): the reference filters are drizzled, stacked with
+   inverse-variance weights (`reference.stack_mosaics`), the sources extracted
+   (`refcat/extract.py`) and the tile's mosaics deleted, so a field of many
+   tiles needs the disk and memory of one. An interrupted build resumes at the
+   next tile.
+4. **Merge** the tiles (`reference.merge_tiles`), then with the absolute
+   catalog (`reference.merge_with_absolute`).
+
+The build writes `<field>_reference.ecsv` and prints the config line that
+names it; it does not edit the config. On the next `align` the catalog hash on
+every stamp no longer matches, so every filter, the reference filters
+included, is re-solved against it.
 
 **The merge.** Absolute rows with a proper motion (Gaia stars) come first and
 keep their catalog position and motion, so `align` still moves them to each
@@ -679,46 +731,72 @@ exposure's epoch; a star is saturated or has moved in the mosaics, so an
 extracted source within `merge_radius` of one is dropped (`keep_stars`). Then
 the extracted sources. Then the absolute rows with no extracted source within
 `merge_radius` (mostly outside the mosaics), so a filter that reaches beyond
-the reference filters still has something to align to. The catalog's metadata
-records the counts and the median offset of the extracted sources from the
-absolute rows they replaced.
+the reference filters still has something to align to. Each row carries
+`pos_err`: `sig_extracted` (5 mas) for the extracted rows, `sig_catalog` for
+the absolute rows; stars carry none (the tie uses their proper-motion errors).
+The catalog's metadata records the counts and the median offset of the
+extracted sources from the absolute rows they replaced.
 
-**Why extract from the mosaics and not use the tie's consensus catalog for
-everything.** The consensus catalog holds what one exposure detects above
-S/N 50: on Abell 2744 it has 94% of the sources above S/N 300 in the F444W
-mosaic, 26% of those at S/N 50-100 and 6% at 20-50. The stack of three
-full-depth mosaics gave 45,008 sources against 21,400.
+**Why extract from the mosaics and not use the tie's solved positions.** The
+tie holds what one exposure detects above S/N 50: on Abell 2744 it has 94% of
+the sources above S/N 300 in the F444W mosaic, 26% of those at S/N 50-100 and
+6% at 20-50. The stack of three full-depth mosaics gave 45,008 sources against
+21,400.
 
-**When it runs, and the review loop.** `run --process` aligns the reference
-filters (stage 1) and defers the others. `cfpipe nircam reference` then does
-stages 2-5, after which every exposure is aligned and can be deployed and
-reviewed; `run --combine` follows the review. `run --all` runs the reference
-step between process and combine when the catalog is missing. The catalog is
-**built once and kept**: exclusions and masks from the review, and exposures
-added later, do not rebuild it, because a new catalog changes the hash every
-`CFP_ALGN` stamp carries and so re-solves (and re-uploads) every exposure.
-`reference --overwrite` rebuilds from stage 1. The reference filters are
-therefore combined twice when the review changes them: once unreviewed for the
-catalog, once for the products.
+**Large fields.** The catalog is one catalog for the field. With a supplied
+reference catalog there is no build at all and filters can be reduced tile by
+tile after a field-wide align. Recommended order: process a whole filter,
+align it, combine tile by tile. If more of a filter is processed later, align
+re-ties it (section 12) and combine rebuilds the mosaics whose inputs changed
+(the manifest records each input's pixels, WCS and combine flags).
 
 ---
 
-## 12. Field-level tie (`tie.py`), stage 2 of the reference step
+## 12. Visit tie (`tie.py`), stage 2 of the align phase
 
-`align` fits each visit to a catalog on its own, so two visits agree where they
-overlap only as well as the catalog allows. With an absolute catalog (Legacy
-Surveys galaxies at ~50 mas per source, a few tens of usable Gaia stars) that
-left epoch-to-epoch offsets of 15 mas at the 90th percentile of 12″ cells on
-Abell 2744 F444W (27 visits over three years, 2026-11). The JWST detections are
-good to a few mas each and overlapping visits share hundreds to thousands of
-them; the tie uses those.
+Stage 1 fits each visit to the catalog on its own, so two visits agree where
+they overlap only as well as the catalog allows. With an absolute catalog
+(Legacy Surveys galaxies at ~50 mas per source, a few tens of usable Gaia
+stars) that left epoch-to-epoch offsets of 15 mas at the 90th percentile of
+12″ cells on Abell 2744 F444W (27 visits over three years, 2026-11). The JWST
+detections are good to a few mas each and overlapping visits share hundreds to
+thousands of them; the tie uses those.
 
-`tie.tie_field` solves the whole field at once from the reference filters'
-aligned exposures and writes the solved source positions as
-`<field>_tie_consensus.ecsv` (a `campfire-refcat-v1` catalog) with
-`<field>_tie_consensus_units.ecsv` beside it (one row per visit and filter: its
-map, formal errors, what tied it). The reference filters are then re-aligned to
-it; the refcat hash in `CFP_ALGN` makes the switch a normal staleness re-solve.
+`tie.tie_field` solves all the visits it is given at once and returns one
+linear map per *unit* (a visit in a filter). The align phase gives it one
+filter (`_tie_filter`); `refcat build` gives it the reference filters
+together.
+
+**How the align phase applies it.**
+
+- *What enters.* Every aligned exposure of the filter that the field has not
+  excluded (skip list, reviewer exclusions). An exclusion therefore changes
+  the tie; measured on A2744, leaving out the review-excluded exposures moved
+  other visits by at most 0.04 mas, and the visit that contained them by 6 mas
+  in one case and 0.04 mas in two.
+- *Relative to stage 1, always.* A map is relative to the exposure's own
+  per-visit fit. The map applied to an exposure is recorded in its header
+  (`ALGNTIED`, `ALGNT*`); the next tie reads the detections at their pre-tie
+  positions (`tie.read_exposure(untie=True)`, `tiemap.invert_on_sky`), solves
+  from there, and compares each visit's new map with the one its exposures
+  carry. The same inputs therefore give the same maps. (Tying from the
+  already-tied positions does not: each pass moved every visit by a few
+  tenths of a mas in a synthetic test, which would rewrite the whole filter
+  on every change.)
+- *Rewrite only what changed.* A visit is rewritten (`apply.apply_tie_map`)
+  when its new map differs from the one it carries by more than
+  `[nircam.align.tie].tolerance` (0.1 mas) anywhere on its sources. The others
+  stay byte-identical, so their WCS hash, their combine flags and their
+  uploaded copies stay valid.
+- *When it runs.* Whenever something it depends on changed since the last tie
+  of the filter: the set of exposures, the catalog, the tie settings
+  (`_tie_fingerprint`, recorded with the unit table in
+  `<astrom_cats>/tie/<field>_<filter>_tie_units.ecsv`), or a visit re-fitted
+  in stage 1. Nothing is held fixed.
+- *How it is written.* `tiemap.corrected_wcs` evaluates the map on a grid of
+  the detector and fits the `tweakwcs` correction to those positions (checked
+  to 0.01 mas). `ALGN_BAK` keeps the pre-align WCS, so a later stage-1 solve
+  starts from the original and clears the map.
 
 **The solve** (x and y independent, sparse normal equations):
 
@@ -729,8 +807,13 @@ it; the refcat hash in `CFP_ALGN` makes the switch a normal staleness re-solve.
 | chromatic | a source's position in a filter is its position | `sig_chromatic` |
 | stars | a star detection, moved by the unit's map, is the catalog position **at the unit's epoch** plus the star's proper-motion error × years since the catalog epoch | `sig_star` ⊕ `sig_detection`/√n |
 | star prior | a star's proper-motion error is zero | catalog `pmra_err`/`pmdec_err` ⊕ `sig_pm_floor` |
-| galaxies | a source with a stationary catalog row is at the catalog position | `sig_catalog` |
+| galaxies | a source with a stationary catalog row is at the catalog position | the row's `pos_err`, else `sig_catalog` |
 | prior | a unit's four matrix terms are zero | `sig_linear` per arcmin |
+
+A catalog row is dropped when it is off by more than 2.5 times its error, or,
+where the rows scatter by more than they quote, by more than 4 times that
+scatter: the quoted error sets the weight of the rows without also deciding
+how many of them are used.
 
 Design points, each tied to a requirement:
 
@@ -738,7 +821,7 @@ Design points, each tied to a requirement:
   cross-filter geometry is assumed: every unit has its own six-parameter map
   and the relative frame comes from JWST–JWST ties alone. The catalog places
   the field and holds its low-order shape.
-- **Stars at the exposure epoch.** Gaia stars move ~10 mas/yr; a consensus
+- **Stars at the exposure epoch.** Gaia stars move ~10 mas/yr; a solved
   position for a star would be wrong for every visit but one. They are not
   sources of the solve: each detection is compared with the catalog position
   propagated to that visit's epoch (`refcat/motion.propagate_to_epoch`). The
@@ -748,11 +831,8 @@ Design points, each tied to a requirement:
   its fragments sit ~0.2″ off, which `star_radius` (0.08″) excludes. On A2744
   F444W that is 39 of 518 Gaia stars, at the faint end, with proper-motion
   errors that amount to 5–10 mas by 2023.
-- **Several filters, one frame.** A visit that only partly overlaps the F444W
-  footprint is misplaced by 2–7 mas where it does not overlap if F444W alone
-  defines the frame (measured by fitting on one module and testing on the
-  other). Tying the LW broadbands together removes the dependence on one band's
-  footprint; the chromatic term keeps same-filter ties the stronger ones.
+- **Several filters, one frame** (the build's joint solve). The chromatic term
+  keeps same-filter ties the stronger ones.
 - **Graceful where visits barely overlap.** A unit sharing fewer than
   `min_shared` sources with others is still solved, on its stars, its catalog
   rows and the prior, and is listed as `weak`.
@@ -760,17 +840,29 @@ Design points, each tied to a requirement:
   position. With raw tangent-plane coordinates (10⁶ mas) the normal equations
   lost precision and an isolated visit 30′ from the field centre moved by
   17 mas (`test_weak_unit_is_reported_and_still_placed_by_the_catalog`).
+- **One simultaneous solve, not a chain.** Errors do not accumulate from visit
+  to visit, and every visit is also held directly by the catalog rows and
+  stars it contains. Designed for a large field, tested only on A2744 (about
+  28 by 11 arcmin, 27 visits).
 
 **Centroids.** The tie is only as good as the positions. `centroid_sigma`
 (section 4) must be set for the tie to reach the numbers above: on A2744 the
 narrow centroid, not the tie's map unit, was what brought the epoch-pair cells
 from 15 mas to 3 mas.
 
-**Recipe validated on A2744 LW broadbands** (not the default):
-`pool = "visit"`, `visit_fitgeom = "general"`, `visit_fine_fitgeom = "none"`,
-`exposure_fits = false`, `centroid_sigma = 1.5`, reference step with `tie = true`.
+**Defaults** are the recipe validated on A2744 LW broadbands: `pool = "visit"`,
+`visit_fitgeom = "general"`, `visit_fine_fitgeom = "none"`,
+`exposure_fits = false`, `centroid_sigma = 1.5`, `tie_visits = true`.
 
-**Not done.** SW and medium bands have not been aligned to a reference catalog
-built this way; `centroid_sigma` for SW is unmeasured; one map per visit
-ignores offsets between the eight SW detectors, which the shared per-detector
-fits (`visit_fine_fitgeom`) would have to carry.
+**Open.**
+
+- *Short-wavelength detectors.* One map per visit cannot express offsets
+  between the eight SW detectors. The starting point is the shared
+  per-detector fit per visit (`visit_fine_fitgeom`), which is off by default;
+  to be decided from the first test on SW data. `centroid_sigma` for SW is
+  unmeasured.
+- *Scale.* The tie has not been run beyond A2744's 27 visits per filter.
+- *Reference filters after a build.* They end on the per-filter tie against
+  the built catalog, not on the build's joint solve; the difference is
+  unmeasured.
+- A Dec zero-point shift of about -2.6 mas on A2744 is unexplained.

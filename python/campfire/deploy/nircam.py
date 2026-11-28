@@ -33,6 +33,7 @@ rootnames. The DB is the source of truth; the JSON file is a generated,
 fully-overwritten artifact — don't hand-edit it.
 """
 
+import hashlib
 import os
 import sys
 from collections import Counter
@@ -212,6 +213,7 @@ def _read_exposure_metadata(path):
         'ra_center': None,
         'dec_center': None,
         'combine_stamped': False,
+        'cfp_algn': None,
     }
     # JWST naming convention: {visit}_{activity}_{exposure}_{detector}.fits
     parts = path.stem.split('_')
@@ -227,6 +229,8 @@ def _read_exposure_metadata(path):
             # A canonical exposure must be the frozen process output; a
             # combine-phase stamp means it was mutated in place (old pipeline).
             info['combine_stamped'] = ('CFP_BPIX' in hdr0 or 'CFP_OUT' in hdr0)
+            algn = hdr0.get('CFP_ALGN')
+            info['cfp_algn'] = None if algn is None else str(algn)
             info['date_obs'] = hdr0.get('DATE-OBS')
             info['detector'] = hdr0.get('DETECTOR', info['detector'])
             # Index HDU 1 directly rather than testing len(hdul): len() forces
@@ -315,6 +319,94 @@ def _read_full_png_dimensions(png_path):
 # Canonical FITS + expmap discovery (epic #261, N1)
 # ---------------------------------------------------------------------------
 
+_NOT_ALIGNED = 'NOT_ALIGNED'
+
+
+def _refcat_hash(path):
+    """First 8 hex of the catalog file's SHA-256: the ``rc=`` token the
+    pipeline's align phase stamps into ``CFP_ALGN``
+    (``campfire_pipeline.nircam.orchestrate._refcat_hash``; deploy must not
+    import the pipeline, so it is reproduced here)."""
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()[:8]
+
+
+def check_alignment(field, exposures):
+    """Alignment guard: a deployed exposure of an align-enabled field is
+    aligned to the catalog the field's config names.
+
+    For such a field (``[<field>.align].enabled = true`` in fields.toml) the
+    pipeline's process phase no longer aligns; the align phase does, after it.
+    An exposure that has been processed but not aligned, or that was aligned
+    to a catalog the config no longer names (the catalog was replaced and
+    ``cfpipe nircam align`` has not been run since), must not be uploaded:
+    anyone drizzling the deployed exposures would get the wrong astrometry
+    without knowing. Refuse loudly; the fix is ``cfpipe nircam align``.
+
+    The catalog is ``[<field>.align].reference`` when named, else ``absolute``
+    (older name ``refcat``), in the field's ``astrom_cats`` directory; an
+    exposure's ``CFP_ALGN`` carries its hash as ``rc=``. Exposures the align
+    phase rejected (``CFP_ALGN = NOT_ALIGNED``) are let through: align did
+    handle them, the combine keeps them out of the mosaics, and a reviewer has
+    to be able to see them.
+    """
+    try:
+        from campfire.deploy.fields import load_fields_toml
+        section = load_fields_toml().get(field) or {}
+    except RuntimeError:                      # no $CAMPFIRE_ROOT: nothing to check
+        return
+    align = section.get('align') or {}
+    if not isinstance(align, dict) or not align.get('enabled'):
+        return
+    reference = align.get('reference')
+    name = (reference if isinstance(reference, str) and reference
+            else align.get('absolute') or align.get('refcat'))
+    if not name:
+        raise RuntimeError(
+            f"Refusing to deploy exposures of '{field}': align is enabled but "
+            f"[{field}.align] names no catalog (absolute / reference).")
+    catalog = _resolve_nircam_dirs(field)['reference'] / 'astrom_cats' / name
+    if not catalog.exists():
+        raise RuntimeError(
+            f"Refusing to deploy exposures of '{field}': the catalog "
+            f"[{field}.align] names does not exist: {catalog}")
+    want = _refcat_hash(catalog)
+
+    def rc_of(value):
+        for tok in str(value).split():
+            if tok.startswith('rc='):
+                return tok[3:]
+        return None
+
+    unaligned, stale = [], []
+    for (filtname, basename), info in sorted(exposures.items()):
+        value = info.get('cfp_algn')
+        if value is None:
+            unaligned.append(f'{filtname}/{basename}')
+        elif value != _NOT_ALIGNED and rc_of(value) != want:
+            stale.append(f'{filtname}/{basename}')
+    if not unaligned and not stale:
+        return
+
+    def listing(names):
+        more = f"\n  ... and {len(names) - 10} more" if len(names) > 10 else ''
+        return "\n  " + "\n  ".join(names[:10]) + more
+
+    parts = [f"Refusing to deploy exposures of '{field}' that are not aligned "
+             f"to the catalog its config names ({name}). Run `cfpipe nircam "
+             f"align --field {field}`, then redeploy."]
+    if unaligned:
+        parts.append(f"{len(unaligned)} not aligned (no CFP_ALGN):"
+                     + listing(unaligned))
+    if stale:
+        parts.append(f"{len(stale)} aligned to a different catalog:"
+                     + listing(stale))
+    raise RuntimeError("\n".join(parts))
+
+
 def build_fits_upload_tasks(field, exposures):
     """Build canonical-key OSN upload tasks for the exposure FITS.
 
@@ -331,6 +423,8 @@ def build_fits_upload_tasks(field, exposures):
     silently clobber — the fix is to regenerate the canonical with
     ``cfpipe nircam process``. ``CFP_MASK`` is allowed: apply_mask legitimately
     records the manual mask on the canonical.
+
+    Alignment guard: see :func:`check_alignment`.
     """
     stamped = sorted(
         f'{filtname}/{basename}'
@@ -344,6 +438,7 @@ def build_fits_upload_tasks(field, exposures):
             "an old-pipeline combine). Re-run `cfpipe nircam process` to regenerate "
             "the frozen canonical, then redeploy:\n  " + "\n  ".join(stamped)
         )
+    check_alignment(field, exposures)
 
     tasks = []
     for (filtname, basename), info in sorted(exposures.items()):

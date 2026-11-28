@@ -25,6 +25,16 @@ treated as stationary (zero motion), exactly the pre-existing behavior. A row
 with non-finite ``pmra``/``pmdec`` is likewise left stationary, so a mixed
 star+galaxy catalog is handled per-row.
 
+Optional **position error**:
+
+    pos_err    float32  1-sigma position error per axis, mas
+
+The visit tie (``align/tie.py``) weights each stationary catalog row by it; a
+row without one (or a catalog without the column) takes the configured
+``[nircam.align.tie].sig_catalog``. ``cfpipe nircam refcat build`` writes it
+per row, since the rows of a built catalog come from two sources of very
+different precision.
+
 Other optional columns: ``source`` (str, set by ``merge`` to record provenance
 per-row), plus any backend-specific extras the user wants to keep.
 

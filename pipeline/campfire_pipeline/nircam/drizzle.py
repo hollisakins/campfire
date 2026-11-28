@@ -491,7 +491,8 @@ def _sanitize_variance(var_rnoise, var_poisson, var_flat, weight):
 
 
 def _prepare_drizzle_input(crf_file, output_wcs, out_shape, *,
-                           weight_type, good_bits, blender=None):
+                           weight_type, good_bits, blender=None,
+                           flags_dir=None):
     """Open one CRF and prepare the per-input arrays drizzle needs.
 
     Returns a dict with ``data``, ``err``, ``var_total``, ``weight``,
@@ -506,7 +507,14 @@ def _prepare_drizzle_input(crf_file, output_wcs, out_shape, *,
 
     Shared by ``drizzle_tile`` (accumulate mode for resample) and
     ``drizzle_tile_singles`` (per-input rasters for outlier).
+
+    With ``flags_dir`` the exposure is read as the combine sees it
+    (``nircam/flags.py``): its data-quality array with the user and spike
+    masks and the bad-pixel and outlier flags of its flag file, and, when the
+    flag file carries one, its WCS with that correction applied. The file
+    itself is only read.
     """
+    from campfire_pipeline.nircam import flags
     from jwst.datamodels.dqflags import pixel as pixel_flags
     from stcal.resample.utils import build_driz_weight, resample_range
     from stdatamodels.jwst.datamodels import ImageModel
@@ -516,6 +524,12 @@ def _prepare_drizzle_input(crf_file, output_wcs, out_shape, *,
         err = np.asarray(model.err, dtype=np.float32)
         in_shape = data.shape
         input_gwcs = deepcopy(model.meta.wcs)
+        wcs_map = flags.read_map(flags_dir, crf_file)
+        if wcs_map is not None:
+            from campfire_pipeline.nircam.align import tiemap
+            input_gwcs = tiemap.corrected_wcs(
+                input_gwcs, tiemap.wcsinfo_of(model), wcs_map, in_shape)
+        dq = flags.fused_dq(crf_file, model.dq, flags_dir)
         exptime = float(model.meta.exposure.exposure_time)
         # XPOSURE, the quantity the exposure maps sum (as nircam/expmap.py does).
         xposure = model.meta.exposure.effective_exposure_time
@@ -532,7 +546,7 @@ def _prepare_drizzle_input(crf_file, output_wcs, out_shape, *,
             blender.accumulate(model)
 
         weight = build_driz_weight(
-            {'data': model.data, 'dq': model.dq,
+            {'data': model.data, 'dq': dq,
              'var_rnoise': model.var_rnoise},
             weight_type=weight_type,
             good_bits=good_bits,
@@ -594,8 +608,12 @@ def drizzle_tile(
     reduction_version='unknown',
     compress_context=True,
     write_context=True,
+    flags_dir=None,
 ):
     """Drizzle ``crf_files`` into a single i2d at ``output_path``.
+
+    ``flags_dir``: the combine flag files of the inputs (see
+    ``_prepare_drizzle_input``); ``None`` drizzles the files as they are.
 
     Persistent accumulators across all inputs:
     - ``outsci`` / ``outwht`` / ``outctx`` — SCI pass (Drizzle sees data,
@@ -695,6 +713,7 @@ def drizzle_tile(
         prep = _prepare_drizzle_input(
             crf_file, output_wcs, out_shape,
             weight_type=weight_type, good_bits=good_bits, blender=blender,
+            flags_dir=flags_dir,
         )
         if prep is None:
             skipped += 1
@@ -781,6 +800,7 @@ def drizzle_tile_singles(
     kernel='square',
     weight_type='ivm',
     good_bits='~DO_NOT_USE',
+    flags_dir=None,
 ):
     """Yield per-input bbox-sliced ``(sci, wht, prep)`` rasters.
 
@@ -827,6 +847,7 @@ def drizzle_tile_singles(
         prep = _prepare_drizzle_input(
             crf_file, output_wcs, out_shape,
             weight_type=weight_type, good_bits=good_bits,
+            flags_dir=flags_dir,
         )
         if prep is None:
             skipped += 1

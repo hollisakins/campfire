@@ -14,9 +14,13 @@ remain in place for now but are not invoked from the new CLI.
 """
 
 import functools
+import glob
 import os
 import warnings
 import hashlib
+import json
+
+import numpy as np
 from importlib import import_module
 
 from astropy.io import fits
@@ -71,9 +75,10 @@ COMBINE_STEPS = [
 ]
 
 ALL_STEPS = PROCESS_STEPS + COMBINE_STEPS
-# 'align' is not a static PROCESS_STEP (it is substituted for 'jhat' at runtime
-# by _active_process_steps for align-enabled fields), but it is a valid target
-# for `run_step` / the `align` CLI command, so it joins the known step names.
+# 'align' is not a PROCESS_STEP: for align-enabled fields it is a phase of its
+# own after process (run_align), and `jhat` is dropped from process. It is a
+# valid target for `run_step` / the `align` CLI command, so it joins the known
+# step names.
 STEP_NAMES = [name for name, _ in ALL_STEPS] + ['align']
 # Ordered (step, cfp_key) list that includes BOTH `jhat` and `align` (mutually
 # exclusive per field) at the same process position, for the CLI `status`
@@ -81,11 +86,23 @@ STEP_NAMES = [name for name, _ in ALL_STEPS] + ['align']
 # no-op, so listing both is safe; align sits right after jhat (its runtime slot).
 CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
 
-# Combine steps that read/write the disposable working copies rather than the
-# frozen canonical (apply_mask is excluded — it writes the canonical's CFMASK).
-# Running any of these standalone via ``run_step`` must materialize the work
-# tree first.
+# Combine steps that read the canonical exposures through their combine flag
+# files (apply_mask is excluded — it writes the canonical's CFMASK). Running
+# any of these standalone via ``run_step`` must bring the flag files up to date
+# first (Field.prepare_flags).
 _COMBINE_WORK_STEPS = {'bad_pixel', 'outlier', 'resample'}
+
+
+def _require_campfire_engine(cfg, step):
+    """The ``jwst`` (Image3Pipeline) outlier and resample engines are retired:
+    they worked on full copies of the exposures. A config that still asks for
+    one is an error, not a silent switch."""
+    implementation = cfg.get('implementation', 'campfire')
+    if implementation != 'campfire':
+        raise ValueError(
+            f"[nircam.{step}].implementation = {implementation!r} is no longer "
+            f"supported: the jwst engine was retired. Remove the key (or set "
+            f"it to 'campfire').")
 
 # Steps that hit CRDS — used by run_step() to decide when to pre-fetch
 # reference files before parallel dispatch. striping now runs *after* image2
@@ -419,7 +436,7 @@ def _run_wcs_shift(field, config, filtname, n_processes, overwrite, status,
 
 
 def _spike_fuse(field, config):
-    """True when the spike mask should be applied to the combine working copies."""
+    """True when the spike mask should be applied in the combine."""
     cfg = get_nircam_step_config('spike_mask', config, field)
     return bool(cfg.get('enabled', False)) and cfg.get('mode', 'mask') == 'mask'
 
@@ -452,7 +469,8 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
 
 def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
                    tiles=None, epoch=None):
-    # Combine phase: operate on the working copies, never the frozen canonical.
+    # Combine phase: the exposures admitted to the combine; the step writes
+    # their flag files, never the frozen canonical.
     exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch)
     if not exposures:
@@ -473,7 +491,7 @@ def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
     # but we still skip when --overwrite is off and all reference products
     # exist (handled inside build_bad_pixel_masks).
     build_bad_pixel_masks(filtname, exposures, field, cfg, overwrite=overwrite)
-    # Per-exposure: OR the masks into each exposure's DQ
+    # Per-exposure: record the mask in each exposure's flag file
     pending, _ = _filter_pending('bad_pixel', exposures, 'CFP_BPIX', status,
                                  overwrite)
     if not pending:
@@ -488,55 +506,25 @@ def _run_bad_pixel(field, config, filtname, n_processes, overwrite, status,
 
 def _run_outlier(field, config, filtname, n_processes, overwrite, status,
                  tiles=None, epoch=None):
-    cfg = get_nircam_step_config('outlier', config, field)
-    implementation = cfg.get('implementation', 'jwst')
-    if implementation not in ('jwst', 'campfire'):
-        raise ValueError(
-            f"Unknown outlier.implementation {implementation!r}; "
-            f"expected 'jwst' or 'campfire'"
-        )
-    _run_outlier_per_visit(field, cfg, filtname, n_processes, overwrite, status,
-                           implementation=implementation, tiles=tiles,
-                           epoch=epoch)
-
-
-def _run_outlier_per_visit(field, cfg, filtname, n_processes, overwrite, status,
-                           implementation='jwst', tiles=None, epoch=None):
-    """Per-visit outlier dispatcher.
-
-    Both implementations share the same orchestration (visit grouping,
-    manifest staleness pre-scan, CFP_OUT stamping). They differ only in
-    the per-visit drizzle/median/blot routine:
-
-    - ``implementation='jwst'`` → ``outlier_step``: ``Image3Pipeline``
-      with stcal Resample, classic per-visit ASN flow.
-    - ``implementation='campfire'`` → ``outlier_step_campfire``: builds
-      a per-visit intermediate WCS via ``wcs_from_sregions`` and runs
-      campfire's bbox-sliced drizzle primitive + ``MedianComputer``.
+    """Per-visit outlier detection (``steps/outlier.py``).
 
     Parallelization
     ---------------
-    Visits are dispatched in parallel across ``n_processes`` workers.
-    Each visit writes only to its own working copies (via ``atomic_save``)
-    while reading other visits' working copies as cross-visit overlap padding.
-    The frozen canonical exposures are never touched (see
-    ``Field.materialize_work``). Because reads/writes are atomic and
-    outlier_detection only ADDS DQ bits (SCI is unchanged), parallel runs
-    cannot crash; the only
-    observable difference vs. serial is that a worker may read an overlap
-    file's DQ before the visit owning that file has stamped its new
-    outlier bits, producing a small median bias in those overlap pixels.
-    Intra-program scoping (the default) keeps overlap small. Set
-    ``--processes 1`` for a strictly sequential, ordering-stable run.
+    Visits are dispatched in parallel across ``n_processes`` workers. Each
+    visit writes only the flag files of its own exposures (atomically) while
+    reading other visits' exposures and flag files as cross-visit overlap
+    padding. The canonical exposures are only read. Because outlier detection
+    only ADDS flags, parallel runs cannot crash; the only observable
+    difference vs. serial is that a worker may read an overlap exposure's
+    flags before the visit owning it has recorded its new outlier flags,
+    producing a small median bias in those overlap pixels. Intra-program
+    scoping (the default) keeps overlap small. Set ``--processes 1`` for a
+    strictly sequential, ordering-stable run.
     """
-    from campfire_pipeline.nircam.steps.outlier import (
-        outlier_step, outlier_step_campfire,
-    )
-    visit_step = (
-        outlier_step_campfire if implementation == 'campfire' else outlier_step
-    )
+    cfg = get_nircam_step_config('outlier', config, field)
+    _require_campfire_engine(cfg, 'outlier')
+    from campfire_pipeline.nircam.steps.outlier import outlier_step_campfire
 
-    # Combine phase: operate on the working copies, never the frozen canonical.
     exposures = field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch)
     if not exposures:
@@ -545,9 +533,9 @@ def _run_outlier_per_visit(field, cfg, filtname, n_processes, overwrite, status,
     visits = _group_by_visit(exposures)
 
     # Pre-filter visits whose members all carry CFP_OUT *AND* whose manifest
-    # is unchanged (cheap check); fall back to outlier_step for the rest.
-    # The CFP_OUT-only short-circuit avoids the polygon-overlap setup work
-    # done at the top of outlier_step on no-op runs.
+    # is unchanged (cheap check); the step itself runs for the rest. The
+    # CFP_OUT-only short-circuit avoids the polygon-overlap setup work done at
+    # the top of the step on no-op runs.
     from campfire_pipeline.nircam.manifest import (
         file_unchanged, load_manifest,
     )
@@ -568,7 +556,7 @@ def _run_outlier_per_visit(field, cfg, filtname, n_processes, overwrite, status,
             return False
         # Check that visit_files (a subset of all_inputs) still match their
         # recorded entries. file_unchanged compares the science AND astrometric
-        # digests: a re-aligned working copy has identical SCI/DQ and a new WCS,
+        # digests: a re-aligned exposure has identical SCI/DQ and a new WCS,
         # so a pixels-only comparison would reuse CR masks derived under the old
         # astrometry.
         old_by_name = {inp['filename']: inp for inp in manifest['inputs']}
@@ -593,16 +581,16 @@ def _run_outlier_per_visit(field, cfg, filtname, n_processes, overwrite, status,
         return
 
     sregions = _read_sregions(exposures)
-    log(f"outlier: {len(pending_visits)} visits for {filtname} "
-        f"({implementation})")
+    log(f"outlier: {len(pending_visits)} visits for {filtname}")
 
     tasks = [(visit, visit_files)
              for visit, visit_files in sorted(pending_visits.items())]
-    dispatch(visit_step, tasks, n_processes=n_processes, use_starmap=True,
+    dispatch(outlier_step_campfire, tasks, n_processes=n_processes,
+             use_starmap=True,
              filter_files=exposures, sregions=sregions,
              field=field, step_config=cfg,
              overwrite=overwrite, status=status)
-    # Each worker writes CFP_OUT on-disk via atomic_save; sync the parent's
+    # Each worker records CFP_OUT in the flag files; sync the parent's
     # in-memory cache so the resample step later in the combine phase sees
     # freshly-stamped exposures.
     for _, visit_files in pending_visits.items():
@@ -611,8 +599,9 @@ def _run_outlier_per_visit(field, cfg, filtname, n_processes, overwrite, status,
 
 def _run_resample(field, config, filtname, n_processes, overwrite, status,
                   reduction_version, tiles=None, epoch=None):
-    # Read the outlier-finished working copies; the mosaic itself is written to
-    # the canonical filter dir (resample_step derives it from field.filter_dir).
+    # Read the outlier-finished exposures (with their flag files); the mosaic is
+    # written to the canonical filter dir (resample_step derives it from
+    # field.filter_dir).
     # ``tiles`` both coarse-filters the input here and tells resample_step which
     # tiles to drizzle (its own precise per-tile SCI-WCS selection narrows
     # further within this set). ``epoch`` subsets the drizzle inputs to the
@@ -625,6 +614,7 @@ def _run_resample(field, config, filtname, n_processes, overwrite, status,
         return
     from campfire_pipeline.nircam.steps.resample import resample_step
     cfg = get_nircam_step_config('resample', config, field)
+    _require_campfire_engine(cfg, 'resample')
     resample_step(filtname, exposures, field, cfg, reduction_version,
                   overwrite=overwrite, tiles=tiles, epoch=epoch,
                   n_threads=n_processes)
@@ -704,22 +694,22 @@ def _scan_status(field, filters, overwrite=False):
 
 
 def _active_process_steps(config, field):
-    """``PROCESS_STEPS`` with the ``jhat`` step swapped for ``align`` when the
-    field has opted into the astrometric ``align`` step.
+    """``PROCESS_STEPS``, without ``jhat`` when the field uses the ``align``
+    phase.
 
-    A field that runs ``align`` (``[<field>.align].enabled = true``) uses exactly
-    one alignment engine, so ``jhat`` is replaced by ``align`` in place (it runs
-    where jhat did — last, on post-``image2`` cal data). ``wcs_shift`` is
-    **kept**: it applies manual per-exposure offsets for corrupted-metadata
-    exposures and feeds a good input WCS into align. When align is off (the
-    default), the full ``PROCESS_STEPS`` list runs unchanged.
+    A field that runs ``align`` (``[<field>.align].enabled = true``) uses
+    exactly one alignment engine, and that engine is a phase of its own after
+    process (:func:`run_align`): process never aligns such a field.
+    ``wcs_shift`` is **kept**: it applies manual per-exposure offsets for
+    corrupted-metadata exposures and feeds a good input WCS into align. When
+    align is off (the default), the full ``PROCESS_STEPS`` list, ``jhat``
+    included, runs unchanged.
     """
     align_mode = get_nircam_step_config('align', config, field).get(
         'enabled', False)
     if not align_mode:
         return PROCESS_STEPS
-    return [('align', 'CFP_ALGN') if n == 'jhat' else (n, k)
-            for n, k in PROCESS_STEPS]
+    return [(n, k) for n, k in PROCESS_STEPS if n != 'jhat']
 
 
 def _prefetch_wisp_templates(field, filters, method='nmf'):
@@ -773,6 +763,10 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     persistence step runs serially since it operates over the whole filter
     set at once.
 
+    Process never aligns an align-enabled field: that is the align phase
+    (:func:`run_align`), which runs after it. The exposures process leaves are
+    not yet the ones to deploy.
+
     ``tiles`` restricts the phase to exposures overlapping the named tile(s) —
     ``detector1`` gates on the uncal ``S_REGION`` footprint, and every later
     step inherits the resulting canonical subset — so a single tile can be
@@ -802,57 +796,51 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
                                 status, tiles=tiles)
 
 
-def tie_catalog_name(align_cfg, field_name):
-    """File name of the field's tie (consensus) catalog, in the astrometric-
-    catalog directory: ``[<field>.align.tie].catalog`` or
-    ``<field>_tie_consensus.ecsv``."""
-    return ((align_cfg.get('tie') or {}).get('catalog')
-            or f"{field_name}_tie_consensus.ecsv")
+def align_catalogs(align_cfg, refcat_dir):
+    """``(absolute, reference)`` paths of a field's two astrometric catalogs.
 
-
-def _resolve_align_refcat(align_cfg, refcat_dir, field_name=None,
-                          filter_name=None, absolute=False):
-    """Path of the catalog *filter_name* is aligned to, or ``None`` when that
-    catalog has not been built yet.
-
-    Without the reference step (``[<field>.align.reference].enabled`` false)
-    every filter uses ``[<field>.align].refcat``.
-
-    With it (``refcat/reference.py``):
-
-    - a reference filter uses the tie's consensus catalog once the tie has
-      written it, and the absolute catalog before that or when ``tie`` is off;
-    - every other filter uses the field reference catalog,
-      ``<field>_reference.ecsv``. Until ``cfpipe nircam reference`` has built
-      it there is nothing to align those filters to and ``None`` is returned:
-      the caller defers them, it never falls back to another catalog.
-
-    ``absolute=True`` asks for the absolute catalog regardless (the first
-    stage of the reference step).
+    ``[<field>.align].absolute`` (``refcat`` is the older name of the same
+    key) is the external catalog that places the field on the sky.
+    ``[<field>.align].reference`` is optional: a denser catalog in the same
+    frame, normally built from the field's own data by
+    ``cfpipe nircam refcat build``; ``None`` when the config names none.
+    Both are file names in the field's astrometric-catalog directory.
     """
-    from campfire_pipeline.nircam.refcat import reference as _ref
-
-    ref_cfg = _ref.settings(align_cfg)
-    name = (_ref.absolute_name(align_cfg) if ref_cfg['enabled']
-            else align_cfg.get('refcat'))
-    if not name:
+    absolute = align_cfg.get('absolute') or align_cfg.get('refcat')
+    reference = align_cfg.get('reference')
+    if isinstance(reference, dict):
         raise ValueError(
-            "align config names no catalog. Set [<field>.align].refcat = "
-            '"<file>" in fields.toml (or [<field>.align.reference].absolute '
-            "with the reference step): a Gaia-tied campfire-refcat-v1 ECSV in "
+            "[<field>.align.reference] is a table from an older layout. "
+            "`reference` is now the file name of the reference catalog "
+            '([<field>.align] reference = "<file>"), and the settings of '
+            "`cfpipe nircam refcat build` live in [nircam.align.build].")
+    if not absolute and not reference:
+        raise ValueError(
+            "align config names no catalog. Set [<field>.align].absolute = "
+            '"<file>" in fields.toml: a Gaia-tied campfire-refcat-v1 ECSV in '
             "the field's astrometric-catalog directory.")
-    absolute_path = os.path.join(refcat_dir, name)
-    if not ref_cfg['enabled'] or absolute or not field_name:
-        return absolute_path
-    if filter_name is not None and filter_name.lower() in ref_cfg['filters']:
-        if ref_cfg['tie']:
-            consensus = os.path.join(refcat_dir,
-                                     tie_catalog_name(align_cfg, field_name))
-            if os.path.exists(consensus):
-                return consensus
-        return absolute_path
-    built = os.path.join(refcat_dir, _ref.catalog_name(align_cfg, field_name))
-    return built if os.path.exists(built) else None
+    return (os.path.join(refcat_dir, absolute) if absolute else None,
+            os.path.join(refcat_dir, reference) if reference else None)
+
+
+def _resolve_align_refcat(align_cfg, refcat_dir):
+    """Path of the catalog the field is aligned to: the reference catalog when
+    the config names one, else the absolute catalog.
+
+    A named file that does not exist is an error. There is no fallback from a
+    missing reference catalog to the absolute one: which catalog the exposures
+    are aligned to must follow from the config alone.
+    """
+    absolute, reference = align_catalogs(align_cfg, refcat_dir)
+    path = reference or absolute
+    if not os.path.exists(path):
+        which = 'reference' if reference else 'absolute'
+        hint = (" Build it with `cfpipe nircam refcat build`, or remove the "
+                "key to align to the absolute catalog." if reference else "")
+        raise FileNotFoundError(
+            f"align: the {which} catalog named in the config does not exist: "
+            f"{path}.{hint}")
+    return path
 
 
 def _refcat_hash(path):
@@ -991,9 +979,13 @@ def _pending_pools(pools, status, overwrite, refcat_hash):
 
 
 def _run_align(field, config, filtname, n_processes, overwrite, status,
-               tiles=None, absolute=False):
-    """Per-filter astrometric align step (replaces ``jhat`` for align-enabled
-    fields; runs inside the process loop).
+               tiles=None, refcat_path=None):
+    """Fit one filter's visits to the catalog, each on its own: the first
+    stage of the align phase (:func:`run_align`), and all of it with
+    ``tie_visits = false``. Returns the number of pools solved.
+
+    *refcat_path* defaults to the catalog the config names
+    (:func:`_resolve_align_refcat`).
 
     Because filter directories are channel-segregated (SW filters hold SW
     detectors, LW filters LW), grouping this filter's exposures already yields
@@ -1002,13 +994,13 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     catalog with a coarse ``rshift`` + gated per-detector fine fit, its corrected
     gwcs written back with a ``CFP_ALGN`` stamp. A no-op when align is disabled.
 
-    ``tiles`` restricts to exposures overlapping the named tile(s) — the
-    per-filter exposure-union gate keeps a dither's full detector complement in
-    this channel, so pools stay complete at tile edges.
+    ``tiles`` restricts to exposures overlapping the named tile(s). The align
+    phase never passes it: an exposure has one WCS and a visit can straddle
+    tiles, so align works on the whole field.
     """
     align_cfg = get_nircam_step_config('align', config, field)
     if not align_cfg.get('enabled', False):
-        return
+        return 0
 
     from campfire_pipeline.nircam.association import (
         build_exposure_groups, split_pools, unsupported_mode_reason,
@@ -1018,7 +1010,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     groups = build_exposure_groups(field, [filtname], status=status, tiles=tiles)
     if not groups:
         log(f"align: no exposures for {filtname}")
-        return
+        return 0
 
     # Observing-mode gating: stop before solving if any exposure in scope is in
     # a mode align does not support (subarray / coronagraph / TSO / WFSS).
@@ -1033,14 +1025,8 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
             f"excluded_exposures list) and re-run, or select a supported subset "
             f"with --filters / --tiles.")
 
-    refcat_path = _resolve_align_refcat(align_cfg, field.refcat_dir,
-                                        field_name=field.name,
-                                        filter_name=filtname, absolute=absolute)
     if refcat_path is None:
-        log(f"align: {filtname} is aligned to the field reference catalog, "
-            f"which does not exist yet; deferred until "
-            f"`cfpipe nircam reference --field {field.name}`.")
-        return
+        refcat_path = _resolve_align_refcat(align_cfg, field.refcat_dir)
     pools = split_pools(groups, pool_modules=align_cfg.get('pool_modules', True))
     refcat_hash = _refcat_hash(refcat_path)   # cheap; drives the staleness skip
     pending, retry = _pending_pools(pools, status, overwrite, refcat_hash)
@@ -1052,7 +1038,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
         log(f"align[{filtname}]: re-attempting {retry} previously-stamped "
             f"pool(s) (NOT_ALIGNED or changed refcat)")
     if not pending:
-        return
+        return 0
 
     refcat = read_refcat(refcat_path)
     log(f"align[{filtname}]: refcat={os.path.basename(refcat_path)} "
@@ -1104,217 +1090,385 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
                                   if m.detector in rejected]))
     if failed:
         _warn_not_aligned(field, failed)
+    return len(pending)
 
 
-_RUNNERS['align'] = _run_align
-
-
-def _tie_read_worker(path, snr_min):
+def _tie_read_worker(path, snr_min, untie):
     """``dispatch`` worker: one exposure's detections for the tie."""
     from campfire_pipeline.nircam.align.tie import read_exposure
-    return read_exposure(path, snr_min)
+    return read_exposure(path, snr_min=snr_min, untie=untie)
 
 
-def _tie_reference_filters(field, config, align_cfg, tie_filters, absolute_path,
-                           n_processes):
-    """Tie the visits of the (aligned) reference filters to each other and
-    write the consensus catalog (``align/tie.py``). Returns its path."""
+def _apply_tie_worker(path, wcs_map, refcat_hash):
+    """``dispatch`` worker: apply a visit-tie map to one exposure."""
+    from campfire_pipeline.nircam.align.apply import apply_tie_map
+    apply_tie_map(path, wcs_map, refcat_hash)
+    return path
+
+
+def tie_state_path(field, filtname):
+    """The record of a filter's last visit tie: its unit table, with what went
+    into it. In the field's astrometric-catalog directory, under ``tie/``."""
+    return os.path.join(field.refcat_dir, 'tie',
+                        f"{field.name}_{filtname}_tie_units.ecsv")
+
+
+def _tie_fingerprint(names, refcat_hash, tie_cfg):
+    """What a visit tie depends on: the exposures in it, the catalog and the
+    tie settings. The catalog hash stamped on each exposure cannot say that
+    the *set* of exposures changed; this does."""
+    token = json.dumps({'exposures': sorted(names), 'refcat': refcat_hash,
+                        'config': {k: tie_cfg[k] for k in sorted(tie_cfg)}},
+                       sort_keys=True, default=str)
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _read_tie_exposures(paths, snr_min, n_processes, untie=False):
+    """``[(path, detections)]`` for the aligned exposures among *paths*; with
+    *untie*, at their pre-tie positions (``tie.read_exposure``)."""
+    tasks = [(p, float(snr_min), bool(untie)) for p in paths]
+    read = dispatch(_tie_read_worker, tasks, n_processes=n_processes,
+                    use_starmap=True)
+    return [(p, e) for p, e in zip(paths, read) if e is not None]
+
+
+def _tie_filter(field, align_cfg, filtname, refcat_path, n_processes,
+                force=False):
+    """Tie the visits of one filter to each other and apply the result: the
+    second stage of the align phase (``align/tie.py``).
+
+    Every aligned exposure of the filter that the field has not excluded
+    (skip list, reviewer exclusions) enters the tie. The tie gives one linear
+    map per visit, relative to where the per-visit fit of stage 1 put its
+    exposures: detections are read at their pre-tie positions, so the result
+    does not depend on earlier ties and the same inputs give the same maps. A
+    visit is rewritten (``apply.apply_tie_map``) when its new map differs from
+    the one its exposures carry by more than
+    ``[nircam.align.tie].tolerance`` mas anywhere on its sources; otherwise
+    it is left alone, byte for byte.
+
+    The tie is skipped when nothing it depends on has changed since the last
+    one (:func:`_tie_fingerprint`), unless *force* (a visit was just re-fitted
+    to the catalog, or ``--overwrite``).
+    """
+    from astropy.table import Table
+
     from campfire_pipeline.nircam.align import tie as _tie
-    from campfire_pipeline.nircam.refcat.io import (
-        make_meta, read_refcat, write_refcat,
-    )
+    from campfire_pipeline.nircam.align import tiemap
+    from campfire_pipeline.nircam.refcat.io import read_refcat
 
     tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}
-    paths = [p for filt in tie_filters for p in field.get_exposure_files(filt)]
-    tasks = [(p, float(tie_cfg['snr_min'])) for p in paths]
-    exposures = dispatch(_tie_read_worker, tasks, n_processes=n_processes,
-                         use_starmap=True)
-    n_aligned = sum(e is not None for e in exposures)
-    log(f"tie: {n_aligned}/{len(paths)} exposures aligned and readable")
-    result = _tie.tie_field(exposures, read_refcat(absolute_path),
-                            field_name=field.name, config=tie_cfg)
-    out = os.path.join(field.refcat_dir, tie_catalog_name(align_cfg, field.name))
-    params = {k: tie_cfg[k] for k in _tie.DEFAULTS if k in tie_cfg}
-    params.update(filters=tie_filters, absolute=os.path.basename(absolute_path),
-                  absolute_rc=_refcat_hash(absolute_path))
-    table = result.consensus
-    table.meta.update(make_meta(
-        field.name, 'extract', params=params,
-        notes='consensus positions from the field-level visit tie '
-              '(nircam/align/tie.py); stationary sources only'))
-    table.meta['tie'] = {k: (list(v) if isinstance(v, tuple) else v)
-                         for k, v in result.stats.items()}
-    write_refcat(table, out, overwrite=True)
-    units_path = os.path.splitext(out)[0] + '_units.ecsv'
-    result.units.write(units_path, format='ascii.ecsv', overwrite=True)
-    log(f"tie: wrote {os.path.basename(out)} ({len(table)} sources) and "
-        f"{os.path.basename(units_path)} ({len(result.units)} units)")
-    return out
+    tolerance = float(tie_cfg.get('tolerance', 0.1))
+    pairs = _read_tie_exposures(field.get_exposure_files(filtname),
+                                tie_cfg['snr_min'], n_processes, untie=True)
+    if not pairs:
+        log(f"tie[{filtname}]: no aligned exposures; nothing to tie")
+        return None
+    refcat_hash = _refcat_hash(refcat_path)
+    fingerprint = _tie_fingerprint(
+        [os.path.basename(p) for p, _ in pairs], refcat_hash, tie_cfg)
+    state = tie_state_path(field, filtname)
+    if not force and os.path.exists(state):
+        try:
+            previous = Table.read(state, format='ascii.ecsv').meta.get('fingerprint')
+        except Exception:  # noqa: BLE001 — an unreadable record means re-tie
+            previous = None
+        if previous == fingerprint:
+            log(f"tie[{filtname}]: {len(pairs)} exposures, catalog and settings "
+                f"unchanged since the last tie; skipping")
+            return None
+
+    result = _tie.tie_field([e for _, e in pairs], read_refcat(refcat_path),
+                            field_name=f"{field.name}/{filtname}", config=tie_cfg)
+    units = result.units
+    maps = tiemap.unit_maps(units, getattr(result, 'detectors', None))
+    by_module = str(tie_cfg['unit']).lower() == 'module'
+    # how far each visit's new map (with its detector's shift, where the tie
+    # solved one) is from the one its exposures carry
+    change = {str(u): 0.0 for u in units['unit']}
+    for _, e in pairs:
+        key = _tie.unit_key_of(e, by_module)
+        if len(e['ra']):
+            change[key] = max(change[key], float(np.max(tiemap.difference_mas(
+                e['ra'], e['dec'], tiemap.map_of(maps, e, by_module),
+                e.get('tie_map')))))
+    moved = {u for u, c in change.items() if c > tolerance}
+    tasks = [(p, tiemap.map_of(maps, e, by_module), refcat_hash) for p, e in pairs
+             if _tie.unit_key_of(e, by_module) in moved]
+    log(f"tie[{filtname}]: {len(moved)} of {len(units)} visit(s) changed by "
+        f"more than {tolerance:g} mas; rewriting {len(tasks)} exposure(s)"
+        + (f": {', '.join(sorted(moved)[:12])}"
+           f"{' ...' if len(moved) > 12 else ''}" if moved else ''))
+    if tasks:
+        dispatch(_apply_tie_worker, tasks, n_processes=n_processes,
+                 use_starmap=True)
+
+    # Recorded only now: an interrupted run leaves no record, so the next one
+    # ties again from wherever the exposures are.
+    units['change_mas'] = [change[str(u)] for u in units['unit']]
+    units['applied'] = [str(u) in moved for u in units['unit']]
+    units.meta.update(
+        fingerprint=fingerprint, filter=filtname,
+        refcat=os.path.basename(refcat_path), refcat_rc=refcat_hash,
+        tolerance_mas=tolerance, n_exposures=len(pairs),
+        tie={k: (list(v) if isinstance(v, tuple) else v)
+             for k, v in result.stats.items()})
+    os.makedirs(os.path.dirname(state), exist_ok=True)
+    units.write(state, format='ascii.ecsv', overwrite=True)
+    det_state = state.replace('_tie_units.ecsv', '_tie_detectors.ecsv')
+    if getattr(result, 'detectors', None) is not None:
+        result.detectors.write(det_state, format='ascii.ecsv', overwrite=True)
+    elif os.path.exists(det_state):
+        os.remove(det_state)
+    return units
 
 
-def _build_reference_catalog(field, align_cfg, ref_filters, absolute_path, out):
-    """Stack the reference filters' mosaics per tile, extract, merge with the
-    absolute catalog and write the field reference catalog to *out*."""
+def run_align(field, config, filters=None, n_processes=1, overwrite=False,
+              status=None):
+    """The align phase: after process, before combine
+    (``cfpipe nircam align``, ``run --align``).
+
+    One filter at a time, over the whole field:
+
+    1. each visit is fitted to the catalog on its own (:func:`_run_align`);
+    2. with ``[nircam.align].tie_visits`` (the default) the filter's visits are
+       tied to each other and the per-visit maps applied
+       (:func:`_tie_filter`). ``tie_visits = false`` stops after stage 1.
+
+    The catalog is the one the config names (:func:`_resolve_align_refcat`):
+    the reference catalog when there is one, else the absolute catalog. Align
+    never builds a catalog; ``cfpipe nircam refcat build`` does, on request.
+
+    Detections are stored with each exposure and reused, so a re-align (a new
+    catalog, a changed set of exposures) costs the fits, not the detection.
+    """
+    filters = _resolve_filters(filters, field)
+    align_cfg = get_nircam_step_config('align', config, field)
+    if not align_cfg.get('enabled', False):
+        log(f"align: not enabled for field '{field.name}' "
+            f"([<field>.align].enabled); nothing to do")
+        return
+    refcat_path = _resolve_align_refcat(align_cfg, field.refcat_dir)
+    tie_visits = bool(align_cfg.get('tie_visits', True))
+    if status is None:
+        status = _scan_status(field, filters, overwrite=overwrite)
+    log(f"=== Align phase: field={field.name}, filters={filters}, "
+        f"catalog={os.path.basename(refcat_path)}, "
+        f"tie_visits={tie_visits} ===")
+    for filt in filters:
+        log(f"--- Align: {filt} ---")
+        solved = _run_align(field, config, filt, n_processes, overwrite,
+                            status, refcat_path=refcat_path)
+        if tie_visits:
+            _tie_filter(field, align_cfg, filt, refcat_path, n_processes,
+                        force=bool(solved) or overwrite)
+
+
+# ---------------------------------------------------------------------------
+# Reference catalog build (cfpipe nircam refcat build)
+# ---------------------------------------------------------------------------
+
+def _reference_scratch_dir(field):
+    """Scratch tree of the reference-catalog build: beside the field's
+    per-filter work directories, ``products/nircam_work/<field>/_reference/``."""
+    return os.path.join(os.path.dirname(field.filter_dir('x', work=True)),
+                        '_reference')
+
+
+def _reference_tiles(field):
+    """The tiles the reference catalog is extracted on: the field's fiducial
+    set (tiles sharing one tangent point and rotation that span the field),
+    else every tile."""
+    fiducial = field.fiducial_tile_set()
+    return list(fiducial) if fiducial else list(field.tiles.keys())
+
+
+def build_reference_catalog(field, config, n_processes=1, overwrite=False,
+                            keep_scratch=False):
+    """Build the field's reference catalog from its own data
+    (``cfpipe nircam refcat build``). Returns the catalog's path.
+
+    Explicit, never triggered by another step. The reference filters
+    (``[nircam.align.build].filters``) must already be aligned
+    (``cfpipe nircam align``); then:
+
+    1. **Joint solve.** Their visits are tied together across the filters
+       (``align/tie.py``), against the absolute catalog, so the filters share
+       one frame. The solution, one linear map per visit and filter relative
+       to where the exposures are now, is written to
+       ``<scratch>/joint_units.ecsv``. It is not written to the exposures.
+    2. **Combine, internally.** On a scratch view of the field
+       (``Field.scratch_view``): bad pixels and outliers go to the view's own
+       flag files, each carrying its exposure's map, and the drizzle applies
+       the map in memory. No exposure is written or copied, and nothing the
+       ordinary combine reuses comes from here.
+    3. **Extract.** One fiducial tile at a time, the reference filters are
+       drizzled, stacked with inverse-variance weights, the sources extracted
+       and the tile's mosaics deleted, so a field of many tiles needs the disk
+       and memory of one. An interrupted build resumes at the next tile.
+    4. **Merge** the tiles, then with the absolute catalog
+       (``refcat/reference.py``); each row carries its position error
+       (``pos_err``).
+
+    The catalog is an ordinary catalog file. Align uses it once the field
+    config names it; the line to add is logged.
+    """
+    import shutil
+
+    from astropy.table import Table
+
+    from campfire_pipeline.nircam.align import tie as _tie
+    from campfire_pipeline.nircam.align import tiemap
     from campfire_pipeline.nircam.refcat import reference as _ref
     from campfire_pipeline.nircam.refcat.extract import extract_from_mosaic
     from campfire_pipeline.nircam.refcat.io import (
         make_meta, read_refcat, write_refcat,
     )
 
-    ref_cfg = _ref.settings(align_cfg)
-    mag_range = tuple(ref_cfg['mag_range']) if ref_cfg['mag_range'] else None
+    align_cfg = get_nircam_step_config('align', config, field)
+    build_cfg = _ref.settings(align_cfg)
+    # The catalog is centroided like the exposures that are aligned to it:
+    # the same fixed window, converted from detector pixels to sky.
+    from campfire_pipeline.nircam.constants import LW_FILTERS
+    _det_scale = (0.063 if any(f in LW_FILTERS for f in build_cfg['filters'])
+                  else 0.031)
+    centroid_arcsec = float(align_cfg.get('centroid_sigma') or 0) * _det_scale
+    ref_filters = build_cfg['filters']
+    if not ref_filters:
+        raise ValueError("[nircam.align.build].filters is empty")
+    for step in ('outlier', 'resample'):
+        _require_campfire_engine(get_nircam_step_config(step, config, field), step)
+    absolute_path, _ = align_catalogs(align_cfg, field.refcat_dir)
+    if not absolute_path or not os.path.exists(absolute_path):
+        raise FileNotFoundError(
+            f"refcat build: the absolute catalog ([<field>.align].absolute) "
+            f"does not exist: {absolute_path}")
+    out = os.path.join(field.refcat_dir,
+                       _ref.catalog_name(align_cfg, field.name))
+    if os.path.exists(out) and not overwrite:
+        raise FileExistsError(
+            f"refcat build: {out} exists. Pass --overwrite to replace it "
+            f"(align then re-solves every exposure against the new catalog).")
+
+    # --- 1. joint solve over the reference filters ---------------------------
+    tie_cfg = {**_tie.DEFAULTS, **(align_cfg.get('tie') or {})}
+    paths = {f: field.get_exposure_files(f) for f in ref_filters}
+    pairs = _read_tie_exposures([p for f in ref_filters for p in paths[f]],
+                                tie_cfg['snr_min'], n_processes)
+    n_all = sum(len(v) for v in paths.values())
+    if not pairs:
+        raise RuntimeError(
+            f"refcat build: none of the {n_all} exposures of {ref_filters} is "
+            f"aligned. Run `cfpipe nircam align --field {field.name} "
+            f"--filters {','.join(ref_filters)}` first.")
+    if len(pairs) < n_all:
+        log(f"refcat build: {n_all - len(pairs)} of {n_all} exposures of "
+            f"{ref_filters} are not aligned and are left out")
+    log(f"=== Reference catalog build: field={field.name}, "
+        f"filters={ref_filters}, {len(pairs)} exposures ===")
+    result = _tie.tie_field([e for _, e in pairs], read_refcat(absolute_path),
+                            field_name=f"{field.name}/build", config=tie_cfg)
+    maps = tiemap.unit_maps(result.units, getattr(result, 'detectors', None))
+    by_module = str(tie_cfg['unit']).lower() == 'module'
+    wcs_maps = {f: {} for f in ref_filters}        # per filter, by file name
+    for p, e in pairs:
+        wcs_maps[e['filt']][os.path.basename(p)] = \
+            tiemap.map_of(maps, e, by_module)
+
+    scratch_dir = _reference_scratch_dir(field)
+    view = field.scratch_view(scratch_dir, ref_filters)
+    result.units.write(os.path.join(scratch_dir, 'joint_units.ecsv'),
+                       format='ascii.ecsv', overwrite=True)
+
+    # --- 2. flags of the internal combine --------------------------------------
+    reduction_version = _resolve_reduction_version(config)
+    status = _scan_status(view, ref_filters, overwrite=False)
+    for filt in ref_filters:
+        log(f"refcat build: {filt}: bad pixels, outliers")
+        view.prepare_flags(filt, status=status, exclude_not_aligned=True,
+                           fuse_spike=_spike_fuse(view, config),
+                           wcs_maps=wcs_maps[filt])
+        _run_bad_pixel(view, config, filt, n_processes, False, status)
+        _run_outlier(view, config, filt, n_processes, False, status)
+
+    # --- 3. drizzle, stack, extract, one tile at a time ------------------------
+    mag_range = tuple(build_cfg['mag_range']) if build_cfg['mag_range'] else None
     stack_dir = os.path.join(field.refcat_dir, 'reference_stack')
     tables, tiles_used = [], {}
-    for tile in field.tiles:
-        pairs = [(f, _ref.find_mosaic(field, f, tile)) for f in ref_filters]
-        pairs = [(f, pr) for f, pr in pairs if pr is not None]
-        if not pairs:
+    for tile in _reference_tiles(field):
+        # A tile already extracted by an interrupted run is not drizzled again.
+        done = os.path.join(scratch_dir, f"extracted_{tile}.ecsv")
+        if os.path.exists(done):
+            table = Table.read(done, format='ascii.ecsv')
+            log(f"refcat build: tile {tile}: {len(table)} sources (already "
+                f"extracted)")
+            tables.append(table)
+            tiles_used[tile] = dict(table.meta.get('reference_tile', {}))
+            continue
+        for filt in ref_filters:
+            _run_resample(view, config, filt, n_processes, False, status,
+                          reduction_version, tiles=[tile])
+        found = [(f, _ref.find_mosaic(view, f, tile)) for f in ref_filters]
+        found = [(f, pr) for f, pr in found if pr is not None]
+        if not found:
             continue
         sci = os.path.join(stack_dir, f"{field.name}_reference_stack_{tile}_sci.fits")
         err = sci[:-len('_sci.fits')] + '_err.fits'
-        log(f"reference: tile {tile}: stacking {[f for f, _ in pairs]}")
-        _ref.stack_mosaics([pr for _, pr in pairs], sci, err)
-        table, info = extract_from_mosaic(
-            sci, err_path=err, snr_thresh=float(ref_cfg['snr_thresh']),
-            minarea=int(ref_cfg['minarea']), snr_min=float(ref_cfg['snr_min']),
-            mag_range=mag_range)
-        log(f"reference: tile {tile}: {len(table)} sources extracted")
+        log(f"refcat build: tile {tile}: stacking {[f for f, _ in found]}")
+        _ref.stack_mosaics([pr for _, pr in found], sci, err)
+        table, _info = extract_from_mosaic(
+            sci, err_path=err, snr_thresh=float(build_cfg['snr_thresh']),
+            minarea=int(build_cfg['minarea']), snr_min=float(build_cfg['snr_min']),
+            mag_range=mag_range, centroid_sigma_arcsec=centroid_arcsec)
+        log(f"refcat build: tile {tile}: {len(table)} sources extracted")
+        tiles_used[tile] = {'filters': [f for f, _ in found], 'n': len(table)}
+        table.meta['reference_tile'] = tiles_used[tile]
+        table.write(done, format='ascii.ecsv', overwrite=True)
         tables.append(table)
-        tiles_used[tile] = {'filters': [f for f, _ in pairs], 'n': len(table)}
+        for filt in ref_filters:      # the stack is kept, the mosaics are not
+            for path in glob.glob(os.path.join(
+                    view.filter_dir(filt), f"mosaic_*_{tile}_*")):
+                os.remove(path)
     if not tables:
         raise RuntimeError(
-            f"reference: no full-depth mosaic of {ref_filters} for field "
-            f"'{field.name}'; the combine of the reference filters made none.")
-    extracted = _ref.merge_tiles(tables, float(ref_cfg['tile_radius']))
+            f"refcat build: no mosaic of {ref_filters} could be made for "
+            f"field '{field.name}' (tiles {_reference_tiles(field)}).")
+
+    # --- 4. merge ---------------------------------------------------------------
+    extracted = _ref.merge_tiles(tables, float(build_cfg['tile_radius']))
     merged, info = _ref.merge_with_absolute(
         extracted, read_refcat(absolute_path),
-        merge_radius=float(ref_cfg['merge_radius']),
-        keep_stars=bool(ref_cfg['keep_stars']))
-    params = {k: ref_cfg[k] for k in ('tie', 'snr_thresh', 'minarea', 'snr_min',
-                                      'mag_range', 'merge_radius', 'keep_stars')}
-    params.update(filters=ref_filters, tiles=tiles_used,
-                  absolute=os.path.basename(absolute_path),
-                  absolute_rc=_refcat_hash(absolute_path), summary=info)
+        merge_radius=float(build_cfg['merge_radius']),
+        keep_stars=bool(build_cfg['keep_stars']),
+        sig_extracted=float(build_cfg['sig_extracted']),
+        sig_absolute=float(tie_cfg['sig_catalog']))
+    params = {k: build_cfg[k] for k in ('snr_thresh', 'minarea', 'snr_min',
+                                        'mag_range', 'merge_radius',
+                                        'keep_stars', 'sig_extracted')}
+    params.update(
+        centroid_sigma_arcsec=centroid_arcsec,
+        filters=ref_filters, tiles=tiles_used,
+        n_exposures={f: len(view.get_exposure_files(f, work=True))
+                     for f in ref_filters},
+        absolute=os.path.basename(absolute_path),
+        absolute_rc=_refcat_hash(absolute_path), summary=info,
+        joint_tie={k: (list(v) if isinstance(v, tuple) else v)
+                   for k, v in result.stats.items()})
     merged.meta.update(make_meta(
         field.name, 'merge', params=params,
-        notes='field reference catalog (nircam/refcat/reference.py): sources '
+        notes='field reference catalog (cfpipe nircam refcat build): sources '
               'extracted from the inverse-variance stack of the reference '
-              "filters' mosaics, merged with the absolute catalog"))
+              "filters' mosaics, drizzled with a joint visit tie of those "
+              'filters, merged with the absolute catalog'))
     write_refcat(merged, out, overwrite=True)
     _ref.log_summary(field.name, info)
-    log(f"reference: wrote {out}")
-
-
-def run_reference(field, config, filters=None, n_processes=1, overwrite=False):
-    """Build the field reference catalog and align the field to it.
-
-    ``cfpipe nircam reference --field X`` (``refcat/reference.py``), for a
-    field with ``[<field>.align.reference].enabled``:
-
-    1. the reference filters are aligned to the absolute catalog;
-    2. with ``tie`` on, their visits are tied and the reference filters are
-       re-aligned to the tie's consensus catalog;
-    3. the reference filters are combined (full depth, every tile);
-    4. their mosaics are stacked, sources extracted and merged with the
-       absolute catalog into ``<field>_reference.ecsv``;
-    5. *filters* (default: every filter of the field) are aligned: the
-       reference filters stay where stage 1-2 put them, the others go to the
-       reference catalog.
-
-    A catalog that exists is kept: stages 1-4 are skipped (and stages 1-2
-    when only the consensus catalog exists), so exclusions, masks and new
-    exposures that arrive later do not move what is already aligned.
-    *overwrite* rebuilds everything from stage 1.
-    """
-    from campfire_pipeline.nircam.refcat import reference as _ref
-
-    align_cfg = get_nircam_step_config('align', config, field)
-    if not align_cfg.get('enabled', False):
-        raise ValueError(
-            f"reference: align is not enabled for field '{field.name}' "
-            f"([{field.name}.align].enabled = true).")
-    ref_cfg = _ref.settings(align_cfg)
-    if not ref_cfg['enabled']:
-        raise ValueError(
-            f"reference: set [{field.name}.align.reference].enabled = true in "
-            f"fields.toml to use the reference step.")
-    all_filters = _resolve_filters(None, field)
-    ref_filters = [f for f in all_filters if f.lower() in ref_cfg['filters']]
-    if not ref_filters:
-        raise ValueError(
-            f"reference: none of the reference filters {ref_cfg['filters']} "
-            f"are filters of field '{field.name}' ({all_filters}).")
-    absolute_path = _resolve_align_refcat(align_cfg, field.refcat_dir,
-                                          field_name=field.name, absolute=True)
-    out = os.path.join(field.refcat_dir,
-                       _ref.catalog_name(align_cfg, field.name))
-    consensus = os.path.join(field.refcat_dir,
-                             tie_catalog_name(align_cfg, field.name))
-    use_tie = bool(ref_cfg['tie'])
-
-    if os.path.exists(out) and not overwrite:
-        log(f"=== reference: field={field.name}: {os.path.basename(out)} "
-            f"exists and is kept (--overwrite rebuilds it) ===")
-    else:
-        if overwrite or not use_tie or not os.path.exists(consensus):
-            log(f"=== reference: field={field.name}, stage 1: {ref_filters} "
-                f"to the absolute catalog {os.path.basename(absolute_path)} ===")
-            status = _scan_status(field, ref_filters, overwrite=overwrite)
-            for filt in ref_filters:
-                _run_align(field, config, filt, n_processes, overwrite, status,
-                           absolute=True)
-            if use_tie:
-                log(f"=== reference: stage 2: tying {ref_filters} ===")
-                _tie_reference_filters(field, config, align_cfg, ref_filters,
-                                       absolute_path, n_processes)
-        if use_tie:
-            status = _scan_status(field, ref_filters, overwrite=False)
-            for filt in ref_filters:
-                _run_align(field, config, filt, n_processes, False, status)
-        log(f"=== reference: stage 3: combining {ref_filters} ===")
-        run_combine(field, config, filters=ref_filters,
-                    n_processes=n_processes, overwrite=overwrite)
-        log(f"=== reference: stage 4: stack, extract, merge ===")
-        _build_reference_catalog(field, align_cfg, ref_filters, absolute_path,
-                                 out)
-
-    rest = _resolve_filters(filters, field)
-    log(f"=== reference: stage 5: aligning {rest} ===")
-    status = _scan_status(field, rest, overwrite=False)
-    for filt in rest:
-        _run_align(field, config, filt, n_processes, False, status)
+    log(f"refcat build: wrote {out}")
+    log("refcat build: to align the field to it, add this line to "
+        f"[{field.name}.align] in fields.toml and run `cfpipe nircam align`:")
+    log(f'    reference = "{os.path.basename(out)}"')
+    if not keep_scratch:
+        shutil.rmtree(scratch_dir, ignore_errors=True)
     return out
-
-
-def reference_pending(field, config):
-    """True when the field uses the reference step and its reference catalog
-    has not been built: the filters outside the reference filters are waiting
-    for it."""
-    from campfire_pipeline.nircam.refcat import reference as _ref
-
-    align_cfg = get_nircam_step_config('align', config, field)
-    if not (align_cfg.get('enabled', False)
-            and _ref.settings(align_cfg)['enabled']):
-        return False
-    return not os.path.exists(os.path.join(
-        field.refcat_dir, _ref.catalog_name(align_cfg, field.name)))
-
-
-def _require_reference(field, config, filters):
-    """Stop a combine of filters whose alignment is still deferred: they
-    would be drizzled on their uncorrected WCS."""
-    align_cfg = get_nircam_step_config('align', config, field)
-    if not align_cfg.get('enabled', False):
-        return
-    waiting = [f for f in filters
-               if _resolve_align_refcat(align_cfg, field.refcat_dir,
-                                        field_name=field.name,
-                                        filter_name=f) is None]
-    if waiting:
-        raise RuntimeError(
-            f"combine: {waiting} are aligned to the field reference catalog, "
-            f"which does not exist yet. Run `cfpipe nircam reference --field "
-            f"{field.name}` first.")
 
 
 def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
@@ -1340,7 +1494,6 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
     uses the full field with no epoch segment.
     """
     filters = _resolve_filters(filters, field)
-    _require_reference(field, config, filters)
     reduction_version = _resolve_reduction_version(config)
     status = _scan_status(field, filters, overwrite=overwrite)
 
@@ -1358,15 +1511,15 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
             if step_name == 'spike_mask':
                 # apply_mask and spike_mask write the canonical (CFMASK /
                 # CFSPIKE extensions only); spike_mask is the last thing to
-                # touch the frozen canonical this phase. Then refresh the
-                # disposable working copies the ensemble steps mutate (copy
-                # canonical -> work where stale, fuse CFMASK and, when enabled,
-                # CFSPIKE -> DO_NOT_USE) and rescan them into the status cache.
+                # touch the frozen canonical this phase. Then bring the flag
+                # files the ensemble steps write up to date (reset where the
+                # canonical has changed) and load their stamps into the status
+                # cache. The masks are applied when an exposure is read.
                 _RUNNERS[step_name](field, config, filt, n_processes,
                                     overwrite, status, tiles=tiles, epoch=epoch)
-                field.materialize_work(filt, status=status, overwrite=overwrite,
-                                       exclude_not_aligned=exclude_not_aligned,
-                                       fuse_spike=_spike_fuse(field, config))
+                field.prepare_flags(filt, status=status, overwrite=overwrite,
+                                    exclude_not_aligned=exclude_not_aligned,
+                                    fuse_spike=_spike_fuse(field, config))
             elif step_name == 'resample':
                 _run_resample(field, config, filt, n_processes, overwrite,
                               status, reduction_version, tiles=tiles,
@@ -1394,6 +1547,10 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         )
 
     filters = _resolve_filters(filters, field)
+    if step_name == 'align':
+        run_align(field, config, filters=filters, n_processes=n_processes,
+                  overwrite=overwrite)
+        return
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
     if step_name in _CRDS_STEPS:
@@ -1408,12 +1565,15 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         'enabled', False)
 
     for filt in filters:
-        # A standalone combine ensemble step needs the working copies present
-        # and primed (canonical -> work, CFMASK -> DO_NOT_USE) before it runs.
+        # A standalone combine ensemble step needs the flag files present and
+        # current before it runs. ``--overwrite`` resets them only for
+        # bad_pixel, the first step that writes them: a forced outlier or
+        # resample redoes its own work on top of the earlier steps' flags.
         if step_name in _COMBINE_WORK_STEPS:
-            field.materialize_work(filt, status=status, overwrite=overwrite,
-                                   exclude_not_aligned=exclude_not_aligned,
-                                   fuse_spike=_spike_fuse(field, config))
+            field.prepare_flags(filt, status=status,
+                                overwrite=overwrite and step_name == 'bad_pixel',
+                                exclude_not_aligned=exclude_not_aligned,
+                                fuse_spike=_spike_fuse(field, config))
         if step_name == 'resample':
             reduction_version = _resolve_reduction_version(config)
             _run_resample(field, config, filt, n_processes, overwrite,
