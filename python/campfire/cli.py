@@ -2534,8 +2534,10 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
     """Freeze, archive and export TAG, each step skipped when already done.
 
     ``components`` is called only when TAG still has to be frozen.
-    ``after_freeze(row)`` runs once, right after a freeze this call started
-    (never on a resumed run). Exits non-zero at the first step that leaves work
+    ``after_freeze(row)`` runs while TAG is frozen and nothing of it has been
+    archived or exported: right after a freeze this call started, and again on
+    a run resumed at that point (a freeze wait that timed out, a check that
+    was declined), so a resume never skips it. Exits non-zero at the first step that leaves work
     undone. ``rerun`` is the command to suggest for resuming.
     """
     from campfire.deploy.dr_bytes import fetch_summary, format_report, run_byte_pass
@@ -2575,7 +2577,7 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
         click.echo(format_release(row))
         _dr_hint(sb, tag)
         sys.exit(1)
-    if froze_now and after_freeze is not None:
+    if after_freeze is not None and (froze_now or row.get('state') == 'frozen'):
         after_freeze(row)
 
     # 2. archive

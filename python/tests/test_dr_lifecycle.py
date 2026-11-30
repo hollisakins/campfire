@@ -220,6 +220,27 @@ def test_a_resumed_release_is_not_compared_or_refrozen(monkeypatch):
     assert steps.order == ['archive', 'export', ('publish', 'cosmos-v1.3', None)]
 
 
+def test_a_release_resumed_before_archiving_is_compared_again(monkeypatch):
+    # the freeze landed but the first run stopped before (or declined) the
+    # comparison: a resume must not skip it
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'frozen'},
+                     previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:a'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 1 and 'nothing changed since COSMOS-v1.2' in res.output
+    assert steps.order == [('purge', 'cosmos-v1.3')]
+
+
+def test_manifest_hashes_leave_out_the_release_page_figures():
+    from .fakes import FakePostgrest
+    sb = FakePostgrest(tables={'dr_manifest': [
+        {'tag': 'cosmos-v1.2', 'storage_key': K, 'content_hash': 'sha256:a', 'component': 'nircam/cosmos'},
+        {'tag': 'cosmos-v1.2', 'storage_key': 'dr/cosmos-v1.2/page/0123456789abcdef/fig.png',
+         'content_hash': 'sha256:f', 'component': 'page'},
+        {'tag': 'other', 'storage_key': K2, 'content_hash': 'sha256:b', 'component': 'nircam/cosmos'},
+    ]})
+    assert D.manifest_hashes(sb, 'cosmos-v1.2') == {K: 'sha256:a'}
+
+
 def test_release_waits_for_a_running_deploy(monkeypatch):
     steps = _Release(monkeypatch, busy=2)
     res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'x', '--yes')

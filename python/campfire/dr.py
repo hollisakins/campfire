@@ -319,14 +319,18 @@ def previous_field_release(client, field: str, *, before_tag: str | None = None)
 
 
 def manifest_hashes(client, tag: str, *, page: int = 1000) -> dict[str, str]:
-    """``{storage_key: content_hash}`` of a release's files (``dr_manifest``)."""
+    """``{storage_key: content_hash}`` of a release's data files (``dr_manifest``).
+
+    The release page's own figures (component ``page``, under ``dr/<tag>/``)
+    are left out: their keys carry the tag, so they would make every release
+    differ from the one before it."""
     out: dict[str, str] = {}
     start = 0
     while True:
         lo = start
         resp = retry_transient(
             lambda: (client.table('dr_manifest').select('storage_key,content_hash')
-                     .eq('tag', tag).order('storage_key')
+                     .eq('tag', tag).neq('component', 'page').order('storage_key')
                      .range(lo, lo + page - 1).execute()),
             what='the release file list')
         rows = resp.data or []
