@@ -27,6 +27,9 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   operators, text-search objects, DML, and **renames**. pg-delta turns a rename
   into DROP + CREATE, so rename with a hand-written `ALTER … RENAME` migration,
   then generate a second migration for the function bodies and comments that change with it.
+- A CHECK widened on a large table (`storage_objects`, `dr_manifest`) is
+  hand-edited in the generated migration to `NOT VALID` plus a separate
+  `VALIDATE CONSTRAINT`, so the scan does not block writes.
 - Read generated migrations before committing: pg-delta may emit `GRANT` / `REVOKE`
   lines from default privileges that you did not write.
 - If a migration adds, removes or renames a seeded column or table, regenerate

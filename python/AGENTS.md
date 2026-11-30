@@ -90,6 +90,13 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - Never store per-program rosters on `dr_releases`: every account and the public
   SQL login read that table whole.
 - Import the pipeline's `science_hash` (`campfire_pipeline.metadata`); never copy it.
+- A release has one scope: the NIRSpec catalog, or one NIRCam field. Its stored
+  tag is `<field>-<version>` / `nirspec-<version>`; name it from `scope` / `field` /
+  `version_label` (`dr.release_label`), never by parsing the tag.
+- A mosaic manifest is never uploaded on its own hash (its timestamp changes on
+  every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule.
+- `dr retire` collects archive objects with no tag. Passing the tag would leave
+  the release `purging`.
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must

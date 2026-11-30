@@ -344,3 +344,101 @@ def test_live_run_is_one_upload_pass(fake_field, remote_stubs, monkeypatch, caps
     assert 'Deployment #700 opened' in out
     assert 'files:    17 uploaded' in out and '3 already in the cloud' in out
     assert f"{len(images)} mosaic index rows" in out
+
+
+# ---------------------------------------------------------------------------
+# Mosaic manifests: sent after their mosaics, on what actually landed
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('mosaic_fails', [False, True])
+def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, mosaic_fails):
+    import campfire.deploy.fields as fields
+    import campfire.deploy.push as push
+    import campfire.deploy.registry as reg
+
+    # each mosaic base has a manifest on disk
+    for m in fake_field.mosaics:
+        m['manifest_path'] = _touch(m['path'].parent / f"{m['mosaic_name']}_manifest.json")
+    T0, T1 = '2026-11-01T00:00:00+00:00', '2026-11-02T00:00:00+00:00'
+
+    def fake_plan_remote_push(client, store, tasks, **kw):
+        # f115w mosaics are unchanged in the cloud, f444w's were rebuilt; every
+        # manifest differs from its cloud copy (the rebuild timestamp) and was
+        # registered after the mosaics the cloud holds
+        p, rows = PushPlan(), {}
+        for t in tasks:
+            is_manifest = t.r2_key.endswith('_manifest.json')
+            if not is_manifest and 'f115w' in t.r2_key and t.r2_key.endswith('.gz'):
+                p.unchanged.append(t)
+            else:
+                p.to_upload.append(t)
+            p.stats[t.r2_key] = (0.0, 999)
+            if is_manifest or t.r2_key.endswith('.gz'):
+                rows[t.r2_key] = {'updated_at': T1 if is_manifest else T0}
+        return p, rows
+
+    passes, repointed, calls = [], [], []
+
+    def upload(config, tasks, *, succeeded_out, on_success, **k):
+        passes.append([t.r2_key for t in tasks])
+        failed = 0
+        for t in tasks:
+            if mosaic_fails and t.r2_key.endswith('mosaic_f444w_sci.fits.gz'):
+                failed += 1
+                continue
+            succeeded_out.add(t.r2_key)
+            on_success(t)
+        return len(tasks) - failed, failed, ['boom'] * failed
+
+    class Lease:
+        def __init__(self, *a, **k):
+            pass
+
+        def begin(self):
+            pass
+
+        def heartbeat(self):
+            pass
+
+        def claim(self):
+            return {}
+
+    monkeypatch.setattr(push, 'plan_remote_push', fake_plan_remote_push)
+    monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    monkeypatch.setattr(push, 'registration_flusher',
+                        lambda *a, **k: SimpleNamespace(add=lambda t: None, flush=lambda: None))
+    monkeypatch.setattr(nc, '_existing_exposure_keys', lambda client, recs: set())
+    monkeypatch.setattr(nc, 'get_supabase_client', lambda c: object())
+    monkeypatch.setattr(nc, 'get_user_id_from_token', lambda c: 'u1')
+    monkeypatch.setattr(nc, 'ScopeLease', Lease)
+    monkeypatch.setattr(nc, 'insert_deployment', lambda *a, **k: 700)
+    monkeypatch.setattr(nc, 'upload_files_parallel', upload)
+    monkeypatch.setattr(nc, '_upsert_exposures', lambda *a: 0)
+    monkeypatch.setattr(nc, '_upsert_nircam_images', lambda client, rows: len(rows))
+    monkeypatch.setattr(reg, 'set_active_deployment', lambda client, keys, dep: repointed.extend(keys))
+    monkeypatch.setattr(fields, 'upsert_field_on_deploy', lambda *a: True)
+    monkeypatch.setattr(nc, 'log_deploy_event', lambda *a, **k: None)
+    monkeypatch.setattr(nc, 'mark_deployment_completed', lambda *a: calls.append('complete'))
+
+    nc.deploy_nircam(fake_field.field, {}, products=['mosaics'], auto_approve=True,
+                     no_changelog=True)
+
+    out = capsys.readouterr().out
+    assert 'Mosaic manifests: 1 to upload of 2' in out          # the plan says so up front
+    manifest = lambda filt: next(  # noqa: E731
+        k for k in (t.r2_key for t, _ in nc.discover_mosaic_manifest_tasks(fake_field.mosaics, 'demo'))
+        if filt in k)
+    # the main pass never carries a manifest
+    assert not any(k.endswith('_manifest.json') for k in passes[0])
+    if mosaic_fails:
+        # the rebuilt mosaic did not fully land: its manifest stays as it is in
+        # the cloud and is not moved to the new deployment; the deploy is not complete
+        assert len(passes) == 1
+        assert manifest('f444w') not in repointed
+        assert calls == []
+    else:
+        assert passes[1] == [manifest('f444w')]
+        assert manifest('f444w') not in repointed
+        assert calls == ['complete']
+    # the unchanged mosaic's manifest is held back and follows it to the new deployment
+    assert manifest('f115w') in repointed

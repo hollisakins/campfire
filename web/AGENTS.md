@@ -95,6 +95,17 @@ parameters that deployed clients still send until the client floor
 (`/api/v1/version`) moves past them, because migrations and the web image don't
 land atomically.
 
+**Data releases.**
+- Components read the browsed release with `useDrTag()` / `useDrRelease()`
+  (`lib/dr/client.tsx`), never `?dr=` themselves: the shell is rendered once and
+  kept across in-app navigations, so a server-provided tag goes stale.
+- Test whether readers can see a release with `releaseReadable()`
+  (`lib/dr-releases.ts`), not `state === 'published'`: a retired field release
+  stays readable.
+- Name a release with `releaseLabel()` / `releaseCiteName()`, never the raw tag.
+- Never write "bytes" in public copy about a retired release; its files are
+  "no longer available for download".
+
 ## Generated files
 
 Don't hand-edit these; regenerate them (CI fails on drift):

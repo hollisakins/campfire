@@ -26,6 +26,48 @@ pip install \
 Release procedure: edit the `## Unreleased` section below, then run
 `scripts/release-pipeline.sh X.Y.Z` (or the `/pipeline-release` slash command).
 
+## Unreleased
+
+### Algorithm
+- **NIRCam step config hashes, and mosaic manifest schema 2.** No pixel changes for the
+  same input and config; categorized Algorithm (not Infrastructure) because `combine` can
+  now refuse and `process` can now reprocess.
+  - *Config hashes.* Each pixel-affecting step (detector1, jackknife, persistence, wisp,
+    image2, edge, bkg, diag_striping, spike_mask, bad_pixel, outlier) writes a 12-character
+    hash of its resolved config beside its step card (`CFH_<step>` next to `CFP_<step>`).
+    `plot` keys are excluded; everything else in the step's section counts
+    (`config.nircam_config_hashes`, classification pinned by
+    `tests/test_nircam_config_hash.py`). The astrometry steps (wcs_shift, jhat, align) keep
+    their existing mechanisms (the WCS hash and the align card's catalog hash); resample
+    keeps its manifest `config_hash`. The cards are written by `cfp.format`, so no step
+    module changed.
+  - *`combine` / `resample` refuse* input exposures whose process-step hashes differ from
+    the current config (`--allow-config-mismatch` overrides) or that carry none because
+    they were processed before the hashes existed (`--allow-unhashed`). **Every existing
+    reduction needs `--allow-unhashed` until it is reprocessed.**
+  - *`process` (without `--overwrite`) reprocesses* a mismatched exposure from its uncal
+    file, so after a refused combine `cfpipe nircam process` redoes exactly what the config
+    change touched. An exposure whose uncal is not on disk, or that carries no hashes, is
+    left as it is. `cfpipe nircam check` reports both groups per filter.
+  - *Within combine*, a spike mask from a different config is recomputed, and working
+    copies whose bad_pixel / outlier hashes no longer match are re-copied from their
+    canonicals so those steps run again. The per-detector bad-pixel masks carry the
+    bad_pixel hash too and are rebuilt under a new one (once for masks that predate it).
+    A standalone `cfpipe nircam resample` does not refresh working copies (it would drop
+    their outlier stamps without redoing outlier): it refuses and points at `combine`, or
+    resamples them as they are with `--allow-config-mismatch`.
+  - *Manifest schema 2* (additive; `"schema": 2`). Per input: the canonical exposure
+    identity (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE of the deployed file, where
+    `file_hash` stays the combine working copy's), `program`, `cal_ver`, `crds_ctx`. Per
+    mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
+    NIRCam `config` and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
+    it was drizzled onto), `software` versions, the `alignment` catalog (name and sha256),
+    `outputs` (file names and sizes, recorded after bkgsub and the split), the combine
+    `flags`, and an `identity` hash over inputs, config hashes and tile WCS. Every schema-1
+    key keeps its name and meaning, so no tile goes stale and schema-1 manifests still
+    load. `pipeline_version` now honours the `[pipeline].version` override, like
+    `CMPFRVER`. Manifests are written atomically.
+
 ### Infrastructure
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
   reference catalog its exposures were aligned to (the align step's `refcat`, or jhat's) is
@@ -35,8 +77,6 @@ Release procedure: edit the `## Unreleased` section below, then run
   tree stays the input and is never deployed; the copy is what `campfire deploy --field`
   uploads and a field release freezes. The mosaic manifest is now its own layout kind
   (`nircam_mosaic_manifest`; it used to parse as `nircam_mosaic`). No pixel changes.
-
-## Unreleased
 
 ## v1.0.3 — 2026-11-23
 
@@ -179,44 +219,6 @@ Release procedure: edit the `## Unreleased` section below, then run
   comes from the exposure's SCI header.
 
 ### Algorithm
-- **NIRCam step config hashes, and mosaic manifest schema 2.** No pixel changes for the
-  same input and config; categorized Algorithm (not Infrastructure) because `combine` can
-  now refuse and `process` can now reprocess.
-  - *Config hashes.* Each pixel-affecting step (detector1, jackknife, persistence, wisp,
-    image2, edge, bkg, diag_striping, spike_mask, bad_pixel, outlier) writes a 12-character
-    hash of its resolved config beside its step card (`CFH_<step>` next to `CFP_<step>`).
-    `plot` keys are excluded; everything else in the step's section counts
-    (`config.nircam_config_hashes`, classification pinned by
-    `tests/test_nircam_config_hash.py`). The astrometry steps (wcs_shift, jhat, align) keep
-    their existing mechanisms (the WCS hash and the align card's catalog hash); resample
-    keeps its manifest `config_hash`. The cards are written by `cfp.format`, so no step
-    module changed.
-  - *`combine` / `resample` refuse* input exposures whose process-step hashes differ from
-    the current config (`--allow-config-mismatch` overrides) or that carry none because
-    they were processed before the hashes existed (`--allow-unhashed`). **Every existing
-    reduction needs `--allow-unhashed` until it is reprocessed.**
-  - *`process` (without `--overwrite`) reprocesses* a mismatched exposure from its uncal
-    file, so after a refused combine `cfpipe nircam process` redoes exactly what the config
-    change touched. An exposure whose uncal is not on disk, or that carries no hashes, is
-    left as it is. `cfpipe nircam check` reports both groups per filter.
-  - *Within combine*, a spike mask from a different config is recomputed, and working
-    copies whose bad_pixel / outlier hashes no longer match are re-copied from their
-    canonicals so those steps run again. The per-detector bad-pixel masks carry the
-    bad_pixel hash too and are rebuilt under a new one (once for masks that predate it).
-    A standalone `cfpipe nircam resample` does not refresh working copies (it would drop
-    their outlier stamps without redoing outlier): it refuses and points at `combine`, or
-    resamples them as they are with `--allow-config-mismatch`.
-  - *Manifest schema 2* (additive; `"schema": 2`). Per input: the canonical exposure
-    identity (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE of the deployed file, where
-    `file_hash` stays the combine working copy's), `program`, `cal_ver`, `crds_ctx`. Per
-    mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
-    NIRCam `config` and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
-    it was drizzled onto), `software` versions, the `alignment` catalog (name and sha256),
-    `outputs` (file names and sizes, recorded after bkgsub and the split), the combine
-    `flags`, and an `identity` hash over inputs, config hashes and tile WCS. Every schema-1
-    key keeps its name and meaning, so no tile goes stale and schema-1 manifests still
-    load. `pipeline_version` now honours the `[pipeline].version` override, like
-    `CMPFRVER`. Manifests are written atomically.
 - **NIRCam `spike_mask` combine step (beta, opt-in).** New ensemble step between
   `apply_mask` and `bad_pixel`, disabled by default (`[nircam.spike_mask].enabled`), so
   existing reductions are unchanged. For each Gaia DR3 star an arm profile is scaled by the
