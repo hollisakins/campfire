@@ -8,9 +8,9 @@ canonical file. The canonical's SCI and DQ are left untouched — the mask is a
 per-exposure property recorded *alongside* the science data, not baked into it.
 
 The mask's actual effect on the mosaic (exclusion from outlier detection and
-resample, via ``good_bits='~DO_NOT_USE'``) happens later, on the disposable
-combine working copy, where ``Field.materialize_work`` fuses CFMASK into the
-working DQ as ``DO_NOT_USE``. Keeping the canonical DQ mask-free means (a) the
+resample, via ``good_bits='~DO_NOT_USE'``) happens later, when the combine
+reads the exposure: ``flags.fused_dq`` takes CFMASK into the data-quality array
+it uses as ``DO_NOT_USE``, in memory. Keeping the canonical DQ mask-free means (a) the
 canonical stays byte-identical to the process output apart from the added
 CFMASK extension — so it deploys and re-reviews cleanly — and (b) mask edits
 are non-destructive and fully reversible, since CFMASK is rebuilt from scratch
@@ -194,7 +194,7 @@ def apply_masks_step(exposure_file, field, step_config, overwrite=False,
     step_config : dict
         ``[nircam.apply_mask]`` (legacy ``[nircam.stage2.apply_mask]``). No
         tunable keys — the mask is recorded as a CFMASK extension and honored
-        via DO_NOT_USE on the combine working copy (``Field.materialize_work``).
+        via DO_NOT_USE when the combine reads the exposure (``flags.fused_dq``).
     overwrite : bool
     status : StepStatus, optional
         Pre-scanned CFP_* status cache.
@@ -240,7 +240,7 @@ def apply_masks_step(exposure_file, field, step_config, overwrite=False,
 
         # CFMASK is a plain 0/1 union of the user regions, rebuilt from scratch
         # each run. It records *what* is masked; the DO_NOT_USE fuse (how the
-        # mask is honored) happens on the combine working copy, so the canonical
+        # mask is honored) happens when the combine reads it, so the canonical
         # SCI/DQ are never touched here.
         regs = Regions.read(reg_file)
         cfmask = _rasterize_regions(regs, wcs, shape, reg_file=reg_file)

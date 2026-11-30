@@ -87,20 +87,18 @@ def local_path(product_type: str, scope: Scope, filename: Optional[str] = None,
 
 
 def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
-    """Local combine working-copy dir: ``products/nircam_work/<field>/<filt>/``.
+    """Local combine work dir: ``products/nircam_work/<field>/<filt>/``.
 
-    The combine phase (bad-pixel, outlier, resample) mutates disposable working
-    copies of the per-exposure FITS here so the canonical ``nircam_exposure``
-    under ``products/nircam/<field>/<filt>/`` stays frozen as the process-phase
-    output.
+    The combine phase (bad-pixel, outlier) keeps one small flag file per
+    exposure here, holding what it adds to the exposure, so the canonical
+    ``nircam_exposure`` under ``products/nircam/<field>/<filt>/`` stays frozen
+    as the process-phase output.
 
     Deliberately *not* a ``PRODUCTS`` entry, for the same reason ``cache_path`` /
     ``raw_dir`` are plain helpers: it is a regenerable, local-only tree that
     carries no storage key, is never deployed (deploy globs
     ``products/nircam/…``, not this sibling ``nircam_work``), and is never
-    reverse-dispatched (:func:`~campfire_layout.bijection.parse_relpath`). The
-    ``<filt>`` leaf mirrors the canonical tree's path tail so the pipeline's
-    ``split('/')[-2]`` filter parse keeps working on a work copy.
+    reverse-dispatched (:func:`~campfire_layout.bijection.parse_relpath`).
     """
     scope.require("field", "filt")
     return roots(root).campfire_root / "products" / "nircam_work" / scope.field / scope.filt

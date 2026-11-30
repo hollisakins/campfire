@@ -145,8 +145,8 @@ def compute_exposure_identity(filepath):
     (``campfire.storage.hashing.sci_dq_hash``; the client cannot import the
     pipeline, so the recipe is written out in both places and
     ``python/tests/test_nircam_deploy.py`` holds them together). Unlike
-    :func:`compute_file_hash` of a combine working copy, it covers the applied
-    manual and spike masks and does not move with outlier flags.
+    :func:`compute_file_hash` (SCI and DQ only), it covers the applied manual
+    and spike masks.
 
     Returns ``None`` for an unreadable file or one with none of the arrays.
     """
@@ -181,7 +181,7 @@ def file_stat(filepath):
     return st.st_size, st.st_mtime_ns
 
 
-def file_unchanged(filepath, old_entry):
+def file_unchanged(filepath, old_entry, flags_dir=None):
     """True if *filepath* still matches the recorded *old_entry*.
 
     Fast path: when the manifest carries ``size`` and ``mtime_ns`` AND they
@@ -195,7 +195,16 @@ def file_unchanged(filepath, old_entry):
     invalidated every manifest at once would re-drizzle every field's every tile
     on the next run. Those entries pick up the digest the next time the manifest
     is rewritten, and ``--overwrite`` forces the rebuild in the meantime.
+
+    With ``flags_dir`` the input is the exposure *as the combine reads it*:
+    the file plus its combine flag file (``nircam/flags.py``). The flag file's
+    token must then match the recorded one, so a mosaic is rebuilt when an
+    input's bad-pixel or outlier flags change though the file itself has not.
     """
+    if flags_dir is not None:
+        from campfire_pipeline.nircam import flags
+        if old_entry.get('flags_id') != flags.identity(flags_dir, filepath):
+            return False
     size = old_entry.get('size')
     mtime_ns = old_entry.get('mtime_ns')
     if size is not None and mtime_ns is not None:
@@ -210,8 +219,11 @@ def file_unchanged(filepath, old_entry):
     return True
 
 
-def input_entry(filepath, extra=None):
-    """Build a manifest input record with hash + fast-path stat fields."""
+def input_entry(filepath, extra=None, flags_dir=None):
+    """Build a manifest input record with hash + fast-path stat fields.
+
+    ``flags_dir`` adds the token of the input's combine flag file (see
+    :func:`file_unchanged`)."""
     size, mtime_ns = file_stat(filepath)
     entry = {
         'filename': os.path.basename(filepath),
@@ -222,6 +234,9 @@ def input_entry(filepath, extra=None):
         'size': size,
         'mtime_ns': mtime_ns,
     }
+    if flags_dir is not None:
+        from campfire_pipeline.nircam import flags
+        entry['flags_id'] = flags.identity(flags_dir, filepath)
     if extra:
         entry.update(extra)
     return entry
@@ -424,7 +439,7 @@ def manifest_identity(manifest):
 
 
 def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
-                    input_files, stage_config, epoch=None, *,
+                    input_files, stage_config, epoch=None, flags_dir=None, *,
                     reduction_version=None, tile_wcs=None, provenance=None):
     """Build a manifest dict for a completed mosaic tile.
 
@@ -482,16 +497,11 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
                         extra[name] = str(hdr[card])
         except Exception:
             pass
-        # ``f`` is a combine working copy. The canonical it was copied from is
-        # what gets deployed, so record that file's identity too.
-        try:
-            canonical = field.get_exposure_path(
-                os.path.basename(f).removesuffix('.fits'), filtname)
-        except Exception:
-            canonical = None
-        if canonical and os.path.exists(canonical):
-            extra['canonical_hash'] = compute_exposure_identity(canonical)
-        inputs.append(input_entry(f, extra=extra))
+        # ``f`` is the canonical exposure, the file that gets deployed. Record
+        # the identity the deploy uses for it (which covers applied masks).
+        if os.path.exists(f):
+            extra['canonical_hash'] = compute_exposure_identity(f)
+        inputs.append(input_entry(f, extra=extra, flags_dir=flags_dir))
 
     # Hash the relevant processing config so we can detect config changes too
     config_hash = _resample_config_hash(resample_cfg, pixel_scale)
@@ -602,7 +612,7 @@ def load_manifest(manifest_path):
 # Change detection
 # ---------------------------------------------------------------------------
 
-def check_inputs_changed(manifest_path, current_input_files):
+def check_inputs_changed(manifest_path, current_input_files, flags_dir=None):
     """Compare current input files against a stored manifest.
 
     Parameters
@@ -639,7 +649,8 @@ def check_inputs_changed(manifest_path, current_input_files):
 
     for f in sorted(current_input_files):
         basename = os.path.basename(f)
-        if basename in old_by_name and not file_unchanged(f, old_by_name[basename]):
+        if basename in old_by_name and not file_unchanged(
+                f, old_by_name[basename], flags_dir=flags_dir):
             reasons.append(f'modified: {basename}')
 
     changed = len(reasons) > 0
@@ -715,10 +726,10 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
         tiles = [tiles]
 
     files_to_skip = stage_config.get('files_to_skip', [])
-    # Resample's input source: the combine working copies whose outlier
-    # detection has finished (CFP_OUT keyword stamped). CFP_OUT lives on the
-    # working copies, never the frozen canonical, so this must match the set
-    # resample_step actually drizzles (work=True).
+    # Resample's input source: the exposures admitted to the combine whose
+    # outlier detection has finished. CFP_OUT lives in their flag files, never
+    # on the frozen canonical, so this must match the set resample_step
+    # actually drizzles (work=True).
     candidate_files = field.get_exposure_files(
         filtname,
         skip=files_to_skip if files_to_skip else None,
@@ -742,7 +753,9 @@ def get_stale_tiles(field, filtname, stage_config, tiles=None, epoch=None):
         tile_polygon = Polygon(field.get_tile_corners(tile))
         selected = select_overlapping_files(candidate_files, tile_polygon)
 
-        changed, reasons = check_inputs_changed(manifest_path, selected)
+        changed, reasons = check_inputs_changed(
+            manifest_path, selected,
+            flags_dir=field.filter_dir(filtname, work=True))
 
         if not changed:
             if check_config_changed(manifest_path, stage_config, pixel_scale):

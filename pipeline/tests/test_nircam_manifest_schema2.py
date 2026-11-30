@@ -43,13 +43,9 @@ def _write_exposure(path, *, cfmask=None, dq_value=0):
 
 
 def _inputs(field, *, cfmask=None):
-    """A canonical exposure and its combine working copy (outlier-flagged)."""
-    canon = _write_exposure(
+    """A canonical exposure: what the combine reads and the deploy uploads."""
+    return _write_exposure(
         os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'), cfmask=cfmask)
-    work = _write_exposure(
-        os.path.join(field.filter_dir('f444w', work=True), f'{_ROOT}.fits'),
-        dq_value=16)
-    return canon, work
 
 
 def _create(field, work, **kw):
@@ -61,7 +57,9 @@ def _create(field, work, **kw):
 
 def test_schema2_adds_keys_and_keeps_schema1_ones(tmp_path):
     field = _make_field(tmp_path)
-    canon, work = _inputs(field)
+    mask = np.zeros((4, 4), bool)
+    mask[0, 0] = True
+    canon = work = _inputs(field, cfmask=mask)
     provenance = {
         'config': {'bkg': {'n_iterations': 3}},
         'config_hashes': {'CFP_BKG': 'abc', 'CFP_DIAG': None},
@@ -87,7 +85,8 @@ def test_schema2_adds_keys_and_keeps_schema1_ones(tmp_path):
     assert 'numpy' in m['software']['packages']
     assert (entry['program'], entry['cal_ver'], entry['crds_ctx']) == \
         ('01727', '2.0.1', 'jwst_1400.pmap')
-    # The canonical's identity, not the outlier-flagged working copy's.
+    # The identity the deploy uses, which covers the applied mask; file_hash
+    # (SCI and DQ only) does not.
     assert entry['canonical_hash'] == M.compute_exposure_identity(canon)
     assert entry['canonical_hash'] != entry['file_hash']
     assert m['config'] == provenance['config']
@@ -103,7 +102,7 @@ def test_schema2_adds_keys_and_keeps_schema1_ones(tmp_path):
 
 def test_exposure_identity_covers_the_applied_mask(tmp_path):
     field = _make_field(tmp_path)
-    canon, _ = _inputs(field)
+    canon = _inputs(field)
     plain = M.compute_exposure_identity(canon)
     # No mask: byte-identical to the SCI+DQ digest (what the deploy registered
     # before masks existed).
@@ -117,7 +116,7 @@ def test_exposure_identity_covers_the_applied_mask(tmp_path):
 
 def test_identity_ignores_time_and_versions_but_not_inputs_or_config(tmp_path):
     field = _make_field(tmp_path)
-    _, work = _inputs(field)
+    work = _inputs(field)
     base = _create(field, work, provenance={'config_hashes': {'CFP_BKG': 'a'}})
 
     later = _create(field, work, provenance={'config_hashes': {'CFP_BKG': 'a'}})
@@ -138,7 +137,7 @@ def test_identity_ignores_time_and_versions_but_not_inputs_or_config(tmp_path):
 
 def test_schema1_manifest_still_loads_and_is_not_stale(tmp_path):
     field = _make_field(tmp_path)
-    _, work = _inputs(field)
+    work = _inputs(field)
     path = str(tmp_path / f'{_NAME}_manifest.json')
     schema1 = {
         'mosaic_name': _NAME, 'field': 'cosmos', 'filter': 'f444w',
@@ -162,7 +161,7 @@ def test_schema1_manifest_still_loads_and_is_not_stale(tmp_path):
 
 def test_schema2_manifest_passes_the_same_staleness_checks(tmp_path):
     field = _make_field(tmp_path)
-    _, work = _inputs(field)
+    work = _inputs(field)
     path = str(tmp_path / f'{_NAME}_manifest.json')
     M.write_manifest(_create(field, work), path)
     assert not [n for n in os.listdir(str(tmp_path)) if n.endswith('.tmp')]   # atomic write
@@ -173,7 +172,7 @@ def test_schema2_manifest_passes_the_same_staleness_checks(tmp_path):
 
 def test_record_outputs_lists_what_is_on_disk(tmp_path):
     field = _make_field(tmp_path)
-    _, work = _inputs(field)
+    work = _inputs(field)
     path = str(tmp_path / f'{_NAME}_manifest.json')
     M.write_manifest(_create(field, work), path)
     sci = tmp_path / f'{_NAME}_sci.fits'
@@ -199,7 +198,7 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
 
     rec = O._alignment_record(field, {}, 'f444w')
     cat = rec['catalogs'][0]
-    assert rec['method'] == 'align' and cat['name'] == 'gaia_cosmos.fits'
+    assert rec['method'] == 'align' and cat['name'] == 'gaia_cosmos.fits' and cat['role'] == 'absolute'
     sha1 = O._file_sha256(str(refcat_dir / 'gaia_cosmos.fits'))
     assert cat['sha256'] == sha1 and cat['copy'] == f'astrom_cat_{sha1[:12]}_gaia_cosmos.fits'
     copy = products / cat['copy']
@@ -234,6 +233,7 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     old = _aligned('a.fits', sha1[:8])
     rec = O._alignment_record(field, {}, 'f444w', [old])
     assert rec['catalogs'] == [{'name': 'gaia_cosmos.fits', 'sha256': sha1, 'copy': cat['copy']}]
+    # (an older catalog found by its hash has no role: the config no longer says)
     # some re-solved, some not: both catalogs
     new = _aligned('b.fits', cat2['sha256'][:8])
     both = O._alignment_record(field, {}, 'f444w', [old, new])['catalogs']
@@ -269,6 +269,28 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
         O._publish_alignment_catalog(field, str(refcat_dir / 'gaia_cosmos.fits'))
     assert seen == [n for n in seen if n.startswith('.') and n.endswith(f'.{os.getpid()}.tmp')] and seen
     (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v2!')
+
+    # A field with a reference catalog: the exposures are solved against it,
+    # and the absolute catalog still places the field. Both are recorded and
+    # copied, the solved-against one first. `absolute` is the current name of
+    # the `refcat` key.
+    (refcat_dir / 'cosmos_reference.ecsv').write_bytes(b'dense catalog')
+    steps['align'] = {'enabled': True, 'absolute': 'gaia_cosmos.fits',
+                      'reference': 'cosmos_reference.ecsv'}
+    ref_sha = O._file_sha256(str(refcat_dir / 'cosmos_reference.ecsv'))
+    two = O._alignment_record(field, {}, 'f444w', [_aligned('d.fits', ref_sha[:8])])['catalogs']
+    assert [(c['role'], c['name']) for c in two] == [
+        ('reference', 'cosmos_reference.ecsv'), ('absolute', 'gaia_cosmos.fits')]
+    assert two[0]['copy'] == f'astrom_cat_{ref_sha[:12]}_cosmos_reference.ecsv'
+    assert (products / two[0]['copy']).read_bytes() == b'dense catalog'
+    assert parse_relpath('products/nircam/cosmos/' + two[0]['copy']).product_type == 'nircam_align_catalog'
+    # exposures still solved against the absolute catalog (the reference one
+    # was added to the config and align has not run since): that one is named
+    # as what they were aligned to, and the absolute catalog is listed once
+    stale = O._alignment_record(field, {}, 'f444w', [new])['catalogs']
+    assert [c['copy'] for c in stale] == [cat2['copy']]
+    steps['align'] = {'enabled': True}
+    assert O._alignment_record(field, {}, 'f444w') is None
 
     # jhat's per-filter catalog; a catalog that is not on disk records no copy
     steps['align'] = {'enabled': False}

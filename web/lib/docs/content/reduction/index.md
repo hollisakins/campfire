@@ -23,4 +23,4 @@ The CAMPFIRE pipeline builds on the work of several teams:
 ## Instrument Pipelines
 
 - [NIRSpec Pipeline](/docs/reduction/nirspec) — Multi-object spectroscopy: detector processing through 1D extraction and redshift fitting
-- NIRCam Pipeline — Imaging: detector processing through mosaic assembly *(documentation coming soon)*
+- [NIRCam Pipeline](/docs/reduction/nircam) — Imaging: reduction phases and astrometric alignment

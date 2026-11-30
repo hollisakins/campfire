@@ -112,13 +112,26 @@ class StepStatus:
                 continue
             self._present[p], self._hashes[p] = _read(p)
 
+    def load_flags(self, paths, flags_dir):
+        """Take the combine stamps (``CFP_BPIX`` / ``CFP_OUT``) of ``paths``
+        from their flag files in ``flags_dir`` (``nircam/flags.py``).
+
+        Those stamps belong to the combine and live beside the exposure, never
+        on it, so whatever the canonical header says about them is ignored.
+        """
+        from campfire_pipeline.nircam import flags
+        self.add_paths(paths)
+        for p in paths:
+            present = self._present.setdefault(p, set())
+            present.difference_update(flags.FLAG_KEYS)
+            present.update(flags.steps(flags_dir, p))
+
     def rescan(self, paths):
         """Force a re-read of ``paths``, overwriting any cached entry.
 
         Unlike :meth:`add_paths` (which leaves already-seen paths untouched),
         this refreshes the snapshot from disk — used when a file's on-disk CFP
-        state was reset out from under the cache, e.g. a combine working copy
-        re-materialized from its canonical, which drops CFP_BPIX / CFP_OUT.
+        state was reset out from under the cache.
         """
         for p in paths:
             self._present.pop(p, None)

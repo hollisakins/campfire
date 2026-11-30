@@ -715,6 +715,9 @@ def prepare_env(env, sel, args):
     floor, ceiling, why = required_python(sel["profiles"])
     conda_pkgs = ["numba"] if isinstance(env, CondaEnv) and (
         "reduction" in sel["profiles"]) else []
+    # macOS: the pipeline's workers load jemalloc when the environment has it
+    # (pipeline/campfire_pipeline/common/parallel.py).
+    mac_pkgs = ["jemalloc"] if conda_pkgs and sys.platform == "darwin" else []
 
     if not env.exists():
         if isinstance(env, VenvEnv):
@@ -736,8 +739,8 @@ def prepare_env(env, sel, args):
             raise InstallError(f"--python {want} is outside the supported window "
                                f"({why}).")
         Ui.say(f"Creating {env.describe()} (python={want}"
-               + (f", conda-forge {' '.join(conda_pkgs)}" if conda_pkgs else "") + ")")
-        env.create(want, conda_pkgs)
+               + (f", conda-forge {' '.join(conda_pkgs + mac_pkgs)}" if conda_pkgs else "") + ")")
+        env.create(want, conda_pkgs + mac_pkgs)
         return
 
     py = env.python()
@@ -757,6 +760,11 @@ def prepare_env(env, sel, args):
             if probe.returncode != 0:
                 Ui.note("Adding numba from conda-forge.")
                 env.conda_install(conda_pkgs)
+        if mac_pkgs and not Ui.dry_run and not any(
+                (Path(env.python()).parent.parent / "lib" / n).exists()
+                for n in ("libjemalloc.2.dylib", "libjemalloc.dylib")):
+            Ui.note("Adding jemalloc from conda-forge (faster parallel reduction on macOS).")
+            env.conda_install(mac_pkgs)
         return
     Ui.warn(f"{env.describe()} has python {label}, but {why}.")
     if args.recreate_env or confirm("Recreate the environment? (destroys its "

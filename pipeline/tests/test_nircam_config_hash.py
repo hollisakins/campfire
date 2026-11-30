@@ -20,7 +20,7 @@ from campfire_pipeline.config import (
     NIRCAM_COMBINE_HASHED, NIRCAM_HASHED_STEPS, NIRCAM_PROCESS_HASHED,
     _load_package_defaults, nircam_config_hashes, resolve_nircam_config,
 )
-from campfire_pipeline.nircam import orchestrate
+from campfire_pipeline.nircam import flags, orchestrate
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.nircam.status import StepStatus
 
@@ -66,6 +66,21 @@ def _write_exposure(path, hashes=None, stamps=None):
         fits.ImageHDU(np.zeros((4, 4), np.uint32), name='DQ'),
     ]).writeto(path, overwrite=True)
     return path
+
+
+def _stamp_flags(field, path, *, bpix=None, out=None):
+    """Record bad_pixel / outlier flags for the exposure at *path* as made under
+    the given config hashes (None: the step has not run)."""
+    flags_dir = field.filter_dir('f444w', work=True)
+    for name, key, value in (('BPIX', 'CFP_BPIX', bpix), ('OUT', 'CFP_OUT', out)):
+        if value is not None:
+            cfp.set_config_hashes({key: value})
+            flags.write_plane(flags_dir, path, name, np.zeros((4, 4), np.uint32), 'done')
+    cfp.set_config_hashes(None)
+
+
+def _flag_header(field, path):
+    return flags.read_header(field.filter_dir('f444w', work=True), path)
 
 
 def _write_uncal(field, rootname):
@@ -275,19 +290,16 @@ def test_a_step_switched_on_after_the_exposure_went_past_it_is_a_mismatch(config
     assert bad == [] and none
 
 
-def test_a_work_copy_made_with_bad_pixel_off_is_refreshed_when_it_is_switched_on(config, tmp_path):
+def test_flags_made_with_bad_pixel_off_are_reset_when_it_is_switched_on(config, tmp_path):
     field = _make_field(tmp_path, bad_pixel={'enabled': True})
     expected = nircam_config_hashes(config, field)
     _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
                     hashes=_process_hashes(expected))
-    (work,) = field.materialize_work('f444w')
-    with fits.open(work, mode='update') as hdul:      # outlier ran, bad_pixel never did
-        hdul[0].header['CFP_OUT'] = 'done'
-        hdul[0].header[cfp.hash_key('CFP_OUT')] = expected['CFP_OUT']
-        hdul.flush()
-    assert orchestrate._stale_work_copies(field, 'f444w', expected) == {os.path.basename(work)}
+    (path,) = field.prepare_flags('f444w')
+    _stamp_flags(field, path, out=expected['CFP_OUT'])   # outlier ran, bad_pixel never did
+    assert orchestrate._stale_flags(field, 'f444w', expected) == {os.path.basename(path)}
     off = dict(expected, CFP_BPIX=None)
-    assert orchestrate._stale_work_copies(field, 'f444w', off) == set()
+    assert orchestrate._stale_flags(field, 'f444w', off) == set()
 
 
 # --- combine: refuse what does not match ------------------------------------
@@ -355,88 +367,91 @@ def test_exposures_combine_would_quarantine_are_not_checked(config, tmp_path):
         _check(field, expected)
 
 
-def test_work_copies_from_another_combine_config_are_refreshed(config, tmp_path):
+def test_flag_files_record_the_config_hash_of_each_step(config, tmp_path):
+    field = _make_field(tmp_path)
+    path = _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'))
+    field.prepare_flags('f444w')
+    _stamp_flags(field, path, bpix='a' * 12, out='b' * 12)
+    assert cfp.get_hashes(_flag_header(field, path)) == {'CFP_BPIX': 'a' * 12, 'CFP_OUT': 'b' * 12}
+    # bad_pixel again: outlier saw the previous bad pixels, so its stamp and
+    # its hash both go
+    _stamp_flags(field, path, bpix='c' * 12)
+    flags.write_plane(field.filter_dir('f444w', work=True), path, 'BPIX',
+                      np.zeros((4, 4), np.uint32), 'done', drop=('OUT',))
+    hdr = _flag_header(field, path)
+    assert 'CFP_OUT' not in hdr and cfp.hash_key('CFP_OUT') not in hdr
+    # written with no hash active (an engine driven directly): no stale card
+    assert cfp.hash_key('CFP_BPIX') not in hdr
+    assert flags.clear_step(field.filter_dir('f444w', work=True), path, 'BPIX')
+    assert 'CFP_BPIX' not in _flag_header(field, path)
+
+
+def test_flags_from_another_combine_config_are_reset(config, tmp_path):
     field = _make_field(tmp_path, bad_pixel={'enabled': True})
     expected = nircam_config_hashes(config, field)
     assert expected['CFP_BPIX'] and expected['CFP_OUT']
-    canon = _write_exposure(
-        os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
-        hashes=_process_hashes(expected))
-    canon2 = _write_exposure(
-        os.path.join(field.filter_dir('f444w'), f'{_ROOT2}.fits'),
-        hashes=_process_hashes(expected))
-    work, work2 = field.materialize_work('f444w')
-    assert os.path.basename(work) == os.path.basename(canon)
+    for root in (_ROOT, _ROOT2):
+        _write_exposure(os.path.join(field.filter_dir('f444w'), f'{root}.fits'),
+                        hashes=_process_hashes(expected))
+    path, path2 = field.prepare_flags('f444w')
+    _stamp_flags(field, path, bpix=expected['CFP_BPIX'], out=expected['CFP_OUT'])
+    _stamp_flags(field, path2, bpix=expected['CFP_BPIX'], out='f' * 12)   # outlier config moved on
 
-    def _stamp(path, bpix, out):
-        with fits.open(path, mode='update') as hdul:
-            for key, value in (('CFP_BPIX', bpix), ('CFP_OUT', out)):
-                hdul[0].header[key] = 'done'
-                hdul[0].header[cfp.hash_key(key)] = value
-            hdul.flush()
+    stale = orchestrate._stale_flags(field, 'f444w', expected)
+    assert stale == {os.path.basename(path2)}
 
-    _stamp(work, expected['CFP_BPIX'], expected['CFP_OUT'])
-    _stamp(work2, expected['CFP_BPIX'], 'f' * 12)     # outlier config moved on
-
-    stale = orchestrate._stale_work_copies(field, 'f444w', expected)
-    assert stale == {os.path.basename(canon2)}
-
-    field.materialize_work('f444w', refresh=stale)
-    assert 'CFP_OUT' in fits.getheader(work, 0)       # kept: combine skips it
-    hdr2 = fits.getheader(work2, 0)                   # re-copied and re-primed
-    assert 'CFP_OUT' not in hdr2 and 'CFH_OUT' not in hdr2
+    field.prepare_flags('f444w', reset=stale)
+    assert 'CFP_OUT' in _flag_header(field, path)        # kept: combine skips it
+    hdr2 = _flag_header(field, path2)                     # reset: the steps run again
+    assert 'CFP_OUT' not in hdr2 and 'CFH_OUT' not in hdr2 and 'CFP_BPIX' not in hdr2
     assert set(NIRCAM_COMBINE_HASHED.values()) >= {'CFP_BPIX', 'CFP_OUT'}
 
 
 def _stale_combine_field(config, tmp_path):
-    """A field with two working copies, the second made under another outlier
-    config. Returns ``(field, work, work2)``."""
+    """A field with two exposures admitted to the combine, the second with
+    flags made under another outlier config. Returns ``(field, path, path2)``."""
     field = _make_field(tmp_path, bad_pixel={'enabled': True})
     expected = nircam_config_hashes(config, field)
     for root in (_ROOT, _ROOT2):
         _write_exposure(os.path.join(field.filter_dir('f444w'), f'{root}.fits'),
                         hashes=_process_hashes(expected))
-    work, work2 = field.materialize_work('f444w')
-    for path, out in ((work, expected['CFP_OUT']), (work2, 'f' * 12)):
-        with fits.open(path, mode='update') as hdul:
-            for key, value in (('CFP_BPIX', expected['CFP_BPIX']), ('CFP_OUT', out)):
-                hdul[0].header[key] = 'done'
-                hdul[0].header[cfp.hash_key(key)] = value
-            hdul.flush()
-    return field, work, work2
+    path, path2 = field.prepare_flags('f444w')
+    _stamp_flags(field, path, bpix=expected['CFP_BPIX'], out=expected['CFP_OUT'])
+    _stamp_flags(field, path2, bpix=expected['CFP_BPIX'], out='f' * 12)
+    return field, path, path2
 
 
-def test_a_standalone_resample_refuses_stale_work_copies(config, tmp_path, monkeypatch):
-    # Refreshing a working copy drops its outlier stamp, and a standalone
-    # resample does not run outlier again: it would drizzle only the copies
-    # that kept the stamp. So it refuses instead of refreshing.
-    field, work, work2 = _stale_combine_field(config, tmp_path)
+def test_a_standalone_resample_refuses_stale_flags(config, tmp_path, monkeypatch):
+    # Resetting a flag file drops its outlier stamp, and a standalone resample
+    # does not run outlier again: it would drizzle only the exposures that
+    # kept the stamp. So it refuses instead of resetting.
+    field, path, path2 = _stale_combine_field(config, tmp_path)
     ran = []
     monkeypatch.setattr(orchestrate, '_run_resample',
                         lambda *a, **kw: ran.append(kw.get('flags')))
 
     with pytest.raises(orchestrate.ConfigMismatchError, match='cfpipe nircam combine'):
         orchestrate.run_step('resample', field, config, filters=['f444w'])
-    assert not ran and 'CFP_OUT' in fits.getheader(work2, 0)   # nothing was touched
+    assert not ran and 'CFP_OUT' in _flag_header(field, path2)   # nothing was touched
 
-    # the override resamples them as they are, still without refreshing
+    # the override resamples them as they are, still without resetting
     orchestrate.run_step('resample', field, config, filters=['f444w'],
                          allow_config_mismatch=True)
     assert len(ran) == 1
-    assert fits.getheader(work2, 0)[cfp.hash_key('CFP_OUT')] == 'f' * 12
-    assert 'CFP_OUT' in fits.getheader(work, 0)
+    assert _flag_header(field, path2)[cfp.hash_key('CFP_OUT')] == 'f' * 12
+    assert 'CFP_OUT' in _flag_header(field, path)
 
 
-def test_stale_work_copies_follow_the_runs_subset(config, tmp_path, monkeypatch):
+def test_stale_flags_follow_the_runs_subset(config, tmp_path, monkeypatch):
     # a combine scoped to an epoch (or tile) reruns bad_pixel / outlier on that
-    # subset only. A stale copy outside it must keep its outlier stamp: nothing
-    # in this run would put it back, and the next resample of its own tile
-    # would silently leave the exposure out.
-    field, work, work2 = _stale_combine_field(config, tmp_path)
+    # subset only. Stale flags outside it must keep their outlier stamp:
+    # nothing in this run would put it back, and the next resample of that
+    # exposure's own tile would silently leave it out.
+    field, path, path2 = _stale_combine_field(config, tmp_path)
     expected = nircam_config_hashes(config, field)
     field.epochs = {'first': {'files': ['jw01727028001_04101_00003'], 'date_range': None}}
-    assert orchestrate._stale_work_copies(field, 'f444w', expected, epoch='first') == set()
-    assert orchestrate._stale_work_copies(field, 'f444w', expected) == {os.path.basename(work2)}
+    assert orchestrate._stale_flags(field, 'f444w', expected, epoch='first') == set()
+    assert orchestrate._stale_flags(field, 'f444w', expected) == {os.path.basename(path2)}
 
     seen = {}
     for name in ('apply_mask', 'spike_mask', 'bad_pixel', 'outlier'):
@@ -444,7 +459,7 @@ def test_stale_work_copies_follow_the_runs_subset(config, tmp_path, monkeypatch)
     monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: seen.update(kw))
     orchestrate.run_combine(field, config, filters=['f444w'], epoch='first')
     assert seen['epoch'] == 'first'
-    assert fits.getheader(work2, 0)[cfp.hash_key('CFP_OUT')] == 'f' * 12   # untouched
+    assert _flag_header(field, path2)[cfp.hash_key('CFP_OUT')] == 'f' * 12   # untouched
 
 
 def test_mixed_crds_or_jwst_versions_warn_and_do_not_refuse(config, tmp_path, capsys):
@@ -477,6 +492,7 @@ def test_bad_pixel_masks_are_rebuilt_under_a_new_config(tmp_path):
         dq[5, 5] = 1 if i == 0 else 0          # DO_NOT_USE in half the exposures
         fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(dq, name='DQ')]).writeto(path)
         exposures.append(path)
+    field.prepare_flags('f444w')               # the gate into the combine
     det = BP._detector_of(exposures[0])
     mask_path = os.path.join(field.bad_pixel_dir, f'fl_pixels_f444w_{det}.fits')
 

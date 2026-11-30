@@ -29,8 +29,23 @@ those stay as lazy imports inside the worker functions that need them. ``stcal``
 and ``snowblind`` are likewise absent: pre-importing cv2 into the forkserver
 helper risks the same half-built-pool deadlock there. (``spawn`` ignores the
 preload list entirely — each worker re-imports from scratch.)
+
+**macOS: workers run on jemalloc when it is installed.** The macOS allocator
+returns mid-sized blocks (about 4-8 MB, and many live smaller ones) to the
+kernel on every free, and that kernel path scales badly across processes:
+measured on the NIRCam ``bkg`` step, one exposure spends 2.6 s in the kernel
+alone and 18.7 s with 24 workers running, half of each worker's CPU time.
+With jemalloc loaded the step takes 23 s per exposure instead of 38 s at 24
+workers, output bit-identical. Importing this module therefore points
+``DYLD_INSERT_LIBRARIES`` at the environment's ``libjemalloc`` (conda-forge
+``jemalloc``; the installer adds it), which the spawned workers inherit; the
+parent process itself is not affected. Nothing happens when the library is not
+installed, when ``DYLD_INSERT_LIBRARIES`` is already set, or with
+``CAMPFIRE_JEMALLOC=0``. ``MallocMediumZone=0`` and mimalloc were tried and
+do not help.
 """
 
+import os
 import sys
 from functools import partial
 from multiprocessing import get_context
@@ -39,8 +54,38 @@ from time import sleep
 from campfire_pipeline.common.io import log
 
 
+def jemalloc_library(prefix=None):
+    """Path of the environment's jemalloc dylib, or ``None``."""
+    libdir = os.path.join(prefix or sys.prefix, 'lib')
+    for name in ('libjemalloc.2.dylib', 'libjemalloc.dylib'):
+        path = os.path.join(libdir, name)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def enable_jemalloc_for_workers(environ=None, platform=None, prefix=None):
+    """On macOS, make spawned workers load jemalloc (see the module docstring).
+
+    Returns the library path when this call set it, else ``None``.
+    """
+    environ = os.environ if environ is None else environ
+    if (platform or sys.platform) != 'darwin':
+        return None
+    if environ.get('CAMPFIRE_JEMALLOC', '1').strip().lower() in ('0', 'false', 'no', 'off'):
+        return None
+    if environ.get('DYLD_INSERT_LIBRARIES'):
+        return None
+    lib = jemalloc_library(prefix)
+    if lib is None:
+        return None
+    environ['DYLD_INSERT_LIBRARIES'] = lib
+    return lib
+
+
 if sys.platform == 'darwin':
     _MP_CTX = get_context('spawn')
+    enable_jemalloc_for_workers()
 else:
     _MP_CTX = get_context('forkserver')
     _MP_CTX.set_forkserver_preload([
