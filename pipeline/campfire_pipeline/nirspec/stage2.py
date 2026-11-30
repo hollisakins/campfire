@@ -311,7 +311,10 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
 
     if plot:
         stuck_dict = _stuck_table_to_dict(obs.stuck_closed_shutters)
+        # Sources that were skipped as nodata / all-stuck (or dropped by the
+        # grating/filter selection) have no canonical file: nothing to plot.
         plot_inputs = [files[files['source_id'] == sid] for sid in source_ids_processed]
+        plot_inputs = [f for f in plot_inputs if len(f) > 0]
         dispatch(plot_stage2a_results, plot_inputs, n_processes=n_processes,
                  stuck_shutters=stuck_dict)
 

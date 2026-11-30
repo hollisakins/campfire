@@ -442,6 +442,7 @@ def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filter
             ))
             plot_inputs = [files[files['source_id'] == sid]
                            for sid in affected_sids]
+            plot_inputs = [f for f in plot_inputs if len(f) > 0]
             dispatch(plot_stage2a_results, plot_inputs,
                      n_processes=processes, stuck_shutters=stuck_dict)
 
