@@ -25,8 +25,8 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common.parallel import dispatch as _dispatch
 from campfire_pipeline.config import (
-    NIRCAM_COMBINE_HASHED, NIRCAM_PROCESS_HASHED, get_nircam_step_config,
-    nircam_config_hashes,
+    NIRCAM_COMBINE_HASHED, NIRCAM_HASHED_STEPS, NIRCAM_PROCESS_HASHED,
+    _NIRCAM_STEP_ENABLED_DEFAULT, get_nircam_step_config, nircam_config_hashes,
 )
 
 from campfire_pipeline.nircam.status import StepStatus
@@ -105,6 +105,11 @@ def dispatch(func, tasks, **kwargs):
                      initargs=(cfp.config_hashes(),), **kwargs)
 
 
+# The CFP keys of the steps a config can switch on or off.
+_SWITCHABLE_KEYS = frozenset(
+    NIRCAM_HASHED_STEPS[name] for name in _NIRCAM_STEP_ENABLED_DEFAULT)
+
+
 class ConfigMismatchError(RuntimeError):
     """Combine was asked to use exposures whose config hashes do not match the
     current config (or that carry none) without the matching override."""
@@ -125,11 +130,23 @@ def _config_state(status, path, expected, keys):
     steps recorded on *path* whose hash differs from *expected* (including a
     step the config now switches off), and steps recorded with no hash at all
     (processed before config hashes existed). A step not recorded on *path* is
-    neither: it has simply not run yet.
+    neither when it has simply not run yet. It is a mismatch when the config
+    switches it on (:data:`_SWITCHABLE_KEYS`) and the exposure went past it: a
+    later step is recorded, so it was processed with the step off, and running
+    the step now would be out of order. That test is limited to the steps a
+    config can switch (a step that always runs can leave no card on a failure
+    it means to retry) and to exposures that carry hashes (older ones are
+    *unhashed* as a whole).
     """
     mismatched, unhashed = [], []
+    order = [k for _, k in CFP_STEPS if k]
+    hashed = any(status.has(path, k) and status.hash(path, k) is not None for k in keys)
     for key in keys:
         if not status.has(path, key):
+            if (hashed and key in _SWITCHABLE_KEYS and expected.get(key)
+                    and any(status.has(path, later)
+                            for later in order[order.index(key) + 1:])):
+                mismatched.append(key)
             continue
         got = status.hash(path, key)
         if got is None:
@@ -246,7 +263,11 @@ def _stale_work_copies(field, filtname, expected, announce=True):
         except OSError:
             continue
         hashes = cfp.get_hashes(hdr)
-        if any(k in hashes and hashes[k] != expected.get(k) for k in keys):
+        # ... or made with bad_pixel off and now it is on: the copy went past
+        # the step (outlier ran), so it is re-copied rather than patched.
+        skipped_bpix = (expected.get('CFP_BPIX') and 'CFP_BPIX' not in hdr
+                        and 'CFP_OUT' in hdr)
+        if skipped_bpix or any(k in hashes and hashes[k] != expected.get(k) for k in keys):
             stale.add(os.path.basename(path))
     if stale and announce:
         log(f"combine: {len(stale)} working cop(ies) for {filtname} were made "

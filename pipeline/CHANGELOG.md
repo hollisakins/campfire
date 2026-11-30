@@ -45,6 +45,9 @@ Release procedure: edit the `## Unreleased` section below, then run
     the current config (`--allow-config-mismatch` overrides) or that carry none because
     they were processed before the hashes existed (`--allow-unhashed`). **Every existing
     reduction needs `--allow-unhashed` until it is reprocessed.**
+    An exposure that went past a step the config has since switched on (jackknife,
+    diag_striping) counts as mismatched too; likewise a working copy made with bad_pixel
+    off is re-copied once it is switched on.
   - *`process` (without `--overwrite`) reprocesses* a mismatched exposure from its uncal
     file, so after a refused combine `cfpipe nircam process` redoes exactly what the config
     change touched. An exposure whose uncal is not on disk, or that carries no hashes, is

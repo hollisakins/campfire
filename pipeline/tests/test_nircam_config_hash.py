@@ -247,6 +247,49 @@ def test_a_step_that_has_not_run_is_not_a_mismatch(config, tmp_path):
         list(NIRCAM_PROCESS_HASHED.values())) == ([], [])
 
 
+def test_a_step_switched_on_after_the_exposure_went_past_it_is_a_mismatch(config, tmp_path):
+    # processed with diag_striping off (no CFP_DIAG), through to the preview;
+    # the field then switches it on. Without this the combine check passes and
+    # the manifest records a step that never ran.
+    off = _make_field(tmp_path)
+    done = {k: v for k, v in _process_hashes(nircam_config_hashes(config, off)).items()}
+    assert 'CFP_DIAG' not in done
+    path = _write_exposure(os.path.join(off.filter_dir('f444w'), f'{_ROOT}.fits'),
+                           hashes=done, stamps=['CFP_PREV'])
+    on = _make_field(tmp_path, diag_striping={'enabled': True})
+    expected = nircam_config_hashes(config, on)
+    assert expected['CFP_DIAG']
+    keys = list(NIRCAM_PROCESS_HASHED.values())
+    assert orchestrate._config_state(StepStatus.scan([path]), path, expected, keys) == (['CFP_DIAG'], [])
+    with pytest.raises(orchestrate.ConfigMismatchError, match='different config'):
+        _check(on, expected)
+
+    # still mid-process (nothing after the step has run): it will simply run
+    mid = _write_exposure(os.path.join(off.filter_dir('f444w'), f'{_ROOT2}.fits'), hashes=done)
+    assert orchestrate._config_state(StepStatus.scan([mid]), mid, expected, keys) == ([], [])
+
+    # an exposure from before the hashes existed stays "unhashed", not mismatched
+    old = _write_exposure(os.path.join(off.filter_dir('f444w'), f'{_ROOT}.fits'),
+                          stamps=['CFP_DET1', 'CFP_BKG', 'CFP_PREV'])
+    bad, none = orchestrate._config_state(StepStatus.scan([old]), old, expected, keys)
+    assert bad == [] and none
+
+
+def test_a_work_copy_made_with_bad_pixel_off_is_refreshed_when_it_is_switched_on(config, tmp_path):
+    field = _make_field(tmp_path, bad_pixel={'enabled': True})
+    expected = nircam_config_hashes(config, field)
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    hashes=_process_hashes(expected))
+    (work,) = field.materialize_work('f444w')
+    with fits.open(work, mode='update') as hdul:      # outlier ran, bad_pixel never did
+        hdul[0].header['CFP_OUT'] = 'done'
+        hdul[0].header[cfp.hash_key('CFP_OUT')] = expected['CFP_OUT']
+        hdul.flush()
+    assert orchestrate._stale_work_copies(field, 'f444w', expected) == {os.path.basename(work)}
+    off = dict(expected, CFP_BPIX=None)
+    assert orchestrate._stale_work_copies(field, 'f444w', off) == set()
+
+
 # --- combine: refuse what does not match ------------------------------------
 
 def _check(field, expected, **kw):

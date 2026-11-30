@@ -339,11 +339,22 @@ def field_changelog_since(client, field: str, since: str | None) -> list[dict]:
     def when(value):
         return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
 
-    rows = (client.table('deployments')
-            .select('id,deployed_at,published_at,changelog')
-            .eq('field', field).eq('status', 'published')
-            .not_.is_('changelog', 'null')
-            .order('id').execute().data or [])
+    # every entry, then the cutoff: a row cap applied first would keep the
+    # oldest ids and drop the recent changes
+    rows, start, page = [], 0, 1000
+    while True:
+        lo = start
+        got = retry_transient(
+            lambda: (client.table('deployments')
+                     .select('id,deployed_at,published_at,changelog')
+                     .eq('field', field).eq('status', 'published')
+                     .not_.is_('changelog', 'null')
+                     .order('id').range(lo, lo + page - 1).execute()),
+            what='the deploy changelog').data or []
+        rows.extend(got)
+        if len(got) < page:
+            break
+        start += page
     cutoff = when(since) if since else None
     out = []
     for r in rows:
