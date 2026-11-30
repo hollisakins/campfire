@@ -151,6 +151,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   `[nircam.outlier].implementation = "jwst"` or
   `[nircam.resample].implementation = "jwst"` (the previous package default)
   is now an error; remove the key.
+- **Stage 2a plotting no longer crashes on sources without a canonical file.** Sources skipped
+  as nodata or all-shutters-stuck (or excluded by the grating/filter selection) were still
+  handed to `plot_stage2a_results` with an empty table, tripping its "Can't plot multiple
+  sources" assertion. They are now dropped from the plot inputs (stage 2a and the
+  stuck-shutter detection plots in `cli.py`).
 
 ## v1.0.3 — 2026-11-23
 
