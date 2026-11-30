@@ -191,7 +191,11 @@ Release procedure: edit the `## Unreleased` section below, then run
     left as it is. `cfpipe nircam check` reports both groups per filter.
   - *Within combine*, a spike mask from a different config is recomputed, and working
     copies whose bad_pixel / outlier hashes no longer match are re-copied from their
-    canonicals so those steps run again.
+    canonicals so those steps run again. The per-detector bad-pixel masks carry the
+    bad_pixel hash too and are rebuilt under a new one (once for masks that predate it).
+    A standalone `cfpipe nircam resample` does not refresh working copies (it would drop
+    their outlier stamps without redoing outlier): it refuses and points at `combine`, or
+    resamples them as they are with `--allow-config-mismatch`.
   - *Manifest schema 2* (additive; `"schema": 2`). Per input: the canonical exposure
     identity (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE of the deployed file, where
     `file_hash` stays the combine working copy's), `program`, `cal_ver`, `crds_ctx`. Per

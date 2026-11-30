@@ -233,7 +233,7 @@ def _check_combine_config(field, filters, status, expected, tiles=None,
         raise ConfigMismatchError("combine: " + " ".join(problems))
 
 
-def _stale_work_copies(field, filtname, expected):
+def _stale_work_copies(field, filtname, expected, announce=True):
     """Basenames of working copies whose bad_pixel / outlier config hashes no
     longer match, so :meth:`Field.materialize_work` re-copies them and the
     ensemble steps run again under the current config."""
@@ -248,7 +248,7 @@ def _stale_work_copies(field, filtname, expected):
         hashes = cfp.get_hashes(hdr)
         if any(k in hashes and hashes[k] != expected.get(k) for k in keys):
             stale.add(os.path.basename(path))
-    if stale:
+    if stale and announce:
         log(f"combine: {len(stale)} working cop(ies) for {filtname} were made "
             f"under a different bad_pixel / outlier config; refreshing them")
     return stale
@@ -1396,11 +1396,28 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         # A standalone combine ensemble step needs the working copies present
         # and primed (canonical -> work, CFMASK -> DO_NOT_USE) before it runs.
         if step_name in _COMBINE_WORK_STEPS:
+            refresh = _stale_work_copies(field, filt, expected,
+                                         announce=step_name != 'resample')
+            if step_name == 'resample' and refresh:
+                # Refreshing a working copy drops its bad_pixel / outlier
+                # stamps, and a standalone resample does not run those steps
+                # again: it would drizzle only the copies that kept their
+                # outlier stamp (or none). So it never refreshes here.
+                msg = (f"{len(refresh)} working cop(ies) for {filt} were made "
+                       f"under a different bad_pixel / outlier config")
+                if not allow_config_mismatch:
+                    raise ConfigMismatchError(
+                        f"resample: {msg}. Run `cfpipe nircam combine --field "
+                        f"{field.name}` to redo those steps and resample, or "
+                        f"pass --allow-config-mismatch to resample them as "
+                        f"they are.")
+                log(f"resample: WARNING — {msg}; resampling them as they are "
+                    f"(--allow-config-mismatch)")
+                refresh = set()
             field.materialize_work(filt, status=status, overwrite=overwrite,
                                    exclude_not_aligned=exclude_not_aligned,
                                    fuse_spike=_spike_fuse(field, config),
-                                   refresh=_stale_work_copies(
-                                       field, filt, expected))
+                                   refresh=refresh)
         if step_name == 'resample':
             reduction_version = _resolve_reduction_version(config)
             _run_resample(field, config, filt, n_processes, overwrite,

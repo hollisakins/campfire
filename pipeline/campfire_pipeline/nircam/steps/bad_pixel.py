@@ -79,6 +79,15 @@ def _detector_of(exposure_path):
     return base.rsplit('_', 1)[-1]
 
 
+def _mask_hash(path):
+    """The bad_pixel config hash a mask reference file was built under, or
+    None when it carries none (built before the hash existed) or is unreadable."""
+    try:
+        return fits.getheader(path, 0).get(cfp.hash_key('CFP_BPIX'))
+    except OSError:
+        return None
+
+
 def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
                           overwrite=False):
     """Stack DQ arrays from each detector and write bad-pixel reference files.
@@ -102,9 +111,18 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
         os.path.join(field.bad_pixel_dir, f'fl_pixels_{filtname}_{det}.fits')
         for det in detectors
     ]
+    # The masks are the thresholded product, so they are only reusable under
+    # the config they were built with: each carries the bad_pixel config hash,
+    # and one built under another config (or before the hash existed) is
+    # rebuilt. Without that, a changed threshold would refresh the working
+    # copies and then stamp them with the new hash over the old masks.
+    want = cfp.config_hashes().get('CFP_BPIX')
     if not overwrite and all(os.path.exists(f) for f in target_files):
-        log(f"Bad pixel masks for {filtname} exist; skipping build")
-        return
+        if want is None or all(_mask_hash(f) == want for f in target_files):
+            log(f"Bad pixel masks for {filtname} exist; skipping build")
+            return
+        log(f"Bad pixel masks for {filtname} were built under a different "
+            f"bad_pixel config; rebuilding them")
 
     log(f"Building bad pixel masks for {filtname} from "
         f"{len(exposure_files)} exposures (threshold={threshold:.2f}, "
@@ -151,10 +169,15 @@ def build_bad_pixel_masks(filtname, exposure_files, field, step_config,
             mask = (frac >= threshold).astype(np.float32)
         else:
             mask = np.zeros_like(arr)
+        header = fits.Header()
+        if want is not None:
+            header[cfp.hash_key('CFP_BPIX')] = (
+                want, 'bad_pixel config hash the mask was built under')
         fits.writeto(
             os.path.join(field.bad_pixel_dir,
                          f'fl_pixels_{filtname}_{det}.fits'),
             mask,
+            header=header,
             overwrite=True,
         )
 

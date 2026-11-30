@@ -321,6 +321,86 @@ def test_work_copies_from_another_combine_config_are_refreshed(config, tmp_path)
     assert set(NIRCAM_COMBINE_HASHED.values()) >= {'CFP_BPIX', 'CFP_OUT'}
 
 
+def _stale_combine_field(config, tmp_path):
+    """A field with two working copies, the second made under another outlier
+    config. Returns ``(field, work, work2)``."""
+    field = _make_field(tmp_path, bad_pixel={'enabled': True})
+    expected = nircam_config_hashes(config, field)
+    for root in (_ROOT, _ROOT2):
+        _write_exposure(os.path.join(field.filter_dir('f444w'), f'{root}.fits'),
+                        hashes=_process_hashes(expected))
+    work, work2 = field.materialize_work('f444w')
+    for path, out in ((work, expected['CFP_OUT']), (work2, 'f' * 12)):
+        with fits.open(path, mode='update') as hdul:
+            for key, value in (('CFP_BPIX', expected['CFP_BPIX']), ('CFP_OUT', out)):
+                hdul[0].header[key] = 'done'
+                hdul[0].header[cfp.hash_key(key)] = value
+            hdul.flush()
+    return field, work, work2
+
+
+def test_a_standalone_resample_refuses_stale_work_copies(config, tmp_path, monkeypatch):
+    # Refreshing a working copy drops its outlier stamp, and a standalone
+    # resample does not run outlier again: it would drizzle only the copies
+    # that kept the stamp. So it refuses instead of refreshing.
+    field, work, work2 = _stale_combine_field(config, tmp_path)
+    ran = []
+    monkeypatch.setattr(orchestrate, '_run_resample',
+                        lambda *a, **kw: ran.append(kw.get('flags')))
+
+    with pytest.raises(orchestrate.ConfigMismatchError, match='cfpipe nircam combine'):
+        orchestrate.run_step('resample', field, config, filters=['f444w'])
+    assert not ran and 'CFP_OUT' in fits.getheader(work2, 0)   # nothing was touched
+
+    # the override resamples them as they are, still without refreshing
+    orchestrate.run_step('resample', field, config, filters=['f444w'],
+                         allow_config_mismatch=True)
+    assert len(ran) == 1
+    assert fits.getheader(work2, 0)[cfp.hash_key('CFP_OUT')] == 'f' * 12
+    assert 'CFP_OUT' in fits.getheader(work, 0)
+
+
+def test_bad_pixel_masks_are_rebuilt_under_a_new_config(tmp_path):
+    from campfire_pipeline.nircam.steps import bad_pixel as BP
+
+    field = _make_field(tmp_path)
+    os.makedirs(field.bad_pixel_dir, exist_ok=True)
+    exposures = []
+    for i, root in enumerate((_ROOT, _ROOT2)):
+        path = os.path.join(field.filter_dir('f444w'), f'{root}.fits')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        dq = np.zeros((2048, 2048), np.uint32)
+        dq[5, 5] = 1 if i == 0 else 0          # DO_NOT_USE in half the exposures
+        fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(dq, name='DQ')]).writeto(path)
+        exposures.append(path)
+    det = BP._detector_of(exposures[0])
+    mask_path = os.path.join(field.bad_pixel_dir, f'fl_pixels_f444w_{det}.fits')
+
+    cfp.set_config_hashes({'CFP_BPIX': 'a' * 12})
+    BP.build_bad_pixel_masks('f444w', exposures, field, {'threshold': 0.8})
+    assert fits.getdata(mask_path)[5, 5] == 0
+    assert fits.getheader(mask_path)[cfp.hash_key('CFP_BPIX')] == 'a' * 12
+
+    # same config: reused, not rebuilt
+    before = os.stat(mask_path).st_mtime_ns
+    BP.build_bad_pixel_masks('f444w', exposures, field, {'threshold': 0.8})
+    assert os.stat(mask_path).st_mtime_ns == before
+
+    # a new threshold is a new hash: the cached masks are not applied under it
+    cfp.set_config_hashes({'CFP_BPIX': 'b' * 12})
+    BP.build_bad_pixel_masks('f444w', exposures, field, {'threshold': 0.4})
+    assert fits.getdata(mask_path)[5, 5] == 1
+    assert fits.getheader(mask_path)[cfp.hash_key('CFP_BPIX')] == 'b' * 12
+
+    # masks from before the hash existed are rebuilt once, then reused
+    with fits.open(mask_path, mode='update') as hdul:
+        del hdul[0].header[cfp.hash_key('CFP_BPIX')]
+        hdul[0].data[5, 5] = 0
+        hdul.flush()
+    BP.build_bad_pixel_masks('f444w', exposures, field, {'threshold': 0.4})
+    assert fits.getdata(mask_path)[5, 5] == 1
+
+
 # --- the hashes reach worker processes --------------------------------------
 
 @pytest.mark.parametrize('n_processes', [1, 2])
