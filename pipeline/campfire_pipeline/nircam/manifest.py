@@ -574,8 +574,9 @@ def write_manifest(manifest, manifest_dir_or_path):
         os.makedirs(manifest_dir_or_path, exist_ok=True)
         path = os.path.join(manifest_dir_or_path, f'{manifest["mosaic_name"]}_manifest.json')
     # Atomic: a crash mid-write must not leave a truncated manifest for the
-    # staleness checks and the deploy to trip over.
-    tmp = path + '.tmp'
+    # staleness checks and the deploy to trip over. The temporary name is
+    # hidden so that a leftover one is not read as a mosaic product.
+    tmp = os.path.join(os.path.dirname(path), f'.{os.path.basename(path)}.tmp')
     with open(tmp, 'w') as fp:
         json.dump(manifest, fp, indent=2)
     os.replace(tmp, path)

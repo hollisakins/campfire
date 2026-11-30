@@ -165,7 +165,7 @@ def test_schema2_manifest_passes_the_same_staleness_checks(tmp_path):
     _, work = _inputs(field)
     path = str(tmp_path / f'{_NAME}_manifest.json')
     M.write_manifest(_create(field, work), path)
-    assert not os.path.exists(path + '.tmp')          # atomic write
+    assert not [n for n in os.listdir(str(tmp_path)) if n.endswith('.tmp')]   # atomic write
     changed, _ = M.check_inputs_changed(path, [work])
     assert not changed
     assert not M.check_config_changed(path, {'resample': {}}, '30mas')
@@ -185,7 +185,7 @@ def test_record_outputs_lists_what_is_on_disk(tmp_path):
 
 def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, monkeypatch):
     import types
-    from campfire_layout import parse_relpath
+    from campfire_layout import LayoutError, parse_relpath
     from campfire_pipeline.nircam import orchestrate as O
 
     refcat_dir = tmp_path / 'reference' / 'nircam' / 'cosmos' / 'astrom_cats'
@@ -203,7 +203,8 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     sha1 = O._file_sha256(str(refcat_dir / 'gaia_cosmos.fits'))
     assert cat['sha256'] == sha1 and cat['copy'] == f'astrom_cat_{sha1[:12]}_gaia_cosmos.fits'
     copy = products / cat['copy']
-    assert copy.read_bytes() == b'catalog v1' and not os.path.exists(str(copy) + '.tmp')
+    assert copy.read_bytes() == b'catalog v1'
+    assert not [n for n in os.listdir(products) if n.endswith('.tmp')]
     # the copy is a product the layout knows, distinct from the reference-tree input
     parsed = parse_relpath('products/nircam/cosmos/' + cat['copy'])
     assert parsed.product_type == 'nircam_align_catalog'
@@ -219,6 +220,36 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     assert cat2['copy'] != cat['copy'] and cat2['sha256'] == O._file_sha256(str(products / cat2['copy']))
     assert (products / cat2['copy']).read_bytes() == b'catalog v2!'
     assert copy.read_bytes() == b'catalog v1'
+
+    # The manifest names the catalog the exposures were aligned to, which is
+    # not always the configured one: here they were solved against v1 and the
+    # file has since become v2, with align not run again.
+    def _aligned(name, rc):
+        path = tmp_path / name
+        prim = fits.PrimaryHDU()
+        prim.header['CFP_ALGN'] = f'dof=shift n=40 rc={rc}'
+        prim.writeto(path, overwrite=True)
+        return str(path)
+
+    old = _aligned('a.fits', sha1[:8])
+    rec = O._alignment_record(field, {}, 'f444w', [old])
+    assert rec['catalogs'] == [{'name': 'gaia_cosmos.fits', 'sha256': sha1, 'copy': cat['copy']}]
+    # some re-solved, some not: both catalogs
+    new = _aligned('b.fits', cat2['sha256'][:8])
+    both = O._alignment_record(field, {}, 'f444w', [old, new])['catalogs']
+    assert sorted(c['copy'] for c in both) == sorted([cat['copy'], cat2['copy']])
+    # all on the configured catalog: just that one
+    assert O._alignment_record(field, {}, 'f444w', [new])['catalogs'] == [cat2]
+    # a catalog with no copy left is recorded by its short hash
+    gone = O._alignment_record(field, {}, 'f444w', [_aligned('c.fits', 'deadbeef')])
+    assert gone['catalogs'] == [{'name': None, 'sha256': None, 'copy': None, 'rc': 'deadbeef'}]
+    # temporary names are not products
+    for stray in ('products/nircam/cosmos/.' + cat['copy'] + '.tmp',
+                  f'products/nircam/cosmos/f444w/.{_NAME}_manifest.json.tmp'):
+        try:
+            assert parse_relpath(stray) is None
+        except LayoutError:
+            pass
 
     # jhat's per-filter catalog; a catalog that is not on disk records no copy
     steps['align'] = {'enabled': False}

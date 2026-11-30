@@ -722,6 +722,8 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         draft=draft,
         products=products,
         tiles=list(tiles) if tiles else [],
+        whole_field=('mosaics' in want and not tiles
+                     and set(filters) == set(available)),
         warnings=warnings,
         fits_keys={t.r2_key for t in fits_tasks},
     )
@@ -748,7 +750,8 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     """Carry out a confirmed field plan: deployment, one upload, catalog, summary.
     *changelog* is recorded on the deployment row."""
     from campfire.deploy.push import plan_remote_push, registration_flusher
-    from campfire.deploy.registry import set_active_deployment
+    from campfire.deploy.registry import (
+        set_active_deployment, supersede_unused_align_catalogs)
 
     field, draft = plan.field, plan.draft
     user_id = get_user_id_from_token(config)
@@ -836,6 +839,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     planned_mosaics = {t.r2_key for t in push_plan.to_upload} & mosaic_keys
     failed_mosaics = planned_mosaics - uploaded
     manifests_uploaded: set[str] = set()
+    manifests_to_send: list = []
     manifest_rows: dict = {}
     if plan.manifest_pairs:
         manifest_plan, manifest_rows = plan_remote_push(
@@ -922,12 +926,27 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
         # A manifest that was not sent (unchanged, or held back) follows its
         # mosaic to the new deployment, so it stays visible and is frozen with
         # it. Not past a mosaic whose upload failed: that one stays where it is.
+        # Nor one whose own upload failed: the cloud copy describes the mosaic
+        # this deploy replaced, so it stays behind until a re-run sends it.
         kept_manifests = {t.r2_key for t, keys in plan.manifest_pairs
                           if t.r2_key in manifest_rows and not (keys & failed_mosaics)
-                          } - manifests_uploaded
+                          } - {t.r2_key for t in manifests_to_send}
         repoint = sorted((unchanged_keys - uploaded) | kept_manifests)
         if repoint:
             set_active_deployment(client, repoint, deployment_id)
+
+        # Alignment catalog copies no manifest of the field names any more (the
+        # field was re-aligned to another catalog) leave the live registry, so
+        # a later release does not list a catalog none of its mosaics used.
+        # Only when this deploy carried every mosaic and all of it landed:
+        # otherwise a mosaic it did not send may still name the old copy.
+        catalog_keys = {t.r2_key for g in plan.file_groups
+                        if g.label == 'Alignment catalogs' for t in g.tasks}
+        if plan.whole_field and catalog_keys and not n_failed:
+            n_dropped = supersede_unused_align_catalogs(client, field, catalog_keys)
+            if n_dropped:
+                print(f"  {n_dropped:,} alignment catalog cop{'y' if n_dropped == 1 else 'ies'} "
+                      f"no longer used by any mosaic: marked superseded")
 
     # Field registry: the fields.toml config + deploy-computed survey area
     # (issue #303), latest_deployment_id pointing here. Best-effort: a missing

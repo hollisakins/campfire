@@ -295,6 +295,9 @@ class NircamDeployPlan:
     # tiles the mosaics are narrowed to (empty: every tile)
     products: list[str] = field(default_factory=lambda: ['mosaics', 'exposures', 'expmaps'])
     tiles: list[str] = field(default_factory=list)
+    # Every mosaic of the field is in this deploy (no filter or tile narrowing):
+    # only then does the plan know every alignment catalog the field still uses.
+    whole_field: bool = False
 
     warnings: list[str] = field(default_factory=list)
 

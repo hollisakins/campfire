@@ -13,7 +13,10 @@ SET statement_timeout = '60s';
 --    dr_freeze_job lists both with a field's products.
 --  * a retired release is readable wherever a published one is.
 -- Generated from supabase/schemas/ by pg-delta. Hand-written: the two widened
--- CHECKs on large tables are added NOT VALID and validated separately, and the
+-- CHECKs on large tables (dr_manifest, storage_objects) are dropped and added
+-- back NOT VALID next to each other near the end, so their tables are locked
+-- for a few quick statements and not for the whole migration; the next
+-- migration validates them, in its own transaction. Also hand-written: the
 -- backfill at the end (DML is not declarative).
 
 SET local check_function_bodies = off;
@@ -29,14 +32,8 @@ DROP POLICY "reader_select_dr_releases" ON "public"."dr_releases";
 ALTER TABLE "public"."deploy_events"
   DROP CONSTRAINT "deploy_events_action_check";
 
-ALTER TABLE "public"."dr_manifest"
-  DROP CONSTRAINT "dr_manifest_byte_state_check";
-
 ALTER TABLE "public"."dr_releases"
   DROP CONSTRAINT "dr_releases_state_check";
-
-ALTER TABLE "public"."storage_objects"
-  DROP CONSTRAINT "storage_objects_product_type_check";
 
 DROP FUNCTION "public"."dr_enqueue_freeze"(text, jsonb, text, boolean);
 
@@ -1751,12 +1748,10 @@ ALTER TABLE "public"."deployments"
   ADD CONSTRAINT "deployments_changelog_check" CHECK (((changelog IS NULL) OR ((char_length(changelog) >= 1) AND (char_length(changelog) <= 2000))));
 
 ALTER TABLE "public"."dr_manifest"
-  ADD CONSTRAINT "dr_manifest_byte_state_check" CHECK ((byte_state = ANY (ARRAY['pending'::text, 'copied'::text, 'stamped'::text, 'failed'::text, 'retired'::text]))) NOT VALID;
+  DROP CONSTRAINT "dr_manifest_byte_state_check";
 
--- Validated separately: the check only widens the allowed set, and VALIDATE
--- scans under a lock that does not block reads or writes.
 ALTER TABLE "public"."dr_manifest"
-  VALIDATE CONSTRAINT "dr_manifest_byte_state_check";
+  ADD CONSTRAINT "dr_manifest_byte_state_check" CHECK ((byte_state = ANY (ARRAY['pending'::text, 'copied'::text, 'stamped'::text, 'failed'::text, 'retired'::text]))) NOT VALID;
 
 ALTER TABLE "public"."dr_releases"
   ADD CONSTRAINT "dr_releases_scope_check" CHECK (((scope IS NULL) OR ((scope = 'nirspec'::text) AND (field IS NULL)) OR ((scope = 'nircam'::text) AND (field IS NOT NULL))));
@@ -1766,6 +1761,9 @@ ALTER TABLE "public"."dr_releases"
     CHECK
     ((state = ANY (ARRAY['draft'::text, 'freezing'::text, 'frozen'::text, 'failed'::text, 'exporting'::text, 'exported'::text, 'copying'::text, 'ready'::text, 'purging'::text,
     'published'::text, 'withdrawn'::text, 'retired'::text])));
+
+ALTER TABLE "public"."storage_objects"
+  DROP CONSTRAINT "storage_objects_product_type_check";
 
 ALTER TABLE "public"."storage_objects"
   ADD CONSTRAINT "storage_objects_product_type_check"
@@ -1794,10 +1792,6 @@ ALTER TABLE "public"."storage_objects"
     'nirspec_stuck_shutters'::text,
     'nirspec_bkg_override'::text, 'nircam_mask'::text, 'nircam_astrom_cat'::text, 'nircam_bad_pixel'::text, 'nircam_flat'::text, 'nircam_wisp'::text])))
     NOT VALID;
-
--- As above, for the registry.
-ALTER TABLE "public"."storage_objects"
-  VALIDATE CONSTRAINT "storage_objects_product_type_check";
 
 CREATE INDEX idx_dr_releases_field_published ON public.dr_releases USING btree (field, published_at)
   WHERE (field IS NOT NULL);

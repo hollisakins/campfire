@@ -60,18 +60,26 @@ Release procedure: edit the `## Unreleased` section below, then run
     bad_pixel hash too and are rebuilt under a new one (once for masks that predate it).
     A standalone `cfpipe nircam resample` does not refresh working copies (it would drop
     their outlier stamps without redoing outlier): it refuses and points at `combine`, or
-    resamples them as they are with `--allow-config-mismatch`.
+    resamples them as they are with `--allow-config-mismatch`. A `--tiles` / `--epoch` run
+    refreshes only the working copies of its own exposures; the rest keep their stamps
+    until the combine that covers them.
+  - *Mixed CRDS contexts or `jwst` versions* among a combine's inputs are reported as a
+    warning, never refused, and neither is part of the config hashes: whether a difference
+    matters for NIRCam imaging is the reducer's call. The manifest records both per input.
   - *Manifest schema 2* (additive; `"schema": 2`). Per input: the canonical exposure
     identity (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE of the deployed file, where
     `file_hash` stays the combine working copy's), `program`, `cal_ver`, `crds_ctx`. Per
     mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
     NIRCam `config` and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
-    it was drizzled onto), `software` versions, the `alignment` catalog (name and sha256),
+    it was drizzled onto), `software` versions, the `alignment` catalog (name and sha256;
+    for align, the catalog the input exposures say they were solved against, which is not
+    always the one configured now),
     `outputs` (file names and sizes, recorded after bkgsub and the split), the combine
     `flags`, and an `identity` hash over inputs, config hashes and tile WCS. Every schema-1
     key keeps its name and meaning, so no tile goes stale and schema-1 manifests still
     load. `pipeline_version` now honours the `[pipeline].version` override, like
-    `CMPFRVER`. Manifests are written atomically.
+    `CMPFRVER`. Manifests are written atomically, through a hidden temporary file that
+    is not read as a product if a crash leaves it behind.
 
 ### Infrastructure
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric

@@ -350,15 +350,22 @@ def test_live_run_is_one_upload_pass(fake_field, remote_stubs, monkeypatch, caps
 # Mosaic manifests: sent after their mosaics, on what actually landed
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('mosaic_fails', [False, True])
-def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, mosaic_fails):
+@pytest.mark.parametrize('fails', [None, 'mosaic', 'manifest'])
+def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
+    import json
+
     import campfire.deploy.fields as fields
     import campfire.deploy.push as push
     import campfire.deploy.registry as reg
+    mosaic_fails = fails == 'mosaic'
 
-    # each mosaic base has a manifest on disk
+    # each mosaic base has a manifest on disk, naming the catalog copy in use
+    prod = fake_field.mosaics[0]['path'].parent.parent
+    _touch(prod / 'astrom_cat_aaaaaaaaaaaa_gaia.fits')
     for m in fake_field.mosaics:
-        m['manifest_path'] = _touch(m['path'].parent / f"{m['mosaic_name']}_manifest.json")
+        m['manifest_path'] = m['path'].parent / f"{m['mosaic_name']}_manifest.json"
+        m['manifest_path'].write_text(json.dumps({'alignment': {'catalogs': [
+            {'name': 'gaia.fits', 'copy': 'astrom_cat_aaaaaaaaaaaa_gaia.fits'}]}}))
     T0, T1 = '2026-11-01T00:00:00+00:00', '2026-11-02T00:00:00+00:00'
 
     def fake_plan_remote_push(client, store, tasks, **kw):
@@ -383,7 +390,8 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, mosaic_
         passes.append([t.r2_key for t in tasks])
         failed = 0
         for t in tasks:
-            if mosaic_fails and t.r2_key.endswith('mosaic_f444w_sci.fits.gz'):
+            if (mosaic_fails and t.r2_key.endswith('mosaic_f444w_sci.fits.gz')) or (
+                    fails == 'manifest' and t.r2_key.endswith('_manifest.json')):
                 failed += 1
                 continue
             succeeded_out.add(t.r2_key)
@@ -416,6 +424,9 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, mosaic_
     monkeypatch.setattr(nc, '_upsert_exposures', lambda *a: 0)
     monkeypatch.setattr(nc, '_upsert_nircam_images', lambda client, rows: len(rows))
     monkeypatch.setattr(reg, 'set_active_deployment', lambda client, keys, dep: repointed.extend(keys))
+    kept_catalogs = []
+    monkeypatch.setattr(reg, 'supersede_unused_align_catalogs',
+                        lambda client, field, keep: kept_catalogs.append(sorted(keep)) or 0)
     monkeypatch.setattr(fields, 'upsert_field_on_deploy', lambda *a: True)
     monkeypatch.setattr(nc, 'log_deploy_event', lambda *a, **k: None)
     monkeypatch.setattr(nc, 'mark_deployment_completed', lambda *a: calls.append('complete'))
@@ -436,9 +447,48 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, mosaic_
         assert len(passes) == 1
         assert manifest('f444w') not in repointed
         assert calls == []
+    elif fails == 'manifest':
+        # the mosaic landed and its manifest did not: the cloud's manifest
+        # describes the mosaic that was replaced, so it is not moved either
+        assert passes[1] == [manifest('f444w')]
+        assert manifest('f444w') not in repointed
+        assert calls == []
     else:
         assert passes[1] == [manifest('f444w')]
         assert manifest('f444w') not in repointed
         assert calls == ['complete']
     # the unchanged mosaic's manifest is held back and follows it to the new deployment
     assert manifest('f115w') in repointed
+    # catalog copies the field stopped using are dropped only by a whole-field
+    # deploy in which everything landed
+    if fails:
+        assert kept_catalogs == []
+    else:
+        assert len(kept_catalogs) == 1 and len(kept_catalogs[0]) == 1
+        assert kept_catalogs[0][0].endswith('/astrom_cat_aaaaaaaaaaaa_gaia.fits')
+
+
+def test_a_narrowed_deploy_is_not_the_whole_field(fake_field):
+    assert nc._build_nircam_plan('demo', None, draft=False).whole_field
+    assert not nc._build_nircam_plan('demo', ['f444w'], draft=False).whole_field
+    assert not nc._build_nircam_plan('demo', None, draft=False, tiles=['t1']).whole_field
+    assert not nc._build_nircam_plan('demo', None, draft=False, products=['exposures']).whole_field
+
+
+def test_unused_alignment_catalog_copies_are_superseded():
+    from campfire.deploy.registry import supersede_unused_align_catalogs
+    from .fakes import FakePostgrest
+
+    def row(i, key, **kw):
+        return {'id': i, 'storage_key': key, 'field': 'demo', 'root': 'live',
+                'product_type': 'nircam_align_catalog', 'status': 'active', **kw}
+
+    rows = [row(1, 'nircam/demo/astrom_cat_aaaaaaaaaaaa_gaia.fits'),
+            row(2, 'nircam/demo/astrom_cat_bbbbbbbbbbbb_gaia.fits'),
+            row(3, 'nircam/other/astrom_cat_cccccccccccc_gaia.fits', field='other'),
+            row(4, 'nircam/demo/demo_layout.png', product_type='nircam_layout')]
+    client = FakePostgrest({'storage_objects': rows})
+    n = supersede_unused_align_catalogs(client, 'demo', {rows[1]['storage_key']})
+    assert n == 1
+    assert [r['status'] for r in rows] == ['superseded', 'active', 'active', 'active']
+    assert supersede_unused_align_catalogs(client, 'demo', {rows[1]['storage_key']}) == 0

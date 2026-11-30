@@ -350,6 +350,29 @@ def set_active_deployment(client, keys: list[str], deployment_id: int) -> int:
     return len(keys)
 
 
+def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str]) -> int:
+    """Mark a field's live alignment catalog copies outside *keep_keys* as
+    superseded; returns how many.
+
+    A copy is named by its content (``astrom_cat_<sha12>_<name>``), so a field
+    re-aligned to another catalog registers a new key and the old row would
+    stay active for good; a release freeze takes every active field row. The
+    bytes stay in the bucket, and releases that already froze the old copy keep
+    their archived one. A key that comes back is registered active again.
+    """
+    resp = (client.table('storage_objects')
+            .select('id, storage_key')
+            .eq('field', field).eq('product_type', 'nircam_align_catalog')
+            .eq('root', 'live').eq('status', 'active')
+            .execute())
+    stale = [r['id'] for r in (resp.data or []) if r['storage_key'] not in keep_keys]
+    if stale:
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', stale).eq('status', 'active').execute())
+    return len(stale)
+
+
 def backfill_wcs_hashes(client, pairs: list[tuple[str, str]]) -> int:
     """Record ``wcs_hash`` on legacy rows the push planner proved unchanged.
 

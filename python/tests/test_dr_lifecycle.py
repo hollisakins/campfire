@@ -232,7 +232,7 @@ def test_a_realigned_field_asks_before_releasing_a_minor(monkeypatch):
 
 
 def test_a_resumed_release_is_not_compared_or_refrozen(monkeypatch):
-    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'copying'},
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'version_label': 'v1.3', 'state': 'copying'},
                      previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:a'})
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
     assert res.exit_code == 0, res.output
@@ -242,11 +242,36 @@ def test_a_resumed_release_is_not_compared_or_refrozen(monkeypatch):
 def test_a_release_resumed_before_archiving_is_compared_again(monkeypatch):
     # the freeze landed but the first run stopped before (or declined) the
     # comparison: a resume must not skip it
-    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'frozen'},
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'version_label': 'v1.3', 'state': 'frozen'},
                      previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:a'})
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
     assert res.exit_code == 1 and 'nothing changed since COSMOS-v1.2' in res.output
     assert steps.order == [('purge', 'cosmos-v1.3')]
+
+
+def test_release_of_an_already_published_tag_says_so(monkeypatch):
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'version_label': 'v1.3',
+                                           'scope': 'nircam', 'field': 'cosmos', 'state': 'published'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 0 and 'already published' in res.output
+    assert steps.order == []
+
+
+def test_release_refuses_a_tag_frozen_by_the_older_commands(monkeypatch):
+    # `dr freeze` / `dr build` leave no version label, and past `frozen` the
+    # comparison with the previous release would be skipped
+    for state in ('frozen', 'copying', 'ready'):
+        steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': state},
+                         previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'})
+        res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+        assert res.exit_code == 1 and 'not frozen by `dr release`' in res.output
+        assert steps.order == []
+    # a failed freeze is simply frozen again, with the version
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'failed'},
+                     previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 0, res.output
+    assert steps.order[0][:4] == ('freeze', 'cosmos-v1.3', ('nircam/cosmos',), 'v1.3')
 
 
 def test_manifest_hashes_leave_out_the_release_page_figures():
@@ -346,7 +371,7 @@ def test_default_notes_include_a_deploy_the_release_waited_for(monkeypatch):
 
 
 def test_a_resumed_field_release_does_not_need_the_changelog(monkeypatch):
-    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'copying'}, previous=PREV)
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'version_label': 'v1.3', 'state': 'copying'}, previous=PREV)
     monkeypatch.setattr(D, 'field_changelog_since', lambda *a: pytest.fail('read the changelog'))
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--yes')
     assert res.exit_code == 0, res.output

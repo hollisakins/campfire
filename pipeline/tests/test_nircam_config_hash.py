@@ -427,6 +427,43 @@ def test_a_standalone_resample_refuses_stale_work_copies(config, tmp_path, monke
     assert 'CFP_OUT' in fits.getheader(work, 0)
 
 
+def test_stale_work_copies_follow_the_runs_subset(config, tmp_path, monkeypatch):
+    # a combine scoped to an epoch (or tile) reruns bad_pixel / outlier on that
+    # subset only. A stale copy outside it must keep its outlier stamp: nothing
+    # in this run would put it back, and the next resample of its own tile
+    # would silently leave the exposure out.
+    field, work, work2 = _stale_combine_field(config, tmp_path)
+    expected = nircam_config_hashes(config, field)
+    field.epochs = {'first': {'files': ['jw01727028001_04101_00003'], 'date_range': None}}
+    assert orchestrate._stale_work_copies(field, 'f444w', expected, epoch='first') == set()
+    assert orchestrate._stale_work_copies(field, 'f444w', expected) == {os.path.basename(work2)}
+
+    seen = {}
+    for name in ('apply_mask', 'spike_mask', 'bad_pixel', 'outlier'):
+        monkeypatch.setitem(orchestrate._RUNNERS, name, lambda *a, **kw: None)
+    monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: seen.update(kw))
+    orchestrate.run_combine(field, config, filters=['f444w'], epoch='first')
+    assert seen['epoch'] == 'first'
+    assert fits.getheader(work2, 0)[cfp.hash_key('CFP_OUT')] == 'f' * 12   # untouched
+
+
+def test_mixed_crds_or_jwst_versions_warn_and_do_not_refuse(config, tmp_path, capsys):
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    cards = (('jwst_1400.pmap', '2.0.1'), ('jwst_1412.pmap', '2.0.1'))
+    for root, (ctx, ver) in zip((_ROOT, _ROOT2), cards):
+        path = _write_exposure(os.path.join(field.filter_dir('f444w'), f'{root}.fits'),
+                               hashes=_process_hashes(expected))
+        with fits.open(path, mode='update') as hdul:
+            hdul[0].header['CRDS_CTX'] = ctx
+            hdul[0].header['CAL_VER'] = ver
+            hdul.flush()
+    _check(field, expected)                       # not refused
+    out = capsys.readouterr().out
+    assert 'more than one CRDS context: jwst_1400.pmap (1), jwst_1412.pmap (1)' in out
+    assert 'jwst version' not in out              # one version: nothing to say
+
+
 def test_bad_pixel_masks_are_rebuilt_under_a_new_config(tmp_path):
     from campfire_pipeline.nircam.steps import bad_pixel as BP
 

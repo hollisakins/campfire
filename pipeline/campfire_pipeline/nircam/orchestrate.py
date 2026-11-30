@@ -14,6 +14,7 @@ remain in place for now but are not invoked from the new CLI.
 """
 
 import functools
+import glob
 import os
 import warnings
 import hashlib
@@ -215,14 +216,27 @@ def _check_combine_config(field, filters, status, expected, tiles=None,
     ``--include-unaligned``), exposures with no completed alignment are left
     out: :meth:`Field.materialize_work` keeps them out of the mosaic, so they
     are not its inputs.
+
+    Inputs calibrated under more than one CRDS context or ``jwst`` version are
+    reported, never refused: whether the difference matters for NIRCam imaging
+    is the reducer's call (see :func:`_warn_mixed_calibration`).
     """
     keys = list(NIRCAM_PROCESS_HASHED.values())
     mismatched, unhashed = {}, {}
+    calibration = {'CRDS_CTX': {}, 'CAL_VER': {}}
     for filt in filters:
         for path in field.get_exposure_files(filt, tiles=tiles, epoch=epoch):
-            if exclude_not_aligned and cfp.step_value(
-                    path, 'CFP_ALGN') in (None, cfp.NOT_ALIGNED):
+            try:
+                hdr = fits.getheader(path, 0)
+            except OSError:
+                hdr = None
+            if exclude_not_aligned and hdr is not None and cfp.step_value(
+                    hdr, 'CFP_ALGN') in (None, cfp.NOT_ALIGNED):
                 continue
+            for card, seen in calibration.items():
+                value = hdr.get(card) if hdr is not None else None
+                if value:
+                    seen[str(value)] = seen.get(str(value), 0) + 1
             bad, none = _config_state(status, path, expected, keys)
             if bad:
                 mismatched.setdefault(filt, []).append(path)
@@ -232,6 +246,7 @@ def _check_combine_config(field, filters, status, expected, tiles=None,
     def _summary(by_filter):
         return ', '.join(f'{f}: {len(v)}' for f, v in sorted(by_filter.items()))
 
+    _warn_mixed_calibration(calibration)
     problems = []
     if mismatched:
         msg = (f"{sum(map(len, mismatched.values()))} exposure(s) were "
@@ -258,14 +273,42 @@ def _check_combine_config(field, filters, status, expected, tiles=None,
         raise ConfigMismatchError("combine: " + " ".join(problems))
 
 
-def _stale_work_copies(field, filtname, expected, announce=True):
+def _warn_mixed_calibration(calibration):
+    """Log a warning when combine inputs carry more than one CRDS context or
+    ``jwst`` version. *calibration* maps a header card (``CRDS_CTX``,
+    ``CAL_VER``) to ``{value: exposure count}``.
+
+    A warning only. Neither value is part of the config hashes: most CRDS
+    context bumps do not touch the NIRCam imaging references, and a ``jwst``
+    patch release rarely changes pixels, so refusing (or reprocessing) on every
+    difference would cost far more than it protects. The manifest records both
+    per input, so the mix stays visible in the mosaic's record.
+    """
+    labels = {'CRDS_CTX': 'CRDS context', 'CAL_VER': 'jwst version'}
+    for card, seen in calibration.items():
+        if len(seen) > 1:
+            mix = ', '.join(f'{v} ({n})' for v, n in sorted(seen.items()))
+            log(f"combine: WARNING — inputs were calibrated under more than "
+                f"one {labels[card]}: {mix}. Combining them as they are.")
+
+
+def _stale_work_copies(field, filtname, expected, announce=True, tiles=None,
+                       epoch=None):
     """Basenames of working copies whose bad_pixel / outlier config hashes no
     longer match, so :meth:`Field.materialize_work` re-copies them and the
-    ensemble steps run again under the current config."""
+    ensemble steps run again under the current config.
+
+    Limited to the run's *tiles* / *epoch* subset, which is all the ensemble
+    steps will rerun on. A copy outside it keeps its stamps and its old hashes:
+    refreshing it here would drop its outlier stamp with nothing to put it
+    back, and the next resample of its own tile would leave it out. It is
+    refreshed by the combine that covers it.
+    """
     keys = list(NIRCAM_COMBINE_HASHED.values())
     keys.remove('CFP_SPKE')            # spike_mask stamps the canonical
     stale = set()
-    for path in field.get_exposure_files(filtname, work=True):
+    for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
+                                         epoch=epoch):
         try:
             hdr = fits.getheader(path, 0)
         except OSError:
@@ -866,7 +909,8 @@ def _publish_alignment_catalog(field, path):
     so a mosaic can always be traced to the catalog it was aligned to. The name
     carries the first 12 hex digits of the content hash: a catalog edited in
     place gets a new copy, and the one that mosaics built earlier still name
-    is left as it was. Written only when missing, through a temporary file.
+    is left as it was. Written only when missing, through a temporary file
+    whose name is not a product's (a crash must not leave one to be deployed).
     """
     import shutil
     from campfire_layout import ALIGN_CATALOG_PREFIX
@@ -876,18 +920,45 @@ def _publish_alignment_catalog(field, path):
     if not (os.path.exists(dest) and os.path.getsize(dest) == os.path.getsize(path)
             and _file_sha256(dest) == sha):
         os.makedirs(field.products_dir, exist_ok=True)
-        tmp = dest + '.tmp'
+        tmp = os.path.join(field.products_dir, f'.{copy_name}.tmp')
         shutil.copyfile(path, tmp)
         os.replace(tmp, dest)
     return copy_name
 
 
-def _alignment_record(field, config, filtname):
+def _catalog_entry(name, path, copy):
+    return {'name': name, 'sha256': _file_sha256(path) if path else None,
+            'copy': copy}
+
+
+def _aligned_catalog_hashes(exposures):
+    """The distinct refcat hashes (``rc=`` of ``CFP_ALGN``) on *exposures*."""
+    found = set()
+    for path in exposures or ():
+        try:
+            rc = _algn_refcat_hash(cfp.step_value(path, 'CFP_ALGN'))
+        except OSError:
+            continue
+        if rc:
+            found.add(rc)
+    return found
+
+
+def _alignment_record(field, config, filtname, exposures=None):
     """The reference catalog(s) *filtname*'s exposures were aligned to, for the
     mosaic manifest: ``{method, catalogs: [{name, sha256, copy}]}``, or None
     when the field uses neither align nor a jhat catalog. ``copy`` names the
     catalog's copy in the field's products tree (None when the catalog is not
-    on disk)."""
+    on disk).
+
+    For align, the catalogs are the ones *exposures* say they were solved
+    against (the ``rc=`` hash on their alignment card), which is not always the
+    one configured now: the setting, or the file, can change without align
+    having run again. Such a catalog is recorded from its copy in the products
+    tree, or by its short hash alone (``rc``) when no copy is left. Exposures
+    without the hash (older solutions) say nothing, and the configured catalog
+    is recorded for them.
+    """
     align_cfg = get_nircam_step_config('align', config, field)
     if align_cfg.get('enabled', False):
         method, cfg = 'align', align_cfg
@@ -899,23 +970,43 @@ def _alignment_record(field, config, filtname):
         return None
     path = os.path.join(field.refcat_dir, name)
     present = os.path.exists(path)
-    return {
-        'method': method,
-        'catalogs': [{
-            'name': name,
-            'sha256': _file_sha256(path) if present else None,
-            'copy': _publish_alignment_catalog(field, path) if present else None,
-        }],
-    }
+    configured = _catalog_entry(
+        name, path if present else None,
+        _publish_alignment_catalog(field, path) if present else None)
+    used = _aligned_catalog_hashes(exposures) if method == 'align' else set()
+    current = (configured['sha256'] or '')[:8]
+    if not used or used == {current}:
+        return {'method': method, 'catalogs': [configured]}
+
+    from campfire_layout import ALIGN_CATALOG_PREFIX
+    catalogs = []
+    for rc in sorted(used):
+        if rc == current:
+            catalogs.append(configured)
+            continue
+        copies = sorted(glob.glob(os.path.join(
+            field.products_dir, f'{ALIGN_CATALOG_PREFIX}{rc}*')))
+        if copies:
+            copy = os.path.basename(copies[0])
+            catalogs.append(_catalog_entry(
+                copy[len(ALIGN_CATALOG_PREFIX) + 13:], copies[0], copy))
+        else:
+            catalogs.append({'name': None, 'sha256': None, 'copy': None,
+                             'rc': rc})
+    log(f"resample: WARNING — {filtname} exposures were aligned to a catalog "
+        f"other than the configured {name} (rc={', '.join(sorted(used))}); "
+        f"the manifest records the one(s) they were aligned to. Run `cfpipe "
+        f"nircam align` to re-solve them against {name}.")
+    return {'method': method, 'catalogs': catalogs}
 
 
-def _manifest_provenance(field, config, filtname, flags=None):
+def _manifest_provenance(field, config, filtname, flags=None, exposures=None):
     """Run-level facts recorded on every mosaic manifest of *filtname*."""
     from campfire_pipeline.config import resolve_nircam_config
     return {
         'config': resolve_nircam_config(config, field),
         'config_hashes': nircam_config_hashes(config, field),
-        'alignment': _alignment_record(field, config, filtname),
+        'alignment': _alignment_record(field, config, filtname, exposures),
         'excluded': {
             'reviewer': sorted(field.excluded_exposures.get(filtname, [])),
             'skip': sorted(field.skip),
@@ -944,7 +1035,8 @@ def _run_resample(field, config, filtname, n_processes, overwrite, status,
                   overwrite=overwrite, tiles=tiles, epoch=epoch,
                   n_threads=n_processes,
                   provenance=_manifest_provenance(field, config, filtname,
-                                                  flags=flags))
+                                                  flags=flags,
+                                                  exposures=exposures))
 
 
 # Dispatch table: step name → callable that takes (field, config, filtname,
@@ -1400,7 +1492,8 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
                                        exclude_not_aligned=exclude_not_aligned,
                                        fuse_spike=_spike_fuse(field, config),
                                        refresh=_stale_work_copies(
-                                           field, filt, expected))
+                                           field, filt, expected,
+                                           tiles=tiles, epoch=epoch))
             elif step_name == 'resample':
                 _run_resample(field, config, filt, n_processes, overwrite,
                               status, reduction_version, tiles=tiles,
@@ -1458,7 +1551,8 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         # and primed (canonical -> work, CFMASK -> DO_NOT_USE) before it runs.
         if step_name in _COMBINE_WORK_STEPS:
             refresh = _stale_work_copies(field, filt, expected,
-                                         announce=step_name != 'resample')
+                                         announce=step_name != 'resample',
+                                         tiles=tiles, epoch=epoch)
             if step_name == 'resample' and refresh:
                 # Refreshing a working copy drops its bad_pixel / outlier
                 # stamps, and a standalone resample does not run those steps

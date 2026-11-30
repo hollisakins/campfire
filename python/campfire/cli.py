@@ -2764,6 +2764,23 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
                 click.echo(f"Aborted. `campfire dr purge {tag}` removes the frozen rows.")
                 sys.exit(1)
 
+    existing = fetch_release(sb, tag)
+    if existing is not None and existing.get('state') == 'published':
+        # a re-run after the release went out has nothing left to do
+        click.echo(f"✓ {label} is already published.")
+        click.echo(format_release({**scope, **existing}))
+        return
+    if (existing is not None and existing.get('state') not in ('failed', 'withdrawn', 'retired')
+            and existing.get('version_label') != version):
+        # Frozen by `dr freeze` / `dr build`: it has no version label, and once
+        # past `frozen` the comparison with the previous release would never
+        # run. Resuming it here would publish a release this command did not check.
+        click.echo(f"✗ {tag} already exists and was not frozen by `dr release` (it carries no "
+                   f"version). Remove it with `campfire dr purge {tag}` and run this again, or "
+                   f"finish it as it is with `campfire dr build --tag {tag}` and "
+                   f"`campfire dr publish {tag}`.")
+        sys.exit(1)
+
     rerun = (f"campfire dr release --field {field} --tag {version} --notes ..." if field
              else f"campfire dr release --nirspec --tag {version} --notes ...")
     _dr_build_steps(
