@@ -331,6 +331,30 @@ def test_combine_refuses_unhashed_exposures_unless_overridden(config, tmp_path):
     _check(field, expected, allow_unhashed=True)
 
 
+def test_exposures_combine_would_quarantine_are_not_checked(config, tmp_path):
+    # an align-enabled field keeps exposures without a completed alignment out
+    # of the mosaic, so their config is not the mosaic's: they must not force
+    # an override on a run whose real inputs all match
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    good = dict(_process_hashes(expected))
+    stale = dict(good, CFP_BKG='0' * 12)
+    d = field.filter_dir('f444w')
+    _write_exposure(os.path.join(d, f'{_ROOT}.fits'), hashes=good, stamps=[])
+    with fits.open(os.path.join(d, f'{_ROOT}.fits'), mode='update') as hdul:
+        hdul[0].header['CFP_ALGN'] = 'dof=shift n=40'
+        hdul.flush()
+    rejected = _write_exposure(os.path.join(d, f'{_ROOT2}.fits'), hashes=stale)
+    with fits.open(rejected, mode='update') as hdul:
+        hdul[0].header['CFP_ALGN'] = cfp.NOT_ALIGNED
+        hdul.flush()
+
+    _check(field, expected, exclude_not_aligned=True)
+    # --include-unaligned puts it back in the mosaic, and in the check
+    with pytest.raises(orchestrate.ConfigMismatchError):
+        _check(field, expected)
+
+
 def test_work_copies_from_another_combine_config_are_refreshed(config, tmp_path):
     field = _make_field(tmp_path, bad_pixel={'enabled': True})
     expected = nircam_config_hashes(config, field)

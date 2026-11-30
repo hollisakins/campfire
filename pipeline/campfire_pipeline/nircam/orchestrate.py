@@ -204,17 +204,25 @@ def _reprocess_mismatched(field, filters, status, expected, tiles=None):
 
 def _check_combine_config(field, filters, status, expected, tiles=None,
                           epoch=None, allow_unhashed=False,
-                          allow_mismatch=False):
+                          allow_mismatch=False, exclude_not_aligned=False):
     """Refuse a combine whose inputs do not reflect the current config.
 
     The mosaic manifest records one resolved config; that is only true when
     every input exposure was processed under it. Raises
     :class:`ConfigMismatchError` unless the matching override is set.
+
+    With *exclude_not_aligned* (an align-enabled field, without
+    ``--include-unaligned``), exposures with no completed alignment are left
+    out: :meth:`Field.materialize_work` keeps them out of the mosaic, so they
+    are not its inputs.
     """
     keys = list(NIRCAM_PROCESS_HASHED.values())
     mismatched, unhashed = {}, {}
     for filt in filters:
         for path in field.get_exposure_files(filt, tiles=tiles, epoch=epoch):
+            if exclude_not_aligned and cfp.step_value(
+                    path, 'CFP_ALGN') in (None, cfp.NOT_ALIGNED):
+                continue
             bad, none = _config_state(status, path, expected, keys)
             if bad:
                 mismatched.setdefault(filt, []).append(path)
@@ -850,20 +858,23 @@ def _file_sha256(path):
 
 def _publish_alignment_catalog(field, path):
     """Keep a copy of the reference catalog at *path* in the field's products
-    tree, as ``astrom_cat_<filename>`` (layout kind ``nircam_align_catalog``),
-    and return the copy's filename.
+    tree, as ``astrom_cat_<sha12>_<filename>`` (layout kind
+    ``nircam_align_catalog``), and return the copy's filename.
 
     The catalog itself lives in the reference tree, which is reducer state and
     is never deployed; the copy is what a deploy uploads and a release freezes,
-    so a mosaic can always be traced to the catalog it was aligned to. Written
-    only when missing or different, through a temporary file.
+    so a mosaic can always be traced to the catalog it was aligned to. The name
+    carries the first 12 hex digits of the content hash: a catalog edited in
+    place gets a new copy, and the one that mosaics built earlier still name
+    is left as it was. Written only when missing, through a temporary file.
     """
     import shutil
     from campfire_layout import ALIGN_CATALOG_PREFIX
-    copy_name = ALIGN_CATALOG_PREFIX + os.path.basename(path)
+    sha = _file_sha256(path)
+    copy_name = f"{ALIGN_CATALOG_PREFIX}{sha[:12]}_{os.path.basename(path)}"
     dest = os.path.join(field.products_dir, copy_name)
     if not (os.path.exists(dest) and os.path.getsize(dest) == os.path.getsize(path)
-            and _file_sha256(dest) == _file_sha256(path)):
+            and _file_sha256(dest) == sha):
         os.makedirs(field.products_dir, exist_ok=True)
         tmp = dest + '.tmp'
         shutil.copyfile(path, tmp)
@@ -1356,17 +1367,17 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
     # reads the canonical exposures' hashes, which combine never rewrites.
     status = _scan_status(field, filters)
     expected = _activate_config_hashes(config, field)
-    _check_combine_config(field, filters, status, expected, tiles=tiles,
-                          epoch=epoch, allow_unhashed=allow_unhashed,
-                          allow_mismatch=allow_config_mismatch)
-    if overwrite:
-        status = _scan_status(field, filters, overwrite=True)
-
     # For an align-enabled field, quarantine NOT_ALIGNED exposures from the
     # ensemble (they'd drizzle with a raw WCS). --include-unaligned overrides.
     align_enabled = get_nircam_step_config('align', config, field).get(
         'enabled', False)
     exclude_not_aligned = align_enabled and not include_unaligned
+    _check_combine_config(field, filters, status, expected, tiles=tiles,
+                          epoch=epoch, allow_unhashed=allow_unhashed,
+                          allow_mismatch=allow_config_mismatch,
+                          exclude_not_aligned=exclude_not_aligned)
+    if overwrite:
+        status = _scan_status(field, filters, overwrite=True)
     flags = {'include_unaligned': bool(include_unaligned),
              'allow_unhashed': bool(allow_unhashed),
              'allow_config_mismatch': bool(allow_config_mismatch)}
@@ -1428,7 +1439,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         _check_combine_config(field, filters, check_status, expected,
                               tiles=tiles, epoch=epoch,
                               allow_unhashed=allow_unhashed,
-                              allow_mismatch=allow_config_mismatch)
+                              allow_mismatch=allow_config_mismatch,
+                              exclude_not_aligned=get_nircam_step_config(
+                                  'align', config, field).get('enabled', False))
     if step_name in _CRDS_STEPS:
         from campfire_pipeline.nircam.prefetch import prefetch_process_references
         prefetch_process_references(field, filters, status=status,

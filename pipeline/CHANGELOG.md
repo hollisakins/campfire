@@ -45,6 +45,8 @@ Release procedure: edit the `## Unreleased` section below, then run
     the current config (`--allow-config-mismatch` overrides) or that carry none because
     they were processed before the hashes existed (`--allow-unhashed`). **Every existing
     reduction needs `--allow-unhashed` until it is reprocessed.**
+    On an align-enabled field, exposures without a completed alignment are not checked
+    (combine keeps them out of the mosaic) unless `--include-unaligned` puts them back.
     An exposure that went past a step the config has since switched on (jackknife,
     diag_striping) counts as mismatched too; likewise a working copy made with bad_pixel
     off is re-copied once it is switched on.
@@ -74,7 +76,9 @@ Release procedure: edit the `## Unreleased` section below, then run
 ### Infrastructure
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
   reference catalog its exposures were aligned to (the align step's `refcat`, or jhat's) is
-  copied into the field's products root as `astrom_cat_<catalog filename>` (new layout kind
+  copied into the field's products root as `astrom_cat_<sha12>_<catalog filename>` (the
+  first 12 hex digits of its content hash, so a catalog edited in place gets a new copy and
+  the one earlier mosaics name is kept; new layout kind
   `nircam_align_catalog`; rewritten only when missing or different), and the mosaic
   manifest's `alignment.catalogs[]` entry names it (`copy`). The catalog in the reference
   tree stays the input and is never deployed; the copy is what `campfire deploy --field`

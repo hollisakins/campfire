@@ -39,5 +39,6 @@ export function manifestBase(storageKey: string): string {
 /** The catalog's own filename, from its copy's storage key
  *  (`.../astrom_cat_<name>`). */
 export function alignCatalogName(storageKey: string): string {
-  return storageKey.slice(storageKey.lastIndexOf('/') + 1).replace(/^astrom_cat_/, '');
+  // astrom_cat_<12 hex of the content hash>_<catalog filename>; older copies carry no hash
+  return storageKey.slice(storageKey.lastIndexOf('/') + 1).replace(/^astrom_cat_(?:[0-9a-f]{12}_)?/, '');
 }

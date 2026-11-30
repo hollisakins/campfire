@@ -200,20 +200,25 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     rec = O._alignment_record(field, {}, 'f444w')
     cat = rec['catalogs'][0]
     assert rec['method'] == 'align' and cat['name'] == 'gaia_cosmos.fits'
-    assert cat['copy'] == 'astrom_cat_gaia_cosmos.fits'
+    sha1 = O._file_sha256(str(refcat_dir / 'gaia_cosmos.fits'))
+    assert cat['sha256'] == sha1 and cat['copy'] == f'astrom_cat_{sha1[:12]}_gaia_cosmos.fits'
     copy = products / cat['copy']
     assert copy.read_bytes() == b'catalog v1' and not os.path.exists(str(copy) + '.tmp')
     # the copy is a product the layout knows, distinct from the reference-tree input
     parsed = parse_relpath('products/nircam/cosmos/' + cat['copy'])
     assert parsed.product_type == 'nircam_align_catalog'
 
-    # an unchanged catalog is not rewritten; a changed one is
+    # an unchanged catalog is not rewritten
     before = os.stat(copy).st_mtime_ns
     O._alignment_record(field, {}, 'f444w')
     assert os.stat(copy).st_mtime_ns == before
+    # a catalog edited in place gets its own copy: the one mosaics built
+    # earlier name (by this filename, in their manifests) is left as it was
     (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v2!')
-    assert O._alignment_record(field, {}, 'f444w')['catalogs'][0]['sha256'] == O._file_sha256(str(copy))
-    assert copy.read_bytes() == b'catalog v2!'
+    cat2 = O._alignment_record(field, {}, 'f444w')['catalogs'][0]
+    assert cat2['copy'] != cat['copy'] and cat2['sha256'] == O._file_sha256(str(products / cat2['copy']))
+    assert (products / cat2['copy']).read_bytes() == b'catalog v2!'
+    assert copy.read_bytes() == b'catalog v1'
 
     # jhat's per-filter catalog; a catalog that is not on disk records no copy
     steps['align'] = {'enabled': False}

@@ -72,5 +72,7 @@ describe('manifest and alignment catalog keys', () => {
   });
   it('a catalog copy is named by the catalog it copies', () => {
     expect(alignCatalogName('data/products/nircam/cosmos/astrom_cat_gaia_cosmos.fits')).toBe('gaia_cosmos.fits');
+    // the copy's name carries 12 hex digits of its content hash
+    expect(alignCatalogName('data/products/nircam/cosmos/astrom_cat_0123456789ab_gaia_cosmos.fits')).toBe('gaia_cosmos.fits');
   });
 });
