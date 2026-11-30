@@ -57,6 +57,7 @@ vi.mock('@/lib/server/cdn-front', () => ({
 }));
 
 import {
+  listReleaseInventory,
   listReleaseMembers,
   listReleaseMembersIn,
   releaseDownloadUrls,
@@ -146,6 +147,24 @@ describe('listReleaseMembers', () => {
     ];
     const out = await listReleaseMembers(viewer, 'DR-t', { component: 'nircam/f', productTypes: ['nircam_layout', 'nircam_expmap_plot'] });
     expect(out.map((m) => m.productType)).toEqual(['nircam_layout']);
+  });
+});
+
+describe('listReleaseInventory', () => {
+  it('keeps the files a retired release gave up on the list, marked unavailable', async () => {
+    manifest = [
+      member('data/products/nircam/f/f444w/expmap_f_f444w.fits', { byte_state: 'retired', archive_key: 'archive/x/expmap', product_type: 'nircam_expmap', component: 'nircam/f', program_slug: null }),
+      member('data/products/nircam/f/f200w/expmap_f_f200w.fits', { byte_state: 'copied', archive_key: 'archive/y/expmap', product_type: 'nircam_expmap', component: 'nircam/f', program_slug: null }),
+      member('data/products/nircam/f/f277w/expmap_f_f277w.fits', { byte_state: 'pending', product_type: 'nircam_expmap', component: 'nircam/f', program_slug: null }),
+    ];
+    const out = await listReleaseInventory(viewer, 'DR-t', { component: 'nircam/f', productTypes: ['nircam_expmap'] });
+    expect(out.map((m) => [m.storageKey.split('/').pop(), m.available]).sort()).toEqual([
+      ['expmap_f_f200w.fits', true],
+      ['expmap_f_f444w.fits', false],
+    ]);
+    // the archived-only listing, which is what URLs are signed from, leaves it out
+    manifest = manifest.slice(0, 1);
+    expect(await listReleaseMembers(viewer, 'DR-t', { component: 'nircam/f', productTypes: ['nircam_expmap'] })).toEqual([]);
   });
 });
 

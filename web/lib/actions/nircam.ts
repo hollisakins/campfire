@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { paginateQuery } from '@/lib/supabase/paginate';
 import { generateDownloadUrls } from '@/lib/r2';
 import { parseKey } from '@/lib/layout';
-import { listReleaseMembers, listReleaseMembersIn, releaseDownloadUrls, type ReleaseMember } from '@/lib/server/dr-files';
+import { listReleaseInventory, listReleaseMembers, listReleaseMembersIn, releaseDownloadUrls, type ReleaseMember } from '@/lib/server/dr-files';
 import { alignCatalogName, manifestBase, quicklookBase, thumbnailBase } from '@/lib/nircam-product-keys';
 import type {
   NircamImage, NircamExpmap, NircamFieldCard, NircamFieldSummary,
@@ -200,13 +200,15 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
   }
 
   try {
-    // Under a release (P6c-2) the expmaps are the release's archived members
-    // of the field (the manifest, under RLS, is the authorization); a field
-    // is required because the manifest is per component.
+    // Under a release (P6c-2) the expmaps are the release's members of the
+    // field (the manifest, under RLS, is the authorization); a field is
+    // required because the manifest is per component. The list includes the
+    // ones a retired release gave up: they stay on record, and the table
+    // offers a download only for what getNircamFieldImages reports archived.
     const dr = await requestDrTag();
     if (dr) {
       if (!field) return { expmaps: [], isAuthenticated: true };
-      const members = await listReleaseMembers(supabase, dr, { component: `nircam/${field}`, productTypes: ['nircam_expmap'] });
+      const members = await listReleaseInventory(supabase, dr, { component: `nircam/${field}`, productTypes: ['nircam_expmap'] });
       const { data: fieldRow } = await supabase.from('cat_fields').select('name, expmap_pixel_scale_arcsec').eq('name', field).maybeSingle();
       const scale = formatPixelScale(fieldRow?.expmap_pixel_scale_arcsec);
       const expmaps: NircamExpmap[] = [];

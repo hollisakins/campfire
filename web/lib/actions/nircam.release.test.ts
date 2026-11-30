@@ -23,6 +23,7 @@ let listed: { components: string[]; productTypes?: string[] } | null = null;
 const ARCH = `archive/${'a'.repeat(64)}/products/nircam/a2744/a2744_layout.png`;
 vi.mock('@/lib/server/dr-files', () => ({
   listReleaseMembers: async () => [],
+  listReleaseInventory: async () => [],
   listReleaseMembersIn: async (_sb: unknown, _tag: string, opts: { components: string[]; productTypes?: string[] }) => {
     listed = opts;
     // only a2744's layout is archived; cosmos's is pending (not returned)

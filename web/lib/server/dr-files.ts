@@ -192,6 +192,45 @@ export async function listReleaseMembers(
   return ((data ?? []) as ManifestRow[]).map(toMember).filter((m): m is ReleaseMember => m !== null);
 }
 
+/** A file a release lists, whether or not it can still be fetched. */
+export interface ReleaseListing {
+  storageKey: string;
+  productType: string;
+  sizeBytes: number | null;
+  /** False for a file a retired release gave up: listed, not downloadable. */
+  available: boolean;
+}
+
+/**
+ * What one component of a release contained, for showing its file list: the
+ * archived members and the ones a retired release gave up (`byte_state =
+ * 'retired'`), which stay on record after their files are deleted. Never a
+ * source of URLs: those come from the archived members only. Viewer-scoped.
+ */
+export async function listReleaseInventory(
+  supabase: SupabaseClient,
+  tag: string,
+  opts: { component: string; productTypes?: readonly string[] },
+): Promise<ReleaseListing[]> {
+  let q = supabase
+    .from('dr_manifest')
+    .select('storage_key, product_type, size_bytes, byte_state')
+    .eq('tag', tag)
+    .eq('component', opts.component)
+    .in('byte_state', [...ARCHIVED_STATES, 'retired'])
+    .order('storage_key');
+  if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
+  const { data, error } = await q;
+  if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
+  type Row = { storage_key: string; product_type: string; size_bytes: number | null; byte_state: string };
+  return ((data ?? []) as Row[]).map((r) => ({
+    storageKey: r.storage_key,
+    productType: r.product_type,
+    sizeBytes: r.size_bytes,
+    available: (ARCHIVED_STATES as readonly string[]).includes(r.byte_state),
+  }));
+}
+
 /**
  * The archived members of several components at once (the /nircam landing
  * grid: every `nircam/<field>` layout in one query). Viewer-scoped.
