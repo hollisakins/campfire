@@ -287,6 +287,24 @@ def test_deploy_takes_only_exposures_aligned_to_the_named_catalog(tmp_path,
         "cosmos", _exposure_info(tmp_path, "NOT_ALIGNED"))) == 1
 
 
+def test_deploy_alignment_guard_passes_reviewer_excluded_exposures(tmp_path,
+                                                                    monkeypatch):
+    import json
+    rc = _align_root(tmp_path, monkeypatch,
+                     {"enabled": True, "absolute": "abs.ecsv", "reference": "ref.ecsv"})
+    stale = _exposure_info(tmp_path, f"dof=general res=0.01 n=30 rc={rc['abs.ecsv']}")
+    review = tmp_path / "root" / "reference" / "nircam" / "cosmos" / "exposures.json"
+    # approved, or another exposure excluded: still refused
+    review.write_text(json.dumps({"version": 2, "approved": {"f444w": [ROOT]},
+                                  "excluded": {"f444w": ["jw00000000000_00000_00000_nrcalong"]}}))
+    with pytest.raises(RuntimeError, match="different catalog"):
+        nc.build_fits_upload_tasks("cosmos", stale)
+    # excluded by a reviewer: the pipeline no longer aligns it, so it is let through
+    review.write_text(json.dumps({"version": 1, "excluded": {"f444w": [ROOT]}}))
+    assert len(nc.build_fits_upload_tasks("cosmos", stale)) == 1
+    assert len(nc.build_fits_upload_tasks("cosmos", _exposure_info(tmp_path, None))) == 1
+
+
 def test_deploy_alignment_guard_follows_the_config(tmp_path, monkeypatch):
     # only the absolute catalog named (`refcat` is its older name)
     rc = _align_root(tmp_path, monkeypatch, {"enabled": True, "refcat": "abs.ecsv"})

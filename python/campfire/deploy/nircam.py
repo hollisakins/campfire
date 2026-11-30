@@ -355,7 +355,10 @@ def check_alignment(field, exposures):
     exposure's ``CFP_ALGN`` carries its hash as ``rc=``. Exposures the align
     phase rejected (``CFP_ALGN = NOT_ALIGNED``) are let through: align did
     handle them, the combine keeps them out of the mosaics, and a reviewer has
-    to be able to see them.
+    to be able to see them. So are exposures a reviewer excluded
+    (``exposures.json``): the pipeline drops those from every step, align
+    included, so one excluded after it was processed keeps whatever stamp it
+    had, and no ``cfpipe nircam align`` run would change that.
     """
     try:
         from campfire.deploy.fields import load_fields_toml
@@ -378,6 +381,10 @@ def check_alignment(field, exposures):
             f"Refusing to deploy exposures of '{field}': the catalog "
             f"[{field}.align] names does not exist: {catalog}")
     want = _refcat_hash(catalog)
+    from campfire.deploy.nircam_review import read_exposures_json
+    review = read_exposures_json(
+        _resolve_nircam_dirs(field)['reference'] / 'exposures.json') or {}
+    excluded = {key for key, status in review.items() if status == 'excluded'}
 
     def rc_of(value):
         for tok in str(value).split():
@@ -388,6 +395,8 @@ def check_alignment(field, exposures):
     unaligned, stale = [], []
     for (filtname, basename), info in sorted(exposures.items()):
         value = info.get('cfp_algn')
+        if (filtname, basename) in excluded:
+            continue
         if value is None:
             unaligned.append(f'{filtname}/{basename}')
         elif value != _NOT_ALIGNED and rc_of(value) != want:
