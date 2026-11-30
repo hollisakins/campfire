@@ -2508,6 +2508,19 @@ def _components_or_exit(nirspec, fields, photometry):
 _FREEZE_BUSY = ('a deploy is in progress', 'another release is freezing')
 
 
+def _field_deploy_running(sb, field) -> bool:
+    """Whether a deploy holds the lease on *field* (``deploy_scope_state``; a
+    stale lease counts, the caller's wait is bounded). False when it cannot be
+    read."""
+    try:
+        rows = (sb.table('deploy_scope_state').select('scope_key')
+                .eq('scope_type', 'field').eq('scope_key', field)
+                .not_.is_('in_progress_since', 'null').limit(1).execute().data)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(rows)
+
+
 def _enqueue_freeze_waiting(sb, tag, components, *, notes, version_label, wait_seconds=600.0,
                             poll_seconds=15.0, sleep=None):
     import time as _time
@@ -2519,7 +2532,11 @@ def _enqueue_freeze_waiting(sb, tag, components, *, notes, version_label, wait_s
     while True:
         try:
             extra = {} if version_label is None else {'version_label': version_label}
-            return enqueue_freeze(sb, tag, components, notes=notes, **extra)
+            # A callable is resolved on every attempt, right before the freeze
+            # that may land: notes derived from what was deployed must include
+            # a deploy this loop waited for.
+            text = notes() if callable(notes) else notes
+            return enqueue_freeze(sb, tag, components, notes=text, **extra)
         except Exception as e:  # noqa: BLE001
             msg = str(getattr(e, 'message', None) or e)
             if not any(m in msg for m in _FREEZE_BUSY) or waited >= wait_seconds:
@@ -2673,19 +2690,29 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     _check_conditional_put(s3, click.echo)
     click.echo(f"{label}  [{tag}]")
 
-    if not notes:
-        # A field's notes default to what its deploys said since the previous
-        # release (`campfire deploy --field F --changelog "..."`).
+    shown = []
+
+    def _changelog_notes():
+        """A field's notes default to what its deploys said since the previous
+        release (`campfire deploy --field F --changelog "..."`). Read when the
+        freeze is about to be enqueued, and again after every wait, so a deploy
+        the release waited for (and therefore freezes) is in them."""
         prev = previous_field_release(sb, field, before_tag=tag)
         entries = field_changelog_since(sb, field, (prev or {}).get('frozen_at'))
-        notes = notes_from_changelog(entries)
-        if not notes:
+        text = notes_from_changelog(entries)
+        if not text:
+            if _field_deploy_running(sb, field):
+                # its changelog is not written yet; the freeze would wait for it anyway
+                raise RuntimeError(f"a deploy is in progress on {field} (its changelog is not recorded yet)")
             click.echo(f"✗ no deploy of {field} since its previous release recorded a changelog; "
                        f"pass --notes.")
             sys.exit(2)
-        click.echo(f"  notes, from the changelog of {len(entries)} deploy(s):")
-        for line in notes.splitlines():
-            click.echo(f"    {line}")
+        if shown != [text]:
+            shown[:] = [text]
+            click.echo(f"  notes, from the changelog of {len(entries)} deploy(s):")
+            for line in text.splitlines():
+                click.echo(f"    {line}")
+        return text
 
     def _compare_with_previous(row):
         """A field release: what changed since the field's previous release."""
@@ -2723,7 +2750,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     rerun = (f"campfire dr release --field {field} --tag {version} --notes ..." if field
              else f"campfire dr release --nirspec --tag {version} --notes ...")
     _dr_build_steps(
-        sb, s3, bucket, tag, workers=workers, notes=notes, version_label=version, total=4,
+        sb, s3, bucket, tag, workers=workers, notes=notes or _changelog_notes, version_label=version, total=4,
         components=lambda: _components_or_exit(nirspec, (field,) if field else (), photometry),
         after_freeze=_compare_with_previous, rerun=rerun)
 

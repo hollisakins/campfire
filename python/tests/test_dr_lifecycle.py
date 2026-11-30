@@ -290,6 +290,49 @@ def test_field_release_without_notes_or_changelog_is_refused(monkeypatch):
     assert _release('--nirspec', '--tag', 'v1.0').exit_code == 2
 
 
+def test_default_notes_include_a_deploy_the_release_waited_for(monkeypatch):
+    # a deploy is running when the release starts: the freeze waits for it and
+    # freezes its products, so its changelog entry belongs in the notes
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'}, busy=1)
+    log = [{'id': 7, 'at': '2026-10-05T00:00:00+00:00', 'changelog': 'F444W re-reduced'}]
+    reads = []
+
+    def entries(sb, field, since):
+        reads.append(len(log))
+        if len(reads) == 1:          # the running deploy records its entry before it finishes
+            out = list(log)
+            log.append({'id': 9, 'at': '2026-10-09T00:00:00+00:00', 'changelog': 'added F410M'})
+            return out
+        return list(log)
+    monkeypatch.setattr(D, 'field_changelog_since', entries)
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--yes')
+    assert res.exit_code == 0, res.output
+    assert steps.order[0][-1] == 'F444W re-reduced\nadded F410M'
+
+    # nothing recorded yet, but a deploy of the field is running: wait, do not refuse
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'})
+    running = [True]
+
+    def lease(sb, field):
+        was, running[0] = running[0], False      # it finishes during the wait
+        return was
+    monkeypatch.setattr(main_cli, '_field_deploy_running', lease)
+
+    def late(sb, field, since):
+        return [] if running[0] else [{'id': 9, 'at': '2026-10-09T00:00:00+00:00', 'changelog': 'added F410M'}]
+    monkeypatch.setattr(D, 'field_changelog_since', late)
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--yes')
+    assert res.exit_code == 0, res.output
+    assert steps.order[0][-1] == 'added F410M'
+
+
+def test_a_resumed_field_release_does_not_need_the_changelog(monkeypatch):
+    steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'state': 'copying'}, previous=PREV)
+    monkeypatch.setattr(D, 'field_changelog_since', lambda *a: pytest.fail('read the changelog'))
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--yes')
+    assert res.exit_code == 0, res.output
+
+
 def test_field_changelog_since_reads_published_deploys_after_the_cutoff():
     import types
     rows = [

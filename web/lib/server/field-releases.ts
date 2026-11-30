@@ -48,6 +48,8 @@ export interface FieldLiveChange {
   text: string;
 }
 
+const CHANGELOG_PAGE = 1000;
+
 /**
  * The changelog entries of a field's published deploys after `since` (null =
  * all), newest first. `deployments` is readable by every signed-in account.
@@ -57,17 +59,26 @@ export async function loadFieldLiveChanges(
   field: string,
   since: string | null,
 ): Promise<FieldLiveChange[]> {
-  const { data, error } = await supabase
-    .from('deployments')
-    .select('id, deployed_at, published_at, changelog')
-    .eq('field', field)
-    .eq('status', 'published')
-    .not('changelog', 'is', null)
-    .order('id', { ascending: false })
-    .limit(200);
-  if (error) throw new Error(`deployments lookup failed: ${error.message}`);
   type D = { id: number; deployed_at: string | null; published_at: string | null; changelog: string };
-  return liveChangesSince((data as D[] | null) ?? [], since);
+  // Every entry, then the cutoff: an entry counts from its publication, which
+  // for a draft published later is not its place in id order, so a row limit
+  // applied before the cutoff could drop the newest changes.
+  const rows: D[] = [];
+  for (let from = 0; ; from += CHANGELOG_PAGE) {
+    const { data, error } = await supabase
+      .from('deployments')
+      .select('id, deployed_at, published_at, changelog')
+      .eq('field', field)
+      .eq('status', 'published')
+      .not('changelog', 'is', null)
+      .order('id', { ascending: false })
+      .range(from, from + CHANGELOG_PAGE - 1);
+    if (error) throw new Error(`deployments lookup failed: ${error.message}`);
+    const page = (data as D[] | null) ?? [];
+    rows.push(...page);
+    if (page.length < CHANGELOG_PAGE) break;
+  }
+  return liveChangesSince(rows, since);
 }
 
 /** Pure half of `loadFieldLiveChanges`: filter to after `since`, newest first. */
