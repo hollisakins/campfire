@@ -235,7 +235,9 @@ def resample_step(filtname, exposure_files, field, step_config,
     provenance : dict, optional
         Run-level facts for the mosaic manifest (resolved config, config
         hashes, alignment catalog, exclusions, combine flags); see
-        :func:`manifest.create_manifest`.
+        :func:`manifest.create_manifest`. ``alignment`` may be a callable
+        taking a mosaic's input files: it is resolved per tile, from the
+        exposures that tile is built from.
     """
     from campfire_pipeline.nircam.manifest import (
         BKGSUB_PIXEL_DEFAULTS, MOSAIC_BKGSUB_KEY, bkgsub_stamp_value,
@@ -337,12 +339,15 @@ def resample_step(filtname, exposure_files, field, step_config,
                         epoch, 'CAMPFIRE epoch (exposure subset) name',
                     )
 
+            tile_provenance = dict(provenance or {})
+            if callable(tile_provenance.get('alignment')):
+                tile_provenance['alignment'] = tile_provenance['alignment'](selected)
             manifest = create_manifest(
                 mosaic_name, field, filtname, tile, pixel_scale_str,
                 selected, {'resample': step_config}, epoch=epoch,
                 reduction_version=reduction_version,
                 tile_wcs=(crpix, crval, shape, rotation),
-                provenance=provenance,
+                provenance=tile_provenance,
             )
             write_manifest(manifest, manifest_path)
 

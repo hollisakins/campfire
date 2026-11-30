@@ -269,11 +269,22 @@ def enqueue_freeze(client, tag: str, components: list[str], *, notes: str | None
 
 
 def fetch_release(client, tag: str) -> dict | None:
-    """The ``dr_releases`` row for *tag* (admins see every state), or None."""
-    resp = (client.table('dr_releases')
-            .select('tag,state,components,counts,error,freeze_started_at,frozen_at,'
-                    'freeze_duration_ms,published_at,withdrawn_at,retired_at,notes,scope,field,version_label')
-            .eq('tag', tag).limit(1).execute())
+    """The ``dr_releases`` row for *tag* (admins see every state), or None.
+
+    A server from before field releases has no scope / version / retire
+    columns and rejects a query that names them; the row is then read without
+    them, so the older commands (`dr build`, `dr status`) keep working."""
+    base = ('tag,state,components,counts,error,freeze_started_at,frozen_at,'
+            'freeze_duration_ms,published_at,withdrawn_at,notes')
+    try:
+        resp = (client.table('dr_releases')
+                .select(base + ',retired_at,scope,field,version_label')
+                .eq('tag', tag).limit(1).execute())
+    except Exception as e:  # noqa: BLE001
+        msg = str(getattr(e, 'message', None) or e)
+        if getattr(e, 'code', None) != '42703' and 'does not exist' not in msg:
+            raise
+        resp = client.table('dr_releases').select(base).eq('tag', tag).limit(1).execute()
     rows = resp.data or []
     return rows[0] if rows else None
 

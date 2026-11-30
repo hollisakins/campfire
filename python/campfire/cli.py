@@ -2791,6 +2791,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     # 4. publish
     row = fetch_release(sb, tag) or {}
     click.echo(f"4/4 Publishing {tag} …")
+    _warn_live_moved_on(sb, tag)
     if not yes and not click.confirm(f"Publish {label}?", default=False):
         click.echo(f"Not published. `campfire dr publish {tag}` publishes it later.")
         sys.exit(1)
@@ -2800,6 +2801,25 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(format_release({**scope, **row}))
+
+
+def _warn_live_moved_on(sb, tag, *, err=False):
+    """Before a publish confirmation: say what changed in live since TAG was
+    frozen. A ready release no longer pins its observations (its bytes are
+    archived), so live may have moved on (Fable review of #602); `campfire dr
+    diff` has the details. A warning only; publishing decides for itself."""
+    from .dr import fetch_diff
+    try:
+        counts = (fetch_diff(sb, tag, limit=0) or {}).get('counts') or {}
+    except Exception:  # noqa: BLE001
+        counts = {}
+    moved = {k: int(counts.get(k) or 0) for k in
+             ('spectrum_gone', 'spectrum_unpublished', 'spectrum_science_changed')}
+    if any(moved.values()):
+        click.echo(f"⚠  Live has moved on since {tag} was frozen: " +
+                   ', '.join(f"{v:,} {k.replace('_', ' ')}" for k, v in moved.items() if v) +
+                   f" (`campfire dr diff {tag}`). The release still publishes its frozen rows.",
+                   err=err)
 
 
 @dr_group.command(name="publish")
@@ -2819,23 +2839,10 @@ def dr_publish(tag, doi, known_issues, yes, as_json, local):
     """
     import json as _json
 
-    from .dr import fetch_diff, format_release, publish_release
+    from .dr import format_release, publish_release
 
     config, sb = _dr_client(local, what="`campfire dr publish`")
-    # A ready release no longer pins its observations (its bytes are archived),
-    # so live may have moved on since the freeze. Say so before publishing
-    # (Fable review of #602); `campfire dr diff` has the details.
-    try:
-        counts = (fetch_diff(sb, tag, limit=0) or {}).get('counts') or {}
-    except Exception:  # noqa: BLE001 - a warning only; dr_publish decides
-        counts = {}
-    moved = {k: int(counts.get(k) or 0) for k in
-             ('spectrum_gone', 'spectrum_unpublished', 'spectrum_science_changed')}
-    if any(moved.values()):
-        click.echo(f"⚠  Live has moved on since {tag} was frozen: " +
-                   ', '.join(f"{v:,} {k.replace('_', ' ')}" for k, v in moved.items() if v) +
-                   f" (`campfire dr diff {tag}`). The release still publishes its frozen rows.",
-                   err=as_json)
+    _warn_live_moved_on(sb, tag, err=as_json)
     if not yes and not click.confirm(f"Publish {tag} to every reader of its programs?", default=False,
                                      err=as_json):
         click.echo("Aborted.", err=as_json)

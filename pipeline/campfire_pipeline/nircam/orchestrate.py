@@ -920,7 +920,10 @@ def _publish_alignment_catalog(field, path):
     if not (os.path.exists(dest) and os.path.getsize(dest) == os.path.getsize(path)
             and _file_sha256(dest) == sha):
         os.makedirs(field.products_dir, exist_ok=True)
-        tmp = os.path.join(field.products_dir, f'.{copy_name}.tmp')
+        # one temporary file per writer: combine jobs of two filters of the
+        # field can publish the same catalog at once
+        tmp = os.path.join(field.products_dir,
+                           f'.{copy_name}.{os.getpid()}.tmp')
         shutil.copyfile(path, tmp)
         os.replace(tmp, dest)
     return copy_name
@@ -1000,13 +1003,18 @@ def _alignment_record(field, config, filtname, exposures=None):
     return {'method': method, 'catalogs': catalogs}
 
 
-def _manifest_provenance(field, config, filtname, flags=None, exposures=None):
-    """Run-level facts recorded on every mosaic manifest of *filtname*."""
+def _manifest_provenance(field, config, filtname, flags=None):
+    """Run-level facts recorded on every mosaic manifest of *filtname*.
+
+    ``alignment`` is a function of a mosaic's own inputs, not a value: tiles of
+    one filter can hold exposures solved against different catalogs, and each
+    manifest names only the ones its mosaic was built from."""
     from campfire_pipeline.config import resolve_nircam_config
     return {
         'config': resolve_nircam_config(config, field),
         'config_hashes': nircam_config_hashes(config, field),
-        'alignment': _alignment_record(field, config, filtname, exposures),
+        'alignment': functools.partial(_alignment_record, field, config,
+                                       filtname),
         'excluded': {
             'reviewer': sorted(field.excluded_exposures.get(filtname, [])),
             'skip': sorted(field.skip),
@@ -1035,8 +1043,7 @@ def _run_resample(field, config, filtname, n_processes, overwrite, status,
                   overwrite=overwrite, tiles=tiles, epoch=epoch,
                   n_threads=n_processes,
                   provenance=_manifest_provenance(field, config, filtname,
-                                                  flags=flags,
-                                                  exposures=exposures))
+                                                  flags=flags))
 
 
 # Dispatch table: step name → callable that takes (field, config, filtname,

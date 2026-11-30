@@ -72,8 +72,8 @@ Release procedure: edit the `## Unreleased` section below, then run
     mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
     NIRCam `config` and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
     it was drizzled onto), `software` versions, the `alignment` catalog (name and sha256;
-    for align, the catalog the input exposures say they were solved against, which is not
-    always the one configured now),
+    for align, the catalog that mosaic's own input exposures say they were solved against,
+    which is not always the one configured now),
     `outputs` (file names and sizes, recorded after bkgsub and the split), the combine
     `flags`, and an `identity` hash over inputs, config hashes and tile WCS. Every schema-1
     key keeps its name and meaning, so no tile goes stale and schema-1 manifests still

@@ -1,5 +1,8 @@
 """The data-release lifecycle surface: `dr --help`, the next-step hints and
 `dr build` (freeze -> archive -> export, resumable)."""
+from types import SimpleNamespace
+
+import pytest
 from click.testing import CliRunner
 
 import campfire.cli as main_cli
@@ -247,6 +250,52 @@ def test_a_release_resumed_before_archiving_is_compared_again(monkeypatch):
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
     assert res.exit_code == 1 and 'nothing changed since COSMOS-v1.2' in res.output
     assert steps.order == [('purge', 'cosmos-v1.3')]
+
+
+def test_release_warns_when_live_moved_on_before_it_publishes(monkeypatch):
+    # the same warning `dr publish` gives, before the chained command's prompt
+    _Release(monkeypatch)
+    monkeypatch.setattr(D, 'fetch_diff', lambda sb, tag, limit=20: {
+        'counts': {'spectrum_gone': 2, 'spectrum_science_changed': 0}})
+    res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', input='n\n')
+    assert res.exit_code == 1 and 'Not published' in res.output
+    assert 'Live has moved on since nirspec-v1.0 was frozen: 2 spectrum gone' in res.output
+    assert res.output.index('Live has moved on') < res.output.index('Publish NIRSpec')
+
+
+def test_fetch_release_reads_a_server_from_before_field_releases():
+    # PostgREST rejects a select naming a column the table does not have
+    class Old:
+        def __init__(self):
+            self.selects = []
+
+        def table(self, name):
+            return self
+
+        def select(self, cols):
+            self.selects.append(cols)
+            return self
+
+        def eq(self, *a):
+            return self
+
+        def limit(self, n):
+            return self
+
+        def execute(self):
+            if 'version_label' in self.selects[-1]:
+                raise RuntimeError('column dr_releases.retired_at does not exist')
+            return SimpleNamespace(data=[{'tag': TAG, 'state': 'frozen'}])
+
+    old = Old()
+    assert D.fetch_release(old, TAG) == {'tag': TAG, 'state': 'frozen'}
+    assert len(old.selects) == 2 and 'scope' not in old.selects[1]
+
+    class Down(Old):
+        def execute(self):
+            raise RuntimeError('network down')
+    with pytest.raises(RuntimeError, match='network down'):
+        D.fetch_release(Down(), TAG)
 
 
 def test_release_of_an_already_published_tag_says_so(monkeypatch):

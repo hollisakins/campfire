@@ -251,6 +251,25 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
         except LayoutError:
             pass
 
+    # the manifest's record is resolved per mosaic, from that mosaic's inputs
+    import campfire_pipeline.config as C
+    field.excluded_exposures, field.skip = {}, []
+    monkeypatch.setattr(C, 'resolve_nircam_config', lambda config, f: {})
+    monkeypatch.setattr(O, 'nircam_config_hashes', lambda config, f: {})
+    per_tile = O._manifest_provenance(field, {}, 'f444w')['alignment']
+    assert [c['copy'] for c in per_tile([old])['catalogs']] == [cat['copy']]
+    assert [c['copy'] for c in per_tile([new])['catalogs']] == [cat2['copy']]
+    # one temporary file per writer, so two combine jobs cannot share it
+    seen = []
+    real_replace = os.replace
+    with monkeypatch.context() as m:
+        m.setattr(O.os, 'replace',
+                  lambda a, b: (seen.append(os.path.basename(a)), real_replace(a, b)))
+        (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v3!!')
+        O._publish_alignment_catalog(field, str(refcat_dir / 'gaia_cosmos.fits'))
+    assert seen == [n for n in seen if n.startswith('.') and n.endswith(f'.{os.getpid()}.tmp')] and seen
+    (refcat_dir / 'gaia_cosmos.fits').write_bytes(b'catalog v2!')
+
     # jhat's per-filter catalog; a catalog that is not on disk records no copy
     steps['align'] = {'enabled': False}
     steps['jhat'] = {'refcat_dict': {'f444w': 'missing.fits'}}
