@@ -29,7 +29,7 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption
 from campfire_pipeline.nircam.orchestrate import (
     STEP_NAMES, ALL_STEPS, CFP_STEPS, PROCESS_STEPS, COMBINE_STEPS,
-    _active_process_steps, run_process, run_combine, run_step,
+    _active_process_steps, run_align, run_process, run_combine, run_step,
 )
 from campfire_pipeline.nircam.refcat.cli import refcat as refcat_group
 
@@ -42,9 +42,10 @@ _SCI_MUTATING_STEPS = {
     'jackknife', 'wisp', 'image2', 'bkg',
 }
 
-# Combine ensemble steps whose CFP stamp (CFP_BPIX/CFP_OUT) lives on the working
-# copy rather than the frozen canonical — `reset --from` must target the work
-# tree for these. apply_mask is excluded: its CFP_MASK lives on the canonical.
+# Combine ensemble steps whose CFP stamp (CFP_BPIX/CFP_OUT) lives in the
+# exposure's combine flag file rather than on the frozen canonical — `reset
+# --from` must target the flag files for these. apply_mask is excluded: its
+# CFP_MASK lives on the canonical.
 _COMBINE_WORK_CFP_STEPS = {'bad_pixel', 'outlier'}
 
 # Short labels for the status command's column headers (max 4 chars).
@@ -185,21 +186,22 @@ def process(config, field, filters, processes, overwrite, tiles):
 @main.command()
 @common_options
 @processing_options
-@tile_option
-def align(config, field, filters, processes, overwrite, tiles):
-    """Re-run the per-filter astrometric align step.
+def align(config, field, filters, processes, overwrite):
+    """Run the align phase: after process, before combine.
 
-    Align runs automatically inside the process phase for align-enabled fields
-    (it replaces jhat); this command re-runs just the align step — e.g. after
-    retuning [<field>.align] in fields.toml. Opt-in per field via
-    [<field>.align].enabled = true; a no-op for fields that still use jhat.
-    ``--tiles`` restricts to exposures overlapping the named tile(s).
+    For align-enabled fields ([<field>.align].enabled = true). One filter at a
+    time, over the whole field: each visit is fitted to the catalog, then the
+    filter's visits are tied to each other ([nircam.align].tie_visits, on by
+    default). The catalog is [<field>.align].reference when the config names
+    one, else [<field>.align].absolute; `cfpipe nircam refcat build` makes a
+    reference catalog from the field's own data. Detections are stored with
+    the exposures and reused, so re-aligning is cheap. There is no --tiles: an
+    exposure has one WCS and a visit can straddle tiles.
     """
     cfg, field_obj = _setup(config, field)
-    run_step('align', field_obj, cfg,
-             filters=_resolve_filters(filters, field_obj),
-             n_processes=processes, overwrite=overwrite,
-             tiles=list(tiles) if tiles else None)
+    run_align(field_obj, cfg,
+              filters=_resolve_filters(filters, field_obj),
+              n_processes=processes, overwrite=overwrite)
 
 
 @main.command()
@@ -232,17 +234,15 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
 @tile_option
 @epoch_option
 @click.option('--process', 'do_process', is_flag=True,
-              help='Run the process phase (includes align for align-enabled '
-                   'fields, where it replaces jhat).')
+              help='Run the process phase (per-exposure calibration; it does '
+                   'not align an align-enabled field).')
 @click.option('--align', 'do_align', is_flag=True,
-              help='Re-run only the per-filter align step (opt-in via '
-                   '[<field>.align].enabled; align otherwise runs inside '
-                   'process).')
+              help='Run the align phase (fields with [<field>.align].enabled; '
+                   'always over the whole field, --tiles does not apply).')
 @click.option('--combine', 'do_combine', is_flag=True,
               help='Run the combine phase.')
 @click.option('--all', 'do_all', is_flag=True,
-              help='Run all phases (process — which includes align — then '
-                   'combine).')
+              help='Run all phases: process, align, combine.')
 @click.option('--include-unaligned', is_flag=True,
               help='Include NOT_ALIGNED exposures in the combine (default: '
                    'quarantine them for align-enabled fields).')
@@ -250,13 +250,15 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
         do_process, do_align, do_combine, do_all, include_unaligned):
     """Run process, align, and/or combine in one invocation.
 
-    Align runs inside the process phase for align-enabled fields, so ``--all``
-    is process (incl. align) then combine; ``--align`` re-runs only the align
-    step. ``--epoch`` applies only to the combine phase (process produces the
-    shared canonical exposures every epoch draws from).
+    Three phases, in that order: process (per-exposure calibration), align
+    (align-enabled fields: each filter's visits fitted to the catalog and tied
+    to each other) and combine. ``--all`` runs all three. ``--tiles`` applies
+    to process and combine; align always works on the whole field. ``--epoch``
+    applies only to the combine phase (process and align produce the shared
+    canonical exposures every epoch draws from).
     """
     if do_all:
-        do_process = do_combine = True   # align runs inside process
+        do_process = do_align = do_combine = True
     if not (do_process or do_align or do_combine):
         raise click.UsageError(
             "Specify --process, --align, --combine, or --all."
@@ -272,9 +274,11 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
                     n_processes=processes, overwrite=overwrite,
                     tiles=tile_list)
     if do_align:
-        run_step('align', field_obj, cfg, filters=filter_list,
-                 n_processes=processes, overwrite=overwrite,
-                 tiles=tile_list)
+        if tile_list:
+            log('align: --tiles does not apply to the align phase; aligning '
+                'the whole field')
+        run_align(field_obj, cfg, filters=filter_list,
+                  n_processes=processes, overwrite=overwrite)
     if do_combine:
         run_combine(field_obj, cfg, filters=filter_list,
                     n_processes=processes, overwrite=overwrite,
@@ -502,7 +506,12 @@ def status(config, field, filters):
     # Steps that stamp a CFP key (resample doesn't — it produces mosaics). Use
     # the field's ACTIVE process steps so an align-enabled field shows the
     # CFP_ALGN column (and jhat-fields show CFP_JHAT) rather than a dead column.
-    active = _active_process_steps(cfg, field_obj) + COMBINE_STEPS
+    # Process, then (align-enabled fields) the align phase, then combine.
+    from campfire_pipeline.config import get_nircam_step_config
+    align_on = get_nircam_step_config('align', cfg, field_obj).get('enabled', False)
+    active = (_active_process_steps(cfg, field_obj)
+              + ([('align', 'CFP_ALGN')] if align_on else [])
+              + COMBINE_STEPS)
     steps_with_cfp = [(n, k) for n, k in active if k is not None]
     col_width = 5
 
@@ -514,19 +523,18 @@ def status(config, field, filters):
             continue
 
         # Read CFP_* once per exposure. Process stamps + CFP_MASK live on the
-        # canonical; the combine ensemble stamps (CFP_BPIX/CFP_OUT) live on the
-        # working copy, so overlay those from the work tree when it exists —
-        # otherwise combine steps would always render as "not done".
+        # canonical; the combine ensemble stamps (CFP_BPIX/CFP_OUT) live in the
+        # exposure's flag file, so take those from there — otherwise combine
+        # steps would always render as "not done".
+        from campfire_pipeline.nircam import flags as flags_mod
+        flags_dir = field_obj.filter_dir(filt, work=True)
         per_exp = {}
         for f in sorted(exposures):
             rootname = os.path.basename(f).removesuffix('.fits')
             steps = cfp_mod.get_steps(f)
-            work = field_obj.get_exposure_path(rootname, filt, work=True)
-            if os.path.exists(work):
-                work_steps = cfp_mod.get_steps(work)
-                for k in ('CFP_BPIX', 'CFP_OUT'):
-                    if k in work_steps:
-                        steps[k] = work_steps[k]
+            for k in flags_mod.FLAG_KEYS:
+                steps.pop(k, None)
+            steps.update(flags_mod.steps(flags_dir, f))
             per_exp[rootname] = steps
 
         rootname_width = max(len(r) for r in per_exp) + 2
@@ -575,7 +583,7 @@ def status(config, field, filters):
 @click.option('--from', 'from_step', default=None,
               type=click.Choice(STEP_NAMES),
               help='Clear CFP_<step> + every later CFP key on each exposure '
-                   '(the combine working copies for bad_pixel/outlier, the '
+                   '(the combine flag files for bad_pixel/outlier, the '
                    'canonical otherwise). Refuses SCI-mutating steps.')
 @click.option('--uncal', 'uncal', is_flag=True,
               help='Delete every canonical exposure file (and any '
@@ -630,19 +638,22 @@ def reset(config, field, filters, from_step, uncal, yes):
         )
     else:
         cfp_key = _step_to_cfp_key(from_step)
-        # CFP_BPIX / CFP_OUT live on the combine working copies, not the frozen
-        # canonical, so resetting those steps must target the work tree.
+        # CFP_BPIX / CFP_OUT live in the combine flag files, not on the frozen
+        # canonical, so resetting those steps targets the flag files.
         # Resetting a process step or apply_mask clears canonical keys, and the
-        # combine re-run cascades automatically (materialize_work re-copies the
-        # work tree once the canonical is rewritten with a newer mtime).
+        # combine re-run cascades automatically (a flag file is reset once its
+        # canonical has been rewritten).
+        from campfire_pipeline.nircam import flags as flags_mod
         on_work = from_step in _COMBINE_WORK_CFP_STEPS
         affected = []
         for filt in filter_list:
+            flags_dir = field_obj.filter_dir(filt, work=True)
             affected.extend(
                 f for f in field_obj.get_exposure_files(filt, work=on_work)
-                if cfp_mod.has_step(f, cfp_key)
+                if (flags_mod.has_step(flags_dir, f, cfp_key) if on_work
+                    else cfp_mod.has_step(f, cfp_key))
             )
-        where = 'working copies' if on_work else 'canonical exposures'
+        where = 'flag files' if on_work else 'canonical exposures'
         action = (
             f"CLEAR {cfp_key}+ keys on "
             f"{len(affected)} {where} across filters {filter_list}"
@@ -674,7 +685,16 @@ def reset(config, field, filters, from_step, uncal, yes):
         cfp_key = _step_to_cfp_key(from_step)
         for path in affected:
             try:
-                cfp_mod.clear_from(path, cfp_key)
+                if from_step in _COMBINE_WORK_CFP_STEPS:
+                    # bad_pixel is followed by outlier, so both go
+                    planes = (('BPIX', 'OUT') if from_step == 'bad_pixel'
+                              else ('OUT',))
+                    flags_dir = field_obj.filter_dir(
+                        os.path.basename(os.path.dirname(path)), work=True)
+                    for plane in planes:
+                        flags_mod.clear_step(flags_dir, path, plane)
+                else:
+                    cfp_mod.clear_from(path, cfp_key)
                 log(f'  cleared {cfp_key}+ on {os.path.basename(path)}')
             except Exception as e:
                 log(f'  could not clear keys on {path}: {e}')

@@ -234,6 +234,92 @@ def test_build_fits_upload_tasks_refuses_combine_stamped(tmp_path):
         nc.build_fits_upload_tasks("cosmos", exposures)
 
 
+def _align_root(tmp_path, monkeypatch, align):
+    """A $CAMPFIRE_ROOT whose fields.toml gives ``cosmos`` this align section,
+    with one catalog file; returns the catalog's ``rc=`` hash."""
+    import hashlib
+    import json
+    root = tmp_path / "root"
+    cats = root / "reference" / "nircam" / "cosmos" / "astrom_cats"
+    cats.mkdir(parents=True)
+    (cats / "ref.ecsv").write_bytes(b"reference catalog")
+    (cats / "abs.ecsv").write_bytes(b"absolute catalog")
+    (root / "config").mkdir()
+    lines = ["[cosmos.align]"] + [f"{k} = {json.dumps(v)}" for k, v in align.items()]
+    (root / "config" / "fields.toml").write_text("\n".join(lines) + "\n")
+    monkeypatch.setenv("CAMPFIRE_ROOT", str(root))
+    return {n: hashlib.sha256((cats / n).read_bytes()).hexdigest()[:8]
+            for n in ("ref.ecsv", "abs.ecsv")}
+
+
+def _exposure_info(tmp_path, cfp_algn):
+    path = tmp_path / f"{ROOT}.fits"
+    path.write_bytes(b"\x00")
+    return {("f444w", ROOT): {"path": path, "filter": "f444w", "basename": ROOT,
+                              "cfp_algn": cfp_algn}}
+
+
+def test_read_metadata_carries_the_alignment_stamp(tmp_path):
+    sci = np.zeros((4, 4), "float32")
+    dq = np.zeros((4, 4), "int32")
+    aligned = _make_exposure(tmp_path / "a.fits", sci, dq, extra_header={
+        "CFP_ALGN": "dof=general res=0.01 n=30 rc=abcd1234"})
+    bare = _make_exposure(tmp_path / "b.fits", sci, dq)
+    assert nc._read_exposure_metadata(aligned)["cfp_algn"].endswith("rc=abcd1234")
+    assert nc._read_exposure_metadata(bare)["cfp_algn"] is None
+
+
+def test_deploy_takes_only_exposures_aligned_to_the_named_catalog(tmp_path,
+                                                                  monkeypatch):
+    rc = _align_root(tmp_path, monkeypatch,
+                     {"enabled": True, "absolute": "abs.ecsv", "reference": "ref.ecsv"})
+    ok = _exposure_info(tmp_path, f"dof=general res=0.01 n=30 rc={rc['ref.ecsv']}")
+    assert len(nc.build_fits_upload_tasks("cosmos", ok)) == 1
+    # processed but never aligned: process no longer aligns
+    with pytest.raises(RuntimeError, match="not aligned"):
+        nc.build_fits_upload_tasks("cosmos", _exposure_info(tmp_path, None))
+    # aligned to the absolute catalog, but the config now names a reference one
+    stale = _exposure_info(tmp_path, f"dof=general res=0.01 n=30 rc={rc['abs.ecsv']}")
+    with pytest.raises(RuntimeError, match="different catalog"):
+        nc.build_fits_upload_tasks("cosmos", stale)
+    # an exposure align rejected is still deployed (it is kept out of mosaics)
+    assert len(nc.build_fits_upload_tasks(
+        "cosmos", _exposure_info(tmp_path, "NOT_ALIGNED"))) == 1
+
+
+def test_deploy_alignment_guard_passes_reviewer_excluded_exposures(tmp_path,
+                                                                    monkeypatch):
+    import json
+    rc = _align_root(tmp_path, monkeypatch,
+                     {"enabled": True, "absolute": "abs.ecsv", "reference": "ref.ecsv"})
+    stale = _exposure_info(tmp_path, f"dof=general res=0.01 n=30 rc={rc['abs.ecsv']}")
+    review = tmp_path / "root" / "reference" / "nircam" / "cosmos" / "exposures.json"
+    # approved, or another exposure excluded: still refused
+    review.write_text(json.dumps({"version": 2, "approved": {"f444w": [ROOT]},
+                                  "excluded": {"f444w": ["jw00000000000_00000_00000_nrcalong"]}}))
+    with pytest.raises(RuntimeError, match="different catalog"):
+        nc.build_fits_upload_tasks("cosmos", stale)
+    # excluded by a reviewer: the pipeline no longer aligns it, so it is let through
+    review.write_text(json.dumps({"version": 1, "excluded": {"f444w": [ROOT]}}))
+    assert len(nc.build_fits_upload_tasks("cosmos", stale)) == 1
+    assert len(nc.build_fits_upload_tasks("cosmos", _exposure_info(tmp_path, None))) == 1
+
+
+def test_deploy_alignment_guard_follows_the_config(tmp_path, monkeypatch):
+    # only the absolute catalog named (`refcat` is its older name)
+    rc = _align_root(tmp_path, monkeypatch, {"enabled": True, "refcat": "abs.ecsv"})
+    ok = _exposure_info(tmp_path, f"dof=shift res=0.01 n=30 rc={rc['abs.ecsv']}")
+    assert len(nc.build_fits_upload_tasks("cosmos", ok)) == 1
+    # the named catalog is missing: cannot verify, refuse
+    _align_root(tmp_path / "x", monkeypatch, {"enabled": True, "absolute": "gone.ecsv"})
+    with pytest.raises(RuntimeError, match="does not exist"):
+        nc.build_fits_upload_tasks("cosmos", ok)
+    # a field that does not use align (jhat) is not checked
+    _align_root(tmp_path / "y", monkeypatch, {"enabled": False})
+    assert len(nc.build_fits_upload_tasks(
+        "cosmos", _exposure_info(tmp_path, None))) == 1
+
+
 def test_discover_expmap_tasks_deploys_only_fiducial(tmp_path):
     # Expmaps live in the canonical per-filter dir (alongside mosaics), keyed off an
     # ``expmap_`` filename prefix so they carry a real filter. Only the fiducial map

@@ -370,13 +370,15 @@ def _select_dataset_mosaics(field, *, tile, pixel_scale):
 # ---------------------------------------------------------------------------
 
 def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
-               viewer_origin='*', dry_run=False, out_dir=None):
+               viewer_origin='*', dry_run=False, out_dir=None, set_cors=True):
     """Deploy one built FitsGL dataset to R2 and upsert its ``fitsgl_datasets`` row.
 
     Requires the dataset to have been built (``campfire fitsgl build``) and — to record
     ``source_hashes`` for the deploy-staleness hook — the backing mosaics to be present on
     this machine (the build+deploy-on-one-machine workflow). ``dry_run`` prints FitsGL's
-    upload/delete/purge plan and writes nothing (no row).
+    upload/delete/purge plan and writes nothing (no row). ``set_cors=False`` leaves the
+    bucket's CORS rule as it is: setting it is a bucket-config operation that an
+    object-only token is denied, and the rule only needs setting once per bucket.
     """
     from campfire.fitsgl.build import resolve_fitsgl_dir
 
@@ -442,7 +444,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
     purger = CloudflarePurge.from_config(deploy_cfg)
 
     result = deploy_dataset(
-        dataset_dir, deploy_cfg, target, purger=purger, dry_run=dry_run,
+        dataset_dir, deploy_cfg, target, purger=purger, dry_run=dry_run, set_cors=set_cors,
         on_progress=lambda msg: click.echo(f"  {msg}"),
     )
 

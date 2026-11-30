@@ -99,13 +99,14 @@ def test_visit_membership_detects_dropped_member():
         manifest, 'jw001', all_members + ['/w/jw001_001_003_nrca1.fits'])
 
 
-def test_active_process_steps_swaps_jhat_for_align():
+def test_active_process_steps_drop_jhat_for_an_align_field():
     off = [n for n, _ in _active_process_steps({}, _field(False))]
     on = [n for n, _ in _active_process_steps({}, _field(True))]
     # align off (default): the JHAT path runs, no align step
     assert 'jhat' in off and 'align' not in off
-    # align on: jhat is swapped out for align (exactly one alignment engine)
-    assert 'jhat' not in on and 'align' in on
+    # align on: jhat is dropped (exactly one alignment engine) and align is
+    # not a process step either: it is the phase after process
+    assert 'jhat' not in on and 'align' not in on
     # wcs_shift is KEPT in both (manual offsets for corrupted metadata)
     assert 'wcs_shift' in off and 'wcs_shift' in on
     # everything else untouched
@@ -113,15 +114,15 @@ def test_active_process_steps_swaps_jhat_for_align():
 
 
 def test_align_cfp_key_resolves_and_shows_in_status():
-    # `reset --from align` and the `status` CFP_ALGN column must work now that
-    # align is a process-loop step (it's not in the static ALL_STEPS list).
+    # `reset --from align` and the `status` CFP_ALGN column must work although
+    # align is a phase of its own (it's not in the static ALL_STEPS list).
     from campfire_pipeline.nircam.cli import _step_to_cfp_key
     from campfire_pipeline.nircam.orchestrate import CFP_STEPS
     assert _step_to_cfp_key('align') == 'CFP_ALGN'
     assert _step_to_cfp_key('jhat') == 'CFP_JHAT'      # jhat still resolvable
     assert ('align', 'CFP_ALGN') in CFP_STEPS
     on = [k for n, k in _active_process_steps({}, _field(True)) if k]
-    assert 'CFP_ALGN' in on and 'CFP_JHAT' not in on   # align field's status column
+    assert 'CFP_JHAT' not in on
 
 
 # --- pool splitting (fast, no FITS) -----------------------------------------

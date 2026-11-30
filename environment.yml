@@ -7,6 +7,7 @@ channels:
 dependencies:
   - python>=3.12,<3.14
   - numba>=0.59
+  - jemalloc     # used by the pipeline's workers on macOS; unused elsewhere
   - pip
   - pip:
     - jwst==3.0.0

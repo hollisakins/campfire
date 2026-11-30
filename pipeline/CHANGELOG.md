@@ -28,7 +28,129 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+### Algorithm
+- **NIRCam: align is a phase of its own, and it ties the visits of a field
+  to each other.** The phases are now process, align, combine (`run --all`
+  runs all three; `cfpipe nircam align`, `run --align`). Process no longer
+  aligns an align-enabled field; `jhat` fields are unchanged. One filter at a
+  time, over the whole field (`--tiles` does not apply to align): (1) each
+  visit is fitted to the catalog on its own, as before; (2) new, on by default
+  (`[nircam.align].tie_visits`): the filter's visits are tied to each other on
+  the sources they share and each takes one linear map
+  (`nircam/align/tie.py`, `tiemap.py`). No visit is the reference and no
+  geometry is shared between filters or modules; catalog stars enter at each
+  visit's epoch (one solved proper-motion error per star, held by the
+  catalog's errors); the stationary catalog rows place the field; a visit that
+  shares few sources with the rest is still solved and reported as weak.
+  Previously each visit was aligned to the catalog independently, so visits
+  agreed where they overlap only as well as the catalog allowed: with Legacy
+  Surveys, epoch-to-epoch offsets of 15 mas at the 90th percentile of 12
+  arcsec cells on Abell 2744 F444W, against 3 mas with the tie and the
+  centroid below. The tie is redone whenever a filter's set of exposures
+  (after the skip list and reviewer exclusions), the catalog or the tie
+  settings change; an exposure is rewritten only if its visit's map changed by
+  more than `[nircam.align.tie].tolerance` (0.1 mas). `tie_visits = false`
+  restores the previous behaviour. **Existing align-enabled fields are
+  re-aligned on their next `align`**, so their exposures and mosaics change.
+  Design notes: `nircam/align/DESIGN.md` sections 11 and 12.
+- **NIRCam visit tie: a shift per short-wavelength detector.** On top of its
+  visit's map each short-wavelength detector takes a shift of its own, solved
+  in the same tie from the sources it shares with other visits
+  (`[nircam.align.tie].detector_shift = "sw"`, the default; `"all"` adds the
+  long-wavelength modules, `"none"` is one map per visit). One map per visit
+  cannot express offsets between detectors, and on Abell 2744 those reach 9
+  mas in F162M, 7 in F070W and 4 in F090W. Held out (half the sources withheld
+  from the solve; visit-against-visits offsets of that half in 1-arcmin cells,
+  rms per axis): F162M 4.3 to 1.4 mas, F070W 2.2 to 0.9, F090W 1.7 to 0.8,
+  F115W to F210M 0.9 to 1.3 down to 0.7 to 1.0. For the long-wavelength
+  filters `"all"` makes no measurable difference. The solve is staged so that
+  junk cannot capture a detector, and a detector with fewer than
+  `min_detector_ties` ties on shared sources takes no shift. The shifts are
+  recorded in `<astrom_cats>/tie/<field>_<filter>_tie_detectors.ecsv`.
+- **NIRCam visit tie: visits without dithers are tied.** A source had to be
+  seen by two exposures of a visit to be used, which left a visit with one
+  exposure per detector (or one per module) with no ties at all, resting on
+  its own fit to the catalog: 13 of 26 F182M visits on Abell 2744. The rule
+  now applies only where a detector was exposed more than once in the visit.
+- **NIRCam visit tie: one object counts once per exposure.** Detections of
+  an exposure within 20 mas of each other are one object (a saturated star is
+  deblended into many objects whose centroids converge on one peak).
+- **NIRCam: two catalogs per field, and `cfpipe nircam refcat build`.**
+  `[<field>.align].absolute` (`refcat` is the older name) is the external
+  catalog that places the field; `[<field>.align].reference` is an optional
+  denser catalog in the same frame. Align uses the reference catalog when the
+  config names one, else the absolute one; a named file that is missing is an
+  error. `cfpipe nircam refcat build` makes a reference catalog from the
+  field's own deepest bands (`[nircam.align.build].filters`, default F277W /
+  F356W / F444W), which must already be aligned: their visits are tied jointly
+  across the filters, they are drizzled with that solution one fiducial tile
+  at a time, stacked with inverse-variance weights, and the extracted sources
+  merged with the absolute catalog into `<field>_reference.ecsv` (Gaia stars
+  keep their catalog position and proper motion; absolute rows fill in outside
+  the mosaics). The build writes nothing to the exposures and copies none: its
+  WCS solution and its bad-pixel and outlier flags live in scratch files. It
+  is explicit, never triggered by a phase, and prints the config line that
+  names the new catalog.
+- **NIRCam refcat format: optional per-row position error (`pos_err`, mas).**
+  The visit tie weights each stationary catalog row by it; a catalog without
+  the column takes `[nircam.align.tie].sig_catalog` (60 mas, Legacy Surveys).
+  A built catalog carries it per row (`[nircam.align.build].sig_extracted`,
+  5 mas, for the extracted rows). A catalog row is now clipped at 2.5 times
+  its error or 4 times the scatter of the rows, whichever is larger.
+- **NIRCam align reuses stored detections.** The `ALGNCAT` table of an aligned
+  exposure is its detection list, with a fingerprint of the pixels (process
+  step stamps) and detection settings it was made from; a re-solve reuses it
+  when they match. `x` / `y` are now stored as float64. Re-aligning a field
+  (a new catalog, exposures added or excluded) costs the fits, not the
+  detection.
+- **NIRCam align: pooling over a visit (`[nircam.align].pool = "visit"`, now the default).**
+  The exposures of a visit are fitted to each other on their common sources, then
+  to the reference catalog as one body (`visit_fitgeom`: `rshift` / `rscale` /
+  `general`), with one fit per detector shared by the visit (`visit_fine_fitgeom`,
+  `"none"` to switch it off) and, with `exposure_fits`, a per-exposure fit on top.
+  Falls back to the per-exposure fit for a visit of one exposure, an exposure
+  that shares fewer than `tie_min_matched` sources, or a failed joint fit. Brought
+  over from the `hst-feasibility` branch. The defaults are now the recipe
+  validated with the visit tie on Abell 2744 LW broadbands: `pool = "visit"`,
+  `visit_fitgeom = "general"`, `visit_fine_fitgeom = "none"`,
+  `exposure_fits = false`. Short-wavelength filters are untested with it (one
+  map per visit cannot express offsets between their eight detectors).
+- **NIRCam align: fixed-window centroid (`[nircam.align].centroid_sigma`, now 1.5 by default).**
+  With a value > 0 a detection's position is a windowed centroid on the science
+  image with that fixed Gaussian sigma (pixels) instead of the adaptive window on
+  the S/N map. On Abell 2744 LW broadbands a 1.5 px window, with the visit tie,
+  took epoch-to-epoch offsets of the mosaics in 12 arcsec cells from 15 mas to
+  3 mas at the 90th percentile (52% to 1% of cells above 5 mas). 0 is the
+  adaptive window. Not measured on SW.
+- **NIRCam align: the gross-shift stage counts distinct sources.** A bin of the
+  gross offset histogram, and the tight-pair vet, count distinct reference
+  sources, so a pile of detections beside one catalog source is one vote, not
+  many (it could win the histogram on a sparse star catalog and leave every pool
+  NOT_ALIGNED). On dense catalogs the two counts differ by a few percent and the
+  solutions are the same to 0.1 mas. Brought over from `hst-feasibility`.
+
 ### Infrastructure
+- **macOS: pool workers run on jemalloc when the environment has it**
+  (`common/parallel.py`; conda-forge `jemalloc`, added by the installer on
+  macOS). The system allocator made half of each worker's CPU time kernel
+  time at 24 workers; the NIRCam `bkg` step goes from 38 s to 23 s per
+  exposure. No change to outputs. `CAMPFIRE_JEMALLOC=0` turns it off.
+- **NIRCam combine no longer copies the exposures.** `bad_pixel` and `outlier`
+  used to work on a full copy of every exposure under `products/nircam_work/`
+  (as large as the exposures themselves). They now read the canonical exposure
+  and write what they add, the flags and their `CFP_BPIX` / `CFP_OUT` stamps,
+  to one small flag file per exposure in the same directory
+  (`<rootname>_flags.fits`, `nircam/flags.py`); the drizzle reads the exposure
+  with its masks and those flags. A flag file is reset when its exposure has
+  been rewritten, and a mosaic's manifest records each input's flag-file
+  token. Mosaics are rebuilt once on the next combine (their manifests
+  recorded the copies). Old copies under `products/nircam_work/` are not used
+  any more and can be deleted.
+- **The `jwst` (Image3Pipeline) outlier and resample engines are retired.**
+  They needed complete files; the CAMPFIRE engines are the only ones.
+  `[nircam.outlier].implementation = "jwst"` or
+  `[nircam.resample].implementation = "jwst"` (the previous package default)
+  is now an error; remove the key.
 - **Stage 2a plotting no longer crashes on sources without a canonical file.** Sources skipped
   as nodata or all-shutters-stuck (or excluded by the grating/filter selection) were still
   handed to `plot_stage2a_results` with an empty table, tripping its "Can't plot multiple

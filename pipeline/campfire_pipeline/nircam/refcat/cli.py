@@ -97,8 +97,43 @@ def _resolve_input(path, field_obj):
 
 @click.group()
 def refcat():
-    """Manage astrometric reference catalogs (query / extract / merge / compare)."""
+    """Manage astrometric reference catalogs (query / extract / merge /
+    compare / build)."""
     pass
+
+
+# ---------------------------------------------------------------------------
+# build
+# ---------------------------------------------------------------------------
+
+@refcat.command()
+@click.option("--config", default=None, help="Path to configuration file.")
+@click.option("--field", "field_name", required=True,
+              help="Field name from fields.toml.")
+@click.option("--processes", "-p", default=1, type=int, show_default=True,
+              help="Worker processes.")
+@click.option("--overwrite", is_flag=True,
+              help="Replace an existing reference catalog.")
+@click.option("--keep-scratch", is_flag=True,
+              help="Keep the build's scratch tree (flag files, joint solution).")
+def build(config, field_name, processes, overwrite, keep_scratch):
+    """Build the field's reference catalog from its own data.
+
+    The reference filters ([nircam.align.build].filters, the LW broad bands by
+    default) must already be aligned (`cfpipe nircam align`). Their visits are
+    tied jointly across the filters, they are drizzled with that solution
+    (nothing is written to the exposures), stacked, and the extracted sources
+    merged with the absolute catalog into <field>_reference.ecsv. Heavy: it
+    drizzles every reference filter once, one fiducial tile at a time.
+
+    Nothing else triggers this. Align uses the catalog once [<field>.align]
+    names it (reference = "<file>"); the line to add is printed at the end.
+    """
+    from campfire_pipeline.nircam.orchestrate import build_reference_catalog
+
+    cfg, field_obj = _refcat_setup(config, field_name)
+    build_reference_catalog(field_obj, cfg, n_processes=processes,
+                            overwrite=overwrite, keep_scratch=keep_scratch)
 
 
 # ---------------------------------------------------------------------------
