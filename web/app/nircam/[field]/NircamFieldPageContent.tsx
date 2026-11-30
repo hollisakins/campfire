@@ -259,7 +259,9 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     return () => {
       stale = true;
     };
-  }, [authLoading, field, user, readOnly]);
+    // drTag: switching between two releases of one field keeps `readOnly`
+    // true, and the rows, previews and downloadable set are the release's.
+  }, [authLoading, field, user, readOnly, drTag]);
 
   const handleSelectionChange = useCallback((selected: NircamProductRow[]) => {
     setSelectedProducts(selected);

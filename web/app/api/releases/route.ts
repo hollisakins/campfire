@@ -53,5 +53,5 @@ export async function GET() {
     .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
   const body: ReleasesResponse = { releases };
   // A release is immutable, but a new one can appear at any time.
-  return Response.json(body, { headers: { 'Cache-Control': 'private, max-age=60' } });
+  return Response.json(body, { headers: { 'Cache-Control': 'private, max-age=60', Vary: 'Cookie' } });
 }

@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
   try {
     const body: FieldReleasesResponse = await loadFieldReleases(principal.supabase, field, tag);
     // A release is immutable, but a new one can appear at any time.
-    return Response.json(body, { headers: { 'Cache-Control': 'private, max-age=60' } });
+    return Response.json(body, { headers: { 'Cache-Control': 'private, max-age=60', Vary: 'Cookie' } });
   } catch (error) {
     console.error('Error in GET /api/nircam/releases:', error);
     return Response.json({ error: 'Internal server error' }, { status: 500 });
