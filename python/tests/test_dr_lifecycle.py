@@ -406,3 +406,101 @@ def test_tiling_ignores_everything_but_the_grids():
                                              'bkg': {'n_iterations': 9}})
     assert D.tiling_of(base) != D.tiling_of({**base, 'A1': {'30mas': {'crpix': [2, 1], 'naxis': [5, 5]}}})
     assert D.tiling_of(base) != D.tiling_of({**base, 'B1': {'corners': [[0, 0]]}})
+
+
+# ---------------------------------------------------------------------------
+# dr retire: a field release keeps its record and gives up its mosaics
+# ---------------------------------------------------------------------------
+
+import campfire.archive as A
+
+FIELD_REL = {'tag': 'cosmos-v1.2', 'scope': 'nircam', 'field': 'cosmos', 'version_label': 'v1.2',
+             'state': 'published'}
+
+
+class _Retire:
+    def __init__(self, monkeypatch, *, release, plan=(), osn=True):
+        self.order = []
+        self.release = dict(release) if release else None
+        monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
+        monkeypatch.setattr(main_cli, '_dr_osn_s3',
+                            lambda config, **kw: ('s3', 'bucket') if osn else (None, 'no credentials'))
+        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag: self.release)
+
+        def retire(sb, tag):
+            self.order.append(('retire', tag))
+            self.release['state'] = 'retired'
+            return self.release
+        monkeypatch.setattr(D, 'retire_release', retire)
+        monkeypatch.setattr(D, 'retire_archive_plan', lambda sb, tag: self.order.append('plan') or list(plan))
+
+        def collect(sb, s3, bucket, rows, tag=None, log=None):
+            self.order.append(('collect', len(rows), tag))
+            return {'collected': len(rows)}
+        monkeypatch.setattr(A, 'collect', collect)
+
+
+def _retire(*args, input=None):
+    return CliRunner().invoke(main_cli.cli, ['dr', 'retire', *args], input=input)
+
+
+PLAN = [{'id': 1, 'storage_key': 'archive/aa/x_sci.fits.gz', 'stored_size_bytes': 10, 'backend': 'osn'},
+        {'id': 2, 'storage_key': 'archive/bb/y_sci.fits.gz', 'size_bytes': 20, 'backend': 'osn'}]
+
+
+def test_retire_flips_the_release_then_deletes_its_files_without_a_tag(monkeypatch):
+    steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN)
+    res = _retire('cosmos-v1.2', '--yes')
+    assert res.exit_code == 0, res.output
+    # no tag on the collection: a tag would leave the release `purging`
+    assert steps.order == [('retire', 'cosmos-v1.2'), 'plan', ('collect', 2, None)]
+    assert 'Deleted 2 file(s)' in res.output
+
+
+def test_retire_asks_first_and_names_the_release(monkeypatch):
+    steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN)
+    res = _retire('cosmos-v1.2', input='n\n')
+    assert res.exit_code == 1 and steps.order == []
+    assert 'NIRCam / COSMOS: Release v1.2' in res.output and 'for good' in res.output
+
+
+def test_retire_again_resumes_the_deletion_without_asking(monkeypatch):
+    steps = _Retire(monkeypatch, release={**FIELD_REL, 'state': 'retired'}, plan=PLAN[:1])
+    res = _retire('cosmos-v1.2')
+    assert res.exit_code == 0, res.output
+    assert steps.order == ['plan', ('collect', 1, None)]
+
+
+def test_retire_refuses_other_scopes_and_states(monkeypatch):
+    steps = _Retire(monkeypatch, release={'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'state': 'published'})
+    res = _retire('nirspec-v1.0', '--yes')
+    assert res.exit_code == 1 and 'only a field release is retired' in res.output and steps.order == []
+    steps = _Retire(monkeypatch, release={**FIELD_REL, 'state': 'ready'})
+    res = _retire('cosmos-v1.2', '--yes')
+    assert res.exit_code == 1 and 'only a published release is retired' in res.output and steps.order == []
+    steps = _Retire(monkeypatch, release=None)
+    assert _retire('nope', '--yes').exit_code == 1 and steps.order == []
+
+
+def test_retire_without_credentials_changes_nothing(monkeypatch):
+    steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN, osn=False)
+    res = _retire('cosmos-v1.2', '--yes')
+    assert res.exit_code == 2 and steps.order == [] and '--keep-archive' in res.output
+
+
+def test_retire_keep_archive_and_local_leave_the_files(monkeypatch):
+    steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN, osn=False)
+    res = _retire('cosmos-v1.2', '--yes', '--keep-archive')
+    assert res.exit_code == 0, res.output
+    assert steps.order == [('retire', 'cosmos-v1.2')]
+    steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN)
+    res = _retire('cosmos-v1.2', '--yes', '--local')
+    assert res.exit_code == 0 and steps.order == [('retire', 'cosmos-v1.2')]
+
+
+def test_a_retired_release_is_terminal_in_the_hints_and_the_build(monkeypatch):
+    assert 'retired' in D.next_step_hint(TAG, 'retired')
+    assert 'retired' in D.FREEZE_TERMINAL_STATES
+    steps = _Steps(monkeypatch, release={'tag': TAG, 'state': 'retired'})
+    res = _build()
+    assert res.exit_code == 1 and 'never rebuilt' in res.output and steps.order == []

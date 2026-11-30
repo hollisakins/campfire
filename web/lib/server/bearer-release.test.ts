@@ -64,6 +64,7 @@ describe('assertBearerReleaseAccess', () => {
       expect((await assertBearerReleaseAccess(req(`?dr=${tag}`), principal({ isAdmin: true }))).response?.status, tag).toBe(404);
     }
     expect(bearerReleaseVisible({ state: 'withdrawn' }, false)).toBe(false);
+    expect(bearerReleaseVisible({ state: 'retired' }, false)).toBe(true);
   });
   it('confirms the mode on the service client with the header, once, after the gate', async () => {
     await assertBearerReleaseAccess(req('?dr=DR-pub'), principal());

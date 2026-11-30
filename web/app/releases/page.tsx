@@ -101,6 +101,11 @@ function ReleaseCards({ releases }: { releases: DrReleaseRow[] }) {
             >
               <div className="flex flex-wrap items-baseline gap-3">
                 <h3 className="text-lg font-semibold text-text-primary">{releaseLabel(r, 'list')}</h3>
+                {r.state === 'retired' && (
+                  <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium text-text-tertiary">
+                    Retired
+                  </span>
+                )}
                 {r.published_at && (
                   <span className="ml-auto text-sm text-text-tertiary">{formatUpdateDate(r.published_at)}</span>
                 )}

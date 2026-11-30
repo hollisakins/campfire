@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useDrRelease, useDrTag, useReleases } from '@/lib/dr/client';
 import { DR_PARAM, isReleasePath } from '@/lib/dr/tag';
+import { releaseReadable } from '@/lib/dr-releases';
 import { ReleaseSelector, type VersionOption } from './ReleaseSelector';
 
 /** `/nircam/<field>` (and below) names its field; the field list does not. */
@@ -30,8 +31,8 @@ function Selector() {
     () =>
       (data?.releases ?? [])
         .filter((r) => r.scope === scope && (scope === 'nirspec' || (field !== null && r.field === field)))
-        .filter((r) => r.state === 'published' || r.tag === tag)
-        .map((r) => ({ tag: r.tag, label: r.version_label ?? r.tag, date: r.date, published: r.state === 'published' })),
+        .filter((r) => releaseReadable(r.state) || r.tag === tag)
+        .map((r) => ({ tag: r.tag, label: r.version_label ?? r.tag, date: r.date, published: releaseReadable(r.state), retired: r.state === 'retired' })),
     [data, scope, field, tag],
   );
 

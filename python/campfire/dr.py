@@ -182,7 +182,7 @@ def format_readiness(report: dict) -> str:
 # ---------------------------------------------------------------------------
 
 FREEZE_TERMINAL_STATES = frozenset({'frozen', 'failed', 'exporting', 'exported', 'copying',
-                                    'ready', 'purging', 'published', 'withdrawn'})
+                                    'ready', 'purging', 'published', 'withdrawn', 'retired'})
 
 
 def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str] = (),
@@ -272,7 +272,7 @@ def fetch_release(client, tag: str) -> dict | None:
     """The ``dr_releases`` row for *tag* (admins see every state), or None."""
     resp = (client.table('dr_releases')
             .select('tag,state,components,counts,error,freeze_started_at,frozen_at,'
-                    'freeze_duration_ms,published_at,withdrawn_at,notes,scope,field,version_label')
+                    'freeze_duration_ms,published_at,withdrawn_at,retired_at,notes,scope,field,version_label')
             .eq('tag', tag).limit(1).execute())
     rows = resp.data or []
     return rows[0] if rows else None
@@ -307,10 +307,12 @@ def wait_for_freeze(client, tag: str, *, poll_seconds: float = 5.0, timeout_seco
 
 
 def previous_field_release(client, field: str, *, before_tag: str | None = None) -> dict | None:
-    """The newest published release of *field* (other than *before_tag*), or None."""
+    """The newest published release of *field* (other than *before_tag*), or None.
+    A retired release counts: its file list is kept, and that is what the
+    comparison reads."""
     q = (client.table('dr_releases')
          .select('tag,state,scope,field,version_label,published_at,frozen_at')
-         .eq('scope', 'nircam').eq('field', field).eq('state', 'published')
+         .eq('scope', 'nircam').eq('field', field).in_('state', ['published', 'retired'])
          .order('published_at', desc=True).limit(5))
     for row in q.execute().data or []:
         if row.get('tag') != before_tag:
@@ -443,26 +445,37 @@ def tiling_of(config) -> dict:
     return out
 
 
-def purge_archive_plan(client, tag: str, *, page: int = 1000) -> list[dict]:
-    """Every archive object only *tag* references (``dr_purge_archive_plan``,
-    P4e, D-P4-6), paged on the registry id so PostgREST's row cap never
-    truncates the plan. ``campfire dr purge`` collects them before it purges
-    the frozen rows."""
+def _archive_plan(client, rpc: str, tag: str, page: int, what: str) -> list[dict]:
+    """Every row of a per-release archive plan RPC, paged on the registry id
+    so PostgREST's row cap never truncates it."""
     out: list[dict] = []
     after = 0
     while True:
-        resp = retry_transient(lambda: client.rpc('dr_purge_archive_plan',
-                                                  {'p_tag': tag, 'p_after_id': after, 'p_limit': page}).execute(),
-                               what='the purge plan page')
+        resp = retry_transient(lambda: client.rpc(rpc, {'p_tag': tag, 'p_after_id': after,
+                                                        'p_limit': page}).execute(), what=what)
         data = resp.data
         if data is None:
             data = []
         if not isinstance(data, list):
-            raise RuntimeError(f"dr_purge_archive_plan returned an unexpected payload: {data!r}")
+            raise RuntimeError(f"{rpc} returned an unexpected payload: {data!r}")
         out.extend(data)
         if len(data) < page:
             return out
         after = int(data[-1]['id'])
+
+
+def purge_archive_plan(client, tag: str, *, page: int = 1000) -> list[dict]:
+    """Every archive object only *tag* references (``dr_purge_archive_plan``,
+    P4e, D-P4-6). ``campfire dr purge`` collects them before it purges the
+    frozen rows."""
+    return _archive_plan(client, 'dr_purge_archive_plan', tag, page, 'the purge plan page')
+
+
+def retire_archive_plan(client, tag: str, *, page: int = 1000) -> list[dict]:
+    """The archive objects a retired field release named through its mosaics
+    and exposure maps and no release references any more
+    (``dr_retire_archive_plan``). ``campfire dr retire`` collects them."""
+    return _archive_plan(client, 'dr_retire_archive_plan', tag, page, 'the retire plan page')
 
 
 def purge_release(client, tag: str) -> dict:
@@ -502,6 +515,8 @@ def format_release(row: dict) -> str:
         lines.append(f"  published at {_when(row.get('published_at'))}")
     if row.get('withdrawn_at'):
         lines.append(f"  withdrawn at {_when(row.get('withdrawn_at'))}")
+    if row.get('retired_at'):
+        lines.append(f"  retired at {_when(row.get('retired_at'))}")
     if row.get('error'):
         lines.append(f"  error: {row.get('error')}")
     return '\n'.join(lines)
@@ -580,6 +595,13 @@ def withdraw_release(client, tag: str, reason: str) -> dict:
     return _rpc_dict(client, 'dr_withdraw', {'p_tag': tag, 'p_reason': reason})
 
 
+def retire_release(client, tag: str) -> dict:
+    """``dr_retire``: a published field release → retired (kept visible; its
+    mosaics and exposure maps stop holding their archive objects). A second
+    call on a retired release returns the row unchanged."""
+    return _rpc_dict(client, 'dr_retire', {'p_tag': tag})
+
+
 def fetch_diff(client, tag: str, *, limit: int = 20) -> dict:
     """``dr_diff``: what changed in live since the freeze (counts + samples per kind)."""
     return _rpc_dict(client, 'dr_diff', {'p_tag': tag, 'p_limit': limit})
@@ -653,6 +675,9 @@ def next_step_hint(tag: str, state: str | None, *, archive_open: int = 0, archiv
         return f"{tag} is published. (`campfire dr withdraw {tag} --reason ...` hides it again.)"
     if state == 'withdrawn':
         return f"{tag} is withdrawn; `campfire dr publish {tag}` publishes it again."
+    if state == 'retired':
+        return (f"{tag} is retired: it stays listed, its mosaics and exposure maps are deleted. "
+                f"(`campfire dr retire {tag}` again finishes an interrupted deletion.)")
     if state == 'purging':
         return (f"{tag} is being purged (its archive objects are claimed); the only way out is "
                 f"`campfire dr purge {tag}` again, which finishes it.")

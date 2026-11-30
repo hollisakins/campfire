@@ -3,6 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RequestPrincipal } from '@/lib/auth/identity';
 import { createServiceClient } from '@/lib/supabase/service';
+import { READABLE_RELEASE_STATES } from '@/lib/dr-releases';
 import { listReleaseMembers } from '@/lib/server/dr-files';
 import {
   fetchLedger,
@@ -23,16 +24,16 @@ import {
  */
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues, page_md, scope, field, version_label';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label';
 
 /**
  * Releases visible to this client. The public pages pass `publishedOnly`
- * so they read the same for admins and readers; the admin page lists every
+ * (published and retired releases) so they read the same for admins and readers; the admin page lists every
  * state RLS shows it.
  */
 export async function listReleases(supabase: SupabaseClient, opts: { publishedOnly?: boolean } = {}): Promise<DrReleaseRow[]> {
   let q = supabase.from('dr_releases').select(RELEASE_COLUMNS);
-  if (opts.publishedOnly) q = q.eq('state', 'published');
+  if (opts.publishedOnly) q = q.in('state', [...READABLE_RELEASE_STATES]);
   const { data, error } = await q
     .order('published_at', { ascending: false, nullsFirst: true })
     .order('frozen_at', { ascending: false, nullsFirst: true })

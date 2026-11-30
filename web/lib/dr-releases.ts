@@ -76,6 +76,17 @@ export function releaseScope(r: ReleaseName & { components?: unknown }): 'nirspe
   return list.includes('nirspec') || list.length === 0 ? 'nirspec' : 'nircam';
 }
 
+/**
+ * The states a reader sees: a published release, and a retired field release,
+ * which stays on record (notes, file list, previews, manifests) after its
+ * mosaics and exposure maps are deleted. Mirrors `dr_visible_tags()`.
+ */
+export const READABLE_RELEASE_STATES = ['published', 'retired'] as const;
+
+export function releaseReadable(state: string | null | undefined): boolean {
+  return state === 'published' || state === 'retired';
+}
+
 /** The release lifecycle (dr_releases.state) as a label and tone (admin pages). */
 export function releaseStateBadge(state: string): { label: string; tone: 'published' | 'pending' | 'withdrawn' | 'failed' } {
   switch (state) {
@@ -83,6 +94,8 @@ export function releaseStateBadge(state: string): { label: string; tone: 'publis
       return { label: 'Published', tone: 'published' };
     case 'withdrawn':
       return { label: 'Withdrawn', tone: 'withdrawn' };
+    case 'retired':
+      return { label: 'Retired', tone: 'withdrawn' };
     case 'failed':
       return { label: 'Failed', tone: 'failed' };
     default:

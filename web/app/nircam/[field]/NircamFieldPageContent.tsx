@@ -17,7 +17,7 @@ import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown
 import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
 import { FieldLiveChanges, FieldReleaseNote } from '@/components/nircam/FieldReleases';
 import { fetchJson } from '@/lib/fetch-json';
-import { releaseLabel } from '@/lib/dr-releases';
+import { releaseLabel, releaseReadable } from '@/lib/dr-releases';
 import { drPagesMode } from '@/lib/dr-pages';
 import type { FieldReleasesResponse } from '@/app/api/nircam/releases/route';
 import {
@@ -420,7 +420,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
               changes={releasesQuery.data?.liveChanges ?? []}
               since={
                 drPagesMode() !== 'off'
-                  ? releases.find((r) => r.state === 'published')?.version_label ?? null
+                  ? releases.find((r) => releaseReadable(r.state))?.version_label ?? null
                   : null
               }
             />

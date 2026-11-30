@@ -36,6 +36,8 @@ describe('visibility', () => {
     expect(releaseVisible({ state: 'published' }, false)).toBe(true);
     expect(releaseVisible({ state: 'frozen' }, false)).toBe(false);
     expect(releaseVisible({ state: 'withdrawn' }, false)).toBe(false);
+    // a retired field release stays on record for readers
+    expect(releaseVisible({ state: 'retired' }, false)).toBe(true);
     expect(releaseVisible({ state: 'frozen' }, true)).toBe(true);
   });
 });

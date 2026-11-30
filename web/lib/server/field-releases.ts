@@ -1,7 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { changedInVersions, type ReleaseFileHash } from '@/lib/dr-releases';
+import { changedInVersions, releaseReadable, type ReleaseFileHash } from '@/lib/dr-releases';
 
 /**
  * The releases of one NIRCam field, for its page: each release with its notes
@@ -18,6 +18,8 @@ export interface FieldRelease {
   state: string;
   published_at: string | null;
   frozen_at: string | null;
+  /** Set on a retired release: its mosaics and exposure maps are deleted. */
+  retired_at: string | null;
   notes: string | null;
   known_issues: string | null;
   doi: string | null;
@@ -101,6 +103,7 @@ interface Row {
   state: string;
   published_at: string | null;
   frozen_at: string | null;
+  retired_at: string | null;
   notes: string | null;
   known_issues: string | null;
   doi: string | null;
@@ -114,13 +117,13 @@ export async function loadFieldReleases(
 ): Promise<FieldReleasesResponse> {
   const { data, error } = await supabase
     .from('dr_releases')
-    .select('tag, version_label, state, published_at, frozen_at, notes, known_issues, doi, counts')
+    .select('tag, version_label, state, published_at, frozen_at, retired_at, notes, known_issues, doi, counts')
     .eq('scope', 'nircam')
     .eq('field', field);
   if (error) throw new Error(`dr_releases lookup failed: ${error.message}`);
-  // Published releases, plus the one being browsed (an admin previews an
-  // unpublished release on this page before publishing it).
-  const rows = ((data as Row[] | null) ?? []).filter((r) => r.state === 'published' || r.tag === tag);
+  // Published and retired releases, plus the one being browsed (an admin
+  // previews an unpublished release on this page before publishing it).
+  const rows = ((data as Row[] | null) ?? []).filter((r) => releaseReadable(r.state) || r.tag === tag);
   const when = (r: Row) => r.published_at ?? r.frozen_at ?? '';
   const ordered = [...rows].sort((a, b) => when(a).localeCompare(when(b)) || a.tag.localeCompare(b.tag));
 
@@ -147,7 +150,7 @@ export async function loadFieldReleases(
 
   // The live changelog starts at the latest published release's freeze: a
   // deploy published before it is part of that release.
-  const latest = [...ordered].reverse().find((r) => r.state === 'published') ?? null;
+  const latest = [...ordered].reverse().find((r) => releaseReadable(r.state)) ?? null;
   const liveChanges = await loadFieldLiveChanges(supabase, field, latest?.frozen_at ?? null);
 
   const files = (r: Row) => {
@@ -162,6 +165,7 @@ export async function loadFieldReleases(
       state: r.state,
       published_at: r.published_at,
       frozen_at: r.frozen_at,
+      retired_at: r.retired_at ?? null,
       notes: r.notes,
       known_issues: r.known_issues,
       doi: r.doi,

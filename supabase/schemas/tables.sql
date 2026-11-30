@@ -1517,7 +1517,7 @@ CREATE TABLE IF NOT EXISTS "public"."deploy_events" (
     "host" "text",
     "metadata" "jsonb",
     "occurred_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    CONSTRAINT "deploy_events_action_check" CHECK (("action" = ANY (ARRAY['upload'::"text", 'publish'::"text", 'revoke'::"text", 'recover'::"text", 'supersede'::"text", 'delete'::"text", 'config_sync'::"text", 'archive'::"text", 'collect'::"text", 'freeze'::"text", 'publish_dr'::"text", 'withdraw_dr'::"text", 'page_dr'::"text"])))
+    CONSTRAINT "deploy_events_action_check" CHECK (("action" = ANY (ARRAY['upload'::"text", 'publish'::"text", 'revoke'::"text", 'recover'::"text", 'supersede'::"text", 'delete'::"text", 'config_sync'::"text", 'archive'::"text", 'collect'::"text", 'freeze'::"text", 'publish_dr'::"text", 'withdraw_dr'::"text", 'page_dr'::"text", 'retire_dr'::"text"])))
 );
 
 
@@ -1664,6 +1664,10 @@ ALTER TABLE "public"."archive_collections" OWNER TO "postgres";
 --   purging (P4e): `campfire dr purge` has claimed the tag's archive objects
 --   and the only way out is the purge itself (publish, archive, export and
 --   re-freeze refuse the state).
+--   retired (field releases only): published → retired by dr_retire. The
+--   release stays visible with its notes, file list, previews and manifests;
+--   its mosaics and exposure maps (dr_retired_product_types) stop holding
+--   their archive objects, which are then collected. Terminal.
 CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     "tag" "text" NOT NULL,
     "state" "text" DEFAULT 'draft'::"text" NOT NULL,
@@ -1709,10 +1713,12 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     -- The version the reducer gave ("v1.3"), for display: the tag is the key
     -- ("cosmos-v1.3") and is never parsed back into its parts.
     "version_label" "text",
+    "retired_at" timestamp with time zone,
+    "retired_by" "uuid",
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'nircam'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),
-    CONSTRAINT "dr_releases_state_check" CHECK (("state" = ANY (ARRAY['draft'::"text", 'freezing'::"text", 'frozen'::"text", 'failed'::"text", 'exporting'::"text", 'exported'::"text", 'copying'::"text", 'ready'::"text", 'purging'::"text", 'published'::"text", 'withdrawn'::"text"])))
+    CONSTRAINT "dr_releases_state_check" CHECK (("state" = ANY (ARRAY['draft'::"text", 'freezing'::"text", 'frozen'::"text", 'failed'::"text", 'exporting'::"text", 'exported'::"text", 'copying'::"text", 'ready'::"text", 'purging'::"text", 'published'::"text", 'withdrawn'::"text", 'retired'::"text"])))
 );
 
 ALTER TABLE "public"."dr_releases" OWNER TO "postgres";
@@ -1889,12 +1895,12 @@ CREATE TABLE IF NOT EXISTS "public"."dr_manifest" (
     "byte_error" "text",
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     CONSTRAINT "dr_manifest_pkey" PRIMARY KEY ("tag", "storage_key"),
-    CONSTRAINT "dr_manifest_byte_state_check" CHECK (("byte_state" = ANY (ARRAY['pending'::"text", 'copied'::"text", 'stamped'::"text", 'failed'::"text"])))
+    CONSTRAINT "dr_manifest_byte_state_check" CHECK (("byte_state" = ANY (ARRAY['pending'::"text", 'copied'::"text", 'stamped'::"text", 'failed'::"text", 'retired'::"text"])))
 );
 
 ALTER TABLE "public"."dr_manifest" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_manifest" IS 'Storage objects referenced by a data release (one row per live key at the freeze) and the archive copy the byte pass (P4c) makes for each: archive_key, byte_state pending → copied/stamped, stamped_hash. Program-scoped rows carry program_slug; field-level rows (mosaics) carry field.';
+COMMENT ON TABLE "public"."dr_manifest" IS 'Storage objects referenced by a data release (one row per live key at the freeze) and the archive copy the byte pass (P4c) makes for each: archive_key, byte_state pending → copied/stamped, stamped_hash; retired = a file a retired field release gave up (the row stays as the record, the file is unavailable). Program-scoped rows carry program_slug; field-level rows (mosaics) carry field.';
 
 -- dr_line_fits: line_fits.* of the frozen spectra, plus the
 -- staleness flags evaluated in the same snapshot.

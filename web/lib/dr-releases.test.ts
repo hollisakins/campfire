@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
     expect(releaseStateBadge('published')).toEqual({ label: 'Published', tone: 'published' });
     expect(releaseStateBadge('withdrawn').tone).toBe('withdrawn');
+    expect(releaseStateBadge('retired')).toEqual({ label: 'Retired', tone: 'withdrawn' });
+    expect(['published', 'retired', 'withdrawn', 'ready', null].map(releaseReadable)).toEqual([true, true, false, false, false]);
     expect(releaseStateBadge('failed').tone).toBe('failed');
     expect(releaseStateBadge('ready')).toEqual({ label: 'Ready', tone: 'pending' });
     expect(releaseStateBadge('frozen').label).toBe('Frozen');

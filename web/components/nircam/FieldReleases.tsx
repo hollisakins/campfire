@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import type { FieldLiveChange, FieldRelease } from '@/lib/server/field-releases';
+import { releaseReadable } from '@/lib/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 
 /**
@@ -15,8 +16,14 @@ export function FieldReleaseNote({ release }: { release: FieldRelease }) {
     <div className="mb-6 -mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px]">
       <span className="text-text-tertiary">
         {when ? formatUpdateDate(when) : '—'}
-        {release.state !== 'published' && ' · not published'}
+        {!releaseReadable(release.state) && ' · not published'}
       </span>
+      {release.state === 'retired' && (
+        <span className="text-warning">
+          Retired{release.retired_at ? ` ${formatUpdateDate(release.retired_at)}` : ''}. Its files are no longer
+          available for download.
+        </span>
+      )}
       {release.notes && <span className="text-text-secondary">{release.notes}</span>}
       {release.known_issues && <span className="text-warning">Known issues: {release.known_issues}</span>}
       <Link

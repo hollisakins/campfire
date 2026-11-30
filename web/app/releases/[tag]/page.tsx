@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, Archive } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
-import { formatArea, formatBytes, releaseCitation, releaseLabel, releaseSummary } from '@/lib/dr-releases';
+import { formatArea, formatBytes, releaseCitation, releaseLabel, releaseReadable, releaseSummary } from '@/lib/dr-releases';
 import { loadReleaseDetail, type ReleaseDetail } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesPrincipal } from '../gate';
@@ -115,7 +115,8 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const browse = (href: string) => `${href}${href.includes('?') ? '&' : '?'}dr=${encodeURIComponent(r.tag)}`;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
-  const published = r.state === 'published';
+  const published = releaseReadable(r.state);
+  const retired = r.state === 'retired';
 
   return (
     <div className="space-y-6">
@@ -138,6 +139,12 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
           {r.withdrawn_at && <span>Withdrawn {formatUpdateDate(r.withdrawn_at)}</span>}
           {r.doi && <span className="font-mono">doi:{r.doi}</span>}
         </div>
+        {retired && (
+          <p className="mt-3 text-sm text-warning">
+            Retired{r.retired_at ? ` ${formatUpdateDate(r.retired_at)}` : ''}. Its files are no longer available for
+            download.
+          </p>
+        )}
         {r.notes && <p className="mt-4 text-text-secondary">{r.notes}</p>}
         {r.known_issues && (
           <p className="mt-3 text-sm text-warning">

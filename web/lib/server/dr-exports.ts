@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { READABLE_RELEASE_STATES, releaseReadable } from '@/lib/dr-releases';
 
 /**
  * Data-release exports (P4b, python/dr-format-v1.md).
@@ -45,6 +46,8 @@ export interface DrReleaseRow {
   frozen_at: string | null;
   published_at: string | null;
   withdrawn_at: string | null;
+  /** When a field release was retired (its mosaics and exposure maps deleted). */
+  retired_at?: string | null;
   doi: string | null;
   notes: string | null;
   known_issues: string | null;
@@ -60,7 +63,7 @@ export interface DrReleaseRow {
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues, scope, field, version_label';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label';
 
 /** A field-level component name (nircam/<field>, photometry/<field>/<catalog>). */
 export function isComponentScope(scope: string): boolean {
@@ -96,9 +99,9 @@ export function fileVisible(
   return accessible.has(scope);
 }
 
-/** Readers see a published release; admins see every state (the shadow run). */
+/** Readers see a published or retired release; admins see every state (the shadow run). */
 export function releaseVisible(release: Pick<DrReleaseRow, 'state'>, isAdmin: boolean): boolean {
-  return isAdmin || release.state === 'published';
+  return isAdmin || releaseReadable(release.state);
 }
 
 /** The `dr_releases` row for a tag, or null. */
@@ -128,7 +131,7 @@ export async function fetchVisibleReleases(
     .select(RELEASE_COLUMNS)
     .order('frozen_at', { ascending: false, nullsFirst: false })
     .order('tag');
-  if (!isAdmin) query = query.eq('state', 'published');
+  if (!isAdmin) query = query.in('state', [...READABLE_RELEASE_STATES]);
   const { data, error } = await query;
   if (error) throw new Error(`dr_releases listing failed: ${error.message}`);
   return ((data as DrReleaseRow[] | null) ?? []).filter((r) => releaseVisible(r, isAdmin));

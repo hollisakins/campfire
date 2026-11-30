@@ -1384,6 +1384,11 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
     except (DRLoadError, RuntimeError) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
+    from .dr_store import read_release_json
+    if ((read_release_json(release_dir(data_dir, tag)) or {}).get('state') == 'retired'
+            and sel.modality is not SPECTROSCOPY and sel.scoped):
+        click.echo(f"✗ Release {tag} is retired: its files are no longer available for download.", err=True)
+        sys.exit(1)
     if report.rebuilt:
         counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
         click.echo(f"  store built from {len(report.fetched) + len(report.kept)} file(s): {counts}")
@@ -2570,7 +2575,7 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 
     # 1. freeze (unless TAG is already frozen)
     row = fetch_release(sb, tag)
-    if row is not None and row.get('state') in ('published', 'withdrawn'):
+    if row is not None and row.get('state') in ('published', 'withdrawn', 'retired'):
         click.echo(f"✗ {tag} is {row['state']}; a published release is never rebuilt (make a new tag).")
         sys.exit(1)
     froze_now = False
@@ -2854,6 +2859,89 @@ def dr_withdraw(tag, reason, yes, as_json, local):
         click.echo(f"✗ Could not withdraw {tag}: {getattr(e, 'message', None) or e}", err=as_json)
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
+
+
+@dr_group.command(name="retire")
+@click.argument("tag")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--keep-archive", is_flag=True,
+              help="Retire without deleting the files now (`campfire dr retire TAG` again, or `campfire archive gc`, deletes them)")
+@click.option("--local", is_flag=True, help="Against local Supabase; the files are left alone (the bucket is the shared one)")
+def dr_retire(tag, yes, keep_archive, local):
+    """Retire a published NIRCam field release: keep the record, delete the files.
+
+    The release stays listed with its notes, the list of files it contained,
+    its preview images, mosaic manifests and alignment catalog. Its mosaics
+    and exposure maps are deleted from the archive, except files a later
+    release still holds. This cannot be undone. It differs from `dr withdraw`,
+    which hides a release because something is wrong with it and keeps every
+    file. Deleting needs OSN credentials (CAMPFIRE_S3_OSN_* or [r2_osn] in
+    deploy.toml). A run interrupted part-way is finished by running it again.
+    Admin only.
+    """
+    from .archive import CollectError, collect
+    from .dr import fetch_release, format_release, release_label, retire_archive_plan, retire_release
+    from .sync import format_size
+
+    config, sb = _dr_client(local, what="`campfire dr retire`")
+    if local and not keep_archive:
+        click.echo("  --local: the archived files are left alone (the bucket is the shared one)")
+        keep_archive = True
+    row = fetch_release(sb, tag)
+    if row is None:
+        click.echo(f"✗ No release {tag}.")
+        sys.exit(1)
+    if row.get('scope') != 'nircam':
+        click.echo(f"✗ {tag} is not a NIRCam field release; only a field release is retired.")
+        sys.exit(1)
+    if row.get('state') not in ('published', 'retired'):
+        click.echo(f"✗ {tag} is {row.get('state')}; only a published release is retired "
+                   f"(`campfire dr purge {tag}` removes an unpublished one).")
+        sys.exit(1)
+    s3 = bucket = None
+    if not keep_archive:
+        # resolved BEFORE the release is retired, so a missing credential stops
+        # the run with nothing changed
+        s3, bucket = _dr_osn_s3(config)
+        if s3 is None:
+            click.echo(f"✗ Deleting the files of {tag} needs OSN credentials ({bucket}); "
+                       f"pass --keep-archive to retire it and delete them later.")
+            sys.exit(2)
+    resuming = row.get('state') == 'retired'
+    if not resuming:
+        if not yes:
+            click.confirm(f"Retire {release_label(row)}? Its mosaics and exposure maps are deleted for good; "
+                          f"the release stays listed.", abort=True)
+        try:
+            row = retire_release(sb, tag)
+        except Exception as e:  # noqa: BLE001 - one line, not a traceback
+            click.echo(f"✗ Could not retire {tag}: {getattr(e, 'message', None) or e}")
+            sys.exit(1)
+    click.echo(format_release(row))
+    if keep_archive:
+        click.echo(f"  The files are still archived; `campfire dr retire {tag}` deletes them.")
+        return
+    try:
+        plan = retire_archive_plan(sb, tag)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {tag} is retired, but its files could not be listed: {getattr(e, 'message', None) or e}\n"
+                   f"  Run `campfire dr retire {tag}` again.")
+        sys.exit(1)
+    if not plan:
+        click.echo("  No archived file left to delete.")
+        return
+    size = sum(int(r.get('stored_size_bytes') or r.get('size_bytes') or 0) for r in plan)
+    click.echo(f"  Deleting {len(plan):,} archived file(s) ({format_size(size)}) …")
+    try:
+        totals = collect(sb, s3, bucket, plan, log=click.echo)
+    except CollectError as e:
+        click.echo(f"✗ Deleting the files of {tag} stopped: {e}\n  Run `campfire dr retire {tag}` again.")
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ Could not finish deleting the files of {tag}: {getattr(e, 'message', None) or e}\n"
+                   f"  Run `campfire dr retire {tag}` again.")
+        sys.exit(1)
+    click.echo(f"  Deleted {int(totals.get('collected') or 0):,} file(s).")
 
 
 @dr_group.command(name="diff")

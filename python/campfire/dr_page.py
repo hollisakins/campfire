@@ -128,7 +128,7 @@ def check_editable(client, tag: str) -> str:
     state = fetch_release_state(client, tag)
     if state is None:
         raise PageError(f"no release {tag} (or not visible to this account)")
-    if state in ('published', 'withdrawn'):
+    if state in ('published', 'withdrawn', 'retired'):
         raise PageError(f"release {tag} is {state}; its page is frozen with it")
     if state not in EDITABLE_STATES:
         raise PageError(f"release {tag} is {state}; set its page once the freeze has landed")

@@ -9989,7 +9989,7 @@ BEGIN
   END IF;
 
   IF p_action NOT IN ('upload', 'publish', 'revoke', 'recover', 'supersede', 'delete', 'config_sync',
-                      'archive', 'collect', 'freeze', 'publish_dr', 'withdraw_dr', 'page_dr') THEN
+                      'archive', 'collect', 'freeze', 'publish_dr', 'withdraw_dr', 'page_dr', 'retire_dr') THEN
     RAISE EXCEPTION 'Invalid deploy_event action: %', p_action;
   END IF;
 
@@ -10618,7 +10618,8 @@ BEGIN
       'tag', r.tag, 'state', r.state, 'components', r.components,
       'freeze_started_at', r.freeze_started_at,
       'frozen_at', r.frozen_at, 'published_at', r.published_at,
-      'withdrawn_at', r.withdrawn_at, 'counts', r.counts, 'error', r.error)
+      'withdrawn_at', r.withdrawn_at, 'retired_at', r.retired_at,
+      'counts', r.counts, 'error', r.error)
     ORDER BY r.created_at DESC), '[]'::jsonb)
   INTO v_releases
   FROM dr_releases r;
@@ -11860,10 +11861,10 @@ SET search_path = public
 AS $$
   SELECT COALESCE(array_agg(r.tag), '{}'::text[])
   FROM dr_releases r
-  WHERE r.state = 'published' OR (SELECT public.is_admin());
+  WHERE r.state IN ('published', 'retired') OR (SELECT public.is_admin());
 $$;
 
-COMMENT ON FUNCTION public.dr_visible_tags() IS 'Data-release tags the caller may read: published ones for everyone (link accounts are excluded by the policies themselves), every state for admins. Uncorrelated in the dr_* policies so it is evaluated once per query.';
+COMMENT ON FUNCTION public.dr_visible_tags() IS 'Data-release tags the caller may read: published and retired ones for everyone (link accounts are excluded by the policies themselves), every state for admins. Uncorrelated in the dr_* policies so it is evaluated once per query.';
 
 REVOKE ALL ON FUNCTION public.dr_visible_tags() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_visible_tags() TO authenticated, service_role;
@@ -12512,7 +12513,7 @@ BEGIN
 
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF FOUND THEN
-    IF r.state IN ('published', 'withdrawn') THEN
+    IF r.state IN ('published', 'withdrawn', 'retired') THEN
       RAISE EXCEPTION 'release % is %; a DR is immutable once published (make a new tag)', p_tag, r.state;
     ELSIF r.state = 'freezing' AND r.freeze_started_at > now() - interval '1 hour' THEN
       RAISE EXCEPTION 'release % is already freezing (started %)', p_tag, r.freeze_started_at;
@@ -12585,7 +12586,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'no release %', p_tag;
   END IF;
-  IF r.state IN ('published', 'withdrawn') THEN
+  IF r.state IN ('published', 'withdrawn', 'retired') THEN
     RAISE EXCEPTION 'release % is %; a published DR is never purged (withdraw hides it, bytes stay)', p_tag, r.state;
   END IF;
   IF r.state = 'freezing' AND r.freeze_started_at > now() - interval '1 hour' THEN
@@ -12665,6 +12666,27 @@ GRANT EXECUTE ON FUNCTION public.dr_purge_release(text) TO authenticated, servic
 -- trigger allows exactly that) and logs one `collect` deploy event. Every
 -- phase is idempotent and a run interrupted anywhere is finished by the next
 -- run: the plan and archive_collectable list collecting rows too.
+--
+-- Retire (field releases): a retired release keeps its manifest rows (the list
+-- of files it contained), but dr_retire marks its rows of
+-- dr_retired_product_types() byte_state 'retired', and such a row is no longer
+-- a reference: those objects become collectable unless another release names
+-- them. Its previews, manifests and catalog stay referenced. A 'retired' row
+-- is not an archived state, so every reader treats the file as unavailable.
+
+CREATE OR REPLACE FUNCTION public.dr_retired_product_types()
+RETURNS text[]
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT ARRAY['nircam_mosaic', 'nircam_expmap']::text[];
+$$;
+
+COMMENT ON FUNCTION public.dr_retired_product_types() IS 'The product types whose files a retired field release gives up (its mosaics and exposure maps); every other member of a retired release stays archived. dr_retire marks those rows byte_state retired, which is what readers and the archive reference rule test.';
+
+REVOKE ALL ON FUNCTION public.dr_retired_product_types() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_retired_product_types() TO authenticated, service_role;
+
 
 CREATE OR REPLACE FUNCTION public.archive_object_references(
   p_storage_key text, p_archived_from_key text, p_content_hash text)
@@ -12674,12 +12696,13 @@ SET search_path = public, pg_temp
 AS $$
   SELECT COALESCE(array_agg(DISTINCT m.tag ORDER BY m.tag), '{}'::text[])
   FROM dr_manifest m
-  WHERE m.archive_key = p_storage_key
-     OR (p_archived_from_key IS NOT NULL AND m.storage_key = p_archived_from_key
-         AND m.content_hash = p_content_hash);
+  WHERE (m.archive_key = p_storage_key
+         OR (p_archived_from_key IS NOT NULL AND m.storage_key = p_archived_from_key
+             AND m.content_hash = p_content_hash))
+    AND m.byte_state <> 'retired';
 $$;
 
-COMMENT ON FUNCTION public.archive_object_references(text, text, text) IS 'The release tags whose manifest references an archive object (P4e): by archive_key (the byte pass''s copy) or by (storage_key, content_hash) against the object''s archived_from_key / content_hash (a retained copy). Empty = collectable. Internal to archive_collectable / dr_purge_archive_plan / dr_collect_archive.';
+COMMENT ON FUNCTION public.archive_object_references(text, text, text) IS 'The release tags whose manifest references an archive object (P4e): by archive_key (the byte pass''s copy) or by (storage_key, content_hash) against the object''s archived_from_key / content_hash (a retained copy). A row a retired release gave up (byte_state retired) does not count. Empty = collectable. Internal to archive_collectable / dr_purge_archive_plan / dr_retire_archive_plan / dr_archive_collect_begin.';
 
 REVOKE ALL ON FUNCTION public.archive_object_references(text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.archive_object_references(text, text, text) TO service_role;
@@ -12739,8 +12762,8 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'no release %', p_tag;
   END IF;
-  IF r.state IN ('published', 'withdrawn') THEN
-    RAISE EXCEPTION 'release % is %; a published DR''s archive objects are never collected', p_tag, r.state;
+  IF r.state IN ('published', 'withdrawn', 'retired') THEN
+    RAISE EXCEPTION 'release % is %; a published DR''s archive objects are never collected through a purge', p_tag, r.state;
   END IF;
   -- the same waits as dr_purge_release: a live archive run would still be
   -- creating objects for this tag
@@ -12810,8 +12833,8 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'no release %', p_tag;
     END IF;
-    IF r.state IN ('published', 'withdrawn') THEN
-      RAISE EXCEPTION 'release % is %; its archive objects are never collected', p_tag, r.state;
+    IF r.state IN ('published', 'withdrawn', 'retired') THEN
+      RAISE EXCEPTION 'release % is %; its archive objects are never collected under its tag', p_tag, r.state;
     END IF;
     IF r.state = 'freezing' AND r.freeze_started_at > now() - interval '1 hour' THEN
       RAISE EXCEPTION 'release % is freezing (started %); wait for it to finish or fail', p_tag, r.freeze_started_at;
@@ -14107,6 +14130,9 @@ BEGIN
   IF r.state = 'published' THEN
     RAISE EXCEPTION 'release % is already published', p_tag;
   END IF;
+  IF r.state = 'retired' THEN
+    RAISE EXCEPTION 'release % is retired; its files are deleted and it is never published again', p_tag;
+  END IF;
   -- Serialized with begin_deploy_scope (same lock): a deploy or a removal
   -- holding a live lease may be deleting or replacing what this release
   -- names, and a removal checks the releases only after taking its lease.
@@ -14207,6 +14233,105 @@ COMMENT ON FUNCTION public.dr_withdraw(text, text) IS 'Withdraw a published data
 
 REVOKE ALL ON FUNCTION public.dr_withdraw(text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_withdraw(text, text) TO authenticated, service_role;
+
+
+-- `campfire dr retire <tag>`: a published FIELD release gives up its mosaics
+-- and exposure maps. Unlike withdraw (something is wrong: hidden, files kept),
+-- a retired release stays visible to its readers with its notes, the list of
+-- files it contained, its previews, manifests and alignment catalog. The flip
+-- alone deletes nothing: it marks those manifest rows byte_state 'retired',
+-- which stops them counting as archive references (archive_object_references)
+-- and makes the files unavailable to every reader at once (an archived state
+-- is copied or stamped); the caller collects what dr_retire_archive_plan
+-- lists through the usual three phases, with no tag (a tag would leave the
+-- release `purging`). Terminal, and idempotent so an interrupted run resumes.
+CREATE OR REPLACE FUNCTION public.dr_retire(p_tag text)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  n_files int;
+BEGIN
+  PERFORM dr_require_admin();
+  -- the lock every freeze and every collection claim holds: the reference set
+  -- does not change under a claim that is being taken
+  PERFORM pg_advisory_xact_lock(hashtext('campfire.dr_freeze'));
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.scope IS DISTINCT FROM 'nircam' THEN
+    RAISE EXCEPTION 'release % is not a NIRCam field release; only a field release is retired', p_tag;
+  END IF;
+  IF r.state = 'retired' THEN
+    RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
+  END IF;
+  IF r.state <> 'published' THEN
+    RAISE EXCEPTION 'release % is % (only a published release is retired; dr purge removes an unpublished one)', p_tag, r.state;
+  END IF;
+  UPDATE dr_manifest m
+     SET byte_state = 'retired', updated_at = now()
+   WHERE m.tag = p_tag AND m.product_type = ANY (dr_retired_product_types());
+  GET DIAGNOSTICS n_files = ROW_COUNT;
+  UPDATE dr_releases
+     SET state = 'retired', retired_at = now(), retired_by = auth.uid(), updated_at = now()
+   WHERE tag = p_tag;
+  INSERT INTO deploy_events (actor, action, field, affected_count, metadata)
+  VALUES (auth.uid(), 'retire_dr', r.field, n_files, jsonb_build_object('dr_tag', p_tag));
+  RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_retire(text) IS 'Retire a published NIRCam field release: published -> retired (terminal; a second call returns the row). The release stays visible; its mosaic and exposure-map rows (dr_retired_product_types) become byte_state retired (unavailable, and no longer archive references), and `campfire dr retire` then collects the objects dr_retire_archive_plan lists. A retire_dr deploy event. Admin or service_role.';
+
+REVOKE ALL ON FUNCTION public.dr_retire(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_retire(text) TO authenticated, service_role;
+
+
+-- `campfire dr retire <tag>`, step 2: the archive objects the retired release
+-- named and nothing references any more.
+CREATE OR REPLACE FUNCTION public.dr_retire_archive_plan(p_tag text, p_after_id bigint DEFAULT 0, p_limit integer DEFAULT 1000)
+RETURNS TABLE (
+  id bigint, backend text, bucket text, storage_key text, content_hash text,
+  size_bytes bigint, stored_size_bytes bigint, product_type text, status text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 2000 THEN
+    RAISE EXCEPTION 'dr_retire_archive_plan: p_limit must be 1..2000 (got %)', p_limit;
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'no release %', p_tag;
+  END IF;
+  IF r.state <> 'retired' THEN
+    RAISE EXCEPTION 'release % is %, not retired', p_tag, r.state;
+  END IF;
+  RETURN QUERY
+    SELECT so.id, so.backend, so.bucket, so.storage_key, so.content_hash,
+           so.size_bytes, so.stored_size_bytes, so.product_type, so.status
+    FROM storage_objects so
+    WHERE so.root = 'archive' AND so.status IN ('archived', 'collecting')
+      AND so.id > COALESCE(p_after_id, 0)
+      AND (EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = p_tag AND m.byte_state = 'retired'
+                     AND m.archive_key = so.storage_key)
+           OR EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = p_tag AND m.byte_state = 'retired'
+                        AND m.storage_key = so.archived_from_key AND m.content_hash = so.content_hash))
+      AND (so.status = 'collecting'
+           OR archive_object_references(so.storage_key, so.archived_from_key, so.content_hash) = '{}'::text[])
+    ORDER BY so.id
+    LIMIT p_limit;
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_retire_archive_plan(text, bigint, integer) IS 'One keyset page (by id, at most 2000) of the archive objects a RETIRED field release named through its mosaic and exposure-map rows and no release references any more, plus the collecting rows an interrupted run left. `campfire dr retire` runs dr_archive_collect_begin (no tag), deletes the bytes, dr_archive_collect_finish. Admin or service_role.';
+
+REVOKE ALL ON FUNCTION public.dr_retire_archive_plan(text, bigint, integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_retire_archive_plan(text, bigint, integer) TO authenticated, service_role;
 
 
 CREATE OR REPLACE FUNCTION public.dr_diff(p_tag text, p_limit integer DEFAULT 20)
@@ -14382,7 +14507,7 @@ BEGIN
   PERFORM dr_require_admin();
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
-  IF r.state IN ('published', 'withdrawn') THEN
+  IF r.state IN ('published', 'withdrawn', 'retired') THEN
     RAISE EXCEPTION 'release % is %; its page is frozen with it (withdraw does not reopen it)', p_tag, r.state;
   END IF;
   IF r.state IN ('draft', 'freezing') THEN
@@ -14690,7 +14815,7 @@ BEGIN
     WITH visible AS (
       SELECT r.tag, r.state, r.published_at
         FROM dr_releases r
-       WHERE r.state = 'published'
+       WHERE r.state IN ('published', 'retired')
           OR (p_include_unpublished AND r.state NOT IN ('draft', 'freezing', 'failed'))
     ),
     hits AS (

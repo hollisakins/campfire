@@ -6,6 +6,7 @@ import { checkBrowseTag } from '@/lib/dr/confirm';
 import { DR_PARAM, parseDrTag } from '@/lib/dr/tag';
 import { createServiceClient } from '@/lib/supabase/service';
 import { fetchRelease, type DrReleaseRow } from '@/lib/server/dr-exports';
+import { releaseReadable } from '@/lib/dr-releases';
 
 /**
  * The `dr=<tag>` parameter of a bearer `/api/v1` request (P6c-2).
@@ -37,9 +38,9 @@ export type BearerRelease =
 
 const UNBROWSABLE_STATES = new Set(['draft', 'freezing', 'failed']);
 
-/** Readers: published. Admins: every release past its freeze. */
+/** Readers: published or retired. Admins: every release past its freeze. */
 export function bearerReleaseVisible(release: Pick<DrReleaseRow, 'state'>, isAdmin: boolean): boolean {
-  if (release.state === 'published') return true;
+  if (releaseReadable(release.state)) return true;
   return isAdmin && !UNBROWSABLE_STATES.has(release.state);
 }
 

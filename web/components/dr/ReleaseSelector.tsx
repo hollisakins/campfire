@@ -12,6 +12,8 @@ export interface VersionOption {
   label: string;
   date: string | null;
   published: boolean;
+  /** A retired release: on record, its files deleted. */
+  retired?: boolean;
 }
 
 /**
@@ -110,7 +112,7 @@ export function ReleaseSelector({
                     Release {o.label}
                   </span>
                   <span className={aside(active)}>
-                    {o.published ? (o.date ? formatUpdateDate(o.date) : '') : 'not published'}
+                    {o.retired ? 'retired' : o.published ? (o.date ? formatUpdateDate(o.date) : '') : 'not published'}
                   </span>
                 </button>
               );

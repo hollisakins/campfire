@@ -73,7 +73,7 @@ describe('GET /api/v1/dr', () => {
       tag: 'DR2026.1', scope: null, field: null, version_label: null,
       state: 'published', format_version: 1, components: ['nirspec'],
       counts: { spectra: 81420 }, frozen_at: '2026-10-01T00:00:00Z', published_at: '2026-10-05T00:00:00Z',
-      withdrawn_at: null, doi: '10.1/x', notes: null, known_issues: null,
+      withdrawn_at: null, retired_at: null, doi: '10.1/x', notes: null, known_issues: null,
       programs: { pa: { is_public: false, spectra: 3, cfpipe_versions: ['0.7.0'], crds_contexts: [] } },
     }]);
     // the roster is asked under the caller's own program set, per release

@@ -2065,7 +2065,7 @@ CREATE POLICY "reader_select_photometry"
 
 CREATE POLICY "reader_select_dr_releases"
   ON dr_releases FOR SELECT TO campfire_reader
-  USING (state = 'published');
+  USING (state IN ('published', 'retired'));
 
 CREATE POLICY "reader_select_dr_objects"
   ON dr_objects FOR SELECT TO campfire_reader
@@ -2102,11 +2102,11 @@ CREATE POLICY "reader_select_dr_photometry"
 CREATE POLICY "reader_select_dr_nircam_images"
   ON dr_nircam_images FOR SELECT TO campfire_reader
   USING (deploy_status = 'published'
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_nircam_images.tag AND r.state = 'published'));
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_nircam_images.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_fields"
   ON dr_fields FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state = 'published')
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
          AND EXISTS (SELECT 1 FROM public.dr_nircam_images ni
                      WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'));
 
@@ -2116,7 +2116,7 @@ CREATE POLICY "reader_select_dr_fields"
 -- (no program) is open; a program-scoped row without a spectrum is not shown
 CREATE POLICY "reader_select_dr_manifest"
   ON dr_manifest FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state = 'published')
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired'))
          AND ((spectrum_id IS NOT NULL
                AND EXISTS (SELECT 1 FROM public.dr_spectra s
                            WHERE s.tag = dr_manifest.tag AND s.spectrum_id = dr_manifest.spectrum_id
