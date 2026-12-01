@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name; type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (a table's `<thing>_id` is always the name and `<thing>_db_id` the number, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object. python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -21,7 +21,7 @@
  },
  "objects": {
   "name": "objects",
-  "description": "One row per object: a sky position observed by one or more spectra, with the collaboration's redshift for it. `id` is the object's number and `object_id` its name.",
+  "description": "One row per object: a sky position observed by one or more spectra, with the collaboration's redshift for it. `object_id` is the object's name and `id` its number (called `object_db_id` in other tables).",
   "key": [
    "id"
   ],
@@ -30,7 +30,7 @@
     "name": "id",
     "type": "int64",
     "unit": null,
-    "description": "Object number: the key of this table. spectra.object_db_id and photometry.object_id refer to it. Valid within this release; an object may carry a different number in another release."
+    "description": "Object number: the key of this table. spectra.object_db_id and photometry.object_db_id refer to it. Valid within this release; an object may carry a different number in another release."
    },
    {
     "name": "object_id",
@@ -205,7 +205,7 @@
  },
  "spectra": {
   "name": "spectra",
-  "description": "One row per spectrum: one target observed with one grating in one observation. `id` is the spectrum's number and `spectrum_id` its name.",
+  "description": "One row per spectrum: one target observed with one grating in one observation. `spectrum_id` is the spectrum's name and `id` its number (called `spectrum_db_id` in other tables).",
   "key": [
    "id"
   ],
@@ -214,13 +214,13 @@
     "name": "id",
     "type": "int64",
     "unit": null,
-    "description": "Spectrum number: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Valid within this release."
+    "description": "Spectrum number: the key of this table. line_fits.spectrum_db_id and lines.spectrum_db_id refer to it. Valid within this release."
    },
    {
     "name": "spectrum_id",
     "type": "string",
     "unit": null,
-    "description": "Spectrum name: observation, grating, filter and source ID. Names the spectrum's files (files.spectrum_id); line_fits.spectrum_name and lines.spectrum_name refer to it."
+    "description": "Spectrum name: observation, grating, filter and source ID. files.spectrum_id, line_fits.spectrum_id and lines.spectrum_id refer to it."
    },
    {
     "name": "target_id",
@@ -361,22 +361,24 @@
  },
  "line_fits": {
   "name": "line_fits",
-  "description": "One row per emission-line fit of a spectrum: the redshift it was made at and its global results. The lines themselves are in the lines table. Joins to spectra on spectra.id = spectrum_id.",
+  "description": "One row per emission-line fit of a spectrum: the redshift it was made at and its global results. The lines themselves are in the lines table. Joins to spectra on spectrum_id.",
   "key": [
    "spectrum_id"
   ],
   "columns": [
    {
     "name": "spectrum_id",
-    "type": "int64",
-    "unit": null,
-    "description": "Number of the fitted spectrum (spectra.id): the key of this table."
-   },
-   {
-    "name": "spectrum_name",
     "type": "string",
     "unit": null,
-    "description": "Name of the fitted spectrum (spectra.spectrum_id)."
+    "description": "Name of the fitted spectrum (spectra.spectrum_id): the key of this table.",
+    "from": "spectrum_name"
+   },
+   {
+    "name": "spectrum_db_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of the fitted spectrum (spectra.id).",
+    "from": "spectrum_id"
    },
    {
     "name": "target_id",
@@ -566,7 +568,7 @@
  },
  "lines": {
   "name": "lines",
-  "description": "One row per emission line of a line fit. Joins to line_fits on spectrum_id, and to spectra on spectra.id = spectrum_id.",
+  "description": "One row per emission line of a line fit. Joins to line_fits and to spectra on spectrum_id.",
   "key": [
    "spectrum_id",
    "line"
@@ -587,15 +589,17 @@
   "columns": [
    {
     "name": "spectrum_id",
-    "type": "int64",
-    "unit": null,
-    "description": "Number of the fitted spectrum (spectra.id, line_fits.spectrum_id)."
-   },
-   {
-    "name": "spectrum_name",
     "type": "string",
     "unit": null,
-    "description": "Name of the fitted spectrum (spectra.spectrum_id)."
+    "description": "Name of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id).",
+    "from": "spectrum_name"
+   },
+   {
+    "name": "spectrum_db_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of the fitted spectrum (spectra.id).",
+    "from": "spectrum_id"
    },
    {
     "name": "object_id",
@@ -783,10 +787,11 @@
     "description": "Match number: the key of this table."
    },
    {
-    "name": "object_id",
+    "name": "object_db_id",
     "type": "int64",
     "unit": null,
-    "description": "Number of the matched object (objects.id)."
+    "description": "Number of the matched object (objects.id).",
+    "from": "object_id"
    },
    {
     "name": "programs",

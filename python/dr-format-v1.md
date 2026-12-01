@@ -96,9 +96,11 @@ column's type, unit and description, and each table's key. A release carries
 it as `docs/data-model.md` (`dr_ecsv.data_model_markdown`), each ECSV column
 carries its unit and description, and each table's header names the model
 (`spectroscopy/1`, `imaging-field/1`). A release is not built while a column
-lacks a description. Column names are the export rows' (the names the portal,
-the API and the client use): `id` is a row's number, `object_id` and
-`spectrum_id` are names. In the tables:
+lacks a description. Column names are CAMPFIRE's: `object_id` and
+`spectrum_id` are always names, in every table; a thing's number is `id` in
+its own table and `object_db_id` / `spectrum_db_id` elsewhere. (The export
+rows of `line_fits` and `photometry` use `spectrum_id` / `object_id` for the
+number; the tables rename those two.) In the tables:
 
 - a list column is a comma-separated string;
 - the line fits are two tables: `line_fits`, one row per fit, and `lines`,

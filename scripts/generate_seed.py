@@ -1728,7 +1728,9 @@ BEGIN
       SELECT f.spectrum_id INTO src FROM public.line_fits f ORDER BY f.spectrum_id LIMIT 1;
       IF dst.id IS NOT NULL AND src IS NOT NULL THEN
         over := jsonb_build_object('spectrum_id', dst.id, 'target_id', dst.target_id, 'program_slug', dst.program_slug,
-                                   'observation', dst.observation, 'grating', dst.grating, 'object_id', obj,
+                                   'observation', dst.observation, 'grating', dst.grating,
+                                   -- a fit names its object (lines carry the object's number)
+                                   'object_id', (SELECT o.object_id FROM public.objects o WHERE o.id = obj),
                                    'z_used', (SELECT o.redshift FROM public.objects o WHERE o.id = obj));
         INSERT INTO public.line_fits
         SELECT (jsonb_populate_record(NULL::public.line_fits, to_jsonb(f)
@@ -1737,7 +1739,8 @@ BEGIN
         INSERT INTO public.lines
         SELECT (jsonb_populate_record(NULL::public.lines, to_jsonb(l)
                   || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e
-                      WHERE to_jsonb(l) ? e.key AND e.key IN ('spectrum_id', 'object_id')))).*
+                      WHERE to_jsonb(l) ? e.key AND e.key = 'spectrum_id')
+                  || jsonb_build_object('object_id', obj))).*
         FROM public.lines l WHERE l.spectrum_id = src;
       END IF;
     END IF;
