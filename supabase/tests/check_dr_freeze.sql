@@ -147,8 +147,9 @@ SELECT s.id, s.target_id, s.grating, t.program_slug, t.observation,
        CASE WHEN t.target_id = 'zzz-dr-t-mixp' THEN 'sha256:' || repeat('0', 64) ELSE s.science_hash END
 FROM spectra s JOIN targets t ON t.target_id = s.target_id JOIN objects o ON o.id = t.object_id
 WHERE s.fits_path IN ('/tmp/zzz_dr_pub_prism_spec.fits', '/tmp/zzz_dr_pub_g395m_spec.fits', '/tmp/zzz_dr_mixp_prism_spec.fits');
--- the PUB fit's denormalized program is stale (a metadata correction after the
--- fit): the frozen fit must take its spectrum's program (Codex on #599)
+-- an attempt to make the PUB fit's denormalized program stale (a metadata
+-- correction after the fit, Codex on #599). Since #730 the column follows the
+-- spectrum by trigger, so this is overwritten and the fit stays zzz_dr_pub.
 UPDATE line_fits f SET program_slug = 'zzz_dr_priv'
   FROM spectra s WHERE s.id = f.spectrum_id AND s.fits_path = '/tmp/zzz_dr_pub_prism_spec.fits';
 
@@ -432,10 +433,12 @@ BEGIN
   IF NOT (SELECT stale_redshift AND stale_spectrum FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-mixp') THEN
     RAISE EXCEPTION 'MIX line fit should be stale on both axes';
   END IF;
-  -- the frozen fit is the live row verbatim (its stale program copy included);
-  -- the EXPORT partitions it by its spectrum's program (Codex on #599)
-  IF (SELECT program_slug FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-pub') <> 'zzz_dr_priv' THEN
-    RAISE EXCEPTION 'frozen line fit is not the live row';
+  -- the frozen fit carries its spectrum's program: the stale copy planted
+  -- above cannot survive the trigger (#730); the EXPORT also partitions by
+  -- the spectrum's program (Codex on #599), which still covers releases
+  -- frozen before the trigger existed
+  IF (SELECT program_slug FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-pub') <> 'zzz_dr_pub' THEN
+    RAISE EXCEPTION 'frozen line fit should carry its spectrum program';
   END IF;
   got := pg_temp.zzz_dr_as('authenticated', admin,
     $q$SELECT string_agg(p.partition || ':' || p.n_rows, ',' ORDER BY p.partition) FROM public.dr_export_partitions('DR-zzz') p WHERE p.stream = 'line_fits' AND p.partition LIKE 'zzz_%'$q$);
