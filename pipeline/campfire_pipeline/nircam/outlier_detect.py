@@ -39,6 +39,7 @@ from astropy.io import fits
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import atomic_save, log
+from campfire_pipeline.nircam import flags
 
 
 def _build_visit_wcs(crf_files):
@@ -86,6 +87,7 @@ def outlier_detect_for_visit(
     extras_per_visit=None,
     plot=False,
     grow=None,
+    flags_dir=None,
 ):
     """Per-visit campfire-native outlier across ``all_inputs``, flag ``visit_files``.
 
@@ -117,8 +119,16 @@ def outlier_detect_for_visit(
         Map ``{rootname: [HDU, ...]}`` of extras (SRCMASK/CFMASK)
         captured before the run, preserved through ``atomic_save``.
     plot : bool
-        If True, write ``<rootname>_outlier.pdf`` next to each visit
-        exposure showing SCI plus the newly flagged OUTLIER pixels.
+        If True, write ``<rootname>_outlier.pdf`` (in ``flags_dir``, else next
+        to each visit exposure) showing SCI plus the newly flagged OUTLIER
+        pixels.
+    flags_dir : str, optional
+        The combine flag files of the inputs (``nircam/flags.py``). The
+        exposures are then only read: each is taken with its masks and
+        bad-pixel flags (and, where its flag file carries one, a WCS
+        correction), and the flags found for the visit's files are written to
+        their flag files with ``CFP_OUT``. Without it the visit's files are
+        rewritten in place, as described below.
 
     Notes
     -----
@@ -164,6 +174,7 @@ def outlier_detect_for_visit(
             all_inputs, output_wcs, out_shape,
             pixfrac=pixfrac, kernel=kernel,
             weight_type=weight_type, good_bits=good_bits,
+            flags_dir=flags_dir,
         ),
         all_inputs,
     )):
@@ -193,6 +204,21 @@ def outlier_detect_for_visit(
         if crf not in visit_set:
             continue  # only flag and save the visit's own files
         with ImageModel(crf) as model:
+            if flags_dir is not None:
+                # The combine's view of the exposure: masks, bad pixels and
+                # any earlier outlier flags. ``dq_input`` is that view without
+                # the outlier flags, so what this step records is everything
+                # outlier detection has added on top of its input.
+                dq_input = flags.fused_dq(crf, model.dq, flags_dir,
+                                          planes=('BPIX',))
+                model.dq = flags.fused_dq(crf, model.dq, flags_dir).astype(
+                    model.dq.dtype)
+                wcs_map = flags.read_map(flags_dir, crf)
+                if wcs_map is not None:
+                    from campfire_pipeline.nircam.align import tiemap
+                    model.meta.wcs = tiemap.corrected_wcs(
+                        model.meta.wcs, tiemap.wcsinfo_of(model), wcs_map,
+                        model.data.shape)
             dq_before = (model.dq & OUTLIER_BIT) != 0
             # weight-carrying state before detection: grow seeds must not
             # form on pixels that were already DO_NOT_USE (edge trim)
@@ -229,11 +255,16 @@ def outlier_detect_for_visit(
                 if n_large:
                     log(f"  outlier grow: {rootname} — {n_large} large "
                         f"regions, +{n_added} px flagged")
-            atomic_save(
-                model, crf,
-                header_updates=cfp.format(CFP_OUT=cfp_val),
-                extra_hdus=extras_per_visit.get(rootname),
-            )
+            if flags_dir is not None:
+                added = np.asarray(model.dq, dtype=np.uint32) & ~dq_input
+                flags.write_plane(flags_dir, crf, 'OUT', added,
+                                  cfp_val or cfp.iso_now())
+            else:
+                atomic_save(
+                    model, crf,
+                    header_updates=cfp.format(CFP_OUT=cfp_val),
+                    extra_hdus=extras_per_visit.get(rootname),
+                )
 
             if plot:
                 from campfire_pipeline.nircam.steps._plots import plot_outlier
@@ -241,7 +272,8 @@ def outlier_detect_for_visit(
                 # is detections only; grown pixels ride the second overlay
                 new_outlier = dq_after & ~dq_before
                 out_pdf = os.path.join(
-                    os.path.dirname(crf), f'{rootname}_outlier.pdf',
+                    flags_dir or os.path.dirname(crf),
+                    f'{rootname}_outlier.pdf',
                 )
                 plot_outlier(
                     sci_for_plot, new_outlier, grown=grow_added,

@@ -108,44 +108,6 @@ def _read_date_obs(path):
     return d
 
 
-# DO_NOT_USE == 1 (jwst.datamodels.dqflags.pixel['DO_NOT_USE']). Hardcoded so
-# field.py stays free of the jwst/CRDS import chain (which, imported at module
-# top, would lock CRDS into serverless mode before setup_environment runs).
-_DO_NOT_USE = np.uint32(1)
-
-
-def _prime_work_copy(path, fuse_spike=False):
-    """Prime a freshly-copied combine working copy for the ensemble steps.
-
-    Fuses the canonical's CFMASK extension into the working copy's DQ as
-    ``DO_NOT_USE`` (so ``good_bits='~DO_NOT_USE'`` excludes the user-masked
-    pixels in outlier detection and resample), and clears any ``CFP_BPIX`` /
-    ``CFP_OUT`` provenance so those ensemble steps re-derive their flags on the
-    fresh copy. Operates on the copy only — the canonical is never touched.
-    """
-    with fits.open(path, mode='update', memmap=False) as hdul:
-        if 'CFMASK' in hdul and 'DQ' in hdul:
-            masked = np.asarray(hdul['CFMASK'].data).astype(bool)
-            dq = np.asarray(hdul['DQ'].data)
-            dq[masked] |= _DO_NOT_USE
-            hdul['DQ'].data = dq          # reassign so astropy flushes the change
-        # Diffraction-spike mask (spike_mask step): same contract as CFMASK, but
-        # only when the step is enabled in mask mode for this run and the
-        # extension itself was written to be applied (not a report-only pass).
-        if (fuse_spike and 'CFSPIKE' in hdul and 'DQ' in hdul
-                and hdul['CFSPIKE'].header.get('SPKFUSE', False)):
-            masked = np.asarray(hdul['CFSPIKE'].data).astype(bool)
-            dq = np.asarray(hdul['DQ'].data)
-            dq[masked] |= _DO_NOT_USE
-            hdul['DQ'].data = dq
-        hdr = hdul[0].header
-        hdr['SPKFUSED'] = (bool(fuse_spike), 'campfire: CFSPIKE fused into DQ')
-        for key in ('CFP_BPIX', 'CFP_OUT'):
-            if key in hdr:
-                del hdr[key]
-        hdul.flush()
-
-
 def _is_pixel_scale_section(value):
     """True for a dict like ``{'crpix': [...], 'naxis': [...]}``."""
     return isinstance(value, dict) and 'crpix' in value and 'naxis' in value
@@ -355,6 +317,9 @@ class Field:
 
     # Populated by setup_workspace()
     campfire_root: Optional[str] = None
+    # Set only on a scratch view (:meth:`scratch_view`): the directory that
+    # replaces this field's per-filter product and working-copy trees.
+    scratch_dir: Optional[str] = None
     raw_root: Optional[str] = None  # $CAMPFIRE_ROOT/raw/nircam (parent of PID dirs)
     products_dir: Optional[str] = None
     reference_dir: Optional[str] = None
@@ -584,24 +549,72 @@ class Field:
         drizzled mosaic tiles, split extension files, diagnostic PDFs,
         and outlier/mosaic manifest JSON.
 
-        With ``work=True`` return the combine *working-copy* directory
+        With ``work=True`` return the combine *work* directory
         ``products/nircam_work/<field>/<filter>/`` instead — the disposable,
-        never-deployed tree the combine phase (bad_pixel / outlier / resample)
-        mutates so the canonical per-exposure FITS stay frozen as the
-        process-phase output. See :meth:`materialize_work`.
+        never-deployed tree where the combine phase (bad_pixel / outlier)
+        keeps one small flag file per exposure, so the canonical per-exposure
+        FITS stay frozen as the process-phase output. See
+        :meth:`prepare_flags` and ``nircam/flags.py``.
         """
         if self.products_dir is None:
             raise RuntimeError("setup_workspace() must be called first")
+        if self.scratch_dir:
+            return os.path.join(self.scratch_dir,
+                                'work' if work else 'exposures', filter_name)
         scope = Scope(field=self.name, filt=filter_name)
         if work:
             return str(layout_nircam_work_dir(scope, root=self.campfire_root))
         return str(dir_for('nircam_exposure', scope, root=self.campfire_root))
 
+    def scratch_view(self, scratch_dir, filters):
+        """A copy of this field whose per-filter trees live under *scratch_dir*,
+        for a combine that must leave the field's own files alone (the align
+        step's internal combine of the reference filters).
+
+        ``<scratch_dir>/exposures/<filter>/`` holds a symbolic link to each
+        canonical exposure of *filters* (skip list and reviewer exclusions
+        applied), ``<scratch_dir>/work/<filter>/`` the view's own combine flag
+        files and ``<scratch_dir>/bad_pixel/`` its bad-pixel reference
+        products. Nothing run on the view writes an exposure: the combine
+        steps that use it (bad_pixel, outlier, resample) read the exposure and
+        write flag files, mosaics and manifests, which land in the view.
+        Catalogs and calibration references are read from the field's own
+        directories.
+
+        Links are refreshed on every call (stale ones removed, missing ones
+        added) and everything else under *scratch_dir* is kept, so an
+        interrupted combine resumes.
+        """
+        import copy
+
+        view = copy.copy(self)
+        view.scratch_dir = str(scratch_dir)
+        view.bad_pixel_dir = os.path.join(view.scratch_dir, 'bad_pixel')
+        os.makedirs(view.bad_pixel_dir, exist_ok=True)
+        for filt in filters:
+            link_dir = view.filter_dir(filt)
+            os.makedirs(link_dir, exist_ok=True)
+            os.makedirs(view.filter_dir(filt, work=True), exist_ok=True)
+            wanted = {os.path.basename(p): p
+                      for p in self.get_exposure_files(filt)}
+            for name in os.listdir(link_dir):
+                path = os.path.join(link_dir, name)
+                if (name.startswith('jw') and name.endswith('.fits')
+                        and name not in wanted):
+                    os.remove(path)      # excluded or gone since the last call
+            for name, src in wanted.items():
+                dst = os.path.join(link_dir, name)
+                if os.path.islink(dst) and os.readlink(dst) != src:
+                    os.remove(dst)
+                if not os.path.lexists(dst):
+                    os.symlink(src, dst)
+        return view
+
     def _load_excluded_exposures(self):
         """Load reviewer exclusions from ``reference/<field>/exposures.json``.
 
-        Materialized by ``campfire deploy nircam pull`` from the portal's
-        ``review_status='excluded'`` flags (epic #261, N6). Returns
+        Synced with the portal's ``review_status='excluded'`` flags by
+        ``campfire config pull / push --masks``. Returns
         ``{filter: [rootname]}``; a missing/blank file → ``{}`` (today's
         behavior); a malformed file → ``{}`` + a warning (never hard-fail a
         reduction over an advisory list).
@@ -718,11 +731,11 @@ class Field:
         exposure, named simply ``<rootname>.fits`` (no ``_rate`` / ``_cal`` /
         ``_jhat`` / ``_crf`` suffix).
 
-        With ``work=True`` enumerate the combine working-copy tree
-        (``products/nircam_work/…``) instead of the canonical tree — used by the
-        combine steps, which operate on working copies (see
-        :meth:`materialize_work`). The glob, skip list, and ``with_step`` CFP
-        filtering are identical; only the directory differs.
+        With ``work=True`` return only the exposures admitted to the combine:
+        the canonical exposures that have a combine flag file under
+        ``products/nircam_work/…`` (see :meth:`prepare_flags`). The paths are
+        still the canonical ones; ``with_step`` then reads the combine stamps
+        (``CFP_BPIX`` / ``CFP_OUT``) from the flag files.
 
         Mosaic outputs share the same directory but are named ``mosaic_*``,
         which the ``jw*`` field globs naturally exclude.
@@ -746,7 +759,7 @@ class Field:
             cache as outlier finishes); other callers can omit it and pay
             the per-file fits.open.
         work : bool, optional
-            Enumerate the working-copy tree instead of the canonical tree.
+            Keep only exposures that have a combine flag file.
         tiles : str or list of str, optional
             Restrict the result to exposures overlapping the named tile(s),
             gated on each file's ``S_REGION`` footprint via
@@ -763,7 +776,10 @@ class Field:
         list of str
             Sorted absolute paths.
         """
-        filter_dir = self.filter_dir(filter_name, work=work)
+        from campfire_pipeline.nircam import flags as _flags
+
+        filter_dir = self.filter_dir(filter_name)
+        flags_dir = self.filter_dir(filter_name, work=True) if work else None
 
         result = []
         for pattern in self.files:
@@ -773,7 +789,7 @@ class Field:
             for path in glob(full_pattern):
                 base = os.path.basename(path)
                 # Skip transient staging sidecars sharing the directory:
-                # materialize_work stages as '<name>.fits.tmp'; atomic_save
+                # atomic_save
                 # stages as '<name>.tmp.fits' ('.tmp' before the extension so
                 # the datamodel format dispatch still sees '.fits'). An
                 # interrupted atomic_save leaves a truncated, WCS-less
@@ -796,9 +812,16 @@ class Field:
                 excluded.update(glob(full_exc))
             result = [f for f in result if f not in excluded]
 
+        if work:
+            result = [f for f in result
+                      if os.path.exists(_flags.flag_path(flags_dir, f))]
+
         if with_step is not None:
             if status is not None:
                 result = [f for f in result if status.has(f, with_step)]
+            elif work and with_step in _flags.FLAG_KEYS:
+                result = [f for f in result
+                          if _flags.has_step(flags_dir, f, with_step)]
             else:
                 from campfire_pipeline.common import cfp
                 result = [f for f in result if cfp.has_step(f, with_step)]
@@ -816,47 +839,50 @@ class Field:
 
         ``rootname`` is the JWST filename stem without any ``_<suffix>.fits``
         (e.g. ``'jw01727028001_04101_00003_nrcalong'``). With ``work=True``
-        return the working-copy path under ``products/nircam_work/…``.
+        return the path of its combine flag file under
+        ``products/nircam_work/…``.
         """
-        return os.path.join(self.filter_dir(filter_name, work=work),
-                            f'{rootname}.fits')
+        canon = os.path.join(self.filter_dir(filter_name), f'{rootname}.fits')
+        if work:
+            from campfire_pipeline.nircam import flags as _flags
+            return _flags.flag_path(self.filter_dir(filter_name, work=True),
+                                    canon)
+        return canon
 
-    def materialize_work(self, filter_name, status=None, overwrite=False,
-                         exclude_not_aligned=False, fuse_spike=False):
-        """Refresh the combine working copies for a filter; return their paths.
+    def prepare_flags(self, filter_name, status=None, overwrite=False,
+                      exclude_not_aligned=False, fuse_spike=False,
+                      wcs_maps=None):
+        """Bring a filter's combine flag files up to date; return the admitted
+        canonical exposure paths.
 
-        The combine phase must not mutate the canonical per-exposure FITS (those
-        are the frozen process-phase output that gets deployed to OSN). Instead
-        it works on disposable copies under ``products/nircam_work/…``. This
-        method brings that tree up to date:
+        The combine phase must not modify the canonical per-exposure FITS (the
+        frozen process-phase output that gets deployed). It reads them and
+        keeps what it adds (the bad-pixel and outlier flags and their stamps)
+        in one small flag file per exposure under ``products/nircam_work/…``
+        (``nircam/flags.py``). This method is the one gate into the combine:
 
-        * A canonical exposure is (re)copied to its working path when the working
-          copy is missing, ``overwrite`` is set, or the canonical is newer than
-          the working copy (i.e. it was re-processed, or its manual mask changed
-          — both rewrite the canonical). Up-to-date working copies are left
-          untouched so their ``CFP_BPIX`` / ``CFP_OUT`` stamps survive and
-          bad_pixel / outlier skip them — this is what keeps combine incremental.
-        * Each freshly-copied working copy is *primed*: the canonical's CFMASK
-          extension is fused into its DQ as ``DO_NOT_USE`` (so downstream steps'
-          ``good_bits='~DO_NOT_USE'`` exclude masked pixels), and any stale
-          ``CFP_BPIX`` / ``CFP_OUT`` provenance is cleared so combine re-derives
-          those flags on the fresh copy. The canonical is never modified.
+        * every admitted exposure gets a flag file; one that is missing, or
+          whose canonical exposure has been rewritten since (re-processed,
+          re-aligned, manual mask changed), or made with a different
+          spike-mask setting, or under ``overwrite``, is reset, so bad_pixel /
+          outlier derive its flags again. Current flag files are left alone,
+          which is what keeps combine incremental;
+        * flag files of exposures no longer admitted are removed.
 
-        The freshness test is an mtime comparison, which is reliable here because
-        the canonical and its working copy live on the same filesystem (one
-        clock). ``--overwrite`` forces a full re-copy.
+        If a ``StepStatus`` is passed, the combine stamps of the admitted
+        exposures are loaded into it from the flag files.
 
-        If a ``StepStatus`` is passed, the working paths are rescanned into it so
-        the combine steps' skip checks reflect the working tree's current state.
+        With ``exclude_not_aligned`` (set by the combine phase for
+        align-enabled fields), exposures without a completed alignment — both
+        ``CFP_ALGN = NOT_ALIGNED`` rejects and exposures with no ``CFP_ALGN``
+        at all — are kept out, so they never drizzle or pollute the ensemble
+        with a raw WCS (see :meth:`_quarantine_not_aligned`).
 
-        With ``exclude_not_aligned`` (set by the combine phase for align-enabled
-        fields), exposures without a completed alignment — both ``CFP_ALGN =
-        NOT_ALIGNED`` rejects and exposures with no ``CFP_ALGN`` at all — are
-        quarantined from the working tree so they never drizzle or pollute the
-        ensemble with a raw WCS. This is the single gate into the tree every
-        combine step reads (see :meth:`_quarantine_not_aligned`).
+        ``wcs_maps`` (``{basename: map}``, see ``flags.map_cards``) records a
+        WCS correction to drizzle each exposure with; used by the
+        reference-catalog build only.
         """
-        import shutil
+        from campfire_pipeline.nircam import flags as _flags
 
         canon = self.get_exposure_files(filter_name)          # frozen process outputs
         work_dir = self.filter_dir(filter_name, work=True)
@@ -865,28 +891,19 @@ class Field:
         if exclude_not_aligned:
             canon = self._quarantine_not_aligned(canon, work_dir)
 
-        work_paths = []
+        wanted = set()
         for src in canon:
-            dst = os.path.join(work_dir, os.path.basename(src))
-            work_paths.append(dst)
-            stale = (
-                overwrite
-                or not os.path.exists(dst)
-                or os.path.getmtime(src) > os.path.getmtime(dst)
-                # the spike mask was switched on or off since this copy was made
-                or bool(fits.getheader(dst, 0).get('SPKFUSED', False))
-                != bool(fuse_spike)
-            )
-            if not stale:
-                continue
-            tmp = dst + '.tmp'
-            shutil.copyfile(src, tmp)      # content only → work copy gets a fresh mtime
-            _prime_work_copy(tmp, fuse_spike=fuse_spike)          # fuse mask + clear combine stamps on the tmp
-            os.replace(tmp, dst)           # atomic reveal of the primed copy
+            wanted.add(os.path.basename(_flags.flag_path(work_dir, src)))
+            _flags.ensure(work_dir, src, fuse_spike=fuse_spike,
+                          overwrite=overwrite,
+                          wcs_map=(wcs_maps or {}).get(os.path.basename(src)))
+        for name in os.listdir(work_dir):
+            if name.endswith(_flags.SUFFIX) and name not in wanted:
+                os.remove(os.path.join(work_dir, name))
 
         if status is not None:
-            status.rescan(work_paths)
-        return sorted(work_paths)
+            status.load_flags(canon, work_dir)
+        return sorted(canon)
 
     def _quarantine_not_aligned(self, canon, work_dir):
         """Drop exposures without a completed alignment from the combine input.
@@ -908,9 +925,10 @@ class Field:
           has no automatic astrometric correction (at most a manual
           ``wcs_shift`` offset). Run ``cfpipe nircam align``.
 
-        This is the one gate into the working tree; we also delete any stale
-        working copy so a lingering copy can't sneak into the work-tree glob the
-        ensemble steps enumerate. Returns the kept canonical paths.
+        This is the one gate into the combine; the flag file of a rejected
+        exposure is deleted so it cannot be picked up by the steps, which
+        enumerate the exposures that have one. Returns the kept canonical
+        paths.
         """
         from campfire_pipeline.common import cfp
 
@@ -921,9 +939,8 @@ class Field:
                 kept.append(src)                      # a real align solution
                 continue
             (rejected if value == cfp.NOT_ALIGNED else unstamped).append(src)
-            dst = os.path.join(work_dir, os.path.basename(src))
-            if os.path.exists(dst):
-                os.remove(dst)
+            from campfire_pipeline.nircam import flags as _flags
+            _flags.remove(work_dir, src)
 
         if rejected:
             log(f"combine: quarantined {len(rejected)} NOT_ALIGNED exposure(s) "

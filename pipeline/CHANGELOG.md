@@ -60,6 +60,275 @@ Release procedure: edit the `## Unreleased` section below, then run
   Existing catalogs and the align step are unchanged: a field's alignment changes
   only when its catalog is rebuilt. `tests/test_refcat_motion.py`,
   `tests/test_refcat_query.py`, `tests/test_refcat_add_gaia.py`.
+- **NIRCam: align is a phase of its own, and it ties the visits of a field
+  to each other.** The phases are now process, align, combine (`run --all`
+  runs all three; `cfpipe nircam align`, `run --align`). Process no longer
+  aligns an align-enabled field; `jhat` fields are unchanged. One filter at a
+  time, over the whole field (`--tiles` does not apply to align): (1) each
+  visit is fitted to the catalog on its own, as before; (2) new, on by default
+  (`[nircam.align].tie_visits`): the filter's visits are tied to each other on
+  the sources they share and each takes one linear map
+  (`nircam/align/tie.py`, `tiemap.py`). No visit is the reference and no
+  geometry is shared between filters or modules; catalog stars enter at each
+  visit's epoch (one solved proper-motion error per star, held by the
+  catalog's errors); the stationary catalog rows place the field; a visit that
+  shares few sources with the rest is still solved and reported as weak.
+  Previously each visit was aligned to the catalog independently, so visits
+  agreed where they overlap only as well as the catalog allowed: with Legacy
+  Surveys, epoch-to-epoch offsets of 15 mas at the 90th percentile of 12
+  arcsec cells on Abell 2744 F444W, against 3 mas with the tie and the
+  centroid below. The tie is redone whenever a filter's set of exposures
+  (after the skip list and reviewer exclusions), the catalog or the tie
+  settings change; an exposure is rewritten only if its visit's map changed by
+  more than `[nircam.align.tie].tolerance` (0.1 mas). `tie_visits = false`
+  restores the previous behaviour. **Existing align-enabled fields are
+  re-aligned on their next `align`**, so their exposures and mosaics change.
+  Design notes: `nircam/align/DESIGN.md` sections 11 and 12.
+- **NIRCam visit tie: a shift per short-wavelength detector.** On top of its
+  visit's map each short-wavelength detector takes a shift of its own, solved
+  in the same tie from the sources it shares with other visits
+  (`[nircam.align.tie].detector_shift = "sw"`, the default; `"all"` adds the
+  long-wavelength modules, `"none"` is one map per visit). One map per visit
+  cannot express offsets between detectors, and on Abell 2744 those reach 9
+  mas in F162M, 7 in F070W and 4 in F090W. Held out (half the sources withheld
+  from the solve; visit-against-visits offsets of that half in 1-arcmin cells,
+  rms per axis): F162M 4.3 to 1.4 mas, F070W 2.2 to 0.9, F090W 1.7 to 0.8,
+  F115W to F210M 0.9 to 1.3 down to 0.7 to 1.0. For the long-wavelength
+  filters `"all"` makes no measurable difference. The solve is staged so that
+  junk cannot capture a detector, and a detector with fewer than
+  `min_detector_ties` ties on shared sources takes no shift. The shifts are
+  recorded in `<astrom_cats>/tie/<field>_<filter>_tie_detectors.ecsv`.
+- **NIRCam visit tie: visits without dithers are tied.** A source had to be
+  seen by two exposures of a visit to be used, which left a visit with one
+  exposure per detector (or one per module) with no ties at all, resting on
+  its own fit to the catalog: 13 of 26 F182M visits on Abell 2744. The rule
+  now applies only where a detector was exposed more than once in the visit.
+- **NIRCam visit tie: one object counts once per exposure.** Detections of
+  an exposure within 20 mas of each other are one object (a saturated star is
+  deblended into many objects whose centroids converge on one peak).
+- **NIRCam: two catalogs per field, and `cfpipe nircam refcat build`.**
+  `[<field>.align].absolute` (`refcat` is the older name) is the external
+  catalog that places the field; `[<field>.align].reference` is an optional
+  denser catalog in the same frame. Align uses the reference catalog when the
+  config names one, else the absolute one; a named file that is missing is an
+  error. `cfpipe nircam refcat build` makes a reference catalog from the
+  field's own deepest bands (`[nircam.align.build].filters`, default F277W /
+  F356W / F444W), which must already be aligned: their visits are tied jointly
+  across the filters, they are drizzled with that solution one fiducial tile
+  at a time, stacked with inverse-variance weights, and the extracted sources
+  merged with the absolute catalog into `<field>_reference.ecsv` (Gaia stars
+  keep their catalog position and proper motion; absolute rows fill in outside
+  the mosaics). The build writes nothing to the exposures and copies none: its
+  WCS solution and its bad-pixel and outlier flags live in scratch files. It
+  is explicit, never triggered by a phase, and prints the config line that
+  names the new catalog.
+- **NIRCam refcat format: optional per-row position error (`pos_err`, mas).**
+  The visit tie weights each stationary catalog row by it; a catalog without
+  the column takes `[nircam.align.tie].sig_catalog` (60 mas, Legacy Surveys).
+  A built catalog carries it per row (`[nircam.align.build].sig_extracted`,
+  5 mas, for the extracted rows). A catalog row is now clipped at 2.5 times
+  its error or 4 times the scatter of the rows, whichever is larger.
+- **NIRCam align reuses stored detections.** The `ALGNCAT` table of an aligned
+  exposure is its detection list, with a fingerprint of the pixels (process
+  step stamps) and detection settings it was made from; a re-solve reuses it
+  when they match. `x` / `y` are now stored as float64. Re-aligning a field
+  (a new catalog, exposures added or excluded) costs the fits, not the
+  detection.
+- **NIRCam align: pooling over a visit (`[nircam.align].pool = "visit"`, now the default).**
+  The exposures of a visit are fitted to each other on their common sources, then
+  to the reference catalog as one body (`visit_fitgeom`: `rshift` / `rscale` /
+  `general`), with one fit per detector shared by the visit (`visit_fine_fitgeom`,
+  `"none"` to switch it off) and, with `exposure_fits`, a per-exposure fit on top.
+  Falls back to the per-exposure fit for a visit of one exposure, an exposure
+  that shares fewer than `tie_min_matched` sources, or a failed joint fit. Brought
+  over from the `hst-feasibility` branch. The defaults are now the recipe
+  validated with the visit tie on Abell 2744 LW broadbands: `pool = "visit"`,
+  `visit_fitgeom = "general"`, `visit_fine_fitgeom = "none"`,
+  `exposure_fits = false`. Short-wavelength filters are untested with it (one
+  map per visit cannot express offsets between their eight detectors).
+- **NIRCam align: fixed-window centroid (`[nircam.align].centroid_sigma`, now 1.5 by default).**
+  With a value > 0 a detection's position is a windowed centroid on the science
+  image with that fixed Gaussian sigma (pixels) instead of the adaptive window on
+  the S/N map. On Abell 2744 LW broadbands a 1.5 px window, with the visit tie,
+  took epoch-to-epoch offsets of the mosaics in 12 arcsec cells from 15 mas to
+  3 mas at the 90th percentile (52% to 1% of cells above 5 mas). 0 is the
+  adaptive window. Not measured on SW.
+- **NIRCam align: the gross-shift stage counts distinct sources.** A bin of the
+  gross offset histogram, and the tight-pair vet, count distinct reference
+  sources, so a pile of detections beside one catalog source is one vote, not
+  many (it could win the histogram on a sparse star catalog and leave every pool
+  NOT_ALIGNED). On dense catalogs the two counts differ by a few percent and the
+  solutions are the same to 0.1 mas. Brought over from `hst-feasibility`.
+
+### Infrastructure
+- **macOS: pool workers run on jemalloc when the environment has it**
+  (`common/parallel.py`; conda-forge `jemalloc`, added by the installer on
+  macOS). The system allocator made half of each worker's CPU time kernel
+  time at 24 workers; the NIRCam `bkg` step goes from 38 s to 23 s per
+  exposure. No change to outputs. `CAMPFIRE_JEMALLOC=0` turns it off.
+- **NIRCam combine no longer copies the exposures.** `bad_pixel` and `outlier`
+  used to work on a full copy of every exposure under `products/nircam_work/`
+  (as large as the exposures themselves). They now read the canonical exposure
+  and write what they add, the flags and their `CFP_BPIX` / `CFP_OUT` stamps,
+  to one small flag file per exposure in the same directory
+  (`<rootname>_flags.fits`, `nircam/flags.py`); the drizzle reads the exposure
+  with its masks and those flags. A flag file is reset when its exposure has
+  been rewritten, and a mosaic's manifest records each input's flag-file
+  token. Mosaics are rebuilt once on the next combine (their manifests
+  recorded the copies). Old copies under `products/nircam_work/` are not used
+  any more and can be deleted.
+- **The `jwst` (Image3Pipeline) outlier and resample engines are retired.**
+  They needed complete files; the CAMPFIRE engines are the only ones.
+  `[nircam.outlier].implementation = "jwst"` or
+  `[nircam.resample].implementation = "jwst"` (the previous package default)
+  is now an error; remove the key.
+- **Stage 2a plotting no longer crashes on sources without a canonical file.** Sources skipped
+  as nodata or all-shutters-stuck (or excluded by the grating/filter selection) were still
+  handed to `plot_stage2a_results` with an empty table, tripping its "Can't plot multiple
+  sources" assertion. They are now dropped from the plot inputs (stage 2a and the
+  stuck-shutter detection plots in `cli.py`).
+
+## v1.0.3 — 2026-11-23
+
+### Algorithm
+- **Stage 2a keeps the part of a split slitlet that holds the source.** Some RUBIES slitlets
+  are laid out by APT as columns 170-171 at the edge of one MSA quadrant plus column 1 of the
+  next: two physical slits on either side of the quadrant gap. Detached-shutter pruning
+  rightly keeps only one of them, but it chose the first column group with any row carrying
+  the source ID. RUBIES metafiles write the dither's source ID on every row of the slitlet,
+  including the detached shutter with no position, so a source in columns 170-171 kept the
+  empty column-1 shutter. It then had no shutter of its own and was skipped as all-stuck,
+  with no failure reported. The group is now chosen from the rows that give the source's
+  position in the shutter (finite x >= 0); the ID-only match is the fallback when no row has
+  a position.
+  - Additive: no existing spectrum changes; 7 RUBIES sources (22242, 129302, 147838, 30079,
+    20942, 21573, 20099) get spectra again. Example: `rubies_uds_p11` 22242 is extracted
+    from columns 170-171 (a 22-row 2D, source in the shutter at dither 3 only). The v0.3
+    spectrum, from before pruning, spanned the whole column range (866 rows).
+  - No other program on disk has a slitlet across two quadrants.
+
+## v1.0.2 — 2026-11-23
+
+### Algorithm
+- **Which sources get a spectrum: a source at a shutter's edge is extracted, a source with
+  every one of its own shutters stuck is not.** Additive (MINOR): no pixel or flux value of an
+  existing spectrum changes, but the set of spectra does. Both fixes are in stage 2a.
+  - A source at intra-shutter x = 0.0 (the shutter's edge, a real position on the
+    continuous [0, 1] range) was never marked primary (`x > 0`), so it got no spectrum. Any
+    finite x >= 0 is now a position; NaN or masked x (rows that do not hold the source) still
+    is not. Example: `capers_uds_p2` source 148172 (slitlet 105, dither 3, x = 0.0) now gets a
+    spectrum. This is the part that adds science output, hence Algorithm.
+  - When stuck-shutter removal left the slitlet some shutters but none of the source's own
+    (no `primary_source == 'Y'` row at any dither), stage 2a still ran Spec2. Spec2 then wrote
+    canonicals of a neighbour's or the background's light with SRCFLUX=F, and stuck-shutter
+    detection and background triage treated those canonicals as the source. Such a source is
+    now handled like the all-stuck case: `<prod>_nodata` (`AllShuttersStuck`), stale
+    canonicals removed, and stage 3 `--overwrite --source-ids` removes the orphaned final.
+    A source with one open dither is still extracted. Example: `zenith_p3` source 20040588,
+    in shutter 3 of slitlet 99 only, which is listed stuck. On its own this part would be
+    Infrastructure (it changes which products exist, not their values).
+- **NIRCam `apply_mask` no longer skips masks drawn after the first combine (#478).** The
+  step skipped any exposure that already had `CFP_MASK`. An exposure first combined
+  without a `.reg` is stamped `CFP_MASK = 'no .reg file'`, so a mask pulled from the
+  portal later was never applied unless you ran with `--overwrite`, and the mosaic left
+  out pixels the reviewer had masked. Nothing was reported.
+  - `CFP_MASK` now records what it was built from: `<timestamp> reg=<sha256[:12]>`, a hash
+    of the `.reg` file's region lines. Comment lines are left out, so the generation
+    header a pull writes doesn't count as a change.
+  - The step and the combine dispatcher re-run an exposure whose `.reg` appeared, changed
+    or was removed since the stamp, and log why. A removed `.reg` drops `CFMASK`.
+  - A changed mask also clears `CFP_SPKE`, so spike_mask recomputes the filter.
+  - The rewritten canonical refreshes its work copy, and bad_pixel / outlier re-run on it.
+  - Stamps written before this change (a bare timestamp) are compared with the `.reg`
+    mtime instead, so upgrading doesn't re-apply every mask.
+  - Algorithm, because a mosaic's pixels can change when masks that used to be skipped are
+    applied. The output for a fresh run of the same inputs doesn't change.
+
+### Infrastructure
+- **`cfpipe download` fetches NIRSpec MSA and fixed-slit data by default (#259).** NIRSpec
+  downloads used to fetch only `NRS_MSASPEC`, so fixed-slit exposures needed a second run
+  with `--exp-type NRS_FIXEDSLIT`. Both types are now fetched by default. `--exp-type` can
+  be repeated to choose specific types, and the Python API's `exp_type` accepts a list.
+- **The NIRCam CRDS warm-up now fetches every reference the run will use (#700).** It used
+  to look up one uncal per `(DETECTOR, READPATT, SUBARRAY)` / `(DETECTOR, FILTER, PUPIL)`,
+  which missed references selected by observation date (`USEAFTER`, e.g. the newer darks)
+  and the `pars-*` step parameter references, so workers downloaded them concurrently and
+  one failed download aborted the whole process phase. It now asks CRDS
+  (`getrecommendations`, no download) what every pending exposure uses, groups exposures
+  by that exact set and downloads each distinct set once. No change to which references a
+  step selects.
+- **Documentation cleanup.** Comments and docstrings no longer point at removed
+  design docs and handoffs; the emission-line fitter's rationale moved into the
+  `linefit_stage.py` docstring. No code or output changes.
+- **NIRCam align records the code that wrote each WCS (#566).** A new `ALGNVER` card
+  holds the pipeline version of the align run that solved or rejected the exposure. This
+  matters because `CMPFRVER` is stamped by `process`, and align is often re-run long
+  after it.
+  - `ALGNVER` is written on every outcome: solved, rejected, or a solve that raised.
+    Like the other `ALGN*` diagnostics, it is cleared by `wcs_shift`.
+  - The orchestration resolves the version once per run and hands it to every worker,
+    so workers don't call git themselves. A `[pipeline].version` override applies here
+    as it does to `CMPFRVER`.
+  - No solution changes.
+- **NIRCam masks and exclusions now come from `campfire config pull --masks` (#709).**
+  Docstrings name the new command instead of the retired `campfire deploy nircam pull`.
+  `exposures.json` gains an `approved` list beside `excluded`; the pipeline still reads
+  only `excluded`. No code or output changes.
+- **`cfpipe nircam refcat` paths follow the field.** A relative `--out` is written
+  into the field's `astrom_cats/` directory (where `[<field>.align].refcat` looks),
+  and relative input catalogs for `merge` / `compare` are looked up there first,
+  then in the current directory. Absolute paths are unchanged.
+
+## v1.0.1 — 2026-11-22
+
+### Infrastructure
+- **Fully stuck sources no longer leave stale products behind.** No pixel changes for a
+  source that still has data, but this changes **which spectra exist**: finals built from
+  exposures that are now masked are removed instead of surviving a re-run.
+  - When every shutter of a source is stuck, stage 2a with `--overwrite` used to skip the
+    source and keep the canonical from the earlier, unmasked run. Stages 2b and 3 then used
+    that canonical as current. Stage 2a now removes the canonical and writes
+    `<prod>_nodata` (`AllShuttersStuck`).
+  - The same now happens when `NoDataOnDetectorError` hits a product that still had a
+    canonical from an earlier run. The marker says `NoDataOnDetectorError`, as before.
+  - `detect_stuck_shutters` returns `{}` on an empty files table. It used to raise
+    `TypeError`, which made `detect-stuck` and stage 2a's detection exit rc=1 when every
+    canonical of the selection was nodata.
+  - `stage3 --overwrite --source-ids …` deletes the files of a requested source × grating
+    that has nodata markers but no canonicals left: `_spec` / `_s2d` / `_x1d` / PDFs /
+    zfit / lines and the per-exposure-group parts. A final with no marker behind it is
+    never touched, and runs without `--overwrite` or without `--source-ids` behave as
+    before. Infrastructure and not Algorithm because nothing a surviving source produces
+    changes; flag it at release time if you read "which spectra exist" as Algorithm.
+- **`cfpipe nirspec detect-stuck --overwrite` no longer discards hand and web entries.** It
+  replaced the whole `stuck_closed_shutters.toml` with fresh detections, silently dropping
+  every entry a person had written, and with `--source-ids` (or a grating filter) every entry
+  of the sources it did not look at. It now refreshes only the entries tagged `# auto` of the
+  sources analysed in that run (replaced, or dropped when no longer detected, including when
+  nothing is detected at all); `# hand`, `# web` and untagged entries are kept, and an empty
+  `12345 = []` stays a veto that keeps the detector from re-adding the source
+  (`refresh_auto_entries`). New `read_stuck_shutters` returns the tagged entries with the
+  values `toml.load` reads, the reader `campfire config push / pull` uses now that the list
+  and its tags are carried on the config plane. The tag parser is stricter about what a
+  tag is, since a mis-read tag now decides what a refresh may drop: the tag is the first
+  word of the trailing comment (`# hand: auto-detect missed 2` read as `auto`), a table
+  header with a trailing comment starts a new root (its entries were filed under the
+  previous one), and negative source ids keep their tag (`-7 = [1]  # auto` read back as
+  `hand`). A source whose files could not be measured counts as not analysed, so its
+  earlier detection is kept. `write_stuck_shutters_toml` takes `quiet=True`. No change to
+  science output: the same file produces the same reduction.
+
+## v1.0.0 — 2026-11-21
+
+### Infrastructure
+- **NIRCam `apply_mask` no longer crashes on exposures that have a mask file.** The step
+  called `DataModel.get_fits_wcs()`, removed in stdatamodels 6 (the jwst 3.0 stack), so
+  the combine phase failed with `AttributeError: No attribute 'get_fits_wcs'` on the first
+  exposure with a reviewer `.reg` file; exposures without one never reached the call. The
+  WCS (used only to project sky-coordinate regions; portal masks are pixel regions) now
+  comes from the exposure's SCI header.
+
+### Algorithm
 - **NIRCam `spike_mask` combine step (beta, opt-in).** New ensemble step between
   `apply_mask` and `bad_pixel`, disabled by default (`[nircam.spike_mask].enabled`), so
   existing reductions are unchanged. For each Gaia DR3 star an arm profile is scaled by the
@@ -117,16 +386,50 @@ Release procedure: edit the `## Unreleased` section below, then run
   added, with `--dtheta` / `--pad-arcsec`.
 
 ### Calibration
-- **`jwst` 1.20.2 -> 3.0.0, CRDS context `jwst_1481.pmap` -> `jwst_1584.pmap`** (the
-  3.0.0 build context). `jwst` and `stcal` are now pinned exactly (`jwst==3.0.0`,
+- **`jwst` 1.20.2 -> 3.0.0, CRDS context `jwst_1481.pmap` -> `jwst_1614.pmap`.** The
+  3.0.0 build context is `jwst_1584`; `jwst_1614` (2026-11-18) is adopted on top of it for
+  the NIRSpec MOS F-flat redelivery below. STScI does not test contexts past 1584 with
+  jwst 3.0.0: the references that change for MSA and NIRCam imaging between the two were
+  checked for format (same `fflat` layout, no new reference types, `filteroffset` values
+  unchanged). `jwst` and `stcal` are now pinned exactly (`jwst==3.0.0`,
   `stcal==1.21.0`): jwst 3.0.0 accepts any stcal from 1.19.1, and stcal holds the ramp-fit,
   jump and saturation numerics. Every rate changes: the ramp-fit slope no longer uses the
   Poisson variance in its weights (stcal 1.19), and saturation / snowball flagging for
-  group-averaged (IRS2) data changed (stcal 1.16-1.21). For NIRSpec MOS and fixed slit the
-  flux-calibration references (`fflat`, `sflat`, `dflat`, `photom`, `pathloss`,
-  `wavelengthrange`) are the same files in both contexts; `dark`, `superbias`, `mask` and
-  `msaoper` gained new deliveries. The extended-wavelength baseline
-  (`EXTENDED_CALIBRATION_CONTEXT`) still resolves, so no re-derivation is forced by CRDS.
+  group-averaged (IRS2) data changed (stcal 1.16-1.21). For NIRSpec MOS and fixed slit
+  `sflat`, `dflat`, `photom`, `pathloss` and `wavelengthrange` are the same files as under
+  `jwst_1481`; `dark`, `superbias`, `mask` and `msaoper` gained new deliveries.
+- **NIRSpec MOS flux calibration changes with `jwst_1614`: new F-flats for all nine
+  settings** (`fflat_0193`-`0201`; gratings re-derived from white-dwarf standards, program
+  6643). Flux new/old from the fast-variation tables: G140M/F100LP -5 to -9% at 1.1-1.3 um
+  and ~-1% redward of 1.4 um; G140M/F070LP +3% (0.77 um) to -7% (1.2 um); G235M -1 to -2%;
+  G395M +1.6% (3.2 um) to -2% (5 um); the H gratings within ~+-2-3%; PRISM within ~+-1%.
+  `pars-extract1dstep_0002` (`use_source_posn = True` for MOS) is a no-op at the default
+  `set_stellarity = 1.0`, where sources are already extracted at the source position.
+- **Extended-wavelength calibration re-derived against `jwst_1614`, and extended to
+  G140M/F070LP.** The committed `extended_jwst_nirspec_photom_0014/0015.fits` are
+  re-derived (Anthony Taylor, `data/Generate_Extended_Cals.py`); the G140M correction now
+  applies to the F070LP rows too, and its relresponse ends at 3.15 um (the entries beyond,
+  previously `inf`, are zeroed and outside `nelem`, so jwst's photom returns NaN there
+  instead of infinite flux). `EXTENDED_CALIBRATION_CONTEXT` and the guard baseline pin
+  `fflat_0196` (G140M/F070LP), `fflat_0200` (G140M/F100LP) and `fflat_0193` (G235M/F170LP);
+  S-flat and photom baselines are unchanged. The G235M/F170LP flat is now held from
+  3.15 um (was 3.17): the new F-flats are NaN at the red edge (G235M from 3.153 um,
+  G140M/F100LP from 1.884 um, G140M/F070LP from 1.261 um).
+- **`extend_g140m_g235m` covers G140M/F070LP** (Algorithm). The live extension
+  (`nirspec/extended_wavelength.py`) is a port of the script's construction, kept nearly
+  verbatim and checked byte-identical against it on the `jwst_1614` references for all six
+  detector / filter configs: F100LP / F170LP flats continued on a 1 nm grid with the value
+  nearest the hold wavelength held (an S-flat table's zero padding dropped, its *last*
+  plane moved to 5.3 um; the live code used to write `FLAT_05` on the 12-plane S-flats);
+  G140M/F070LP flats with the extended F100LP flats (same quadrant / detector) stitched on
+  and the seam smoothed (non-finite samples dropped first, so the F070LP F-flat's NaN tail
+  from 1.261 um cannot blank the seam window). A held sample that is NaN now raises
+  instead of blanking the extension. The guard also checks the F100LP flats behind an F070LP reduction. Cached
+  extended files are named `extended_v2_*` (a stitched flat also carries its source's
+  version), so files built by the previous construction are never reused.
+- **NIRCam under `jwst_1614`:** full-frame `superbias` redelivered for all ten detectors,
+  `photom` for NRCA2 / NRCA4 (not yet quantified), new `mask` files for data after
+  2026-09-29.
 - **NIRCam flux calibration changes with `jwst_1584`.** The imaging `photom` references
   were redelivered for every detector: e.g. F444W -2.7% (module A) / -1.6% (B), F200W
   -1.9% (NRCA1), F115W -1.2% (NRCA1), F356W +0.5%. Flats and distortion are unchanged;

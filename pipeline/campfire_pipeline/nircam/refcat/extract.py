@@ -126,7 +126,8 @@ _SEP_THETA_MAX = float(np.nextafter(np.float32(np.pi / 2), np.float32(0)))
 
 def sep_extract_sources(sci, err, *, mask=None, snr_thresh=3.0, minarea=15,
                         deblend_nthresh=32, deblend_cont=0.001,
-                        filter_fwhm=1.5, with_size=False):
+                        filter_fwhm=1.5, centroid_sigma=None,
+                        with_size=False):
     """SEP-on-SNR segmentation + Kron photometry, in pixel space.
 
     ``with_size`` adds a column ``rhalf``: the radius (pixels) holding half of
@@ -223,6 +224,21 @@ def sep_extract_sources(sci, err, *, mask=None, snr_thresh=3.0, minarea=15,
     )
     sigma = 2.0 / 2.35 * rhalf
     xwin, ywin, _ = sep.winpos(snr, objs["x"], objs["y"], sigma, mask=snr_mask)
+    if centroid_sigma:
+        # Fixed narrow window on the science image, started from the adaptive
+        # positions: the centroid of the core. The adaptive window follows each
+        # source's size, so on an asymmetric PSF (NIRCam LW module B) its
+        # centroid sits off the core by an amount that depends on the source,
+        # which shows up as visit-to-visit offsets of several mas when the
+        # detector lands at another angle (measured on A2744, 2026-11).
+        sci0 = np.where(bad, 0.0, sci).astype(np.float32)
+        xn, yn, _ = sep.winpos(sci0, xwin, ywin,
+                               np.full(len(objs), float(centroid_sigma)),
+                               mask=snr_mask)
+        ok = (np.isfinite(xn) & np.isfinite(yn)
+              & (np.hypot(xn - xwin, yn - ywin) < 5.0))
+        xwin = np.where(ok, xn, xwin)
+        ywin = np.where(ok, yn, ywin)
 
     # Photometry on the SCI map (Kron + small-source circle fallback)
     flux, fluxerr, _, _ = _kron_with_circle_fallback(
@@ -276,6 +292,11 @@ def _ab_conversion_factor(header, wcs):
     return 1e12 * float(pixar_sr)
 
 
+def _pixel_scale_arcsec(wcs):
+    from astropy.wcs.utils import proj_plane_pixel_scales
+    return float(np.mean(proj_plane_pixel_scales(wcs))) * 3600.0
+
+
 def _wcs_pixel_area_sr(wcs):
     """Pixel area in steradians from a 2D celestial WCS.
 
@@ -299,8 +320,15 @@ def extract_from_mosaic(
     filter_fwhm=1.5,
     snr_min=10.0,
     mag_range=None,
+    centroid_sigma_arcsec=None,
 ):
     """Extract a refcat from a mosaic using SEP-on-SNR.
+
+    ``centroid_sigma_arcsec`` centroids every source in a fixed Gaussian window
+    of that width (see :func:`sep_extract_sources`). A catalog the exposures
+    are aligned to must be centroided the way the exposures are: with the
+    adaptive window a third of A2744's sources sat more than 12 mas from
+    their fixed-window position in the exposures.
 
     Parameters
     ----------
@@ -339,6 +367,8 @@ def extract_from_mosaic(
         sci, err, snr_thresh=snr_thresh, minarea=minarea,
         deblend_nthresh=deblend_nthresh, deblend_cont=deblend_cont,
         filter_fwhm=filter_fwhm, with_size=True,
+        centroid_sigma=(float(centroid_sigma_arcsec) / _pixel_scale_arcsec(wcs)
+                        if centroid_sigma_arcsec else None),
     )
     n_detected = len(srcs)
     log(f"refcat extract: {n_detected} raw detections")

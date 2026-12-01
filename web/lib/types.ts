@@ -16,7 +16,7 @@ export interface UserProfile {
   can_comment: boolean;
   can_inspect: boolean;
   is_admin?: boolean;
-  // Share links (docs/design-public-mirror.md): a synthetic principal backing
+  // Share links: a synthetic principal backing
   // one share_links row. Read-only by CHECK constraint, scoped to one field or
   // observation by RLS, and shown a stripped nav.
   is_link_account?: boolean;
@@ -546,7 +546,11 @@ export interface NirspecSourceReview {
   observation: string;
   exposure_root: string;
   source_id: number;
+  // null = no entry; [] = reviewed, none stuck (the auto-detector respects it).
   stuck_shutters: number[] | null;
+  // Who wrote the stuck entry: typed into the TOML, set here, or auto-detected.
+  // null beside a list = unknown (older rows); the CLI reads it as 'hand'.
+  stuck_source: 'hand' | 'web' | 'auto' | null;
   bkg_overrides: Record<string, number[]> | null;
   notes: string | null;
   created_at: string;
@@ -611,7 +615,7 @@ export interface SpectrumTarget extends DbTarget {
   // Staleness fields surfaced in objects mode only.
   staleness_reason?: 'new_target' | 'reprocessed' | 'membership_changed' | 'migration_conflict' | null;
   last_data_change_at?: string | null;
-  /** P3 (docs/design-needs-review.md): the server-maintained badge flag. */
+  /** P3: the server-maintained badge flag. */
   needs_review?: boolean;
   // Legacy shim — DQ flags now live per-spectrum (spectra[i].dq_flags);
   // a few UI surfaces still read a per-target summary.
@@ -692,7 +696,7 @@ export interface ObjectDetail {
   last_inspected_by: string | null;
   last_data_change_at: string | null;
   staleness_reason: 'new_target' | 'reprocessed' | 'membership_changed' | 'migration_conflict' | null;
-  /** P3 (docs/design-needs-review.md): true iff a quality 1-3 object's published
+  /** P3: true iff a quality 1-3 object's published
    *  member spectra differ from the set the inspector saw at sign-off. Maintained
    *  by the database; the old staleness_reason columns are no longer written. */
   needs_review: boolean;

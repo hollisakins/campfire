@@ -11,8 +11,8 @@ The result is a ``CFSPIKE`` uint8 extension (1 = masked) on the canonical file.
 **Beta.** Developed and checked on one field (MACS0647, two roll angles); the
 arm width, threshold and flux prediction are not yet tested on many fields.
 
-SCI and DQ are not touched. ``Field.materialize_work`` fuses CFSPIKE into the
-working copy's DQ as DO_NOT_USE when the step is enabled with
+SCI and DQ are not touched. The combine takes CFSPIKE into the data-quality
+array it reads as DO_NOT_USE (``flags.fused_dq``) when the step is enabled with
 ``mode = "mask"``; with ``mode = "report"`` the extension is written but not
 used, so the footprints can be inspected first.
 

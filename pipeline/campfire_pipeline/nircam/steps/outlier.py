@@ -1,59 +1,41 @@
 """
 outlier: cosmic-ray detection on canonical NIRCam exposures.
 
-Two implementations live here, dispatched by the orchestrator based on
-``[nircam.outlier].implementation``:
+``outlier_step_campfire`` runs once per visit. For each visit it finds every
+spatially overlapping exposure **from the same program** (so the cross-visit
+median has full intra-program statistics on overlap regions), builds a
+per-visit intermediate WCS via ``wcs_from_sregions`` (input native pixel
+scale, reference-input rotation), drizzles each input through
+``drizzle.drizzle_tile_singles``, streams the rasters through
+``MedianComputer`` and flags cosmic rays with ``flag_resampled_model_crs``.
 
-- ``outlier_step`` (jwst, default) — per-visit pass using
-  ``jwst.pipeline.calwebb_image3.Image3Pipeline``. For each visit, finds
-  every spatially overlapping exposure **from the same program** (so the
-  cross-visit median has full intra-program statistics on overlap
-  regions), assembles an ASN, and runs Image3 in outlier-only mode
-  inside a private scratch directory. Each visit's own scratch outputs
-  are then atomically promoted back to their canonical paths with
-  ``CFP_OUT`` stamped. Manifests are written alongside the canonical
-  files at ``products/nircam/<field>/<filter>/outlier_<visit>_manifest.json``.
+The exposures are only read. The flags found for the visit's own exposures,
+and the ``CFP_OUT`` stamp, go to their combine flag files
+(``nircam/flags.py``); the inputs are taken with the masks and bad-pixel flags
+recorded there. Manifests are written at
+``products/nircam/<field>/<filter>/outlier_<visit>_manifest.json``.
 
-  Cross-program overlap padding (the legacy behavior, where any
-  spatially-overlapping exposure regardless of program was included)
-  is gated behind ``[nircam.outlier].cross_program_overlap = true``.
-  Intra-program is the new default: it removes the redundant-drizzle
-  scaling problem in heavily-observed footprints (e.g. COSMOS center)
-  where a single CRF would otherwise be drizzled once for its own
-  visit plus once for every other program's visit it overlaps.
+Cross-program overlap padding (any spatially overlapping exposure regardless
+of program) is gated behind ``[nircam.outlier].cross_program_overlap = true``.
+Intra-program is the default: it removes the redundant-drizzle scaling problem
+in heavily observed footprints (e.g. COSMOS centre), where an exposure would
+otherwise be drizzled once for its own visit plus once for every other
+program's visit it overlaps.
 
-- ``outlier_step_campfire`` (campfire, opt-in) — per-visit pass using
-  the campfire-native drizzle primitive (issue #138 Phase 2 v2). Same
-  visit grouping, intra-program overlap padding, and manifest
-  conventions as ``outlier_step``. Differs in the drizzle/median/blot
-  path: builds a per-visit intermediate WCS via ``wcs_from_sregions``
-  (input native pscale, ref-input rotation — same convention jwst
-  uses internally), routes the per-input drizzle through
-  ``drizzle.drizzle_tile_singles`` (bbox-sliced, variance-trick-ready),
-  streams sci+err rasters through ``MedianComputer``, and flags CRs
-  via ``flag_resampled_model_crs``. CFP_OUT stamping is per-visit
-  (same semantic as ``outlier_step``).
+The ``jwst`` (``Image3Pipeline``) implementation was retired with the working
+copies it needed; ``[nircam.outlier].implementation = "jwst"`` is an error.
 """
 
 import os
-import tempfile
 
 import numpy as np
-from astropy.io import fits
 from matplotlib.path import Path
 
-from campfire_pipeline.common.io import log, atomic_save
-from campfire_pipeline.common import cfp
+from campfire_pipeline.common.io import log
+from campfire_pipeline.nircam import flags
 from campfire_pipeline.nircam.manifest import (
     file_unchanged, input_entry, load_manifest, write_manifest,
 )
-
-
-# Extensions JWST datamodels don't know about — outlier_detection itself
-# preserves them, but we capture/restore as a belt-and-suspenders measure
-# in case the round-trip path through Image3Pipeline strips them on a
-# future jwst release.
-EXTRA_EXT_NAMES = ('SRCMASK', 'CFMASK', 'CFSPIKE')
 
 
 def _release_unseeded_children(work, expanded, seeds, npixels=25,
@@ -268,19 +250,6 @@ def _grow_kwargs(step_config):
     )
 
 
-def _capture_extras(canonical):
-    extras = []
-    with fits.open(canonical, memmap=False) as hdul:
-        for name in EXTRA_EXT_NAMES:
-            if name not in hdul:
-                continue
-            hdu = hdul[name]
-            extras.append(fits.ImageHDU(
-                hdu.data.copy(), header=hdu.header.copy(), name=name,
-            ))
-    return extras
-
-
 def _program_id(path):
     """Extract 5-digit JWST program id from a CRF filename.
 
@@ -336,7 +305,8 @@ def _compute_overlap_inputs(visit_files, filter_files, sregions, cross_program):
     return visit_files + overlap_files
 
 
-def _visit_is_up_to_date(visit, visit_files, all_inputs, manifest_path, status):
+def _visit_is_up_to_date(visit, visit_files, all_inputs, manifest_path, status,
+                         flags_dir=None):
     """Decide whether a visit can skip outlier detection.
 
     Returns True only if every visit file has ``CFP_OUT`` stamped and the
@@ -346,7 +316,8 @@ def _visit_is_up_to_date(visit, visit_files, all_inputs, manifest_path, status):
     if status is not None:
         all_done = all(status.has(f, 'CFP_OUT') for f in visit_files)
     else:
-        all_done = all(cfp.has_step(f, 'CFP_OUT') for f in visit_files)
+        all_done = all(flags.has_step(flags_dir, f, 'CFP_OUT')
+                       for f in visit_files)
     if not all_done:
         log(f"  CFP_OUT missing on some visit members; running")
         return False
@@ -386,202 +357,13 @@ def _write_outlier_manifest(visit, field, filtname, all_inputs, manifest_path):
     }, manifest_path)
 
 
-def outlier_step(visit, visit_files, filter_files, sregions,
-                 field, step_config, overwrite=False, status=None):
-    """Run outlier detection on one visit's exposures.
-
-    Parameters
-    ----------
-    visit : str
-        Visit identifier (e.g. ``'jw01727028001'``).
-    visit_files : list of str
-        Canonical exposure paths for this visit.
-    filter_files : list of str
-        All canonical exposure paths for this filter (used to find spatially
-        overlapping exposures from other visits).
-    sregions : list of str
-        ``S_REGION`` header strings parallel to ``filter_files``.
-    field : Field
-    step_config : dict
-        ``[nircam.outlier]`` (legacy ``[nircam.stage3.outlier]``).
-    overwrite : bool
-    status : StepStatus, optional
-        Pre-scanned CFP_* status cache.
-    """
-    if not visit_files:
-        return
-
-    do_plot = step_config.get('plot', True)
-    filtname = visit_files[0].split('/')[-2]
-    log(f"Outlier detection on visit {visit} ({len(visit_files)} exposures)")
-
-    manifest_path = os.path.join(
-        field.filter_dir(filtname), f'outlier_{visit}_manifest.json',
-    )
-
-    cross_program = step_config.get('cross_program_overlap', False)
-    all_inputs = _compute_overlap_inputs(
-        visit_files, filter_files, sregions, cross_program,
-    )
-    log(f"  including {len(all_inputs)} files (visit + overlap"
-        f"{', intra-program' if not cross_program else ''})")
-
-    if not overwrite:
-        if _visit_is_up_to_date(visit, visit_files, all_inputs, manifest_path,
-                                status):
-            return
-    else:
-        log(f"  --overwrite; running unconditionally")
-
-    saved_extras = {
-        os.path.basename(f).removesuffix('.fits'): _capture_extras(f)
-        for f in visit_files
-    }
-
-    params = {
-        'assign_mtwcs': {'skip': True},
-        'tweakreg': {'skip': True},
-        'skymatch': {'skip': True},
-        'resample': {'skip': True},
-        'source_catalog': {'skip': True},
-        'outlier_detection': {
-            'weight_type': step_config.get('weight_type', 'ivm'),
-            'pixfrac': step_config.get('pixfrac', 1.0),
-            'kernel': step_config.get('kernel', 'square'),
-            'fillval': step_config.get('fillval', 'INDEF'),
-            'maskpt': step_config.get('maskpt', 0.1),
-            'snr': step_config.get('snr', '3.0 2.0'),
-            'scale': step_config.get('scale', '1.2 0.7'),
-            'backg': step_config.get('backg', 0.0),
-            'resample_data': step_config.get('resample_data', True),
-            'good_bits': step_config.get('good_bits', '~DO_NOT_USE'),
-            'save_intermediate_results': True,
-            'save_results': True,
-        },
-    }
-
-    from jwst.associations.lib.rules_level3_base import DMS_Level3_Base
-    from jwst.associations import asn_from_list
-    from jwst.pipeline import calwebb_image3
-    from jwst.datamodels import ImageModel
-
-    with tempfile.TemporaryDirectory(prefix='outlier-') as scratch:
-        asn_file = os.path.join(scratch, f'outlier_{visit}_asn.json')
-        asn = asn_from_list.asn_from_list(
-            all_inputs, rule=DMS_Level3_Base,
-            product_name=f'outlier_{visit}',
-        )
-        with open(asn_file, 'w') as fp:
-            _, serialized = asn.dump(format='json')
-            fp.write(serialized)
-
-        # Image3Pipeline's outlier step uses stcal MedianComputer, which
-        # creates its on-disk scratch via tempfile.TemporaryDirectory(dir='')
-        # — that resolves against CWD, not $TMPDIR (see
-        # stcal/outlier_detection/median.py:269). On networked-FS clusters
-        # CWD is the user's home dir, filling the home quota with `N.bin`
-        # files. chdir into our scratch (which lives under $TMPDIR and is
-        # auto-cleaned) so the median scratch piggybacks on it.
-        orig_cwd = os.getcwd()
-        try:
-            os.chdir(scratch)
-            try:
-                calwebb_image3.Image3Pipeline.call(
-                    asn_file, output_dir=scratch, steps=params,
-                    save_results=True,
-                )
-            except Exception:
-                log(f"outlier failed on visit {visit}")
-                raise
-        finally:
-            os.chdir(orig_cwd)
-
-        scratch_files = sorted(
-            f for f in os.listdir(scratch)
-            if f.endswith('.fits') and not f.endswith('_asn.json')
-        )
-
-        if do_plot:
-            from jwst.datamodels.dqflags import pixel as pixel_flags
-            OUTLIER_BIT = pixel_flags['OUTLIER']
-
-        for canonical in visit_files:
-            rootname = os.path.basename(canonical).removesuffix('.fits')
-            matches = [f for f in scratch_files if f.startswith(rootname)]
-            if not matches:
-                log(f"  outlier: no scratch output for {rootname}")
-                continue
-            if len(matches) > 1:
-                matches.sort(key=len)  # shortest = closest to canonical
-            scratch_out = os.path.join(scratch, matches[0])
-
-            if do_plot:
-                with fits.open(canonical, memmap=False) as hdul:
-                    sci_before = hdul['SCI'].data.copy()
-                    dq_before = hdul['DQ'].data.copy()
-
-            with ImageModel(scratch_out) as model:
-                cfp_val = None
-                grow_added = None
-                if step_config.get('grow_large_regions', False):
-                    # canonical on disk is still pre-outlier here: its DQ
-                    # gives the weight-carrying state before detection, so
-                    # grow seeds skip pixels already DO_NOT_USE (edge trim)
-                    from jwst.datamodels.dqflags import pixel as pf
-                    dnu_before = (
-                        (fits.getdata(canonical, 'DQ') & pf['DO_NOT_USE'])
-                        != 0
-                    )
-                    n_large, n_added, grow_added = grow_outlier_regions(
-                        model.data, model.dq, preexisting_dnu=dnu_before,
-                        **_grow_kwargs(step_config))
-                    cfp_val = (f'grow_large_regions: {n_large} regions, '
-                               f'+{n_added} px')
-                    if n_large:
-                        log(f"  outlier grow: {rootname} — {n_large} large "
-                            f"regions, +{n_added} px flagged")
-                atomic_save(
-                    model, canonical,
-                    header_updates=cfp.format(CFP_OUT=cfp_val),
-                    extra_hdus=saved_extras.get(rootname),
-                )
-            log(f"  outlier promoted: {rootname}")
-
-            if do_plot:
-                from campfire_pipeline.nircam.steps._plots import plot_outlier
-                with fits.open(canonical, memmap=False) as hdul:
-                    dq_after = hdul['DQ'].data.copy()
-                new_outlier = (
-                    ((dq_after & OUTLIER_BIT) != 0)
-                    & ~((dq_before & OUTLIER_BIT) != 0)
-                )
-                if grow_added is not None:
-                    new_outlier &= ~grow_added
-                out_pdf = os.path.join(
-                    os.path.dirname(canonical), f'{rootname}_outlier.pdf',
-                )
-                plot_outlier(
-                    sci_before, new_outlier, grown=grow_added,
-                    save_file=out_pdf,
-                    title=f'{rootname}: outlier (jwst)',
-                )
-                log(f"  saved {os.path.basename(out_pdf)}")
-
-    _write_outlier_manifest(visit, field, filtname, all_inputs, manifest_path)
-
-
 def outlier_step_campfire(visit, visit_files, filter_files, sregions,
                           field, step_config, overwrite=False, status=None):
-    """Per-visit outlier using campfire-native drizzle (issue #138 Phase 2 v2).
+    """Per-visit outlier detection (see the module docstring).
 
-    Same orchestration as ``outlier_step`` (intra-program overlap
-    padding, manifest staleness check, CFP_OUT stamping); the
-    drizzle/median/blot path runs through campfire's
-    ``outlier_detect_for_visit`` instead of ``Image3Pipeline``. Builds
-    a per-visit intermediate WCS via ``wcs_from_sregions`` (jwst-style
-    auto-derivation of pscale/rotation/shape) and uses the bbox-sliced
-    ``drizzle_tile_singles`` primitive. CFP_OUT stamping is performed
-    inside ``outlier_detect_for_visit`` via ``atomic_save``.
+    ``visit_files`` and ``filter_files`` are canonical exposure paths admitted
+    to the combine; their flag files are in ``field.filter_dir(<filter>,
+    work=True)``. ``CFP_OUT`` is stamped there by ``outlier_detect_for_visit``.
     """
     if not visit_files:
         return
@@ -603,15 +385,11 @@ def outlier_step_campfire(visit, visit_files, filter_files, sregions,
 
     if not overwrite:
         if _visit_is_up_to_date(visit, visit_files, all_inputs, manifest_path,
-                                status):
+                                status,
+                                flags_dir=field.filter_dir(filtname, work=True)):
             return
     else:
         log(f"  --overwrite; running unconditionally")
-
-    saved_extras = {
-        os.path.basename(f).removesuffix('.fits'): _capture_extras(f)
-        for f in visit_files
-    }
 
     from campfire_pipeline.nircam.outlier_detect import outlier_detect_for_visit
 
@@ -632,9 +410,9 @@ def outlier_step_campfire(visit, visit_files, filter_files, sregions,
         weight_type=step_config.get('weight_type', 'ivm'),
         good_bits=step_config.get('good_bits', '~DO_NOT_USE'),
         in_memory=bool(step_config.get('in_memory', False)),
-        extras_per_visit=saved_extras,
         plot=do_plot,
         grow=grow,
+        flags_dir=field.filter_dir(filtname, work=True),
     )
 
     _write_outlier_manifest(visit, field, filtname, all_inputs, manifest_path)

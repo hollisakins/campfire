@@ -15,7 +15,6 @@ Usage (as subcommand of campfire):
     campfire deploy thumbnails --obs ember_uds_p4
     campfire deploy slits --obs ember_uds_p4
     campfire deploy remove --obs ember_uds_p4 --dry-run
-    campfire deploy fetch-config --obs ember_uds_p4 --output-dir ./config
 
     campfire deploy objects                    # reconcile (default)
     campfire deploy objects reconcile --field cosmos
@@ -139,6 +138,20 @@ def shared_options(f):
                      help='Path to deploy config TOML.')(f)
     f = click.option('--obs', required=True, multiple=True, type=str,
                      cls=_VariadicOption,
+                     help='Observation name(s) (e.g. ember_uds_p4).')(f)
+    f = click.option('--dry-run', is_flag=True,
+                     help='Show what would happen without making changes.')(f)
+    f = click.option('--local', is_flag=True,
+                     help='Use local Supabase (127.0.0.1:54321).')(f)
+    return f
+
+
+def _lifecycle_options(f):
+    """Decorator for publish / revoke: like shared_options, but --obs is optional
+    because --field is the alternative (exactly one is checked at run time)."""
+    f = click.option('--config', 'config_path', default=None,
+                     help='Path to deploy config TOML.')(f)
+    f = click.option('--obs', multiple=True, type=str, cls=_VariadicOption,
                      help='Observation name(s) (e.g. ember_uds_p4).')(f)
     f = click.option('--dry-run', is_flag=True,
                      help='Show what would happen without making changes.')(f)
@@ -303,6 +316,39 @@ def source_ids_option(f):
     return f
 
 
+def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics):
+    """Resolve a field deploy's ``--products`` / ``--no-mosaics`` / ``--tile``
+    against the `campfire push im` vocabulary, before any network call.
+
+    ``--no-mosaics`` is shorthand for every product but mosaics. ``--tile``
+    narrows mosaics, so it needs them in the selection, and a tile that names no
+    deployable mosaic of the field is a usage error, as for ``push im --tile``.
+    """
+    if no_mosaics and product_names:
+        raise click.UsageError('--no-mosaics is shorthand for --products exposures,expmaps; '
+                               'use one or the other.')
+    products = resolve_products(IMAGING, ['nircam'], product_names, verb='push')
+    if no_mosaics:
+        products = [p for p in products if p != 'mosaics']
+    tile_list = normalize_names(tiles)
+    if tile_list:
+        if 'mosaics' not in products:
+            raise click.UsageError('--tile narrows mosaics; exposures and expmaps cover the '
+                                   'whole field. Add mosaics to --products, or drop --tile.')
+        from campfire.deploy.push import field_mosaic_tiles
+        filters = [f.lower() for f in normalize_names(filter_names)] or None
+        try:
+            have = field_mosaic_tiles(field, filters)
+        except ValueError as e:
+            raise click.UsageError(str(e))
+        missing = [t for t in tile_list if t not in have]
+        if missing:
+            raise click.UsageError(
+                f"No mosaics for tile(s) {', '.join(missing)} in {field}; "
+                f"available: {', '.join(sorted(have)) or 'none'}.")
+    return products
+
+
 # ---------------------------------------------------------------------------
 # CLI group (invoke_without_command=True for full deployment)
 # ---------------------------------------------------------------------------
@@ -314,12 +360,17 @@ def source_ids_option(f):
 @click.option('--field', default=None, type=str,
               help='NIRCam field name (e.g. cosmos). Deploys exposures/mosaics for '
                    'the field; mutually exclusive with --obs.')
-@click.option('--filter', 'filter_names', multiple=True, cls=_VariadicOption,
-              help='NIRCam filter(s) to deploy with --field (default: all).')
+@click.option('--filter', '--filters', 'filter_names', multiple=True, cls=_VariadicOption,
+              help='NIRCam --field only: narrow to these filters (default: all).')
+@click.option('--products', 'product_names', multiple=True, cls=_VariadicOption,
+              help='NIRCam --field only: what to deploy, as for `campfire push im`: '
+                   'mosaics, exposures, expmaps (space or comma separated; default: all).')
+@click.option('--tile', 'tiles', multiple=True, type=str, cls=_VariadicOption,
+              help='NIRCam --field only: narrow mosaics to these fields.toml tiles.')
 @click.option('--no-mosaics', 'no_mosaics', is_flag=True,
-              help='NIRCam --field only: deploy exposures/expmaps/layout and '
-                   'skip the mosaic stage. For the inspect-then-rebuild loop, '
-                   'where mosaics built before masking are superseded anyway.')
+              help='NIRCam --field only: shorthand for --products exposures,expmaps. '
+                   'For the inspect-then-rebuild loop, where mosaics built before '
+                   'masking are superseded anyway.')
 @click.option('--dry-run', is_flag=True, help='Show what would happen without making changes.')
 @click.option('--source-ids', multiple=True, type=str, default=None,
               cls=_VariadicOption, callback=_parse_source_ids,
@@ -349,16 +400,19 @@ def source_ids_option(f):
                    '(bypasses RLS + presigned URLs). For unattended / CI deploys. '
                    'Equivalent to CAMPFIRE_DEPLOY_MODE=service-role.')
 @click.pass_context
-def deploy_group(ctx, config_path, obs, field, filter_names, no_mosaics, dry_run,
+def deploy_group(ctx, config_path, obs, field, filter_names, product_names, tiles,
+                 no_mosaics, dry_run,
                  source_ids, supabase_only, force_overwrite, auto_approve, steal_lease,
                  no_shutters, no_photometry, skip_astrometry, draft, local,
                  service_role):
     """Deploy CAMPFIRE pipeline products to Supabase + object storage.
 
     NIRSpec: `campfire deploy --obs <obs>`.  NIRCam:
-    `campfire deploy --field <field> [--filter f1 --filter f2] [--draft]` —
-    first-class parity, recording a field-scoped deployment (published by default;
-    --draft holds it admin-only for review, then `deploy publish --field`).
+    `campfire deploy --field <field> [--products ...] [--filters ...] [--tile ...]
+    [--draft]` — first-class parity, recording a field-scoped deployment
+    (published by default; --draft holds it admin-only for review, then
+    `deploy publish --field`). --products takes the `campfire push im` names
+    (mosaics, exposures, expmaps); --tile narrows mosaics.
     """
     ctx.ensure_object(dict)
     ctx.obj['local'] = local
@@ -384,16 +438,24 @@ def deploy_group(ctx, config_path, obs, field, filter_names, no_mosaics, dry_run
             print("Error: --no-mosaics applies to the NIRCam field deploy; "
                   "use it with --field.")
             sys.exit(1)
+        if (product_names or tiles or filter_names) and not field:
+            raise click.UsageError(
+                '--products, --filters and --tile apply to the NIRCam field deploy; '
+                'use them with --field.')
         if field:
+            products = _field_deploy_products(field, product_names, tiles, filter_names,
+                                              no_mosaics)
             config = load_config(config_path, local=local,
                                  service_role=ctx.obj['service_role'])
             _announce_auth_mode(config)
             from campfire.deploy.nircam import deploy_nircam
             _run_deploy_flow(
                 deploy_nircam, field, config,
-                filters=list(filter_names) if filter_names else None,
+                filters=[f.lower() for f in normalize_names(filter_names)] or None,
                 dry_run=dry_run, draft=draft,
-                skip_mosaics=no_mosaics, steal_lease=steal_lease)
+                products=products, tiles=normalize_names(tiles) or None,
+                explicit_products=bool(product_names),
+                steal_lease=steal_lease, auto_approve=auto_approve)
             return
         if not obs:
             print("Error: --obs (NIRSpec) or --field (NIRCam) is required for full deployment.")
@@ -748,6 +810,8 @@ def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, v
     set_deployment_status, which flips the deployment + its spectra / nircam_images
     + writes audit rows server-side.
     """
+    if bool(field) == bool(obs):
+        raise click.UsageError("Pass exactly one of --obs or --field.")
     config = load_config(config_path, local=_resolve_local(ctx, local))
     sb = get_supabase_client(config)
     actor = get_user_id_from_token(config)
@@ -797,7 +861,7 @@ def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, v
 
 
 @deploy_group.command()
-@shared_options
+@_lifecycle_options
 @click.option('--field', default=None, help='NIRCam field to publish (instead of --obs).')
 @click.pass_context
 def publish(ctx, config_path, obs, dry_run, local, field):
@@ -807,7 +871,7 @@ def publish(ctx, config_path, obs, dry_run, local, field):
 
 
 @deploy_group.command()
-@shared_options
+@_lifecycle_options
 @click.option('--field', default=None, help='NIRCam field to revoke (instead of --obs).')
 @click.pass_context
 def revoke(ctx, config_path, obs, dry_run, local, field):
@@ -1338,32 +1402,28 @@ def sync_fields_cmd(ctx, config_path, field, dry_run, local):
 
 
 # ---------------------------------------------------------------------------
-# fetch-config subcommand
+# Retired commands: answered with their replacement, not a bare "no such command"
 # ---------------------------------------------------------------------------
 
-@deploy_group.command('fetch-config')
-@click.option('--config', 'config_path', default=None, help='Path to deploy config TOML.')
-@click.option('--obs', required=True, type=str, help='Observation name.')
-@click.option('--output-dir', default=None, type=click.Path(),
-              help='Output directory (default: current directory).')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def fetch_config_cmd(ctx, config_path, obs, output_dir, local):
-    """Fetch reduction config from the database for reproducibility.
+def _retired(group, name: str, message: str):
+    """Register hidden command ``name`` on ``group`` that takes any arguments and
+    fails with ``message`` (exit 2), so an old script or habit learns the new
+    command instead of reading "No such command"."""
+    @group.command(name, hidden=True, add_help_option=False,
+                   context_settings={'ignore_unknown_options': True,
+                                     'allow_extra_args': True})
+    @click.argument('_args', nargs=-1, type=click.UNPROCESSED)
+    def _cmd(_args):
+        raise click.UsageError(message)
+    _cmd.help = f"Retired. {message}"
+    return _cmd
 
-    Retrieves the latest deployment record for the observation and writes:
-    - {obs}_config.toml (effective pipeline config)
-    - {obs}_stuck_closed_shutters.toml (stuck shutter definitions; place at
-      reference/nirspec/<obs>/stuck_closed_shutters.toml to re-reduce)
-    - observations.toml (observation definition fragment)
-    """
-    from pathlib import Path
-    from campfire.deploy.deploy import fetch_config
 
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    out = Path(output_dir) if output_dir else None
-    fetch_config(obs, config, output_dir=out)
+_retired(deploy_group, 'fetch-config',
+         "`campfire deploy fetch-config` is retired. The current definitions come from "
+         "`campfire config pull --obs <obs>` (the observations.toml section and the "
+         "stuck-shutter / background-override lists); what one deploy used is recorded "
+         "on its `deployments` row (config_snapshot, stuck_shutters, bkg_overrides).")
 
 
 # ---------------------------------------------------------------------------
@@ -1372,35 +1432,23 @@ def fetch_config_cmd(ctx, config_path, obs, output_dir, local):
 
 @deploy_group.group('nircam')
 def nircam():
-    """NIRCam inspection round-trip utilities (epic #261).
+    """NIRCam inspection round-trip (retired commands only).
 
-    Field deploy is the top-level `campfire deploy --field <field>` (parity with
-    `--obs`). These subcommands round-trip the portal's DB-resident inspection
-    state with the reduction workspace: `pull` (masks + exclusions + drift
-    report, the reducer's one-shot after inspecting) and `pull-masks`
-    (region masks → reference/.../masks/*.reg).
+    Field deploy is the top-level `campfire deploy --field <field>`. The portal's
+    reviewer masks and exposure triage status are two-way config, synced per
+    exposure with nircam_exposures by `campfire config push / pull / diff --masks`
+    (and by the deploy of the field). The old `pull` / `pull-masks` answer with
+    that command.
     """
     pass
 
 
-@nircam.command('pull-masks', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--field', required=True, help='Field name (e.g. cosmos).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nircam_pull_masks(ctx, config_path, field, dry_run, local):
-    """Materialize Supabase mask_regions back to reference/.../masks/*.reg.
-
-    Only writes files for exposures with a non-null mask_regions row;
-    .reg files without a DB representation are left alone.
-    """
-    from campfire.deploy.nircam_masks import pull_masks
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_masks(field, config, dry_run=dry_run)
+for _name in ('pull', 'pull-masks'):
+    _retired(nircam, _name,
+             f"`campfire deploy nircam {_name}` is retired: the NIRCam masks and triage "
+             "status are synced by the config plane. Use `campfire config pull --masks "
+             "--field <field>` (and `campfire config push --masks --field <field>` to "
+             "publish local edits; `campfire config diff --masks --field <field>` to compare).")
 
 
 @deploy_group.group('nirspec')
@@ -1408,14 +1456,19 @@ def nirspec():
     """NIRSpec inspection round-trip utilities (NIRSpec review loop, design §3.5).
 
     Observation deploy is the top-level `campfire deploy --obs <obs>`. These
-    subcommands round-trip the portal's DB-resident review state with the reduction
-    workspace: `pull-redshifts` materializes the inspected redshifts
+    subcommands materialize the portal's DB-resident review state into the reduction
+    workspace: `pull-redshifts` writes the inspected redshifts
     (objects.redshift / redshift_quality) to reference/nirspec/<obs>/redshifts.toml for
-    `cfpipe nirspec linefit`; `pull-rate-masks` materializes the web-drawn rate-file masks
-    (nirspec_rate_exposures.mask_regions) to reference/nirspec/<obs>/masks/*.reg;
-    `pull-stuck-shutters` / `pull-bkg-overrides` materialize the nods-view flags
-    (nirspec_source_review) to reference/nirspec/<obs>/stuck_closed_shutters.toml and
-    nodded_background_overrides.toml. The pipeline reads all three before stage 2.
+    `cfpipe nirspec linefit`; `pull-rate-masks` writes the web-drawn rate-file masks
+    (nirspec_rate_exposures.mask_regions) to reference/nirspec/<obs>/masks/*.reg.
+    `campfire pull spec --obs <obs>` runs both.
+
+    The stuck-shutter and background-override lists
+    (reference/nirspec/<obs>/stuck_closed_shutters.toml, nodded_background_overrides.toml)
+    are not here: they are two-way config, synced entry by entry with
+    nirspec_source_review by `campfire config push / pull / diff` (and by the deploy
+    of the observation). The old `pull-stuck-shutters` / `pull-bkg-overrides` answer
+    with that command.
     """
     pass
 
@@ -1464,70 +1517,12 @@ def nirspec_pull_rate_masks(ctx, config_path, obs, dry_run, local):
     pull_rate_masks(obs, config, dry_run=dry_run)
 
 
-@nirspec.command('pull-stuck-shutters', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--obs', required=True, help='Observation name (e.g. ember_uds_p4).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nirspec_pull_stuck_shutters(ctx, config_path, obs, dry_run, local):
-    """Merge nirspec_source_review.stuck_shutters into stuck_closed_shutters.toml.
-
-    Authority merge hand > web > auto: preserves hand entries, refreshes web entries
-    from the DB (dropping ones the DB no longer flags), and leaves auto-detected
-    entries to fill gaps. The pipeline reads the TOML before stage 2.
-    """
-    from campfire.deploy.nirspec_flags import pull_stuck_shutters
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_stuck_shutters(obs, config, dry_run=dry_run)
-
-
-@nirspec.command('pull-bkg-overrides', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--obs', required=True, help='Observation name (e.g. ember_uds_p4).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nirspec_pull_bkg_overrides(ctx, config_path, obs, dry_run, local):
-    """Regenerate nodded_background_overrides.toml from nirspec_source_review.bkg_overrides.
-
-    Clean full-overwrite (no auto-writer to conflict with). The pipeline reads the
-    TOML before stage 2 to pick per-nod background nods (empty list = exclude nod).
-    """
-    from campfire.deploy.nirspec_flags import pull_bkg_overrides
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_bkg_overrides(obs, config, dry_run=dry_run)
-
-
-@nircam.command('pull', hidden=True)
-@click.option('--config', 'config_path', default=None,
-              help='Path to deploy config TOML.')
-@click.option('--field', required=True, help='Field name (e.g. cosmos).')
-@click.option('--dry-run', is_flag=True,
-              help='Show what would be written without touching files.')
-@click.option('--local', is_flag=True,
-              help='Use local Supabase (127.0.0.1:54321).')
-@click.pass_context
-def nircam_pull(ctx, config_path, field, dry_run, local):
-    """Pull the full review loop: masks + exclusions + drift report (epic #261).
-
-    Materializes DB masks to reference/.../masks/*.reg, the excluded-exposure
-    list to reference/nircam/<field>/exposures.json (which `cfpipe nircam
-    combine` honors), and prints a drift report of local .reg vs DB masks.
-    """
-    from campfire.deploy.nircam_masks import pull_masks, mask_drift_report
-    from campfire.deploy.nircam_exclusions import pull_exclusions
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    pull_masks(field, config, dry_run=dry_run)
-    pull_exclusions(field, config, dry_run=dry_run)
-    if not dry_run:
-        mask_drift_report(field, config)
+for _name in ('pull-stuck-shutters', 'pull-bkg-overrides'):
+    _retired(nirspec, _name,
+             f"`campfire deploy nirspec {_name}` is retired: the stuck-shutter and "
+             "background-override lists are synced by the config plane. Use "
+             "`campfire config pull --obs <obs>` (and `campfire config push --obs <obs>` "
+             "to publish local edits; `campfire config diff --obs <obs>` to compare).")
 
 
 # ---------------------------------------------------------------------------
