@@ -9,9 +9,9 @@
 -- transaction: proprietary spectra are attached to public objects, and each
 -- object is given the inspection state of one case.
 --   A  every spectrum in view at sign-off public        -> kept as is
---   B  Secure, a public spectrum agrees                 -> kept, Probable
---   C  Tentative, a public spectrum agrees              -> kept, stays Tentative
---   D  Probable, a public spectrum agrees               -> kept, Tentative
+--   B  Secure, a public spectrum agrees                 -> kept, Secure
+--   C  Tentative, a public spectrum agrees              -> kept, Tentative
+--   D  Probable, a public spectrum agrees               -> kept, Probable
 --   E  no public spectrum agrees                        -> withheld
 --   F  Impossible                                       -> kept
 --   G  not inspected, automatic redshift anchored to a
@@ -132,18 +132,18 @@ BEGIN
           RAISE EXCEPTION 'case A (sign-off set all public) should be kept as is: %', r;
         END IF;
       WHEN 'B' THEN
-        IF (r->>'redshift_inspected')::float8 <> 2.005 OR (r->>'redshift')::float8 <> 2.005 OR (r->>'redshift_quality')::int <> 3
+        IF (r->>'redshift_inspected')::float8 <> 2.005 OR (r->>'redshift')::float8 <> 2.005 OR (r->>'redshift_quality')::int <> 4
            OR r->>'redshift_evidence' <> 'corroborated'
            OR NOT ((r->>'redshift_evidence_spectrum_id')::int = ANY (c.pub_ids)) THEN
-          RAISE EXCEPTION 'case B (Secure, corroborated) should be kept as Probable: %', r;
+          RAISE EXCEPTION 'case B (Secure, corroborated) should be kept with its grade: %', r;
         END IF;
       WHEN 'C' THEN
         IF (r->>'redshift')::float8 <> 2.0 OR (r->>'redshift_quality')::int <> 2 OR r->>'redshift_evidence' <> 'corroborated' THEN
-          RAISE EXCEPTION 'case C (Tentative, corroborated) should stay Tentative, never Impossible: %', r;
+          RAISE EXCEPTION 'case C (Tentative, corroborated) should be kept with its grade: %', r;
         END IF;
       WHEN 'D' THEN
-        IF (r->>'redshift')::float8 <> 2.0 OR (r->>'redshift_quality')::int <> 2 OR r->>'redshift_evidence' <> 'corroborated' THEN
-          RAISE EXCEPTION 'case D (Probable, corroborated) should become Tentative: %', r;
+        IF (r->>'redshift')::float8 <> 2.0 OR (r->>'redshift_quality')::int <> 3 OR r->>'redshift_evidence' <> 'corroborated' THEN
+          RAISE EXCEPTION 'case D (Probable, corroborated) should be kept with its grade: %', r;
         END IF;
       WHEN 'E', 'H' THEN
         IF r->>'redshift_inspected' IS NOT NULL OR (r->>'redshift')::float8 <> 2.0 OR (r->>'redshift_quality')::int <> 0
@@ -199,13 +199,13 @@ BEGIN
 
   -- ------------------------------------------------------------------ 3.
   -- E and G changed redshift: their line fits, and the fits' files, are out.
-  -- B is corroborated: its fit stays, with the grade the release publishes.
+  -- B is corroborated: its redshift is published, so its fit stays as it is.
   SELECT count(*) INTO n FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000) x
    WHERE (x.row_json->>'spectrum_id')::int = fit_e;
   IF n <> 0 THEN RAISE EXCEPTION 'the line fit of a withheld redshift is published'; END IF;
   SELECT x.row_json INTO r FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000) x
    WHERE (x.row_json->>'spectrum_id')::int = fit_b;
-  IF r IS NULL OR (r->>'z_quality')::int <> 3 THEN RAISE EXCEPTION 'the corroborated object''s line fit should stay, graded Probable: %', r; END IF;
+  IF r IS NULL OR (r->>'z_quality')::int <> 4 THEN RAISE EXCEPTION 'the corroborated object''s line fit should stay as it is: %', r; END IF;
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000) x
    WHERE (x.row_json->>'spectrum_id')::int IN (SELECT s.spectrum_id FROM dr_public_omitted_fits('DR-seed') s);
   IF bad <> 0 THEN RAISE EXCEPTION '% omitted line fits are in the public file', bad; END IF;

@@ -13190,9 +13190,9 @@ GRANT EXECUTE ON FUNCTION public.dr_public_programs(text) TO service_role;
 --      (evidence 'public'). A missing, empty or unresolvable set is not this
 --      case;
 --   2. a public spectrum's own automatic redshift agrees within 1% in (1+z):
---      redshift kept, one grade lower (Secure -> Probable -> Tentative;
---      Tentative stays), the agreeing spectrum named as corroborating it
---      (evidence 'corroborated');
+--      redshift and grade kept, the agreeing spectrum named as corroborating
+--      it (evidence 'corroborated': the sign-off also had proprietary spectra
+--      in view, or its set is not recorded);
 --   3. otherwise withheld: no inspected redshift, grade 0 (evidence
 --      'withheld').
 -- "Impossible" (grade 1) is always kept: the full set of spectra could not
@@ -13284,8 +13284,7 @@ AS $$
     SELECT r.*,
            CASE WHEN r.evidence IN ('public', 'corroborated') AND r.q <> 1 THEN r.z_ref END AS out_insp,
            CASE WHEN r.q = 1 THEN 1
-                WHEN r.evidence = 'public' THEN r.q
-                WHEN r.evidence = 'corroborated' THEN CASE r.q WHEN 4 THEN 3 ELSE 2 END
+                WHEN r.evidence IN ('public', 'corroborated') THEN r.q
                 ELSE 0 END AS out_q
     FROM ruled r
   )
@@ -13300,7 +13299,7 @@ AS $$
   WHERE EXISTS (SELECT 1 FROM m WHERE m.obj_id = s.id);
 $$;
 
-COMMENT ON FUNCTION public.dr_public_overrides(text) IS 'The public projection of a release''s mixed objects (spectra from public and proprietary programs): the redshift, grade and evidence the public release gives each, by the evidence rule (inspected redshift kept when every spectrum in view at sign-off is public; kept one grade lower when a public spectrum''s automatic redshift agrees; otherwise withheld; Impossible always kept). Internal to the export functions and the service role.';
+COMMENT ON FUNCTION public.dr_public_overrides(text) IS 'The public projection of a release''s mixed objects (spectra from public and proprietary programs): the redshift, grade and evidence the public release gives each, by the evidence rule (inspected redshift kept when every spectrum in view at sign-off is public, or when a public spectrum''s automatic redshift agrees; otherwise withheld; Impossible always kept). Internal to the export functions and the service role.';
 
 REVOKE ALL ON FUNCTION public.dr_public_overrides(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.dr_public_overrides(text) TO service_role;
@@ -13442,7 +13441,7 @@ BEGIN
              'inspected_used_auto', CASE WHEN ov.object_id IS NOT NULL THEN ov.inspected_used_auto ELSE o.inspected_used_auto END,
              -- what the grade rests on: 'public' (the spectra in view were
              -- public), 'corroborated' (kept because the named public spectrum
-             -- agrees, one grade lower), 'withheld'; null when not inspected
+             -- agrees), 'withheld'; null when not inspected
              'redshift_evidence', CASE WHEN ov.object_id IS NOT NULL THEN ov.redshift_evidence
                                        WHEN o.redshift_quality >= 1 THEN 'public' END,
              'redshift_evidence_spectrum_id', ov.evidence_spectrum_id,
@@ -13510,9 +13509,7 @@ BEGIN
              'target_id', s.target_id, 'grating', s.grating,
              'program_slug', s.program_slug, 'observation', s.observation,
              'object_id', f.object_id, 'object_version', f.object_version,
-             -- the grade as the release publishes it for a corroborated redshift
-             'z_used', f.z_used, 'z_source', f.z_source,
-             'z_quality', CASE WHEN ov.redshift_evidence = 'corroborated' THEN ov.redshift_quality ELSE f.z_quality END,
+             'z_used', f.z_used, 'z_source', f.z_source, 'z_quality', f.z_quality,
              'z_fit', f.z_fit, 'z_fit_err', f.z_fit_err, 'dv', f.dv, 'dv_err', f.dv_err,
              'sigma_v', f.sigma_v, 'sigma_v_err', f.sigma_v_err, 'kin_source', f.kin_source,
              'n_lines', f.n_lines, 'n_detected', f.n_detected, 'n_broad', f.n_broad,

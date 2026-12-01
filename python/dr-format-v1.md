@@ -142,7 +142,7 @@ release does not publish a redshift whose evidence is proprietary.
 | `redshift_evidence` | when | what the row carries |
 |---|---|---|
 | `public` | every spectrum in view at sign-off is public | the inspected redshift and grade, unchanged |
-| `corroborated` | a public spectrum's automatic redshift agrees within 1% in (1+z) | the inspected redshift, one grade lower (Secure to Probable, Probable to Tentative, Tentative stays); `redshift_evidence_spectrum_id` names the agreeing spectrum |
+| `corroborated` | the sign-off also had proprietary spectra in view (or its set is not recorded), and a public spectrum's automatic redshift agrees within 1% in (1+z) | the inspected redshift and grade, unchanged; `redshift_evidence_spectrum_id` names the agreeing spectrum |
 | `withheld` | neither | no inspected redshift, grade 0, the automatic redshift of its public spectra |
 | null | not inspected | the automatic redshift of its public spectra |
 
@@ -154,8 +154,7 @@ public spectra.
 **Line fits follow the published redshift.** A line fit made at a redshift
 the release does not publish (an object whose published redshift differs from
 the one it had at the freeze) is left out of `line_fits`, and its file out of
-`manifest`. For a `corroborated` object the fit stays and its `z_quality` is
-the grade the release publishes.
+`manifest`.
 
 ### spectra
 
