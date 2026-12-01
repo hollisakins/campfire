@@ -27,7 +27,9 @@ function NavDropdown({ link, isActive }: { link: NavLink; isActive: boolean }) {
   }, []);
 
   return (
-    <div ref={ref} className="relative">
+    // The chevron sits in the gap to the next item (negative margin), so the
+    // labels of all items, with a menu or without, are evenly spaced.
+    <div ref={ref} className="relative -mr-4">
       <button
         onClick={() => setOpen(!open)}
         className={`

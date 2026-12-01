@@ -531,12 +531,12 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                 </div>
               </div>
 
-              {(!readOnly || Object.keys(fieldImages.expmapPlots).length > 0) && (
-                <ExpmapBrowser
-                  filters={summary.filters}
-                  expmapPlots={fieldImages.expmapPlots}
-                />
-              )}
+              {/* Always there, on live and under a release: with no preview
+                  it says so, and the layout keeps its two columns. */}
+              <ExpmapBrowser
+                filters={summary.filters}
+                expmapPlots={fieldImages.expmapPlots}
+              />
             </div>
           </div>
 
