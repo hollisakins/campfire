@@ -3,9 +3,9 @@ import Link from 'next/link';
 import { Archive } from 'lucide-react';
 import type { RequestPrincipal } from '@/lib/auth/identity';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
+import { formatArea, formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
 import type { DrReleaseRow } from '@/lib/server/dr-exports';
-import { listReleases } from '@/lib/server/dr-releases';
+import { fetchNircamShapes, listReleases, type NircamShape } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesPrincipal } from './gate';
 
@@ -56,70 +56,120 @@ async function ReleaseList({ principal }: { principal: RequestPrincipal }) {
   }
 
   // A release has one scope: the spectroscopic catalog, or one NIRCam field.
+  // The page reads scope first, version second: one block per scope, its
+  // newest release on top and the earlier ones as lines beneath it.
   const nirspec = releases.filter((r) => releaseScope(r) === 'nirspec');
-  const nircam = releases
-    .filter((r) => releaseScope(r) === 'nircam')
-    .sort((a, b) => (a.field ?? '').localeCompare(b.field ?? ''));
+  const byField = new Map<string, DrReleaseRow[]>();
+  for (const r of releases) {
+    if (releaseScope(r) !== 'nircam') continue;
+    const field = r.field ?? releaseSummary(r.components, r.counts).nircam?.fields[0]?.field ?? r.tag;
+    byField.set(field, [...(byField.get(field) ?? []), r]);
+  }
+  const fields = [...byField.keys()].sort((a, b) => a.localeCompare(b));
+  const shapes = await fetchNircamShapes(
+    principal.supabase,
+    fields.map((f) => byField.get(f)![0].tag),
+  ).catch(() => new Map<string, NircamShape>());
 
   return (
-    <div className="space-y-8">
-      {nirspec.length > 0 && <ReleaseGroup title="NIRSpec" releases={nirspec} />}
-      {nircam.length > 0 && <ReleaseGroup title="NIRCam" releases={nircam} />}
+    <div className="space-y-10">
+      {nirspec.length > 0 && (
+        <section>
+          <GroupTitle>NIRSpec</GroupTitle>
+          <ScopeBlock releases={nirspec} facts={nirspecFacts(nirspec[0])} />
+        </section>
+      )}
+      {fields.length > 0 && (
+        <section>
+          <GroupTitle>NIRCam</GroupTitle>
+          <div className="space-y-4">
+            {fields.map((f) => {
+              const versions = byField.get(f)!;
+              return <ScopeBlock key={f} releases={versions} facts={nircamFacts(versions[0], shapes.get(versions[0].tag))} />;
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
 
-function ReleaseGroup({ title, releases }: { title: string; releases: DrReleaseRow[] }) {
+function GroupTitle({ children }: { children: React.ReactNode }) {
+  return <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-text-tertiary">{children}</h2>;
+}
+
+const count = (v: number | null | undefined, one: string, many: string) =>
+  v == null ? null : `${v.toLocaleString()} ${v === 1 ? one : many}`;
+
+function nirspecFacts(r: DrReleaseRow): string[] {
+  const s = releaseSummary(r.components, r.counts).nirspec;
+  if (!s) return [];
+  return [
+    count(s.spectra, 'spectrum', 'spectra'),
+    count(s.objects, 'object', 'objects'),
+    count(s.programs, 'program', 'programs'),
+    s.bytes ? formatBytes(s.bytes) : null,
+  ].filter((x): x is string => !!x);
+}
+
+function nircamFacts(r: DrReleaseRow, shape: NircamShape | undefined): string[] {
+  const s = releaseSummary(r.components, r.counts).nircam;
+  if (!s) return [];
+  return [
+    count(shape?.filters, 'filter', 'filters'),
+    count(shape?.tiles, 'tile', 'tiles'),
+    s.area_arcmin2 ? formatArea(s.area_arcmin2) : null,
+    s.bytes ? formatBytes(s.bytes) : null,
+  ].filter((x): x is string => !!x);
+}
+
+/**
+ * One scope's releases, newest first (the order `listReleases` returns): the
+ * newest as the card, with its numbers and the first line of what it says
+ * about itself, and the earlier versions as one line each.
+ */
+function ScopeBlock({ releases, facts }: { releases: DrReleaseRow[]; facts: string[] }) {
+  const [latest, ...earlier] = releases;
+  const href = (r: DrReleaseRow) => `/releases/${encodeURIComponent(r.tag)}`;
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-text-tertiary">{title}</h2>
-      <ReleaseCards releases={releases} />
-    </section>
+    <div className="rounded-card border border-border bg-card">
+      <Link href={href(latest)} className="block rounded-t-card p-5 transition-colors hover:bg-card-hover">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h3 className="text-lg font-semibold text-text-primary">{releaseLabel(latest, 'list')}</h3>
+          {latest.state === 'retired' && <RetiredBadge />}
+          {latest.published_at && (
+            <span className="ml-auto text-sm text-text-tertiary">{formatUpdateDate(latest.published_at)}</span>
+          )}
+        </div>
+        {facts.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-secondary">
+            {facts.map((f) => <span key={f}>{f}</span>)}
+            {latest.doi && <span className="font-mono">doi:{latest.doi}</span>}
+          </div>
+        )}
+        {latest.notes && <p className="mt-2 text-sm text-text-tertiary line-clamp-2">{latest.notes}</p>}
+      </Link>
+      {earlier.length > 0 && (
+        <ul className="divide-y divide-border border-t border-border text-sm">
+          {earlier.map((r) => (
+            <li key={r.tag}>
+              <Link href={href(r)} className="flex flex-wrap items-baseline gap-3 px-5 py-2 transition-colors hover:bg-card-hover">
+                <span className="text-text-primary">{releaseLabel(r, 'list')}</span>
+                {r.state === 'retired' && <RetiredBadge />}
+                {r.published_at && <span className="ml-auto text-text-tertiary">{formatUpdateDate(r.published_at)}</span>}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
-function ReleaseCards({ releases }: { releases: DrReleaseRow[] }) {
+function RetiredBadge() {
   return (
-    <ul className="space-y-4">
-      {releases.map((r) => {
-        const s = releaseSummary(r.components, r.counts);
-        const parts: string[] = [];
-        if (s.nirspec) {
-          parts.push(`NIRSpec · ${s.nirspec.spectra?.toLocaleString() ?? '—'} spectra`);
-        }
-        if (s.nircam) {
-          const n = s.nircam.fields.length;
-          parts.push(`NIRCam · ${n} ${n === 1 ? 'field' : 'fields'}`);
-        }
-        if (s.photometry) parts.push('Photometry');
-        const bytes = (s.nirspec?.bytes ?? 0) + (s.nircam?.bytes ?? 0);
-        return (
-          <li key={r.tag}>
-            <Link
-              href={`/releases/${encodeURIComponent(r.tag)}`}
-              className="block rounded-card border border-border bg-card p-5 transition-colors hover:bg-card-hover"
-            >
-              <div className="flex flex-wrap items-baseline gap-3">
-                <h3 className="text-lg font-semibold text-text-primary">{releaseLabel(r, 'list')}</h3>
-                {r.state === 'retired' && (
-                  <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium text-text-tertiary">
-                    Retired
-                  </span>
-                )}
-                {r.published_at && (
-                  <span className="ml-auto text-sm text-text-tertiary">{formatUpdateDate(r.published_at)}</span>
-                )}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-secondary">
-                {parts.map((p) => <span key={p}>{p}</span>)}
-                {bytes > 0 && <span>{formatBytes(bytes)}</span>}
-                {r.doi && <span className="font-mono">doi:{r.doi}</span>}
-              </div>
-              {r.notes && <p className="mt-2 text-sm text-text-tertiary line-clamp-2">{r.notes}</p>}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+    <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium text-text-tertiary">
+      Retired
+    </span>
   );
 }

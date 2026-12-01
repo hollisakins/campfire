@@ -65,8 +65,41 @@ export interface ReleasePageAsset {
   name: string;
 }
 
+/** How many filters and tiles a field release's mosaics span. */
+export interface NircamShape {
+  filters: number;
+  tiles: number;
+}
+
+/**
+ * Filters and tiles per release tag, from the frozen mosaic index, read as
+ * the viewer. "N mosaics" (the freeze's file count) says little: a mosaic is
+ * four files, and what a reader asks is which filters and tiles there are.
+ */
+export async function fetchNircamShapes(supabase: SupabaseClient, tags: string[]): Promise<Map<string, NircamShape>> {
+  const out = new Map<string, NircamShape>();
+  if (tags.length === 0) return out;
+  const { data, error } = await supabase
+    .from('dr_nircam_images')
+    .select('tag, filter, tile')
+    .in('tag', tags)
+    .limit(10000);
+  if (error) throw new Error(`dr_nircam_images lookup failed: ${error.message}`);
+  const sets = new Map<string, { filters: Set<string>; tiles: Set<string> }>();
+  for (const row of (data as { tag: string; filter: string; tile: string }[] | null) ?? []) {
+    const s = sets.get(row.tag) ?? { filters: new Set<string>(), tiles: new Set<string>() };
+    s.filters.add(row.filter);
+    s.tiles.add(row.tile);
+    sets.set(row.tag, s);
+  }
+  for (const [tag, s] of sets) out.set(tag, { filters: s.filters.size, tiles: s.tiles.size });
+  return out;
+}
+
 export interface ReleaseDetail {
   release: DrReleaseRow;
+  /** Filters and tiles of a field release (null for NIRSpec, or when unknown). */
+  nircam: NircamShape | null;
   files: ReleaseFile[];
   /** The page document's assets the viewer may fetch (component `page`, archived). */
   pageAssets: ReleasePageAsset[];
@@ -94,12 +127,14 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
   if (!release) return null;
 
   const accessible = new Set(principal.access.accessibleSlugs);
-  const [ledger, pageMembers] = await Promise.all([
+  const [ledger, pageMembers, shapes] = await Promise.all([
     fetchLedger(createServiceClient(), tag),
     listReleaseMembers(principal.supabase, tag, { component: 'page' }).catch(() => []),
+    fetchNircamShapes(principal.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
   ]);
   return {
     release,
+    nircam: shapes.get(tag) ?? null,
     pageAssets: pageMembers.map((m) => ({ name: pageAssetName(m.storageKey) })).filter((a) => a.name),
     files: visibleFiles(ledger, accessible, release.components),
     exported: ledger.length > 0,

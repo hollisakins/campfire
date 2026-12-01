@@ -30,6 +30,9 @@ const RELEASE_PATHS = [
   '/api/line-fit', '/api/redshift-fit', '/api/shutters', '/api/photometry-pz', '/api/dr',
 ];
 const LIVE_ONLY_UNDER_RELEASE_PATHS = ['/nirspec/tags', '/nircam/*/cutouts'];
+/** Live-only as exact paths. The NIRCam field list spans every field, and a
+ * NIRCam release is one field's: there is no release of the list. */
+const LIVE_ONLY_EXACT_PATHS = ['/nircam'];
 
 function matches(pathname: string, prefix: string): boolean {
   if (prefix.includes('*')) {
@@ -41,6 +44,7 @@ function matches(pathname: string, prefix: string): boolean {
 
 /** Can this path browse a release? */
 export function isReleasePath(pathname: string): boolean {
+  if (LIVE_ONLY_EXACT_PATHS.includes(pathname.replace(/\/+$/, '') || '/')) return false;
   if (LIVE_ONLY_UNDER_RELEASE_PATHS.some((p) => matches(pathname, p))) return false;
   return RELEASE_PATHS.some((p) => matches(pathname, p));
 }
@@ -103,7 +107,9 @@ export function drRequestDecision(url: URL | string, mode: 'off' | 'admin' | 'al
 /**
  * `href` with `?dr=<tag>` carried along (kept when the href already names a
  * release; untouched when no release is selected). Relative and absolute
- * hrefs alike; the hash is preserved.
+ * hrefs alike; the hash is preserved. A site path that cannot browse a
+ * release (the NIRCam field list, the map) is returned as it is, so no link
+ * carries a release somewhere it does not apply.
  */
 export function withDr(href: string, tag: string | null | undefined): string {
   if (!tag) return href;
@@ -112,6 +118,7 @@ export function withDr(href: string, tag: string | null | undefined): string {
   const base = hashAt >= 0 ? href.slice(0, hashAt) : href;
   const qAt = base.indexOf('?');
   const path = qAt >= 0 ? base.slice(0, qAt) : base;
+  if (path.startsWith('/') && !path.startsWith('//') && !isReleasePath(path)) return href;
   const params = new URLSearchParams(qAt >= 0 ? base.slice(qAt + 1) : '');
   if (!params.has(DR_PARAM)) params.set(DR_PARAM, tag);
   const qs = params.toString();

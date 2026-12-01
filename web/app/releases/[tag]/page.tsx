@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, ArrowRight, Archive } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Archive, Download } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
@@ -83,27 +83,13 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-/**
- * The release's numbers. A release has one scope, so this is one card whose
- * stats belong to that scope, and the card opens the release for browsing.
- */
-function SummaryCard({ stats, foot, href }: {
-  stats: { value: string; label: string }[];
-  foot?: React.ReactNode;
-  href: string;
-}) {
+/** The release's numbers. A release has one scope, so this is one strip whose
+ * stats belong to that scope. */
+function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) {
   return (
-    <Link href={href} className="group block rounded-card border border-border bg-card p-5 transition-colors hover:bg-card-hover">
-      <div className="flex items-start gap-6">
-        <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
-          {stats.map((s) => <Stat key={s.label} {...s} />)}
-        </div>
-        <span className="inline-flex items-center gap-1 text-sm text-text-secondary group-hover:text-primary">
-          Browse <ArrowRight className="h-4 w-4" />
-        </span>
-      </div>
-      {foot && <div className="mt-4 text-sm text-text-tertiary">{foot}</div>}
-    </Link>
+    <div className="grid grid-cols-2 gap-4 rounded-card border border-border bg-card p-5 sm:grid-cols-4">
+      {stats.map((s) => <Stat key={s.label} {...s} />)}
+    </div>
   );
 }
 
@@ -112,11 +98,19 @@ const plural = (v: number | null, one: string, many: string) => (v === 1 ? one :
 
 function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const { release: r, files, complete, pageAssets } = detail;
-  const browse = (href: string) => `${href}${href.includes('?') ? '&' : '?'}dr=${encodeURIComponent(r.tag)}`;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
+  const dr = `dr=${encodeURIComponent(r.tag)}`;
+  // Browsing is what most readers come to a release to do: the same catalog
+  // or field page, showing this release.
+  const field = r.field ?? s.nircam?.fields[0]?.field ?? null;
+  const browse = s.nirspec
+    ? { href: `/nirspec?${dr}`, label: 'Browse catalog' }
+    : field
+      ? { href: `/nircam/${encodeURIComponent(field)}?${dr}`, label: 'Browse field' }
+      : null;
 
   return (
     <div className="space-y-6">
@@ -129,6 +123,14 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
               Preview · not published
             </span>
           )}
+          {browse && (
+            <Link
+              href={browse.href}
+              className="ml-auto inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+            >
+              {browse.label} <ArrowRight className="h-4 w-4" />
+            </Link>
+          )}
         </div>
         <div className="mt-2 flex flex-wrap gap-x-4 text-sm text-text-secondary">
           {r.published_at ? (
@@ -137,7 +139,11 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             <span>Frozen {formatUpdateDate(r.frozen_at)}</span>
           ) : null}
           {r.withdrawn_at && <span>Withdrawn {formatUpdateDate(r.withdrawn_at)}</span>}
-          {r.doi && <span className="font-mono">doi:{r.doi}</span>}
+          {r.doi && (
+            <a href={`https://doi.org/${r.doi}`} className="font-mono hover:text-primary" target="_blank" rel="noreferrer">
+              doi:{r.doi}
+            </a>
+          )}
         </div>
         {retired && (
           <p className="mt-3 text-sm text-warning">
@@ -153,36 +159,41 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         )}
       </header>
 
-      {r.page_md && (
-        <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
-      )}
-
       {s.nirspec && (
-        <SummaryCard
+        <SummaryStrip
           stats={[
             { value: n(s.nirspec.spectra), label: 'spectra' },
             { value: n(s.nirspec.objects), label: 'objects' },
             { value: n(s.nirspec.programs), label: plural(s.nirspec.programs, 'program', 'programs') },
             { value: formatBytes(s.nirspec.bytes), label: 'data volume' },
           ]}
-          foot={s.photometry ? `Photometry: ${s.photometry.catalogs.map((c) => c.catalog).join(' · ')}` : undefined}
-          href={`/nirspec?dr=${encodeURIComponent(r.tag)}`}
         />
       )}
       {s.nircam && (
-        <SummaryCard
+        <SummaryStrip
           stats={[
-            { value: n(s.nircam.mosaics), label: plural(s.nircam.mosaics, 'mosaic', 'mosaics') },
-            { value: formatArea(s.nircam.area_arcmin2), label: 'sky area' },
+            { value: n(detail.nircam?.filters ?? null), label: plural(detail.nircam?.filters ?? null, 'filter', 'filters') },
+            { value: n(detail.nircam?.tiles ?? null), label: plural(detail.nircam?.tiles ?? null, 'tile', 'tiles') },
+            { value: formatArea(s.nircam.area_arcmin2), label: 'area' },
             { value: formatBytes(s.nircam.bytes), label: 'data volume' },
           ]}
-          href={s.nircam.fields.length === 1
-            ? browse(`/nircam/${encodeURIComponent(s.nircam.fields[0].field)}`)
-            : browse('/nircam')}
         />
       )}
 
+      {/* What the release is, in words and figures: after the numbers, so a
+          long page does not push them (or Browse) off the screen. */}
+      {r.page_md && (
+        <article className="max-w-3xl">
+          <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
+        </article>
+      )}
+
       <Section title="Download">
+        {s.nircam && browse && (
+          <p className="mb-3 text-sm">
+            <Link href={browse.href} className="text-primary hover:underline">Mosaics and exposure maps</Link>
+          </p>
+        )}
         {!complete ? (
           <p className="text-sm text-text-secondary">Not available yet.</p>
         ) : files.length === 0 ? (
@@ -195,7 +206,8 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
                   <th className="py-2 pr-4 font-medium">Table</th>
                   <th className="py-2 pr-4 font-medium">Scope</th>
                   <th className="py-2 pr-4 text-right font-medium">Rows</th>
-                  <th className="py-2 text-right font-medium">Size</th>
+                  <th className="py-2 pr-4 text-right font-medium">Size</th>
+                  <th className="py-2 font-medium"><span className="sr-only">Download</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -204,7 +216,16 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
                     <td className="py-2 pr-4 text-text-primary">{f.stream}</td>
                     <td className="py-2 pr-4 font-mono text-text-secondary">{f.scope}</td>
                     <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">{f.rows?.toLocaleString() ?? '—'}</td>
-                    <td className="py-2 text-right tabular-nums text-text-secondary">{formatBytes(f.size)}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">{formatBytes(f.size)}</td>
+                    <td className="py-2 text-right">
+                      <a
+                        href={`/api/dr/file?tag=${encodeURIComponent(r.tag)}&stream=${encodeURIComponent(f.stream)}&scope=${encodeURIComponent(f.scope)}`}
+                        className="inline-flex items-center gap-1 text-primary hover:underline"
+                        aria-label={`Download ${f.stream} ${f.scope}`}
+                      >
+                        <Download className="h-4 w-4" />
+                      </a>
+                    </td>
                   </tr>
                 ))}
               </tbody>

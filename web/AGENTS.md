@@ -105,6 +105,15 @@ land atomically.
 - Name a release with `releaseLabel()` / `releaseCiteName()`, never the raw tag.
 - Never write "bytes" in public copy about a retired release; its files are
   "no longer available for download".
+- **Published releases stay browsable.** A release freezes data, not the
+  site, and old releases are browsed with today's pages. So a page that can be
+  browsed under a release branches on the data it is given: a field or table a
+  newer release format adds may be absent from an older release, and the page
+  then hides that feature for it. Never make a release-browsable page require
+  something an already published release lacks.
+- The NIRCam field list (`/nircam`) is always live: a NIRCam release is one
+  field's. `withDr()` leaves paths that cannot browse a release alone, so
+  build release links with it and never append `?dr=` by hand.
 
 ## Generated files
 

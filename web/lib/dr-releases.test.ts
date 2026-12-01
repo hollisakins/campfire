@@ -59,6 +59,9 @@ describe('formatBytes', () => {
   it('scales by 1000', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1_234_000)).toBe('1.2 MB');
+    // powers of 1024, like the NIRCam pages: one size reads the same everywhere
+    expect(formatBytes(32_718_585_600)).toBe('30.5 GB');
+    expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(null)).toBe('—');
   });
 });

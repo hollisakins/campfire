@@ -1,9 +1,10 @@
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { markdownComponents } from '@/components/docs/markdown-components';
 
 /**
  * The release page document (P6b-3 / P6c-2): the markdown an admin pushed
- * with `campfire dr page push`, rendered above the release's cards. Figures
+ * with `campfire dr page push`, set in the docs' typography. Figures
  * are referenced by bare name or `./name` and resolve to the page-asset
  * route, which authorizes through the viewer's manifest rows and redirects
  * to the archived object. Raw HTML is skipped; react-markdown's default url
@@ -32,13 +33,14 @@ function isExternal(href: string): boolean {
 
 export function ReleasePageDoc({ tag, markdown, assets }: { tag: string; markdown: string; assets: ReadonlySet<string> }) {
   const components: Components = {
+    ...markdownComponents,
     img: ({ src, alt }) => {
       const s = typeof src === 'string' ? src : '';
       if (!s) return null;
       const href = imageSource(tag, s, assets);
       if (!href) return null;
       // eslint-disable-next-line @next/next/no-img-element
-      return <img src={href} alt={alt ?? ''} className="max-w-full rounded-lg border border-border" loading="lazy" />;
+      return <img src={href} alt={alt ?? ''} className="my-6 max-w-full rounded-lg border border-border" loading="lazy" />;
     },
     a: ({ href, children }) => (
       <a href={href} className="text-primary hover:underline" target={href && isExternal(href) ? '_blank' : undefined} rel="noreferrer">

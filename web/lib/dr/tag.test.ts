@@ -46,10 +46,15 @@ describe('drRequestDecision (the one place ?dr= is parsed)', () => {
     expect(drRequestDecision('http://x/map', 'admin')).toEqual({ kind: 'live' });
   });
   it('browses on the release-capable paths', () => {
-    for (const p of ['/nirspec', '/nirspec/objects/J1', '/nirspec/metadata', '/nircam', '/nircam/cosmos', '/releases/DR1', '/api/objects/near', '/api/objects/adjacent', '/api/spectrum/sidecars', '/api/filter-options', '/api/metadata/observations', '/api/download', '/api/line-fit', '/api/redshift-fit', '/api/shutters', '/api/photometry-pz', '/api/dr/x']) {
+    for (const p of ['/nirspec', '/nirspec/objects/J1', '/nirspec/metadata', '/nircam/cosmos', '/releases/DR1', '/api/objects/near', '/api/objects/adjacent', '/api/spectrum/sidecars', '/api/filter-options', '/api/metadata/observations', '/api/download', '/api/line-fit', '/api/redshift-fit', '/api/shutters', '/api/photometry-pz', '/api/dr/x']) {
       expect(drRequestDecision(`http://x${p}?dr=DR1`, 'admin'), p).toEqual({ kind: 'release', tag: 'DR1' });
     }
     expect(isReleasePath('/api/v1/objects')).toBe(false); // the bearer gate owns /api/v1; never stamped
+    // the NIRCam field list spans every field; a NIRCam release is one field's
+    expect(drRequestDecision('http://x/nircam?dr=cosmos-v1.3', 'admin')).toEqual({ kind: 'strip', location: '/nircam' });
+    expect(withDr('/nircam', 'cosmos-v1.3')).toBe('/nircam');
+    expect(withDr('/map?field=cosmos', 'cosmos-v1.3')).toBe('/map?field=cosmos');
+    expect(withDr('/nircam/cosmos', 'cosmos-v1.3')).toBe('/nircam/cosmos?dr=cosmos-v1.3');
   });
   it('refuses an API write under a release, before its handler', () => {
     expect(drRequestDecision('http://x/api/objects/1/inspect?dr=DR1', 'admin', 'PATCH')).toEqual({ kind: 'read-only' });

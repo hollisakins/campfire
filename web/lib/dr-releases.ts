@@ -257,17 +257,26 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
   return { text, bibtex: lines.join('\n') };
 }
 
-/** Bytes as a short human string (1.2 MB). */
+/** `<tag>_<stream>_<scope><ext>`: the name an export file downloads under. */
+export function exportDownloadName(tag: string, stream: string, scope: string, storageKey: string): string {
+  const ext = /(\.[A-Za-z0-9.]{1,12})$/.exec(storageKey.split('/').pop() ?? '')?.[1] ?? '';
+  const clean = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${clean(tag)}_${clean(stream)}_${clean(scope)}${ext}`;
+}
+
+/** Bytes as a short human string (1.2 MB). Powers of 1024, like every other
+ * size on the site (the NIRCam pages, the metadata tables): one field must
+ * not read 30.5 GB on its page and 33 GB on its release. */
 export function formatBytes(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—';
-  const units = ['B', 'kB', 'MB', 'GB', 'TB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let v = n;
   let i = 0;
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1000;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
     i += 1;
   }
-  return `${i === 0 ? v : v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+  return `${parseFloat(v.toFixed(1))} ${units[i]}`;
 }
 
 /** Sky area as the NIRCam pages show it: deg² when it reads naturally, arcmin² for small fields. */

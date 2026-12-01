@@ -132,10 +132,10 @@ const SharedViewNav: React.FC<{
 export const Navigation: React.FC = () => {
   const drTag = useDrTag();
   const drScope = useDrRelease()?.scope ?? null;
-  // A release has one scope: only the matching instrument's links stay in it
-  // (a field release holds no spectra, a NIRSpec release no mosaics). An
-  // unknown scope (a release that predates the rule) keeps both.
-  const nircamTag = drScope === 'nirspec' ? null : drTag;
+  // A release has one scope: the NIRSpec links stay in a NIRSpec release (a
+  // field release holds no spectra). The NIRCam link goes to the field list,
+  // which is always live. An unknown scope (a release that predates the rule)
+  // keeps the NIRSpec links in it.
   const nirspecTag = drScope === 'nircam' ? null : drTag;
   const pathname = usePathname();
   const router = useRouter();
@@ -166,7 +166,7 @@ export const Navigation: React.FC = () => {
   // Tags, Releases and Docs are live-only and drop it.
   const navLinks: NavLink[] = [
     { href: '/', label: 'Home' },
-    { href: withDr('/nircam', nircamTag), label: 'NIRCam' },
+    { href: '/nircam', label: 'NIRCam' },
     {
       href: withDr('/nirspec', nirspecTag), label: 'NIRSpec', children: [
         { href: withDr('/nirspec', nirspecTag), label: 'Catalog' },

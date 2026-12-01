@@ -118,6 +118,17 @@ export function ReleaseSelector({
               );
             })}
           </div>
+          {/* The way back from any release view to what the release is:
+              its page (notes, downloads, citation). */}
+          {current && (
+            <Link
+              href={`/releases/${encodeURIComponent(current)}`}
+              onClick={() => setOpen(false)}
+              className="block border-t border-border px-3.5 py-2 text-xs font-medium text-primary hover:bg-card-hover"
+            >
+              About release {selected?.label ?? current}
+            </Link>
+          )}
           <Link
             href="/releases"
             onClick={() => setOpen(false)}
