@@ -27,6 +27,16 @@ export function imageSource(tag: string, src: string, assets: ReadonlySet<string
   return assets.has(name) ? pageAssetHref(tag, name) : null;
 }
 
+/** A link to one of the release's own docs pages, written `docs/<slug>` (or
+ * `./docs/<slug>`, with or without `.md`) in the page markdown: the page
+ * lives at /releases/<tag>, so a relative link would not resolve there. */
+export function releaseDocHref(tag: string, href: string): string | null {
+  const m = /^(?:\.\/)?docs\/(?:\d+[-_.])?([A-Za-z0-9][A-Za-z0-9._-]*?)(?:\.md)?(#.*)?$/.exec(href);
+  if (!m) return null;
+  const slug = m[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return slug ? `/releases/${encodeURIComponent(tag)}/docs/${slug}${m[2] ?? ''}` : null;
+}
+
 function isExternal(href: string): boolean {
   return /^(https?:)?\/\//i.test(href);
 }
@@ -42,11 +52,14 @@ export function ReleasePageDoc({ tag, markdown, assets }: { tag: string; markdow
       // eslint-disable-next-line @next/next/no-img-element
       return <img src={href} alt={alt ?? ''} className="my-6 max-w-full rounded-lg border border-border" loading="lazy" />;
     },
-    a: ({ href, children }) => (
-      <a href={href} className="text-primary hover:underline" target={href && isExternal(href) ? '_blank' : undefined} rel="noreferrer">
-        {children}
-      </a>
-    ),
+    a: ({ href, children }) => {
+      const target = (href && releaseDocHref(tag, href)) || href;
+      return (
+        <a href={target} className="text-primary hover:underline" target={target && isExternal(target) ? '_blank' : undefined} rel="noreferrer">
+          {children}
+        </a>
+      );
+    },
   };
   return (
     <div className="prose-campfire">

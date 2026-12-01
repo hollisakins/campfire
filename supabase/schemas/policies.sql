@@ -1848,6 +1848,7 @@ ALTER TABLE dr_photometry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_nircam_images ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_fields ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_docs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_exports ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "select_dr_releases" ON dr_releases;
@@ -1988,6 +1989,15 @@ CREATE POLICY "select_dr_fields"
   );
 
 -- the dropdown options of a visible release
+-- A release's docs read wherever the release row does.
+DROP POLICY IF EXISTS "select_dr_docs" ON dr_docs;
+CREATE POLICY "select_dr_docs"
+  ON dr_docs FOR SELECT TO authenticated
+  USING (
+    (SELECT NOT public.is_link_account())
+    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
+  );
+
 DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
 CREATE POLICY "select_dr_filter_options"
   ON dr_filter_options FOR SELECT TO authenticated

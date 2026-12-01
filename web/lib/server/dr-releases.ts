@@ -24,7 +24,7 @@ import {
  */
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at';
 
 /**
  * Releases visible to this client. The public pages pass `publishedOnly`
@@ -96,8 +96,33 @@ export async function fetchNircamShapes(supabase: SupabaseClient, tags: string[]
   return out;
 }
 
+/** A documentation page the release keeps as its own copy (`dr_docs`). */
+export interface ReleaseDoc {
+  slug: string;
+  title: string;
+}
+
+/** The release's own docs pages, in order, read as the viewer. */
+export async function listReleaseDocs(supabase: SupabaseClient, tag: string): Promise<ReleaseDoc[]> {
+  const { data, error } = await supabase.from('dr_docs').select('slug, title').eq('tag', tag).order('position');
+  if (error) throw new Error(`dr_docs lookup failed: ${error.message}`);
+  return (data as ReleaseDoc[] | null) ?? [];
+}
+
+/** One of the release's docs pages, or null. */
+export async function getReleaseDoc(
+  supabase: SupabaseClient, tag: string, slug: string,
+): Promise<(ReleaseDoc & { markdown: string; updated_at: string | null }) | null> {
+  const { data, error } = await supabase
+    .from('dr_docs').select('slug, title, markdown, updated_at').eq('tag', tag).eq('slug', slug).maybeSingle();
+  if (error) throw new Error(`dr_docs lookup failed: ${error.message}`);
+  return (data as (ReleaseDoc & { markdown: string; updated_at: string | null }) | null) ?? null;
+}
+
 export interface ReleaseDetail {
   release: DrReleaseRow;
+  /** The docs pages the release keeps as its own copy (empty for a release without). */
+  docs: ReleaseDoc[];
   /** Filters and tiles of a field release (null for NIRSpec, or when unknown). */
   nircam: NircamShape | null;
   files: ReleaseFile[];
@@ -127,13 +152,16 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
   if (!release) return null;
 
   const accessible = new Set(principal.access.accessibleSlugs);
-  const [ledger, pageMembers, shapes] = await Promise.all([
+  const [ledger, pageMembers, shapes, docs] = await Promise.all([
     fetchLedger(createServiceClient(), tag),
     listReleaseMembers(principal.supabase, tag, { component: 'page' }).catch(() => []),
     fetchNircamShapes(principal.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
+    // a database from before release docs has no such table: no docs
+    listReleaseDocs(principal.supabase, tag).catch(() => [] as ReleaseDoc[]),
   ]);
   return {
     release,
+    docs,
     nircam: shapes.get(tag) ?? null,
     pageAssets: pageMembers.map((m) => ({ name: pageAssetName(m.storageKey) })).filter((a) => a.name),
     files: visibleFiles(ledger, accessible, release.components),

@@ -12416,6 +12416,17 @@ BEGIN
                                        || COALESCE((SELECT jsonb_build_object('area_arcmin2', f.coverage_area_arcmin2)
                                                     FROM fields f
                                                     WHERE t.component = 'nircam/' || f.name AND f.coverage_area_arcmin2 IS NOT NULL),
+                                                   '{}'::jsonb)
+                                       -- nircam/<field>: the software the field's latest published
+                                       -- deploy was reduced with (the deployments log is live-only,
+                                       -- so a release view reads it from here)
+                                       || COALESCE((SELECT jsonb_strip_nulls(jsonb_build_object(
+                                                             'cfpipe_version', d.cfpipe_version,
+                                                             'jwst_version', d.jwst_version,
+                                                             'crds_context', d.crds_context))
+                                                    FROM deployments d
+                                                    WHERE t.component = 'nircam/' || d.field AND d.status = 'published'
+                                                    ORDER BY d.deployed_at DESC, d.id DESC LIMIT 1),
                                                    '{}'::jsonb)), '{}'::jsonb)
                               FROM (SELECT m.component, count(*) AS n, COALESCE(sum(m.size_bytes), 0) AS b,
                                            count(*) FILTER (WHERE m.product_type = 'nircam_mosaic') AS n_mosaics
@@ -12427,6 +12438,21 @@ BEGIN
            error = NULL,
            updated_at = now()
      WHERE tag = p_tag;
+
+    -- Who the release is cited as, seeded once: the people whose deployments
+    -- the frozen files came from, most files first. An admin edits the list
+    -- (dr_set_authors); a list already there (edited, or from an earlier
+    -- freeze of this tag) is kept.
+    UPDATE dr_releases rel
+       SET authors = (SELECT jsonb_agg(jsonb_build_object('name', a.name) ORDER BY a.n DESC, a.name)
+                      FROM (SELECT up.full_name AS name, count(*) AS n
+                            FROM dr_manifest m
+                            JOIN storage_objects so ON so.id = m.registry_id
+                            LEFT JOIN deployments d ON d.id = so.deployment_id
+                            JOIN user_profiles up ON up.user_id = COALESCE(d.deployed_by, so.uploaded_by)
+                            WHERE m.tag = p_tag AND m.component <> 'page' AND up.full_name <> ''
+                            GROUP BY up.full_name) a)
+     WHERE rel.tag = p_tag AND rel.authors IS NULL;
 
     -- Directly (log_deploy_event needs an auth uid; the cron runner has none).
     INSERT INTO deploy_events (actor, action, affected_count, metadata)
@@ -14482,9 +14508,11 @@ GRANT EXECUTE ON FUNCTION public.dr_observation_references(text) TO authenticate
 --       stores the markdown shown on /releases/<tag> and registers its figures
 --       (already uploaded by `campfire dr page push` under
 --       dr/<tag>/page/<sha16>/<name>, content-addressed by the asset's sha256)
---       as dr_manifest rows of component 'page'. The page is authored while
---       the release is unpublished and frozen with it: refused once published
---       or withdrawn. No page key is ever overwritten: a changed figure gets a
+--       as dr_manifest rows of component 'page'. The page says what the
+--       release is, in words; the data is frozen, the page is not: it can be
+--       set from the freeze onwards and edited after publication (an edit
+--       then stamps page_updated_at). Refused for a withdrawn release.
+--       No page key is ever overwritten: a changed figure gets a
 --       new key, and the keys a call retires come back as removed_keys (the
 --       CLI deletes exactly those). Page assets live under the immutable
 --       dr/<tag>/ prefix, so they enter the manifest already 'copied'
@@ -14507,8 +14535,8 @@ BEGIN
   PERFORM dr_require_admin();
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
-  IF r.state IN ('published', 'withdrawn', 'retired') THEN
-    RAISE EXCEPTION 'release % is %; its page is frozen with it (withdraw does not reopen it)', p_tag, r.state;
+  IF r.state = 'withdrawn' THEN
+    RAISE EXCEPTION 'release % is withdrawn; its page is not edited', p_tag;
   END IF;
   IF r.state IN ('draft', 'freezing') THEN
     RAISE EXCEPTION 'release % is %; set its page once the freeze has landed', p_tag, r.state;
@@ -14581,7 +14609,10 @@ BEGIN
   FROM jsonb_array_elements(p_assets) x;
   GET DIAGNOSTICS n_assets = ROW_COUNT;
 
-  UPDATE dr_releases SET page_md = p_markdown, updated_at = now() WHERE tag = p_tag;
+  UPDATE dr_releases
+     SET page_md = p_markdown, updated_at = now(),
+         page_updated_at = CASE WHEN r.state IN ('published', 'retired') THEN now() ELSE page_updated_at END
+   WHERE tag = p_tag;
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'page_dr', n_assets,
           jsonb_build_object('dr_tag', p_tag, 'markdown_bytes', octet_length(p_markdown), 'assets', n_assets,
@@ -14591,10 +14622,115 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_page_set(text, text, jsonb) IS 'Set a data release''s page document (P6b-3): the markdown shown on /releases/<tag> and its figures as dr_manifest rows of component ''page''. Assets are content-addressed, dr/<tag>/page/<first 16 hex of the sha256>/<name>, already uploaded (never overwritten), so they enter as copied. Returns {tag, state, markdown_bytes, assets, removed_keys}: removed_keys are the previous page rows'' keys this call retired, the only keys the CLI may delete. Admin only; refused once the release is published or withdrawn, or before its freeze has landed.';
+COMMENT ON FUNCTION public.dr_page_set(text, text, jsonb) IS 'Set a data release''s page document (P6b-3): the markdown shown on /releases/<tag> and its figures as dr_manifest rows of component ''page''. Assets are content-addressed, dr/<tag>/page/<first 16 hex of the sha256>/<name>, already uploaded (never overwritten), so they enter as copied. Returns {tag, state, markdown_bytes, assets, removed_keys}: removed_keys are the previous page rows'' keys this call retired, the only keys the CLI may delete. Admin only. From the freeze onwards, also after publication (page_updated_at then records the edit); refused for a withdrawn release.';
 
 REVOKE ALL ON FUNCTION public.dr_page_set(text, text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_page_set(text, text, jsonb) TO authenticated, service_role;
+
+
+-- dr_docs_set(tag, docs): replace the documentation pages a release keeps as
+-- its own copy. `docs` is a JSON array of {slug, title, markdown}, in display
+-- order. Same states as dr_page_set: from the freeze onwards, also after
+-- publication (page_updated_at then records the edit).
+CREATE OR REPLACE FUNCTION public.dr_docs_set(p_tag text, p_docs jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  v_doc jsonb;
+  n_docs int := 0;
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state = 'withdrawn' THEN
+    RAISE EXCEPTION 'release % is withdrawn; its docs are not edited', p_tag;
+  END IF;
+  IF r.state IN ('draft', 'freezing') THEN
+    RAISE EXCEPTION 'release % is %; set its docs once the freeze has landed', p_tag, r.state;
+  END IF;
+  IF p_docs IS NULL OR jsonb_typeof(p_docs) <> 'array' THEN
+    RAISE EXCEPTION 'p_docs must be a JSON array of {slug, title, markdown}';
+  END IF;
+  IF jsonb_array_length(p_docs) > 20 THEN
+    RAISE EXCEPTION 'at most 20 docs pages (got %)', jsonb_array_length(p_docs);
+  END IF;
+  FOR v_doc IN SELECT * FROM jsonb_array_elements(p_docs) LOOP
+    IF jsonb_typeof(v_doc) <> 'object' OR coalesce(v_doc->>'slug', '') !~ '^[a-z0-9][a-z0-9-]{0,63}$' THEN
+      RAISE EXCEPTION 'bad docs slug %', left(coalesce(v_doc->>'slug', v_doc::text), 80);
+    END IF;
+    IF coalesce(v_doc->>'title', '') = '' OR length(v_doc->>'title') > 200 THEN
+      RAISE EXCEPTION 'docs page % needs a title of at most 200 characters', v_doc->>'slug';
+    END IF;
+    IF coalesce(v_doc->>'markdown', '') = '' OR octet_length(v_doc->>'markdown') > 1048576 THEN
+      RAISE EXCEPTION 'docs page % needs markdown of at most 1 MB', v_doc->>'slug';
+    END IF;
+  END LOOP;
+  IF (SELECT count(DISTINCT x->>'slug') FROM jsonb_array_elements(p_docs) x) <> jsonb_array_length(p_docs) THEN
+    RAISE EXCEPTION 'duplicate docs slugs';
+  END IF;
+
+  DELETE FROM dr_docs WHERE tag = p_tag;
+  INSERT INTO dr_docs (tag, slug, title, markdown, position)
+  SELECT p_tag, x.doc->>'slug', x.doc->>'title', x.doc->>'markdown', (x.ord - 1)::int
+  FROM jsonb_array_elements(p_docs) WITH ORDINALITY AS x(doc, ord);
+  GET DIAGNOSTICS n_docs = ROW_COUNT;
+
+  UPDATE dr_releases
+     SET updated_at = now(),
+         page_updated_at = CASE WHEN r.state IN ('published', 'retired') THEN now() ELSE page_updated_at END
+   WHERE tag = p_tag;
+  INSERT INTO deploy_events (actor, action, affected_count, metadata)
+  VALUES (auth.uid(), 'page_dr', n_docs, jsonb_build_object('dr_tag', p_tag, 'docs', n_docs));
+  RETURN jsonb_build_object('tag', p_tag, 'state', r.state, 'docs', n_docs);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_docs_set(text, jsonb) IS 'Replace the documentation pages a data release keeps as its own copy: a JSON array of {slug, title, markdown} in display order. Admin only. From the freeze onwards, also after publication (page_updated_at then records the edit); refused for a withdrawn release.';
+
+REVOKE ALL ON FUNCTION public.dr_docs_set(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_docs_set(text, jsonb) TO authenticated, service_role;
+
+
+-- dr_set_authors(tag, authors): the ordered list a release is cited as, a
+-- JSON array of {name}. The freeze seeds it; an admin edits it, at any time
+-- (who is credited is not part of the frozen data).
+CREATE OR REPLACE FUNCTION public.dr_set_authors(p_tag text, p_authors jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_clean jsonb;
+BEGIN
+  PERFORM dr_require_admin();
+  IF NOT EXISTS (SELECT 1 FROM dr_releases WHERE tag = p_tag) THEN
+    RAISE EXCEPTION 'no release %', p_tag;
+  END IF;
+  IF p_authors IS NULL OR jsonb_typeof(p_authors) <> 'array' THEN
+    RAISE EXCEPTION 'p_authors must be a JSON array of {name}';
+  END IF;
+  IF jsonb_array_length(p_authors) > 200 THEN
+    RAISE EXCEPTION 'at most 200 authors (got %)', jsonb_array_length(p_authors);
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_authors) x
+             WHERE jsonb_typeof(x) <> 'object' OR btrim(coalesce(x->>'name', '')) = '' OR length(x->>'name') > 200) THEN
+    RAISE EXCEPTION 'every author is an object {name} with a name of 1 to 200 characters';
+  END IF;
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('name', btrim(x.a->>'name')) ORDER BY x.ord), '[]'::jsonb)
+    INTO v_clean
+    FROM jsonb_array_elements(p_authors) WITH ORDINALITY AS x(a, ord);
+  UPDATE dr_releases SET authors = v_clean, updated_at = now() WHERE tag = p_tag;
+  RETURN jsonb_build_object('tag', p_tag, 'authors', v_clean);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_set_authors(text, jsonb) IS 'Set the ordered list a data release is cited as: a JSON array of {name}. The freeze seeds it from the deployers of the frozen files; an admin edits it at any time. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_set_authors(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_set_authors(text, jsonb) TO authenticated, service_role;
 
 
 -- ===========================================================================

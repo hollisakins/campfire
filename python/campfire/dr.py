@@ -278,7 +278,7 @@ def fetch_release(client, tag: str) -> dict | None:
             'freeze_duration_ms,published_at,withdrawn_at,notes')
     try:
         resp = (client.table('dr_releases')
-                .select(base + ',retired_at,scope,field,version_label')
+                .select(base + ',retired_at,scope,field,version_label,authors,page_md')
                 .eq('tag', tag).limit(1).execute())
     except Exception as e:  # noqa: BLE001
         msg = str(getattr(e, 'message', None) or e)
@@ -734,3 +734,16 @@ def fetch_next_step(client, tag: str) -> str | None:
                               exports_remaining=sum(1 for r in ledger if r.get('state') != 'ready'))
     except Exception:  # noqa: BLE001
         return None
+
+
+def set_authors(client, tag: str, names: list[str]) -> list[str]:
+    """Set the ordered list a release is cited as (``dr_set_authors``);
+    returns the names as stored."""
+    resp = client.rpc('dr_set_authors', {'p_tag': tag, 'p_authors': [{'name': n} for n in names]}).execute()
+    data = resp.data if isinstance(resp.data, dict) else {}
+    return [a.get('name') for a in (data.get('authors') or []) if isinstance(a, dict)]
+
+
+def author_names(release: dict) -> list[str]:
+    """The names a release is cited as, in order (empty when it has none)."""
+    return [a['name'] for a in (release.get('authors') or []) if isinstance(a, dict) and a.get('name')]

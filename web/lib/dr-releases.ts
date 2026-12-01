@@ -17,6 +17,17 @@ export interface ReleaseCitationInput extends ReleaseName {
   doi: string | null;
   published_at: string | null;
   frozen_at: string | null;
+  /** Who the release is cited as, in order (`dr_releases.authors`). */
+  authors?: unknown;
+}
+
+/** The names a release is cited as, in order; empty for a release without
+ * the list (one that predates it) or with a malformed one. */
+export function releaseAuthors(authors: unknown): string[] {
+  if (!Array.isArray(authors)) return [];
+  return authors
+    .map((a) => (a && typeof a === 'object' && typeof (a as { name?: unknown }).name === 'string' ? (a as { name: string }).name.trim() : ''))
+    .filter((n) => n.length > 0);
 }
 
 /**
@@ -222,10 +233,14 @@ export function releaseSummary(components: unknown, counts: Record<string, unkno
   return { nirspec, nircam, photometry };
 }
 
-function releaseYear(r: ReleaseCitationInput): string {
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Year and month of publication (else of the freeze), in UTC. */
+function releaseDate(r: ReleaseCitationInput): { year: string; month: number | null } {
   const when = r.published_at ?? r.frozen_at;
-  const year = when ? new Date(when).getUTCFullYear() : NaN;
-  return Number.isFinite(year) ? String(year) : 'n.d.';
+  const d = when ? new Date(when) : null;
+  if (!d || !Number.isFinite(d.getTime())) return { year: 'n.d.', month: null };
+  return { year: String(d.getUTCFullYear()), month: d.getUTCMonth() };
 }
 
 /** BibTeX key: letters and digits only. */
@@ -234,22 +249,29 @@ function bibKey(tag: string): string {
 }
 
 /**
- * Plain-text and BibTeX citations for a release. The DOI is a placeholder
- * until P7 deposits the release.
+ * Plain-text and BibTeX citations for a release: its authors (the people
+ * whose reductions it holds, as listed on the release), the month and year it
+ * was published, its name, and its DOI once it has one (the release's url
+ * until then). A release without an author list is cited by its title alone:
+ * there is no collective author to name.
  */
 export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { text: string; bibtex: string } {
-  const year = releaseYear(r);
+  const { year, month } = releaseDate(r);
   const url = `${siteUrl.replace(/\/$/, '')}/releases/${encodeURIComponent(r.tag)}`;
   const doi = r.doi ?? null;
-  const name = releaseCiteName(r);
-  const text =
-    `CAMPFIRE Collaboration (${year}). CAMPFIRE ${name}. ` +
-    (doi ? `doi:${doi}` : url);
+  const title = `CAMPFIRE ${releaseCiteName(r)}`;
+  const authors = releaseAuthors(r.authors);
+  const when = month === null ? year : `${MONTHS[month]} ${year}`;
+  const where = doi ? `doi:${doi}` : url;
+  const text = authors.length > 0
+    ? `${authors.join(', ')} (${when}). ${title}. ${where}`
+    : `${title} (${when}). ${where}`;
   const lines = [
     `@misc{${bibKey(r.tag)},`,
-    `  author       = {{CAMPFIRE Collaboration}},`,
-    `  title        = {{CAMPFIRE ${name}}},`,
+    authors.length > 0 ? `  author       = {${authors.join(' and ')}},` : null,
+    `  title        = {{${title}}},`,
     `  year         = {${year}},`,
+    month === null ? null : `  month        = ${MONTHS[month].slice(0, 3).toLowerCase()},`,
     doi ? `  doi          = {${doi}},` : null,
     `  howpublished = {\\url{${url}}}`,
     `}`,

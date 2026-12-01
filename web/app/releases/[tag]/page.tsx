@@ -155,7 +155,7 @@ const n = (v: number | null) => (v == null ? '—' : v.toLocaleString());
 const plural = (v: number | null, one: string, many: string) => (v === 1 ? one : many);
 
 function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
-  const { release: r, files, complete, pageAssets } = detail;
+  const { release: r, files, complete, pageAssets, docs } = detail;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
   const published = releaseReadable(r.state);
@@ -197,6 +197,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             <span>Frozen {formatUpdateDate(r.frozen_at)}</span>
           ) : null}
           {r.withdrawn_at && <span>Withdrawn {formatUpdateDate(r.withdrawn_at)}</span>}
+          {r.page_updated_at && <span>Text updated {formatUpdateDate(r.page_updated_at)}</span>}
           {r.doi && (
             <a href={`https://doi.org/${r.doi}`} className="font-mono hover:text-primary" target="_blank" rel="noreferrer">
               doi:{r.doi}
@@ -244,6 +245,20 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         <article>
           <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
         </article>
+      )}
+
+      {docs.length > 0 && (
+        <Section title="Documentation">
+          <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {docs.map((d) => (
+              <li key={d.slug}>
+                <Link href={`/releases/${encodeURIComponent(r.tag)}/docs/${d.slug}`} className="text-primary hover:underline">
+                  {d.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
       )}
 
       <Section title="Download">

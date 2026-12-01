@@ -1,0 +1,102 @@
+"""`dr release` drafts the release's written page from the frozen rows."""
+from click.testing import CliRunner
+
+import campfire.cli as main_cli
+from campfire import dr as D
+from campfire import dr_draft, dr_page
+
+from .fakes import FakePostgrest
+
+FIELD = {'tag': 'cosmos-v1.3', 'scope': 'nircam', 'field': 'cosmos', 'version_label': 'v1.3', 'state': 'ready',
+         'components': ['nircam/cosmos'],
+         'counts': {'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4, 'cfpipe_version': '1.0.3',
+                                                      'jwst_version': '2.0.1', 'crds_context': 'jwst_1464.pmap'}}}}
+NIRSPEC = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'field': None, 'version_label': 'v1.0', 'state': 'ready',
+           'components': ['nirspec', 'photometry/cosmos/COSMOS v1.2'], 'counts': {'spectra': 3, 'objects': 2}}
+
+
+def _client():
+    images = [{'tag': 'cosmos-v1.3', 'filter': f, 'tile': 'A1', 'pixel_scale': '30mas', 'extension': e, 'epoch': ''}
+              for f in ('f444w', 'f200w') for e in ('sci', 'err')]
+    spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': f's{i}', 'program_slug': p, 'observation': o}
+               for i, (p, o) in enumerate([('glass', 'obs1'), ('glass', 'obs2'), ('jades', 'obs3')])]
+    return FakePostgrest(tables={'dr_nircam_images': images, 'dr_spectra': spectra})
+
+
+def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
+    text = dr_draft.draft_page(_client(), FIELD, what_changed='Added F200W.', docs=[('reduction', 'NIRCam Pipeline')])
+    assert 'Mosaics of COSMOS in **2 filters** on **1 tile**, covering 148 arcmin²' in text
+    assert '| F200W | A1 | 30mas | err, sci |' in text and '| F444W | A1 | 30mas | err, sci |' in text
+    assert 'Added F200W.' in text
+    assert 'campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`' in text
+    assert '[NIRCam Pipeline](docs/reduction)' in text
+    assert 'NIRCam / COSMOS: Release v1.3' in text            # named by its label, never the bare tag
+
+
+def test_a_nirspec_draft_lists_programs_observations_and_photometry_in_words():
+    text = dr_draft.draft_page(_client(), NIRSPEC)
+    assert '3 spectra of 2 objects from **2 programs** and 3 observations.' in text
+    assert '| glass | 2 | 2 |' in text and '| jades | 1 | 1 |' in text
+    assert '- COSMOS v1.2 (cosmos)' in text
+    assert 'TODO: what changed since the previous release.' in text
+
+
+def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):
+    site = tmp_path / 'site'
+    (site / 'reduction').mkdir(parents=True)
+    (site / 'reduction' / 'nircam.md').write_text('# NIRCam Pipeline\n\nHow.\n', encoding='utf-8')
+    out = tmp_path / 'cosmos-v1.3-page'
+
+    made = dr_draft.write_draft(_client(), FIELD, out, what_changed='x', docs_source=site)
+    assert made['created'] and made['docs'] == [('reduction', 'NIRCam Pipeline')]
+    assert (out / 'docs' / '01-reduction.md').read_text(encoding='utf-8').startswith('# NIRCam Pipeline')
+    # what was written is exactly what `dr page push` accepts
+    doc = dr_page.collect_page_dir(out)
+    assert [d['slug'] for d in doc.docs] == ['reduction'] and doc.assets == []
+
+    (out / 'README.md').write_text('# mine\n', encoding='utf-8')
+    again = dr_draft.write_draft(_client(), FIELD, out, docs_source=site)
+    assert not again['created'] and (out / 'README.md').read_text(encoding='utf-8') == '# mine\n'
+    # without a checkout there are no docs to copy, and the draft is still written
+    bare = dr_draft.write_draft(_client(), FIELD, tmp_path / 'bare', docs_source=tmp_path / 'nowhere')
+    assert bare['created'] and bare['docs'] == [] and not (tmp_path / 'bare' / 'docs').exists()
+
+
+def test_the_release_page_step_drafts_asks_and_pushes(tmp_path, monkeypatch):
+    pushed = []
+    monkeypatch.setattr(dr_page, 'push_page',
+                        lambda sb, s3, bucket, tag, d, **k: pushed.append((tag, str(d))) or {'docs': 1})
+    monkeypatch.setattr(dr_draft, 'site_docs_dir', lambda: None)
+    out = tmp_path / 'page'
+
+    @main_cli.click.command()
+    @main_cli.click.option('--yes', is_flag=True)
+    def run(yes):
+        main_cli._release_page_step(_client(), None, None, FIELD, str(out), yes=yes)
+
+    res = CliRunner().invoke(run, [], input='n\n')            # drafted, then declined: nothing pushed
+    assert 'Release page drafted' in res.output and 'Not pushed' in res.output and pushed == []
+    res = CliRunner().invoke(run, ['--yes'])                    # the directory exists now: pushed as it is
+    assert pushed == [('cosmos-v1.3', str(out))] and 'Release page set' in res.output
+    # a release that already has a page, and no local directory, is left alone
+    pushed.clear()
+    main_cli._release_page_step(_client(), None, None, {**FIELD, 'page_md': '# set'}, str(tmp_path / 'none'), yes=True)
+    assert pushed == [] and not (tmp_path / 'none').exists()
+
+
+def test_authors_are_shown_and_set_in_order(monkeypatch):
+    calls = []
+
+    def set_authors(params):
+        calls.append(params)
+        return {'tag': params['p_tag'], 'authors': params['p_authors']}
+    sb = FakePostgrest(tables={'dr_releases': [{'tag': 'cosmos-v1.3', 'state': 'published',
+                                                'authors': [{'name': 'Ada Lovelace'}, {'name': 'Grace Hopper'}]}]},
+                       rpc_handlers={'dr_set_authors': set_authors})
+    monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, sb))
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'authors', 'cosmos-v1.3'])
+    assert res.exit_code == 0 and 'cosmos-v1.3: Ada Lovelace; Grace Hopper' in res.output
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'authors', 'cosmos-v1.3', '--set', 'Grace Hopper;  Ada Lovelace ;'])
+    assert res.exit_code == 0 and 'Grace Hopper; Ada Lovelace' in res.output
+    assert calls == [{'p_tag': 'cosmos-v1.3', 'p_authors': [{'name': 'Grace Hopper'}, {'name': 'Ada Lovelace'}]}]
+    assert D.author_names({'authors': None}) == []

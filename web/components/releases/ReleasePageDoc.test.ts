@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { imageSource, pageAssetHref } from './ReleasePageDoc';
+import { imageSource, pageAssetHref, releaseDocHref } from './ReleasePageDoc';
 import { pageAssetName } from '@/lib/server/dr-releases';
 
 describe('page document assets', () => {
@@ -32,3 +32,17 @@ describe('page document image sources', () => {
   });
 });
 
+
+describe('releaseDocHref', () => {
+  it('points a docs/ link of the page at the release\'s own docs', () => {
+    expect(releaseDocHref('cosmos-v1.3', 'docs/reduction')).toBe('/releases/cosmos-v1.3/docs/reduction');
+    expect(releaseDocHref('cosmos-v1.3', './docs/01-reduction.md#align')).toBe('/releases/cosmos-v1.3/docs/reduction#align');
+    expect(releaseDocHref('cosmos-v1.3', 'docs/Files_and columns.md')).toBeNull();     // not a link we can read
+    expect(releaseDocHref('cosmos-v1.3', 'docs/files-and-columns')).toBe('/releases/cosmos-v1.3/docs/files-and-columns');
+  });
+  it('leaves every other link alone', () => {
+    for (const href of ['/docs/reduction/nircam', 'https://example.org/docs/x', 'figure.png', 'docs/', '../docs/x']) {
+      expect(releaseDocHref('cosmos-v1.3', href), href).toBeNull();
+    }
+  });
+});

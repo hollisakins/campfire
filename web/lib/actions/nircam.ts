@@ -378,9 +378,28 @@ export async function getNircamFieldSummary(field: string): Promise<NircamFieldS
     let provenance = { cfpipe_version: null as string | null,
                        jwst_version: null as string | null,
                        crds_context: null as string | null };
-    // Under a release the deployments log is live-only; the frozen summary
-    // carries no provenance until P6c-2.
-    if (await requestDrTag()) return { summary: { ...base, ...provenance }, isAuthenticated: true };
+    // Under a release the deployments log is live-only: the freeze recorded
+    // the field's reduction software on the release (counts.by_component).
+    // A release frozen before that carries none, and the rows stay off.
+    const drTag = await requestDrTag();
+    if (drTag) {
+      try {
+        const { data: rel } = await supabase.from('dr_releases').select('counts').eq('tag', drTag).maybeSingle();
+        const comp = ((rel?.counts as Record<string, unknown> | null)?.by_component as Record<string, unknown> | undefined)?.[`nircam/${field}`] as
+          Record<string, unknown> | undefined;
+        const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+        if (comp) {
+          provenance = {
+            cfpipe_version: str(comp.cfpipe_version),
+            jwst_version: str(comp.jwst_version),
+            crds_context: str(comp.crds_context),
+          };
+        }
+      } catch (err) {
+        console.error('Error fetching release provenance (continuing):', err);
+      }
+      return { summary: { ...base, ...provenance }, isAuthenticated: true };
+    }
     try {
       const { data: dep } = await supabase
         .from('deployments')

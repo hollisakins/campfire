@@ -5,6 +5,7 @@ import type { RequestPrincipal } from '@/lib/auth/identity';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { formatArea, formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
 import type { DrReleaseRow } from '@/lib/server/dr-exports';
+import { listReleaseMembers, releaseDownloadUrls } from '@/lib/server/dr-files';
 import { fetchNircamShapes, listReleases, type NircamShape } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesPrincipal } from './gate';
@@ -79,10 +80,11 @@ async function ReleaseList({ principal, scope }: { principal: RequestPrincipal; 
     byField.set(field, [...(byField.get(field) ?? []), r]);
   }
   const fields = [...byField.keys()].sort((a, b) => a.localeCompare(b));
-  const shapes = await fetchNircamShapes(
-    principal.supabase,
-    fields.map((f) => byField.get(f)![0].tag),
-  ).catch(() => new Map<string, NircamShape>());
+  const [shapes, layouts] = await Promise.all([
+    fetchNircamShapes(principal.supabase, fields.map((f) => byField.get(f)![0].tag))
+      .catch(() => new Map<string, NircamShape>()),
+    fieldLayoutUrls(principal.supabase, fields.map((f) => ({ field: f, tag: byField.get(f)![0].tag }))),
+  ]);
 
   return (
     <div className="space-y-10">
@@ -98,13 +100,44 @@ async function ReleaseList({ principal, scope }: { principal: RequestPrincipal; 
           <div className="space-y-4">
             {fields.map((f) => {
               const versions = byField.get(f)!;
-              return <ScopeBlock key={f} releases={versions} facts={nircamFacts(versions[0], shapes.get(versions[0].tag))} />;
+              return (
+                <ScopeBlock
+                  key={f}
+                  releases={versions}
+                  facts={nircamFacts(versions[0], shapes.get(versions[0].tag))}
+                  image={layouts.get(f) ?? null}
+                />
+              );
             })}
           </div>
         </section>
       )}
     </div>
   );
+}
+
+/**
+ * The layout figure of each field's newest release (its footprint on the
+ * sky), presigned from the release's archived copy. Best effort: a release
+ * without one, or whose files are gone, simply shows no picture.
+ */
+async function fieldLayoutUrls(
+  supabase: RequestPrincipal['supabase'],
+  latest: { field: string; tag: string }[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  await Promise.all(latest.map(async ({ field, tag }) => {
+    try {
+      const members = await listReleaseMembers(supabase, tag, { component: `nircam/${field}`, productTypes: ['nircam_layout'] });
+      if (members.length === 0) return;
+      const urls = await releaseDownloadUrls(new Map([[members[0].storageKey, members[0]]]), 3600);
+      const url = urls.get(members[0].storageKey);
+      if (url) out.set(field, url);
+    } catch {
+      /* no picture */
+    }
+  }));
+  return out;
 }
 
 function GroupTitle({ children }: { children: React.ReactNode }) {
@@ -141,15 +174,22 @@ function nircamFacts(r: DrReleaseRow, shape: NircamShape | undefined): string[] 
  * newest as the card, with its numbers and the first line of what it says
  * about itself, and the earlier versions as one line each.
  */
-function ScopeBlock({ releases, facts }: { releases: DrReleaseRow[]; facts: string[] }) {
+function ScopeBlock({ releases, facts, image }: { releases: DrReleaseRow[]; facts: string[]; image?: string | null }) {
   const [latest, ...earlier] = releases;
   const href = (r: DrReleaseRow) => `/releases/${encodeURIComponent(r.tag)}`;
   return (
     <div className="rounded-card border border-border bg-card">
-      <Link href={href(latest)} className="block rounded-t-card p-5 transition-colors hover:bg-card-hover">
+      <Link href={href(latest)} className="flex gap-5 rounded-t-card p-5 transition-colors hover:bg-card-hover">
+        {image && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={image} alt="" className="hidden h-24 w-24 shrink-0 rounded-lg border border-border object-cover sm:block" loading="lazy" />
+        )}
+        <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-3">
           <h3 className="text-lg font-semibold text-text-primary">{releaseLabel(latest, 'list')}</h3>
-          {latest.state === 'retired' && <RetiredBadge />}
+          {latest.state === 'retired'
+            ? <RetiredBadge />
+            : <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Latest</span>}
           {latest.published_at && (
             <span className="ml-auto text-sm text-text-tertiary">{formatUpdateDate(latest.published_at)}</span>
           )}
@@ -161,6 +201,7 @@ function ScopeBlock({ releases, facts }: { releases: DrReleaseRow[]; facts: stri
           </div>
         )}
         {latest.notes && <p className="mt-2 text-sm text-text-tertiary line-clamp-2">{latest.notes}</p>}
+        </div>
       </Link>
       {earlier.length > 0 && (
         <ul className="divide-y divide-border border-t border-border text-sm">

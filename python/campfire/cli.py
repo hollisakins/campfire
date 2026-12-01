@@ -2650,8 +2650,11 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--doi", default=None, metavar="DOI", help="DOI of the release, if it has one")
 @click.option("--known-issues", default=None, help="Known-issues text shown with the release")
 @click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers while archiving")
+@click.option("--page-dir", "page_dir", default=None, type=click.Path(file_okay=False),
+              help="Directory of the release's written page (README.md, figures, docs/). "
+                   "Default: ./<tag>-page, drafted there when it does not exist")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompts")
-def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, workers, yes):
+def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, workers, page_dir, yes):
     """Cut a release of one scope: freeze, archive, export, publish.
 
     A release is the NIRSpec catalog (--nirspec, with its --photometry
@@ -2665,6 +2668,12 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     release before anything is archived: the release is refused when nothing
     changed, and a changed tile definition without a new major version asks
     for confirmation (files of one major are meant to share a pixel grid).
+
+    Before publishing, the release gets its written page: a draft of what it
+    contains (programs, observations and photometry catalogs, or filters and
+    tiles), what changed and how it was reduced is written to --page-dir with
+    a copy of the docs that describe it, for you to edit. The page stays
+    editable after publication (`campfire dr page push`).
     """
     from .dr import (alignment_catalogs, diff_manifests, fetch_release, field_changelog_since,
                      format_manifest_diff, format_release,
@@ -2788,6 +2797,10 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         components=lambda: _components_or_exit(nirspec, (field,) if field else (), photometry),
         after_freeze=_compare_with_previous, rerun=rerun)
 
+    # The written page, before the release goes out. Editable afterwards too.
+    row = fetch_release(sb, tag) or {}
+    _release_page_step(sb, s3, bucket, {**scope, **row, 'tag': tag}, page_dir or f"{tag}-page", yes=yes)
+
     # 4. publish
     row = fetch_release(sb, tag) or {}
     click.echo(f"4/4 Publishing {tag} …")
@@ -2801,6 +2814,44 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(format_release({**scope, **row}))
+
+
+def _release_page_step(sb, s3, bucket, release, page_dir, *, yes):
+    """Give the release its written page: draft it into *page_dir* (unless the
+    directory already holds one), let the reducer edit it, push it. A release
+    that already has a page and no local directory is left as it is."""
+    from pathlib import Path
+
+    from .dr_draft import write_draft
+    from .dr_page import PageError, push_page
+
+    tag = release['tag']
+    if release.get('page_md') and not (Path(page_dir) / 'README.md').exists():
+        return
+    try:
+        draft = write_draft(sb, release, page_dir, what_changed=release.get('notes'))
+    except Exception as e:  # noqa: BLE001 - the page never blocks the release
+        click.echo(f"  (could not draft the release page: {getattr(e, 'message', None) or e}; "
+                   f"`campfire dr page push {tag} <dir>` sets it later)")
+        return
+    d = draft['directory']
+    if draft['created']:
+        click.echo(f"  Release page drafted in {d}/ (README.md"
+                   + (f", docs/ with {len(draft['docs'])} page(s)" if draft['docs'] else ', no docs/: not run from a checkout')
+                   + ").")
+        if not yes:
+            click.echo("  Edit it now: it is the release's public page. It can also be edited after publishing.")
+            if not click.confirm("  Push the page as it is on disk now?", default=True):
+                click.echo(f"  Not pushed. `campfire dr page push {tag} {d}` sets it later.")
+                return
+    try:
+        result = push_page(sb, s3, bucket, tag, d, log=lambda m: None)
+    except (PageError, Exception) as e:  # noqa: BLE001
+        click.echo(f"  (the release page was not pushed: {getattr(e, 'message', None) or e}; "
+                   f"`campfire dr page push {tag} {d}` sets it later)")
+        return
+    click.echo(f"  Release page set from {d}/"
+               + (f", {result['docs']} docs page(s)" if result.get('docs') else '') + '.')
 
 
 def _warn_live_moved_on(sb, tag, *, err=False):
@@ -2820,6 +2871,38 @@ def _warn_live_moved_on(sb, tag, *, err=False):
                    ', '.join(f"{v:,} {k.replace('_', ' ')}" for k, v in moved.items() if v) +
                    f" (`campfire dr diff {tag}`). The release still publishes its frozen rows.",
                    err=err)
+
+
+@dr_group.command(name="authors")
+@click.argument("tag")
+@click.option("--set", "names", default=None, metavar='"NAME; NAME; ..."',
+              help="Replace the list: names in citation order, separated by semicolons")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_authors(tag, names, local):
+    """Show or set who a release is cited as.
+
+    The freeze seeds the list from the people whose deployments the release's
+    files came from, most files first. Edit it with --set at any time, also
+    after publication. Admin only.
+    """
+    from .dr import author_names, fetch_release, set_authors
+
+    _config, sb = _dr_client(local, what="`campfire dr authors`")
+    if names is not None:
+        wanted = [n.strip() for n in names.split(';') if n.strip()]
+        try:
+            stored = set_authors(sb, tag, wanted)
+        except Exception as e:  # noqa: BLE001
+            click.echo(f"✗ {getattr(e, 'message', None) or e}")
+            sys.exit(1)
+        click.echo(f"{tag}: " + ('; '.join(stored) if stored else '(no authors)'))
+        return
+    row = fetch_release(sb, tag)
+    if row is None:
+        click.echo(f"✗ no release {tag}")
+        sys.exit(1)
+    current = author_names(row)
+    click.echo(f"{tag}: " + ('; '.join(current) if current else '(no authors)'))
 
 
 @dr_group.command(name="publish")
@@ -3017,7 +3100,10 @@ def dr_page_push(tag, directory, dry_run, as_json, local):
     DIRECTORY must hold README.md (the page markdown); every other regular
     file is a figure (no subdirectories; at most 50 files of 25 MB). Needs
     OSN credentials (CAMPFIRE_S3_OSN_* or [r2_osn] in deploy.toml) and
-    `campfire login` as an admin. Refused for a published release. Keys are
+    `campfire login` as an admin. A docs/ subdirectory holds the documentation
+    pages the release keeps as its own copy (docs/<name>.md), replaced as a
+    set. The page and the docs stay editable after publication; only a
+    withdrawn release refuses. Keys are
     content-addressed (the first 16 hex of each file's sha256), never
     overwritten: a file already there with the same bytes is reused, a
     different one fails the push; the keys the database retires are

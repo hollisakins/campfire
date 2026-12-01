@@ -97,6 +97,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule.
 - `dr retire` collects archive objects with no tag. Passing the tag would leave
   the release `purging`.
+- A release freezes data, not words. Its written page, its own copy of the docs
+  and its author list stay editable after publication (`dr page push`,
+  `dr authors`); never add a check that refuses them for a published release.
+  What a release contains is said in its page (drafted by `dr release`,
+  `dr_draft.py`), not in new fields on the release row.
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must

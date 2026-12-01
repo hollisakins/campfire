@@ -249,8 +249,10 @@ BEGIN
   res := pg_temp.zzz_try(format('SELECT dr_enqueue_freeze(%L, %L::jsonb, NULL, true)::text', v_tag,
                                 jsonb_build_array('nircam/' || v_field)::text));
   IF res NOT LIKE 'ERR:%retired%' THEN RAISE EXCEPTION 're-freeze must be refused: %', res; END IF;
+  -- the words stay editable: a retired release keeps its record, and that
+  -- record can still be corrected
   res := pg_temp.zzz_try(format('SELECT dr_page_set(%L, %L)::text', v_tag, '# page'));
-  IF res NOT LIKE 'ERR:%retired%' THEN RAISE EXCEPTION 'the page must be refused: %', res; END IF;
+  IF res LIKE 'ERR:%' OR res NOT LIKE '%retired%' THEN RAISE EXCEPTION 'a retired release''s page should stay editable: %', res; END IF;
 END $$;
 
 -- ------------------------------------------------------------------ 6.

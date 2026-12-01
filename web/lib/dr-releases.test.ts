@@ -40,7 +40,9 @@ describe('releaseCitation', () => {
 
   it('cites the tag and link without a DOI', () => {
     const c = releaseCitation(base, 'https://campfire.example/');
-    expect(c.text).toBe('CAMPFIRE Collaboration (2026). CAMPFIRE Data Release DR2026.1. https://campfire.example/releases/DR2026.1');
+    expect(c.text).toBe('CAMPFIRE Data Release DR2026.1 (November 2026). https://campfire.example/releases/DR2026.1');
+    expect(c.bibtex).not.toContain('author');          // no collective author to invent
+    expect(c.bibtex).toContain('month        = nov,');
     expect(c.bibtex).toContain('@misc{campfire_DR2026_1,');
     expect(c.bibtex).not.toContain('doi');
   });
@@ -50,8 +52,15 @@ describe('releaseCitation', () => {
     expect(c.bibtex).toContain('doi          = {10.5281/zenodo.1},');
   });
   it('falls back to the freeze year, then n.d.', () => {
-    expect(releaseCitation({ ...base, published_at: null }, 'x').text).toContain('(2026)');
-    expect(releaseCitation({ ...base, published_at: null, frozen_at: null }, 'x').text).toContain('(n.d.)');
+    expect(releaseCitation({ ...base, published_at: null }, 'x').text).toContain('(October 2026)');
+    const undated = releaseCitation({ ...base, published_at: null, frozen_at: null }, 'x');
+    expect(undated.text).toContain('(n.d.)');
+    expect(undated.bibtex).not.toContain('month');
+  });
+  it('names the authors of the release, in its order', () => {
+    const c = releaseCitation({ ...base, doi: '10.5281/zenodo.1', authors: [{ name: 'Ada Lovelace' }, { name: ' Grace Hopper ' }, { nope: 1 }] }, 'x');
+    expect(c.text).toBe('Ada Lovelace, Grace Hopper (November 2026). CAMPFIRE Data Release DR2026.1. doi:10.5281/zenodo.1');
+    expect(c.bibtex).toContain('author       = {Ada Lovelace and Grace Hopper},');
   });
 });
 
@@ -134,7 +143,7 @@ describe('release names', () => {
     expect(releaseCiteName(nirspec)).toBe('NIRSpec data release v1.0');
     expect(releaseCiteName(field)).toBe('GOODS-N imaging v1.3');
     const c = releaseCitation({ ...field, doi: null, published_at: '2027-01-02T00:00:00Z', frozen_at: null }, 'https://campfire.example');
-    expect(c.text).toBe('CAMPFIRE Collaboration (2027). CAMPFIRE GOODS-N imaging v1.3. https://campfire.example/releases/goods-n-v1.3');
+    expect(c.text).toBe('CAMPFIRE GOODS-N imaging v1.3 (January 2027). https://campfire.example/releases/goods-n-v1.3');
     expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging v1.3}},');
   });
   it('groups by the scope column, or the components of an older row', () => {

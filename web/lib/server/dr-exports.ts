@@ -60,6 +60,10 @@ export interface DrReleaseRow {
   version_label?: string | null;
   /** The release page document (P6b-3), when the row was read with it. */
   page_md?: string | null;
+  /** Who the release is cited as: `[{name}]` in order (null before the list existed). */
+  authors?: unknown;
+  /** When the page or a doc was last edited after publication. */
+  page_updated_at?: string | null;
 }
 
 const RELEASE_COLUMNS =

@@ -1715,6 +1715,14 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     "version_label" "text",
     "retired_at" timestamp with time zone,
     "retired_by" "uuid",
+    -- Who the release is cited as: an ordered JSON array of {"name": ...}.
+    -- Seeded at the freeze from the people whose deployments its files came
+    -- from, most files first, and edited by an admin (dr_set_authors) at any
+    -- time. NULL on a release that predates it (cited without names).
+    "authors" "jsonb",
+    -- When the written page or a frozen doc was last edited AFTER publication
+    -- (they stay editable; the data does not). NULL: not edited since.
+    "page_updated_at" timestamp with time zone,
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'nircam'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),
@@ -2097,6 +2105,27 @@ CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
 );
 
 ALTER TABLE "public"."dr_filter_options" OWNER TO "postgres";
+
+-- dr_docs: the documentation a release was published with. The site's docs
+-- (/docs) describe the current reduction and change with it; a release keeps
+-- its own copy of the pages that describe it (reduction method, file
+-- contents), shown under /releases/<tag>/docs/<slug>. Text only, small, and
+-- editable at any time like the release's written page.
+CREATE TABLE IF NOT EXISTS "public"."dr_docs" (
+    "tag" "text" NOT NULL,
+    "slug" "text" NOT NULL,
+    "title" "text" NOT NULL,
+    "markdown" "text" NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_docs_pkey" PRIMARY KEY ("tag", "slug"),
+    CONSTRAINT "dr_docs_slug_check" CHECK (("slug" ~ '^[a-z0-9][a-z0-9-]{0,63}$'::"text")),
+    CONSTRAINT "dr_docs_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag") ON DELETE CASCADE
+);
+
+ALTER TABLE "public"."dr_docs" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_docs" IS 'The documentation pages a data release keeps as its own copy (slug, title, markdown), shown under /releases/<tag>/docs/<slug>. Written by dr_docs_set; editable at any time. Readable wherever the release is.';
 
 COMMENT ON TABLE "public"."dr_filter_options" IS 'The mv_filter_options row (fields, observations, gratings, photometry bands) computed over a data release''s frozen rows at the freeze.';
 
@@ -3534,6 +3563,11 @@ REVOKE ALL ON TABLE "public"."dr_fields" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_fields" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_fields" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_fields" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_docs" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_docs" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_docs" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_docs" TO "service_role";
+
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_filter_options" TO "authenticated";
