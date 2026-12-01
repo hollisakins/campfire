@@ -39,6 +39,12 @@ Release procedure: edit the `## Unreleased` section below, then run
   epoch's inputs differ, the links are removed and the epoch is drizzled as
   before. `campfire deploy` indexes an alias as its own epoch row on the full
   mosaic's stored object, so the epoch stays listed without a second upload.
+- **Opt-in seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
+  `tier_seed_nsigma`, `tier_grow_max_factor`). The 0.5-sigma single cut
+  introduced in 2026-11 masks faint amp-row 1/f stripes as sources, so the
+  1/f fit never removes them and they reach the mosaic as streaks. With a seed
+  threshold, a tier keeps only the low-threshold regions that contain a real
+  source. Off by default (output unchanged); RXCJ2211 uses seed 1.5.
 
 ### Infrastructure
 - **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
