@@ -1,0 +1,78 @@
+{
+  "_comment": "The columns of a release's downloadable tables (ECSV). Source of truth; mirrored at web/lib/dr-tables.json (python/tests/test_dr_ecsv.py fails on drift). Read by python/campfire/dr_ecsv.py and web/lib/dr-ecsv.ts, which must stay in step. A column is [name, datatype, unit?]; datatype 'list' is written as a comma-separated string. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names columns left out.",
+  "objects": {
+    "name": "objects",
+    "columns": [
+      ["id", "int64"], ["object_id", "string"], ["field", "string"],
+      ["ra", "float64", "deg"], ["dec", "float64", "deg"],
+      ["programs", "list"], ["evidence_programs", "list"], ["observations", "list"], ["gratings", "list"],
+      ["n_targets", "int64"], ["n_spectra", "int64"], ["max_snr", "float64"], ["max_exposure_time", "float64", "s"],
+      ["photo_z", "float64"], ["photo_z_err_lo", "float64"], ["photo_z_err_hi", "float64"], ["has_photometry", "bool"],
+      ["z_source_spectrum_id", "int64"], ["redshift_auto", "float64"], ["redshift_inspected", "float64"],
+      ["redshift", "float64"], ["redshift_quality", "int64"], ["inspected_used_auto", "bool"],
+      ["last_inspected_at", "string"], ["last_inspected_by", "string"], ["version", "int64"],
+      ["is_active", "bool"], ["needs_review", "bool"], ["reviewed_spectrum_ids", "list"]
+    ],
+    "drop": ["member_target_ids"]
+  },
+  "spectra": {
+    "name": "spectra",
+    "columns": [
+      ["id", "int64"], ["spectrum_id", "string"], ["target_id", "string"], ["object_id", "string"], ["object_db_id", "int64"],
+      ["program_slug", "string"], ["observation", "string"], ["field", "string"],
+      ["grating", "string"], ["filter", "string"],
+      ["signal_to_noise", "float64"], ["exposure_time", "float64", "s"],
+      ["redshift_auto", "float64"], ["chi2_min", "float64"], ["confidence", "float64"], ["dq_flags", "int64"],
+      ["date_obs", "string"], ["reduced_at", "string"],
+      ["cfpipe_version", "string"], ["jwst_version", "string"], ["crds_context", "string"],
+      ["fits_path", "string"], ["file_size", "int64", "byte"], ["file_hash", "string"], ["science_hash", "string"]
+    ]
+  },
+  "line_fits": {
+    "name": "line_fits",
+    "columns": [
+      ["spectrum_id", "int64"], ["spectrum_name", "string"], ["target_id", "string"], ["object_id", "string"],
+      ["object_version", "int64"], ["program_slug", "string"], ["observation", "string"], ["grating", "string"],
+      ["z_used", "float64"], ["z_source", "string"], ["z_quality", "int64"], ["z_fit", "float64"], ["z_fit_err", "float64"],
+      ["dv", "float64", "km/s"], ["dv_err", "float64", "km/s"], ["sigma_v", "float64", "km/s"], ["sigma_v_err", "float64", "km/s"],
+      ["kin_source", "string"], ["n_lines", "int64"], ["n_detected", "int64"], ["n_broad", "int64"],
+      ["chi2", "float64"], ["dof", "int64"], ["f_lsf", "float64"],
+      ["fit_version", "string"], ["cfpipe_version", "string"], ["fitted_at", "string"],
+      ["spectrum_hash", "string"], ["spectrum_science_hash", "string"],
+      ["stale_redshift", "bool"], ["stale_spectrum", "bool"]
+    ],
+    "wide": {
+      "path": ["lines"], "order_by": "wave_rest",
+      "fields": [
+        ["flux", "float64"], ["flux_err", "float64"], ["snr", "float64"],
+        ["ew_rest", "float64"], ["ew_rest_err", "float64"], ["cont", "float64"], ["cont_err", "float64"],
+        ["dv", "float64", "km/s"], ["dv_err", "float64", "km/s"],
+        ["sigma_v", "float64", "km/s"], ["sigma_v_err", "float64", "km/s"],
+        ["wave_obs", "float64", "um"], ["flags", "int64"]
+      ]
+    }
+  },
+  "photometry": {
+    "name": "photometry",
+    "columns": [
+      ["id", "int64"], ["object_id", "int64"], ["programs", "list"], ["field", "string"],
+      ["catalog_name", "string"], ["catalog_id", "string"],
+      ["ra", "float64", "deg"], ["dec", "float64", "deg"], ["match_distance_arcsec", "float64", "arcsec"],
+      ["photo_z", "float64"], ["photo_z_err_lo", "float64"], ["photo_z_err_hi", "float64"], ["has_pz", "bool"]
+    ],
+    "extract": [["flux_unit", ["photometry", "flux_unit"], "string"]],
+    "wide": {
+      "path": ["photometry", "bands"], "order_by": null,
+      "fields": [["flux", "float64"], ["flux_err", "float64"]]
+    }
+  },
+  "manifest": {
+    "name": "files",
+    "columns": [
+      ["storage_key", "string"], ["component", "string"], ["program_slug", "string"], ["field", "string"],
+      ["product_type", "string"], ["spectrum_id", "string"], ["backend", "string"], ["bucket", "string"],
+      ["size_bytes", "int64", "byte"], ["content_hash", "string"], ["science_hash", "string"],
+      ["archive_key", "string"], ["byte_state", "string"], ["stamped_hash", "string"]
+    ]
+  }
+}

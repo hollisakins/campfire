@@ -318,6 +318,24 @@ export function releaseBundle(bundle: unknown, tag: string): { storageKey: strin
   return { storageKey: key, name: m[2], size: typeof b.size_bytes === 'number' ? b.size_bytes : null };
 }
 
+/**
+ * The release's tables as prebuilt ECSV files, recorded with its bundle:
+ * `{<table>: {storageKey, size}}`. Only keys under the release's own bundle
+ * prefix count.
+ */
+export function releaseTables(bundle: unknown, tag: string): Record<string, { storageKey: string; size: number | null }> {
+  const tables = bundle && typeof bundle === 'object' ? (bundle as { tables?: unknown }).tables : null;
+  const out: Record<string, { storageKey: string; size: number | null }> = {};
+  if (!tables || typeof tables !== 'object') return out;
+  for (const [name, value] of Object.entries(tables as Record<string, unknown>)) {
+    const t = (value ?? {}) as { storage_key?: unknown; size_bytes?: unknown };
+    const key = typeof t.storage_key === 'string' ? t.storage_key : '';
+    const m = /^dr\/([^/]+)\/bundle\/[0-9a-f]{16}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.exec(key);
+    if (m && m[1] === tag) out[name] = { storageKey: key, size: typeof t.size_bytes === 'number' ? t.size_bytes : null };
+  }
+  return out;
+}
+
 /** `<tag>_<stream>_<scope><ext>`: the name an export file downloads under. */
 export function exportDownloadName(tag: string, stream: string, scope: string, storageKey: string): string {
   const ext = /(\.[A-Za-z0-9.]{1,12})$/.exec(storageKey.split('/').pop() ?? '')?.[1] ?? '';

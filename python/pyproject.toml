@@ -114,6 +114,9 @@ Repository = "https://github.com/hollisakins/campfire"
 [tool.setuptools.packages.find]
 include = ["campfire*"]
 
+[tool.setuptools.package-data]
+campfire = ["*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

@@ -14770,6 +14770,9 @@ GRANT EXECUTE ON FUNCTION public.dr_docs_set(text, jsonb) TO authenticated, serv
 -- like the page figures; the previous bundle's key is returned for the CLI
 -- to delete. Allowed whenever the page is (the bundle carries the page, the
 -- docs and the citation, which stay editable), so not for a withdrawn release.
+-- `tables` records the release's tables as standalone ECSV files (the public
+-- programs; what the release page's Download buttons hand out), stored beside
+-- the bundle: {<table>: {storage_key, sha256, size_bytes, rows}}.
 CREATE OR REPLACE FUNCTION public.dr_bundle_set(p_tag text, p_bundle jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -14779,7 +14782,10 @@ DECLARE
   r dr_releases%ROWTYPE;
   v_key text := p_bundle->>'storage_key';
   v_hash text := p_bundle->>'sha256';
+  v_tables jsonb := COALESCE(p_bundle->'tables', '{}'::jsonb);
   v_old text;
+  v_old_tables jsonb;
+  t record;
 BEGIN
   PERFORM dr_require_admin();
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
@@ -14787,6 +14793,15 @@ BEGIN
   IF r.state IN ('draft', 'freezing', 'withdrawn') THEN
     RAISE EXCEPTION 'release % is %; its bundle is not set', p_tag, r.state;
   END IF;
+  IF jsonb_typeof(v_tables) <> 'object' THEN
+    RAISE EXCEPTION 'the bundle''s tables must be an object {<table>: {storage_key, ...}}';
+  END IF;
+  FOR t IN SELECT key, value FROM jsonb_each(v_tables) LOOP
+    IF t.value->>'storage_key' IS NULL
+       OR t.value->>'storage_key' !~ ('^dr/' || p_tag || '/bundle/[0-9a-f]{16}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') THEN
+      RAISE EXCEPTION 'table % of the bundle must live at dr/%/bundle/<16 hex>/<name>', t.key, p_tag;
+    END IF;
+  END LOOP;
   IF p_bundle IS NULL OR jsonb_typeof(p_bundle) <> 'object' THEN
     RAISE EXCEPTION 'p_bundle must be an object {storage_key, sha256, size_bytes}';
   END IF;
@@ -14800,13 +14815,18 @@ BEGIN
     RAISE EXCEPTION 'the bundle needs a positive size_bytes';
   END IF;
   v_old := r.bundle->>'storage_key';
+  SELECT COALESCE(jsonb_agg(o.value->>'storage_key'), '[]'::jsonb) INTO v_old_tables
+    FROM jsonb_each(COALESCE(r.bundle->'tables', '{}'::jsonb)) o
+   WHERE o.value->>'storage_key' NOT IN (SELECT n.value->>'storage_key' FROM jsonb_each(v_tables) n);
   UPDATE dr_releases
      SET bundle = jsonb_build_object('storage_key', v_key, 'sha256', v_hash,
-                                     'size_bytes', (p_bundle->>'size_bytes')::bigint, 'built_at', now()),
+                                     'size_bytes', (p_bundle->>'size_bytes')::bigint, 'built_at', now(),
+                                     'tables', v_tables),
          updated_at = now()
    WHERE tag = p_tag;
   RETURN jsonb_build_object('tag', p_tag, 'storage_key', v_key,
-                            'removed_key', CASE WHEN v_old IS DISTINCT FROM v_key THEN v_old END);
+                            'removed_key', CASE WHEN v_old IS DISTINCT FROM v_key THEN v_old END,
+                            'removed_tables', v_old_tables);
 END;
 $$;
 

@@ -9,15 +9,20 @@ release fits in a few tens of megabytes, and is what this builds::
         docs/*.md            the documentation pages the release keeps
         CITATION.txt, .bib   how to cite it
         release.json         what it is: name, version, dates, DOI, authors, counts
-        tables/*.jsonl.gz    its catalog tables (the public programs) and its file
+        tables/*.ecsv        its catalog tables (the public programs) and its file
                              list, with a sha256 for every product
         download.sh          fetches the products, verified against the file list
+
+The tables are ECSV (``dr_ecsv.py``): astropy reads them with units and types.
+Each is also uploaded on its own, gzipped, beside the bundle
+(``dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz``) and recorded with it: the
+release page's Download buttons hand those out.
 
 It is what is deposited for a DOI, and with it the release no longer depends
 on the site: the file list names every product and its hash.
 
 A release is published as its **public** data, so the bundle holds the
-``public`` export files (``python/dr-format-v1.md``) and nothing of a
+tables of the ``public`` export files (``python/dr-format-v1.md``) and nothing of a
 proprietary program. A field release has no programs: its bundle holds the
 field's file list.
 
@@ -39,6 +44,7 @@ from datetime import datetime, timezone
 from .cite import release_citation
 from .dr import release_label
 from .dr_draft import public_programs
+from .dr_ecsv import parse_json_lines, table_name, to_ecsv
 from .dr_page import asset_name, page_prefix
 
 PUBLIC_SCOPE = 'public'
@@ -47,9 +53,6 @@ PUBLIC_SCOPE = 'public'
 _REPO = 'git+https://github.com/hollisakins/campfire.git'
 INSTALL = (f'pip install "campfire-layout @ {_REPO}#subdirectory=layout" '
            f'"campfire @ {_REPO}#subdirectory=python"')
-#: export stream -> file name under tables/
-TABLE_NAMES = {'objects': 'objects', 'spectra': 'spectra', 'line_fits': 'line_fits',
-               'photometry': 'photometry', 'manifest': 'files'}
 _COLUMNS = ('tag,state,components,counts,frozen_at,published_at,doi,notes,known_issues,page_md,'
             'scope,field,version_label,authors,dr_format_version,bundle')
 
@@ -89,7 +92,7 @@ def bundle_tables(client, release: dict) -> list[dict]:
                           f"finish `campfire dr export` first")
     if not kept:
         raise BundleError(f"{release['tag']} has no export file to bundle (run `campfire dr export` first)")
-    return [{'stream': r['stream'], 'name': f"tables/{TABLE_NAMES.get(r['stream'], r['stream'])}.jsonl.gz",
+    return [{'stream': r['stream'], 'name': f"tables/{table_name(r['stream'])}.ecsv",
              'storage_key': r['storage_key'], 'sha256': r.get('sha256'), 'rows': r.get('rows')}
             for r in sorted(kept, key=lambda r: r['stream'])]
 
@@ -109,7 +112,7 @@ def download_script(release: dict) -> str:
 #     campfire login
 #
 # Files land under $CAMPFIRE_ROOT/dr/{tag}/ (set CAMPFIRE_ROOT to choose where),
-# each checked against the hash in tables/files.jsonl.gz. Re-running resumes.
+# each checked against the hash in tables/files.ecsv. Re-running resumes.
 set -e
 if ! command -v campfire >/dev/null 2>&1; then
     echo "The CAMPFIRE client is not installed. Run:" >&2
@@ -172,6 +175,14 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     """Everything the bundle holds, read from the database and the bucket."""
     tag = release['tag']
     tables = bundle_tables(client, release)
+    for t in tables:      # each export file (JSON Lines), written as the ECSV table a reader opens
+        data = s3.get_object(Bucket=bucket, Key=t['storage_key'])['Body'].read()
+        want = (t.get('sha256') or '').removeprefix('sha256:')
+        if want and hashlib.sha256(data).hexdigest() != want:
+            raise BundleError(f"{t['storage_key']} does not match the hash the ledger records")
+        rows = parse_json_lines(gzip.decompress(data))
+        t['ecsv'] = to_ecsv(t['stream'], rows, {'release': tag, 'table': table_name(t['stream'])}).encode('utf-8')
+        t['rows'], t['sha256'] = len(rows), 'sha256:' + hashlib.sha256(t['ecsv']).hexdigest()
     cite = release_citation(release)
     programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {
@@ -190,18 +201,14 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
         if key.startswith(page_prefix(tag)):
             members[asset_name(tag, key)] = s3.get_object(Bucket=bucket, Key=key)['Body'].read()
     for t in tables:
-        data = s3.get_object(Bucket=bucket, Key=t['storage_key'])['Body'].read()
-        want = (t.get('sha256') or '').removeprefix('sha256:')
-        if want and hashlib.sha256(data).hexdigest() != want:
-            raise BundleError(f"{t['storage_key']} does not match the hash the ledger records")
-        members[t['name']] = data
+        members[t['name']] = t['ecsv']
     return members
 
 
 def build_bundle(client, s3, bucket: str, tag: str, *, out_path=None, upload: bool = True, log=None) -> dict:
     """Build the bundle of *tag*; upload and record it unless ``upload`` is
     off (then *out_path* receives it). Returns ``{tag, storage_key, sha256,
-    size_bytes, members, uploaded, removed_key}``."""
+    size_bytes, members, uploaded, removed_key, tables}``."""
     say = log or (lambda m: None)
     release = fetch_bundle_release(client, tag)
     members = collect_members(client, s3, bucket, release)
@@ -215,16 +222,40 @@ def build_bundle(client, s3, bucket: str, tag: str, *, out_path=None, upload: bo
             f.write(data)
     if not upload:
         return result
-    if (release.get('bundle') or {}).get('storage_key') == key:
+    # each table on its own (gzip, the same bytes for the same table), beside the bundle
+    rows_of = {t['file']: t.get('rows') for t in json.loads(members['release.json'])['tables']}
+    standalone, tables = {}, {}
+    for path in sorted(members):
+        if not (path.startswith('tables/') and path.endswith('.ecsv')):
+            continue
+        name = path[len('tables/'):-len('.ecsv')]
+        raw = io.BytesIO()
+        with gzip.GzipFile(filename='', fileobj=raw, mode='wb', compresslevel=6, mtime=0) as gz:
+            gz.write(members[path])
+        tsha = hashlib.sha256(raw.getvalue()).hexdigest()
+        tkey = f"dr/{tag}/bundle/{tsha[:16]}/{tag}_{name}.ecsv.gz"
+        standalone[tkey] = raw.getvalue()
+        tables[name] = {'storage_key': tkey, 'sha256': f'sha256:{tsha}', 'size_bytes': len(raw.getvalue()),
+                        'rows': rows_of.get(path)}
+    result['tables'] = tables
+    recorded = release.get('bundle') or {}
+    have = {n: (t or {}).get('storage_key') for n, t in (recorded.get('tables') or {}).items()}
+    if recorded.get('storage_key') == key and have == {n: t['storage_key'] for n, t in tables.items()}:
         say(f"  the bundle of {tag} is current ({len(data):,} bytes)")
         return result
+    for tkey, body in standalone.items():
+        s3.put_object(Bucket=bucket, Key=tkey, Body=body, ContentType='application/gzip')
     s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType='application/gzip')
     resp = client.rpc('dr_bundle_set', {'p_tag': tag, 'p_bundle': {
-        'storage_key': key, 'sha256': f'sha256:{sha}', 'size_bytes': len(data)}}).execute()
-    removed = (resp.data or {}).get('removed_key') if isinstance(resp.data, dict) else None
+        'storage_key': key, 'sha256': f'sha256:{sha}', 'size_bytes': len(data), 'tables': tables}}).execute()
+    out = resp.data if isinstance(resp.data, dict) else {}
+    removed = out.get('removed_key')
     if isinstance(removed, str) and removed.startswith(f"dr/{tag}/bundle/") and removed != key:
         s3.delete_object(Bucket=bucket, Key=removed)
         result['removed_key'] = removed
+    for old in out.get('removed_tables') or []:
+        if isinstance(old, str) and old.startswith(f"dr/{tag}/bundle/") and old not in standalone:
+            s3.delete_object(Bucket=bucket, Key=old)
     result['uploaded'] = True
     say(f"  bundle of {tag}: {len(members)} files, {len(data):,} bytes")
     return result

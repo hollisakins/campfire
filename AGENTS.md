@@ -66,6 +66,7 @@ Programs carry access control: proprietary programs are visible only to their me
 | `supabase/schemas/*.sql` | `supabase/migrations/` | `supabase db schema declarative sync -f <name> --no-apply` |
 | `layout/campfire_layout/products.py` (+ `bijection.py` dispatch tables) | `web/lib/layout-products.json` | `python scripts/sync_layout_products.py` (checked by `pipeline/tests/test_layout.py`) |
 | `pipeline/campfire_pipeline/nirspec/linelist.py` | `web/lib/linelist.json` (read by `linelist.ts`) | `python scripts/sync_linelist.py` |
+| `python/campfire/dr_tables.json` | `web/lib/dr-tables.json` | `python scripts/sync_dr_tables.py` (checked by `python/tests/test_dr_ecsv.py`) |
 | `etc/campfire_etc/models/` | `web/public/etc/models/` | `cd web && npm run etc-models` |
 
 Never edit an applied migration, a published ETC model file, or a generated mirror by hand.

@@ -306,6 +306,18 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT (dr_bundle_set('DR-seed', %L::jsonb))->>'removed_key'$q$,
     jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('c', 16) || '/campfire-DR-seed.tar.gz', 'sha256', 'sha256:' || repeat('c', 64), 'size_bytes', 12)::text));
   IF got <> 'dr/DR-seed/bundle/' || repeat('a', 16) || '/campfire-DR-seed.tar.gz' THEN RAISE EXCEPTION 'the replaced bundle key was not returned: %', got; END IF;
+  -- the release's tables as standalone files, recorded with the bundle and only under it
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT dr_bundle_set('DR-seed', %L::jsonb)$q$,
+    jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('c', 16) || '/campfire-DR-seed.tar.gz', 'sha256', 'sha256:' || repeat('c', 64), 'size_bytes', 12,
+      'tables', jsonb_build_object('objects', jsonb_build_object('storage_key', 'dr/DR-seed/exports/objects/public.jsonl.gz')))::text));
+  IF got NOT LIKE 'ERR:%must live at%' THEN RAISE EXCEPTION 'a table outside the bundle prefix was accepted: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT dr_bundle_set('DR-seed', %L::jsonb)$q$,
+    jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('c', 16) || '/campfire-DR-seed.tar.gz', 'sha256', 'sha256:' || repeat('c', 64), 'size_bytes', 12,
+      'tables', jsonb_build_object('objects', jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('d', 16) || '/DR-seed_objects.ecsv.gz', 'size_bytes', 5)))::text));
+  IF got LIKE 'ERR:%' THEN RAISE EXCEPTION 'tables not recorded: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT (dr_bundle_set('DR-seed', %L::jsonb))->'removed_tables'->>0$q$,
+    jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('c', 16) || '/campfire-DR-seed.tar.gz', 'sha256', 'sha256:' || repeat('c', 64), 'size_bytes', 12)::text));
+  IF got <> 'dr/DR-seed/bundle/' || repeat('d', 16) || '/DR-seed_objects.ecsv.gz' THEN RAISE EXCEPTION 'the replaced table key was not returned: %', got; END IF;
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT bundle->>'size_bytes' FROM dr_releases WHERE tag = 'DR-seed'$q$);
   IF got <> '12' THEN RAISE EXCEPTION 'a reader should read the bundle record, got %', got; END IF;
 

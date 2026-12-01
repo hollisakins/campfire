@@ -14,7 +14,8 @@ vi.mock('@/lib/auth/identity', () => ({
     : null),
 }));
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({}) }));
-vi.mock('@/lib/server/dr-releases', () => ({ getRelease: async () => ({ tag: 'nirspec-v1.0', components: ['nirspec'] }) }));
+let bundle: unknown = null;
+vi.mock('@/lib/server/dr-releases', () => ({ getRelease: async () => ({ tag: 'nirspec-v1.0', components: ['nirspec'], bundle }) }));
 
 type Row = { stream: string; partition: string; storage_key: string | null; state: string; size_bytes: number };
 let ledger: Row[] = [];
@@ -49,12 +50,21 @@ const file = (stream: string, partition: string, lines: object[], size = 100): R
   objects[key] = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
   return { stream, partition, storage_key: key, state: 'ready', size_bytes: size };
 };
-const get = (stream: string) => GET(new NextRequest(`http://x/api/dr/table?tag=nirspec-v1.0&stream=${stream}`));
-const rowsOf = async (res: Response) =>
-  gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf-8').trimEnd().split('\n').map((l) => JSON.parse(l));
+const get = (stream: string, scope?: string) =>
+  GET(new NextRequest(`http://x/api/dr/table?tag=nirspec-v1.0&stream=${stream}${scope ? `&scope=${scope}` : ''}`));
+/** The ECSV body as rows keyed by column (cells as text; lists are comma-separated). */
+const rowsOf = async (res: Response) => {
+  const text = gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf-8');
+  expect(text.startsWith('# %ECSV 1.0\n')).toBe(true);
+  const [names, ...lines] = text.trimEnd().split('\n').filter((l) => !l.startsWith('#'));
+  const split = (l: string) => [...l.matchAll(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)].map((m) => m[1].replace(/^"|"$/g, ''));
+  const cols = split(names);
+  return lines.map((l) => Object.fromEntries(split(l).slice(0, cols.length).map((v, i) => [cols[i], v])));
+};
 
 beforeEach(() => {
   signedIn = true;
+  bundle = null;
   publicPrograms = [];
   read.length = 0;
   ledger = [
@@ -71,12 +81,12 @@ describe('GET /api/dr/table', () => {
   it('merges the files of the programs the viewer may read into one download', async () => {
     const res = await get('objects');
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-disposition')).toBe('attachment; filename="nirspec-v1.0_objects.jsonl.gz"');
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="nirspec-v1.0_objects.ecsv.gz"');
     expect(res.headers.get('cache-control')).toContain('private');
     const rows = await rowsOf(res);
-    expect(rows.map((r) => r.id)).toEqual([7, 8]);                     // one row per object; nothing of `secret`
-    expect(rows[0].programs).toEqual(['glass', 'jades']);
-    expect(rows[0].n_spectra).toBe(2);                                 // over the spectra held
+    expect(rows.map((r) => r.id)).toEqual(['7', '8']);                 // one row per object; nothing of `secret`
+    expect(rows[0].programs).toBe('glass,jades');
+    expect(rows[0].n_spectra).toBe('2');                               // over the spectra held
     expect(read.some((k) => k.includes('secret'))).toBe(false);        // never even fetched
   });
   it('concatenates a table whose rows belong to one program each', async () => {
@@ -89,15 +99,28 @@ describe('GET /api/dr/table', () => {
     signedIn = false;
     expect((await get('objects')).status).toBe(404);
   });
-  it('sends a reader of public data to the prebuilt public file, merging nothing', async () => {
+  it('sends a reader of public data to the table prebuilt with the bundle, building nothing', async () => {
     publicPrograms = ['glass', 'jades'];
     ledger = [...ledger, file('objects', 'public', [{ id: 7, programs: ['glass', 'jades'] }, { id: 8, programs: ['jades'] }])];
+    bundle = { tables: { objects: { storage_key: 'dr/nirspec-v1.0/bundle/0123456789abcdef/nirspec-v1.0_objects.ecsv.gz', size_bytes: 9 } } };
     const res = await get('objects');
     expect(res.status).toBe(302);
     const location = decodeURIComponent(res.headers.get('location') ?? '');
-    expect(location).toContain('exports/objects/public.jsonl.gz');
-    expect(location).toContain('filename="nirspec-v1.0_objects.jsonl.gz"');
+    expect(location).toContain('bundle/0123456789abcdef/nirspec-v1.0_objects.ecsv.gz');
+    expect(location).toContain('filename="nirspec-v1.0_objects.ecsv.gz"');
     expect(read).toEqual([]);                                          // no file was read by the app
+    // without a prebuilt table (a bundle not built yet) the public file is written as ECSV here
+    bundle = null;
+    const built = await get('objects');
+    expect(built.status).toBe(200);
+    expect((await rowsOf(built)).map((r) => r.id)).toEqual(['7', '8']);
+  });
+  it('gives one of the files alone when asked for its scope', async () => {
+    const res = await get('objects', 'jades');
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="nirspec-v1.0_objects_jades.ecsv.gz"');
+    const rows = await rowsOf(res);
+    expect(rows.map((r) => r.programs)).toEqual(['jades', 'jades']);
+    expect((await get('objects', 'secret')).status).toBe(404);          // not a file the viewer holds
   });
   it('merges a proprietary program the viewer holds into the public file', async () => {
     // glass is public, jades is the viewer's proprietary program
@@ -108,9 +131,9 @@ describe('GET /api/dr/table', () => {
       file('spectra', 'public', [{ spectrum_id: 's1', object_db_id: 7, target_id: 't1' }]),
     ];
     const rows = await rowsOf(await get('objects'));
-    expect(rows.map((r) => r.id)).toEqual([7, 8]);
-    expect(rows[0].programs).toEqual(['glass', 'jades']);
-    expect(rows[0].n_spectra).toBe(2);
+    expect(rows.map((r) => r.id)).toEqual(['7', '8']);
+    expect(rows[0].programs).toBe('glass,jades');
+    expect(rows[0].n_spectra).toBe('2');
     // the public program's own file is covered by the public file: not read
     expect(read.some((k) => k.endsWith('objects/glass.jsonl.gz'))).toBe(false);
     expect(read.some((k) => k.endsWith('objects/public.jsonl.gz'))).toBe(true);

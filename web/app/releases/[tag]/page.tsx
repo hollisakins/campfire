@@ -6,7 +6,7 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
-  formatArea, formatBytes, releaseBundle, releaseCitation, releaseLabel, releaseReadable, releaseSummary,
+  formatArea, formatBytes, releaseBundle, releaseCitation, releaseLabel, releaseTables, releaseReadable, releaseSummary,
   supplementLabel,
 } from '@/lib/dr-releases';
 import { loadReleaseDetail, type ReleaseDetail } from '@/lib/server/dr-releases';
@@ -100,32 +100,37 @@ const STREAM_LABEL: Record<string, string> = {
   objects: 'Objects', spectra: 'Spectra', line_fits: 'Line fits', photometry: 'Photometry', manifest: 'File list',
 };
 
+/** What each table is called in file names (`lib/dr-ecsv.ts` tableName). */
+const TABLE_FILE: Record<string, string> = { manifest: 'files' };
+
 /**
- * The export files, one line per table. A NIRSpec release has a file per
- * table and program, an access mechanism the reader should not have to deal
- * with: each table downloads as one file, merged from the files the viewer
- * may read (/api/dr/table). The per-program files stay reachable underneath.
+ * The release's tables, one line each, downloaded as ECSV. A NIRSpec release
+ * keeps a file per table for its public programs and one per proprietary
+ * program, an access mechanism the reader should not have to deal with: each
+ * table downloads as one file, merged from the files the viewer may read
+ * (/api/dr/table). The single files stay reachable underneath.
  */
-function DownloadTables({ tag, files }: { tag: string; files: ReleaseDetail['files'] }) {
+function DownloadTables({ tag, files, prebuilt }: {
+  tag: string; files: ReleaseDetail['files']; prebuilt: ReturnType<typeof releaseTables>;
+}) {
   const t = encodeURIComponent(tag);
-  const fileHref = (f: ReleaseDetail['files'][number]) =>
-    `/api/dr/file?tag=${t}&stream=${encodeURIComponent(f.stream)}&scope=${encodeURIComponent(f.scope)}`;
+  const tableHref = (stream: string, scope?: string) =>
+    `/api/dr/table?tag=${t}&stream=${encodeURIComponent(stream)}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}`;
   const groups = new Map<string, ReleaseDetail['files']>();
   for (const f of files) groups.set(f.stream, [...(groups.get(f.stream) ?? []), f]);
   const link = 'inline-flex items-center gap-1 text-primary hover:underline';
-  const size = (fs: ReleaseDetail['files']) => formatBytes(fs.reduce((a, f) => a + (f.size ?? 0), 0));
   return (
     <ul className="divide-y divide-border text-sm">
       {[...groups.entries()].map(([stream, fs]) => {
         const label = STREAM_LABEL[stream] ?? stream;
-        // one file is that file; several are merged into one on request
-        const href = fs.length === 1 ? fileHref(fs[0]) : `/api/dr/table?tag=${t}&stream=${encodeURIComponent(stream)}`;
+        // the size is known only for the table as prebuilt (a merged one is built on request)
+        const size = fs.length === 1 ? prebuilt[TABLE_FILE[stream] ?? stream]?.size ?? null : null;
         return (
           <li key={stream} className="py-2">
             <div className="flex flex-wrap items-baseline gap-x-4">
               <span className="font-medium text-text-primary">{label}</span>
-              <span className="text-text-secondary">{size(fs)}</span>
-              <a href={href} className={`${link} ml-auto`} aria-label={`Download ${label}`}>
+              {size != null && <span className="text-text-secondary">{formatBytes(size)}</span>}
+              <a href={tableHref(stream)} className={`${link} ml-auto`} aria-label={`Download ${label}`}>
                 <Download className="h-4 w-4" /> Download
               </a>
             </div>
@@ -135,11 +140,10 @@ function DownloadTables({ tag, files }: { tag: string; files: ReleaseDetail['fil
                 <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
                   {fs.map((f) => (
                     <li key={f.scope} className="flex items-baseline gap-2">
-                      <a href={fileHref(f)} className={`${link} min-w-0`} aria-label={`Download ${label} ${f.scope}`}>
+                      <a href={tableHref(stream, f.scope)} className={`${link} min-w-0`} aria-label={`Download ${label} ${f.scope}`}>
                         <Download className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate font-mono">{f.scope === 'public' ? 'public programs' : f.scope}</span>
                       </a>
-                      <span className="ml-auto shrink-0 tabular-nums text-text-tertiary">{formatBytes(f.size)}</span>
                     </li>
                   ))}
                 </ul>
@@ -301,7 +305,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         ) : files.length === 0 ? (
           <p className="text-sm text-text-secondary">No files for your programs.</p>
         ) : (
-          <DownloadTables tag={r.tag} files={files} />
+          <DownloadTables tag={r.tag} files={files} prebuilt={releaseTables(r.bundle, r.tag)} />
         )}
         <details className="mt-4 text-sm">
           <summary className="cursor-pointer text-text-secondary">API</summary>

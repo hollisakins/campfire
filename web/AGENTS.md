@@ -111,6 +111,12 @@ land atomically.
   newer release format adds may be absent from an older release, and the page
   then hides that feature for it. Never make a release-browsable page require
   something an already published release lacks.
+- A release's tables download as ECSV. `lib/dr-ecsv.ts` and
+  `python/campfire/dr_ecsv.py` are one writer in two languages and must give
+  the same text: change them together, then run
+  `python scripts/sync_dr_tables.py`, which rewrites `lib/dr-tables.json` (a
+  copy of `python/campfire/dr_tables.json`; edit that one) and the expected
+  text in `lib/dr-ecsv.fixture.json`.
 - The NIRCam field list (`/nircam`) is always live: a NIRCam release is one
   field's. `withDr()` leaves paths that cannot browse a release alone, so
   build release links with it and never append `?dr=` by hand.

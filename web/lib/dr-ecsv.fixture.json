@@ -1,0 +1,180 @@
+{
+ "objects": {
+  "rows": [
+   {
+    "id": 1,
+    "object_id": "J1000+0200",
+    "field": "cosmos",
+    "ra": 150.0,
+    "dec": 2.0000001,
+    "programs": [
+     "glass",
+     "ember"
+    ],
+    "evidence_programs": [],
+    "observations": [
+     "a, b"
+    ],
+    "gratings": null,
+    "n_targets": 2,
+    "n_spectra": 3,
+    "max_snr": 1e-07,
+    "max_exposure_time": 2844.834,
+    "photo_z": 1e+21,
+    "photo_z_err_lo": 1e-05,
+    "photo_z_err_hi": 1.2345678901234568e+20,
+    "has_photometry": true,
+    "z_source_spectrum_id": null,
+    "redshift_auto": 0,
+    "redshift_inspected": -0.5,
+    "redshift": 7.43206438260491,
+    "redshift_quality": 3,
+    "inspected_used_auto": false,
+    "last_inspected_at": "2026-04-20T15:44:03.077+00:00",
+    "last_inspected_by": "a \"quoted\" name",
+    "version": 1,
+    "is_active": true,
+    "needs_review": false,
+    "reviewed_spectrum_ids": [
+     12,
+     13
+    ],
+    "member_target_ids": [
+     "t1"
+    ],
+    "a_new_column": 1.5,
+    "zz_note": " padded "
+   },
+   {
+    "id": 2,
+    "object_id": "",
+    "field": "#hash",
+    "ra": 1.5e-10,
+    "dec": -89.25,
+    "programs": [
+     "glass"
+    ],
+    "evidence_programs": [
+     "glass"
+    ],
+    "observations": [],
+    "gratings": [
+     "PRISM",
+     "G395M"
+    ],
+    "a_new_column": null
+   }
+  ],
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"id\",\"datatype\":\"int64\"}\n# - {\"name\":\"object_id\",\"datatype\":\"string\"}\n# - {\"name\":\"field\",\"datatype\":\"string\"}\n# - {\"name\":\"ra\",\"unit\":\"deg\",\"datatype\":\"float64\"}\n# - {\"name\":\"dec\",\"unit\":\"deg\",\"datatype\":\"float64\"}\n# - {\"name\":\"programs\",\"datatype\":\"string\"}\n# - {\"name\":\"evidence_programs\",\"datatype\":\"string\"}\n# - {\"name\":\"observations\",\"datatype\":\"string\"}\n# - {\"name\":\"gratings\",\"datatype\":\"string\"}\n# - {\"name\":\"n_targets\",\"datatype\":\"int64\"}\n# - {\"name\":\"n_spectra\",\"datatype\":\"int64\"}\n# - {\"name\":\"max_snr\",\"datatype\":\"float64\"}\n# - {\"name\":\"max_exposure_time\",\"unit\":\"s\",\"datatype\":\"float64\"}\n# - {\"name\":\"photo_z\",\"datatype\":\"float64\"}\n# - {\"name\":\"photo_z_err_lo\",\"datatype\":\"float64\"}\n# - {\"name\":\"photo_z_err_hi\",\"datatype\":\"float64\"}\n# - {\"name\":\"has_photometry\",\"datatype\":\"bool\"}\n# - {\"name\":\"z_source_spectrum_id\",\"datatype\":\"int64\"}\n# - {\"name\":\"redshift_auto\",\"datatype\":\"float64\"}\n# - {\"name\":\"redshift_inspected\",\"datatype\":\"float64\"}\n# - {\"name\":\"redshift\",\"datatype\":\"float64\"}\n# - {\"name\":\"redshift_quality\",\"datatype\":\"int64\"}\n# - {\"name\":\"inspected_used_auto\",\"datatype\":\"bool\"}\n# - {\"name\":\"last_inspected_at\",\"datatype\":\"string\"}\n# - {\"name\":\"last_inspected_by\",\"datatype\":\"string\"}\n# - {\"name\":\"version\",\"datatype\":\"int64\"}\n# - {\"name\":\"is_active\",\"datatype\":\"bool\"}\n# - {\"name\":\"needs_review\",\"datatype\":\"bool\"}\n# - {\"name\":\"reviewed_spectrum_ids\",\"datatype\":\"string\"}\n# - {\"name\":\"a_new_column\",\"datatype\":\"float64\"}\n# - {\"name\":\"zz_note\",\"datatype\":\"string\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"objects\"}\n# schema: astropy-2.0\nid,object_id,field,ra,dec,programs,evidence_programs,observations,gratings,n_targets,n_spectra,max_snr,max_exposure_time,photo_z,photo_z_err_lo,photo_z_err_hi,has_photometry,z_source_spectrum_id,redshift_auto,redshift_inspected,redshift,redshift_quality,inspected_used_auto,last_inspected_at,last_inspected_by,version,is_active,needs_review,reviewed_spectrum_ids,a_new_column,zz_note\n1,J1000+0200,cosmos,150,2.0000001,\"glass,ember\",\"\",\"a, b\",,2,3,1e-7,2844.834,1e+21,0.00001,123456789012345680000,True,,0,-0.5,7.43206438260491,3,False,2026-04-20T15:44:03.077+00:00,\"a \"\"quoted\"\" name\",1,True,False,\"12,13\",1.5,\" padded \"\n2,\"\",\"#hash\",1.5e-10,-89.25,glass,glass,\"\",\"PRISM,G395M\",,,,,,,,,,,,,,,,,,,,,,\n"
+ },
+ "line_fits": {
+  "rows": [
+   {
+    "spectrum_id": 5,
+    "spectrum_name": "s5",
+    "dv": 0,
+    "chi2": 48.5835109069257,
+    "stale_redshift": false,
+    "lines": {
+     "Ha": {
+      "flux": 4.2e-20,
+      "flux_err": 2.5e-21,
+      "snr": 16.8,
+      "wave_rest": 6564.6,
+      "flags": 0,
+      "label": "Hα"
+     },
+     "NeV3426": {
+      "flux": -9.48691542801169e-21,
+      "wave_rest": 3426.864,
+      "flags": 160,
+      "dv_err": null
+     }
+    }
+   },
+   {
+    "spectrum_id": 6,
+    "spectrum_name": "s6",
+    "lines": {
+     "OIII5007": {
+      "flux": 1.0,
+      "wave_rest": 5008.24
+     },
+     "unplaced": {
+      "flux": 2
+     }
+    }
+   },
+   {
+    "spectrum_id": 7,
+    "spectrum_name": "s7",
+    "lines": null
+   }
+  ],
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"spectrum_id\",\"datatype\":\"int64\"}\n# - {\"name\":\"spectrum_name\",\"datatype\":\"string\"}\n# - {\"name\":\"target_id\",\"datatype\":\"string\"}\n# - {\"name\":\"object_id\",\"datatype\":\"string\"}\n# - {\"name\":\"object_version\",\"datatype\":\"int64\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\"}\n# - {\"name\":\"observation\",\"datatype\":\"string\"}\n# - {\"name\":\"grating\",\"datatype\":\"string\"}\n# - {\"name\":\"z_used\",\"datatype\":\"float64\"}\n# - {\"name\":\"z_source\",\"datatype\":\"string\"}\n# - {\"name\":\"z_quality\",\"datatype\":\"int64\"}\n# - {\"name\":\"z_fit\",\"datatype\":\"float64\"}\n# - {\"name\":\"z_fit_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"dv\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"dv_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"sigma_v\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"sigma_v_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"kin_source\",\"datatype\":\"string\"}\n# - {\"name\":\"n_lines\",\"datatype\":\"int64\"}\n# - {\"name\":\"n_detected\",\"datatype\":\"int64\"}\n# - {\"name\":\"n_broad\",\"datatype\":\"int64\"}\n# - {\"name\":\"chi2\",\"datatype\":\"float64\"}\n# - {\"name\":\"dof\",\"datatype\":\"int64\"}\n# - {\"name\":\"f_lsf\",\"datatype\":\"float64\"}\n# - {\"name\":\"fit_version\",\"datatype\":\"string\"}\n# - {\"name\":\"cfpipe_version\",\"datatype\":\"string\"}\n# - {\"name\":\"fitted_at\",\"datatype\":\"string\"}\n# - {\"name\":\"spectrum_hash\",\"datatype\":\"string\"}\n# - {\"name\":\"spectrum_science_hash\",\"datatype\":\"string\"}\n# - {\"name\":\"stale_redshift\",\"datatype\":\"bool\"}\n# - {\"name\":\"stale_spectrum\",\"datatype\":\"bool\"}\n# - {\"name\":\"NeV3426_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_flux_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_snr\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_ew_rest\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_ew_rest_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_cont\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_cont_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_dv\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_dv_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_sigma_v\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_sigma_v_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_wave_obs\",\"unit\":\"um\",\"datatype\":\"float64\"}\n# - {\"name\":\"NeV3426_flags\",\"datatype\":\"int64\"}\n# - {\"name\":\"OIII5007_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_flux_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_snr\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_ew_rest\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_ew_rest_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_cont\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_cont_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_dv\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_dv_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_sigma_v\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_sigma_v_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_wave_obs\",\"unit\":\"um\",\"datatype\":\"float64\"}\n# - {\"name\":\"OIII5007_flags\",\"datatype\":\"int64\"}\n# - {\"name\":\"Ha_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_flux_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_snr\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_ew_rest\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_ew_rest_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_cont\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_cont_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_dv\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_dv_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_sigma_v\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_sigma_v_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_wave_obs\",\"unit\":\"um\",\"datatype\":\"float64\"}\n# - {\"name\":\"Ha_flags\",\"datatype\":\"int64\"}\n# - {\"name\":\"unplaced_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_flux_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_snr\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_ew_rest\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_ew_rest_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_cont\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_cont_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_dv\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_dv_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_sigma_v\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_sigma_v_err\",\"unit\":\"km/s\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_wave_obs\",\"unit\":\"um\",\"datatype\":\"float64\"}\n# - {\"name\":\"unplaced_flags\",\"datatype\":\"int64\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"line_fits\"}\n# schema: astropy-2.0\nspectrum_id,spectrum_name,target_id,object_id,object_version,program_slug,observation,grating,z_used,z_source,z_quality,z_fit,z_fit_err,dv,dv_err,sigma_v,sigma_v_err,kin_source,n_lines,n_detected,n_broad,chi2,dof,f_lsf,fit_version,cfpipe_version,fitted_at,spectrum_hash,spectrum_science_hash,stale_redshift,stale_spectrum,NeV3426_flux,NeV3426_flux_err,NeV3426_snr,NeV3426_ew_rest,NeV3426_ew_rest_err,NeV3426_cont,NeV3426_cont_err,NeV3426_dv,NeV3426_dv_err,NeV3426_sigma_v,NeV3426_sigma_v_err,NeV3426_wave_obs,NeV3426_flags,OIII5007_flux,OIII5007_flux_err,OIII5007_snr,OIII5007_ew_rest,OIII5007_ew_rest_err,OIII5007_cont,OIII5007_cont_err,OIII5007_dv,OIII5007_dv_err,OIII5007_sigma_v,OIII5007_sigma_v_err,OIII5007_wave_obs,OIII5007_flags,Ha_flux,Ha_flux_err,Ha_snr,Ha_ew_rest,Ha_ew_rest_err,Ha_cont,Ha_cont_err,Ha_dv,Ha_dv_err,Ha_sigma_v,Ha_sigma_v_err,Ha_wave_obs,Ha_flags,unplaced_flux,unplaced_flux_err,unplaced_snr,unplaced_ew_rest,unplaced_ew_rest_err,unplaced_cont,unplaced_cont_err,unplaced_dv,unplaced_dv_err,unplaced_sigma_v,unplaced_sigma_v_err,unplaced_wave_obs,unplaced_flags\n5,s5,,,,,,,,,,,,0,,,,,,,,48.5835109069257,,,,,,,,False,,-9.48691542801169e-21,,,,,,,,,,,,160,,,,,,,,,,,,,,4.2e-20,2.5e-21,16.8,,,,,,,,,,0,,,,,,,,,,,,,\n6,s6,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,1,,,,,,,,,,,,,,,,,,,,,,,,,,2,,,,,,,,,,,,\n7,s7,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,\n"
+ },
+ "photometry": {
+  "rows": [
+   {
+    "id": 9,
+    "object_id": 1,
+    "programs": [
+     "glass"
+    ],
+    "field": "cosmos",
+    "catalog_name": "COSMOS v1.2",
+    "catalog_id": "77",
+    "ra": 150.0,
+    "dec": 2.0,
+    "match_distance_arcsec": 0.05,
+    "has_pz": true,
+    "photometry": {
+     "flux_unit": "uJy",
+     "bands": {
+      "f444w": {
+       "flux": 4.558518,
+       "flux_err": 0.024186,
+       "wav": 4.4
+      },
+      "f090w": {
+       "flux": 1.42383,
+       "flux_err": 0.02653
+      }
+     }
+    }
+   },
+   {
+    "id": 10,
+    "object_id": 2,
+    "programs": [
+     "glass",
+     "ember"
+    ],
+    "photometry": {
+     "bands": {
+      "f150w": {
+       "flux": 3.4
+      }
+     }
+    }
+   }
+  ],
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"id\",\"datatype\":\"int64\"}\n# - {\"name\":\"object_id\",\"datatype\":\"int64\"}\n# - {\"name\":\"programs\",\"datatype\":\"string\"}\n# - {\"name\":\"field\",\"datatype\":\"string\"}\n# - {\"name\":\"catalog_name\",\"datatype\":\"string\"}\n# - {\"name\":\"catalog_id\",\"datatype\":\"string\"}\n# - {\"name\":\"ra\",\"unit\":\"deg\",\"datatype\":\"float64\"}\n# - {\"name\":\"dec\",\"unit\":\"deg\",\"datatype\":\"float64\"}\n# - {\"name\":\"match_distance_arcsec\",\"unit\":\"arcsec\",\"datatype\":\"float64\"}\n# - {\"name\":\"photo_z\",\"datatype\":\"float64\"}\n# - {\"name\":\"photo_z_err_lo\",\"datatype\":\"float64\"}\n# - {\"name\":\"photo_z_err_hi\",\"datatype\":\"float64\"}\n# - {\"name\":\"has_pz\",\"datatype\":\"bool\"}\n# - {\"name\":\"flux_unit\",\"datatype\":\"string\"}\n# - {\"name\":\"f090w_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"f090w_flux_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"f150w_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"f150w_flux_err\",\"datatype\":\"float64\"}\n# - {\"name\":\"f444w_flux\",\"datatype\":\"float64\"}\n# - {\"name\":\"f444w_flux_err\",\"datatype\":\"float64\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"photometry\"}\n# schema: astropy-2.0\nid,object_id,programs,field,catalog_name,catalog_id,ra,dec,match_distance_arcsec,photo_z,photo_z_err_lo,photo_z_err_hi,has_pz,flux_unit,f090w_flux,f090w_flux_err,f150w_flux,f150w_flux_err,f444w_flux,f444w_flux_err\n9,1,glass,cosmos,COSMOS v1.2,77,150,2,0.05,,,,True,uJy,1.42383,0.02653,,,4.558518,0.024186\n10,2,\"glass,ember\",,,,,,,,,,,,,,3.4,,,\n"
+ },
+ "spectra": {
+  "rows": [
+   {
+    "id": 3,
+    "spectrum_id": "glass_1",
+    "exposure_time": 2844,
+    "signal_to_noise": 4.23799180984497,
+    "dq_flags": 0
+   }
+  ],
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"id\",\"datatype\":\"int64\"}\n# - {\"name\":\"spectrum_id\",\"datatype\":\"string\"}\n# - {\"name\":\"target_id\",\"datatype\":\"string\"}\n# - {\"name\":\"object_id\",\"datatype\":\"string\"}\n# - {\"name\":\"object_db_id\",\"datatype\":\"int64\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\"}\n# - {\"name\":\"observation\",\"datatype\":\"string\"}\n# - {\"name\":\"field\",\"datatype\":\"string\"}\n# - {\"name\":\"grating\",\"datatype\":\"string\"}\n# - {\"name\":\"filter\",\"datatype\":\"string\"}\n# - {\"name\":\"signal_to_noise\",\"datatype\":\"float64\"}\n# - {\"name\":\"exposure_time\",\"unit\":\"s\",\"datatype\":\"float64\"}\n# - {\"name\":\"redshift_auto\",\"datatype\":\"float64\"}\n# - {\"name\":\"chi2_min\",\"datatype\":\"float64\"}\n# - {\"name\":\"confidence\",\"datatype\":\"float64\"}\n# - {\"name\":\"dq_flags\",\"datatype\":\"int64\"}\n# - {\"name\":\"date_obs\",\"datatype\":\"string\"}\n# - {\"name\":\"reduced_at\",\"datatype\":\"string\"}\n# - {\"name\":\"cfpipe_version\",\"datatype\":\"string\"}\n# - {\"name\":\"jwst_version\",\"datatype\":\"string\"}\n# - {\"name\":\"crds_context\",\"datatype\":\"string\"}\n# - {\"name\":\"fits_path\",\"datatype\":\"string\"}\n# - {\"name\":\"file_size\",\"unit\":\"byte\",\"datatype\":\"int64\"}\n# - {\"name\":\"file_hash\",\"datatype\":\"string\"}\n# - {\"name\":\"science_hash\",\"datatype\":\"string\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"spectra\"}\n# schema: astropy-2.0\nid,spectrum_id,target_id,object_id,object_db_id,program_slug,observation,field,grating,filter,signal_to_noise,exposure_time,redshift_auto,chi2_min,confidence,dq_flags,date_obs,reduced_at,cfpipe_version,jwst_version,crds_context,fits_path,file_size,file_hash,science_hash\n3,glass_1,,,,,,,,,4.23799180984497,2844,,,,0,,,,,,,,,\n"
+ },
+ "manifest": {
+  "rows": [],
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"storage_key\",\"datatype\":\"string\"}\n# - {\"name\":\"component\",\"datatype\":\"string\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\"}\n# - {\"name\":\"field\",\"datatype\":\"string\"}\n# - {\"name\":\"product_type\",\"datatype\":\"string\"}\n# - {\"name\":\"spectrum_id\",\"datatype\":\"string\"}\n# - {\"name\":\"backend\",\"datatype\":\"string\"}\n# - {\"name\":\"bucket\",\"datatype\":\"string\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\"}\n# - {\"name\":\"content_hash\",\"datatype\":\"string\"}\n# - {\"name\":\"science_hash\",\"datatype\":\"string\"}\n# - {\"name\":\"archive_key\",\"datatype\":\"string\"}\n# - {\"name\":\"byte_state\",\"datatype\":\"string\"}\n# - {\"name\":\"stamped_hash\",\"datatype\":\"string\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"files\"}\n# schema: astropy-2.0\nstorage_key,component,program_slug,field,product_type,spectrum_id,backend,bucket,size_bytes,content_hash,science_hash,archive_key,byte_state,stamped_hash\n"
+ }
+}

@@ -75,7 +75,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     root = f'campfire-{TAG}/'
     assert sorted(got) == sorted(root + n for n in (
         'README.md', 'CITATION.txt', 'CITATION.bib', 'release.json', 'download.sh', 'docs/reduction.md', 'nz.png',
-        'tables/objects.jsonl.gz', 'tables/spectra.jsonl.gz', 'tables/files.jsonl.gz'))
+        'tables/objects.ecsv', 'tables/spectra.ecsv', 'tables/files.ecsv'))
     assert got[root + 'CITATION.txt'] == b'Ada Lovelace (November 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1\n'
     assert got[root + 'README.md'].startswith(b'# What is in it') and got[root + 'nz.png'] == b'PNG'
     assert b'campfire pull spec --all --dr nirspec-v1.0' in got[root + 'download.sh']
@@ -86,21 +86,29 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     assert subprocess.run(['sh', '-n'], input=got[root + 'download.sh']).returncode == 0
     record = json.loads(got[root + 'release.json'])
     assert record['name'] == 'NIRSpec data release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
-    assert [t['file'] for t in record['tables']] == ['tables/files.jsonl.gz', 'tables/objects.jsonl.gz', 'tables/spectra.jsonl.gz']
-    # the proprietary program's file is not in it
-    assert b'secret' not in b''.join(gzip.decompress(v) for k, v in got.items() if k.endswith('.jsonl.gz'))
+    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/objects.ecsv', 'tables/spectra.ecsv']
+    assert record['tables'][1]['rows'] == 1
+    # the tables are ECSV, a reader's format, and the proprietary program's file is not in them
+    assert got[root + 'tables/objects.ecsv'].startswith(b'# %ECSV 1.0\n')
+    assert b'secret' not in b''.join(v for k, v in got.items() if k.endswith('.ecsv'))
 
     # uploaded under its own hash, and recorded
     sha = hashlib.sha256(out.read_bytes()).hexdigest()
     assert result['storage_key'] == f'dr/{TAG}/bundle/{sha[:16]}/campfire-{TAG}.tar.gz' and result['uploaded']
-    assert s3.puts == [result['storage_key']] and calls[0]['p_bundle']['sha256'] == f'sha256:{sha}'
+    assert s3.puts[-1] == result['storage_key'] and calls[0]['p_bundle']['sha256'] == f'sha256:{sha}'
+    # each table also on its own, gzipped beside the bundle, and recorded with it
+    tables = calls[0]['p_bundle']['tables']
+    assert sorted(tables) == ['files', 'objects', 'spectra'] and sorted(s3.puts[:-1]) == sorted(t['storage_key'] for t in tables.values())
+    objects = tables['objects']
+    assert objects['storage_key'] == f"dr/{TAG}/bundle/{objects['sha256'][7:23]}/{TAG}_objects.ecsv.gz"
+    assert gzip.decompress(s3.objects[objects['storage_key']]) == got[root + 'tables/objects.ecsv']
 
 
 def test_the_bundle_is_deterministic_and_replaces_the_previous_one():
     client, s3, _ = _fixture()
     first = B.build_bundle(client, s3, 'data', TAG)
     # the same release again: the same bytes, the same key
-    client2, s3b, calls2 = _fixture(bundle={'storage_key': first['storage_key']})
+    client2, s3b, calls2 = _fixture(bundle={'storage_key': first['storage_key'], 'tables': first['tables']})
     again = B.build_bundle(client2, s3b, 'data', TAG)
     assert again['storage_key'] == first['storage_key'] and not again['uploaded'] and s3b.puts == [] and calls2 == []
     # an edited page: a new key, and the old object is deleted
@@ -109,6 +117,9 @@ def test_the_bundle_is_deterministic_and_replaces_the_previous_one():
     s3c.objects[old] = b'old'
     edited = B.build_bundle(client3, s3c, 'data', TAG)
     assert edited['uploaded'] and edited['removed_key'] == old and s3c.deletes == [old]
+    # a bundle recorded before the tables were (no `tables`) is rebuilt, not taken as current
+    client4, s3d, calls4 = _fixture(bundle={'storage_key': first['storage_key']})
+    assert B.build_bundle(client4, s3d, 'data', TAG)['uploaded'] and len(calls4) == 1
 
 
 def test_a_field_bundle_holds_the_fields_file_list():
@@ -124,7 +135,7 @@ def test_a_field_bundle_holds_the_fields_file_list():
     client.tables['dr_manifest'][:] = []
     got = _members(B.assemble(rel, B.collect_members(client, s3, 'data', rel)))
     root = 'campfire-cosmos-v1.3/'
-    assert root + 'tables/files.jsonl.gz' in got and root + 'tables/objects.jsonl.gz' not in got
+    assert root + 'tables/files.ecsv' in got and root + 'tables/objects.ecsv' not in got
     assert b'campfire pull im --field cosmos --dr cosmos-v1.3' in got[root + 'download.sh']
     assert got[root + 'README.md'] == b'# NIRCam / COSMOS: Release v1.3\n'
     assert json.loads(got[root + 'release.json'])['contents'] == {'area_arcmin2': 148.4}

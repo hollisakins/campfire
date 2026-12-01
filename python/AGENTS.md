@@ -109,6 +109,10 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   program. A proprietary program frozen with a release is read by its members
   only, named "<program> <version>", and added by the client or the page on
   request; never put its rows in a prebuilt artifact.
+- A reader's tables are ECSV (`dr_ecsv.py`, columns in `dr_tables.json`); the
+  JSON Lines export files are for the client and the API. `web/lib/dr-ecsv.ts`
+  is the same writer and must give the same text: change both, then run
+  `python scripts/sync_dr_tables.py`.
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes.
 

@@ -1,7 +1,7 @@
 // The merge of a release's per-program export files into one table. Same
 // cases as the Python client's merge (campfire/dr_store.py).
 import { describe, expect, it } from 'vitest';
-import { isMergeStream, mergeJsonLines, mergeStream, parseJsonLines, toJsonLines } from './dr-merge';
+import { isMergeStream, mergeStream, parseJsonLines } from './dr-merge';
 
 describe('mergeStream', () => {
   it('keeps one row per id for the tables whose rows belong to one program', () => {
@@ -55,28 +55,8 @@ describe('mergeStream', () => {
       { id: 1, object_id: 7, programs: ['glass', 'jades'] }, { id: 2, programs: ['glass'] }]);
   });
 
-  it('passes a row held once through byte for byte, and rewrites only merged rows', () => {
-    // 0.0 and an integer past 2^53 would not survive JSON.parse + stringify
-    const once = '{"id":1,"redshift":0.0,"source":90071992547409931234,"programs":["glass"]}';
-    const glass = '{"id":2,"programs":["glass"],"n_spectra":1,"gratings":["PRISM"],"reviewed_spectrum_ids":null}';
-    const jades = '{"id":2,"programs":["jades"],"n_spectra":1,"gratings":["G395M"],"reviewed_spectrum_ids":null}';
-    const text = mergeJsonLines('objects', [`${once}\n${glass}\n`, `${jades}\n`]);
-    const lines = text.trimEnd().split('\n');
-    expect(lines[0]).toBe(once);
-    expect(JSON.parse(lines[1]).programs).toEqual(['glass', 'jades']);
-    expect('member_target_ids' in JSON.parse(lines[1])).toBe(false);     // same columns as an unmerged row
-    expect(lines).toHaveLength(2);
-    // tables whose rows belong to one program are never rewritten
-    const s = '{"spectrum_id":"a","z":0.0}';
-    expect(mergeJsonLines('spectra', [`${s}\n`, `${s}\n`])).toBe(`${s}\n`);
-    expect(mergeJsonLines('manifest', [])).toBe('');
-  });
-
-  it('round-trips JSON Lines', () => {
-    const rows = [{ id: 1, name: 'é' }, { id: 2, list: [1, 2] }];
-    expect(parseJsonLines(toJsonLines(rows))).toEqual(rows);
+  it('reads JSON Lines', () => {
     expect(parseJsonLines('{"a":1}\n\n{"a":2}\n')).toEqual([{ a: 1 }, { a: 2 }]);
-    expect(toJsonLines([])).toBe('');
     expect(isMergeStream('objects')).toBe(true);
     expect(isMergeStream('nope')).toBe(false);
   });

@@ -4,7 +4,9 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getRequestPrincipal } from '@/lib/auth/identity';
 import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
 import { parseDrTag } from '@/lib/dr/tag';
-import { isMergeStream, mergeJsonLines } from '@/lib/dr-merge';
+import { isMergeStream, mergeStream, parseJsonLines } from '@/lib/dr-merge';
+import { tableName, toEcsv } from '@/lib/dr-ecsv';
+import { releaseTables } from '@/lib/dr-releases';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
   coveredByPublic, fetchLedger, fetchPublicPrograms, fileVisible, openComponentScopes, type DrExportLedgerRow,
@@ -31,15 +33,18 @@ async function readTexts(keys: string[]): Promise<string[]> {
 }
 
 /**
- * GET /api/dr/table?tag=<tag>&stream=<table>
+ * GET /api/dr/table?tag=<tag>&stream=<table>[&scope=<one file's scope>]
  *
- * One table of a release as a single gzip JSON Lines file, for a signed-in
- * browser. A release exports one prebuilt file per table for the programs
+ * One table of a release as a single gzip ECSV file (`lib/dr-ecsv.ts`), for
+ * a signed-in browser. A release exports one file per table for the programs
  * public at its freeze, and one per proprietary program so that each reader
- * gets exactly the programs they may read. That split is not the reader's
- * concern. A reader of public data is redirected to the prebuilt file; for a
- * reader who also holds proprietary programs, their few files are merged into
- * it here (`lib/dr-merge.ts`, the Python client's rules).
+ * gets exactly the programs they may read; those files are JSON Lines, the
+ * format the client and the API merge on. Neither the split nor the format
+ * is the reader's concern. A reader of public data is redirected to the
+ * table as it was prebuilt with the release's bundle; for a reader who also
+ * holds proprietary programs, their few files are merged into the public one
+ * here (`lib/dr-merge.ts`, the Python client's rules) and written as ECSV.
+ * `scope` asks for one of the files alone.
  * Visibility is the bearer files route's (`fileVisible` over the ledger, the
  * release row read as the viewer). Unlike product files this does pass
  * through the app: it is a catalog table, bounded by MAX_BYTES.
@@ -56,6 +61,7 @@ export async function GET(request: NextRequest) {
 
   const tag = parseDrTag(request.nextUrl.searchParams.get('tag'));
   const stream = request.nextUrl.searchParams.get('stream') ?? '';
+  const scope = request.nextUrl.searchParams.get('scope');
   if (!tag || !isMergeStream(stream)) return notFound();
 
   try {
@@ -73,17 +79,21 @@ export async function GET(request: NextRequest) {
         && !coveredByPublic(r, ledger, publicPrograms),
       // the public file first, then the programs by name: a stable order
     ).sort((x, y) => Number(y.partition === 'public') - Number(x.partition === 'public') || x.partition.localeCompare(y.partition));
-    const files = held(stream);
+    const only = (rows: DrExportLedgerRow[]) => (scope === null ? rows : rows.filter((r) => r.partition === scope));
+    const files = only(held(stream));
     if (files.length === 0) return notFound();
-    const name = `${tag.replace(/[^A-Za-z0-9._-]+/g, '-')}_${stream}.jsonl.gz`;
-    if (files.length === 1) {
-      // nothing to merge (a reader of public data: the prebuilt file): the
-      // object store serves it
+    const clean = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+    const name = `${clean(tag)}_${tableName(stream)}${scope === null ? '' : `_${clean(scope)}`}.ecsv.gz`;
+    // nothing to merge, and the file is the release's own (its public
+    // programs, or a field's file list): the table prebuilt with the bundle,
+    // served by the object store
+    const prebuilt = releaseTables(release.bundle, tag)[tableName(stream)];
+    if (files.length === 1 && prebuilt && (files[0].partition === 'public' || files[0].partition.startsWith('nircam/'))) {
       const url = await getSignedUrl(
         getS3ClientForBackend('osn'),
         new GetObjectCommand({
           Bucket: getBucketNameForBackend('osn'),
-          Key: files[0].storage_key as string,
+          Key: prebuilt.storageKey,
           ResponseContentDisposition: `attachment; filename="${name}"`,
         }),
         { expiresIn: 3600 },
@@ -91,16 +101,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
     }
     // an object's aggregates are recomputed over the spectra the viewer holds
-    const spectraFiles = stream === 'objects' ? held('spectra') : [];
+    const spectraFiles = stream === 'objects' ? only(held('spectra')) : [];
     const total = [...files, ...spectraFiles].reduce((a, r) => a + (r.size_bytes ?? 0), 0);
     if (total > MAX_BYTES) {
-      return NextResponse.json({ error: 'This table is too large to merge here; download its files, or use the Python client.' }, { status: 413 });
+      return NextResponse.json({ error: 'This table is too large to build here; use the Python client.' }, { status: 413 });
     }
     const [texts, spectra] = await Promise.all([
       readTexts(files.map((r) => r.storage_key as string)),
       readTexts(spectraFiles.map((r) => r.storage_key as string)),
     ]);
-    const body = gzipSync(Buffer.from(mergeJsonLines(stream, texts, spectra), 'utf-8'));
+    const rows = mergeStream(stream, texts.flatMap(parseJsonLines), spectra.flatMap(parseJsonLines));
+    const body = gzipSync(Buffer.from(toEcsv(stream, rows, { release: tag, table: tableName(stream) }), 'utf-8'));
     return new NextResponse(new Uint8Array(body), {
       status: 200,
       headers: {

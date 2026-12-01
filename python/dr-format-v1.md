@@ -109,6 +109,30 @@ Within a file rows are ordered by the stream's key (`objects`: `object_id`
 name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;
 `manifest`: `storage_key`), the order `dr_export_rows` pages in.
 
+## What a reader downloads: ECSV
+
+The export files above are the format the client and the API read and merge.
+A reader downloading a table gets it as ECSV instead (`campfire/dr_ecsv.py`;
+`web/lib/dr-ecsv.ts` is the same writer for the release page, pinned to it by
+a shared fixture). The columns are declared in `campfire/dr_tables.json`:
+
+- a list column is a comma-separated string;
+- `line_fits` has one set of columns per emission line (`<line>_flux`,
+  `_flux_err`, `_snr`, `_ew_rest`, `_ew_rest_err`, `_cont`, `_cont_err`, `_dv`,
+  `_dv_err`, `_sigma_v`, `_sigma_v_err`, `_wave_obs`, `_flags`), lines in order
+  of rest wavelength; the remaining per-line fields stay in the export file;
+- `photometry` has `<band>_flux` and `<band>_flux_err` per band and a
+  `flux_unit` column;
+- a missing value is an empty field; a column the declaration does not know
+  is kept after the declared ones.
+
+`campfire dr bundle` writes each table of the `public` files this way into the
+bundle (`tables/<table>.ecsv`) and uploads it on its own
+(`dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz`, recorded in
+`dr_releases.bundle.tables`). The release page redirects a reader of public
+data to that file, and builds the same table on request for a reader who also
+holds proprietary programs, from the merged rows.
+
 ## Row shapes
 
 Rows mirror the live `/api/v1/sync/*` rows of the same stream where a field

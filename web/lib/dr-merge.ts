@@ -4,7 +4,8 @@
  * A release exports one file per table and program, so that a reader gets
  * exactly the programs they may read. That split is an access mechanism, not
  * something a reader should have to deal with: the release page offers one
- * download per table, merged here from the files the viewer may read.
+ * download per table, merged here from the files the viewer may read and
+ * written as ECSV (`dr-ecsv.ts`).
  *
  * The rules are those of the Python client (`campfire/dr_store.py`,
  * `_merge_object` / `_aggregate_from_spectra` / `_load_into_store`), which
@@ -136,44 +137,4 @@ export function parseJsonLines(text: string): Row[] {
     if (line.trim()) rows.push(JSON.parse(line) as Row);
   }
   return rows;
-}
-
-/** Rows → JSON Lines text, one compact object per line. */
-export function toJsonLines(rows: Row[]): string {
-  return rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length > 0 ? '\n' : '');
-}
-
-/**
- * The files of *stream* (their JSON Lines texts), merged into one text.
- * A row that appears once is passed through byte for byte: only a row held in
- * several programs' files is parsed, merged and written again, so numbers the
- * merge does not touch keep their exact text (JSON.parse would round an
- * integer past 2^53 and rewrite 0.0 as 0). `spectraTexts` is needed for
- * `objects` only.
- */
-export function mergeJsonLines(stream: MergeStream, texts: string[], spectraTexts: string[] = []): string {
-  const key = ID_OF[stream];
-  const copies = new Map<unknown, { raw: string; row: Row }[]>();
-  for (const text of texts) {
-    for (const raw of text.split('\n')) {
-      if (!raw.trim()) continue;
-      const row = JSON.parse(raw) as Row;
-      copies.set(row[key], [...(copies.get(row[key]) ?? []), { raw, row }]);
-    }
-  }
-  const mergesCopies = stream === 'objects' || stream === 'photometry';
-  const spectra = stream === 'objects' ? spectraTexts.flatMap(parseJsonLines) : [];
-  const out: string[] = [];
-  for (const group of copies.values()) {
-    if (group.length === 1 || !mergesCopies) {
-      out.push(group[group.length - 1].raw);          // one copy, or the last of identical ones
-    } else {
-      const merged = mergeStream(stream, group.map((g) => g.row), spectra)[0];
-      // a column of the Python client's local store, not of the export: left
-      // out so every row of the file has the same columns
-      delete merged.member_target_ids;
-      out.push(JSON.stringify(merged));
-    }
-  }
-  return out.join('\n') + (out.length > 0 ? '\n' : '');
 }
