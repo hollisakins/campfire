@@ -162,6 +162,51 @@ left out of `line_fits`, and its files out of `manifest`; a fit already made
 at the published redshift stays. Fits of every other object are published as
 frozen.
 
+### spectra
+
+`id` (live `spectra.id`), `spectrum_id` (the text key), `target_id`,
+`object_id` (the object's public name, null when the spectrum's target had no
+active object), `object_db_id`, `grating`, `filter` (the NIRSpec filter, #683;
+null in releases frozen before the column was backfilled), `fits_path`, `file_hash`,
+`science_hash`, `file_size`, `signal_to_noise`, `exposure_time`,
+`cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`,
+`redshift_auto`, `chi2_min`, `confidence`, `dq_flags`, `program_slug`,
+`observation`, `field`.
+
+### line_fits
+
+`spectrum_id` (live `spectra.id`), `spectrum_name` (the text key), `target_id`,
+`grating`, `program_slug`, `observation`, `object_id` (name), `object_version`,
+`z_used`, `z_source`, `z_quality`, `z_fit`, `z_fit_err`, `dv`, `dv_err`,
+`sigma_v`, `sigma_v_err`, `kin_source`, `n_lines`, `n_detected`, `n_broad`,
+`chi2`, `dof`, `lines`, `fit_version`, `cfpipe_version`, `f_lsf`,
+`spectrum_hash`, `spectrum_science_hash`, `fitted_at`, `stale_redshift`,
+`stale_spectrum` (both evaluated inside the freeze snapshot).
+
+### photometry
+
+`id` (live `catalog_matches.id`), `object_id` (live `objects.id`),
+`programs` (`[<file program>]`, as on the objects stream), `field`, `catalog_name`, `catalog_id`,
+`ra`, `dec`, `match_distance_arcsec`, `photometry`, `photo_z`,
+`photo_z_err_lo`, `photo_z_err_hi`, `has_pz`.
+
+### manifest
+
+`storage_key` (the live key at the freeze), `component`, `program_slug`,
+`field`, `product_type`, `spectrum_id` (text key; null for field-level rows),
+`backend`, `bucket`, `content_hash`, `science_hash`, `size_bytes`,
+`archive_key` (the content-addressed archive copy, set by the byte pass),
+`byte_state` (`pending` | `copied` | `stamped` | `failed`), `stamped_hash`
+(whole-file hash of the stamped archive bytes). A reader downloads
+`archive_key` when `byte_state` is `copied` or `stamped`, else the live key.
+Field-level components also carry the field's exposure maps, their renders, the
+layout plot and the mosaic thumbnails / quick-looks (product types
+`nircam_expmap`, `nircam_expmap_plot`, `nircam_layout`, `nircam_mosaic_thumbnail`,
+`nircam_mosaic_quicklook`; P6b-3). The release page document's figures
+(`dr_manifest` component `page`, product type `dr_page_asset`, content-addressed
+under `dr/<tag>/page/<first 16 hex of the sha256>/<name>`, never overwritten) are
+not exported: they belong to the release page, not the catalog.
+
 ## Ledger and lifecycle
 
 `dr_exports` holds one row per (tag, stream, partition = scope): `storage_key`,
