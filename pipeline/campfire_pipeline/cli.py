@@ -72,6 +72,16 @@ def config():
 
 
 # ---------------------------------------------------------------------------
+# version command
+# ---------------------------------------------------------------------------
+
+@main.command()
+def version():
+    """Print the version string a reduction would stamp into output headers."""
+    click.echo(get_reduction_version())
+
+
+# ---------------------------------------------------------------------------
 # info command
 # ---------------------------------------------------------------------------
 
@@ -103,7 +113,7 @@ def info(config_path):
     setup_environment(cfg)
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(cfg)
+    version = get_reduction_version()
     click.echo(f"  Pipeline ver:   {version}")
 
     # CRDS settings

@@ -583,7 +583,7 @@ def _run_summary(cfg, obs_obj):
     )
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(cfg)
+    version = get_reduction_version()
     consensus_config = cfg.get('nirspec', {}).get('redshift_consensus', {})
     obs_dir = Path(obs_obj.workspace_dir)
     summary_table = generate_observation_summary(obs_obj.name, obs_dir,
@@ -622,6 +622,37 @@ def summary(config, obs):
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _run_summary(cfg, obs_obj)
+
+
+@main.command('clean-version-string', hidden=True)
+@common_options
+@click.option('--to', 'to', required=True,
+              help='Release to stamp, e.g. 1.0.4 (must have a pipeline-vX.Y.Z tag).')
+@click.option('--apply', 'apply_', is_flag=True,
+              help='Write the changes. Without it, only report what would change.')
+def clean_version_string(config, obs, to, apply_):
+    """Rewrite +dev/+local CMPFRVER cards to a release, in place (use sparingly).
+
+    For products reduced with an unreleased pipeline whose changes did not
+    affect NIRSpec output. Rewrites spec/lines headers, keeps line fits in sync
+    with their spectra, and regenerates the summary. See
+    ``common/clean_version.py``.
+    """
+    from campfire_pipeline.common.clean_version import clean_nirspec_obs, format_report
+
+    for obs_name in obs:
+        cfg, obs_obj, paths = _setup(config, obs_name)
+        try:
+            rep = clean_nirspec_obs(obs_obj.workspace_dir, to, dry_run=not apply_)
+        except (ValueError, RuntimeError) as e:
+            raise click.ClickException(str(e))
+        for line in format_report(rep, obs_name):
+            click.echo(line)
+        if apply_ and rep.n_changed:
+            click.echo(f"  re-synced {rep.lines_rehashed} line fit(s) to their spectra")
+            _run_summary(cfg, obs_obj)
+        elif not apply_ and rep.n_changed:
+            click.echo("  (dry run; pass --apply to write)")
 
 
 # ---------------------------------------------------------------------------

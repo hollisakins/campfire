@@ -640,7 +640,7 @@ class Spectrum:
     cfpipe_version : str or None
         campfire-pipeline version that produced this spectrum (the FITS
         ``CMPFRVER`` card, carried verbatim). The single pipeline-version
-        string — a ``[pipeline].version`` override flows through it.
+        string.
     crds_context : str or None
         CRDS context (pmap) that pinned the JWST calibration, e.g.
         ``'jwst_1210.pmap'``. The canonical handle for confirming a sample

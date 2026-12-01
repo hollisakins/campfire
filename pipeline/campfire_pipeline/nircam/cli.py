@@ -165,6 +165,35 @@ def main():
 # Phase commands
 # ---------------------------------------------------------------------------
 
+@main.command('clean-version-string', hidden=True)
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to clean (default: all from field).')
+@click.option('--to', 'to', required=True,
+              help='Release to stamp, e.g. 1.0.4 (must have a pipeline-vX.Y.Z tag).')
+@click.option('--apply', 'apply_', is_flag=True,
+              help='Write the changes. Without it, only report what would change.')
+def clean_version_string(config, field, filters, to, apply_):
+    """Rewrite +dev/+local CMPFRVER cards to a release, in place (use sparingly).
+
+    For products reduced with an unreleased pipeline whose changes did not
+    affect NIRCam output. Rewrites exposure and mosaic headers and mosaic
+    manifests. See ``common/clean_version.py``.
+    """
+    from campfire_pipeline.common.clean_version import clean_nircam_filter_dir, format_report
+
+    cfg, field_obj = _setup(config, field)
+    for filt in _resolve_filters(filters, field_obj):
+        try:
+            rep = clean_nircam_filter_dir(field_obj.filter_dir(filt), to, dry_run=not apply_)
+        except (ValueError, RuntimeError) as e:
+            raise click.ClickException(str(e))
+        for line in format_report(rep, f"{field}/{filt}"):
+            click.echo(line)
+        if not apply_ and rep.n_changed:
+            click.echo("  (dry run; pass --apply to write)")
+
+
 @main.command()
 @common_options
 @processing_options

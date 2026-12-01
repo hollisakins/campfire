@@ -93,6 +93,11 @@ def load_config(config_path=None):
     if user_path is not None:
         with open(user_path, 'r') as f:
             user_config = toml.load(f)
+        if 'version' in (user_config.get('pipeline') or {}):
+            raise ValueError(
+                f"{user_path}: [pipeline].version is no longer supported (the version "
+                "string always comes from the git tag). Remove it; to relabel products "
+                "built from an unreleased commit, use `clean-version-string`.")
         return deep_merge(defaults, user_config)
 
     return defaults
