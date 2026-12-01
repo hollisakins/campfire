@@ -124,20 +124,38 @@ Frozen-only fields are added; live-only operational fields (`updated_at`,
 `observations`, `gratings`, `n_targets`, `n_spectra`,
 `max_snr`, `max_exposure_time` (the six scoped to the file program),
 `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, `has_photometry`,
-`z_source_spectrum_id` (the object's **global** redshift anchor: the `spectra.id`
-the `compute_object_redshift_auto` rule picks among *all* the object's published
-member spectra in the freeze snapshot, whichever program they belong to; it is
-written only in the partition of the program that owns that spectrum and is
-`null` in the object's other partitions, so a `null` means "the anchor is a
-spectrum of another program", not "no anchor"),
+`z_source_spectrum_id` (the redshift anchor among the object's public spectra),
 `redshift_auto`, `redshift_inspected`, `redshift`, `redshift_quality`,
-`inspected_used_auto`, `last_inspected_at`, `last_inspected_by`, `version`,
-`is_active` (always true), `needs_review`, `reviewed_spectrum_ids` (the file
-program's spectra among the review state at the freeze). Apart from the six
-scoped aggregates and the two program arrays, every value is the live
-`objects` row as it stood at the freeze (the frozen tables are verbatim copies
-since P6b): `photo_z*` / `has_photometry` are the live cross-match fields,
-`redshift_auto` the live column, whichever catalogs or spectra produced them.
+`inspected_used_auto`, `redshift_evidence`, `redshift_evidence_spectrum_id`,
+`last_inspected_at`, `last_inspected_by`, `version`, `is_active` (always
+true), `needs_review`, `reviewed_spectrum_ids` (the public spectra among the
+review state at the freeze). `photo_z*` / `has_photometry` are the live
+cross-match fields as they stood at the freeze.
+
+**Objects with proprietary spectra too.** An object with spectra only from
+public programs is published as it stood at the freeze, with
+`redshift_evidence` = `public` when it carries a grade. An object that also
+has spectra from a proprietary program is published under the evidence rule
+(`dr_public_overrides`, `supabase/tests/check_dr_public_projection.sql`): the
+release does not publish a redshift whose evidence is proprietary.
+
+| `redshift_evidence` | when | what the row carries |
+|---|---|---|
+| `public` | every spectrum in view at sign-off is public | the inspected redshift and grade, unchanged |
+| `corroborated` | a public spectrum's automatic redshift agrees within 1% in (1+z) | the inspected redshift, one grade lower (Secure to Probable, Probable to Tentative, Tentative stays); `redshift_evidence_spectrum_id` names the agreeing spectrum |
+| `withheld` | neither | no inspected redshift, grade 0, the automatic redshift of its public spectra |
+| null | not inspected | the automatic redshift of its public spectra |
+
+A grade of 1 (no redshift can be determined) is always kept. A sign-off set
+that is missing, empty or does not resolve is not the first case. For these
+objects `redshift_auto` and `z_source_spectrum_id` are recomputed over the
+public spectra.
+
+**Line fits follow the published redshift.** A line fit made at a redshift
+the release does not publish (an object whose published redshift differs from
+the one it had at the freeze) is left out of `line_fits`, and its file out of
+`manifest`. For a `corroborated` object the fit stays and its `z_quality` is
+the grade the release publishes.
 
 ### spectra
 

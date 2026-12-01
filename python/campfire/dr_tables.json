@@ -10,6 +10,7 @@
       ["photo_z", "float64"], ["photo_z_err_lo", "float64"], ["photo_z_err_hi", "float64"], ["has_photometry", "bool"],
       ["z_source_spectrum_id", "int64"], ["redshift_auto", "float64"], ["redshift_inspected", "float64"],
       ["redshift", "float64"], ["redshift_quality", "int64"], ["inspected_used_auto", "bool"],
+      ["redshift_evidence", "string"], ["redshift_evidence_spectrum_id", "int64"],
       ["last_inspected_at", "string"], ["last_inspected_by", "string"], ["version", "int64"],
       ["is_active", "bool"], ["needs_review", "bool"], ["reviewed_spectrum_ids", "list"]
     ],
