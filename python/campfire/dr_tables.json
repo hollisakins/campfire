@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (a table's `<thing>_id` is always the name and `<thing>_db_id` the number, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object. python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -21,28 +21,30 @@
  },
  "objects": {
   "name": "objects",
-  "description": "One row per object: a sky position observed by one or more spectra, with the collaboration's redshift for it. `object_id` is the object's name and `id` its number (called `object_db_id` in other tables).",
+  "description": "One row per object: a sky position observed by one or more spectra, with the collaboration's redshift for it.",
   "key": [
-   "id"
+   "object_id"
   ],
   "columns": [
    {
-    "name": "id",
+    "name": "object_id",
+    "from": "id",
     "type": "int64",
     "unit": null,
-    "description": "Object number: the key of this table. spectra.object_db_id and photometry.object_db_id refer to it. Valid within this release; an object may carry a different number in another release."
+    "description": "Numeric identifier: the key of this table. spectra.object_id and photometry.object_id refer to it. Only valid within this release; not intended for long-term reference."
    },
    {
-    "name": "object_id",
+    "name": "object_name",
+    "from": "object_id",
     "type": "string",
     "unit": null,
-    "description": "Object name. spectra.object_id, line_fits.object_id and lines.object_id refer to it."
+    "description": "Coordinate-based object name. spectra.object_name, line_fits.object_name and lines.object_name refer to it."
    },
    {
     "name": "field",
     "type": "string",
     "unit": null,
-    "description": "Field the object lies in."
+    "description": "Field the object is in."
    },
    {
     "name": "ra",
@@ -84,7 +86,7 @@
     "name": "n_spectra",
     "type": "int64",
     "unit": null,
-    "description": "Number of the object's spectra in the release."
+    "description": "Number of spectra of this object in the release."
    },
    {
     "name": "max_snr",
@@ -126,16 +128,16 @@
     "name": "redshift",
     "type": "float64",
     "unit": null,
-    "description": "The object's redshift: redshift_inspected when an inspector set one, else redshift_auto. Empty when redshift_quality is 1."
+    "description": "The object's best available redshift: redshift_inspected when an inspector set one, else redshift_auto. Empty when redshift_quality is 1 (impossible to determine)."
    },
    {
     "name": "redshift_quality",
     "type": "int64",
     "unit": null,
-    "description": "Inspection grade of the redshift.",
+    "description": "Visual inspection grade of the redshift.",
     "values": {
      "0": "not inspected",
-     "1": "impossible: the spectra do not determine a redshift",
+     "1": "impossible to determine",
      "2": "tentative",
      "3": "probable",
      "4": "secure"
@@ -145,19 +147,19 @@
     "name": "redshift_source",
     "type": "string",
     "unit": null,
-    "description": "Where the redshift comes from. A spectrum name (spectra.spectrum_id): it is that spectrum's automatic redshift, and the spectrum is in this release. 'manual': an inspector set it. 'external': it cannot be traced to a spectrum in this release (it is the automatic redshift of a spectrum outside the release, or an inspector set it with such spectra in view and no spectrum of the release has an automatic redshift within 1% in 1+z). Empty when the object has no redshift."
+    "description": "Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this release. 'manual': an inspector set it. 'external': it comes from outside this release, likely proprietary spectra. Empty when the object has no redshift."
    },
    {
     "name": "redshift_inspected",
     "type": "float64",
     "unit": null,
-    "description": "Redshift set at inspection (typed, or the automatic redshift accepted at sign-off). Empty when not inspected."
+    "description": "Redshift set at inspection (typed, or the automatic redshift accepted at inspection). Empty when not inspected."
    },
    {
     "name": "inspected_used_auto",
     "type": "bool",
     "unit": null,
-    "description": "True when redshift_inspected is the automatic redshift accepted at sign-off, false when an inspector typed it."
+    "description": "True when redshift_inspected is the automatic redshift (accepted at inspection), false when an inspector overrode it manually."
    },
    {
     "name": "redshift_auto",
@@ -166,28 +168,29 @@
     "description": "Automatic redshift: the template-fit redshift of the object's best spectrum (PRISM preferred, then the medium and high-resolution gratings; a grating redshift that agrees with the PRISM one replaces it)."
    },
    {
-    "name": "z_source_spectrum_id",
+    "name": "redshift_auto_spectrum_id",
+    "from": "z_source_spectrum_id",
     "type": "int64",
     "unit": null,
-    "description": "Number (spectra.id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this release."
+    "description": "Numeric identifier (spectra.spectrum_id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this release."
    },
    {
     "name": "last_inspected_at",
     "type": "string",
     "unit": null,
-    "description": "Time of the last inspection sign-off (UTC, ISO 8601)."
+    "description": "Time of the last inspection (UTC, ISO 8601)."
    },
    {
     "name": "reviewed_spectrum_ids",
     "type": "list",
     "unit": null,
-    "description": "Numbers (spectra.id) of the spectra of this release that were in view at the last sign-off."
+    "description": "Numeric identifiers (spectra.spectrum_id) of the spectra of this release that were available to the inspector at the last inspection."
    },
    {
     "name": "needs_review",
     "type": "bool",
     "unit": null,
-    "description": "True when the object was signed off at grade 1 to 3 and its spectra have changed since."
+    "description": "True when the object was inspected at grade 1 to 3 and its spectra have changed since."
    },
    {
     "name": "version",
@@ -205,40 +208,44 @@
  },
  "spectra": {
   "name": "spectra",
-  "description": "One row per spectrum: one target observed with one grating in one observation. `spectrum_id` is the spectrum's name and `id` its number (called `spectrum_db_id` in other tables).",
+  "description": "One row per spectrum: one target observed with one grating in one observation.",
   "key": [
-   "id"
+   "spectrum_id"
   ],
   "columns": [
    {
-    "name": "id",
+    "name": "spectrum_id",
+    "from": "id",
     "type": "int64",
     "unit": null,
-    "description": "Spectrum number: the key of this table. line_fits.spectrum_db_id and lines.spectrum_db_id refer to it. Valid within this release."
+    "description": "Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this release; not intended for long-term reference."
    },
    {
-    "name": "spectrum_id",
+    "name": "spectrum_name",
+    "from": "spectrum_id",
     "type": "string",
     "unit": null,
-    "description": "Spectrum name: observation, grating, filter and source ID. files.spectrum_id, line_fits.spectrum_id and lines.spectrum_id refer to it."
+    "description": "Spectrum name: observation, grating, filter and MSA ID. files.spectrum_name, line_fits.spectrum_name and lines.spectrum_name refer to it."
    },
    {
     "name": "target_id",
     "type": "string",
     "unit": null,
-    "description": "Target: the source as the observation's mask design names it."
-   },
-   {
-    "name": "object_db_id",
-    "type": "int64",
-    "unit": null,
-    "description": "Number of the object this spectrum belongs to (objects.id). Empty when the target has no object."
+    "description": "Target name: the observation and MSA ID."
    },
    {
     "name": "object_id",
+    "from": "object_db_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty when the target has no object."
+   },
+   {
+    "name": "object_name",
+    "from": "object_id",
     "type": "string",
     "unit": null,
-    "description": "Name of that object (objects.object_id)."
+    "description": "Name of that object (objects.object_name)."
    },
    {
     "name": "program_slug",
@@ -368,17 +375,15 @@
   "columns": [
    {
     "name": "spectrum_id",
-    "type": "string",
-    "unit": null,
-    "description": "Name of the fitted spectrum (spectra.spectrum_id): the key of this table.",
-    "from": "spectrum_name"
-   },
-   {
-    "name": "spectrum_db_id",
     "type": "int64",
     "unit": null,
-    "description": "Number of the fitted spectrum (spectra.id).",
-    "from": "spectrum_id"
+    "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table."
+   },
+   {
+    "name": "spectrum_name",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the fitted spectrum (spectra.spectrum_name)."
    },
    {
     "name": "target_id",
@@ -387,10 +392,11 @@
     "description": "Target of the fitted spectrum."
    },
    {
-    "name": "object_id",
+    "name": "object_name",
+    "from": "object_id",
     "type": "string",
     "unit": null,
-    "description": "Name of the object the redshift was taken from (objects.object_id)."
+    "description": "Name of the object the redshift was taken from (objects.object_name)."
    },
    {
     "name": "object_version",
@@ -435,7 +441,7 @@
     "description": "Inspection grade of the object when the fit was made.",
     "values": {
      "0": "not inspected",
-     "1": "impossible: the spectra do not determine a redshift",
+     "1": "impossible to determine",
      "2": "tentative",
      "3": "probable",
      "4": "secure"
@@ -589,23 +595,22 @@
   "columns": [
    {
     "name": "spectrum_id",
-    "type": "string",
-    "unit": null,
-    "description": "Name of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id).",
-    "from": "spectrum_name"
-   },
-   {
-    "name": "spectrum_db_id",
     "type": "int64",
     "unit": null,
-    "description": "Number of the fitted spectrum (spectra.id).",
-    "from": "spectrum_id"
+    "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id)."
    },
    {
-    "name": "object_id",
+    "name": "spectrum_name",
     "type": "string",
     "unit": null,
-    "description": "Name of the object the fit's redshift was taken from (objects.object_id)."
+    "description": "Name of the fitted spectrum (spectra.spectrum_name)."
+   },
+   {
+    "name": "object_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the object the fit's redshift was taken from (objects.object_name)."
    },
    {
     "name": "line",
@@ -777,21 +782,21 @@
   "name": "photometry",
   "description": "One row per match of an object to a source of an external photometric catalog, with that catalog's photometry.",
   "key": [
-   "id"
+   "match_id"
   ],
   "columns": [
    {
-    "name": "id",
+    "name": "match_id",
+    "from": "id",
     "type": "int64",
     "unit": null,
     "description": "Match number: the key of this table."
    },
    {
-    "name": "object_db_id",
+    "name": "object_id",
     "type": "int64",
     "unit": null,
-    "description": "Number of the matched object (objects.id).",
-    "from": "object_id"
+    "description": "Numeric identifier of the matched object (objects.object_id)."
    },
    {
     "name": "programs",
@@ -932,10 +937,11 @@
     "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic)."
    },
    {
-    "name": "spectrum_id",
+    "name": "spectrum_name",
+    "from": "spectrum_id",
     "type": "string",
     "unit": null,
-    "description": "Name of the spectrum the file belongs to (spectra.spectrum_id). Empty for field-level files."
+    "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files."
    },
    {
     "name": "backend",

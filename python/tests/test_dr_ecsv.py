@@ -30,11 +30,11 @@ def test_the_emission_lines_are_a_long_table_built_from_the_line_fits():
     columns, cells = dr_ecsv.flatten('lines', _rows('lines'))
     names = [c['name'] for c in columns]
     # one row per fit and line, in order of rest wavelength within a fit, a line without one last
-    assert [(r[names.index('spectrum_id')], r[names.index('spectrum_db_id')], r[names.index('line')]) for r in cells] == \
-        [('s5', '5', 'NeV3426'), ('s5', '5', 'Ha'), ('s6', '6', 'OIII5007'), ('s6', '6', 'unplaced')]
+    assert [(r[names.index('spectrum_id')], r[names.index('spectrum_name')], r[names.index('line')]) for r in cells] == \
+        [('5', 's5', 'NeV3426'), ('5', 's5', 'Ha'), ('6', 's6', 'OIII5007'), ('6', 's6', 'unplaced')]
     # the columns are declared, whatever lines the rows hold
-    # spectrum_id is the name in every table; the number is spectrum_db_id
-    assert names[:4] == ['spectrum_id', 'spectrum_db_id', 'object_id', 'line'] and 'Ha_flux' not in names
+    # spectrum_id is the number in every table; the name is spectrum_name
+    assert names[:4] == ['spectrum_id', 'spectrum_name', 'object_name', 'line'] and 'Ha_flux' not in names
     # the fit table no longer carries the lines
     fit_names = [c['name'] for c in dr_ecsv.flatten('line_fits', _rows('line_fits'))[0]]
     assert 'lines' not in fit_names and not any(n.startswith('Ha_') for n in fit_names)
@@ -57,15 +57,15 @@ def test_astropy_reads_it_with_types_units_and_missing_values(tmp_path):
         if 'rows' in case:
             assert len(t) == len(case['rows'])
     objects = Table.read(tmp_path / 'objects.ecsv')
-    assert str(objects['ra'].unit) == 'deg' and objects['id'].dtype.kind == 'i'
+    assert str(objects['ra'].unit) == 'deg' and objects['object_id'].dtype.kind == 'i'
     assert objects['programs'][0] == 'glass,ember' and objects['n_targets'].mask[1] and objects['field'][1] == '#hash'
-    # CAMPFIRE's own names (id the number, object_id the name); a column carries its description
-    assert objects.colnames[:2] == ['id', 'object_id'] and 'last_inspected_by' not in objects.colnames
+    # an _id is a number and a _name a name; a column carries its description
+    assert objects.colnames[:2] == ['object_id', 'object_name'] and 'last_inspected_by' not in objects.colnames
     assert objects['redshift_source'].description.startswith('Where the redshift comes from')
     lines = Table.read(tmp_path / 'lines.ecsv')
     assert len(lines) == 4 and str(lines['wave_rest'].unit) == 'Angstrom' and str(lines['flux'].unit) == 'erg / (s cm2)'
     ha = lines[lines['line'] == 'Ha'][0]
-    assert ha['flux'] == 4.2e-20 and ha['spectrum_id'] == 's5' and ha['spectrum_db_id'] == 5 and lines['flux_err'].mask[0]
+    assert ha['flux'] == 4.2e-20 and ha['spectrum_id'] == 5 and ha['spectrum_name'] == 's5' and lines['flux_err'].mask[0]
     assert lines[lines['line'] == 'NeV3426']['flags'][0] == 160
     bands = Table.read(tmp_path / 'photometry.ecsv')
     assert bands['flux_unit'][0] == 'uJy' and bands['f444w_flux'][0] == 4.558518 and bands['f444w_flux'].mask[1]
@@ -88,19 +88,21 @@ def test_the_data_model_document_lists_every_table_and_column():
     assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 1
 
 
-def test_the_tables_keep_campfire_s_column_names_and_leave_out_what_a_reader_does_not_need():
+def test_the_tables_rename_for_readers_and_leave_out_what_a_reader_does_not_need():
     columns, cells = dr_ecsv.flatten('spectra', [{'id': 7, 'spectrum_id': 'obs_prism_7', 'object_db_id': 3, 'object_id': 'J1', 'fits_path': 'x'}])
     row = dict(zip([c['name'] for c in columns], cells[0]))
-    assert (row['id'], row['spectrum_id'], row['object_db_id'], row['object_id']) == ('7', 'obs_prism_7', '3', 'J1')
-    assert 'fits_path' not in row
+    assert (row['spectrum_id'], row['spectrum_name'], row['object_id'], row['object_name']) == ('7', 'obs_prism_7', '3', 'J1')
+    assert 'fits_path' not in row and 'id' not in row
 
 
-def test_an_id_is_a_name_and_a_db_id_a_number_in_every_table():
-    # object_id and spectrum_id are names wherever they appear; the number is
-    # `id` in the thing's own table and `<thing>_db_id` elsewhere
-    kinds = {}
+def test_an_id_is_a_number_and_a_name_a_name_in_every_table():
+    # object_id and spectrum_id are numbers wherever they appear, object_name
+    # and spectrum_name names; no table has a bare `id` or a `_db_id`
+    kinds, names = {}, set()
     for table, spec in dr_ecsv.schema().items():
         for c in spec['columns']:
-            if c['name'] in ('object_id', 'spectrum_id', 'object_db_id', 'spectrum_db_id'):
+            names.add(c['name'])
+            if c['name'] in ('object_id', 'spectrum_id', 'object_name', 'spectrum_name'):
                 kinds.setdefault(c['name'], set()).add(c['type'])
-    assert kinds == {'object_id': {'string'}, 'spectrum_id': {'string'}, 'object_db_id': {'int64'}, 'spectrum_db_id': {'int64'}}
+    assert kinds == {'object_id': {'int64'}, 'spectrum_id': {'int64'}, 'object_name': {'string'}, 'spectrum_name': {'string'}}
+    assert 'id' not in names and not any(n.endswith('_db_id') for n in names)

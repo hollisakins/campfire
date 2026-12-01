@@ -96,16 +96,18 @@ column's type, unit and description, and each table's key. A release carries
 it as `docs/data-model.md` (`dr_ecsv.data_model_markdown`), each ECSV column
 carries its unit and description, and each table's header names the model
 (`spectroscopy/1`, `imaging-field/1`). A release is not built while a column
-lacks a description. Column names are CAMPFIRE's: `object_id` and
-`spectrum_id` are always names, in every table; a thing's number is `id` in
-its own table and `object_db_id` / `spectrum_db_id` elsewhere. (The export
-rows of `line_fits` and `photometry` use `spectrum_id` / `object_id` for the
-number; the tables rename those two.) In the tables:
+lacks a description. The tables name columns for a reader, the same way in
+every table: `object_id` and `spectrum_id` are numbers, `object_name` and
+`spectrum_name` are names. (The export rows below keep the live names, where
+`id` is the number and `object_id` / `spectrum_id` usually the name; the
+tables rename them, and `z_source_spectrum_id` becomes
+`redshift_auto_spectrum_id`, a photometry row's `id` `match_id`.) In the
+tables:
 
 - a list column is a comma-separated string;
 - the line fits are two tables: `line_fits`, one row per fit, and `lines`,
   one row per fit and emission line with every per-line field (`spectrum_id`,
-  `spectrum_name`, `object_id`, `line`, then flux, equivalent width,
+  `spectrum_name`, `object_name`, `line`, then flux, equivalent width,
   continuum, kinematics, flags, blend and tie fields), a fit's lines in order
   of rest wavelength. They join on `spectrum_id`. The table's columns do not
   depend on which lines a release holds;
@@ -152,7 +154,7 @@ spectra they rest on, including spectra of programs the release does not hold.
 
 | `redshift_source` | meaning |
 |---|---|
-| a spectrum's name (`spectrum_id` of the `spectra` table) | the redshift is that spectrum's automatic redshift, and the spectrum is in the release |
+| a spectrum's name (`spectrum_name` in the `spectra` table; `spectrum_id` in the export rows) | the redshift is that spectrum's automatic redshift, and the spectrum is in the release |
 | `manual` | an inspector set it (typed it, or accepted an automatic value that no current spectrum still carries) |
 | `external` | it cannot be traced to a spectrum in the release: it is the automatic redshift of a spectrum outside the release, or an inspector set it with spectra outside the release in view and no release spectrum's automatic redshift agrees within 1% in (1+z) |
 | empty | the object has no redshift |
