@@ -4,7 +4,9 @@ The export files of a release are JSON Lines (``python/dr-format-v1.md``):
 the format the client and the API merge on, with nested columns. A reader
 gets each table as ECSV instead, which astropy reads with units and types
 (``Table.read(path)``) and which is plain text for everything else. The
-columns of each table are declared once, in ``dr_tables.json``:
+columns of each table are declared once, in ``dr_tables.json``, the release's
+data model (type, unit and description of every column; ``data_model_markdown``
+writes the document a release carries):
 
 * a list column becomes a comma-separated string;
 * line fits are two tables: ``line_fits``, one row per fit, and ``lines``,
@@ -138,21 +140,32 @@ def _infer(values: list) -> str:
     return kinds.pop() if len(kinds) == 1 else 'string'
 
 
+def _columns(spec: dict) -> list[dict]:
+    """The declared columns of a table: ``{name, datatype, unit, description, get}``
+    (``get``: the path the value is read at in an export row)."""
+    out = []
+    for c in spec.get('columns') or []:
+        out.append({'name': c['name'], 'datatype': c['type'], 'unit': c.get('unit'),
+                    'description': c.get('description'), 'get': [c.get('from') or c['name']]})
+    for c in spec.get('extract') or []:
+        out.append({'name': c['name'], 'datatype': c['type'], 'unit': c.get('unit'),
+                    'description': c.get('description'), 'get': list(c['from'])})
+    return out
+
+
 def flatten(stream: str, rows: list[dict]) -> tuple[list[dict], list[list[str]]]:
     """``(columns, cells)``: the columns of *stream*'s table for these rows
-    (``[{name, datatype, unit}]``) and each row's cells as ECSV text."""
+    (``[{name, datatype, unit, description}]``) and each row's cells as ECSV text."""
     spec = schema().get(stream) or {'columns': []}
     if spec.get('explode'):
         rows = _explode(spec, rows)
-    columns = [{'name': c[0], 'datatype': c[1], 'unit': c[2] if len(c) > 2 else None, 'get': None} for c in spec['columns']]
-    for name, path, datatype in spec.get('extract') or []:
-        columns.append({'name': name, 'datatype': datatype, 'unit': None, 'get': list(path)})
+    columns = _columns(spec)
     wide = spec.get('wide')
-    nested = {p[0] for p in ([wide['path']] if wide else []) + [e[1] for e in spec.get('extract') or []]}
-    known = {c['name'] for c in columns} | nested | set(spec.get('drop') or [])
+    known = {c['get'][0] for c in columns} | set(spec.get('drop') or []) | ({wide['path'][0]} if wide else set())
     extra = sorted({k for r in rows for k in r} - known)
-    for name in extra:
-        columns.append({'name': name, 'datatype': _infer([r.get(name) for r in rows]), 'unit': None, 'get': None})
+    for name in extra:       # a column the declaration does not know is kept, undocumented
+        columns.append({'name': name, 'datatype': _infer([r.get(name) for r in rows]), 'unit': None,
+                        'description': None, 'get': [name]})
     if wide:
         order: dict[str, float] = {}
         for r in rows:
@@ -162,19 +175,28 @@ def flatten(stream: str, rows: list[dict]) -> tuple[list[dict], list[list[str]]]
                     order[key] = at
         for key in sorted(order, key=lambda k: (order[k] is None, order[k] or 0, k)):
             for f in wide['fields']:
-                columns.append({'name': f"{key}_{f[0]}", 'datatype': f[1], 'unit': f[2] if len(f) > 2 else None,
-                                'get': [*wide['path'], key, f[0]]})
-    cells = [[_cell(_dig(r, c['get']) if c['get'] else r.get(c['name']), c['datatype']) for c in columns] for r in rows]
-    return [{k: c[k] for k in ('name', 'datatype', 'unit')} for c in columns], cells
+                columns.append({'name': f"{key}_{f['name']}", 'datatype': f['type'], 'unit': f.get('unit'),
+                                'description': f.get('description'), 'get': [*wide['path'], key, f['name']]})
+    cells = [[_cell(_dig(r, c['get']), c['datatype']) for c in columns] for r in rows]
+    return [{k: c[k] for k in ('name', 'datatype', 'unit', 'description')} for c in columns], cells
 
 
 def _json(v) -> str:
     return json.dumps(v, separators=(',', ':'), ensure_ascii=False)
 
 
+def data_model_of(stream: str) -> str | None:
+    """``<model>/<version>`` of the first data model that lists *stream*'s table."""
+    for name, m in (json.loads(SCHEMA_PATH.read_text(encoding='utf-8')).get('_models') or {}).items():
+        key = (schema().get(stream) or {}).get('from') or stream
+        if stream in m['tables'] or key in m['tables']:
+            return f"{name}/{m['version']}"
+    return None
+
+
 def to_ecsv(stream: str, rows: list[dict], meta: dict | None = None) -> str:
     """The ECSV text of *stream*'s table. *meta* goes in the header (the
-    release and table it is)."""
+    release and table it is). Each column carries its unit and description."""
     columns, cells = flatten(stream, rows)
     head = ['# %ECSV 1.0', '# ---', "# delimiter: ','", '# datatype:']
     for c in columns:
@@ -182,12 +204,54 @@ def to_ecsv(stream: str, rows: list[dict], meta: dict | None = None) -> str:
         if c['unit']:
             entry['unit'] = c['unit']
         entry['datatype'] = 'string' if c['datatype'] == 'list' else c['datatype']
+        if c['description']:
+            entry['description'] = c['description']
         head.append('# - ' + _json(entry))
     if meta:
         head.append('# meta: ' + _json(meta))
     head.append('# schema: astropy-2.0')
     head.append(','.join(_quote(c['name']) for c in columns))
     return '\n'.join(head + [','.join(r) for r in cells]) + '\n'
+
+
+def undocumented() -> list[str]:
+    """Declared columns without a description or without an explicit unit
+    (``null`` for a dimensionless one): the build of a release fails on any."""
+    bad = []
+    for table, spec in schema().items():
+        for c in [*(spec.get('columns') or []), *(spec.get('extract') or []), *((spec.get('wide') or {}).get('fields') or [])]:
+            if not (c.get('description') or '').strip() or 'unit' not in c:
+                bad.append(f"{table}.{c.get('name')}")
+        if not (spec.get('description') or '').strip() or not spec.get('key'):
+            bad.append(f"{table} (table description or key)")
+    return bad
+
+
+def data_model_markdown(model: str) -> str:
+    """The data-model document of *model* (``spectroscopy``, ``imaging-field``):
+    every table and column with its type, unit and description. A release
+    carries it (``docs/data-model.md`` of the bundle)."""
+    models = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))['_models']
+    m = models[model]
+    tables = [k for k, v in schema().items() if k in m['tables'] or v.get('from') in m['tables']]
+    out = [f"# Data model: {model}/{m['version']}", '',
+           'Every table of the release, as ECSV (`tables/<table>.ecsv`). An empty field is a missing value. '
+           'A list is a comma-separated string. Tables join on the columns named in each description.', '']
+    for key in tables:
+        spec = schema()[key]
+        out += [f"## {spec['name']}", '', spec['description'], '', f"Key: {', '.join('`' + k + '`' for k in spec['key'])}.", '',
+                '| Column | Type | Unit | Description |', '|---|---|---|---|']
+        cols = [*(spec.get('columns') or []), *(spec.get('extract') or [])]
+        cols += [{**f, 'name': f"<{'band' if key == 'photometry' else 'key'}>_{f['name']}"} for f in (spec.get('wide') or {}).get('fields') or []]
+        for c in cols:
+            desc = c['description']
+            for label, table in (('Values', c.get('values')), ('Bits', c.get('bits'))):
+                if table:
+                    desc += f" {label}: " + '; '.join(f"{k} = {v}" for k, v in table.items()) + '.'
+            typ = 'string (list)' if c['type'] == 'list' else c['type']
+            out.append(f"| `{c['name']}` | {typ} | {c.get('unit') or ''} | {desc.replace('|', '/')} |")
+        out.append('')
+    return '\n'.join(out)
 
 
 def parse_json_lines(data: bytes | str) -> list[dict]:

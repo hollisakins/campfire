@@ -75,7 +75,10 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     root = f'campfire-{TAG}/'
     assert sorted(got) == sorted(root + n for n in (
         'README.md', 'CITATION.txt', 'CITATION.bib', 'release.json', 'download.sh', 'docs/reduction.md', 'nz.png',
-        'tables/objects.ecsv', 'tables/spectra.ecsv', 'tables/files.ecsv'))
+        'docs/data-model.md', 'tables/objects.ecsv', 'tables/spectra.ecsv', 'tables/files.ecsv'))
+    # the data model the tables follow travels with them, and each table names it
+    assert got[root + 'docs/data-model.md'].startswith(b'# Data model: spectroscopy/1')
+    assert b'"data_model":"spectroscopy/1"' in got[root + 'tables/objects.ecsv']
     assert got[root + 'CITATION.txt'] == b'Ada Lovelace (November 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1\n'
     assert got[root + 'README.md'].startswith(b'# What is in it') and got[root + 'nz.png'] == b'PNG'
     assert b'campfire pull spec --all --dr nirspec-v1.0' in got[root + 'download.sh']

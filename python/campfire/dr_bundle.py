@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 from .cite import release_citation
 from .dr import release_label
 from .dr_draft import public_programs
-from .dr_ecsv import derived_tables, parse_json_lines, table_name, to_ecsv
+from .dr_ecsv import data_model_markdown, data_model_of, derived_tables, parse_json_lines, table_name, to_ecsv, undocumented
 from .dr_page import asset_name, page_prefix
 
 PUBLIC_SCOPE = 'public'
@@ -174,6 +174,9 @@ def assemble(release: dict, members: dict[str, bytes]) -> bytes:
 def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     """Everything the bundle holds, read from the database and the bucket."""
     tag = release['tag']
+    missing = undocumented()
+    if missing:       # the release's data model must describe every column it publishes
+        raise BundleError(f"columns without a description or unit in dr_tables.json: {', '.join(missing)}")
     tables = bundle_tables(client, release)
     for t in tables:      # each export file (JSON Lines), written as the ECSV table a reader opens
         data = s3.get_object(Bucket=bucket, Key=t['storage_key'])['Body'].read()
@@ -181,11 +184,12 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
         if want and hashlib.sha256(data).hexdigest() != want:
             raise BundleError(f"{t['storage_key']} does not match the hash the ledger records")
         rows = parse_json_lines(gzip.decompress(data))
-        t['ecsv'] = to_ecsv(t['stream'], rows, {'release': tag, 'table': table_name(t['stream'])}).encode('utf-8')
+        t['ecsv'] = to_ecsv(t['stream'], rows, {'release': tag, 'table': table_name(t['stream']),
+                                               'data_model': data_model_of(t['stream'])}).encode('utf-8')
         t['rows'], t['sha256'] = len(rows), 'sha256:' + hashlib.sha256(t['ecsv']).hexdigest()
         t['derived'] = []
         for key in derived_tables(t['stream']):      # e.g. the emission lines of the line fits, one row each
-            ecsv = to_ecsv(key, rows, {'release': tag, 'table': table_name(key)}).encode('utf-8')
+            ecsv = to_ecsv(key, rows, {'release': tag, 'table': table_name(key), 'data_model': data_model_of(key)}).encode('utf-8')
             t['derived'].append({'stream': key, 'name': f"tables/{table_name(key)}.ecsv", 'ecsv': ecsv,
                                  'rows': sum(1 for line in ecsv.decode('utf-8').split('\n') if line and not line.startswith('#')) - 1,
                                  'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest()})
@@ -209,6 +213,8 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
             members[asset_name(tag, key)] = s3.get_object(Bucket=bucket, Key=key)['Body'].read()
     for t in tables:
         members[t['name']] = t['ecsv']
+    # the data model the tables follow: every column with its type, unit and description
+    members['docs/data-model.md'] = (data_model_markdown('imaging-field' if release.get('field') else 'spectroscopy') + '\n').encode('utf-8')
     return members
 
 

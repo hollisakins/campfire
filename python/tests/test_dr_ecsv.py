@@ -33,7 +33,7 @@ def test_the_emission_lines_are_a_long_table_built_from_the_line_fits():
     assert [(r[names.index('spectrum_id')], r[names.index('line')]) for r in cells] == \
         [('5', 'NeV3426'), ('5', 'Ha'), ('6', 'OIII5007'), ('6', 'unplaced')]
     # the columns are declared, whatever lines the rows hold
-    assert names[:4] == ['spectrum_id', 'spectrum_name', 'object_id', 'line'] and 'Ha_flux' not in names
+    assert names[:4] == ['spectrum_id', 'spectrum_name', 'object_name', 'line'] and 'Ha_flux' not in names
     # the fit table no longer carries the lines
     fit_names = [c['name'] for c in dr_ecsv.flatten('line_fits', _rows('line_fits'))[0]]
     assert 'lines' not in fit_names and not any(n.startswith('Ha_') for n in fit_names)
@@ -56,13 +56,39 @@ def test_astropy_reads_it_with_types_units_and_missing_values(tmp_path):
         if 'rows' in case:
             assert len(t) == len(case['rows'])
     objects = Table.read(tmp_path / 'objects.ecsv')
-    assert str(objects['ra'].unit) == 'deg' and objects['id'].dtype.kind == 'i'
-    assert objects['programs'][0] == 'glass,ember' and objects['last_inspected_by'][0] == 'a "quoted" name'
-    assert objects['n_targets'].mask[1] and objects['field'][1] == '#hash'
+    assert str(objects['ra'].unit) == 'deg' and objects['object_id'].dtype.kind == 'i'
+    assert objects['programs'][0] == 'glass,ember' and objects['n_targets'].mask[1] and objects['field'][1] == '#hash'
+    # the reader's names: the number is object_id, the name object_name; a column carries its description
+    assert objects.colnames[:2] == ['object_id', 'object_name'] and 'last_inspected_by' not in objects.colnames
+    assert objects['redshift_source'].description.startswith('Where the redshift comes from')
     lines = Table.read(tmp_path / 'lines.ecsv')
-    assert len(lines) == 4 and str(lines['wave_rest'].unit) == 'Angstrom'
+    assert len(lines) == 4 and str(lines['wave_rest'].unit) == 'Angstrom' and str(lines['flux'].unit) == 'erg / (s cm2)'
     ha = lines[lines['line'] == 'Ha'][0]
     assert ha['flux'] == 4.2e-20 and ha['spectrum_id'] == 5 and lines['flux_err'].mask[0]
     assert lines[lines['line'] == 'NeV3426']['flags'][0] == 160
     bands = Table.read(tmp_path / 'photometry.ecsv')
     assert bands['flux_unit'][0] == 'uJy' and bands['f444w_flux'][0] == 4.558518 and bands['f444w_flux'].mask[1]
+
+
+def test_every_column_is_documented():
+    # a release's data model: a description and an explicit unit (null when
+    # dimensionless) for every column, a description and a key for every table
+    assert dr_ecsv.undocumented() == []
+
+
+def test_the_data_model_document_lists_every_table_and_column():
+    md = dr_ecsv.data_model_markdown('spectroscopy')
+    assert md.startswith('# Data model: spectroscopy/1')
+    for table in ('objects', 'spectra', 'line_fits', 'lines', 'photometry', 'files'):
+        assert f'\n## {table}\n' in md
+    assert '| `redshift_source` | string |' in md and '| `flux` | float64 | erg / (s cm2) |' in md
+    assert '2048 = resolved' in md and '4 = secure' in md and '`<band>_flux`' in md
+    assert dr_ecsv.data_model_of('lines') == 'spectroscopy/1'
+    assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 1
+
+
+def test_a_column_is_read_from_the_export_key_it_names():
+    columns, cells = dr_ecsv.flatten('spectra', [{'id': 7, 'spectrum_id': 'obs_prism_7', 'object_db_id': 3, 'object_id': 'J1', 'fits_path': 'x'}])
+    row = dict(zip([c['name'] for c in columns], cells[0]))
+    assert (row['spectrum_id'], row['spectrum_name'], row['object_id'], row['object_name']) == ('7', 'obs_prism_7', '3', 'J1')
+    assert 'fits_path' not in row and 'id' not in row

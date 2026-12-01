@@ -112,6 +112,10 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - A reader's tables are ECSV (`dr_ecsv.py`, columns in `dr_tables.json`); the
   JSON Lines export files are for the client and the API. This is the only
   writer: the web app redirects to the tables built here.
+- `dr_tables.json` is the release's data model. Every column needs a
+  description and an explicit `unit` (`null` when dimensionless); a test and
+  the bundle build fail otherwise. Changing what a column means, a key, or a
+  table's row grain is a new data-model version, not an edit.
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes.
 
