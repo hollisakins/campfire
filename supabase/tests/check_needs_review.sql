@@ -154,7 +154,29 @@ BEGIN
   -- Seeding is idempotent: a filled set is never overwritten.
   IF (public.seed_reviewed_spectra(0, 10, ARRAY[a])->>'last_id') IS NOT NULL THEN RAISE EXCEPTION 'seed must not revisit a filled set'; END IF;
 
-  RAISE NOTICE 'OK: needs-review rule (quality 1-3 + membership change only), stamping, triggers and seeding.';
+  -- A sign-off stamps only the spectra the signing-off user can access: a
+  -- member of a proprietary program they do not hold is not in the set, and
+  -- the object stays badged (its members differ from what was reviewed).
+  INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_nr_priv', 'NR priv', false);
+  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES ('zzz_nr_obs_priv', 'zzz_nr_priv', 9402, 'zzz_nr_field');
+  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, has_published_spectrum, object_id)
+  VALUES ('zzz-nr-a9', 'zzz_nr_field', 150.00, 2.0, 'zzz_nr_priv', 'zzz_nr_obs_priv', true, a);
+  INSERT INTO spectra (target_id, grating, fits_path, deploy_status)
+  VALUES ('zzz-nr-a9', 'PRISM', '/tmp/zzz_nr_a9_prism.fits', 'published') RETURNING id INTO new_sid;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0000-00000000bb02', 'role', 'authenticated')::text, true);
+  PERFORM pg_temp.nr_signoff('ZZZ-NR-A', 3);
+  IF new_sid = ANY (pg_temp.nr_reviewed('ZZZ-NR-A')) OR COALESCE(cardinality(pg_temp.nr_reviewed('ZZZ-NR-A')), 0) = 0 THEN
+    RAISE EXCEPTION 'a sign-off must stamp the spectra the user can access and no other, got % (proprietary %)', pg_temp.nr_reviewed('ZZZ-NR-A'), new_sid;
+  END IF;
+  IF NOT pg_temp.nr_flag('ZZZ-NR-A') THEN RAISE EXCEPTION 'a sign-off that could not see every member must leave the badge'; END IF;
+  -- with no user (the service role) every member is stamped, and the badge clears
+  PERFORM set_config('request.jwt.claims', json_build_object('role', 'service_role')::text, true);
+  PERFORM pg_temp.nr_signoff('ZZZ-NR-A', 3);
+  IF NOT (new_sid = ANY (pg_temp.nr_reviewed('ZZZ-NR-A'))) OR pg_temp.nr_flag('ZZZ-NR-A') THEN
+    RAISE EXCEPTION 'a sign-off with no user must stamp every member and clear the badge';
+  END IF;
+
+  RAISE NOTICE 'OK: needs-review rule (quality 1-3 + membership change only), stamping (only what the inspector can access), triggers and seeding.';
 END $$;
 
 -- A non-admin cannot run the seed.

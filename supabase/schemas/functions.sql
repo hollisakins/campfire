@@ -13179,158 +13179,76 @@ GRANT EXECUTE ON FUNCTION public.dr_public_programs(text) TO service_role;
 
 
 -- -----------------------------------------------------------------------------
--- The public projection of a release's objects. A release is public: it must
--- not publish a conclusion whose evidence is not in it, nor attach an
--- inspector's grade to spectra they did not judge. Nothing records which
--- spectrum an inspected redshift came from (only the set in view at sign-off,
--- reviewed_spectrum_ids), so the rule tests agreement, not origin.
---
--- An object is judged here when it has a public spectrum and either
---   * it also has a spectrum of a proprietary program ("mixed"), or
---   * its sign-off set names a spectrum that is not one of its public spectra
---     in the release (a proprietary or revoked spectrum that was in view at
---     sign-off and has since left the object).
--- Every other object is published as frozen.
---
--- For a judged object with an inspected redshift (grades 2 to 4):
---   1. every spectrum in view at sign-off is one of its public spectra:
---      redshift and grade kept (evidence 'public'). A missing or empty set is
---      not this case;
---   2. a public spectrum's own automatic redshift agrees within 1% in (1+z):
---      redshift and grade kept, the agreeing spectrum named as corroborating
---      it (evidence 'corroborated');
---   3. otherwise withheld: no inspected redshift, grade 0 (evidence
---      'withheld').
--- "Impossible" (grade 1) is always kept: the full set of spectra could not
--- decide a redshift, so the public subset cannot either.
--- The automatic redshift and its anchor are the compute_object_redshift_auto
--- rule (as the freeze restates it) over the object's public spectra, so the
--- value is always that of the public spectrum named as its anchor.
-CREATE OR REPLACE FUNCTION public.dr_public_overrides(p_tag text)
-RETURNS TABLE(
-  object_id integer, redshift_auto double precision, z_source_spectrum_id integer,
-  redshift_inspected double precision, redshift_quality integer, redshift double precision,
-  inspected_used_auto boolean, redshift_evidence text, evidence_spectrum_id integer
-)
+-- Where an object's published redshift comes from, as a reader of the release
+-- can trace it. A release publishes the collaboration's redshift and grade as
+-- they stood at the freeze, whichever spectra they rest on; this says whether
+-- the release holds the evidence. p_programs is the set of programs the
+-- release holds (those public at the freeze).
+--   <a spectrum's name>  the redshift is that spectrum's automatic redshift,
+--                        and the spectrum is in the release;
+--   'manual'             an inspector set it (typed it, or accepted an
+--                        automatic value no current spectrum still carries);
+--   'external'           it cannot be traced to a spectrum in the release: it
+--                        is the automatic redshift of a spectrum outside it,
+--                        or an inspector set it with spectra outside the
+--                        release in view and no release spectrum's automatic
+--                        redshift agrees within 1% in (1+z).
+--   NULL                 the object has no redshift, or an automatic one whose
+--                        spectrum cannot be identified.
+-- "Spectra outside the release in view": the sign-off set
+-- (reviewed_spectrum_ids) names a spectrum that is not one of the object's
+-- spectra in the release, or no set is recorded and the object has spectra of
+-- other programs.
+CREATE OR REPLACE FUNCTION public.dr_object_redshift_source(p_tag text, p_object_id integer, p_programs text[])
+RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  WITH pub AS (SELECT dr_public_programs(p_tag) AS slugs),
-  judged_objects AS MATERIALIZED (
-    SELECT o.id, o.redshift_quality AS q, o.redshift AS z_ref,
-           o.inspected_used_auto, o.reviewed_spectrum_ids
-    FROM dr_objects o, pub
-    WHERE o.tag = p_tag AND o.evidence_programs && pub.slugs
-      AND (NOT (o.evidence_programs <@ pub.slugs)
-           OR (o.redshift_quality IN (2, 3, 4)
-               AND EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v
-                           WHERE NOT EXISTS (SELECT 1 FROM dr_spectra rs
-                                             JOIN dr_targets rt ON rt.tag = rs.tag AND rt.target_id = rs.target_id
-                                             WHERE rs.tag = p_tag AND rs.id = v AND rt.object_id = o.id
-                                               AND rs.program_slug = ANY (pub.slugs)))))
+  WITH o AS (
+    SELECT d.redshift::numeric(10,6) AS z, d.redshift_inspected, d.inspected_used_auto, d.reviewed_spectrum_ids,
+           d.z_source_spectrum_id, d.evidence_programs
+    FROM dr_objects d WHERE d.tag = p_tag AND d.id = p_object_id
   ),
-  m AS MATERIALIZED (   -- the public spectra of each judged object
-    SELECT o.id AS obj_id, s.id, s.redshift_auto AS z, s.exposure_time,
-           CASE s.grating
-             WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2
-             WHEN 'G235M' THEN 3 WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5
-             WHEN 'G140H' THEN 6 ELSE 7 END AS prio
-    FROM judged_objects o
-    JOIN dr_targets t ON t.tag = p_tag AND t.object_id = o.id
-    JOIN dr_spectra s ON s.tag = p_tag AND s.target_id = t.target_id
-    CROSS JOIN pub
-    WHERE s.program_slug = ANY (pub.slugs)
+  m AS (   -- the object's frozen spectra; in_release: of a program the release holds
+    SELECT s.id, s.spectrum_id AS name, s.redshift_auto, s.program_slug = ANY (p_programs) AS in_release
+    FROM dr_targets t JOIN dr_spectra s ON s.tag = t.tag AND s.target_id = t.target_id
+    WHERE t.tag = p_tag AND t.object_id = p_object_id
   ),
-  mz AS (SELECT * FROM m WHERE z IS NOT NULL),
-  pz AS (
-    SELECT DISTINCT ON (obj_id) obj_id, z AS prism_z FROM mz WHERE prio = 0
-    ORDER BY obj_id, exposure_time DESC NULLS LAST, id
-  ),
-  base AS (
-    SELECT DISTINCT ON (obj_id) obj_id, id, z FROM mz
-    ORDER BY obj_id, prio, exposure_time DESC NULLS LAST, id
-  ),
-  refined AS (
-    SELECT DISTINCT ON (mz.obj_id) mz.obj_id, mz.id, mz.z
-    FROM mz JOIN pz ON pz.obj_id = mz.obj_id
-    WHERE mz.prio BETWEEN 1 AND 6 AND abs(mz.z - pz.prism_z) / (1.0 + pz.prism_z) < 0.01
-    ORDER BY mz.obj_id, mz.prio, mz.exposure_time DESC NULLS LAST, mz.id
-  ),
-  zsrc AS (
-    SELECT b.obj_id, COALESCE(rf.id, b.id) AS id, COALESCE(rf.z, b.z) AS z
-    FROM base b LEFT JOIN refined rf ON rf.obj_id = b.obj_id
-  ),
-  judged AS (
-    SELECT o.*, zsrc.z AS auto_z, zsrc.id AS auto_id,
-           -- an inspected redshift: a grade 2 to 4 and the redshift it grades
-           (o.q IN (2, 3, 4) AND o.z_ref IS NOT NULL) AS inspected,
-           (COALESCE(cardinality(o.reviewed_spectrum_ids), 0) > 0
-            AND NOT EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v
-                            WHERE NOT EXISTS (SELECT 1 FROM m WHERE m.obj_id = o.id AND m.id = v))) AS all_public,
-           (SELECT c.id FROM mz c
-            WHERE c.obj_id = o.id AND o.z_ref > -1 AND abs(c.z - o.z_ref) / (1.0 + o.z_ref) < 0.01
-            ORDER BY abs(c.z - o.z_ref), c.id LIMIT 1) AS corroborating
-    FROM judged_objects o LEFT JOIN zsrc ON zsrc.obj_id = o.id
-  ),
-  ruled AS (
-    SELECT j.*,
-           CASE WHEN j.q = 1 THEN 'public'
-                WHEN NOT j.inspected THEN NULL
-                WHEN j.all_public THEN 'public'
-                WHEN j.corroborating IS NOT NULL THEN 'corroborated'
-                ELSE 'withheld' END AS evidence
-    FROM judged j
-  ),
-  shaped AS (
-    SELECT r.*,
-           CASE WHEN r.evidence IN ('public', 'corroborated') AND r.q <> 1 THEN r.z_ref END AS out_insp,
-           CASE WHEN r.q = 1 THEN 1
-                WHEN r.evidence IN ('public', 'corroborated') THEN r.q
-                ELSE 0 END AS out_q
-    FROM ruled r
+  f AS (
+    SELECT o.*,
+           -- an automatic value: never inspected, or accepted as it was at sign-off
+           (o.redshift_inspected IS NULL OR o.inspected_used_auto) AS automatic,
+           -- the spectrum that carries exactly this value, the freeze's own choice first
+           -- (objects.redshift keeps six decimals; a spectrum's automatic
+           -- redshift is compared at that precision)
+           (SELECT m.name FROM m WHERE m.in_release AND round(m.redshift_auto::numeric, 6) = o.z
+            ORDER BY (m.id = o.z_source_spectrum_id) DESC, m.id LIMIT 1) AS carried_by,
+           EXISTS (SELECT 1 FROM m WHERE NOT m.in_release AND round(m.redshift_auto::numeric, 6) = o.z) AS carried_outside,
+           EXISTS (SELECT 1 FROM m WHERE m.in_release AND o.z > -1
+                     AND abs(m.redshift_auto - o.z::double precision) / (1.0 + o.z::double precision) < 0.01) AS release_agrees,
+           CASE WHEN COALESCE(cardinality(o.reviewed_spectrum_ids), 0) > 0
+                THEN EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v
+                             WHERE NOT EXISTS (SELECT 1 FROM m WHERE m.in_release AND m.id = v))
+                ELSE NOT (o.evidence_programs <@ p_programs) END AS outside_in_view
+    FROM o
   )
-  SELECT s.id, s.auto_z, s.auto_id, s.out_insp, s.out_q,
-         CASE WHEN s.out_q = 1 THEN NULL ELSE COALESCE(s.out_insp, s.auto_z) END,
-         (s.out_insp IS NOT NULL AND s.inspected_used_auto),
-         s.evidence,
-         CASE WHEN s.evidence = 'corroborated' THEN s.corroborating END
-  FROM shaped s
-  -- an object none of whose public spectra exist is not in the release
-  WHERE EXISTS (SELECT 1 FROM m WHERE m.obj_id = s.id);
+  SELECT CASE
+           WHEN f.z IS NULL THEN NULL
+           WHEN f.automatic AND f.carried_by IS NOT NULL THEN f.carried_by
+           WHEN f.automatic AND f.carried_outside THEN 'external'
+           -- never inspected, and no spectrum carries the value
+           WHEN f.redshift_inspected IS NULL THEN CASE WHEN f.evidence_programs <@ p_programs THEN NULL ELSE 'external' END
+           -- set by an inspector
+           WHEN f.outside_in_view AND NOT f.release_agrees THEN 'external'
+           ELSE 'manual'
+         END
+  FROM f;
 $$;
 
-COMMENT ON FUNCTION public.dr_public_overrides(text) IS 'The public projection of the objects of a release whose inspection may rest on spectra outside it (a proprietary spectrum, or one named at sign-off that is no longer a public spectrum of the object): the redshift, grade and evidence the release gives each, by the evidence rule (inspected redshift kept when every spectrum in view at sign-off is public, or when a public spectrum''s automatic redshift agrees; otherwise withheld; Impossible always kept). Internal to the export functions and the service role.';
+COMMENT ON FUNCTION public.dr_object_redshift_source(text, integer, text[]) IS 'Where a frozen object''s redshift comes from, for a release holding the given programs: the name of the release spectrum whose automatic redshift it is, ''manual'' (set by an inspector), ''external'' (not traceable to a spectrum in the release), or NULL. Internal to the export functions and the service role.';
 
-REVOKE ALL ON FUNCTION public.dr_public_overrides(text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.dr_public_overrides(text) TO service_role;
-
--- The spectra whose line fit a release leaves out. A line fit records the
--- redshift it was made at, in its row and in its files. For a judged object
--- (dr_public_overrides) a fit is published only when that redshift is the one
--- the release publishes for the object (to the six decimals the file's ZUSED
--- keeps): a fit made at a withheld or an earlier redshift is left out, a fit
--- already made at the published one stays. Fits of every other object are
--- published as frozen. Returns every public spectrum of a judged object
--- without a publishable fit, so a fit's file with no row goes too.
-CREATE OR REPLACE FUNCTION public.dr_public_omitted_fits(p_tag text)
-RETURNS TABLE(spectrum_id integer, spectrum_name text)
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT s.id, s.spectrum_id
-  FROM dr_public_overrides(p_tag) ov
-  JOIN dr_targets t ON t.tag = p_tag AND t.object_id = ov.object_id
-  JOIN dr_spectra s ON s.tag = p_tag AND s.target_id = t.target_id
-  WHERE NOT EXISTS (
-    SELECT 1 FROM dr_line_fits f
-    WHERE f.tag = p_tag AND f.spectrum_id = s.id
-      AND ov.redshift IS NOT NULL AND abs(f.z_used - ov.redshift) <= 1e-6);
-$$;
-
-COMMENT ON FUNCTION public.dr_public_omitted_fits(text) IS 'The spectra whose line fit (row and files) a release leaves out: spectra of a judged object (dr_public_overrides) whose fit was not made at the redshift the release publishes for it. Internal to the export functions and the service role.';
-
-REVOKE ALL ON FUNCTION public.dr_public_omitted_fits(text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.dr_public_omitted_fits(text) TO service_role;
+REVOKE ALL ON FUNCTION public.dr_object_redshift_source(text, integer, text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_object_redshift_source(text, integer, text[]) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.dr_export_partitions(p_tag text)
 RETURNS TABLE(stream text, partition text, storage_key text, n_rows bigint)
@@ -13356,7 +13274,6 @@ BEGIN
       UNION ALL
       SELECT 'line_fits', count(*) FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
       WHERE f.tag = p_tag AND s.program_slug = ANY (v_pub)
-        AND f.spectrum_id NOT IN (SELECT x.spectrum_id FROM dr_public_omitted_fits(p_tag) x)
       UNION ALL
       SELECT 'photometry', count(*) FROM dr_catalog_matches ph
       JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id
@@ -13364,8 +13281,6 @@ BEGIN
       UNION ALL
       SELECT 'manifest', count(*) FROM dr_manifest m
       WHERE m.tag = p_tag AND m.component <> 'page' AND m.program_slug = ANY (v_pub)
-        AND NOT (m.product_type LIKE 'nirspec\_lines%'
-                 AND m.spectrum_id IN (SELECT x.spectrum_name FROM dr_public_omitted_fits(p_tag) x))
     ) x WHERE x.n > 0
     UNION ALL
     -- field-level files (no program): one file list per component. The
@@ -13431,31 +13346,23 @@ BEGIN
              'photo_z', o.photo_z, 'photo_z_err_lo', o.photo_z_err_lo, 'photo_z_err_hi', o.photo_z_err_hi,
              'has_photometry', o.has_photometry,
              -- the anchor spectrum's id only when it is one of this program's
-             -- A judged object (ov) is published under the evidence rule
-             -- (dr_public_overrides); every other object as frozen.
-             -- the anchor spectrum's id only when it is one of the file's programs
-             'z_source_spectrum_id', CASE
-               WHEN ov.object_id IS NOT NULL THEN ov.z_source_spectrum_id
-               WHEN EXISTS (
+             -- the automatic redshift's source spectrum, only when it is one of
+             -- the file's programs
+             'z_source_spectrum_id', CASE WHEN EXISTS (
                  SELECT 1 FROM dr_spectra zs
                  JOIN dr_targets zt ON zt.tag = zs.tag AND zt.target_id = zs.target_id
                  WHERE zs.tag = o.tag AND zt.object_id = o.id
                    AND zs.id = o.z_source_spectrum_id AND zs.program_slug = ANY (v_progs)) THEN o.z_source_spectrum_id END,
-             'redshift_auto', CASE WHEN ov.object_id IS NOT NULL THEN ov.redshift_auto ELSE o.redshift_auto END,
-             'redshift_inspected', CASE WHEN ov.object_id IS NOT NULL THEN ov.redshift_inspected ELSE o.redshift_inspected END,
-             'redshift', CASE WHEN ov.object_id IS NOT NULL THEN ov.redshift ELSE o.redshift END,
-             'redshift_quality', CASE WHEN ov.object_id IS NOT NULL THEN ov.redshift_quality ELSE o.redshift_quality END,
-             'inspected_used_auto', CASE WHEN ov.object_id IS NOT NULL THEN ov.inspected_used_auto ELSE o.inspected_used_auto END,
-             -- what the grade rests on: 'public' (the spectra in view were
-             -- public), 'corroborated' (kept because the named public spectrum
-             -- agrees), 'withheld'; null when not inspected
-             'redshift_evidence', CASE WHEN ov.object_id IS NOT NULL THEN ov.redshift_evidence
-                                       WHEN o.redshift_quality >= 1 THEN 'public' END,
-             'redshift_evidence_spectrum_id', ov.evidence_spectrum_id,
-             'last_inspected_at', CASE WHEN ov.redshift_evidence = 'withheld' THEN NULL ELSE o.last_inspected_at END,
-             'last_inspected_by', CASE WHEN ov.redshift_evidence = 'withheld' THEN NULL ELSE o.last_inspected_by END,
+             -- The redshift and grade are the collaboration's, as frozen,
+             -- whichever spectra they rest on; redshift_source says whether the
+             -- file's programs hold the evidence (dr_object_redshift_source).
+             'redshift_auto', o.redshift_auto, 'redshift_inspected', o.redshift_inspected,
+             'redshift', o.redshift, 'redshift_quality', o.redshift_quality,
+             'inspected_used_auto', o.inspected_used_auto,
+             'redshift_source', public.dr_object_redshift_source(p_tag, o.id, v_progs),
+             'last_inspected_at', o.last_inspected_at, 'last_inspected_by', o.last_inspected_by,
              'version', o.version, 'is_active', o.is_active,
-             'needs_review', CASE WHEN ov.redshift_evidence = 'withheld' THEN false ELSE o.needs_review END,
+             'needs_review', o.needs_review,
              -- only this program's spectra among the signed-off set
              -- (a NULL set is passed through as a JSON null)
              'reviewed_spectrum_ids', CASE
@@ -13477,7 +13384,6 @@ BEGIN
       JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
       WHERE s.tag = o.tag AND t.object_id = o.id AND s.program_slug = ANY (v_progs)
     ) agg ON true
-    LEFT JOIN (SELECT x.* FROM dr_public_overrides(p_tag) x WHERE p_partition = 'public') ov ON ov.object_id = o.id
     WHERE o.tag = p_tag AND o.evidence_programs && v_progs
       AND (p_after IS NULL OR o.object_id > p_after)
     ORDER BY o.object_id
@@ -13527,9 +13433,6 @@ BEGIN
     FROM dr_line_fits f
     JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
     WHERE f.tag = p_tag AND s.program_slug = ANY (v_progs)
-      -- a fit made at a redshift the release does not publish is left out
-      AND NOT (p_partition = 'public'
-               AND f.spectrum_id IN (SELECT x.spectrum_id FROM dr_public_omitted_fits(p_tag) x))
       AND (p_after IS NULL OR f.spectrum_id > p_after::integer)
     ORDER BY f.spectrum_id
     LIMIT p_limit;
@@ -13567,9 +13470,6 @@ BEGIN
     WHERE m.tag = p_tag
       -- 'public': the files of the public programs (component files stay their own)
       AND CASE WHEN p_partition = 'public' THEN m.program_slug = ANY (v_progs)
-                 -- the file of a line fit the release leaves out goes with it
-                 AND NOT (m.product_type LIKE 'nirspec\_lines%'
-                          AND m.spectrum_id IN (SELECT x.spectrum_name FROM dr_public_omitted_fits(p_tag) x))
                ELSE COALESCE(m.program_slug, m.component) = p_partition END
       AND (p_after IS NULL OR m.storage_key > p_after)
     ORDER BY m.storage_key

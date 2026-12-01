@@ -125,43 +125,39 @@ Frozen-only fields are added; live-only operational fields (`updated_at`,
 `observations`, `gratings`, `n_targets`, `n_spectra`,
 `max_snr`, `max_exposure_time` (the six scoped to the file program),
 `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, `has_photometry`,
-`z_source_spectrum_id` (the redshift anchor among the object's public spectra),
+`z_source_spectrum_id` (the automatic redshift's source spectrum, when it is one of
+the release's; empty when it is a spectrum outside the release),
 `redshift_auto`, `redshift_inspected`, `redshift`, `redshift_quality`,
-`inspected_used_auto`, `redshift_evidence`, `redshift_evidence_spectrum_id`,
+`inspected_used_auto`, `redshift_source`,
 `last_inspected_at`, `last_inspected_by`, `version`, `is_active` (always
 true), `needs_review`, `reviewed_spectrum_ids` (the public spectra among the
 review state at the freeze). `photo_z*` / `has_photometry` are the live
 cross-match fields as they stood at the freeze.
 
-**Objects whose inspection may rest on spectra outside the release.** An
-object is published as it stood at the freeze, with `redshift_evidence` =
-`public` when it carries a grade, unless it is *judged*: it also has spectra
-from a proprietary program, or its sign-off set names a spectrum that is not
-one of its public spectra in the release (a proprietary or revoked spectrum
-that has since left the object). A judged object is published under the
-evidence rule (`dr_public_overrides`,
-`supabase/tests/check_dr_public_projection.sql`): the release does not publish
-a redshift whose evidence is not in it.
+**Redshift, grade and where they come from.** An object's `redshift`,
+`redshift_inspected`, `redshift_auto`, `redshift_quality` and inspection
+fields are the collaboration's, exactly as they stood at the freeze, whichever
+spectra they rest on, including spectra of programs the release does not hold.
+`redshift_source` says whether the release holds the evidence
+(`dr_object_redshift_source`, `supabase/tests/check_dr_redshift_source.sql`):
 
-| `redshift_evidence` | when | what the row carries |
-|---|---|---|
-| `public` | every spectrum in view at sign-off is one of its public spectra | the inspected redshift and grade, unchanged |
-| `corroborated` | otherwise, and a public spectrum's automatic redshift agrees within 1% in (1+z) | the inspected redshift and grade, unchanged; `redshift_evidence_spectrum_id` names the agreeing spectrum |
-| `withheld` | neither | no inspected redshift, grade 0, the automatic redshift of its public spectra |
-| null | not inspected | the automatic redshift of its public spectra |
+| `redshift_source` | meaning |
+|---|---|
+| a spectrum's name (`spectrum_id` of the `spectra` table) | the redshift is that spectrum's automatic redshift, and the spectrum is in the release |
+| `manual` | an inspector set it (typed it, or accepted an automatic value that no current spectrum still carries) |
+| `external` | it cannot be traced to a spectrum in the release: it is the automatic redshift of a spectrum outside the release, or an inspector set it with spectra outside the release in view and no release spectrum's automatic redshift agrees within 1% in (1+z) |
+| empty | the object has no redshift |
 
-A grade of 1 (no redshift can be determined) is always kept. A sign-off set
-that is missing or empty is not the first case. For a judged object
-`redshift_auto` and `z_source_spectrum_id` are the automatic-redshift rule
-over its public spectra, so the value is always that of the named anchor.
+"Spectra outside the release in view" means the sign-off set names a spectrum
+that is not one of the object's spectra in the release, or no set is recorded
+and the object has spectra of other programs. A reader who wants only
+redshifts they can check against the release's own spectra leaves out
+`external`.
 
-**Line fits follow the published redshift.** A line fit records the redshift
-it was made at (`z_used`; `ZUSED` in its file, to six decimals). For a judged
-object a fit is published only when that redshift is the one the release
-publishes for the object: a fit made at a withheld or an earlier redshift is
-left out of `line_fits`, and its files out of `manifest`; a fit already made
-at the published redshift stays. Fits of every other object are published as
-frozen.
+The program lists, the aggregates, `reviewed_spectrum_ids` and
+`z_source_spectrum_id` describe what is in the release and name its spectra
+only. Every line fit of a public program is published as it stood at the
+freeze.
 
 ### spectra
 

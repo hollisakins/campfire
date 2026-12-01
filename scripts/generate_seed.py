@@ -1656,14 +1656,20 @@ VALUES ('SEED-PROGRAM-ACCESS', {sql_escape(f'Access code scoped to {ANCHOR_PROGR
     return '\n'.join(lines)
 
 
-_MIXED_FIXTURE_SQL = """-- Objects observed by a public and a proprietary program, one per case of the
--- release's evidence rule (dr_public_overrides): a proprietary target is
--- attached to a public object of its field, and the object is given the
--- inspection state of the case. Chosen by query, not by id, so the fixture
--- follows the sampled rows.
+_MIXED_FIXTURE_SQL = """-- Objects observed by a public and a proprietary program, one per kind of
+-- redshift source a release reports (dr_object_redshift_source): a
+-- proprietary target is attached to a public object of its field, and the
+-- object is given the inspection state of the case. Chosen by query, not by
+-- id, so the fixture follows the sampled rows.
+--   external     typed, proprietary spectra in view, no public spectrum agrees
+--   manual       typed, a public spectrum agrees
+--   public_view  typed, signed off with only public spectra in view
+--   impossible   no redshift
+--   accepted     the automatic redshift of a public spectrum, accepted at sign-off
+--   uninspected  the automatic redshift
 DO $$
 DECLARE
-  cases text[] := ARRAY['withheld', 'corroborated', 'all_public', 'impossible', 'tentative', 'uninspected'];
+  cases text[] := ARRAY['external', 'manual', 'public_view', 'impossible', 'accepted', 'uninspected'];
   slugs text[] := ARRAY(SELECT slug FROM public.programs);
   tgt record; obj int; old_obj int; zp double precision; n int := 0; used int[] := '{}';
   dst record; src int; over jsonb;
@@ -1698,21 +1704,21 @@ BEGIN
            n_targets = a.n_targets, n_spectra = a.n_spectra, max_snr = a.max_snr, max_exposure_time = a.max_exposure_time
       FROM public.object_scoped_aggregates(obj, slugs, false) a WHERE o.id = obj;
     UPDATE public.objects o SET
-        redshift_quality = CASE cases[n] WHEN 'impossible' THEN 1 WHEN 'tentative' THEN 2 WHEN 'uninspected' THEN 0 ELSE 4 END,
-        redshift_inspected = CASE cases[n] WHEN 'withheld' THEN zp + 1.5 WHEN 'all_public' THEN zp + 1.5
-                                           WHEN 'corroborated' THEN zp WHEN 'tentative' THEN zp END,
-        inspected_used_auto = false
+        redshift_quality = CASE cases[n] WHEN 'impossible' THEN 1 WHEN 'accepted' THEN 3 WHEN 'uninspected' THEN 0 ELSE 4 END,
+        redshift_inspected = CASE cases[n] WHEN 'external' THEN zp + 1.5 WHEN 'public_view' THEN zp + 1.5
+                                           WHEN 'manual' THEN zp + 0.004 END
+        -- 'accepted' sets a grade and no value: pin_redshift_on_signoff copies
+        -- the automatic redshift and marks it accepted (inspected_used_auto)
       WHERE o.id = obj;
     -- signed off with only the public spectra in view
-    UPDATE public.objects o SET reviewed_spectrum_ids = CASE WHEN cases[n] = 'all_public' THEN ARRAY(
+    UPDATE public.objects o SET reviewed_spectrum_ids = CASE WHEN cases[n] = 'public_view' THEN ARRAY(
         SELECT s.id FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
         JOIN public.programs p ON p.slug = s.program_slug
         WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.id) END
       WHERE o.id = obj;
-    -- The withheld and the corroborated object each get a line fit on a
-    -- public spectrum, made at the object's inspected redshift (a copy of a
-    -- seeded fit): the release leaves the first out and publishes the second.
-    IF cases[n] IN ('withheld', 'corroborated') THEN
+    -- The external and the manual object each get a line fit on a public
+    -- spectrum, made at the object's redshift (a copy of a seeded fit).
+    IF cases[n] IN ('external', 'manual') THEN
       SELECT s.id, s.target_id, s.program_slug, s.observation, s.grating INTO dst
       FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
       JOIN public.programs p ON p.slug = s.program_slug
@@ -1759,7 +1765,7 @@ def generate_proprietary_fixtures_sql(programs: list[dict]) -> str:
         f'UPDATE public.programs SET is_public = FALSE WHERE slug IN ({slugs});',
         '',
         '-- ============================================',
-        '-- 10c. Mixed-program fixtures (objects with public and proprietary spectra, one per case of the release evidence rule)',
+        '-- 10c. Mixed-program fixtures (objects with public and proprietary spectra, one per kind of redshift source)',
         '-- ============================================',
         '',
         _MIXED_FIXTURE_SQL,

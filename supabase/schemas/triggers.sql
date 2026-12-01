@@ -570,8 +570,12 @@ CREATE TRIGGER pin_redshift_on_signoff_trigger
 -- last_inspected_at: the inspect route, "mark as reviewed", admin SQL) record
 -- the published member spectrum ids the inspector saw and clear the badge.
 -- The database computes the set so no client can write a stale one; the
--- column is not in enforce_object_user_update_scope's list, and the trigger
--- is SECURITY DEFINER so a mixed-program object's members are all seen.
+-- column is not in enforce_object_user_update_scope's list. The trigger is
+-- SECURITY DEFINER (it writes a column the user may not), so it narrows the
+-- members itself to the programs the signing-off user can access: the set is
+-- what that inspector could see, never a proprietary spectrum they could not.
+-- A sign-off that leaves members out leaves the object badged for review
+-- (recompute_needs_review compares the set with the published members).
 DROP FUNCTION IF EXISTS public.stamp_reviewed_spectra CASCADE;
 
 CREATE OR REPLACE FUNCTION public.stamp_reviewed_spectra() RETURNS trigger
@@ -587,6 +591,10 @@ BEGIN
             JOIN spectra s ON s.target_id = t.target_id
             WHERE t.object_id = NEW.id
               AND s.deploy_status = 'published'
+              -- only what the signing-off user could see: the function runs
+              -- as its owner, so the member read is not narrowed by RLS. A
+              -- sign-off with no user (service role) stamps every member.
+              AND (auth.uid() IS NULL OR s.program_slug = ANY (public.accessible_program_slugs()))
         ), '{}'::integer[]);
         NEW.needs_review := false;
     END IF;
