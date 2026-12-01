@@ -16,19 +16,31 @@ export const metadata: Metadata = {
   description: 'Stable, citable snapshots of CAMPFIRE data.',
 };
 
-export default async function ReleasesPage() {
+type Scope = 'nirspec' | 'nircam';
+const SCOPE_TITLE: Record<Scope, string> = { nirspec: 'NIRSpec releases', nircam: 'NIRCam releases' };
+
+/** `/releases` lists every release; `?scope=nircam|nirspec` (the instrument
+ * menus) lists one instrument's. */
+export default async function ReleasesPage({ searchParams }: { searchParams: Promise<{ scope?: string | string[] }> }) {
   const principal = await releasePagesPrincipal();
+  const raw = (await searchParams).scope;
+  const scope: Scope | null = raw === 'nirspec' || raw === 'nircam' ? raw : null;
 
   return (
     <div className="container mx-auto px-4 py-12">
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center gap-2 mb-2">
           <Archive className="w-7 h-7 text-primary" />
-          <h1 className="text-3xl font-bold text-text-primary">Data releases</h1>
+          <h1 className="text-3xl font-bold text-text-primary">{scope ? SCOPE_TITLE[scope] : 'Data releases'}</h1>
         </div>
         <p className="text-text-secondary mb-8">Stable, citable snapshots of CAMPFIRE data.</p>
 
-        {principal ? <ReleaseList principal={principal} /> : <SignInPrompt />}
+        {principal ? <ReleaseList principal={principal} scope={scope} /> : <SignInPrompt />}
+        {scope && (
+          <p className="mt-8 text-sm">
+            <Link href="/releases" className="text-primary hover:underline">All releases</Link>
+          </p>
+        )}
       </div>
     </div>
   );
@@ -43,9 +55,10 @@ function SignInPrompt() {
   );
 }
 
-async function ReleaseList({ principal }: { principal: RequestPrincipal }) {
+async function ReleaseList({ principal, scope }: { principal: RequestPrincipal; scope: Scope | null }) {
   // Published only, for admins too: the admin view is /admin/releases.
-  const releases = await listReleases(principal.supabase, { publishedOnly: true });
+  const all = await listReleases(principal.supabase, { publishedOnly: true });
+  const releases = scope ? all.filter((r) => releaseScope(r) === scope) : all;
 
   if (releases.length === 0) {
     return (
@@ -75,13 +88,13 @@ async function ReleaseList({ principal }: { principal: RequestPrincipal }) {
     <div className="space-y-10">
       {nirspec.length > 0 && (
         <section>
-          <GroupTitle>NIRSpec</GroupTitle>
+          {!scope && <GroupTitle>NIRSpec</GroupTitle>}
           <ScopeBlock releases={nirspec} facts={nirspecFacts(nirspec[0])} />
         </section>
       )}
       {fields.length > 0 && (
         <section>
-          <GroupTitle>NIRCam</GroupTitle>
+          {!scope && <GroupTitle>NIRCam</GroupTitle>}
           <div className="space-y-4">
             {fields.map((f) => {
               const versions = byField.get(f)!;

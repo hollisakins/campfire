@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Info } from 'lucide-react';
 import { formatUpdateDate } from '@/lib/updates/format';
 
 export interface VersionOption {
@@ -106,29 +106,30 @@ export function ReleaseSelector({
             {options.map((o) => {
               const active = o.tag === current;
               return (
-                <button key={o.tag} type="button" role="option" aria-selected={active} onClick={() => choose(o.tag)} className={row(active)}>
-                  <span className="flex items-center gap-2 font-medium">
-                    <Check className={`w-3.5 h-3.5 ${active ? '' : 'invisible'}`} />
-                    Release {o.label}
-                  </span>
-                  <span className={aside(active)}>
-                    {o.retired ? 'retired' : o.published ? (o.date ? formatUpdateDate(o.date) : '') : 'not published'}
-                  </span>
-                </button>
+                <div key={o.tag} className="flex items-center gap-0.5">
+                  <button type="button" role="option" aria-selected={active} onClick={() => choose(o.tag)} className={`${row(active)} min-w-0 flex-1`}>
+                    <span className="flex items-center gap-2 font-medium">
+                      <Check className={`w-3.5 h-3.5 ${active ? '' : 'invisible'}`} />
+                      Release {o.label}
+                    </span>
+                    <span className={aside(active)}>
+                      {o.retired ? 'retired' : o.published ? (o.date ? formatUpdateDate(o.date) : '') : 'not published'}
+                    </span>
+                  </button>
+                  {/* what the release is: its page (notes, downloads, citation) */}
+                  <Link
+                    href={`/releases/${encodeURIComponent(o.tag)}`}
+                    onClick={() => setOpen(false)}
+                    aria-label={`About release ${o.label}`}
+                    title={`About release ${o.label}`}
+                    className="shrink-0 rounded-lg p-2 text-text-tertiary transition-colors hover:bg-card-hover hover:text-primary"
+                  >
+                    <Info className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
               );
             })}
           </div>
-          {/* The way back from any release view to what the release is:
-              its page (notes, downloads, citation). */}
-          {current && (
-            <Link
-              href={`/releases/${encodeURIComponent(current)}`}
-              onClick={() => setOpen(false)}
-              className="block border-t border-border px-3.5 py-2 text-xs font-medium text-primary hover:bg-card-hover"
-            >
-              About release {selected?.label ?? current}
-            </Link>
-          )}
           <Link
             href="/releases"
             onClick={() => setOpen(false)}

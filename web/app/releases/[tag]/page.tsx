@@ -52,7 +52,7 @@ export default async function ReleasePage({ params }: Params) {
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="container mx-auto px-4 py-12">
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-3xl mx-auto">
         <Link href="/releases" className="mb-6 inline-flex items-center gap-1 text-sm text-text-secondary hover:text-text-primary">
           <ArrowLeft className="h-4 w-4" /> Data releases
         </Link>
@@ -90,6 +90,64 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
     <div className="grid grid-cols-2 gap-4 rounded-card border border-border bg-card p-5 sm:grid-cols-4">
       {stats.map((s) => <Stat key={s.label} {...s} />)}
     </div>
+  );
+}
+
+const STREAM_LABEL: Record<string, string> = {
+  objects: 'Objects', spectra: 'Spectra', line_fits: 'Line fits', photometry: 'Photometry', manifest: 'File list',
+};
+
+/**
+ * The export files, one group per table. A NIRSpec release has a file per
+ * table and program, far too many to list flat: each table is one line with
+ * its totals, opening to its files. A table with a single file is that file.
+ */
+function DownloadTables({ tag, files }: { tag: string; files: ReleaseDetail['files'] }) {
+  const href = (f: ReleaseDetail['files'][number]) =>
+    `/api/dr/file?tag=${encodeURIComponent(tag)}&stream=${encodeURIComponent(f.stream)}&scope=${encodeURIComponent(f.scope)}`;
+  const groups = new Map<string, ReleaseDetail['files']>();
+  for (const f of files) groups.set(f.stream, [...(groups.get(f.stream) ?? []), f]);
+  const link = 'inline-flex items-center gap-1 text-primary hover:underline';
+  const totals = (fs: ReleaseDetail['files']) => {
+    const rows = fs.reduce((a, f) => a + (f.rows ?? 0), 0);
+    const size = fs.reduce((a, f) => a + (f.size ?? 0), 0);
+    return `${rows.toLocaleString()} rows · ${formatBytes(size)}`;
+  };
+  return (
+    <ul className="divide-y divide-border text-sm">
+      {[...groups.entries()].map(([stream, fs]) => (
+        <li key={stream} className="py-2">
+          {fs.length === 1 ? (
+            <div className="flex flex-wrap items-baseline gap-x-4">
+              <span className="font-medium text-text-primary">{STREAM_LABEL[stream] ?? stream}</span>
+              <span className="text-text-secondary">{totals(fs)}</span>
+              <a href={href(fs[0])} className={`${link} ml-auto`} aria-label={`Download ${stream}`}>
+                <Download className="h-4 w-4" /> Download
+              </a>
+            </div>
+          ) : (
+            <details>
+              <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-4">
+                <span className="font-medium text-text-primary">{STREAM_LABEL[stream] ?? stream}</span>
+                <span className="text-text-secondary">{totals(fs)}</span>
+                <span className="ml-auto text-text-tertiary">{fs.length} files</span>
+              </summary>
+              <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                {fs.map((f) => (
+                  <li key={f.scope} className="flex items-baseline gap-2">
+                    <a href={href(f)} className={`${link} min-w-0`} aria-label={`Download ${stream} ${f.scope}`}>
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate font-mono">{f.scope}</span>
+                    </a>
+                    <span className="ml-auto shrink-0 tabular-nums text-text-tertiary">{formatBytes(f.size)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -183,7 +241,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
       {/* What the release is, in words and figures: after the numbers, so a
           long page does not push them (or Browse) off the screen. */}
       {r.page_md && (
-        <article className="max-w-3xl">
+        <article>
           <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
         </article>
       )}
@@ -199,38 +257,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         ) : files.length === 0 ? (
           <p className="text-sm text-text-secondary">No files for your programs.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase tracking-wide text-text-tertiary">
-                <tr>
-                  <th className="py-2 pr-4 font-medium">Table</th>
-                  <th className="py-2 pr-4 font-medium">Scope</th>
-                  <th className="py-2 pr-4 text-right font-medium">Rows</th>
-                  <th className="py-2 pr-4 text-right font-medium">Size</th>
-                  <th className="py-2 font-medium"><span className="sr-only">Download</span></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {files.map((f) => (
-                  <tr key={`${f.stream}/${f.scope}`}>
-                    <td className="py-2 pr-4 text-text-primary">{f.stream}</td>
-                    <td className="py-2 pr-4 font-mono text-text-secondary">{f.scope}</td>
-                    <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">{f.rows?.toLocaleString() ?? '—'}</td>
-                    <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">{formatBytes(f.size)}</td>
-                    <td className="py-2 text-right">
-                      <a
-                        href={`/api/dr/file?tag=${encodeURIComponent(r.tag)}&stream=${encodeURIComponent(f.stream)}&scope=${encodeURIComponent(f.scope)}`}
-                        className="inline-flex items-center gap-1 text-primary hover:underline"
-                        aria-label={`Download ${f.stream} ${f.scope}`}
-                      >
-                        <Download className="h-4 w-4" />
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DownloadTables tag={r.tag} files={files} />
         )}
         <details className="mt-4 text-sm">
           <summary className="cursor-pointer text-text-secondary">API</summary>

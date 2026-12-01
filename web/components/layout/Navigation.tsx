@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { usePathname, useRouter } from 'next/navigation';
-import { LogOut, User, Shield, Sun, Moon, Monitor, ChevronDown, Github, Menu, X } from 'lucide-react';
+import { LogOut, User, Shield, Sun, Moon, Monitor, ChevronDown, Menu, X } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
@@ -162,27 +162,36 @@ export const Navigation: React.FC = () => {
     return pathname.startsWith(path);
   };
 
-  // Release browsing (P6c-1): the catalog entries keep `?dr=`; Home, Map,
-  // Tags, Releases and Docs are live-only and drop it.
+  // Data releases (P6): behind NEXT_PUBLIC_DR_PAGES until the first real DR
+  const releases = drPagesInNav(drPagesMode(), {
+    signedIn: !!user,
+    isAdmin: !!userProfile?.is_admin,
+    isLinkAccount,
+  });
+
+  // Two instruments, the map, the docs. A release has one scope, so each
+  // instrument's menu holds its own releases; the page of every release, like
+  // everything else that is not a primary destination, is in the footer. The
+  // wordmark is the home link. Release browsing (P6c-1): the NIRSpec catalog
+  // entries keep `?dr=`; everything else is live-only and drops it.
   const navLinks: NavLink[] = [
-    { href: '/', label: 'Home' },
-    { href: '/nircam', label: 'NIRCam' },
+    releases
+      ? {
+          href: '/nircam', label: 'NIRCam', children: [
+            { href: '/nircam', label: 'Fields' },
+            { href: '/releases?scope=nircam', label: 'Releases' },
+          ],
+        }
+      : { href: '/nircam', label: 'NIRCam' },
     {
       href: withDr('/nirspec', nirspecTag), label: 'NIRSpec', children: [
         { href: withDr('/nirspec', nirspecTag), label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
         { href: withDr('/nirspec/metadata', nirspecTag), label: 'Metadata' },
+        ...(releases ? [{ href: '/releases?scope=nirspec', label: 'Releases' }] : []),
       ],
     },
     { href: '/map', label: 'Map' },
-    // Data releases (P6): behind NEXT_PUBLIC_DR_PAGES until the first real DR
-    ...(drPagesInNav(drPagesMode(), {
-      signedIn: !!user,
-      isAdmin: !!userProfile?.is_admin,
-      isLinkAccount,
-    })
-      ? [{ href: '/releases', label: 'Releases' }]
-      : []),
     { href: '/docs', label: 'Docs' },
   ];
 
@@ -232,7 +241,7 @@ export const Navigation: React.FC = () => {
           <div className="hidden md:flex items-center space-x-8">
             {navLinks.map((link) =>
               link.children ? (
-                <NavDropdown key={link.href} link={link} isActive={isActive(link.href)} />
+                <NavDropdown key={link.label} link={link} isActive={isActive(link.href.split('?')[0])} />
               ) : (
                 <Link
                   key={link.href}
@@ -259,18 +268,6 @@ export const Navigation: React.FC = () => {
             >
               <ThemeIcon className="w-4 h-4" />
             </button>
-
-            {/* GitHub */}
-            <a
-              href="https://github.com/hollisakins/campfire"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center text-sm text-header-muted hover:text-header-foreground transition-colors"
-              aria-label="View on GitHub"
-              title="View on GitHub"
-            >
-              <Github className="w-4 h-4" />
-            </a>
 
             {/* User Menu */}
             {user ? (
@@ -334,7 +331,7 @@ export const Navigation: React.FC = () => {
           <div className="md:hidden mt-4 pt-4 border-t border-header-border space-y-1">
             {navLinks.map((link) =>
               link.children ? (
-                <div key={link.href}>
+                <div key={link.label}>
                   {link.children.map((child, i) => (
                     <Link
                       key={child.href}
@@ -372,14 +369,6 @@ export const Navigation: React.FC = () => {
               ) : (
                 <SignInLink className={mobileLinkClass(false)}>Sign In</SignInLink>
               )}
-              <a
-                href="https://github.com/hollisakins/campfire"
-                target="_blank"
-                rel="noopener noreferrer"
-                className={mobileLinkClass(false)}
-              >
-                <span className="flex items-center gap-2"><Github className="w-4 h-4" /> GitHub</span>
-              </a>
             </div>
           </div>
         )}
