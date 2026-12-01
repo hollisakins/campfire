@@ -48,9 +48,17 @@ describe('GET /api/dr/table', () => {
     expect(read).toEqual([]);
   });
 
-  it('the file list is the manifest stream', async () => {
-    const res = await get('tag=nirspec-v1.0&stream=manifest');
-    expect(res.headers.get('location')).toContain('nirspec-v1.0_files.ecsv.gz');
+  it('the file list answers to its table name and to its stream name', async () => {
+    for (const name of ['files', 'manifest']) {
+      const res = await get(`tag=nirspec-v1.0&stream=${name}`);
+      expect(res.headers.get('location')).toContain('nirspec-v1.0_files.ecsv.gz');
+    }
+  });
+
+  it('the emission lines are their own table', async () => {
+    release = { tag: 'nirspec-v1.0', components: ['nirspec'], bundle: { tables: { lines: table('lines') } } };
+    const res = await get('tag=nirspec-v1.0&stream=lines');
+    expect(res.headers.get('location')).toContain('nirspec-v1.0_lines.ecsv.gz');
   });
 
   it('is not found for a table the release was not built with, an unknown table, a bad tag or a hidden release', async () => {

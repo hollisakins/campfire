@@ -1,5 +1,5 @@
 {
-  "_comment": "The columns of a release's downloadable tables (ECSV). Source of truth; mirrored at web/lib/dr-tables.json (python/tests/test_dr_ecsv.py fails on drift). Read by python/campfire/dr_ecsv.py and web/lib/dr-ecsv.ts, which must stay in step. A column is [name, datatype, unit?]; datatype 'list' is written as a comma-separated string. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names columns left out.",
+  "_comment": "The columns of a release's downloadable tables (ECSV). Source of truth; mirrored at web/lib/dr-tables.json (python/tests/test_dr_ecsv.py fails on drift). Read by python/campfire/dr_ecsv.py and web/lib/dr-ecsv.ts, which must stay in step. A column is [name, datatype, unit?]; datatype 'list' is written as a comma-separated string. 'wide' spreads a nested object into <key>_<field> columns; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; 'extract' lifts one nested value into a column; 'drop' names columns left out.",
   "objects": {
     "name": "objects",
     "columns": [
@@ -42,16 +42,23 @@
       ["spectrum_hash", "string"], ["spectrum_science_hash", "string"],
       ["stale_redshift", "bool"], ["stale_spectrum", "bool"]
     ],
-    "wide": {
-      "path": ["lines"], "order_by": "wave_rest",
-      "fields": [
-        ["flux", "float64"], ["flux_err", "float64"], ["snr", "float64"],
-        ["ew_rest", "float64"], ["ew_rest_err", "float64"], ["cont", "float64"], ["cont_err", "float64"],
-        ["dv", "float64", "km/s"], ["dv_err", "float64", "km/s"],
-        ["sigma_v", "float64", "km/s"], ["sigma_v_err", "float64", "km/s"],
-        ["wave_obs", "float64", "um"], ["flags", "int64"]
-      ]
-    }
+    "drop": ["lines"]
+  },
+  "lines": {
+    "name": "lines",
+    "from": "line_fits",
+    "explode": {"path": ["lines"], "key": "line", "order_by": "wave_rest", "carry": ["spectrum_id", "spectrum_name", "object_id"]},
+    "columns": [
+      ["spectrum_id", "int64"], ["spectrum_name", "string"], ["object_id", "string"],
+      ["line", "string"], ["label", "string"], ["component", "string"],
+      ["wave_rest", "float64", "Angstrom"], ["wave_obs", "float64", "um"],
+      ["flux", "float64"], ["flux_err", "float64"], ["snr", "float64"],
+      ["ew_rest", "float64"], ["ew_rest_err", "float64"], ["cont", "float64"], ["cont_err", "float64"],
+      ["dv", "float64", "km/s"], ["dv_err", "float64", "km/s"],
+      ["sigma_v", "float64", "km/s"], ["sigma_v_err", "float64", "km/s"], ["sigma_lsf_kms", "float64", "km/s"],
+      ["flags", "int64"], ["complex", "int64"], ["blend_into", "string"], ["tied_to", "string"], ["members", "list"],
+      ["chi2", "float64"], ["dof", "int64"], ["npix", "int64"]
+    ]
   },
   "photometry": {
     "name": "photometry",

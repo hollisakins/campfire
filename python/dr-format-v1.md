@@ -94,10 +94,12 @@ once with the release; the release page redirects to that file. The columns
 are declared in `campfire/dr_tables.json`:
 
 - a list column is a comma-separated string;
-- `line_fits` has one set of columns per emission line (`<line>_flux`,
-  `_flux_err`, `_snr`, `_ew_rest`, `_ew_rest_err`, `_cont`, `_cont_err`, `_dv`,
-  `_dv_err`, `_sigma_v`, `_sigma_v_err`, `_wave_obs`, `_flags`), lines in order
-  of rest wavelength; the remaining per-line fields stay in the export file;
+- the line fits are two tables: `line_fits`, one row per fit, and `lines`,
+  one row per fit and emission line with every per-line field (`spectrum_id`,
+  `spectrum_name`, `object_id`, `line`, then flux, equivalent width,
+  continuum, kinematics, flags, blend and tie fields), a fit's lines in order
+  of rest wavelength. They join on `spectrum_id`. The table's columns do not
+  depend on which lines a release holds;
 - `photometry` has `<band>_flux` and `<band>_flux_err` per band and a
   `flux_unit` column;
 - a missing value is an empty field; a column the declaration does not know
@@ -106,9 +108,8 @@ are declared in `campfire/dr_tables.json`:
 `campfire dr bundle` writes each table of the `public` files this way into the
 bundle (`tables/<table>.ecsv`) and uploads it on its own
 (`dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz`, recorded in
-`dr_releases.bundle.tables`). The release page redirects a reader of public
-data to that file, and builds the same table on request for a reader who also
-holds proprietary programs, from the merged rows.
+`dr_releases.bundle.tables`). The release page redirects every reader to that
+file.
 
 ## Row shapes
 

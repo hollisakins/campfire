@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 from .cite import release_citation
 from .dr import release_label
 from .dr_draft import public_programs
-from .dr_ecsv import parse_json_lines, table_name, to_ecsv
+from .dr_ecsv import derived_tables, parse_json_lines, table_name, to_ecsv
 from .dr_page import asset_name, page_prefix
 
 PUBLIC_SCOPE = 'public'
@@ -183,6 +183,13 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
         rows = parse_json_lines(gzip.decompress(data))
         t['ecsv'] = to_ecsv(t['stream'], rows, {'release': tag, 'table': table_name(t['stream'])}).encode('utf-8')
         t['rows'], t['sha256'] = len(rows), 'sha256:' + hashlib.sha256(t['ecsv']).hexdigest()
+        t['derived'] = []
+        for key in derived_tables(t['stream']):      # e.g. the emission lines of the line fits, one row each
+            ecsv = to_ecsv(key, rows, {'release': tag, 'table': table_name(key)}).encode('utf-8')
+            t['derived'].append({'stream': key, 'name': f"tables/{table_name(key)}.ecsv", 'ecsv': ecsv,
+                                 'rows': sum(1 for line in ecsv.decode('utf-8').split('\n') if line and not line.startswith('#')) - 1,
+                                 'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest()})
+    tables = [x for t in tables for x in (t, *t.pop('derived'))]
     cite = release_citation(release)
     programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {

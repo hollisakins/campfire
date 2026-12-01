@@ -95,30 +95,25 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
   );
 }
 
-const STREAM_LABEL: Record<string, string> = {
-  objects: 'Objects', spectra: 'Spectra', line_fits: 'Line fits', photometry: 'Photometry', manifest: 'File list',
-};
-
-/** What each table is called in file names (`campfire.dr_ecsv.table_name`). */
-const TABLE_FILE: Record<string, string> = { manifest: 'files' };
+/** The tables a release may carry, in the order they are listed (`python/campfire/dr_tables.json`). */
+const TABLES: [string, string][] = [
+  ['objects', 'Objects'], ['spectra', 'Spectra'], ['line_fits', 'Line fits'], ['lines', 'Emission lines'],
+  ['photometry', 'Photometry'], ['files', 'File list'],
+];
 
 /** The release's tables, one line each, downloaded as ECSV (/api/dr/table). */
-function DownloadTables({ tag, files, prebuilt }: {
-  tag: string; files: ReleaseDetail['files']; prebuilt: ReturnType<typeof releaseTables>;
-}) {
+function DownloadTables({ tag, prebuilt }: { tag: string; prebuilt: ReturnType<typeof releaseTables> }) {
   const t = encodeURIComponent(tag);
-  const streams = [...new Set(files.map((f) => f.stream))].filter((s) => prebuilt[TABLE_FILE[s] ?? s]);
   return (
     <ul className="divide-y divide-border text-sm">
-      {streams.map((stream) => {
-        const label = STREAM_LABEL[stream] ?? stream;
-        const size = prebuilt[TABLE_FILE[stream] ?? stream]?.size ?? null;
+      {TABLES.filter(([table]) => prebuilt[table]).map(([table, label]) => {
+        const size = prebuilt[table]?.size ?? null;
         return (
-          <li key={stream} className="flex flex-wrap items-baseline gap-x-4 py-2">
+          <li key={table} className="flex flex-wrap items-baseline gap-x-4 py-2">
             <span className="font-medium text-text-primary">{label}</span>
             {size != null && <span className="text-text-secondary">{formatBytes(size)}</span>}
             <a
-              href={`/api/dr/table?tag=${t}&stream=${encodeURIComponent(stream)}`}
+              href={`/api/dr/table?tag=${t}&stream=${encodeURIComponent(table)}`}
               className="ml-auto inline-flex items-center gap-1 text-primary hover:underline"
               aria-label={`Download ${label}`}
             >
@@ -264,7 +259,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         ) : files.length === 0 ? (
           <p className="text-sm text-text-secondary">No files.</p>
         ) : (
-          <DownloadTables tag={r.tag} files={files} prebuilt={releaseTables(r.bundle, r.tag)} />
+          <DownloadTables tag={r.tag} prebuilt={releaseTables(r.bundle, r.tag)} />
         )}
         <details className="mt-4 text-sm">
           <summary className="cursor-pointer text-text-secondary">API</summary>

@@ -7,9 +7,11 @@ gets each table as ECSV instead, which astropy reads with units and types
 columns of each table are declared once, in ``dr_tables.json``:
 
 * a list column becomes a comma-separated string;
-* line fits get one set of columns per emission line (``<line>_flux``, ...),
-  lines in order of rest wavelength; photometry one set per band
-  (``<band>_flux``, ``<band>_flux_err``), empty where a row lacks the band;
+* line fits are two tables: ``line_fits``, one row per fit, and ``lines``,
+  one row per fit and emission line (a long table: its columns do not depend
+  on which lines the release happens to hold);
+* photometry gets one set of columns per band (``<band>_flux``,
+  ``<band>_flux_err``), empty where a row lacks the band;
 * a column the declaration does not know is kept, after the declared ones.
 
 This is the only writer: the tables are built once with the release and the
@@ -35,6 +37,29 @@ def schema() -> dict:
 def table_name(stream: str) -> str:
     """The name a table goes by in file names (the manifest is ``files``)."""
     return (schema().get(stream) or {}).get('name') or stream
+
+
+def derived_tables(stream: str) -> list[str]:
+    """The tables built from *stream*'s rows besides its own (``lines`` from
+    ``line_fits``)."""
+    return [k for k, v in schema().items() if isinstance(v, dict) and v.get('from') == stream]
+
+
+def _explode(spec: dict, rows: list[dict]) -> list[dict]:
+    """One row per entry of the nested object at ``explode.path``: the entry's
+    fields, its key, and the parent row's ``carry`` columns. Entries in order
+    of ``order_by`` (missing last), then key."""
+    ex = spec['explode']
+    out = []
+    for r in rows:
+        entries = _dig(r, ex['path']) or {}
+        def at(k):
+            v = entries[k].get(ex['order_by']) if ex.get('order_by') and isinstance(entries[k], dict) else None
+            return (v is None, v or 0, k)
+        for k in sorted(entries, key=at):
+            entry = entries[k] if isinstance(entries[k], dict) else {}
+            out.append({**entry, **{c: r.get(c) for c in ex.get('carry') or []}, ex['key']: k})
+    return out
 
 
 def format_number(x) -> str:
@@ -117,6 +142,8 @@ def flatten(stream: str, rows: list[dict]) -> tuple[list[dict], list[list[str]]]
     """``(columns, cells)``: the columns of *stream*'s table for these rows
     (``[{name, datatype, unit}]``) and each row's cells as ECSV text."""
     spec = schema().get(stream) or {'columns': []}
+    if spec.get('explode'):
+        rows = _explode(spec, rows)
     columns = [{'name': c[0], 'datatype': c[1], 'unit': c[2] if len(c) > 2 else None, 'get': None} for c in spec['columns']]
     for name, path, datatype in spec.get('extract') or []:
         columns.append({'name': name, 'datatype': datatype, 'unit': None, 'get': list(path)})

@@ -13,11 +13,30 @@ def _fixture():
     return json.loads(FIXTURE.read_text(encoding='utf-8'))
 
 
-@pytest.mark.parametrize('stream', ['objects', 'spectra', 'line_fits', 'photometry', 'manifest'])
-def test_the_text_is_the_one_the_web_writer_is_pinned_to(stream):
-    case = _fixture()[stream]
-    meta = {'release': 'nirspec-v1.0', 'table': dr_ecsv.table_name(stream)}
-    assert dr_ecsv.to_ecsv(stream, case['rows'], meta) == case['ecsv']
+def _rows(table):
+    """The rows a table is written from (its stream's; `lines` is built from the line fits)."""
+    cases = _fixture()
+    return cases[cases[table].get('from', table)]['rows']
+
+
+@pytest.mark.parametrize('table', ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'manifest'])
+def test_the_text_is_pinned(table):
+    meta = {'release': 'nirspec-v1.0', 'table': dr_ecsv.table_name(table)}
+    assert dr_ecsv.to_ecsv(table, _rows(table), meta) == _fixture()[table]['ecsv']
+
+
+def test_the_emission_lines_are_a_long_table_built_from_the_line_fits():
+    assert dr_ecsv.derived_tables('line_fits') == ['lines'] and dr_ecsv.derived_tables('objects') == []
+    columns, cells = dr_ecsv.flatten('lines', _rows('lines'))
+    names = [c['name'] for c in columns]
+    # one row per fit and line, in order of rest wavelength within a fit, a line without one last
+    assert [(r[names.index('spectrum_id')], r[names.index('line')]) for r in cells] == \
+        [('5', 'NeV3426'), ('5', 'Ha'), ('6', 'OIII5007'), ('6', 'unplaced')]
+    # the columns are declared, whatever lines the rows hold
+    assert names[:4] == ['spectrum_id', 'spectrum_name', 'object_id', 'line'] and 'Ha_flux' not in names
+    # the fit table no longer carries the lines
+    fit_names = [c['name'] for c in dr_ecsv.flatten('line_fits', _rows('line_fits'))[0]]
+    assert 'lines' not in fit_names and not any(n.startswith('Ha_') for n in fit_names)
 
 
 def test_numbers_are_written_as_javascript_writes_them():
@@ -33,12 +52,17 @@ def test_astropy_reads_it_with_types_units_and_missing_values(tmp_path):
         path = tmp_path / f'{stream}.ecsv'
         path.write_text(case['ecsv'], encoding='utf-8')
         t = Table.read(path)
-        assert len(t) == len(case['rows']) and t.meta['release'] == 'nirspec-v1.0'
+        assert t.meta['release'] == 'nirspec-v1.0'
+        if 'rows' in case:
+            assert len(t) == len(case['rows'])
     objects = Table.read(tmp_path / 'objects.ecsv')
     assert str(objects['ra'].unit) == 'deg' and objects['id'].dtype.kind == 'i'
     assert objects['programs'][0] == 'glass,ember' and objects['last_inspected_by'][0] == 'a "quoted" name'
     assert objects['n_targets'].mask[1] and objects['field'][1] == '#hash'
-    lines = Table.read(tmp_path / 'line_fits.ecsv')
-    assert lines['Ha_flux'][0] == 4.2e-20 and lines['Ha_flux'].mask[1] and lines['NeV3426_flags'][0] == 160
+    lines = Table.read(tmp_path / 'lines.ecsv')
+    assert len(lines) == 4 and str(lines['wave_rest'].unit) == 'Angstrom'
+    ha = lines[lines['line'] == 'Ha'][0]
+    assert ha['flux'] == 4.2e-20 and ha['spectrum_id'] == 5 and lines['flux_err'].mask[0]
+    assert lines[lines['line'] == 'NeV3426']['flags'][0] == 160
     bands = Table.read(tmp_path / 'photometry.ecsv')
     assert bands['flux_unit'][0] == 'uJy' and bands['f444w_flux'][0] == 4.558518 and bands['f444w_flux'].mask[1]

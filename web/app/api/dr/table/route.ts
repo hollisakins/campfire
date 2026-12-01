@@ -10,9 +10,11 @@ import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
-/** What a table is called in file names (`campfire.dr_ecsv.table_name`). */
+/** The tables a release may carry (`python/campfire/dr_tables.json`), by the
+ * name asked for; `manifest` is the file list's stream name. */
 const TABLE_NAME: Record<string, string> = {
-  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', photometry: 'photometry', manifest: 'files',
+  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines', photometry: 'photometry',
+  files: 'files', manifest: 'files',
 };
 
 /**
