@@ -41,6 +41,11 @@ from .dr import release_label
 from .dr_page import asset_name, page_prefix
 
 PUBLIC_SCOPE = 'public'
+#: How the client is installed today: from the repository (it is not on PyPI,
+#: and neither is campfire-layout, which it needs).
+_REPO = 'git+https://github.com/hollisakins/campfire.git'
+INSTALL = (f'pip install "campfire-layout @ {_REPO}#subdirectory=layout" '
+           f'"campfire @ {_REPO}#subdirectory=python"')
 #: export stream -> file name under tables/
 TABLE_NAMES = {'objects': 'objects', 'spectra': 'spectra', 'line_fits': 'line_fits',
                'photometry': 'photometry', 'manifest': 'files'}
@@ -99,14 +104,15 @@ def download_script(release: dict) -> str:
 # {release_label(release)}: download every product of the release.
 #
 # Needs the CAMPFIRE client (Python 3.11+) and an account on the portal:
-#     pip install campfire
+#     {INSTALL}
 #     campfire login
 #
 # Files land under $CAMPFIRE_ROOT/dr/{tag}/ (set CAMPFIRE_ROOT to choose where),
 # each checked against the hash in tables/files.jsonl.gz. Re-running resumes.
 set -e
 if ! command -v campfire >/dev/null 2>&1; then
-    echo "The CAMPFIRE client is not installed. Run: pip install campfire" >&2
+    echo "The CAMPFIRE client is not installed. Run:" >&2
+    echo '    {INSTALL}' >&2
     exit 1
 fi
 exec {pull} "$@"

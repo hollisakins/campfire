@@ -4891,8 +4891,6 @@ VALUES ('22222222-2222-2222-2222-222222222222', 'uncover');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('22222222-2222-2222-2222-222222222222', 'venus');
 INSERT INTO public.user_program_access (user_id, program_slug)
-VALUES ('33333333-3333-3333-3333-333333333333', 'c3po');
-INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'canucs');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'capers');
@@ -4944,8 +4942,6 @@ INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'silverbullet');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'snake_ls1_ddt');
-INSERT INTO public.user_program_access (user_id, program_slug)
-VALUES ('33333333-3333-3333-3333-333333333333', 'spurs');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'thrils');
 INSERT INTO public.user_program_access (user_id, program_slug)
@@ -5407,6 +5403,12 @@ INSERT INTO public.access_codes (code, description, grants_all_programs, is_acti
 VALUES ('CAMPFIRE-DEV', 'Development access code - grants all programs', TRUE, TRUE, '11111111-1111-1111-1111-111111111111');
 INSERT INTO public.access_codes (code, description, grants_all_programs, program_slugs, is_active, created_by)
 VALUES ('SEED-PROGRAM-ACCESS', 'Access code scoped to castellano3073', FALSE, ARRAY['castellano3073'], TRUE, '11111111-1111-1111-1111-111111111111');
+
+-- ============================================
+-- 10b. Proprietary fixtures (public data, flagged proprietary locally; viewer@ is not a member)
+-- ============================================
+
+UPDATE public.programs SET is_public = FALSE WHERE slug IN ('c3po', 'spurs');
 
 -- ============================================
 -- 11. Materialized View Refresh

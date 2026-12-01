@@ -186,6 +186,12 @@ SYNTHETIC_UUIDS = (ADMIN_UUID, USER_UUID, VIEWER_UUID, LINK_OBS_UUID, LINK_REVOK
 # control, all in this program.
 ANCHOR_PROGRAM = 'castellano3073'
 
+# Programs the seed marks proprietary (after inserting them as the public
+# programs they are in production), so the local site and the data-release
+# fixtures exercise access control: admin@ and user@ are members, viewer@ is
+# not. The data is public; only the local flag changes.
+PROPRIETARY_FIXTURES = ('c3po', 'spurs')
+
 # Synthetic deployments (published rows for observations that have none, the
 # draft and the revoked lifecycle fixtures) are numbered from here: above
 # production's id space, so a production foreign key (fields / storage rows)
@@ -1430,6 +1436,8 @@ def generate_user_program_access_sql(programs: list[dict], guard: PublicGuard) -
 
     for user_id in (ADMIN_UUID, USER_UUID, VIEWER_UUID):
         for p in programs:
+            if user_id == VIEWER_UUID and p['slug'] in PROPRIETARY_FIXTURES:
+                continue
             guard.slug(p['slug'], f"program access to {p['slug']!r}")
             lines.append(f"""INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ({sql_escape(user_id)}, {sql_escape(p['slug'])});""")
@@ -1646,6 +1654,25 @@ VALUES ('SEED-PROGRAM-ACCESS', {sql_escape(f'Access code scoped to {ANCHOR_PROGR
 
     lines.append('')
     return '\n'.join(lines)
+
+
+def generate_proprietary_fixtures_sql(programs: list[dict]) -> str:
+    """Mark PROPRIETARY_FIXTURES proprietary (triggers carry is_public to
+    their rows). Emitted before the matview refresh and the release fixtures,
+    so both see it."""
+    have = {p['slug'] for p in programs}
+    missing = [s for s in PROPRIETARY_FIXTURES if s not in have]
+    if missing:
+        raise SystemExit(f"proprietary fixture programs not in the sample: {missing}")
+    slugs = ', '.join(sql_escape(s) for s in PROPRIETARY_FIXTURES)
+    return '\n'.join([
+        '-- ============================================',
+        '-- 10b. Proprietary fixtures (public data, flagged proprietary locally; viewer@ is not a member)',
+        '-- ============================================',
+        '',
+        f'UPDATE public.programs SET is_public = FALSE WHERE slug IN ({slugs});',
+        '',
+    ])
 
 
 _DR_FIXTURE_SQL = """INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
@@ -2018,6 +2045,7 @@ SET search_path TO public, auth, extensions;
         targets, target_to_object_db_id, objects_by_db_id,
     ))
     sql_parts.append(generate_access_codes_sql(guard))
+    sql_parts.append(generate_proprietary_fixtures_sql(programs))
     sql_parts.append(generate_dr_fixture_sql())
     sql_parts.append(generate_sequence_resets(
         targets, spectra, comments, flag_entries, cross_matched_objects,

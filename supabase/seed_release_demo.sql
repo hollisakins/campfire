@@ -74,24 +74,23 @@ The method as of this release: [NIRCam Pipeline](docs/reduction).
 - Placeholder: the source mask is conservative around the cluster core.
 $md$ WHERE tag = 'a2744-v0.1';
 
-UPDATE dr_releases SET page_md = $md$
+-- The numbers and the program table are computed from the frozen rows, as
+-- `campfire dr release` drafts them: the public programs only (the page is
+-- public), each linked to the release's own view of the metadata pages.
+UPDATE dr_releases r SET page_md = replace(replace(replace(replace(replace($md$
 > Example text for the local dev build. The counts are the seed release's real contents; the prose is placeholder.
 
 ## What is in this release
 
-163 spectra of 101 objects from **31 programs** and 41 observations, with redshifts, quality flags and emission-line fits for the spectra inspected so far.
+__SPECTRA__ spectra of __OBJECTS__ objects from **__PROGRAMS__ programs** and __OBSERVATIONS__ observations, with redshifts, quality flags and emission-line fits for the spectra inspected so far.
 
 The largest contributions:
 
-| Program | Spectra |
-|---|---|
-| GLASS | 15 |
-| SPURS | 15 |
-| GTO WIDE | 12 |
-| C3PO | 10 |
-| JADES | 9 |
+| Program | Spectra | Observations |
+|---|---|---|
+__ROWS__
 
-The full list of programs and observations is on the [metadata page](/nirspec/metadata).
+Every program and observation of the release: [metadata](/nirspec/metadata?dr=DR-seed).
 
 ## Photometry
 
@@ -100,7 +99,25 @@ Objects are cross-matched to six photometric catalogs, frozen with the release: 
 ## Reduction
 
 Placeholder: one paragraph on the pipeline version, the CRDS context and what is new in the reduction. The method as of this release: [reduction](docs/reduction), [files](docs/files), [redshift quality](docs/redshift-quality), [flags](docs/flags).
-$md$ WHERE tag = 'DR-seed';
+$md$,
+  '__SPECTRA__', (r.counts->'public'->>'spectra')), '__OBJECTS__', (r.counts->'public'->>'objects')),
+  '__PROGRAMS__', (r.counts->'public'->>'programs')), '__OBSERVATIONS__', pub.n_observations::text),
+  '__ROWS__', pub.table_rows)
+FROM (
+  SELECT sum(p.n_obs) AS n_observations,
+         string_agg(format('| [%s](/nirspec/metadata/programs/%s?dr=DR-seed) | %s | %s |', p.name, p.slug, p.n, p.n_obs),
+                    E'\n' ORDER BY p.n DESC, p.slug) FILTER (WHERE p.rank <= 5) AS table_rows
+  FROM (
+    SELECT s.program_slug AS slug, COALESCE(pr.program_name, s.program_slug) AS name, count(*) AS n,
+           count(DISTINCT s.observation) AS n_obs,
+           row_number() OVER (ORDER BY count(*) DESC, s.program_slug) AS rank
+    FROM dr_spectra s LEFT JOIN programs pr ON pr.slug = s.program_slug
+    WHERE s.tag = 'DR-seed'
+    GROUP BY s.program_slug, pr.program_name
+    HAVING bool_and(s.is_public)
+  ) p
+) pub
+WHERE r.tag = 'DR-seed';
 
 -- --- The docs each seed release keeps as its own copy (dr_docs) ------------------
 -- Copies of the site's docs pages, as `campfire dr release` drafts them.

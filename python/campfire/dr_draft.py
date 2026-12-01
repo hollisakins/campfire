@@ -63,9 +63,13 @@ def _table(header: list[str], rows: list[list[str]]) -> list[str]:
 
 
 def _nirspec_sections(client, release: dict) -> list[str]:
-    counts = release.get('counts') or {}
     tag = release['tag']
-    spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation', tag)
+    spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
+    # The page is public, and a release is published as the programs public
+    # at its freeze: a proprietary program frozen with it is not named here.
+    proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
+    spectra = [s for s in spectra if s.get('program_slug') not in proprietary]
+    counts = (release.get('counts') or {}).get('public') or {'spectra': len(spectra)}
     by_program: dict[str, list[int]] = {}
     observations = set()
     for s in spectra:
@@ -74,12 +78,15 @@ def _nirspec_sections(client, release: dict) -> list[str]:
         if s.get('observation'):
             entry[1].add(s['observation'])
             observations.add(s['observation'])
+    objects = f" of {_n(counts['objects'])} objects" if counts.get('objects') is not None else ''
     lines = ['## What is in this release', '',
-             f"{_n(counts.get('spectra'))} spectra of {_n(counts.get('objects'))} objects from "
+             f"{_n(counts.get('spectra'))} spectra{objects} from "
              f"**{len(by_program)} programs** and {len(observations)} observations.", '']
-    rows = [[slug, _n(n), _n(len(obs))]
+    # links open the release's own view of the metadata pages, not the live one
+    rows = [[f"[{slug}](/nirspec/metadata/programs/{slug}?dr={tag})", _n(n), _n(len(obs))]
             for slug, (n, obs) in sorted(by_program.items(), key=lambda kv: (-kv[1][0], kv[0]))]
     lines += _table(['Program', 'Spectra', 'Observations'], rows) + ['']
+    lines += [f"Every program and observation of the release: [metadata](/nirspec/metadata?dr={tag}).", '']
     photometry = [c[len('photometry/'):] for c in (release.get('components') or [])
                   if isinstance(c, str) and c.startswith('photometry/')]
     if photometry:

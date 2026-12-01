@@ -330,7 +330,8 @@ DECLARE
   -- spectra.search_text is target_id + the file stem, not the object name
   srch_spec text := (SELECT left(s.target_id, 8) FROM spectra s WHERE s.deploy_status = 'published' ORDER BY s.id LIMIT 1);
   fld text := (SELECT o.field FROM objects o WHERE o.has_published_spectrum AND o.is_active GROUP BY o.field ORDER BY count(*) DESC, o.field LIMIT 1);
-  obs text := (SELECT t.observation FROM targets t WHERE t.has_published_spectrum GROUP BY t.observation ORDER BY count(*) DESC, t.observation LIMIT 1);
+  -- a public observation: every seed user must read it (viewer@ is not a member of the proprietary fixtures)
+  obs text := (SELECT t.observation FROM targets t WHERE t.has_published_spectrum AND t.is_public GROUP BY t.observation ORDER BY count(*) DESC, t.observation LIMIT 1);
   q text;
 BEGIN
   SELECT t.object_id, l.line INTO fit_oid, fit_line

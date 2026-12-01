@@ -79,6 +79,11 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     assert got[root + 'CITATION.txt'] == b'Ada Lovelace (November 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1\n'
     assert got[root + 'README.md'].startswith(b'# What is in it') and got[root + 'nz.png'] == b'PNG'
     assert b'campfire pull spec --all --dr nirspec-v1.0' in got[root + 'download.sh']
+    # the client is not on PyPI: the script names the install that works, and is valid shell
+    assert b'campfire @ git+https://github.com/hollisakins/campfire.git#subdirectory=python' in got[root + 'download.sh']
+    assert b'pip install campfire\n' not in got[root + 'download.sh']
+    import subprocess
+    assert subprocess.run(['sh', '-n'], input=got[root + 'download.sh']).returncode == 0
     record = json.loads(got[root + 'release.json'])
     assert record['name'] == 'NIRSpec data release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
     assert [t['file'] for t in record['tables']] == ['tables/files.jsonl.gz', 'tables/objects.jsonl.gz', 'tables/spectra.jsonl.gz']

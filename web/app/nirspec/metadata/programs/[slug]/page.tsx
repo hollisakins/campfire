@@ -15,6 +15,8 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { pointingsToCsv, pointingsToDs9, flattenPointings, downloadBlob } from '@/lib/pointings';
 import { ProvenanceCell } from '@/components/metadata/ProvenanceCell';
 import type { Pointing } from '@/lib/types';
+import { useDrTag } from '@/lib/dr/client';
+import { withDr } from '@/lib/dr/tag';
 
 // Editorial content registry — add imports as markdown files are authored
 import ember from '@/lib/docs/content/programs/7076.md';
@@ -30,12 +32,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
 }
 
-const METADATA_HREF = '/nirspec/metadata';
+const METADATA_PATH = '/nirspec/metadata';
 
 export default function ProgramDetailPage() {
   const params = useParams();
   const programSlug = params.slug as string;
   const { user, loading: authLoading } = useAuth();
+  const drTag = useDrTag();
+  const METADATA_HREF = withDr(METADATA_PATH, drTag);
   const { data, isLoading } = useProgramDetailQuery(programSlug, !authLoading && !!user);
   const program = data?.program ?? null;
   const observations = data?.observations ?? [];
@@ -80,7 +84,7 @@ export default function ProgramDetailPage() {
     <Breadcrumbs
       items={[
         { label: 'CAMPFIRE', href: '/' },
-        { label: 'NIRSpec', href: '/nirspec' },
+        { label: 'NIRSpec', href: withDr('/nirspec', drTag) },
         { label: 'Metadata', href: METADATA_HREF },
         { label },
       ]}
@@ -310,7 +314,7 @@ export default function ProgramDetailPage() {
                           </td>
                           <td className="px-4 py-3 text-right">
                             <Link
-                              href={`/nirspec?programs=${program.slug}&observations=${obs.observation}`}
+                              href={withDr(`/nirspec?programs=${program.slug}&observations=${obs.observation}`, drTag)}
                               className="text-primary hover:text-primary-hover transition-colors"
                               title="View spectra"
                             >
@@ -343,7 +347,7 @@ export default function ProgramDetailPage() {
       {/* View All Link */}
       <div className="text-center">
         <Link
-          href={`/nirspec?programs=${program.slug}`}
+          href={withDr(`/nirspec?programs=${program.slug}`, drTag)}
           className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
         >
           View all spectra from this program

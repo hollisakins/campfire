@@ -12,14 +12,17 @@ FIELD = {'tag': 'cosmos-v1.3', 'scope': 'nircam', 'field': 'cosmos', 'version_la
          'counts': {'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4, 'cfpipe_version': '1.0.3',
                                                       'jwst_version': '2.0.1', 'crds_context': 'jwst_1464.pmap'}}}}
 NIRSPEC = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'field': None, 'version_label': 'v1.0', 'state': 'ready',
-           'components': ['nirspec', 'photometry/cosmos/COSMOS v1.2'], 'counts': {'spectra': 3, 'objects': 2}}
+           'components': ['nirspec', 'photometry/cosmos/COSMOS v1.2'],
+           'counts': {'spectra': 5, 'objects': 4, 'public': {'spectra': 3, 'objects': 2, 'programs': 2}}}
 
 
 def _client():
     images = [{'tag': 'cosmos-v1.3', 'filter': f, 'tile': 'A1', 'pixel_scale': '30mas', 'extension': e, 'epoch': ''}
               for f in ('f444w', 'f200w') for e in ('sci', 'err')]
-    spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': f's{i}', 'program_slug': p, 'observation': o}
-               for i, (p, o) in enumerate([('glass', 'obs1'), ('glass', 'obs2'), ('jades', 'obs3')])]
+    spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': f's{i}', 'program_slug': p, 'observation': o,
+                'is_public': p != 'ember'}
+               for i, (p, o) in enumerate([('glass', 'obs1'), ('glass', 'obs2'), ('jades', 'obs3'),
+                                           ('ember', 'obs4'), ('ember', 'obs5')])]
     return FakePostgrest(tables={'dr_nircam_images': images, 'dr_spectra': spectra})
 
 
@@ -36,7 +39,10 @@ def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
 def test_a_nirspec_draft_lists_programs_observations_and_photometry_in_words():
     text = dr_draft.draft_page(_client(), NIRSPEC)
     assert '3 spectra of 2 objects from **2 programs** and 3 observations.' in text
-    assert '| glass | 2 | 2 |' in text and '| jades | 1 | 1 |' in text
+    assert '| [glass](/nirspec/metadata/programs/glass?dr=nirspec-v1.0) | 2 | 2 |' in text
+    assert '| [jades](/nirspec/metadata/programs/jades?dr=nirspec-v1.0) | 1 | 1 |' in text
+    assert '[metadata](/nirspec/metadata?dr=nirspec-v1.0)' in text   # the release's view, not the live page
+    assert 'ember' not in text and 'obs4' not in text               # the page is public: no proprietary program
     assert '- COSMOS v1.2 (cosmos)' in text
     assert 'TODO: what changed since the previous release.' in text
 

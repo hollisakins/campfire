@@ -130,11 +130,11 @@ function MetadataPageContent() {
   const searchParams = useSearchParams();
   const { user, loading: authLoading } = useAuth();
   const enabled = !authLoading && !!user;
-  // Release browsing (P6c-1): the programs overview is a live matview, so
-  // only the observations tab (a switched RPC) is offered under a release.
+  // Under a release both tabs show the release's frozen rows (the overview
+  // RPCs switch on the browsed tag).
   const drTag = useDrTag();
 
-  const programsQ = useProgramsOverviewQuery(enabled && !drTag);
+  const programsQ = useProgramsOverviewQuery(enabled);
   const observationsQ = useObservationsOverviewQuery(enabled);
   const overviewQ = useDatabaseOverviewQuery(enabled);
 
@@ -283,13 +283,11 @@ function MetadataPageContent() {
 
       {error && !loading && <ErrorState message={error} className="mb-4" />}
 
-      <Tabs value={drTag ? 'observations' : filters.tab} onValueChange={(v) => setTab(v as MetadataTab)}>
+      <Tabs value={filters.tab} onValueChange={(v) => setTab(v as MetadataTab)}>
         <TabsList className="mb-4">
-          {!drTag && (
-            <TabsTrigger value="programs">
-              Programs ({programs.length.toLocaleString()})
-            </TabsTrigger>
-          )}
+          <TabsTrigger value="programs">
+            Programs ({programs.length.toLocaleString()})
+          </TabsTrigger>
           <TabsTrigger value="observations">
             Observations ({observations.length.toLocaleString()})
           </TabsTrigger>
