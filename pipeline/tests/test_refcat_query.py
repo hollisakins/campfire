@@ -98,6 +98,8 @@ def _brick_file(path, ra, dec, *, primary, maskbits, ptype, flux):
         'maskbits': np.asarray(maskbits, np.int16),
         'flux_i': np.asarray(flux, np.float32),
         'flux_ivar_i': np.full(n, 400.0, np.float32),
+        'flux_z': np.asarray(flux, np.float32),
+        'flux_ivar_z': np.full(n, 400.0, np.float32),
     }).write(path)
     return str(path)
 
@@ -157,6 +159,19 @@ def test_bricks_source_extended_sources_and_mag_cut(bricks):
     assert len(table) == 2  # the PSF and the REX source
     assert len(query_ls_dr10((150.0, 2.0), 0.05, stars='keep', source='bricks',
                              mag_max=19.0)) == 0
+
+
+def test_dr9_north_bricks_read_the_northern_tree(bricks):
+    table = query_ls_dr10((150.0, 2.0), 0.05, stars='keep',
+                          source='bricks-dr9-north', mag_band='z')
+    assert len(table) == 1
+    tractor_urls = [u for u in bricks if 'tractor-' in u]
+    assert tractor_urls and all('/dr9/north/tractor/150/' in u for u in tractor_urls)
+
+
+def test_dr9_north_has_no_i_band():
+    with pytest.raises(ValueError, match='no i band'):
+        query_ls_dr10((150.0, 2.0), 0.01, source='bricks-dr9-north', mag_band='i')
 
 
 def test_unknown_source_is_refused():

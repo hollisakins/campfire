@@ -215,11 +215,17 @@ def build(config, field_name, processes, overwrite, keep_scratch):
                    "recognized as stars that have no proper motion are "
                    "dropped. 'keep': sources as listed, which puts Gaia "
                    "stars at their 2016 positions.")
+@click.option("--star-snr-min", type=float, default=None,
+              help="ls_dr10 with --stars gaia: S/N in the band at or above "
+                   "which a PSF source without a proper motion is dropped as "
+                   "a recognized star (default 20).")
 @click.option("--ls-source", type=click.Choice(LS_DR10_SOURCES), default=None,
               help="ls_dr10 only. 'tap' (default): the NOIRLab Data Lab TAP "
                    "service. 'bricks': the survey's per-brick tractor files "
                    "at NERSC, cut locally to the same catalog; use it when "
-                   "Data Lab's queries hang.")
+                   "Data Lab's queries hang. 'bricks-dr9-north': DR9's "
+                   "BASS/MzLS bricks, for northern fields outside DR10 "
+                   "(no i band; use --mag-band z).")
 @click.option("--row-limit", default=-1, type=int,
               help="gaia only: cap on returned rows (-1 = unlimited).")
 @click.option("--hsc-release", "hsc_release",
@@ -241,7 +247,7 @@ def build(config, field_name, processes, overwrite, keep_scratch):
               help="Free-form note stamped into the catalog meta.")
 @click.option("--overwrite", is_flag=True)
 def query(config, field_name, backend, center, radius_deg, mag_band, mag_max,
-          no_point_sources, stars, ls_source, row_limit, hsc_release, hsc_user,
+          no_point_sources, stars, star_snr_min, ls_source, row_limit, hsc_release, hsc_user,
           hsc_password, out_path, notes, overwrite):
     """Query an external catalog over the field."""
     _, field_obj = _refcat_setup(config, field_name)
@@ -249,7 +255,8 @@ def query(config, field_name, backend, center, radius_deg, mag_band, mag_max,
 
     if mag_band is None:
         mag_band = "G" if backend == "gaia" else "i"
-    for flag, value in (("--stars", stars), ("--ls-source", ls_source)):
+    for flag, value in (("--stars", stars), ("--ls-source", ls_source),
+                        ("--star-snr-min", star_snr_min)):
         if value is not None and backend != "ls_dr10":
             raise click.ClickException(
                 f"{flag} applies to the ls_dr10 backend only (got backend {backend!r})."
@@ -262,6 +269,8 @@ def query(config, field_name, backend, center, radius_deg, mag_band, mag_max,
         kwargs["point_sources"] = not no_point_sources
         kwargs["stars"] = stars or "gaia"
         kwargs["source"] = ls_source or "tap"
+        if star_snr_min is not None:
+            kwargs["star_snr_min"] = star_snr_min
     elif backend == "hsc_ssp":
         kwargs["point_sources"] = not no_point_sources
         kwargs["release"] = hsc_release

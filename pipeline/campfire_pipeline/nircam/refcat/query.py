@@ -326,8 +326,11 @@ LS_STARS_MODES = ("keep", "gaia")
 # at NERSC, read and cut locally to the same selection; the fallback when Data
 # Lab's query service is down (in late 2026 it accepted queries but ran none
 # for weeks). DR10 is DECam-only, so both cover the "south" footprint.
-LS_DR10_SOURCES = ("tap", "bricks")
-_LS_DR10_URL = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10"
+# "bricks-dr9-north": DR9's BASS/MzLS tractor files, for fields north of the
+# DECam footprint (e.g. NEP), which DR10 does not cover; DR9 north has no i band.
+LS_DR10_SOURCES = ("tap", "bricks", "bricks-dr9-north")
+_LS_URL = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey"
+_LS_BRICK_TREES = {"bricks": "dr10/south", "bricks-dr9-north": "dr9/north"}
 _LS_TRACTOR_COLUMNS = ("ra", "dec", "type", "ref_cat", "ref_id", "ref_epoch",
                        "pmra", "pmdec", "parallax", "pmra_ivar", "pmdec_ivar",
                        "brick_primary", "maskbits")
@@ -375,8 +378,9 @@ def _ls_dr10_brick_rows(path, band):
     return Table(cols)
 
 
-def _ls_dr10_bricks_cone(center, radius_deg, band):
-    """DR10 tractor rows within a cone, from the per-brick files at NERSC.
+def _ls_dr10_bricks_cone(center, radius_deg, band, tree="dr10/south"):
+    """Tractor rows within a cone, from the per-brick files at NERSC
+    (``tree``: ``dr10/south``, or ``dr9/north`` for the northern sky).
 
     Downloads go through astropy's download cache, so a re-run (or another
     field on the same bricks) reads them from disk. A brick in the all-sky
@@ -386,12 +390,12 @@ def _ls_dr10_bricks_cone(center, radius_deg, band):
 
     from astropy.utils.data import download_file
 
-    bricks = Table.read(download_file(f"{_LS_DR10_URL}/survey-bricks.fits.gz",
+    bricks = Table.read(download_file(f"{_LS_URL}/dr10/survey-bricks.fits.gz",
                                       cache=True, show_progress=False))
     names = _ls_dr10_brick_names(center, radius_deg, bricks)
     parts = []
     for name in names:
-        url = f"{_LS_DR10_URL}/south/tractor/{name[:3]}/tractor-{name}.fits"
+        url = f"{_LS_URL}/{tree}/tractor/{name[:3]}/tractor-{name}.fits"
         try:
             path = download_file(url, cache=True, show_progress=False)
         except HTTPError as e:
@@ -399,8 +403,8 @@ def _ls_dr10_bricks_cone(center, radius_deg, band):
                 continue
             raise
         parts.append(_ls_dr10_brick_rows(path, band))
-    log(f"refcat query: ls_dr10 bricks: {len(parts)} of {len(names)} nearby "
-        f"bricks have DR10 data")
+    log(f"refcat query: ls bricks ({tree}): {len(parts)} of {len(names)} "
+        f"nearby bricks have data")
     if not parts:
         return Table({c: [] for c in _LS_TRACTOR_COLUMNS
                       + (f"flux_{band}", f"flux_ivar_{band}", f"mag_{band}")})
@@ -453,10 +457,11 @@ def query_ls_dr10(center, radius_deg, *, mag_band="i", point_sources=True,
         COSMOS2025: unlisted point sources
         above 20 had moved with the Gaia stars, those below 20 sat with the
         galaxies.
-    source : {'tap', 'bricks'}
+    source : {'tap', 'bricks', 'bricks-dr9-north'}
         Where the rows come from (see ``LS_DR10_SOURCES``): the Data Lab TAP
         service, or the per-brick tractor files, with the same cuts applied
-        locally. Same catalog either way.
+        locally (same catalog either way). ``'bricks-dr9-north'`` reads DR9's
+        northern (BASS/MzLS) bricks instead, for fields DR10 does not cover.
     """
     band = mag_band.lower()
     if band not in ("g", "r", "i", "z"):
@@ -467,8 +472,11 @@ def query_ls_dr10(center, radius_deg, *, mag_band="i", point_sources=True,
     if source not in LS_DR10_SOURCES:
         raise ValueError(f"source must be one of {LS_DR10_SOURCES!r} (got {source!r})")
 
-    if source == "bricks":
-        result = _ls_dr10_bricks_cone(center, radius_deg, band)
+    if source in _LS_BRICK_TREES:
+        if source == "bricks-dr9-north" and band == "i":
+            raise ValueError("DR9 north has no i band; use mag_band g/r/z")
+        result = _ls_dr10_bricks_cone(center, radius_deg, band,
+                                      _LS_BRICK_TREES[source])
         sel = np.ones(len(result), dtype=bool)
         if brick_primary:
             sel &= np.asarray(result["brick_primary"], dtype=bool)

@@ -52,7 +52,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   accepting queries without running them, so `ls_dr10` queries hung. The new
   source downloads the per-brick tractor files from NERSC (through astropy's
   cache) and applies the same cuts locally; it rebuilds the A2744 catalog row
-  for row. `tap` stays the default.
+  for row. `tap` stays the default. `--ls-source bricks-dr9-north` reads
+  DR9's northern (BASS/MzLS) bricks the same way, for fields north of the
+  DECam footprint that DR10 does not cover (NEP); it has no i band, so use
+  `--mag-band z`. `--star-snr-min` sets the S/N above which a point source
+  with no proper motion is dropped as a star (default 20).
 
 ## v1.0.4 — 2026-12-01
 
