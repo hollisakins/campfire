@@ -5424,6 +5424,7 @@ DECLARE
   cases text[] := ARRAY['withheld', 'corroborated', 'all_public', 'impossible', 'tentative', 'uninspected'];
   slugs text[] := ARRAY(SELECT slug FROM public.programs);
   tgt record; obj int; old_obj int; zp double precision; n int := 0; used int[] := '{}';
+  dst record; src int; over jsonb;
 BEGIN
   FOR tgt IN
     SELECT t.target_id, t.field, t.object_id
@@ -5466,6 +5467,32 @@ BEGIN
         JOIN public.programs p ON p.slug = s.program_slug
         WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.id) END
       WHERE o.id = obj;
+    -- The withheld and the corroborated object each get a line fit on a
+    -- public spectrum, made at the object's inspected redshift (a copy of a
+    -- seeded fit): the release leaves the first out and publishes the second.
+    IF cases[n] IN ('withheld', 'corroborated') THEN
+      SELECT s.id, s.target_id, s.program_slug, s.observation, s.grating INTO dst
+      FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+      JOIN public.programs p ON p.slug = s.program_slug
+      WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published'
+        AND NOT EXISTS (SELECT 1 FROM public.line_fits f WHERE f.spectrum_id = s.id)
+      ORDER BY s.id LIMIT 1;
+      SELECT f.spectrum_id INTO src FROM public.line_fits f ORDER BY f.spectrum_id LIMIT 1;
+      IF dst.id IS NOT NULL AND src IS NOT NULL THEN
+        over := jsonb_build_object('spectrum_id', dst.id, 'target_id', dst.target_id, 'program_slug', dst.program_slug,
+                                   'observation', dst.observation, 'grating', dst.grating, 'object_id', obj,
+                                   'z_used', (SELECT o.redshift FROM public.objects o WHERE o.id = obj));
+        INSERT INTO public.line_fits
+        SELECT (jsonb_populate_record(NULL::public.line_fits, to_jsonb(f)
+                  || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e WHERE to_jsonb(f) ? e.key))).*
+        FROM public.line_fits f WHERE f.spectrum_id = src;
+        INSERT INTO public.lines
+        SELECT (jsonb_populate_record(NULL::public.lines, to_jsonb(l)
+                  || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e
+                      WHERE to_jsonb(l) ? e.key AND e.key IN ('spectrum_id', 'object_id')))).*
+        FROM public.lines l WHERE l.spectrum_id = src;
+      END IF;
+    END IF;
   END LOOP;
   IF n < cardinality(cases) THEN
     RAISE EXCEPTION 'seed: only % of % mixed-program fixtures could be built', n, cardinality(cases);
