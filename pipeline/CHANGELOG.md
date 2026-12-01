@@ -31,6 +31,13 @@ Release procedure: edit the `## Unreleased` section below, then run
 ### Infrastructure
 - `cfpipe version` prints the version string stamped into output headers (bare, for
   scripting); `--config` applies a `[pipeline] version` override.
+- Hidden `cfpipe nirspec clean-version-string --obs X --to 1.0.5 [--apply]` rewrites
+  `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
+  keeps line fits in sync with their edited spectra (no refit) and regenerates the
+  summary. `cfpipe nircam clean-version-string --field F` does the same for
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; refuses to relabel real releases or products
+  newer than the target. For products whose reduction the unreleased changes did
+  not affect.
 
 ## v1.0.4 — 2026-12-01
 
