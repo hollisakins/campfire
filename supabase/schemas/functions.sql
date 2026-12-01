@@ -13197,7 +13197,8 @@ GRANT EXECUTE ON FUNCTION public.dr_public_programs(text) TO service_role;
 --      'withheld').
 -- "Impossible" (grade 1) is always kept: the full set of spectra could not
 -- decide a redshift, so the public subset cannot either. The automatic
--- redshift and its anchor are recomputed over the public spectra (the
+-- redshift stands when its anchor spectrum is public; when the anchor is
+-- proprietary it is recomputed over the public spectra (the
 -- compute_object_redshift_auto rule, as the freeze restates it).
 -- redshift_changed marks an object whose published redshift differs from the
 -- frozen one: its line fits were made at a redshift the release does not
@@ -13217,7 +13218,8 @@ AS $$
   WITH pub AS (SELECT dr_public_programs(p_tag) AS slugs),
   mixed AS MATERIALIZED (
     SELECT o.id, o.redshift_quality AS q, o.redshift AS z_ref, o.redshift_inspected AS z_insp,
-           o.inspected_used_auto, o.reviewed_spectrum_ids
+           o.inspected_used_auto, o.reviewed_spectrum_ids,
+           o.redshift_auto AS frozen_auto, o.z_source_spectrum_id AS frozen_anchor
     FROM dr_objects o, pub
     WHERE o.tag = p_tag AND o.evidence_programs && pub.slugs AND NOT (o.evidence_programs <@ pub.slugs)
   ),
@@ -13253,7 +13255,11 @@ AS $$
     FROM base b LEFT JOIN refined rf ON rf.obj_id = b.obj_id
   ),
   judged AS (
-    SELECT o.*, zsrc.z AS auto_z, zsrc.id AS auto_id,
+    SELECT o.*,
+           -- the automatic redshift stands when its anchor is a public spectrum;
+           -- otherwise it is the rule's answer over the public spectra
+           CASE WHEN ap.is_public THEN o.frozen_auto ELSE zsrc.z END AS auto_z,
+           CASE WHEN ap.is_public THEN o.frozen_anchor ELSE zsrc.id END AS auto_id,
            -- an inspected redshift: a grade 2 to 4 and the redshift it grades
            (o.q IN (2, 3, 4) AND o.z_ref IS NOT NULL) AS inspected,
            (COALESCE(cardinality(o.reviewed_spectrum_ids), 0) > 0
@@ -13263,6 +13269,7 @@ AS $$
             WHERE c.obj_id = o.id AND o.z_ref > -1 AND abs(c.z - o.z_ref) / (1.0 + o.z_ref) < 0.01
             ORDER BY abs(c.z - o.z_ref), c.id LIMIT 1) AS corroborating
     FROM mixed o LEFT JOIN zsrc ON zsrc.obj_id = o.id
+    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM m WHERE m.obj_id = o.id AND m.id = o.frozen_anchor) AS is_public) ap
   ),
   ruled AS (
     SELECT j.*,

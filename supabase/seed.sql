@@ -5411,6 +5411,68 @@ VALUES ('SEED-PROGRAM-ACCESS', 'Access code scoped to castellano3073', FALSE, AR
 UPDATE public.programs SET is_public = FALSE WHERE slug IN ('c3po', 'spurs');
 
 -- ============================================
+-- 10c. Mixed-program fixtures (objects with public and proprietary spectra, one per case of the release evidence rule)
+-- ============================================
+
+-- Objects observed by a public and a proprietary program, one per case of the
+-- release's evidence rule (dr_public_overrides): a proprietary target is
+-- attached to a public object of its field, and the object is given the
+-- inspection state of the case. Chosen by query, not by id, so the fixture
+-- follows the sampled rows.
+DO $$
+DECLARE
+  cases text[] := ARRAY['withheld', 'corroborated', 'all_public', 'impossible', 'tentative', 'uninspected'];
+  slugs text[] := ARRAY(SELECT slug FROM public.programs);
+  tgt record; obj int; old_obj int; zp double precision; n int := 0; used int[] := '{}';
+BEGIN
+  FOR tgt IN
+    SELECT t.target_id, t.field, t.object_id
+    FROM public.targets t JOIN public.programs p ON p.slug = t.program_slug
+    WHERE NOT p.is_public
+      AND EXISTS (SELECT 1 FROM public.spectra s WHERE s.target_id = t.target_id AND s.deploy_status = 'published')
+    ORDER BY t.target_id
+  LOOP
+    EXIT WHEN n >= cardinality(cases);
+    -- a public object of the same field with an automatic redshift; the first
+    -- two cases take objects whose public spectrum has a line fit
+    SELECT o.id, o.redshift_auto INTO obj, zp
+    FROM public.objects o
+    WHERE o.is_active AND o.field = tgt.field AND o.redshift_auto IS NOT NULL AND NOT (o.id = ANY (used))
+      AND NOT EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = ANY (o.programs) AND NOT p.is_public)
+    ORDER BY (EXISTS (SELECT 1 FROM public.line_fits f JOIN public.spectra s ON s.id = f.spectrum_id
+                      JOIN public.targets t2 ON t2.target_id = s.target_id WHERE t2.object_id = o.id)) DESC, o.id
+    LIMIT 1;
+    CONTINUE WHEN obj IS NULL;
+    n := n + 1;
+    used := used || obj;
+    old_obj := tgt.object_id;
+    UPDATE public.targets SET object_id = obj WHERE target_id = tgt.target_id;
+    -- an object left without targets is deleted, as a rebuild of the field would
+    DELETE FROM public.objects
+     WHERE id = old_obj AND NOT EXISTS (SELECT 1 FROM public.targets t WHERE t.object_id = old_obj);
+    -- the stored aggregates, as the scoped recompute gives them for every program
+    UPDATE public.objects o SET programs = a.programs, gratings = a.gratings, observations = a.observations,
+           n_targets = a.n_targets, n_spectra = a.n_spectra, max_snr = a.max_snr, max_exposure_time = a.max_exposure_time
+      FROM public.object_scoped_aggregates(obj, slugs, false) a WHERE o.id = obj;
+    UPDATE public.objects o SET
+        redshift_quality = CASE cases[n] WHEN 'impossible' THEN 1 WHEN 'tentative' THEN 2 WHEN 'uninspected' THEN 0 ELSE 4 END,
+        redshift_inspected = CASE cases[n] WHEN 'withheld' THEN zp + 1.5 WHEN 'all_public' THEN zp + 1.5
+                                           WHEN 'corroborated' THEN zp WHEN 'tentative' THEN zp END,
+        inspected_used_auto = false
+      WHERE o.id = obj;
+    -- signed off with only the public spectra in view
+    UPDATE public.objects o SET reviewed_spectrum_ids = CASE WHEN cases[n] = 'all_public' THEN ARRAY(
+        SELECT s.id FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+        JOIN public.programs p ON p.slug = s.program_slug
+        WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.id) END
+      WHERE o.id = obj;
+  END LOOP;
+  IF n < cardinality(cases) THEN
+    RAISE EXCEPTION 'seed: only % of % mixed-program fixtures could be built', n, cardinality(cases);
+  END IF;
+END $$;
+
+-- ============================================
 -- 11. Materialized View Refresh
 -- ============================================
 

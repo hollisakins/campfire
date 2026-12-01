@@ -14,8 +14,9 @@
 --   D  Probable, a public spectrum agrees               -> kept, Tentative
 --   E  no public spectrum agrees                        -> withheld
 --   F  Impossible                                       -> kept
---   G  not inspected, automatic redshift from a
+--   G  not inspected, automatic redshift anchored to a
 --      proprietary spectrum                             -> public automatic
+--      (anchored to a public spectrum: stands as frozen)
 --   H  a sign-off set that is empty or does not resolve -> not case A
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_public_projection.sql
 -- =============================================================================
@@ -82,6 +83,8 @@ BEGIN
   -- the inspection state of each case (redshift is a plain column on the frozen table)
   UPDATE dr_objects o SET
       redshift_quality = v.q, redshift_inspected = v.zi, redshift = v.z, redshift_auto = 5.0,
+      -- the frozen automatic redshift is anchored to the proprietary spectrum
+      z_source_spectrum_id = fx.priv_id,
       inspected_used_auto = false, last_inspected_at = now(), needs_review = true,
       reviewed_spectrum_ids = CASE v.label
         WHEN 'A' THEN fx.pub_ids
@@ -164,6 +167,13 @@ BEGIN
   IF (SELECT ov.redshift_evidence FROM dr_public_overrides('DR-seed') ov JOIN zzz_fx fx ON fx.obj = ov.object_id AND fx.label = 'H') <> 'withheld' THEN
     RAISE EXCEPTION 'an empty sign-off set was taken as all public';
   END IF;
+  -- an automatic redshift anchored to a public spectrum stands as frozen
+  UPDATE dr_objects o SET z_source_spectrum_id = fx.pub_ids[1] FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'G';
+  IF (SELECT (ov.redshift_auto, ov.redshift, ov.z_source_spectrum_id = fx.pub_ids[1], ov.redshift_changed)::text
+      FROM dr_public_overrides('DR-seed') ov JOIN zzz_fx fx ON fx.obj = ov.object_id AND fx.label = 'G') <> '(5,5,t,f)' THEN
+    RAISE EXCEPTION 'an automatic redshift with a public anchor was recomputed';
+  END IF;
+  UPDATE dr_objects o SET z_source_spectrum_id = fx.priv_id FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'G';
   RAISE NOTICE 'OK 1: the evidence rule, case by case (proprietary programs: %)', priv;
 
   -- ------------------------------------------------------------------ 2.
