@@ -703,7 +703,7 @@ def _resolve_filters(filters, field):
 
 def _resolve_reduction_version(config):
     from campfire_pipeline.common.version import get_reduction_version
-    return get_reduction_version(config)
+    return get_reduction_version()
 
 
 def _scan_status(field, filters, overwrite=False):

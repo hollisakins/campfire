@@ -76,12 +76,9 @@ def config():
 # ---------------------------------------------------------------------------
 
 @main.command()
-@click.option('--config', 'config_path', default=None,
-              help='Path to configuration file (honors a [pipeline] version override).')
-def version(config_path):
+def version():
     """Print the version string a reduction would stamp into output headers."""
-    cfg = load_config(config_path) if config_path else None
-    click.echo(get_reduction_version(cfg))
+    click.echo(get_reduction_version())
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +113,7 @@ def info(config_path):
     setup_environment(cfg)
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(cfg)
+    version = get_reduction_version()
     click.echo(f"  Pipeline ver:   {version}")
 
     # CRDS settings

@@ -613,8 +613,7 @@ def align_exposure_group(members, refcat, *, key=None, config=None,
         key = exposure_key(members[0].path)
     config = dict(config or {})
     refcat_hash = config.get('_refcat_hash')   # provenance/staleness (orchestration)
-    # The orchestration resolves the version once per run (honoring a
-    # [pipeline].version override) and hands it to every worker, so no worker
+    # The orchestration resolves the version once per run and hands it to every worker, so no worker
     # shells out to git; a direct call resolves it here (cached per process).
     version = config.get('_reduction_version')
     if not version:

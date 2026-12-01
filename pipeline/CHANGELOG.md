@@ -30,7 +30,11 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ### Infrastructure
 - `cfpipe version` prints the version string stamped into output headers (bare, for
-  scripting); `--config` applies a `[pipeline] version` override.
+  scripting).
+- The `[pipeline].version` config override is removed: the stamped version always
+  comes from the git tag, and a config that still sets it now fails to load with a
+  message. Use `clean-version-string` (below) to relabel products from an unreleased
+  commit.
 - Hidden `cfpipe nirspec clean-version-string --obs X --to 1.0.5 [--apply]` rewrites
   `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
   keeps line fits in sync with their edited spectra (no refit) and regenerates the

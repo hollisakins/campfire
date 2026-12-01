@@ -525,7 +525,7 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
     zfit_opts = config.get('nirspec', {}).get('redshift_fitting', {})
     min_quality = int(options.get('min_quality', 3))
     plot = bool(options.get('plot', True))
-    cfpipe_version = get_reduction_version(config)
+    cfpipe_version = get_reduction_version()
 
     workspace = obs.workspace_dir
     if not os.path.isdir(workspace):
