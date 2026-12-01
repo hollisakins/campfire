@@ -40,6 +40,14 @@ Release procedure: edit the `## Unreleased` section below, then run
   before. `campfire deploy` indexes an alias as its own epoch row on the full
   mosaic's stored object, so the epoch stays listed without a second upload.
 
+### Infrastructure
+- **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
+  files instead of Data Lab.** NOIRLab Data Lab's TAP service has been
+  accepting queries without running them, so `ls_dr10` queries hung. The new
+  source downloads the per-brick tractor files from NERSC (through astropy's
+  cache) and applies the same cuts locally; it rebuilds the A2744 catalog row
+  for row. `tap` stays the default.
+
 ## v1.0.4 — 2026-12-01
 
 ### Algorithm

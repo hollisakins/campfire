@@ -79,3 +79,86 @@ def test_the_signal_to_noise_limit_decides_which_point_sources_are_stars():
 def test_unknown_stars_mode_is_refused_before_any_query():
     with pytest.raises(ValueError, match='stars must be one of'):
         query_ls_dr10((150.0, 2.0), 0.01, stars='drop')
+
+
+# --- source='bricks': the per-brick tractor files ---------------------------
+
+def _brick_file(path, ra, dec, *, primary, maskbits, ptype, flux):
+    """A tractor brick FITS with the columns the bricks source reads."""
+    n = len(ra)
+    Table({
+        'ra': np.asarray(ra, float), 'dec': np.asarray(dec, float),
+        'type': np.asarray(ptype), 'ref_cat': np.asarray(['GE'] + [''] * (n - 1)),
+        'ref_id': np.arange(n, dtype=np.int64),
+        'ref_epoch': np.full(n, 2016.0, dtype=np.float32),
+        'pmra': np.zeros(n, np.float32), 'pmdec': np.zeros(n, np.float32),
+        'parallax': np.zeros(n, np.float32),
+        'pmra_ivar': np.zeros(n, np.float32), 'pmdec_ivar': np.zeros(n, np.float32),
+        'brick_primary': np.asarray(primary, bool),
+        'maskbits': np.asarray(maskbits, np.int16),
+        'flux_i': np.asarray(flux, np.float32),
+        'flux_ivar_i': np.full(n, 400.0, np.float32),
+    }).write(path)
+    return str(path)
+
+
+@pytest.fixture
+def bricks(tmp_path, monkeypatch):
+    """Serve a brick table (one brick at the cone, one beside it with no DR10
+    file, one far away) and one tractor file through a patched download_file."""
+    from urllib.error import HTTPError
+
+    import astropy.utils.data as data_mod
+    from campfire_pipeline.nircam.refcat import query as query_mod
+
+    Table({'BRICKNAME': ['1500p020', '1502p020', '2000p300'],
+           'RA': [150.0, 150.2, 200.0], 'DEC': [2.0, 2.0, 30.0]}).write(
+        tmp_path / 'bricks.fits')
+    tractor = _brick_file(
+        tmp_path / 'tractor.fits',
+        # in the cone: kept, off-primary, masked, extended; then one outside it
+        ra=[150.0, 150.001, 150.002, 150.003, 150.5],
+        dec=[2.0, 2.0, 2.0, 2.0, 2.0],
+        primary=[True, False, True, True, True],
+        maskbits=[0, 0, 2, 0, 0],
+        ptype=['PSF', 'PSF', 'PSF', 'REX', 'PSF'],
+        flux=[10.0, 10.0, 10.0, 10.0, 10.0])
+    fetched = []
+
+    def fake_download(url, cache=True, show_progress=False):
+        fetched.append(url)
+        if url.endswith('survey-bricks.fits.gz'):
+            return str(tmp_path / 'bricks.fits')
+        if url.endswith('tractor-1500p020.fits'):
+            return tractor
+        raise HTTPError(url, 404, 'Not Found', None, None)
+
+    monkeypatch.setattr(data_mod, 'download_file', fake_download)
+    monkeypatch.setattr(query_mod, 'log', lambda msg: None)
+    return fetched
+
+
+def test_bricks_source_applies_the_tap_cuts_locally(bricks):
+    table = query_ls_dr10((150.0, 2.0), 0.05, stars='keep', source='bricks')
+    assert len(table) == 1
+    assert table['RA'][0] == pytest.approx(150.0)
+    # Data Lab's mag: the nanomaggy flux on the AB scale
+    assert table['mag'][0] == pytest.approx(22.5 - 2.5 * np.log10(10.0))
+    # only bricks within reach of the cone are fetched; a 404 is skipped
+    names = [u.rsplit('/', 1)[-1] for u in bricks]
+    assert 'tractor-1500p020.fits' in names and 'tractor-1502p020.fits' in names
+    assert not any('2000p300' in n for n in names)
+    assert any('/south/tractor/150/' in u for u in bricks)
+
+
+def test_bricks_source_extended_sources_and_mag_cut(bricks):
+    table = query_ls_dr10((150.0, 2.0), 0.05, stars='keep', source='bricks',
+                          point_sources=False)
+    assert len(table) == 2  # the PSF and the REX source
+    assert len(query_ls_dr10((150.0, 2.0), 0.05, stars='keep', source='bricks',
+                             mag_max=19.0)) == 0
+
+
+def test_unknown_source_is_refused():
+    with pytest.raises(ValueError, match='source must be one of'):
+        query_ls_dr10((150.0, 2.0), 0.01, source='sweeps')
