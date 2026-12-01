@@ -72,6 +72,19 @@ def config():
 
 
 # ---------------------------------------------------------------------------
+# version command
+# ---------------------------------------------------------------------------
+
+@main.command()
+@click.option('--config', 'config_path', default=None,
+              help='Path to configuration file (honors a [pipeline] version override).')
+def version(config_path):
+    """Print the version string a reduction would stamp into output headers."""
+    cfg = load_config(config_path) if config_path else None
+    click.echo(get_reduction_version(cfg))
+
+
+# ---------------------------------------------------------------------------
 # info command
 # ---------------------------------------------------------------------------
 

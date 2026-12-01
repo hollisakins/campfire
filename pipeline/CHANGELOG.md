@@ -28,6 +28,10 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+### Infrastructure
+- `cfpipe version` prints the version string stamped into output headers (bare, for
+  scripting); `--config` applies a `[pipeline] version` override.
+
 ## v1.0.4 — 2026-12-01
 
 ### Algorithm
