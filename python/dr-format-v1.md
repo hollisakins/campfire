@@ -79,10 +79,31 @@ that program's spectra only, and `z_source_spectrum_id` is null when the anchor
 spectrum belongs to another program (a reader holding several programs unions
 the arrays across its copies).
 
-Two readers implement that merge and must agree: the Python client's release
+### The `public` file
+
+Splitting by program is an access mechanism, and most readers hold only public
+data. So each table also has one file with the scope `public`: the rows of
+every program that was **public when the release was frozen** (a program all
+of whose frozen spectra are public; `dr_public_programs`). It is built by the
+same row function as a program's file, for a reader holding exactly those
+programs: one row per id, an object's program lists and aggregates over its
+public programs. It is therefore what merging those programs' files gives, and
+`supabase/tests/check_dr_exports.sql` holds the two together. It never names a
+proprietary program or carries one's rows. The set is fixed at the freeze: a
+later change of a program's access does not move it in or out. `public` is a
+reserved scope name (the export refuses a release with a program slugged so).
+
+The per-program files of public programs are still built, and
+`/api/v1/dr/<tag>/files` marks each with `covered_by_public: true`. A reader
+takes a table's `public` file and skips the files so marked; the files of
+proprietary programs it holds are never marked, and are merged in as above. A
+client from before the public file ignores the mark and merges every file, to
+the same table.
+
+Two readers implement the merge and must agree: the Python client's release
 store (`campfire/dr_store.py`) and the release page's one-download-per-table
-(`web/lib/dr-merge.ts`, served by `/api/dr/table`), which hands a browser the
-files it may read as a single JSON Lines file per table.
+(`web/lib/dr-merge.ts`, served by `/api/dr/table`). For a reader of public data
+neither merges anything: the page redirects to the `public` file.
 
 Within a file rows are ordered by the stream's key (`objects`: `object_id`
 name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;

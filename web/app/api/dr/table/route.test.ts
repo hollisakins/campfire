@@ -18,9 +18,15 @@ vi.mock('@/lib/server/dr-releases', () => ({ getRelease: async () => ({ tag: 'ni
 
 type Row = { stream: string; partition: string; storage_key: string | null; state: string; size_bytes: number };
 let ledger: Row[] = [];
+let publicPrograms: string[] = [];
 vi.mock('@/lib/server/dr-exports', async (orig) => ({
   ...(await orig<typeof import('@/lib/server/dr-exports')>()),
   fetchLedger: async () => ledger,
+  fetchPublicPrograms: async () => new Set(publicPrograms),
+}));
+vi.mock('@aws-sdk/s3-request-presigner', () => ({
+  getSignedUrl: async (_c: unknown, cmd: { input: { Key: string; ResponseContentDisposition: string } }) =>
+    `https://osn.example/${cmd.input.Key}?cd=${encodeURIComponent(cmd.input.ResponseContentDisposition)}`,
 }));
 
 const objects: Record<string, string> = {};
@@ -49,6 +55,7 @@ const rowsOf = async (res: Response) =>
 
 beforeEach(() => {
   signedIn = true;
+  publicPrograms = [];
   read.length = 0;
   ledger = [
     file('objects', 'glass', [{ id: 7, programs: ['glass'], n_spectra: 1, reviewed_spectrum_ids: null }]),
@@ -82,8 +89,34 @@ describe('GET /api/dr/table', () => {
     signedIn = false;
     expect((await get('objects')).status).toBe(404);
   });
+  it('sends a reader of public data to the prebuilt public file, merging nothing', async () => {
+    publicPrograms = ['glass', 'jades'];
+    ledger = [...ledger, file('objects', 'public', [{ id: 7, programs: ['glass', 'jades'] }, { id: 8, programs: ['jades'] }])];
+    const res = await get('objects');
+    expect(res.status).toBe(302);
+    const location = decodeURIComponent(res.headers.get('location') ?? '');
+    expect(location).toContain('exports/objects/public.jsonl.gz');
+    expect(location).toContain('filename="nirspec-v1.0_objects.jsonl.gz"');
+    expect(read).toEqual([]);                                          // no file was read by the app
+  });
+  it('merges a proprietary program the viewer holds into the public file', async () => {
+    // glass is public, jades is the viewer's proprietary program
+    publicPrograms = ['glass'];
+    ledger = [
+      ...ledger,
+      file('objects', 'public', [{ id: 7, programs: ['glass'], n_spectra: 1, reviewed_spectrum_ids: null }]),
+      file('spectra', 'public', [{ spectrum_id: 's1', object_db_id: 7, target_id: 't1' }]),
+    ];
+    const rows = await rowsOf(await get('objects'));
+    expect(rows.map((r) => r.id)).toEqual([7, 8]);
+    expect(rows[0].programs).toEqual(['glass', 'jades']);
+    expect(rows[0].n_spectra).toBe(2);
+    // the public program's own file is covered by the public file: not read
+    expect(read.some((k) => k.endsWith('objects/glass.jsonl.gz'))).toBe(false);
+    expect(read.some((k) => k.endsWith('objects/public.jsonl.gz'))).toBe(true);
+  });
   it('refuses to merge a table past the size limit', async () => {
-    ledger = [file('spectra', 'glass', [{ spectrum_id: 's1' }], 300 * 1024 * 1024)];
+    ledger = [file('spectra', 'glass', [{ spectrum_id: 's1' }], 150 * 1024 * 1024), file('spectra', 'jades', [{ spectrum_id: 's2' }], 150 * 1024 * 1024)];
     expect((await get('spectra')).status).toBe(413);
   });
 });

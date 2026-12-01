@@ -6,8 +6,10 @@ import { authenticateApiRequest } from '@/lib/api-auth';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 import {
+  coveredByPublic,
   fetchLedger,
   fetchProgramRoster,
+  fetchPublicPrograms,
   fetchRelease,
   fileVisible,
   openComponentScopes,
@@ -31,7 +33,10 @@ import {
  *   complete: boolean,            // every ledger file is ready
  *   programs: { slug: { is_public, spectra, cfpipe_versions, crds_contexts } },  // the roster this
  *                                 // caller may see: public programs + their own (P5-3, `campfire cite`)
- *   files: [{ stream, scope, sha256, size, rows, url }]   // scope: program slug or component
+ *   files: [{ stream, scope, sha256, size, rows, url, covered_by_public? }]
+ *                                 // scope: program slug, component, or `public` (the programs public at
+ *                                 // the freeze, one file per table); covered_by_public marks a program
+ *                                 // file whose rows the public file already holds
  * }
  */
 
@@ -62,9 +67,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
 
     const accessible = new Set(principal.access.accessibleSlugs);
     const open = openComponentScopes(release.components);
-    const [ledger, programs] = await Promise.all([
+    const [ledger, programs, publicPrograms] = await Promise.all([
       fetchLedger(supabase, tag),
       fetchProgramRoster(supabase, tag, principal.access.accessibleSlugs),
+      fetchPublicPrograms(supabase, tag).catch(() => new Set<string>()),
     ]);
     const complete = ledger.length > 0 && ledger.every((r) => r.state === 'ready');
     const held = ledger.filter(
@@ -80,6 +86,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
         sha256: r.sha256,
         size: r.size_bytes,
         rows: r.rows,
+        // this program's rows are also in the table's `public` file: a client
+        // that takes the public file skips this one (older clients ignore the
+        // flag and merge both, to the same table)
+        ...(coveredByPublic(r, ledger, publicPrograms) ? { covered_by_public: true } : {}),
         url: await getSignedUrl(
           client,
           new GetObjectCommand({ Bucket: bucket, Key: r.storage_key as string }),

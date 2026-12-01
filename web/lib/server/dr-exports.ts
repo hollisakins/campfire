@@ -88,10 +88,11 @@ export function openComponentScopes(components: unknown): ReadonlySet<string> {
 
 /**
  * Whether a viewer holding `accessible` programs may fetch a (stream, scope)
- * file: program files of any stream within their programs; a field-level
- * component file only on the `manifest` stream, and only when it is one of the
- * release's components (published field deployments are visible to every
- * account, as live).
+ * file: program files of any stream within their programs; the `public` file
+ * of any stream (the programs public at the freeze, readable by everyone who
+ * can read the release); a field-level component file only on the `manifest`
+ * stream, and only when it is one of the release's components (published
+ * field deployments are visible to every account, as live).
  */
 export function fileVisible(
   stream: string,
@@ -99,8 +100,39 @@ export function fileVisible(
   accessible: ReadonlySet<string>,
   openComponents: ReadonlySet<string>,
 ): boolean {
+  if (scope === PUBLIC_SCOPE) return true;
   if (stream === 'manifest' && openComponents.has(scope)) return true;
   return accessible.has(scope);
+}
+
+/**
+ * The partition holding every program that was public when the release was
+ * frozen, one file per table (`dr_export_partitions`). A reserved name: the
+ * export refuses a release with a program slugged like it.
+ */
+export const PUBLIC_SCOPE = 'public';
+
+/** The programs a release's `public` files hold (`dr_public_programs`; service role). */
+export async function fetchPublicPrograms(supabase: SupabaseClient, tag: string): Promise<Set<string>> {
+  const { data, error } = await supabase.rpc('dr_public_programs', { p_tag: tag });
+  if (error) throw new Error(`dr_public_programs failed: ${error.message}`);
+  return new Set(Array.isArray(data) ? (data as string[]) : []);
+}
+
+/**
+ * Is this file's content already in its table's `public` file? True for the
+ * file of a public program when the release has a `public` file of that table
+ * ready. A reader then takes the public file and leaves these out: the
+ * per-program files of public programs exist for readers (and clients) from
+ * before the public file, and say nothing more.
+ */
+export function coveredByPublic(
+  row: Pick<DrExportLedgerRow, 'stream' | 'partition'>,
+  ledger: readonly DrExportLedgerRow[],
+  publicPrograms: ReadonlySet<string>,
+): boolean {
+  if (row.partition === PUBLIC_SCOPE || !publicPrograms.has(row.partition)) return false;
+  return ledger.some((r) => r.stream === row.stream && r.partition === PUBLIC_SCOPE && r.state === 'ready' && !!r.storage_key);
 }
 
 /** Readers see a published or retired release; admins see every state (the shadow run). */

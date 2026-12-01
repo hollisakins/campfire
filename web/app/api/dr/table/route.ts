@@ -5,7 +5,10 @@ import { getRequestPrincipal } from '@/lib/auth/identity';
 import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
 import { parseDrTag } from '@/lib/dr/tag';
 import { isMergeStream, mergeJsonLines } from '@/lib/dr-merge';
-import { fetchLedger, fileVisible, openComponentScopes, type DrExportLedgerRow } from '@/lib/server/dr-exports';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import {
+  coveredByPublic, fetchLedger, fetchPublicPrograms, fileVisible, openComponentScopes, type DrExportLedgerRow,
+} from '@/lib/server/dr-exports';
 import { getRelease } from '@/lib/server/dr-releases';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
@@ -31,10 +34,12 @@ async function readTexts(keys: string[]): Promise<string[]> {
  * GET /api/dr/table?tag=<tag>&stream=<table>
  *
  * One table of a release as a single gzip JSON Lines file, for a signed-in
- * browser. A release exports one file per table and program so that each
- * reader gets exactly the programs they may read; that split is not the
- * reader's concern, so this merges the files the viewer may read
- * (`lib/dr-merge.ts`, the Python client's rules) and serves the result.
+ * browser. A release exports one prebuilt file per table for the programs
+ * public at its freeze, and one per proprietary program so that each reader
+ * gets exactly the programs they may read. That split is not the reader's
+ * concern. A reader of public data is redirected to the prebuilt file; for a
+ * reader who also holds proprietary programs, their few files are merged into
+ * it here (`lib/dr-merge.ts`, the Python client's rules).
  * Visibility is the bearer files route's (`fileVisible` over the ledger, the
  * release row read as the viewer). Unlike product files this does pass
  * through the app: it is a catalog table, bounded by MAX_BYTES.
@@ -58,12 +63,33 @@ export async function GET(request: NextRequest) {
     if (!release) return notFound();
     const accessible = new Set(principal.access.accessibleSlugs);
     const open = openComponentScopes(release.components);
-    const ledger = await fetchLedger(createServiceClient(), tag);
+    const service = createServiceClient();
+    const [ledger, publicPrograms] = await Promise.all([
+      fetchLedger(service, tag),
+      fetchPublicPrograms(service, tag).catch(() => new Set<string>()),
+    ]);
     const held = (s: string): DrExportLedgerRow[] => ledger.filter(
-      (r) => r.stream === s && r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, accessible, open),
-    );
+      (r) => r.stream === s && r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, accessible, open)
+        && !coveredByPublic(r, ledger, publicPrograms),
+      // the public file first, then the programs by name: a stable order
+    ).sort((x, y) => Number(y.partition === 'public') - Number(x.partition === 'public') || x.partition.localeCompare(y.partition));
     const files = held(stream);
     if (files.length === 0) return notFound();
+    const name = `${tag.replace(/[^A-Za-z0-9._-]+/g, '-')}_${stream}.jsonl.gz`;
+    if (files.length === 1) {
+      // nothing to merge (a reader of public data: the prebuilt file): the
+      // object store serves it
+      const url = await getSignedUrl(
+        getS3ClientForBackend('osn'),
+        new GetObjectCommand({
+          Bucket: getBucketNameForBackend('osn'),
+          Key: files[0].storage_key as string,
+          ResponseContentDisposition: `attachment; filename="${name}"`,
+        }),
+        { expiresIn: 3600 },
+      );
+      return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
+    }
     // an object's aggregates are recomputed over the spectra the viewer holds
     const spectraFiles = stream === 'objects' ? held('spectra') : [];
     const total = [...files, ...spectraFiles].reduce((a, r) => a + (r.size_bytes ?? 0), 0);
@@ -75,7 +101,6 @@ export async function GET(request: NextRequest) {
       readTexts(spectraFiles.map((r) => r.storage_key as string)),
     ]);
     const body = gzipSync(Buffer.from(mergeJsonLines(stream, texts, spectra), 'utf-8'));
-    const name = `${tag.replace(/[^A-Za-z0-9._-]+/g, '-')}_${stream}.jsonl.gz`;
     return new NextResponse(new Uint8Array(body), {
       status: 200,
       headers: {

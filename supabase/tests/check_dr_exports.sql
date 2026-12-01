@@ -48,6 +48,7 @@ GRANT EXECUTE ON FUNCTION pg_temp.zzz_as(text, uuid, text) TO authenticated;
 DO $$
 DECLARE
   prog text; fld text; ftag text; got text; n int; n2 int; bad int;
+  pub text[];
   k text;
 BEGIN
   -- the direct calls below run as the service role (the builder's identity)
@@ -91,12 +92,24 @@ BEGIN
   -- DR-seed carries every photometry catalog with a frozen cross-match
   -- (seed.sql §13, P6b-2), so the photometry stream has partitions: one per
   -- program of the frozen photometry rows' objects, each with rows
-  SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'photometry';
+  SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'photometry' AND p.partition <> 'public';
   IF n = 0 OR n <> (SELECT count(DISTINCT e) FROM dr_catalog_matches ph
                     JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id
                     CROSS JOIN LATERAL unnest(o.evidence_programs) e WHERE ph.tag = 'DR-seed') THEN
     RAISE EXCEPTION 'photometry partitions do not match the frozen rows'' programs: %', n;
   END IF;
+  -- One more partition per table, 'public': the programs public at the freeze
+  -- (every frozen spectrum of the program is public), as one file.
+  IF (SELECT count(*) FROM dr_export_partitions('DR-seed') p WHERE p.partition = 'public') <> 5 THEN
+    RAISE EXCEPTION 'expected a public partition for each of the 5 tables, got %',
+      (SELECT string_agg(p.stream, ',') FROM dr_export_partitions('DR-seed') p WHERE p.partition = 'public');
+  END IF;
+  IF (SELECT p.n_rows FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'spectra' AND p.partition = 'public')
+     <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-seed' AND program_slug = ANY (dr_public_programs('DR-seed'))) THEN
+    RAISE EXCEPTION 'public spectra partition row count wrong';
+  END IF;
+  -- a field release has no programs, so no public partition (checked above:
+  -- it lists its member list and nothing else)
   RAISE NOTICE 'OK 1: partitions (program %, field %)', prog, fld;
 
   -- ------------------------------------------------------------------ 2.
@@ -178,7 +191,82 @@ BEGIN
   IF n <> (SELECT count(*) FROM nircam_images WHERE field = fld AND deploy_status = 'published') OR n = 0 THEN
     RAISE EXCEPTION 'nircam member partition has % rows', n;
   END IF;
-  RAISE NOTICE 'OK 2: partitions equal the live scoped sync (spectra, line fits, objects) and the frozen manifest';
+  -- The 'public' partition is what a reader holding every public program
+  -- sees: the live scoped sync for those programs, one row per id.
+  pub := dr_public_programs('DR-seed');
+  IF cardinality(pub) < 2 THEN RAISE EXCEPTION 'seed: DR-seed needs at least two public programs, has %', cardinality(pub); END IF;
+  SELECT count(*) INTO bad FROM (
+    (SELECT (r.row_json->>'id')::int FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r
+     EXCEPT
+     SELECT (e->>'id')::int FROM get_spectra_for_sync(pub, NULL, NULL, 100000, false, false, NULL) s, jsonb_array_elements(s.spectra) e)
+    UNION ALL
+    (SELECT (e->>'id')::int FROM get_spectra_for_sync(pub, NULL, NULL, 100000, false, false, NULL) s, jsonb_array_elements(s.spectra) e
+     EXCEPT
+     SELECT (r.row_json->>'id')::int FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r)
+  ) x;
+  IF bad <> 0 THEN RAISE EXCEPTION 'the public spectra partition differs from the live sync of the public programs: % rows', bad; END IF;
+  SELECT count(*) INTO bad FROM (
+    (SELECT (r.row_json->>'id')::int, (r.row_json->>'n_spectra')::int,
+            (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'gratings') x)
+     FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+     EXCEPT
+     SELECT (e->>'id')::int, (e->>'n_spectra')::int,
+            (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(e->'gratings') x)
+     FROM get_objects_for_sync(pub, NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e)
+    UNION ALL
+    (SELECT (e->>'id')::int, (e->>'n_spectra')::int,
+            (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(e->'gratings') x)
+     FROM get_objects_for_sync(pub, NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e
+     EXCEPT
+     SELECT (r.row_json->>'id')::int, (r.row_json->>'n_spectra')::int,
+            (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'gratings') x)
+     FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r)
+  ) x;
+  IF bad <> 0 THEN RAISE EXCEPTION 'the public objects partition differs from the live scoped sync of the public programs: % rows', bad; END IF;
+  -- one row per object and per photometry row, however many programs hold it,
+  -- and each names exactly the public programs that do
+  SELECT count(*) - count(DISTINCT r.row_json->>'id') INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r;
+  IF bad <> 0 THEN RAISE EXCEPTION 'the public objects partition repeats % object(s)', bad; END IF;
+  SELECT count(*) - count(DISTINCT r.row_json->>'id') INTO bad FROM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 10000) r;
+  IF bad <> 0 THEN RAISE EXCEPTION 'the public photometry partition repeats % row(s)', bad; END IF;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (r.row_json->>'id')::int
+  WHERE r.row_json->'programs' <> to_jsonb(ARRAY(SELECT e FROM unnest(o.evidence_programs) e WHERE e = ANY (pub) ORDER BY e));
+  IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows do not name exactly their public programs', bad; END IF;
+  -- the per-program partition is unchanged by it: still that program alone
+  IF (SELECT count(*) FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000)) <>
+     (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-seed' AND program_slug = prog) THEN
+    RAISE EXCEPTION 'the per-program spectra partition changed';
+  END IF;
+
+  -- A program that was not public at the freeze stays out of the public
+  -- partition entirely: none of its spectra, files or line fits, and no
+  -- object row names it.
+  UPDATE dr_spectra SET is_public = false WHERE tag = 'DR-seed' AND program_slug = prog;
+  IF prog = ANY (dr_public_programs('DR-seed')) THEN RAISE EXCEPTION 'a program with a proprietary spectrum is listed public'; END IF;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r WHERE r.row_json->>'program_slug' = prog;
+  IF bad <> 0 THEN RAISE EXCEPTION '% spectra of a proprietary program are in the public partition', bad; END IF;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'manifest', 'public', NULL, 10000) r WHERE r.row_json->>'program_slug' = prog;
+  IF bad <> 0 THEN RAISE EXCEPTION '% files of a proprietary program are in the public partition', bad; END IF;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000) r WHERE r.row_json->>'program_slug' = prog;
+  IF bad <> 0 THEN RAISE EXCEPTION '% line fits of a proprietary program are in the public partition', bad; END IF;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+  WHERE r.row_json->'programs' ? prog OR r.row_json->'evidence_programs' ? prog;
+  IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows name a proprietary program', bad; END IF;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 10000) r WHERE r.row_json->'programs' ? prog;
+  IF bad <> 0 THEN RAISE EXCEPTION '% public photometry rows name a proprietary program', bad; END IF;
+  -- an object held only by that program is not in the public file at all
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (r.row_json->>'id')::int
+  WHERE o.evidence_programs = ARRAY[prog];
+  IF bad <> 0 THEN RAISE EXCEPTION '% objects of a proprietary program alone are in the public partition', bad; END IF;
+  -- its own file still holds it
+  IF (SELECT count(*) FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000)) = 0 THEN
+    RAISE EXCEPTION 'the proprietary program lost its own partition';
+  END IF;
+  UPDATE dr_spectra SET is_public = true WHERE tag = 'DR-seed' AND program_slug = prog;
+
+  RAISE NOTICE 'OK 2: partitions equal the live scoped sync (spectra, line fits, objects) and the frozen manifest; the public partition equals the sync of the public programs and holds nothing proprietary';
 
   -- ------------------------------------------------------------------ 3.
   -- keyset paging with limit 7 covers the objects partition exactly once

@@ -13145,6 +13145,28 @@ REVOKE ALL ON FUNCTION public.dr_export_content_key(text, text, uuid) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.dr_export_content_key(text, text, uuid) TO authenticated, service_role;
 
 
+-- The programs of a release that were public when it was frozen: every frozen
+-- spectrum of the program is public. They share one export file per table
+-- (the partition named 'public'), built once, so that a reader of public data
+-- downloads one file and no merge is needed; proprietary programs keep their
+-- own files. Fixed at the freeze: a later change of a program's access does
+-- not move it in or out of a release's public file.
+CREATE OR REPLACE FUNCTION public.dr_public_programs(p_tag text)
+RETURNS text[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(array_agg(t.program_slug ORDER BY t.program_slug), '{}'::text[])
+  FROM (SELECT s.program_slug FROM dr_spectra s WHERE s.tag = p_tag
+        GROUP BY s.program_slug HAVING bool_and(s.is_public)) t;
+$$;
+
+COMMENT ON FUNCTION public.dr_public_programs(text) IS 'The programs of a data release that were public at its freeze (every frozen spectrum of the program is public): the programs its ''public'' export partition holds. Internal to the export functions and the service role.';
+
+REVOKE ALL ON FUNCTION public.dr_public_programs(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_public_programs(text) TO service_role;
+
+
 CREATE OR REPLACE FUNCTION public.dr_export_partitions(p_tag text)
 RETURNS TABLE(stream text, partition text, storage_key text, n_rows bigint)
 LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -13153,6 +13175,8 @@ SET search_path = public, pg_temp
 -- authenticator's 8 s (the sync-RPC trap), as dr_export_rows does
 SET statement_timeout = '120s'
 AS $$
+DECLARE
+  v_pub text[] := dr_public_programs(p_tag);
 BEGIN
   PERFORM dr_require_admin();
   RETURN QUERY
@@ -13179,6 +13203,24 @@ BEGIN
     SELECT 'manifest', COALESCE(m.program_slug, m.component), count(*)
     FROM dr_manifest m WHERE m.tag = p_tag AND m.component <> 'page'
     GROUP BY COALESCE(m.program_slug, m.component)
+    UNION ALL
+    -- 'public': one file per table for every program public at the freeze
+    -- (dr_public_programs), beside the per-program files
+    SELECT x.stream, 'public', x.n FROM (
+      SELECT 'objects'::text AS stream, count(*) AS n FROM dr_objects o WHERE o.tag = p_tag AND o.evidence_programs && v_pub
+      UNION ALL
+      SELECT 'spectra', count(*) FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = ANY (v_pub)
+      UNION ALL
+      SELECT 'line_fits', count(*) FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
+      WHERE f.tag = p_tag AND s.program_slug = ANY (v_pub)
+      UNION ALL
+      SELECT 'photometry', count(*) FROM dr_catalog_matches ph
+      JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id
+      WHERE ph.tag = p_tag AND o.evidence_programs && v_pub
+      UNION ALL
+      SELECT 'manifest', count(*) FROM dr_manifest m
+      WHERE m.tag = p_tag AND m.component <> 'page' AND m.program_slug = ANY (v_pub)
+    ) x WHERE x.n > 0
   )
   SELECT c.stream, c.partition, dr_export_key(p_tag, c.stream, c.partition), c.n
   FROM counts c
@@ -13204,6 +13246,13 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 SET statement_timeout = '120s'
 AS $$
+DECLARE
+  -- The programs the partition holds: one program, or for the reserved
+  -- partition 'public' every program that was public at the freeze. A row
+  -- reads as it would for a reader holding exactly those programs, so the
+  -- 'public' file is what such a reader's merge of the per-program files gives
+  -- (python/dr-format-v1.md).
+  v_progs text[] := CASE WHEN p_partition = 'public' THEN dr_public_programs(p_tag) ELSE ARRAY[p_partition] END;
 BEGIN
   PERFORM dr_require_admin();
   IF p_limit IS NULL OR p_limit < 1 OR p_limit > 10000 THEN
@@ -13218,7 +13267,8 @@ BEGIN
              -- program membership scoped to THIS partition: the file is handed
              -- to any holder of p_partition, who must not learn which other
              -- (possibly proprietary) programs share the object (Codex on #600)
-             'programs', ARRAY[p_partition], 'evidence_programs', ARRAY[p_partition],
+             'programs', (SELECT COALESCE(array_agg(hp ORDER BY hp), '{}'::text[]) FROM unnest(o.evidence_programs) hp WHERE hp = ANY (v_progs)),
+             'evidence_programs', (SELECT COALESCE(array_agg(hp ORDER BY hp), '{}'::text[]) FROM unnest(o.evidence_programs) hp WHERE hp = ANY (v_progs)),
              -- aggregates scoped to this partition's program (the live scoped
              -- sync shape for a caller holding that one program)
              'observations', COALESCE(agg.observations, '{}'::text[]),
@@ -13234,7 +13284,7 @@ BEGIN
                  SELECT 1 FROM dr_spectra zs
                  JOIN dr_targets zt ON zt.tag = zs.tag AND zt.target_id = zs.target_id
                  WHERE zs.tag = o.tag AND zt.object_id = o.id
-                   AND zs.id = o.z_source_spectrum_id AND zs.program_slug = p_partition) THEN o.z_source_spectrum_id END,
+                   AND zs.id = o.z_source_spectrum_id AND zs.program_slug = ANY (v_progs)) THEN o.z_source_spectrum_id END,
              'redshift_auto', o.redshift_auto, 'redshift_inspected', o.redshift_inspected,
              'redshift', o.redshift, 'redshift_quality', o.redshift_quality,
              'inspected_used_auto', o.inspected_used_auto,
@@ -13249,7 +13299,7 @@ BEGIN
                  FROM unnest(o.reviewed_spectrum_ids) v
                  WHERE EXISTS (SELECT 1 FROM dr_spectra rs
                                JOIN dr_targets rt ON rt.tag = rs.tag AND rt.target_id = rs.target_id
-                               WHERE rs.tag = o.tag AND rt.object_id = o.id AND rs.program_slug = p_partition
+                               WHERE rs.tag = o.tag AND rt.object_id = o.id AND rs.program_slug = ANY (v_progs)
                                  AND rs.id = v))
                ELSE NULL::jsonb END)
     FROM dr_objects o
@@ -13260,9 +13310,9 @@ BEGIN
              max(s.signal_to_noise) AS max_snr, max(s.exposure_time) AS max_exposure_time
       FROM dr_spectra s
       JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-      WHERE s.tag = o.tag AND t.object_id = o.id AND s.program_slug = p_partition
+      WHERE s.tag = o.tag AND t.object_id = o.id AND s.program_slug = ANY (v_progs)
     ) agg ON true
-    WHERE o.tag = p_tag AND p_partition = ANY (o.evidence_programs)
+    WHERE o.tag = p_tag AND o.evidence_programs && v_progs
       AND (p_after IS NULL OR o.object_id > p_after)
     ORDER BY o.object_id
     LIMIT p_limit;
@@ -13285,7 +13335,7 @@ BEGIN
     FROM dr_spectra s
     LEFT JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
     LEFT JOIN dr_objects o ON o.tag = s.tag AND o.id = t.object_id
-    WHERE s.tag = p_tag AND s.program_slug = p_partition
+    WHERE s.tag = p_tag AND s.program_slug = ANY (v_progs)
       AND (p_after IS NULL OR s.spectrum_id > p_after)
     ORDER BY s.spectrum_id
     LIMIT p_limit;
@@ -13310,7 +13360,7 @@ BEGIN
              'fitted_at', f.fitted_at, 'stale_redshift', f.stale_redshift, 'stale_spectrum', f.stale_spectrum)
     FROM dr_line_fits f
     JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
-    WHERE f.tag = p_tag AND s.program_slug = p_partition
+    WHERE f.tag = p_tag AND s.program_slug = ANY (v_progs)
       AND (p_after IS NULL OR f.spectrum_id > p_after::integer)
     ORDER BY f.spectrum_id
     LIMIT p_limit;
@@ -13321,14 +13371,15 @@ BEGIN
            jsonb_build_object(
              -- scoped to this partition, as in the objects stream: the file
              -- must not reveal the object's other programs (Codex on #600)
-             'id', ph.id, 'object_id', ph.object_id, 'programs', ARRAY[p_partition],
+             'id', ph.id, 'object_id', ph.object_id,
+             'programs', (SELECT COALESCE(array_agg(hp ORDER BY hp), '{}'::text[]) FROM unnest(o.evidence_programs) hp WHERE hp = ANY (v_progs)),
              'field', ph.field, 'catalog_name', ph.catalog_name, 'catalog_id', ph.catalog_id,
              'ra', ph.ra, 'dec', ph.dec, 'match_distance_arcsec', ph.match_distance_arcsec,
              'photometry', public.bands_jsonb_of(ph.id, p_tag), 'photo_z', ph.photo_z,
              'photo_z_err_lo', ph.photo_z_err_lo, 'photo_z_err_hi', ph.photo_z_err_hi, 'has_pz', ph.has_pz)
     FROM dr_catalog_matches ph
     JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id
-    WHERE ph.tag = p_tag AND p_partition = ANY (o.evidence_programs)
+    WHERE ph.tag = p_tag AND o.evidence_programs && v_progs
       AND (p_after IS NULL OR ph.id > p_after::integer)
     ORDER BY ph.id
     LIMIT p_limit;
@@ -13344,7 +13395,10 @@ BEGIN
              'size_bytes', m.size_bytes, 'archive_key', m.archive_key,
              'byte_state', m.byte_state, 'stamped_hash', m.stamped_hash)
     FROM dr_manifest m
-    WHERE m.tag = p_tag AND COALESCE(m.program_slug, m.component) = p_partition
+    WHERE m.tag = p_tag
+      -- 'public': the files of the public programs (component files stay their own)
+      AND CASE WHEN p_partition = 'public' THEN m.program_slug = ANY (v_progs)
+               ELSE COALESCE(m.program_slug, m.component) = p_partition END
       AND (p_after IS NULL OR m.storage_key > p_after)
     ORDER BY m.storage_key
     LIMIT p_limit;
@@ -13438,6 +13492,12 @@ BEGIN
                     OR EXISTS (SELECT 1 FROM dr_objects o WHERE o.tag = p_tag AND c.value = ANY (o.evidence_programs))
                     OR EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = p_tag AND m.program_slug = c.value))) THEN
     RAISE EXCEPTION 'release % has a program slug equal to one of its component names; rename the program', p_tag;
+  END IF;
+  -- likewise 'public', the partition of the programs public at the freeze
+  IF EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = 'public')
+     OR EXISTS (SELECT 1 FROM dr_objects o WHERE o.tag = p_tag AND 'public' = ANY (o.evidence_programs))
+     OR EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = p_tag AND m.program_slug = 'public') THEN
+    RAISE EXCEPTION 'release % has a program slug equal to ''public'' (the partition of the public programs); rename the program', p_tag;
   END IF;
   -- likewise 'page', the release page document's manifest component (P6b-3)
   IF EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = 'page')

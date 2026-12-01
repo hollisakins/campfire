@@ -128,13 +128,13 @@ function DownloadTables({ tag, files }: { tag: string; files: ReleaseDetail['fil
             </div>
             {fs.length > 1 && (
               <details className="mt-1">
-                <summary className="cursor-pointer text-xs text-text-tertiary">{fs.length} files, by program</summary>
+                <summary className="cursor-pointer text-xs text-text-tertiary">{fs.length} files</summary>
                 <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
                   {fs.map((f) => (
                     <li key={f.scope} className="flex items-baseline gap-2">
                       <a href={fileHref(f)} className={`${link} min-w-0`} aria-label={`Download ${label} ${f.scope}`}>
                         <Download className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate font-mono">{f.scope}</span>
+                        <span className="truncate font-mono">{f.scope === 'public' ? 'public programs' : f.scope}</span>
                       </a>
                       <span className="ml-auto shrink-0 tabular-nums text-text-tertiary">{formatBytes(f.size)}</span>
                     </li>

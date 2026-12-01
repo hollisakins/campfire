@@ -11,6 +11,8 @@ import {
   openComponentScopes,
   type DrExportLedgerRow,
   type DrReleaseRow,
+  coveredByPublic,
+  fetchPublicPrograms,
 } from '@/lib/server/dr-exports';
 
 /**
@@ -134,15 +136,22 @@ export interface ReleaseDetail {
   complete: boolean;
 }
 
-/** The ledger files this viewer may fetch, in stream / scope order. */
+/**
+ * The ledger files this viewer downloads, in stream / scope order: the
+ * `public` file of each table, plus the files of the programs they hold that
+ * it does not cover (the proprietary ones). The per-program files of public
+ * programs are left out: the public file says the same.
+ */
 export function visibleFiles(
   ledger: DrExportLedgerRow[],
   accessible: ReadonlySet<string>,
   components: unknown,
+  publicPrograms: ReadonlySet<string> = new Set(),
 ): ReleaseFile[] {
   const open = openComponentScopes(components);
   return ledger
     .filter((r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, accessible, open))
+    .filter((r) => !coveredByPublic(r, ledger, publicPrograms))
     .map((r) => ({ stream: r.stream, scope: r.partition, rows: r.rows, size: r.size_bytes, sha256: r.sha256 }));
 }
 
@@ -152,8 +161,11 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
   if (!release) return null;
 
   const accessible = new Set(principal.access.accessibleSlugs);
-  const [ledger, pageMembers, shapes, docs] = await Promise.all([
-    fetchLedger(createServiceClient(), tag),
+  const service = createServiceClient();
+  const [ledger, publicPrograms, pageMembers, shapes, docs] = await Promise.all([
+    fetchLedger(service, tag),
+    // a database from before the public export file has no such function
+    fetchPublicPrograms(service, tag).catch(() => new Set<string>()),
     listReleaseMembers(principal.supabase, tag, { component: 'page' }).catch(() => []),
     fetchNircamShapes(principal.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
     // a database from before release docs has no such table: no docs
@@ -164,7 +176,7 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
     docs,
     nircam: shapes.get(tag) ?? null,
     pageAssets: pageMembers.map((m) => ({ name: pageAssetName(m.storageKey) })).filter((a) => a.name),
-    files: visibleFiles(ledger, accessible, release.components),
+    files: visibleFiles(ledger, accessible, release.components, publicPrograms),
     exported: ledger.length > 0,
     complete: ledger.length > 0 && ledger.every((r) => r.state === 'ready'),
   };
