@@ -96,10 +96,9 @@ column's type, unit and description, and each table's key. A release carries
 it as `docs/data-model.md` (`dr_ecsv.data_model_markdown`), each ECSV column
 carries its unit and description, and each table's header names the model
 (`spectroscopy/1`, `imaging-field/1`). A release is not built while a column
-lacks a description. The tables name things for a reader, which differs from
-the export rows in places: a number is `<thing>_id` and a name `<thing>_name`
-(`object_id` / `object_name`, `spectrum_id` / `spectrum_name`), so the tables
-join on the same column names. In the tables:
+lacks a description. Column names are the export rows' (the names the portal,
+the API and the client use): `id` is a row's number, `object_id` and
+`spectrum_id` are names. In the tables:
 
 - a list column is a comma-separated string;
 - the line fits are two tables: `line_fits`, one row per fit, and `lines`,
