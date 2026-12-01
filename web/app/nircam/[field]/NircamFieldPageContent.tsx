@@ -306,7 +306,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
         <Breadcrumbs
           items={[
             { label: 'CAMPFIRE', href: '/' },
-            { label: 'NIRCam', href: readOnly ? `/nircam?dr=${encodeURIComponent(drTag as string)}` : '/nircam' },
+            { label: 'NIRCam', href: '/nircam' },   // the field list is always live
             { label: field.toUpperCase() },
           ]}
           className="mb-6"
@@ -342,7 +342,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       <Breadcrumbs
         items={[
           { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRCam', href: readOnly ? `/nircam?dr=${encodeURIComponent(drTag as string)}` : '/nircam' },
+          { label: 'NIRCam', href: '/nircam' },   // the field list is always live
           { label: displayName },
         ]}
         className="mb-6"
@@ -428,7 +428,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
 
           {/* Field overview: metadata + exposure-map browser */}
           <div className="bg-card border border-border rounded-xl p-5 mb-7">
-            <div className={readOnly && Object.keys(fieldImages.expmapPlots).length === 0 ? '' : 'grid gap-6 md:grid-cols-[2fr_3fr]'}>
+            <div className="grid gap-6 md:grid-cols-[2fr_3fr]">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-text-tertiary mb-3">
                   Field overview
