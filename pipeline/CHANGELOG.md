@@ -28,6 +28,8 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+## v1.0.4 — 2026-12-01
+
 ### Algorithm
 - **Reference catalogs take their stars from Gaia, so they hold at any epoch.**
   A catalog extracted from a mosaic, or queried from Legacy Surveys, lists each
