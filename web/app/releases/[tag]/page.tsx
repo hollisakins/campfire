@@ -5,7 +5,10 @@ import { ArrowLeft, ArrowRight, Archive, Download } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
-import { formatArea, formatBytes, releaseCitation, releaseLabel, releaseReadable, releaseSummary } from '@/lib/dr-releases';
+import {
+  formatArea, formatBytes, releaseBundle, releaseCitation, releaseCitationWithPrograms, releaseLabel, releaseReadable, releaseSummary,
+  supplementLabel,
+} from '@/lib/dr-releases';
 import { loadReleaseDetail, type ReleaseDetail } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesPrincipal } from '../gate';
@@ -153,9 +156,11 @@ const n = (v: number | null) => (v == null ? '—' : v.toLocaleString());
 const plural = (v: number | null, one: string, many: string) => (v === 1 ? one : many);
 
 function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
-  const { release: r, files, complete, pageAssets, docs } = detail;
+  const { release: r, files, complete, pageAssets, docs, supplements } = detail;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
+  const citeWithPrograms = releaseCitationWithPrograms(r, SITE_URL, supplements);
+  const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
   const dr = `dr=${encodeURIComponent(r.tag)}`;
@@ -237,6 +242,21 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         />
       )}
 
+      {/* The viewer's proprietary programs, frozen with the release and read
+          by their members only: not part of the release as published. */}
+      {supplements.length > 0 && (
+        <p className="text-sm text-text-secondary">
+          <span className="text-text-tertiary">Your programs</span>{' '}
+          {supplements.map((p, i) => (
+            <span key={p.slug}>
+              {i > 0 && ' · '}
+              <span className="font-medium text-text-primary">{supplementLabel(p, r)}</span>{' '}
+              ({p.spectra.toLocaleString()} {p.spectra === 1 ? 'spectrum' : 'spectra'})
+            </span>
+          ))}
+        </p>
+      )}
+
       {/* What the release is, in words and figures: after the numbers, so a
           long page does not push them (or Browse) off the screen. */}
       {r.page_md && (
@@ -260,6 +280,17 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
       )}
 
       <Section title="Download">
+        {bundle && (
+          <a
+            href={`/api/dr/bundle?tag=${encodeURIComponent(r.tag)}`}
+            className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border-strong bg-surface-2 px-4 py-3 transition-colors hover:bg-card-hover"
+          >
+            <Download className="h-5 w-5 text-primary" />
+            <span className="font-semibold text-text-primary">Release bundle</span>
+            <span className="text-sm text-text-secondary">tables, documentation, citation, download script</span>
+            <span className="ml-auto text-sm tabular-nums text-text-tertiary">{formatBytes(bundle.size)}</span>
+          </a>
+        )}
         {s.nircam && browse && (
           <p className="mb-3 text-sm">
             <Link href={browse.href} className="text-primary hover:underline">Mosaics and exposure maps</Link>
@@ -283,6 +314,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
       <Section title="Cite">
         <div className="space-y-3">
           <CopyBlock label="citation" text={cite.text} />
+          {citeWithPrograms && <CopyBlock label="with your programs" text={citeWithPrograms} />}
           <CopyBlock label="BibTeX" text={cite.bibtex} />
         </div>
       </Section>

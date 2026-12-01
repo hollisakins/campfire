@@ -2801,6 +2801,10 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     row = fetch_release(sb, tag) or {}
     _release_page_step(sb, s3, bucket, {**scope, **row, 'tag': tag}, page_dir or f"{tag}-page", yes=yes)
 
+    # The bundle: the one small archive of the release a reader keeps (tables,
+    # page, docs, citation, file list, download script).
+    _release_bundle_step(sb, s3, bucket, tag)
+
     # 4. publish
     row = fetch_release(sb, tag) or {}
     click.echo(f"4/4 Publishing {tag} …")
@@ -2854,6 +2858,22 @@ def _release_page_step(sb, s3, bucket, release, page_dir, *, yes):
                + (f", {result['docs']} docs page(s)" if result.get('docs') else '') + '.')
 
 
+def _release_bundle_step(sb, s3, bucket, tag, *, say=None):
+    """Build, upload and record the release bundle. Never blocks: a release
+    whose export is not finished has none yet, and `campfire dr bundle` builds
+    it later."""
+    from .dr_bundle import build_bundle
+    say = say or click.echo
+    try:
+        result = build_bundle(sb, s3, bucket, tag)
+    except Exception as e:  # noqa: BLE001
+        say(f"  (no release bundle: {getattr(e, 'message', None) or e}; `campfire dr bundle {tag}` builds it)")
+        return None
+    if result.get('uploaded'):
+        say(f"  Release bundle built: {len(result['members'])} files, {result['size_bytes']:,} bytes.")
+    return result
+
+
 def _warn_live_moved_on(sb, tag, *, err=False):
     """Before a publish confirmation: say what changed in live since TAG was
     frozen. A ready release no longer pins its observations (its bytes are
@@ -2871,6 +2891,46 @@ def _warn_live_moved_on(sb, tag, *, err=False):
                    ', '.join(f"{v:,} {k.replace('_', ' ')}" for k, v in moved.items() if v) +
                    f" (`campfire dr diff {tag}`). The release still publishes its frozen rows.",
                    err=err)
+
+
+@dr_group.command(name="bundle")
+@click.argument("tag")
+@click.option("--out", "out_path", default=None, type=click.Path(dir_okay=False),
+              help="Also write the archive to this file (e.g. to deposit it for a DOI)")
+@click.option("--no-upload", is_flag=True, help="Build only (with --out); upload and record nothing")
+def dr_bundle(tag, out_path, no_upload):
+    """Build the release bundle of TAG: the one small archive a reader keeps.
+
+    It holds the release's written page and figures, its docs, its citation,
+    its catalog tables (the public programs) and file list with a hash for
+    every product, and a script that downloads the products. Uploaded to the
+    data bucket and offered on the release page. Deterministic: rebuilding an
+    unchanged release changes nothing. Rebuild it after editing the page, the
+    docs or the authors (`dr page push` does it for you). Admin only.
+    """
+    from .dr_bundle import BundleError, build_bundle
+
+    if no_upload and not out_path:
+        click.echo("✗ --no-upload needs --out FILE")
+        sys.exit(2)
+    config, sb = _dr_client(False, what="`campfire dr bundle`")
+    s3, bucket = _dr_osn_s3(config)
+    if s3 is None:
+        click.echo(f"✗ `campfire dr bundle` needs OSN credentials for the data bucket ({bucket}).")
+        sys.exit(2)
+    try:
+        result = build_bundle(sb, s3, bucket, tag, out_path=out_path, upload=not no_upload, log=click.echo)
+    except BundleError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(f"{tag}: {len(result['members'])} files, {result['size_bytes']:,} bytes, {result['sha256']}")
+    if out_path:
+        click.echo(f"  written to {out_path}")
+    if result.get('uploaded'):
+        click.echo(f"  uploaded to {result['storage_key']}")
 
 
 @dr_group.command(name="authors")
@@ -2896,6 +2956,7 @@ def dr_authors(tag, names, local):
             click.echo(f"✗ {getattr(e, 'message', None) or e}")
             sys.exit(1)
         click.echo(f"{tag}: " + ('; '.join(stored) if stored else '(no authors)'))
+        click.echo(f"  The release bundle carries the citation: `campfire dr bundle {tag}` rebuilds it.")
         return
     row = fetch_release(sb, tag)
     if row is None:
@@ -3148,6 +3209,9 @@ def dr_page_push(tag, directory, dry_run, as_json, local):
                    f"{result.get('assets', 0)} asset(s)" + (f" ({summary})" if summary else ''))
         if result.get('deleted'):
             click.echo(f"  deleted {len(result['deleted'])} retired file(s) under dr/{tag}/page/")
+    # the bundle carries the page and the docs: keep it in step
+    if not dry_run and s3 is not None:
+        _release_bundle_step(sb, s3, bucket, tag, say=say)
 
 
 @dr_page_group.command(name="show")

@@ -12432,6 +12432,17 @@ BEGIN
                                            count(*) FILTER (WHERE m.product_type = 'nircam_mosaic') AS n_mosaics
                                     FROM dr_manifest m WHERE m.tag = p_tag AND m.component <> 'page' GROUP BY m.component) t),
              'nirspec_programs', (SELECT count(DISTINCT s.program_slug) FROM dr_spectra s WHERE s.tag = p_tag),
+             -- The release as it is published and cited: its public programs
+             -- (dr_public_programs). The numbers above count every frozen
+             -- program, proprietary ones included, which only their members
+             -- can read; the release page shows these.
+             'public', (SELECT jsonb_build_object(
+                          'programs', cardinality(pp.slugs),
+                          'spectra', (SELECT count(*) FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = ANY (pp.slugs)),
+                          'objects', (SELECT count(*) FROM dr_objects o WHERE o.tag = p_tag AND o.evidence_programs && pp.slugs),
+                          'bytes', (SELECT COALESCE(sum(m.size_bytes), 0) FROM dr_manifest m
+                                    WHERE m.tag = p_tag AND m.component <> 'page' AND m.program_slug = ANY (pp.slugs)))
+                        FROM (SELECT dr_public_programs(p_tag) AS slugs) pp),
              'nirspec_fields', (SELECT count(DISTINCT t.field) FROM dr_spectra s
                                 JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
                                 WHERE s.tag = p_tag)),
@@ -14754,6 +14765,57 @@ REVOKE ALL ON FUNCTION public.dr_docs_set(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_docs_set(text, jsonb) TO authenticated, service_role;
 
 
+-- dr_bundle_set(tag, bundle): record the release bundle `campfire dr bundle`
+-- built and uploaded under dr/<tag>/bundle/<sha16>/<name>. Content-addressed
+-- like the page figures; the previous bundle's key is returned for the CLI
+-- to delete. Allowed whenever the page is (the bundle carries the page, the
+-- docs and the citation, which stay editable), so not for a withdrawn release.
+CREATE OR REPLACE FUNCTION public.dr_bundle_set(p_tag text, p_bundle jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  v_key text := p_bundle->>'storage_key';
+  v_hash text := p_bundle->>'sha256';
+  v_old text;
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state IN ('draft', 'freezing', 'withdrawn') THEN
+    RAISE EXCEPTION 'release % is %; its bundle is not set', p_tag, r.state;
+  END IF;
+  IF p_bundle IS NULL OR jsonb_typeof(p_bundle) <> 'object' THEN
+    RAISE EXCEPTION 'p_bundle must be an object {storage_key, sha256, size_bytes}';
+  END IF;
+  IF v_hash IS NULL OR v_hash !~ '^sha256:[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'the bundle needs a sha256 content hash';
+  END IF;
+  IF v_key IS NULL OR v_key !~ ('^dr/' || p_tag || '/bundle/' || left(substr(v_hash, 8), 16) || '/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') THEN
+    RAISE EXCEPTION 'the bundle must live at dr/%/bundle/<first 16 hex of its sha256>/<name>, not %', p_tag, coalesce(v_key, '(null)');
+  END IF;
+  IF jsonb_typeof(p_bundle->'size_bytes') IS DISTINCT FROM 'number' OR (p_bundle->>'size_bytes')::bigint < 1 THEN
+    RAISE EXCEPTION 'the bundle needs a positive size_bytes';
+  END IF;
+  v_old := r.bundle->>'storage_key';
+  UPDATE dr_releases
+     SET bundle = jsonb_build_object('storage_key', v_key, 'sha256', v_hash,
+                                     'size_bytes', (p_bundle->>'size_bytes')::bigint, 'built_at', now()),
+         updated_at = now()
+   WHERE tag = p_tag;
+  RETURN jsonb_build_object('tag', p_tag, 'storage_key', v_key,
+                            'removed_key', CASE WHEN v_old IS DISTINCT FROM v_key THEN v_old END);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_bundle_set(text, jsonb) IS 'Record a data release''s bundle (the small archive of its tables, page, docs, citation, file list and download script) after `campfire dr bundle` uploaded it to dr/<tag>/bundle/<sha16>/<name>. Returns the previous bundle''s key (removed_key) for the CLI to delete. Admin only; not for a draft, freezing or withdrawn release.';
+
+REVOKE ALL ON FUNCTION public.dr_bundle_set(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_bundle_set(text, jsonb) TO authenticated, service_role;
+
+
 -- dr_set_authors(tag, authors): the ordered list a release is cited as, a
 -- JSON array of {name}. The freeze seeds it; an admin edits it, at any time
 -- (who is credited is not part of the frozen data).
@@ -15095,6 +15157,9 @@ SET search_path = public
 AS $$
   SELECT COALESCE(jsonb_object_agg(t.program_slug, jsonb_build_object(
            'is_public', t.is_public, 'spectra', t.n,
+           -- the program's name, for "<program> <version>" (a proprietary
+           -- program's snapshot is named by it and the release's version)
+           'name', (SELECT p.program_name FROM programs p WHERE p.slug = t.program_slug),
            'cfpipe_versions', t.versions, 'crds_contexts', t.contexts)), '{}'::jsonb)
   FROM (SELECT s.program_slug, bool_or(s.is_public) AS is_public, count(*) AS n,
                COALESCE(jsonb_agg(DISTINCT s.cfpipe_version) FILTER (WHERE s.cfpipe_version IS NOT NULL), '[]'::jsonb) AS versions,

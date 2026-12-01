@@ -290,6 +290,25 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_set_authors('DR-seed', '[{"name":""}]'::jsonb)$q$);
   IF got NOT LIKE 'ERR:%name%' THEN RAISE EXCEPTION 'an empty author was accepted: %', got; END IF;
 
+  -- The release bundle: recorded by an admin, only under the release's own
+  -- content-addressed key; the previous key comes back for deletion.
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_bundle_set('DR-seed', '{}'::jsonb)$q$);
+  IF got NOT LIKE 'ERR:%Admin%' THEN RAISE EXCEPTION 'a reader set the bundle: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT dr_bundle_set('DR-seed', %L::jsonb)$q$,
+    jsonb_build_object('storage_key', 'dr/other/bundle/' || repeat('a', 16) || '/x.tar.gz', 'sha256', 'sha256:' || repeat('a', 64), 'size_bytes', 10)::text));
+  IF got NOT LIKE 'ERR:%must live at%' THEN RAISE EXCEPTION 'a bundle key outside the release was accepted: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT dr_bundle_set('DR-seed', %L::jsonb)$q$,
+    jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('b', 16) || '/x.tar.gz', 'sha256', 'sha256:' || repeat('a', 64), 'size_bytes', 10)::text));
+  IF got NOT LIKE 'ERR:%must live at%' THEN RAISE EXCEPTION 'a bundle key that does not carry its hash was accepted: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT (dr_bundle_set('DR-seed', %L::jsonb))->>'storage_key'$q$,
+    jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('a', 16) || '/campfire-DR-seed.tar.gz', 'sha256', 'sha256:' || repeat('a', 64), 'size_bytes', 10)::text));
+  IF got <> 'dr/DR-seed/bundle/' || repeat('a', 16) || '/campfire-DR-seed.tar.gz' THEN RAISE EXCEPTION 'bundle not set: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, format($q$SELECT (dr_bundle_set('DR-seed', %L::jsonb))->>'removed_key'$q$,
+    jsonb_build_object('storage_key', 'dr/DR-seed/bundle/' || repeat('c', 16) || '/campfire-DR-seed.tar.gz', 'sha256', 'sha256:' || repeat('c', 64), 'size_bytes', 12)::text));
+  IF got <> 'dr/DR-seed/bundle/' || repeat('a', 16) || '/campfire-DR-seed.tar.gz' THEN RAISE EXCEPTION 'the replaced bundle key was not returned: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT bundle->>'size_bytes' FROM dr_releases WHERE tag = 'DR-seed'$q$);
+  IF got <> '12' THEN RAISE EXCEPTION 'a reader should read the bundle record, got %', got; END IF;
+
   got := pg_temp.zzz_as('authenticated', adm, $q$SELECT (dr_withdraw('DR-seed', 'test'))->>'state'$q$);
   IF got <> 'withdrawn' THEN RAISE EXCEPTION 'withdraw failed: %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_docs_set('DR-seed', '[]'::jsonb)$q$);

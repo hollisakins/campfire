@@ -64,10 +64,12 @@ export interface DrReleaseRow {
   authors?: unknown;
   /** When the page or a doc was last edited after publication. */
   page_updated_at?: string | null;
+  /** The release bundle `{storage_key, sha256, size_bytes, built_at}` (null: not built). */
+  bundle?: unknown;
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors';
 
 /** A field-level component name (nircam/<field>, photometry/<field>/<catalog>). */
 export function isComponentScope(scope: string): boolean {
@@ -214,6 +216,8 @@ export async function fetchLatestPublishedRelease(
 export interface DrProgramRosterEntry {
   is_public: boolean;
   spectra: number;
+  /** The program's name (absent from a database that predates it). */
+  name?: string | null;
   cfpipe_versions: string[];
   crds_contexts: string[];
 }

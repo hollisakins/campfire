@@ -139,6 +139,7 @@ class _Release(_Steps):
         monkeypatch.setattr(main_cli, '_check_conditional_put', lambda s3, say: None)
         # the written page has its own tests (test_dr_draft.py)
         monkeypatch.setattr(main_cli, '_release_page_step', lambda *a, **k: None)
+        monkeypatch.setattr(main_cli, '_release_bundle_step', lambda *a, **k: None)
         monkeypatch.setattr('time.sleep', lambda s: None)
 
         def enqueue(sb, tag, components, notes=None, inline=False, version_label=None):

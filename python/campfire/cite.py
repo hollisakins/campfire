@@ -33,11 +33,73 @@ def roster(release: dict) -> dict:
     return dict(r) if isinstance(r, dict) else {}
 
 
+PUBLIC_SCOPE = 'public'
+SITE_URL = 'https://campfire-jwst.org'
+_MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+           'October', 'November', 'December')
+
+
 def reader_programs(release: dict) -> list[str]:
     """The programs whose files the reader holds: the ``spectra`` stream's
-    scopes of the files route's answer (``release.json`` in a pulled tree)."""
+    scopes of the files route's answer (``release.json`` in a pulled tree).
+    The ``public`` file stands for every program the roster marks public."""
     files = release.get('files') or []
-    return sorted({f.get('scope') for f in files if f.get('stream') == 'spectra' and f.get('scope')})
+    scopes = {f.get('scope') for f in files if f.get('stream') == 'spectra' and f.get('scope')}
+    if PUBLIC_SCOPE in scopes:
+        scopes.discard(PUBLIC_SCOPE)
+        scopes |= {p for p, e in roster(release).items() if (e or {}).get('is_public')}
+    return sorted(scopes)
+
+
+def author_names(release: dict) -> list[str]:
+    """The names a release is cited as, in order (empty when it has none)."""
+    return [str(a['name']).strip() for a in (release.get('authors') or [])
+            if isinstance(a, dict) and str(a.get('name') or '').strip()]
+
+
+def _published(release: dict):
+    """(year, month index or None) of publication, else of the freeze, in UTC."""
+    when = release.get('published_at') or release.get('frozen_at')
+    try:
+        d = datetime.fromisoformat(str(when).replace('Z', '+00:00')).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return 'n.d.', None
+    return str(d.year), d.month - 1
+
+
+def release_citation(release: dict, site_url: str = SITE_URL) -> dict:
+    """``{text, bibtex}``: how a release is cited. Its authors (the list on the
+    release), the month and year it was published, its name, and its DOI once
+    it has one (its url until then). A release without an author list is
+    cited by title alone. Mirrors ``releaseCitation`` in
+    ``web/lib/dr-releases.ts`` (the release page shows the same text)."""
+    import re
+    year, month = _published(release)
+    tag = release.get('tag') or '?'
+    url = f"{site_url.rstrip('/')}/releases/{tag}"
+    doi = release.get('doi')
+    title = f"CAMPFIRE {cite_name(release)}"
+    authors = author_names(release)
+    when = year if month is None else f"{_MONTHS[month]} {year}"
+    where = f"doi:{doi}" if doi else url
+    text = f"{', '.join(authors)} ({when}). {title}. {where}" if authors else f"{title} ({when}). {where}"
+    lines = [f"@misc{{campfire_{re.sub(r'[^A-Za-z0-9]+', '_', tag)},",
+             f"  author       = {{{' and '.join(authors)}}}," if authors else None,
+             f"  title        = {{{{{title}}}}},",
+             f"  year         = {{{year}}},",
+             None if month is None else f"  month        = {_MONTHS[month][:3].lower()},",
+             f"  doi          = {{{doi}}}," if doi else None,
+             f"  howpublished = {{\\url{{{url}}}}}",
+             "}"]
+    return {'text': text, 'bibtex': '\n'.join(l for l in lines if l is not None)}
+
+
+def supplement_label(release: dict, program: str) -> str:
+    """How a proprietary program's snapshot within a release is named: the
+    program and the release's version ("EMBER v1.0")."""
+    name = (roster(release).get(program) or {}).get('name') or program
+    version = release.get('version_label')
+    return f"{name} {version}" if version else str(name)
 
 
 def _join(names: Iterable[str]) -> str:
@@ -85,15 +147,15 @@ def cite_name(release: dict) -> str:
 
 def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
                   versions_of: Optional[Callable[[list[str]], dict]] = None) -> str:
-    """The citation sentence for *release* as read through *programs* (default:
-    every program the reader holds in it). A program the roster marks public
-    is covered by the DOI; the others are described with the pipeline
-    versions they were reduced with: *versions_of(programs)* when given (the
-    pulled store's own rows, :func:`versions_from_store`), else the roster's
-    union over those programs."""
-    name = cite_name(release)
-    doi = release.get('doi')
-    head = f"CAMPFIRE {name} (doi:{doi})" if doi else f"CAMPFIRE {name} (unpublished: no DOI yet)"
+    """The citation for *release* as read through *programs* (default: every
+    program the reader holds in it): the release's own citation
+    (:func:`release_citation`: the public, deposited artifact), then the
+    reader's proprietary programs, each named by the program and the
+    release's version ("EMBER v1.0") with the pipeline versions it was
+    reduced with: *versions_of(programs)* when given (the pulled store's own
+    rows, :func:`versions_from_store`), else the roster's union over them. A
+    program the roster marks public is part of the release itself."""
+    head = release_citation(release)['text']
     held = reader_programs(release)
     chosen = sorted(set(programs)) if programs is not None else held
     if programs is not None and held:
@@ -101,7 +163,7 @@ def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
     r = roster(release)
     proprietary = [p for p in chosen if p in r and not r[p].get('is_public')]
     if not proprietary:
-        return head + "."
+        return head
     if versions_of is not None:   # the pulled store's own rows: the authority when there is one
         versions = versions_of(proprietary) or {}
         cfpipe = list(versions.get('cfpipe_versions') or [])
@@ -114,9 +176,8 @@ def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
         how.append(f"cfpipe {_join(cfpipe)}")
     if crds:
         how.append(f"CRDS context {_join(crds)}")
-    noun = "program" if len(proprietary) == 1 else "programs"
-    reduced = f" reduced with {' and '.join(how)}" if how else ""
-    return f"{head}, plus {noun} {_join(proprietary)}{reduced} as in that release."
+    names = _join(sorted(supplement_label(release, p) for p in proprietary))
+    return f"{head} With {names} (proprietary{'; ' + ', '.join(how) if how else ''})."
 
 
 def _day(value) -> str:

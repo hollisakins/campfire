@@ -1723,6 +1723,12 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     -- When the written page or a frozen doc was last edited AFTER publication
     -- (they stay editable; the data does not). NULL: not edited since.
     "page_updated_at" timestamp with time zone,
+    -- The release bundle: one small archive (tables, written page, docs,
+    -- citation, file list, download script) built by `campfire dr bundle` and
+    -- recorded by dr_bundle_set as {storage_key, sha256, size_bytes, built_at}.
+    -- The thing a reader keeps, and what is deposited for a DOI. Rebuilt when
+    -- the page, the docs or the authors change. NULL: not built.
+    "bundle" "jsonb",
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'nircam'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),

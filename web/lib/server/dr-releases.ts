@@ -1,4 +1,5 @@
 import 'server-only';
+import type { ReleaseSupplement } from '@/lib/dr-releases';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RequestPrincipal } from '@/lib/auth/identity';
@@ -13,6 +14,8 @@ import {
   type DrReleaseRow,
   coveredByPublic,
   fetchPublicPrograms,
+  fetchProgramRoster,
+  type DrProgramRosterEntry,
 } from '@/lib/server/dr-exports';
 
 /**
@@ -26,7 +29,7 @@ import {
  */
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at, bundle';
 
 /**
  * Releases visible to this client. The public pages pass `publishedOnly`
@@ -123,6 +126,8 @@ export async function getReleaseDoc(
 
 export interface ReleaseDetail {
   release: DrReleaseRow;
+  /** The viewer's proprietary programs frozen with the release (empty for most readers). */
+  supplements: ReleaseSupplement[];
   /** The docs pages the release keeps as its own copy (empty for a release without). */
   docs: ReleaseDoc[];
   /** Filters and tiles of a field release (null for NIRSpec, or when unknown). */
@@ -162,7 +167,7 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
 
   const accessible = new Set(principal.access.accessibleSlugs);
   const service = createServiceClient();
-  const [ledger, publicPrograms, pageMembers, shapes, docs] = await Promise.all([
+  const [ledger, publicPrograms, pageMembers, shapes, docs, roster] = await Promise.all([
     fetchLedger(service, tag),
     // a database from before the public export file has no such function
     fetchPublicPrograms(service, tag).catch(() => new Set<string>()),
@@ -170,9 +175,17 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
     fetchNircamShapes(principal.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
     // a database from before release docs has no such table: no docs
     listReleaseDocs(principal.supabase, tag).catch(() => [] as ReleaseDoc[]),
+    // the caller's own among the proprietary programs (the function scopes it)
+    fetchProgramRoster(service, tag, principal.access.accessibleSlugs)
+      .catch(() => ({}) as Record<string, DrProgramRosterEntry>),
   ]);
+  const supplements = Object.entries(roster)
+    .filter(([slug, e]) => !e.is_public && accessible.has(slug))
+    .map(([slug, e]) => ({ slug, name: e.name || slug, spectra: e.spectra }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return {
     release,
+    supplements,
     docs,
     nircam: shapes.get(tag) ?? null,
     pageAssets: pageMembers.map((m) => ({ name: pageAssetName(m.storageKey) })).filter((a) => a.name),

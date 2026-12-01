@@ -199,13 +199,20 @@ export interface ReleaseSummary {
  */
 export function releaseSummary(components: unknown, counts: Record<string, unknown> | null | undefined): ReleaseSummary {
   const parsed = parseReleaseComponents(components);
+  // A release is published and cited as its public data: the freeze counts
+  // the programs public at that moment under `public`. The top-level numbers
+  // count every frozen program, proprietary ones included, which only their
+  // members read; they are the fallback for a release frozen before `public`.
+  const pub = counts && typeof counts.public === 'object' && counts.public !== null
+    ? (counts.public as Record<string, unknown>)
+    : null;
   const nirspec = parsed.some((c) => c.kind === 'nirspec')
     ? {
-        spectra: releaseCount(counts, 'spectra'),
-        objects: releaseCount(counts, 'objects'),
-        programs: releaseCount(counts, 'nirspec_programs'),
+        spectra: pub ? releaseCount(pub, 'spectra') : releaseCount(counts, 'spectra'),
+        objects: pub ? releaseCount(pub, 'objects') : releaseCount(counts, 'objects'),
+        programs: pub ? releaseCount(pub, 'programs') : releaseCount(counts, 'nirspec_programs'),
         fields: releaseCount(counts, 'nirspec_fields'),
-        bytes: componentFacts(counts, 'nirspec').bytes,
+        bytes: pub ? releaseCount(pub, 'bytes') : componentFacts(counts, 'nirspec').bytes,
       }
     : null;
   const nircamFields = parsed
@@ -248,6 +255,40 @@ function bibKey(tag: string): string {
   return `campfire_${tag.replace(/[^A-Za-z0-9]+/g, '_')}`;
 }
 
+/** A proprietary program's snapshot within a release, as a member of it sees
+ * it: the program's rows frozen with the release, read by its members only. */
+export interface ReleaseSupplement {
+  slug: string;
+  /** The program's name (its slug when it has none). */
+  name: string;
+  spectra: number;
+}
+
+/**
+ * How a proprietary program's snapshot is named: the program and the
+ * release's version ("EMBER v1.0"). That it is the program as frozen with
+ * that release is said in prose where needed, not in the name.
+ */
+export function supplementLabel(s: Pick<ReleaseSupplement, 'name'>, r: Pick<ReleaseName, 'version_label'>): string {
+  return r.version_label ? `${s.name} ${r.version_label}` : s.name;
+}
+
+const joinNames = (names: string[]): string =>
+  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * The citation for a reader who used a release together with proprietary
+ * programs of theirs: the release's own citation (the public, deposited
+ * artifact), then the programs' snapshots by name. Null without any.
+ */
+export function releaseCitationWithPrograms(
+  r: ReleaseCitationInput, siteUrl: string, supplements: readonly ReleaseSupplement[],
+): string | null {
+  if (supplements.length === 0) return null;
+  const names = supplements.map((s) => supplementLabel(s, r)).sort((a, b) => a.localeCompare(b));
+  return `${releaseCitation(r, siteUrl).text} With ${joinNames(names)} (proprietary).`;
+}
+
 /**
  * Plain-text and BibTeX citations for a release: its authors (the people
  * whose reductions it holds, as listed on the release), the month and year it
@@ -277,6 +318,20 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
     `}`,
   ].filter((l): l is string => l !== null);
   return { text, bibtex: lines.join('\n') };
+}
+
+/**
+ * A release's bundle as recorded on its row (`dr_releases.bundle`), or null
+ * when it has none or the record does not name a key under the release's own
+ * `dr/<tag>/bundle/` prefix (the only keys this is ever presigned for).
+ */
+export function releaseBundle(bundle: unknown, tag: string): { storageKey: string; name: string; size: number | null } | null {
+  if (!bundle || typeof bundle !== 'object') return null;
+  const b = bundle as { storage_key?: unknown; size_bytes?: unknown };
+  const key = typeof b.storage_key === 'string' ? b.storage_key : '';
+  const m = /^dr\/([^/]+)\/bundle\/[0-9a-f]{16}\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/.exec(key);
+  if (!m || m[1] !== tag) return null;
+  return { storageKey: key, name: m[2], size: typeof b.size_bytes === 'number' ? b.size_bytes : null };
 }
 
 /** `<tag>_<stream>_<scope><ext>`: the name an export file downloads under. */

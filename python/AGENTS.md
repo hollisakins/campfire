@@ -102,6 +102,15 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   `dr authors`); never add a check that refuses them for a published release.
   What a release contains is said in its page (drafted by `dr release`,
   `dr_draft.py`), not in new fields on the release row.
+- A release is published and cited as its **public** data: the programs public
+  at the freeze (`dr_public_programs`). Everything prebuilt or cited (the
+  `public` export files, the bundle of `dr_bundle.py`, the counts on the
+  release page, the citation) holds those and nothing of a proprietary
+  program. A proprietary program frozen with a release is read by its members
+  only, named "<program> <version>", and added by the client or the page on
+  request; never put its rows in a prebuilt artifact.
+- The bundle carries the page, the docs and the citation: rebuild it
+  (`dr bundle`) whenever one of them changes.
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must
