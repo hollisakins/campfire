@@ -74,7 +74,13 @@
     "name": "gratings",
     "type": "list",
     "unit": null,
-    "description": "Gratings of the object's spectra in the release."
+    "description": "Gratings of the object's spectra in the release (see filters for the filter of each)."
+   },
+   {
+    "name": "filters",
+    "type": "list",
+    "unit": null,
+    "description": "Filters of the object's spectra in the release. Together with gratings: one grating observed with two filters shows once there and twice here."
    },
    {
     "name": "n_targets",
@@ -181,29 +187,24 @@
     "description": "Time of the last inspection (UTC, ISO 8601)."
    },
    {
+    "name": "last_inspected_by",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the inspector at the last inspection."
+   },
+   {
     "name": "reviewed_spectrum_ids",
     "type": "list",
     "unit": null,
     "description": "Numeric identifiers (spectra.spectrum_id) of the spectra of this release that were available to the inspector at the last inspection."
-   },
-   {
-    "name": "needs_review",
-    "type": "bool",
-    "unit": null,
-    "description": "True when the object was inspected at grade 1 to 3 and its spectra have changed since."
-   },
-   {
-    "name": "version",
-    "type": "int64",
-    "unit": null,
-    "description": "Counter of changes to the object's inspected redshift or grade at the freeze."
    }
   ],
   "drop": [
    "member_target_ids",
    "evidence_programs",
    "is_active",
-   "last_inspected_by"
+   "needs_review",
+   "version"
   ]
  },
  "spectra": {
@@ -228,7 +229,8 @@
     "description": "Spectrum name: observation, grating, filter and MSA ID. files.spectrum_name, line_fits.spectrum_name and lines.spectrum_name refer to it."
    },
    {
-    "name": "target_id",
+    "name": "target_name",
+    "from": "target_id",
     "type": "string",
     "unit": null,
     "description": "Target name: the observation and MSA ID."
@@ -386,10 +388,11 @@
     "description": "Name of the fitted spectrum (spectra.spectrum_name)."
    },
    {
-    "name": "target_id",
+    "name": "target_name",
+    "from": "target_id",
     "type": "string",
     "unit": null,
-    "description": "Target of the fitted spectrum."
+    "description": "Target of the fitted spectrum (spectra.target_name)."
    },
    {
     "name": "object_name",
@@ -397,12 +400,6 @@
     "type": "string",
     "unit": null,
     "description": "Name of the object the redshift was taken from (objects.object_name)."
-   },
-   {
-    "name": "object_version",
-    "type": "int64",
-    "unit": null,
-    "description": "objects.version when the redshift was taken."
    },
    {
     "name": "program_slug",
@@ -569,7 +566,8 @@
    }
   ],
   "drop": [
-   "lines"
+   "lines",
+   "object_version"
   ]
  },
  "lines": {

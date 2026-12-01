@@ -125,9 +125,10 @@ the JWT is.
   moved since; join it when you care.
 - `photometry.mag` is AB (`23.9 - 2.5 log10(flux[µJy])`), NULL for a
   non-positive flux.
+- `last_inspected_by` is the inspector's name.
 - Bookkeeping columns (`version`, `staleness_reason`, `search_text`,
-  `reviewed_spectrum_ids`, `last_inspected_by`) are internal and may change
-  meaning between releases.
+  `reviewed_spectrum_ids`) are internal and may change meaning between
+  releases.
 
 ## The example query
 

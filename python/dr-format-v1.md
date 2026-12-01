@@ -101,8 +101,11 @@ every table: `object_id` and `spectrum_id` are numbers, `object_name` and
 `spectrum_name` are names. (The export rows below keep the live names, where
 `id` is the number and `object_id` / `spectrum_id` usually the name; the
 tables rename them, and `z_source_spectrum_id` becomes
-`redshift_auto_spectrum_id`, a photometry row's `id` `match_id`.) In the
-tables:
+`redshift_auto_spectrum_id`, `target_id` `target_name`, a photometry row's
+`id` `match_id`.) The tables leave out `needs_review`, `version` and
+`object_version`: a release is frozen only when no object with a public
+spectrum needs review, and a fit's `stale_redshift` says what the counters
+would. In the tables:
 
 - a list column is a comma-separated string;
 - the line fits are two tables: `line_fits`, one row per fit, and `lines`,
@@ -133,14 +136,15 @@ Frozen-only fields are added; live-only operational fields (`updated_at`,
 
 `id` (the live `objects.id` at the freeze), `object_id` (the public name),
 `field`, `ra`, `dec`, `programs`, `evidence_programs` (the file program),
-`observations`, `gratings`, `n_targets`, `n_spectra`,
-`max_snr`, `max_exposure_time` (the six scoped to the file program),
+`observations`, `gratings`, `filters` (the filters of those spectra),
+`n_targets`, `n_spectra`,
+`max_snr`, `max_exposure_time` (these aggregates scoped to the file program),
 `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, `has_photometry`,
 `z_source_spectrum_id` (the automatic redshift's source spectrum, when it is one of
 the release's; empty when it is a spectrum outside the release),
 `redshift_auto`, `redshift_inspected`, `redshift`, `redshift_quality`,
 `inspected_used_auto`, `redshift_source`,
-`last_inspected_at`, `last_inspected_by`, `version`, `is_active` (always
+`last_inspected_at`, `last_inspected_by` (the inspector's name), `version`, `is_active` (always
 true), `needs_review`, `reviewed_spectrum_ids` (the public spectra among the
 review state at the freeze). `photo_z*` / `has_photometry` are the live
 cross-match fields as they stood at the freeze.

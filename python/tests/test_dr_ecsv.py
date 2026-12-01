@@ -60,7 +60,9 @@ def test_astropy_reads_it_with_types_units_and_missing_values(tmp_path):
     assert str(objects['ra'].unit) == 'deg' and objects['object_id'].dtype.kind == 'i'
     assert objects['programs'][0] == 'glass,ember' and objects['n_targets'].mask[1] and objects['field'][1] == '#hash'
     # an _id is a number and a _name a name; a column carries its description
-    assert objects.colnames[:2] == ['object_id', 'object_name'] and 'last_inspected_by' not in objects.colnames
+    assert objects.colnames[:2] == ['object_id', 'object_name'] and 'filters' in objects.colnames
+    # left out: the review badge and the change counter (a release is frozen after review)
+    assert not {'needs_review', 'version', 'is_active'} & set(objects.colnames)
     assert objects['redshift_source'].description.startswith('Where the redshift comes from')
     lines = Table.read(tmp_path / 'lines.ecsv')
     assert len(lines) == 4 and str(lines['wave_rest'].unit) == 'Angstrom' and str(lines['flux'].unit) == 'erg / (s cm2)'
@@ -89,9 +91,10 @@ def test_the_data_model_document_lists_every_table_and_column():
 
 
 def test_the_tables_rename_for_readers_and_leave_out_what_a_reader_does_not_need():
-    columns, cells = dr_ecsv.flatten('spectra', [{'id': 7, 'spectrum_id': 'obs_prism_7', 'object_db_id': 3, 'object_id': 'J1', 'fits_path': 'x'}])
+    columns, cells = dr_ecsv.flatten('spectra', [{'id': 7, 'spectrum_id': 'obs_prism_7', 'target_id': 'obs_7', 'object_db_id': 3, 'object_id': 'J1', 'fits_path': 'x'}])
     row = dict(zip([c['name'] for c in columns], cells[0]))
     assert (row['spectrum_id'], row['spectrum_name'], row['object_id'], row['object_name']) == ('7', 'obs_prism_7', '3', 'J1')
+    assert row['target_name'] == 'obs_7' and 'target_id' not in row
     assert 'fits_path' not in row and 'id' not in row
 
 
@@ -102,7 +105,8 @@ def test_an_id_is_a_number_and_a_name_a_name_in_every_table():
     for table, spec in dr_ecsv.schema().items():
         for c in spec['columns']:
             names.add(c['name'])
-            if c['name'] in ('object_id', 'spectrum_id', 'object_name', 'spectrum_name'):
+            if c['name'] in ('object_id', 'spectrum_id', 'object_name', 'spectrum_name', 'target_name'):
                 kinds.setdefault(c['name'], set()).add(c['type'])
-    assert kinds == {'object_id': {'int64'}, 'spectrum_id': {'int64'}, 'object_name': {'string'}, 'spectrum_name': {'string'}}
+    assert kinds == {'object_id': {'int64'}, 'spectrum_id': {'int64'}, 'object_name': {'string'}, 'spectrum_name': {'string'},
+                     'target_name': {'string'}}
     assert 'id' not in names and not any(n.endswith('_db_id') for n in names)

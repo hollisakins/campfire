@@ -251,6 +251,23 @@ BEGIN
   END IF;
   UPDATE dr_spectra SET is_public = true WHERE tag = 'DR-seed' AND program_slug = prog;
 
+  -- filters: the distinct filters of the object's public frozen spectra
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+  WHERE COALESCE((SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'filters') x), '{}')
+        IS DISTINCT FROM
+        COALESCE((SELECT array_agg(DISTINCT sp.filter ORDER BY sp.filter)
+                  FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_id = sp.target_id
+                  WHERE sp.tag = 'DR-seed' AND t.object_id = (r.row_json->>'id')::int AND sp.filter IS NOT NULL
+                    AND sp.program_slug = ANY (dr_public_programs('DR-seed'))), '{}');
+  IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows with the wrong filters', bad; END IF;
+  -- the inspector is a name, never an account id
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+  WHERE r.row_json->>'last_inspected_by' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-' OR r.row_json ? 'last_inspected_by_uuid';
+  IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows carry an inspector account id', bad; END IF;
+  IF NOT EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r WHERE r.row_json->>'last_inspected_by' IS NOT NULL) THEN
+    RAISE EXCEPTION 'no public objects row names its inspector';
+  END IF;
+
   RAISE NOTICE 'OK 2: partitions equal the live scoped sync (spectra, line fits, objects) and the frozen manifest; the public partition equals the sync of the public programs and holds nothing proprietary';
 
   -- ------------------------------------------------------------------ 3.

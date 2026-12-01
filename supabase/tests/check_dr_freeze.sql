@@ -649,6 +649,30 @@ BEGIN
   IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze after failure did not succeed: %', got; END IF;
   IF (SELECT error FROM dr_releases WHERE tag = 'DR-zzz') IS NOT NULL THEN RAISE EXCEPTION 'error not cleared'; END IF;
 
+  -- an object with a public spectrum that needs review fails the freeze (a
+  -- release publishes the redshift as it stands; it is inspected again first)
+  SELECT o.id INTO n FROM objects o
+  WHERE o.is_active AND NOT o.needs_review
+    AND EXISTS (SELECT 1 FROM targets t JOIN spectra sp ON sp.target_id = t.target_id
+                WHERE t.object_id = o.id AND sp.deploy_status = 'published' AND sp.is_public)
+  ORDER BY o.id LIMIT 1;
+  IF n IS NULL THEN RAISE EXCEPTION 'fixture: no object with a public published spectrum'; END IF;
+  ALTER TABLE objects DISABLE TRIGGER USER;
+  UPDATE objects SET needs_review = true WHERE id = n;
+  ALTER TABLE objects ENABLE TRIGGER USER;
+  UPDATE dr_releases SET state = 'freezing' WHERE tag = 'DR-zzz';
+  PERFORM public.dr_freeze_job('DR-zzz');
+  IF (SELECT state FROM dr_releases WHERE tag = 'DR-zzz') <> 'failed'
+     OR (SELECT error FROM dr_releases WHERE tag = 'DR-zzz') NOT LIKE '1 object(s) with a public spectrum need review%' THEN
+    RAISE EXCEPTION 'a freeze with a needs-review public object must fail: %', (SELECT to_jsonb(r) FROM dr_releases r WHERE tag = 'DR-zzz');
+  END IF;
+  ALTER TABLE objects DISABLE TRIGGER USER;
+  UPDATE objects SET needs_review = false WHERE id = n;
+  ALTER TABLE objects ENABLE TRIGGER USER;
+  got := pg_temp.zzz_dr_as('authenticated', admin,
+    $q$SELECT (public.dr_enqueue_freeze('DR-zzz', '["nirspec","photometry/zzz_drf/ZZZ CAT v1"]', NULL, true))->>'state'$q$);
+  IF got <> 'frozen' THEN RAISE EXCEPTION 'freeze after the review did not succeed: %', got; END IF;
+
   -- the job does nothing (and does not raise: the cron job must still get
   -- unscheduled by the commit) on a tag that is not freezing
   PERFORM public.dr_freeze_job('DR-zzz');

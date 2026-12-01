@@ -63,12 +63,12 @@ BEGIN
   SELECT count(*), string_agg(table_name || '.' || column_name, ', ') INTO n, bad
   FROM information_schema.role_column_grants
   WHERE grantee = 'campfire_reader' AND table_schema = 'public' AND table_name IN ('objects', 'dr_objects')
-    AND (column_name = ANY (aggregates) OR column_name IN ('evidence_programs', 'z_source_spectrum_id'));
+    AND (column_name = ANY (aggregates) OR column_name IN ('evidence_programs', 'z_source_spectrum_id', 'last_inspected_by_uuid'));
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: aggregate columns granted on the objects tables: %', bad; END IF;
   SELECT count(*), string_agg(c.table_name || '.' || c.column_name, ', ') INTO n, bad
   FROM information_schema.columns c
   WHERE c.table_schema = 'public' AND c.table_name IN ('objects', 'dr_objects')
-    AND c.column_name <> ALL (aggregates) AND c.column_name NOT IN ('evidence_programs', 'z_source_spectrum_id')
+    AND c.column_name <> ALL (aggregates) AND c.column_name NOT IN ('evidence_programs', 'z_source_spectrum_id', 'last_inspected_by_uuid')
     AND NOT EXISTS (SELECT 1 FROM information_schema.role_column_grants g
                     WHERE g.grantee = 'campfire_reader' AND g.table_schema = 'public'
                       AND g.table_name = c.table_name AND g.column_name = c.column_name AND g.privilege_type = 'SELECT');
@@ -80,10 +80,12 @@ BEGIN
   END IF;
   -- the same columns with the same types (order is the schema file's; the
   -- migration chain's physical order may differ, as check_dr_parity notes)
+  -- except the inspector's account (last_inspected_by_uuid): the reader gets
+  -- the name (last_inspected_by) only
   IF (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'reader' AND table_name = 'objects')
-     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'objects')
+     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'objects' AND column_name <> 'last_inspected_by_uuid')
      OR (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'reader' AND table_name = 'dr_objects')
-     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'dr_objects') THEN
+     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'dr_objects' AND column_name <> 'last_inspected_by_uuid') THEN
     RAISE EXCEPTION 'READER 2: the reader views do not carry the tables'' columns and types';
   END IF;
   got := ARRAY(SELECT t FROM unnest(got) t WHERE t NOT IN ('objects', 'dr_objects'));

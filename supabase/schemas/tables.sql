@@ -552,7 +552,8 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
         END
     ) STORED,
     "last_inspected_at" timestamp with time zone,
-    "last_inspected_by" "uuid",
+    "last_inspected_by_uuid" "uuid",
+    "last_inspected_by" "text",
     "last_data_change_at" timestamp with time zone,
     "staleness_reason" "text",
     -- Needs-review: the published
@@ -1858,7 +1859,8 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     -- generated on the live table; the value is copied
     "redshift" numeric(10,6),
     "last_inspected_at" timestamp with time zone,
-    "last_inspected_by" "uuid",
+    "last_inspected_by_uuid" "uuid",
+    "last_inspected_by" "text",
     "last_data_change_at" timestamp with time zone,
     "staleness_reason" "text",
     "reviewed_spectrum_ids" integer[],
@@ -3245,7 +3247,7 @@ ALTER TABLE ONLY "public"."targets"
 
 
 ALTER TABLE ONLY "public"."objects"
-    ADD CONSTRAINT "objects_last_inspected_by_fkey" FOREIGN KEY ("last_inspected_by") REFERENCES "auth"."users"("id");
+    ADD CONSTRAINT "objects_last_inspected_by_fkey" FOREIGN KEY ("last_inspected_by_uuid") REFERENCES "auth"."users"("id");
 
 
 

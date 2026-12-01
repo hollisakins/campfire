@@ -163,8 +163,17 @@ BEGIN
   VALUES ('zzz-nr-a9', 'zzz_nr_field', 150.00, 2.0, 'zzz_nr_priv', 'zzz_nr_obs_priv', true, a);
   INSERT INTO spectra (target_id, grating, fits_path, deploy_status)
   VALUES ('zzz-nr-a9', 'PRISM', '/tmp/zzz_nr_a9_prism.fits', 'published') RETURNING id INTO new_sid;
+  INSERT INTO auth.users (id, email) VALUES ('00000000-0000-0000-0000-00000000bb02', 'zzz-nr-inspector@campfire.dev');
+  INSERT INTO user_profiles (user_id, username, full_name, can_inspect) VALUES ('00000000-0000-0000-0000-00000000bb02', 'zzz_nr', 'NR Inspector', true)
+  ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0000-00000000bb02', 'role', 'authenticated')::text, true);
   PERFORM pg_temp.nr_signoff('ZZZ-NR-A', 3);
+  -- the inspector is stamped from the signed-in user: the account and the name
+  IF NOT EXISTS (SELECT 1 FROM objects WHERE object_id = 'ZZZ-NR-A'
+                 AND last_inspected_by_uuid = '00000000-0000-0000-0000-00000000bb02' AND last_inspected_by = 'NR Inspector') THEN
+    RAISE EXCEPTION 'an inspection must stamp the signed-in user as inspector, got %',
+      (SELECT (last_inspected_by_uuid, last_inspected_by) FROM objects WHERE object_id = 'ZZZ-NR-A');
+  END IF;
   IF new_sid = ANY (pg_temp.nr_reviewed('ZZZ-NR-A')) OR COALESCE(cardinality(pg_temp.nr_reviewed('ZZZ-NR-A')), 0) = 0 THEN
     RAISE EXCEPTION 'a sign-off must stamp the spectra the user can access and no other, got % (proprietary %)', pg_temp.nr_reviewed('ZZZ-NR-A'), new_sid;
   END IF;

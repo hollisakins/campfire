@@ -225,7 +225,7 @@ Three CSVs are generated: `objects.csv` (one row per sky-object, with inspection
 | `max_snr`, `max_exposure_time` | float | Aggregates across spectra |
 | `has_photometry` | bool | Whether a photometry match exists |
 | `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photo-z (if matched) |
-| `last_inspected_at`, `last_inspected_by` | str | Inspection metadata |
+| `last_inspected_at`, `last_inspected_by` | str | Time of the last inspection and the inspector's name |
 | `needs_review` | bool | Needs-review badge: a quality 1–3 object whose published member spectra changed since its last sign-off |
 | `last_data_change_at`, `staleness_reason` | str | Legacy staleness columns (no longer written; removed in a later release) |
 

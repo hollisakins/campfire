@@ -395,7 +395,7 @@ WITH (security_invoker = true) AS
          redshift_quality,
          redshift,
          last_inspected_at,
-         last_inspected_by,
+         last_inspected_by_uuid,
          last_data_change_at,
          staleness_reason,
          version,
@@ -405,7 +405,8 @@ WITH (security_invoker = true) AS
          has_published_spectrum,
          reviewed_spectrum_ids,
          needs_review,
-         is_public
+         is_public,
+         last_inspected_by
   FROM (
     SELECT 'live'::text AS cat_src,
            ''::text AS cat_tag,
@@ -432,7 +433,7 @@ WITH (security_invoker = true) AS
            redshift_quality,
            redshift,
            last_inspected_at,
-           last_inspected_by,
+           last_inspected_by_uuid,
            last_data_change_at,
            staleness_reason,
            version,
@@ -442,7 +443,8 @@ WITH (security_invoker = true) AS
            has_published_spectrum,
            reviewed_spectrum_ids,
            needs_review,
-           is_public
+           is_public,
+           last_inspected_by
     FROM public.objects
     UNION ALL
     SELECT 'dr'::text AS cat_src,
@@ -470,7 +472,7 @@ WITH (security_invoker = true) AS
            redshift_quality,
            redshift,
            last_inspected_at,
-           last_inspected_by,
+           last_inspected_by_uuid,
            last_data_change_at,
            staleness_reason,
            version,
@@ -480,7 +482,8 @@ WITH (security_invoker = true) AS
            has_published_spectrum,
            reviewed_spectrum_ids,
            needs_review,
-           is_public
+           is_public,
+           last_inspected_by
     FROM public.dr_objects
   ) u
   -- the switch is a qual on the outer subquery, never on an arm (see the
@@ -6769,12 +6772,11 @@ BEGIN
   SELECT df.id, df.spectrum_id, df.target_id, df.grating, df.field, df.observation,
     df.ra, df.dec, df.redshift, df.redshift_quality, df.redshift_auto,
     df.signal_to_noise, df.exposure_time, df.fits_path, df.program_slug,
-    pr.program_name, df.last_inspected_at, up.full_name AS last_inspected_by,
+    pr.program_name, df.last_inspected_at, df.last_inspected_by,
     df.distance, df.dq_flags, df.lists, df.line_snr, df.band_mag, df.band_snr,
     df.line_columns, df.band_columns, df.filter
   FROM distance_filtered df
   LEFT JOIN programs pr ON pr.slug = df.program_slug
-  LEFT JOIN user_profiles up ON up.user_id = df.last_inspected_by
   ORDER BY df.id ASC
   LIMIT v_page_size;
 END;
@@ -7084,7 +7086,7 @@ BEGIN
   SELECT po.object_id, po.field, po.ra, po.dec,
     po.redshift, po.redshift_quality,
     po.redshift_inspected, po.redshift_auto,
-    po.last_inspected_at, up.full_name AS last_inspected_by,
+    po.last_inspected_at, po.last_inspected_by,
     po.last_data_change_at, po.staleness_reason, po.needs_review, po.version,
     -- Aggregates scoped to accessible (+ filtered) programs so mixed-program
     -- objects don't export proprietary member metadata. See
@@ -7110,7 +7112,6 @@ BEGIN
   LEFT JOIN public.object_band_columns(p_band_columns, p_program_slugs, p_include_unpublished) bc ON bc.object_id = po.id
   LEFT JOIN member_targets mt ON mt.object_id = po.id
   LEFT JOIN visible_lists vl ON vl.object_id = po.id
-  LEFT JOIN user_profiles up ON up.user_id = po.last_inspected_by
   LEFT JOIN LATERAL public.object_scoped_aggregates(po.id, v_filtered_program_slugs, p_include_unpublished) sa ON true
   LEFT JOIN LATERAL (
     SELECT public.bands_jsonb_of(op.id, public.dr_browse_tag()) AS photometry FROM public.cat_catalog_matches op
@@ -12053,6 +12054,21 @@ BEGIN
     END IF;
     SELECT * INTO comp FROM dr_parse_components(r.components);
 
+    -- A release publishes each object's redshift and grade as they stand, so
+    -- an object whose spectra changed after its last inspection is inspected
+    -- again first: the freeze refuses while any object with a public spectrum
+    -- is badged needs-review. (The release tables carry no such column.)
+    IF comp.nirspec THEN
+      SELECT count(*) INTO v_mismatch
+      FROM objects o
+      WHERE o.is_active AND o.needs_review
+        AND EXISTS (SELECT 1 FROM targets t JOIN spectra s ON s.target_id = t.target_id
+                    WHERE t.object_id = o.id AND s.deploy_status = 'published' AND s.is_public);
+      IF v_mismatch > 0 THEN
+        RAISE EXCEPTION '% object(s) with a public spectrum need review; inspect them and re-run the freeze', v_mismatch;
+      END IF;
+    END IF;
+
     -- Partial rows of a previous attempt under this tag. The release page
     -- document's assets (component 'page', written by dr_page_set, P6b-3) are
     -- authored independently of the catalog freeze and survive a re-freeze.
@@ -12143,8 +12159,8 @@ BEGIN
     ),
     ins_objects AS (
       -- the active objects with a published member; verbatim row + extras
-      INSERT INTO dr_objects (tag, id, object_id, field, ra, dec, created_at, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, photo_z, photo_z_err_lo, photo_z_err_hi, has_photometry, updated_at, redshift_auto, redshift_inspected, redshift_quality, inspected_used_auto, redshift, last_inspected_at, last_inspected_by, last_data_change_at, staleness_reason, reviewed_spectrum_ids, needs_review, version, is_active, has_published_spectrum, search_text, is_public, evidence_programs, z_source_spectrum_id)
-      SELECT p_tag, o.id, o.object_id, o.field, o.ra, o.dec, o.created_at, o.n_targets, o.n_spectra, o.programs, o.gratings, o.observations, o.max_snr, o.max_exposure_time, o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi, o.has_photometry, o.updated_at, o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.inspected_used_auto, o.redshift, o.last_inspected_at, o.last_inspected_by, o.last_data_change_at, o.staleness_reason, o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum, o.search_text, o.is_public,
+      INSERT INTO dr_objects (tag, id, object_id, field, ra, dec, created_at, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, photo_z, photo_z_err_lo, photo_z_err_hi, has_photometry, updated_at, redshift_auto, redshift_inspected, redshift_quality, inspected_used_auto, redshift, last_inspected_at, last_inspected_by_uuid, last_inspected_by, last_data_change_at, staleness_reason, reviewed_spectrum_ids, needs_review, version, is_active, has_published_spectrum, search_text, is_public, evidence_programs, z_source_spectrum_id)
+      SELECT p_tag, o.id, o.object_id, o.field, o.ra, o.dec, o.created_at, o.n_targets, o.n_spectra, o.programs, o.gratings, o.observations, o.max_snr, o.max_exposure_time, o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi, o.has_photometry, o.updated_at, o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.inspected_used_auto, o.redshift, o.last_inspected_at, o.last_inspected_by_uuid, o.last_inspected_by, o.last_data_change_at, o.staleness_reason, o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum, o.search_text, o.is_public,
              ev.programs, zsrc.id
       FROM objects o
       JOIN ev ON ev.obj_id = o.id
@@ -13341,6 +13357,7 @@ BEGIN
              -- sync shape for a caller holding that one program)
              'observations', COALESCE(agg.observations, '{}'::text[]),
              'gratings', COALESCE(agg.gratings, '{}'::text[]),
+             'filters', COALESCE(agg.filters, '{}'::text[]),
              'n_targets', COALESCE(agg.n_targets, 0), 'n_spectra', COALESCE(agg.n_spectra, 0),
              'max_snr', agg.max_snr, 'max_exposure_time', agg.max_exposure_time,
              'photo_z', o.photo_z, 'photo_z_err_lo', o.photo_z_err_lo, 'photo_z_err_hi', o.photo_z_err_hi,
@@ -13378,6 +13395,7 @@ BEGIN
     LEFT JOIN LATERAL (
       SELECT count(*) AS n_spectra, count(DISTINCT s.target_id) AS n_targets,
              array_agg(DISTINCT s.grating ORDER BY s.grating) AS gratings,
+             array_agg(DISTINCT s.filter ORDER BY s.filter) FILTER (WHERE s.filter IS NOT NULL) AS filters,
              array_agg(DISTINCT s.observation ORDER BY s.observation) AS observations,
              max(s.signal_to_noise) AS max_snr, max(s.exposure_time) AS max_exposure_time
       FROM dr_spectra s
