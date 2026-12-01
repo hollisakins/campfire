@@ -273,22 +273,6 @@ export function supplementLabel(s: Pick<ReleaseSupplement, 'name'>, r: Pick<Rele
   return r.version_label ? `${s.name} ${r.version_label}` : s.name;
 }
 
-const joinNames = (names: string[]): string =>
-  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-
-/**
- * The citation for a reader who used a release together with proprietary
- * programs of theirs: the release's own citation (the public, deposited
- * artifact), then the programs' snapshots by name. Null without any.
- */
-export function releaseCitationWithPrograms(
-  r: ReleaseCitationInput, siteUrl: string, supplements: readonly ReleaseSupplement[],
-): string | null {
-  if (supplements.length === 0) return null;
-  const names = supplements.map((s) => supplementLabel(s, r)).sort((a, b) => a.localeCompare(b));
-  return `${releaseCitation(r, siteUrl).text} With ${joinNames(names)} (proprietary).`;
-}
-
 /**
  * Plain-text and BibTeX citations for a release: its authors (the people
  * whose reductions it holds, as listed on the release), the month and year it

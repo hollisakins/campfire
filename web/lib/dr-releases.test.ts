@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { releaseBundle, releaseCitationWithPrograms, supplementLabel, formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { releaseBundle, supplementLabel, formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -57,13 +57,10 @@ describe('releaseCitation', () => {
     expect(undated.text).toContain('(n.d.)');
     expect(undated.bibtex).not.toContain('month');
   });
-  it('adds the reader\'s proprietary programs by name and version, after the release\'s own citation', () => {
+  it('names a proprietary program\'s snapshot by the program and the release\'s version', () => {
     const r = { ...base, tag: 'nirspec-v1.0', scope: 'nirspec' as const, version_label: 'v1.0', doi: '10.5281/zenodo.1' };
-    expect(releaseCitationWithPrograms(r, 'x', [])).toBeNull();
     const ember = { slug: 'ember', name: 'EMBER', spectra: 412 };
     expect(supplementLabel(ember, r)).toBe('EMBER v1.0');
-    expect(releaseCitationWithPrograms(r, 'x', [{ slug: 'zeta', name: 'ZETA', spectra: 1 }, ember]))
-      .toBe('CAMPFIRE NIRSpec data release v1.0 (November 2026). doi:10.5281/zenodo.1 With EMBER v1.0 and ZETA v1.0 (proprietary).');
   });
   it('names the authors of the release, in its order', () => {
     const c = releaseCitation({ ...base, doi: '10.5281/zenodo.1', authors: [{ name: 'Ada Lovelace' }, { name: ' Grace Hopper ' }, { nope: 1 }] }, 'x');

@@ -77,7 +77,7 @@ $md$ WHERE tag = 'a2744-v0.1';
 -- The numbers and the program table are computed from the frozen rows, as
 -- `campfire dr release` drafts them: the public programs only (the page is
 -- public), each linked to the release's own view of the metadata pages.
-UPDATE dr_releases r SET page_md = replace(replace(replace(replace(replace($md$
+UPDATE dr_releases r SET page_md = replace(replace(replace(replace(replace(replace($md$
 > Example text for the local dev build. The counts are the seed release's real contents; the prose is placeholder.
 
 ## What is in this release
@@ -86,11 +86,17 @@ __SPECTRA__ spectra of __OBJECTS__ objects from **__PROGRAMS__ programs** and __
 
 The largest contributions:
 
-| Program | Spectra | Observations |
-|---|---|---|
+| Program | JWST program ID | Spectra | Observations |
+|---|---|---|---|
 __ROWS__
 
 Every program and observation of the release: [metadata](/nirspec/metadata?dr=DR-seed).
+
+## JWST programs
+
+To acknowledge the observations in this release, the JWST program IDs are:
+
+__PIDS__.
 
 ## Photometry
 
@@ -102,14 +108,21 @@ Placeholder: one paragraph on the pipeline version, the CRDS context and what is
 $md$,
   '__SPECTRA__', (r.counts->'public'->>'spectra')), '__OBJECTS__', (r.counts->'public'->>'objects')),
   '__PROGRAMS__', (r.counts->'public'->>'programs')), '__OBSERVATIONS__', pub.n_observations::text),
-  '__ROWS__', pub.table_rows)
+  '__ROWS__', pub.table_rows), '__PIDS__', pub.pids)
 FROM (
   SELECT sum(p.n_obs) AS n_observations,
-         string_agg(format('| [%s](/nirspec/metadata/programs/%s?dr=DR-seed) | %s | %s |', p.name, p.slug, p.n, p.n_obs),
+         (SELECT string_agg(q.i::text, ', ' ORDER BY q.i) FROM (SELECT DISTINCT o.jwst_program_id AS i
+            FROM observations o WHERE o.name IN (
+              SELECT s.observation FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.program_slug IN (
+                SELECT x.program_slug FROM dr_spectra x WHERE x.tag = 'DR-seed'
+                GROUP BY x.program_slug HAVING bool_and(x.is_public)))) q) AS pids,
+         string_agg(format('| [%s](/nirspec/metadata/programs/%s?dr=DR-seed) | %s | %s | %s |', p.name, p.slug, p.pids, p.n, p.n_obs),
                     E'\n' ORDER BY p.n DESC, p.slug) FILTER (WHERE p.rank <= 5) AS table_rows
   FROM (
     SELECT s.program_slug AS slug, COALESCE(pr.program_name, s.program_slug) AS name, count(*) AS n,
            count(DISTINCT s.observation) AS n_obs,
+           (SELECT string_agg(DISTINCT o.jwst_program_id::text, ', ') FROM observations o
+             WHERE o.name = ANY (array_agg(DISTINCT s.observation))) AS pids,
            row_number() OVER (ORDER BY count(*) DESC, s.program_slug) AS rank
     FROM dr_spectra s LEFT JOIN programs pr ON pr.slug = s.program_slug
     WHERE s.tag = 'DR-seed'

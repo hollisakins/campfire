@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 
 from .cite import release_citation
 from .dr import release_label
+from .dr_draft import public_programs
 from .dr_page import asset_name, page_prefix
 
 PUBLIC_SCOPE = 'public'
@@ -119,8 +120,10 @@ exec {pull} "$@"
 """
 
 
-def release_record(release: dict, tables: list[dict]) -> dict:
-    """``release.json``: the facts of the release, for a reader and a script."""
+def release_record(release: dict, tables: list[dict], programs: list[dict] = ()) -> dict:
+    """``release.json``: the facts of the release, for a reader and a script.
+    *programs* (a NIRSpec release): its public programs with their JWST
+    program ids (``dr_draft.public_programs``)."""
     counts = release.get('counts') or {}
     field = release.get('field')
     facts = (counts.get('by_component') or {}).get(f'nircam/{field}') if field else counts.get('public')
@@ -131,6 +134,8 @@ def release_record(release: dict, tables: list[dict]) -> dict:
         'doi': release.get('doi'), 'authors': release.get('authors') or [],
         'format_version': release.get('dr_format_version'),
         'contents': facts or {},
+        'programs': list(programs),
+        'jwst_program_ids': sorted({i for p in programs for i in p.get('jwst_program_ids') or []}),
         'tables': [{'file': t['name'], 'sha256': t['sha256'], 'rows': t['rows']} for t in tables],
     }
 
@@ -168,11 +173,12 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     tag = release['tag']
     tables = bundle_tables(client, release)
     cite = release_citation(release)
+    programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {
         'README.md': ((release.get('page_md') or f"# {release_label(release)}\n").rstrip('\n') + '\n').encode('utf-8'),
         'CITATION.txt': (cite['text'] + '\n').encode('utf-8'),
         'CITATION.bib': (cite['bibtex'] + '\n').encode('utf-8'),
-        'release.json': (json.dumps(release_record(release, tables), indent=2, sort_keys=True, default=str) + '\n').encode('utf-8'),
+        'release.json': (json.dumps(release_record(release, tables, programs), indent=2, sort_keys=True, default=str) + '\n').encode('utf-8'),
         'download.sh': download_script(release).encode('utf-8'),
     }
     docs = (client.table('dr_docs').select('slug,markdown,position').eq('tag', tag).order('position').execute().data) or []

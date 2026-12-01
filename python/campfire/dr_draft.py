@@ -53,6 +53,45 @@ def _rows(client, table: str, columns: str, tag: str) -> list[dict]:
             return out
 
 
+def _all(client, table: str, columns: str) -> list[dict]:
+    """Every row of a (small, live) config table (paged)."""
+    out: list[dict] = []
+    while True:
+        chunk = (client.table(table).select(columns).order(columns.split(',')[0])
+                 .range(len(out), len(out) + _PAGE - 1).execute().data) or []
+        out.extend(chunk)
+        if len(chunk) < _PAGE:
+            return out
+
+
+def public_programs(client, tag: str) -> list[dict]:
+    """The programs a NIRSpec release is published with, largest first:
+    ``[{slug, name, jwst_program_ids, spectra, observations}]``. Public
+    programs only: the page and the bundle are public, and a release is
+    published as the programs public at its freeze. The JWST program ids (the
+    STScI numbers a paper acknowledges) come from the observations the frozen
+    spectra belong to."""
+    spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
+    proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
+    pid_of = {o['name']: o.get('jwst_program_id') for o in _all(client, 'observations', 'name,jwst_program_id')}
+    name_of = {p['slug']: p.get('program_name') for p in _all(client, 'programs', 'slug,program_name')}
+    by: dict[str, dict] = {}
+    for s in spectra:
+        slug = s.get('program_slug') or '(none)'
+        if slug in proprietary:
+            continue
+        e = by.setdefault(slug, {'slug': slug, 'name': name_of.get(slug) or slug, 'spectra': 0, 'obs': set()})
+        e['spectra'] += 1
+        if s.get('observation'):
+            e['obs'].add(s['observation'])
+    out = []
+    for e in sorted(by.values(), key=lambda e: (-e['spectra'], e['slug'])):
+        obs = e.pop('obs')
+        out.append({**e, 'observations': len(obs),
+                    'jwst_program_ids': sorted({pid_of[o] for o in obs if pid_of.get(o) is not None})})
+    return out
+
+
 def _n(v) -> str:
     return '—' if v is None else f"{int(v):,}"
 
@@ -64,29 +103,23 @@ def _table(header: list[str], rows: list[list[str]]) -> list[str]:
 
 def _nirspec_sections(client, release: dict) -> list[str]:
     tag = release['tag']
-    spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
-    # The page is public, and a release is published as the programs public
-    # at its freeze: a proprietary program frozen with it is not named here.
-    proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
-    spectra = [s for s in spectra if s.get('program_slug') not in proprietary]
-    counts = (release.get('counts') or {}).get('public') or {'spectra': len(spectra)}
-    by_program: dict[str, list[int]] = {}
-    observations = set()
-    for s in spectra:
-        entry = by_program.setdefault(s.get('program_slug') or '(none)', [0, set()])
-        entry[0] += 1
-        if s.get('observation'):
-            entry[1].add(s['observation'])
-            observations.add(s['observation'])
+    programs = public_programs(client, tag)
+    counts = (release.get('counts') or {}).get('public') or {'spectra': sum(p['spectra'] for p in programs)}
     objects = f" of {_n(counts['objects'])} objects" if counts.get('objects') is not None else ''
     lines = ['## What is in this release', '',
              f"{_n(counts.get('spectra'))} spectra{objects} from "
-             f"**{len(by_program)} programs** and {len(observations)} observations.", '']
+             f"**{len(programs)} programs** and {sum(p['observations'] for p in programs)} observations.", '']
     # links open the release's own view of the metadata pages, not the live one
-    rows = [[f"[{slug}](/nirspec/metadata/programs/{slug}?dr={tag})", _n(n), _n(len(obs))]
-            for slug, (n, obs) in sorted(by_program.items(), key=lambda kv: (-kv[1][0], kv[0]))]
-    lines += _table(['Program', 'Spectra', 'Observations'], rows) + ['']
+    rows = [[f"[{p['name']}](/nirspec/metadata/programs/{p['slug']}?dr={tag})",
+             ', '.join(str(i) for i in p['jwst_program_ids']) or '—', _n(p['spectra']), _n(p['observations'])]
+            for p in programs]
+    lines += _table(['Program', 'JWST program ID', 'Spectra', 'Observations'], rows) + ['']
     lines += [f"Every program and observation of the release: [metadata](/nirspec/metadata?dr={tag}).", '']
+    ids = sorted({i for p in programs for i in p['jwst_program_ids']})
+    if ids:
+        lines += ['## JWST programs', '',
+                  'To acknowledge the observations in this release, the JWST program IDs are:', '',
+                  ', '.join(str(i) for i in ids) + '.', '']
     photometry = [c[len('photometry/'):] for c in (release.get('components') or [])
                   if isinstance(c, str) and c.startswith('photometry/')]
     if photometry:

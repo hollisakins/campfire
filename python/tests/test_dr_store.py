@@ -399,7 +399,7 @@ def test_a_load_writes_the_citation_readme_beside_release_json(release, tmp_path
     root = release_dir(tmp_path, TAG)
     text = (root / 'README.md').read_text()
     assert text.startswith(f'# CAMPFIRE {TAG}')
-    assert 'doi:10.1/x With pb (proprietary; cfpipe 1.0.0, CRDS context jwst_1234.pmap).' in text
+    assert 'doi:10.1/x\n\nAdditional proprietary data included: pb (cfpipe 1.0.0, CRDS context jwst_1234.pmap).' in text
     assert (read_release_json(root) or {})['programs']['pb']['is_public'] is False
     assert 'Programs held in this copy: pa, pb.' in text and f'Campfire(dr={TAG!r})' in text
 

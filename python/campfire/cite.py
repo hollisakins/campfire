@@ -145,11 +145,16 @@ def cite_name(release: dict) -> str:
     return release.get('tag') or '?'
 
 
+#: What introduces a reader's proprietary programs, here and on the release page.
+PROPRIETARY_LEAD = 'Additional proprietary data included'
+
+
 def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
                   versions_of: Optional[Callable[[list[str]], dict]] = None) -> str:
     """The citation for *release* as read through *programs* (default: every
     program the reader holds in it): the release's own citation
-    (:func:`release_citation`: the public, deposited artifact), then the
+    (:func:`release_citation`: the public, deposited artifact, and the only
+    citation), then on a second line, as a statement and not a citation, the
     reader's proprietary programs, each named by the program and the
     release's version ("EMBER v1.0") with the pipeline versions it was
     reduced with: *versions_of(programs)* when given (the pulled store's own
@@ -177,7 +182,7 @@ def cite_sentence(release: dict, programs: Optional[Iterable[str]] = None, *,
     if crds:
         how.append(f"CRDS context {_join(crds)}")
     names = _join(sorted(supplement_label(release, p) for p in proprietary))
-    return f"{head} With {names} (proprietary{'; ' + ', '.join(how) if how else ''})."
+    return f"{head}\n{PROPRIETARY_LEAD}: {names}{' (' + ', '.join(how) + ')' if how else ''}."
 
 
 def _day(value) -> str:
@@ -203,7 +208,8 @@ def write_readme(root: Path, release: dict, *, versions_of: Optional[Callable[[l
     counts = release.get('counts_loaded') or {}
     lines = [f"# CAMPFIRE {cite_name({**release, 'tag': tag})}", "",
              "Cite this release as:", "",
-             f"    {cite_sentence(release, versions_of=versions_of)}", ""]
+             *(x for i, line in enumerate(cite_sentence(release, versions_of=versions_of).split('\n'))
+               for x in ((f"    {line}", "") if i == 0 else (line, "")))]
     if release.get('doi'):
         lines.append(f"DOI: {release['doi']}")
     lines += [f"Frozen: {_day(release.get('frozen_at'))}. Published: {_day(release.get('published_at'))}. "

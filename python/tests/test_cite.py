@@ -42,16 +42,16 @@ def test_public_programs_are_cited_through_the_doi_alone():
 
 def test_proprietary_programs_are_described_with_their_pipeline_versions():
     assert cite_sentence(release('pub', 'ember')) == (
-        'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1 With ember (proprietary; cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
+        'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1\nAdditional proprietary data included: ember (cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
     assert cite_sentence(release('pub', 'ember', 'zenith')) == (
-        'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1 With ember and zenith (proprietary; cfpipe 0.7.0 and 0.7.1, CRDS context jwst_1535.pmap).')
+        'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1\nAdditional proprietary data included: ember and zenith (cfpipe 0.7.0 and 0.7.1, CRDS context jwst_1535.pmap).')
     # a proprietary program's snapshot is named by the program and the release's version
     named = release('pub', 'ember')
     named.update(scope='nirspec', version_label='v1.0', authors=[{'name': 'Ada Lovelace'}, {'name': 'Grace Hopper'}])
     named['programs']['ember'] = {**named['programs']['ember'], 'name': 'EMBER'}
     assert cite_sentence(named) == (
-        'Ada Lovelace, Grace Hopper (October 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1 '
-        'With EMBER v1.0 (proprietary; cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
+        'Ada Lovelace, Grace Hopper (October 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1\n'
+        'Additional proprietary data included: EMBER v1.0 (cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
     # the public file stands for every public program of the roster
     held = release('ember')
     held['files'].append({'stream': 'spectra', 'scope': 'public'})
@@ -61,17 +61,17 @@ def test_proprietary_programs_are_described_with_their_pipeline_versions():
 
 def test_a_selection_is_intersected_with_what_the_reader_holds():
     # zenith is not held: it cannot be cited through this reader's copy
-    assert cite_sentence(release('pub', 'ember'), ['zenith', 'ember']).endswith('With ember (proprietary; cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
+    assert cite_sentence(release('pub', 'ember'), ['zenith', 'ember']).endswith('Additional proprietary data included: ember (cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
     # no files list (the record alone): the selection stands
     bare = {'tag': TAG, 'doi': 'd', 'programs': ROSTER}
-    assert 'With ember and zenith (proprietary' in cite_sentence(bare, ['ember', 'zenith'])
+    assert 'Additional proprietary data included: ember and zenith' in cite_sentence(bare, ['ember', 'zenith'])
 
 
 def test_the_store_s_versions_win_over_the_roster_s():
     asked = []
     s = cite_sentence(release('pub', 'ember'), versions_of=lambda progs: (asked.append(progs), {'cfpipe_versions': ['0.7.2'], 'crds_contexts': []})[1])
     assert asked == [['ember']]      # the described programs only, never the public ones
-    assert s == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1 With ember (proprietary; cfpipe 0.7.2).'
+    assert s == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1\nAdditional proprietary data included: ember (cfpipe 0.7.2).'
 
 
 def test_without_a_doi_or_a_roster():
@@ -108,7 +108,7 @@ def test_versions_from_store_and_the_readme(tmp_path):
     path = write_readme(root, rel, versions_of=lambda progs: {'cfpipe_versions': ['0.7.3'], 'crds_contexts': ['jwst_1535.pmap']})
     text = path.read_text()
     assert text.startswith('# CAMPFIRE DR2026.1')
-    assert 'With ember (proprietary; cfpipe 0.7.3' in text
+    assert 'Additional proprietary data included: ember (cfpipe 0.7.3' in text
     assert 'Programs held in this copy: ember, pub.' in text
     assert 'public, on the DOI record: pub; proprietary, described in the sentence: ember.' in text
     assert 'Campfire(dr=\'DR2026.1\')' in text and '2 spectra' in text
@@ -117,7 +117,7 @@ def test_versions_from_store_and_the_readme(tmp_path):
 def test_a_release_client_cites_from_its_store_and_a_live_client_points_at_provenance(tmp_path):
     _tree(tmp_path, 'pub', 'ember')
     cf = Campfire(dr=TAG, data_dir=tmp_path)
-    assert cf.cite() == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1 With ember (proprietary; cfpipe 0.7.3, CRDS context jwst_1535.pmap).'
+    assert cf.cite() == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1\nAdditional proprietary data included: ember (cfpipe 0.7.3, CRDS context jwst_1535.pmap).'
     assert cf.cite(['pub']) == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1'
     live = Campfire.__new__(Campfire)
     assert live.cite() == LIVE_SENTENCE
@@ -129,7 +129,7 @@ def test_cite_command_reads_the_pulled_release(tmp_path, monkeypatch):
     runner = CliRunner()
     res = runner.invoke(main_cli.cli, ['cite', TAG])
     assert res.exit_code == 0, res.output
-    assert res.output.strip() == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1 With ember (proprietary; cfpipe 0.7.3, CRDS context jwst_1535.pmap).'
+    assert res.output.strip() == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1\nAdditional proprietary data included: ember (cfpipe 0.7.3, CRDS context jwst_1535.pmap).'
     res = runner.invoke(main_cli.cli, ['cite', TAG, '--obs', 'obs_p'])
     assert res.exit_code == 0 and res.output.strip() == 'CAMPFIRE DR2026.1 (October 2026). doi:10.5281/zenodo.1'
     res = runner.invoke(main_cli.cli, ['cite', TAG, '--obs', 'nope'])
@@ -153,7 +153,7 @@ def test_cite_command_asks_the_server_when_the_release_is_not_pulled(tmp_path, m
     with patch('campfire.cli.APISession'), patch('campfire.cli.APIClient', Api):
         res = CliRunner().invoke(main_cli.cli, ['cite', TAG])
         assert res.exit_code == 0, res.output
-        assert 'With ember (proprietary; cfpipe 0.7.0' in res.output
+        assert 'Additional proprietary data included: ember (cfpipe 0.7.0' in res.output
         res = CliRunner().invoke(main_cli.cli, ['cite', TAG, '--obs', 'obs_e'])
         assert res.exit_code == 2 and '--obs needs the pulled release' in res.output
 

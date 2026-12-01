@@ -6,7 +6,7 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
-  formatArea, formatBytes, releaseBundle, releaseCitation, releaseCitationWithPrograms, releaseLabel, releaseReadable, releaseSummary,
+  formatArea, formatBytes, releaseBundle, releaseCitation, releaseLabel, releaseReadable, releaseSummary,
   supplementLabel,
 } from '@/lib/dr-releases';
 import { loadReleaseDetail, type ReleaseDetail } from '@/lib/server/dr-releases';
@@ -159,7 +159,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const { release: r, files, complete, pageAssets, docs, supplements } = detail;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
-  const citeWithPrograms = releaseCitationWithPrograms(r, SITE_URL, supplements);
   const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
@@ -243,10 +242,11 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
       )}
 
       {/* The viewer's proprietary programs, frozen with the release and read
-          by their members only: not part of the release as published. */}
+          by their members only: not part of the release as published, and
+          stated beside it, never as a citation of their own. */}
       {supplements.length > 0 && (
         <p className="text-sm text-text-secondary">
-          <span className="text-text-tertiary">Your programs</span>{' '}
+          <span className="text-text-tertiary">Additional proprietary data included:</span>{' '}
           {supplements.map((p, i) => (
             <span key={p.slug}>
               {i > 0 && ' · '}
@@ -314,7 +314,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
       <Section title="Cite">
         <div className="space-y-3">
           <CopyBlock label="citation" text={cite.text} />
-          {citeWithPrograms && <CopyBlock label="with your programs" text={citeWithPrograms} />}
           <CopyBlock label="BibTeX" text={cite.bibtex} />
         </div>
       </Section>
