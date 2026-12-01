@@ -478,6 +478,36 @@ def test_discover_mosaics_ships_exp(tmp_path):
     assert row["product_type"] == "nircam_mosaic"
 
 
+def test_epoch_alias_shares_the_full_mosaics_key(tmp_path):
+    # An epoch alias (symlinks + a manifest naming alias_of) is indexed as its
+    # own epoch row, keyed under the full mosaic's object, and uploaded once.
+    import json
+    fdir = tmp_path / "products" / "nircam" / "cosmos" / "f444w"
+    fdir.mkdir(parents=True)
+    full = "mosaic_nircam_f444w_cosmos_30mas_A1"
+    alias = f"{full}_ep01"
+    _write_manifest(fdir, full, field="cosmos", filt="f444w", tile="A1", scale="30mas")
+    for suffix in ("_i2d.fits", "_sci.fits", "_thumb.png"):
+        (fdir / f"{full}{suffix}").write_bytes(b"\x00")
+        (fdir / f"{alias}{suffix}").symlink_to(f"{full}{suffix}")
+    (fdir / f"{alias}_manifest.json").write_text(json.dumps({
+        "mosaic_name": alias, "field": "cosmos", "filter": "f444w", "tile": "A1",
+        "pixel_scale": "30mas", "epoch": "ep01", "alias_of": full,
+    }))
+
+    dirs = {"products": tmp_path / "products" / "nircam" / "cosmos"}
+    sci = [m for m in nc.deployable_mosaics(nc.discover_mosaics(dirs, "cosmos", ["f444w"]))]
+    assert sorted(m["epoch"] for m in sci) == ["", "ep01"]
+    assert len({m["storage_key"] for m in sci}) == 1
+    assert sci[0]["storage_key"].endswith(f"/{full}_sci.fits.gz")
+
+    tasks = nc.mosaic_upload_tasks(sci)
+    assert [t.r2_key for t in tasks] == [sci[0]["storage_key"]]
+    # the alias row reuses the full mosaic's thumbnail (same base key)
+    thumbs = nc.discover_mosaic_thumbnail_tasks(sci, "cosmos")
+    assert [t.local_path.name for t in thumbs] == [f"{full}_thumb.png"]
+
+
 def test_deployable_mosaics_drops_i2d(tmp_path):
     # i2d stays *discoverable* — provenance stamping and the FitsGL pyramid read
     # it locally — but it must never reach the cloud upload / nircam_images index

@@ -54,7 +54,10 @@ examples.
 - **`[<field>.epochs.<name>]`** (`files = [...]` and/or
   `date_range = ["YYYY-MM-DD", "YYYY-MM-DD"]`) defines a subset for a separate
   mosaic: `combine --epoch <name>`, which appends the epoch to the mosaic name.
-  Only combine uses epochs.
+  Only combine uses epochs. Combine the full field before the epochs: an epoch
+  tile whose exposures are all of the full mosaic's (a filter only that epoch
+  observed) is written as symlinks to the full mosaic, not drizzled again, so
+  you can run `--epoch` over every filter.
 - **`[<field>.diag_striping]`** corrects diagonal scattered-light stripes from an
   off-axis star. Opt-in, and the angle window must be tuned per field. Keep the
   window narrow so frames without the feature are still skipped, and judge it by

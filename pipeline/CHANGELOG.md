@@ -28,6 +28,18 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+### Algorithm
+- **An epoch mosaic with the full-field mosaic's inputs links to it instead
+  of duplicating it.** When `combine --epoch <name>` finds that a tile's epoch
+  exposures are exactly those of the current full-field mosaic (for example a
+  filter only one program observed), it writes the epoch's files as symlinks to
+  the full mosaic's and an epoch manifest with `alias_of`, rather than drizzling
+  identical pixels a second time. The full-field mosaic has to be combined
+  first; if it is missing or stale the tile is skipped with a message. Once the
+  epoch's inputs differ, the links are removed and the epoch is drizzled as
+  before. `campfire deploy` indexes an alias as its own epoch row on the full
+  mosaic's stored object, so the epoch stays listed without a second upload.
+
 ## v1.0.4 — 2026-12-01
 
 ### Algorithm

@@ -82,6 +82,13 @@ describe('buildNircamDownloadScript (text)', () => {
     expect(script).toContain('# Total size: 4.1 KB');
   });
 
+  it('fetches a file shared by an epoch alias row once', () => {
+    const alias = { ...rows[0], epoch: 'ep01' };
+    const script = buildNircamDownloadScript([rows[0], alias], ORIGIN);
+    expect(script.split('\n').filter((l) => l.startsWith('fetch '))).toHaveLength(1);
+    expect(script).toContain('# Files: 1');
+  });
+
   it('downloads through the API route at the given origin and carries no presigned url', () => {
     const script = buildNircamDownloadScript(rows, `${ORIGIN}/`);
     expect(script).toContain(`BASE_URL='${ORIGIN}'`);

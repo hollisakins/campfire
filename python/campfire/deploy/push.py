@@ -540,7 +540,7 @@ def push_field(
         _discover_filters, _resolve_nircam_dirs, build_fits_upload_tasks,
         build_upload_tasks, deployable_mosaics, discover_expmap_tasks,
         discover_exposures, discover_layout_tasks, discover_mosaics,
-        scope_mosaics_to_fields_toml, _read_field_provenance,
+        mosaic_upload_tasks, scope_mosaics_to_fields_toml, _read_field_provenance,
     )
     from campfire.deploy.supabase import get_supabase_client, get_user_id_from_token
 
@@ -593,8 +593,7 @@ def push_field(
                 print(f"Warning: no mosaics for tile(s): {', '.join(missing)} "
                       f"(found: {', '.join(sorted(t for t in found if t)) or 'none'})")
             scoped_mosaics = [m for m in scoped_mosaics if m.get('tile') in tile_set]
-        tasks += [UploadTask(m['path'], m['storage_key'], m['content_type'])
-                  for m in scoped_mosaics]
+        tasks += mosaic_upload_tasks(scoped_mosaics)
 
     print(f"Field: {field}")
     print(f"  Filters: {', '.join(filters)}")

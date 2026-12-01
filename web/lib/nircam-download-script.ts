@@ -83,10 +83,12 @@ export interface BuildScriptOptions {
  * Empty when there is nothing to download.
  */
 export function buildNircamDownloadScript(
-  rows: NircamProductRow[],
+  selected: NircamProductRow[],
   origin: string,
   opts: BuildScriptOptions = {},
 ): string {
+  // An epoch alias row shares its file with the full-field mosaic; fetch it once.
+  const rows = [...new Map(selected.map((r) => [r.file_path, r])).values()];
   if (rows.length === 0) return '';
 
   const now = opts.now ?? new Date();

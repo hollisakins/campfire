@@ -361,6 +361,8 @@ def run_exp_backfill(field, filters, *, tiles=None, overwrite=False,
                 m = json.load(fh)
             if tiles and m.get('tile') not in tiles:
                 continue
+            if m.get('alias_of'):  # an epoch alias shares the full mosaic's files
+                continue
             jobs.append((str(filter_dir), name[:-len('_manifest.json')]))
     log(f'mosaic exp maps: {len(jobs)} mosaic(s) to check')
     if n_processes <= 1:
