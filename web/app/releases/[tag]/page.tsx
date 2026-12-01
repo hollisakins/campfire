@@ -98,55 +98,53 @@ const STREAM_LABEL: Record<string, string> = {
 };
 
 /**
- * The export files, one group per table. A NIRSpec release has a file per
- * table and program, far too many to list flat: each table is one line with
- * its totals, opening to its files. A table with a single file is that file.
+ * The export files, one line per table. A NIRSpec release has a file per
+ * table and program, an access mechanism the reader should not have to deal
+ * with: each table downloads as one file, merged from the files the viewer
+ * may read (/api/dr/table). The per-program files stay reachable underneath.
  */
 function DownloadTables({ tag, files }: { tag: string; files: ReleaseDetail['files'] }) {
-  const href = (f: ReleaseDetail['files'][number]) =>
-    `/api/dr/file?tag=${encodeURIComponent(tag)}&stream=${encodeURIComponent(f.stream)}&scope=${encodeURIComponent(f.scope)}`;
+  const t = encodeURIComponent(tag);
+  const fileHref = (f: ReleaseDetail['files'][number]) =>
+    `/api/dr/file?tag=${t}&stream=${encodeURIComponent(f.stream)}&scope=${encodeURIComponent(f.scope)}`;
   const groups = new Map<string, ReleaseDetail['files']>();
   for (const f of files) groups.set(f.stream, [...(groups.get(f.stream) ?? []), f]);
   const link = 'inline-flex items-center gap-1 text-primary hover:underline';
-  const totals = (fs: ReleaseDetail['files']) => {
-    const rows = fs.reduce((a, f) => a + (f.rows ?? 0), 0);
-    const size = fs.reduce((a, f) => a + (f.size ?? 0), 0);
-    return `${rows.toLocaleString()} rows · ${formatBytes(size)}`;
-  };
+  const size = (fs: ReleaseDetail['files']) => formatBytes(fs.reduce((a, f) => a + (f.size ?? 0), 0));
   return (
     <ul className="divide-y divide-border text-sm">
-      {[...groups.entries()].map(([stream, fs]) => (
-        <li key={stream} className="py-2">
-          {fs.length === 1 ? (
+      {[...groups.entries()].map(([stream, fs]) => {
+        const label = STREAM_LABEL[stream] ?? stream;
+        // one file is that file; several are merged into one on request
+        const href = fs.length === 1 ? fileHref(fs[0]) : `/api/dr/table?tag=${t}&stream=${encodeURIComponent(stream)}`;
+        return (
+          <li key={stream} className="py-2">
             <div className="flex flex-wrap items-baseline gap-x-4">
-              <span className="font-medium text-text-primary">{STREAM_LABEL[stream] ?? stream}</span>
-              <span className="text-text-secondary">{totals(fs)}</span>
-              <a href={href(fs[0])} className={`${link} ml-auto`} aria-label={`Download ${stream}`}>
+              <span className="font-medium text-text-primary">{label}</span>
+              <span className="text-text-secondary">{size(fs)}</span>
+              <a href={href} className={`${link} ml-auto`} aria-label={`Download ${label}`}>
                 <Download className="h-4 w-4" /> Download
               </a>
             </div>
-          ) : (
-            <details>
-              <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-4">
-                <span className="font-medium text-text-primary">{STREAM_LABEL[stream] ?? stream}</span>
-                <span className="text-text-secondary">{totals(fs)}</span>
-                <span className="ml-auto text-text-tertiary">{fs.length} files</span>
-              </summary>
-              <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
-                {fs.map((f) => (
-                  <li key={f.scope} className="flex items-baseline gap-2">
-                    <a href={href(f)} className={`${link} min-w-0`} aria-label={`Download ${stream} ${f.scope}`}>
-                      <Download className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate font-mono">{f.scope}</span>
-                    </a>
-                    <span className="ml-auto shrink-0 tabular-nums text-text-tertiary">{formatBytes(f.size)}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </li>
-      ))}
+            {fs.length > 1 && (
+              <details className="mt-1">
+                <summary className="cursor-pointer text-xs text-text-tertiary">{fs.length} files, by program</summary>
+                <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                  {fs.map((f) => (
+                    <li key={f.scope} className="flex items-baseline gap-2">
+                      <a href={fileHref(f)} className={`${link} min-w-0`} aria-label={`Download ${label} ${f.scope}`}>
+                        <Download className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate font-mono">{f.scope}</span>
+                      </a>
+                      <span className="ml-auto shrink-0 tabular-nums text-text-tertiary">{formatBytes(f.size)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

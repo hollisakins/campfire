@@ -222,6 +222,8 @@ def _union(*lists) -> list:
     return out
 
 
+# The release page's single download per table merges the same files by the
+# same rules in TypeScript (web/lib/dr-merge.ts): change the two together.
 def _merge_object(acc: Optional[dict], row: dict) -> dict:
     if acc is None:
         acc = dict(row)

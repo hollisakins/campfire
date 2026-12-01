@@ -79,6 +79,11 @@ that program's spectra only, and `z_source_spectrum_id` is null when the anchor
 spectrum belongs to another program (a reader holding several programs unions
 the arrays across its copies).
 
+Two readers implement that merge and must agree: the Python client's release
+store (`campfire/dr_store.py`) and the release page's one-download-per-table
+(`web/lib/dr-merge.ts`, served by `/api/dr/table`), which hands a browser the
+files it may read as a single JSON Lines file per table.
+
 Within a file rows are ordered by the stream's key (`objects`: `object_id`
 name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;
 `manifest`: `storage_key`), the order `dr_export_rows` pages in.
