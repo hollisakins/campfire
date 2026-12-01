@@ -48,7 +48,7 @@ CREATE TRIGGER sync_line_fit_spectrum_scope_trigger
   EXECUTE FUNCTION public.sync_line_fit_spectrum_scope();
 
 CREATE TRIGGER propagate_spectrum_scope_to_line_fits_trigger
-  AFTER UPDATE OF program_slug, observation ON public.spectra
+  AFTER UPDATE OF target_id, program_slug, observation ON public.spectra
   FOR EACH ROW
   WHEN (((old.program_slug IS DISTINCT FROM new.program_slug) OR (old.observation IS DISTINCT FROM new.observation)))
   EXECUTE FUNCTION public.propagate_spectrum_scope_to_line_fits();

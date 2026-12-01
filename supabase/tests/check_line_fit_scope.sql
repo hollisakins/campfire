@@ -100,6 +100,26 @@ BEGIN
   END IF;
 END $$;
 
+-- (b2) moving the spectrum to a target in another program (SET target_id
+-- only) cascades too. The spectrum's scope changes inside its BEFORE
+-- trigger, which an `AFTER UPDATE OF program_slug` trigger would not see.
+INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+  ('zzz_lfsc_t2', 'zzz_lfsc_field', 20.1, 20.0, '{zzz_lfsc_pub}', '{zzz_lfsc_obs}', true);
+INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum) VALUES
+  ('zzz_lfsc_t2', 'zzz_lfsc_field', 20.1, 20.0, 'zzz_lfsc_pub', 'zzz_lfsc_obs',
+     (SELECT id FROM objects WHERE object_id = 'zzz_lfsc_t2'), true);
+UPDATE spectra SET target_id = 'zzz_lfsc_t2' WHERE target_id = 'zzz_lfsc_t1';
+
+DO $$
+DECLARE v_slug text; v_obs text;
+BEGIN
+  SELECT f.program_slug, f.observation INTO v_slug, v_obs
+    FROM line_fits f JOIN spectra s ON s.id = f.spectrum_id WHERE s.target_id = 'zzz_lfsc_t2';
+  IF v_slug IS DISTINCT FROM 'zzz_lfsc_pub' OR v_obs IS DISTINCT FROM 'zzz_lfsc_obs' THEN
+    RAISE EXCEPTION 'spectrum target move did not cascade to line_fits (%, %)', v_slug, v_obs;
+  END IF;
+END $$;
+
 -- (c) no fit anywhere disagrees with its spectrum
 DO $$
 DECLARE n int;

@@ -323,7 +323,7 @@ $$;
 --       sync_spectra_target_scope            spectra  BEFORE INSERT / UPDATE OF target_id, program_slug, observation
 --       propagate_target_scope_to_spectra    targets  AFTER  UPDATE OF program_slug, observation
 --       sync_line_fit_spectrum_scope         line_fits BEFORE INSERT / UPDATE OF spectrum_id, program_slug, observation
---       propagate_spectrum_scope_to_line_fits  spectra AFTER UPDATE OF program_slug, observation
+--       propagate_spectrum_scope_to_line_fits  spectra AFTER UPDATE OF target_id, program_slug, observation
 --       sync_shutter_publication             shutters BEFORE INSERT / UPDATE OF object_id, has_published_spectrum
 --       propagate_target_publication_to_shutters  targets AFTER UPDATE OF has_published_spectrum
 --
@@ -912,11 +912,15 @@ CREATE TRIGGER sync_line_fit_spectrum_scope_trigger
   BEFORE INSERT OR UPDATE OF spectrum_id, program_slug, observation ON public.line_fits
   FOR EACH ROW EXECUTE FUNCTION public.sync_line_fit_spectrum_scope();
 
--- ... and cascade when the spectrum's scope moves (itself cascaded from the
--- target by propagate_target_scope_to_spectra).
+-- ... and cascade when the spectrum's scope moves: cascaded from the target
+-- by propagate_target_scope_to_spectra, or the spectrum moved to another
+-- target. target_id is in the event list because a column-specific trigger
+-- fires on the UPDATE's SET list only, and a `SET target_id` move changes
+-- program_slug / observation inside sync_spectra_target_scope, which an
+-- `UPDATE OF program_slug, observation` trigger never sees.
 DROP TRIGGER IF EXISTS propagate_spectrum_scope_to_line_fits_trigger ON public.spectra;
 CREATE TRIGGER propagate_spectrum_scope_to_line_fits_trigger
-  AFTER UPDATE OF program_slug, observation ON public.spectra
+  AFTER UPDATE OF target_id, program_slug, observation ON public.spectra
   FOR EACH ROW
   WHEN (OLD.program_slug IS DISTINCT FROM NEW.program_slug
         OR OLD.observation IS DISTINCT FROM NEW.observation)
