@@ -1,9 +1,10 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
--- The public projection of a release: the evidence rule for objects with
--- public and proprietary spectra, and line fits that follow the published
--- redshift (dr_public_overrides, dr_public_omitted_fits, dr_export_rows).
+-- The public projection of a release: the evidence rule for objects whose
+-- inspection may rest on spectra outside it, and line fits that follow the
+-- published redshift (dr_public_overrides, dr_public_omitted_fits,
+-- dr_export_rows).
 SET local check_function_bodies = off;
 
 CREATE OR REPLACE FUNCTION public.dr_export_partitions (
@@ -111,7 +112,7 @@ BEGIN
              'photo_z', o.photo_z, 'photo_z_err_lo', o.photo_z_err_lo, 'photo_z_err_hi', o.photo_z_err_hi,
              'has_photometry', o.has_photometry,
              -- the anchor spectrum's id only when it is one of this program's
-             -- A mixed object (ov) is published under the evidence rule
+             -- A judged object (ov) is published under the evidence rule
              -- (dr_public_overrides); every other object as frozen.
              -- the anchor spectrum's id only when it is one of the file's programs
              'z_source_spectrum_id', CASE
@@ -206,11 +207,10 @@ BEGIN
              'fitted_at', f.fitted_at, 'stale_redshift', f.stale_redshift, 'stale_spectrum', f.stale_spectrum)
     FROM dr_line_fits f
     JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
-    LEFT JOIN dr_targets lt ON lt.tag = s.tag AND lt.target_id = s.target_id
-    LEFT JOIN (SELECT x.* FROM dr_public_overrides(p_tag) x WHERE p_partition = 'public') ov ON ov.object_id = lt.object_id
     WHERE f.tag = p_tag AND s.program_slug = ANY (v_progs)
       -- a fit made at a redshift the release does not publish is left out
-      AND NOT COALESCE(ov.redshift_changed, false)
+      AND NOT (p_partition = 'public'
+               AND f.spectrum_id IN (SELECT x.spectrum_id FROM dr_public_omitted_fits(p_tag) x))
       AND (p_after IS NULL OR f.spectrum_id > p_after::integer)
     ORDER BY f.spectrum_id
     LIMIT p_limit;
@@ -278,7 +278,10 @@ CREATE OR REPLACE FUNCTION public.dr_public_omitted_fits (
   FROM dr_public_overrides(p_tag) ov
   JOIN dr_targets t ON t.tag = p_tag AND t.object_id = ov.object_id
   JOIN dr_spectra s ON s.tag = p_tag AND s.target_id = t.target_id
-  WHERE ov.redshift_changed;
+  WHERE NOT EXISTS (
+    SELECT 1 FROM dr_line_fits f
+    WHERE f.tag = p_tag AND f.spectrum_id = s.id
+      AND ov.redshift IS NOT NULL AND abs(f.z_used - ov.redshift) <= 1e-6);
 $function$;
 
 REVOKE ALL ON FUNCTION "public"."dr_public_omitted_fits"(text) FROM PUBLIC, "anon", "authenticated";
@@ -295,8 +298,7 @@ CREATE OR REPLACE FUNCTION public.dr_public_overrides (
     redshift             double precision,
     inspected_used_auto  boolean,
     redshift_evidence    text,
-    evidence_spectrum_id integer,
-    redshift_changed     boolean
+    evidence_spectrum_id integer
   )
   LANGUAGE sql
   STABLE
@@ -304,20 +306,26 @@ CREATE OR REPLACE FUNCTION public.dr_public_overrides (
   SET search_path TO 'public', 'pg_temp'
   AS $function$
   WITH pub AS (SELECT dr_public_programs(p_tag) AS slugs),
-  mixed AS MATERIALIZED (
-    SELECT o.id, o.redshift_quality AS q, o.redshift AS z_ref, o.redshift_inspected AS z_insp,
-           o.inspected_used_auto, o.reviewed_spectrum_ids,
-           o.redshift_auto AS frozen_auto, o.z_source_spectrum_id AS frozen_anchor
+  judged_objects AS MATERIALIZED (
+    SELECT o.id, o.redshift_quality AS q, o.redshift AS z_ref,
+           o.inspected_used_auto, o.reviewed_spectrum_ids
     FROM dr_objects o, pub
-    WHERE o.tag = p_tag AND o.evidence_programs && pub.slugs AND NOT (o.evidence_programs <@ pub.slugs)
+    WHERE o.tag = p_tag AND o.evidence_programs && pub.slugs
+      AND (NOT (o.evidence_programs <@ pub.slugs)
+           OR (o.redshift_quality IN (2, 3, 4)
+               AND EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v
+                           WHERE NOT EXISTS (SELECT 1 FROM dr_spectra rs
+                                             JOIN dr_targets rt ON rt.tag = rs.tag AND rt.target_id = rs.target_id
+                                             WHERE rs.tag = p_tag AND rs.id = v AND rt.object_id = o.id
+                                               AND rs.program_slug = ANY (pub.slugs)))))
   ),
-  m AS MATERIALIZED (   -- the public spectra of each mixed object
+  m AS MATERIALIZED (   -- the public spectra of each judged object
     SELECT o.id AS obj_id, s.id, s.redshift_auto AS z, s.exposure_time,
            CASE s.grating
              WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2
              WHEN 'G235M' THEN 3 WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5
              WHEN 'G140H' THEN 6 ELSE 7 END AS prio
-    FROM mixed o
+    FROM judged_objects o
     JOIN dr_targets t ON t.tag = p_tag AND t.object_id = o.id
     JOIN dr_spectra s ON s.tag = p_tag AND s.target_id = t.target_id
     CROSS JOIN pub
@@ -343,11 +351,7 @@ CREATE OR REPLACE FUNCTION public.dr_public_overrides (
     FROM base b LEFT JOIN refined rf ON rf.obj_id = b.obj_id
   ),
   judged AS (
-    SELECT o.*,
-           -- the automatic redshift stands when its anchor is a public spectrum;
-           -- otherwise it is the rule's answer over the public spectra
-           CASE WHEN ap.is_public THEN o.frozen_auto ELSE zsrc.z END AS auto_z,
-           CASE WHEN ap.is_public THEN o.frozen_anchor ELSE zsrc.id END AS auto_id,
+    SELECT o.*, zsrc.z AS auto_z, zsrc.id AS auto_id,
            -- an inspected redshift: a grade 2 to 4 and the redshift it grades
            (o.q IN (2, 3, 4) AND o.z_ref IS NOT NULL) AS inspected,
            (COALESCE(cardinality(o.reviewed_spectrum_ids), 0) > 0
@@ -356,8 +360,7 @@ CREATE OR REPLACE FUNCTION public.dr_public_overrides (
            (SELECT c.id FROM mz c
             WHERE c.obj_id = o.id AND o.z_ref > -1 AND abs(c.z - o.z_ref) / (1.0 + o.z_ref) < 0.01
             ORDER BY abs(c.z - o.z_ref), c.id LIMIT 1) AS corroborating
-    FROM mixed o LEFT JOIN zsrc ON zsrc.obj_id = o.id
-    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM m WHERE m.obj_id = o.id AND m.id = o.frozen_anchor) AS is_public) ap
+    FROM judged_objects o LEFT JOIN zsrc ON zsrc.obj_id = o.id
   ),
   ruled AS (
     SELECT j.*,
@@ -380,8 +383,7 @@ CREATE OR REPLACE FUNCTION public.dr_public_overrides (
          CASE WHEN s.out_q = 1 THEN NULL ELSE COALESCE(s.out_insp, s.auto_z) END,
          (s.out_insp IS NOT NULL AND s.inspected_used_auto),
          s.evidence,
-         CASE WHEN s.evidence = 'corroborated' THEN s.corroborating END,
-         (CASE WHEN s.out_q = 1 THEN NULL ELSE COALESCE(s.out_insp, s.auto_z) END) IS DISTINCT FROM s.z_ref
+         CASE WHEN s.evidence = 'corroborated' THEN s.corroborating END
   FROM shaped s
   -- an object none of whose public spectra exist is not in the release
   WHERE EXISTS (SELECT 1 FROM m WHERE m.obj_id = s.id);
@@ -389,9 +391,9 @@ $function$;
 
 REVOKE ALL ON FUNCTION "public"."dr_public_overrides"(text) FROM PUBLIC, "anon", "authenticated";
 
-COMMENT ON FUNCTION "public"."dr_public_omitted_fits"(text) IS 'The spectra whose line fit (row and file) a release leaves out: spectra of an object whose published redshift differs from the frozen one. Internal to the export functions and the service role.';
+COMMENT ON FUNCTION "public"."dr_public_omitted_fits"(text) IS 'The spectra whose line fit (row and files) a release leaves out: spectra of a judged object (dr_public_overrides) whose fit was not made at the redshift the release publishes for it. Internal to the export functions and the service role.';
 
-COMMENT ON FUNCTION "public"."dr_public_overrides"(text) IS 'The public projection of a release''s mixed objects (spectra from public and proprietary programs): the redshift, grade and evidence the public release gives each, by the evidence rule (inspected redshift kept when every spectrum in view at sign-off is public, or when a public spectrum''s automatic redshift agrees; otherwise withheld; Impossible always kept). Internal to the export functions and the service role.';
+COMMENT ON FUNCTION "public"."dr_public_overrides"(text) IS 'The public projection of the objects of a release whose inspection may rest on spectra outside it (a proprietary spectrum, or one named at sign-off that is no longer a public spectrum of the object): the redshift, grade and evidence the release gives each, by the evidence rule (inspected redshift kept when every spectrum in view at sign-off is public, or when a public spectrum''s automatic redshift agrees; otherwise withheld; Impossible always kept). Internal to the export functions and the service role.';
 
 REVOKE ALL ON FUNCTION "public"."dr_public_omitted_fits"(text) FROM "postgres";
 

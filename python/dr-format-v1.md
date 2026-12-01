@@ -132,74 +132,35 @@ true), `needs_review`, `reviewed_spectrum_ids` (the public spectra among the
 review state at the freeze). `photo_z*` / `has_photometry` are the live
 cross-match fields as they stood at the freeze.
 
-**Objects with proprietary spectra too.** An object with spectra only from
-public programs is published as it stood at the freeze, with
-`redshift_evidence` = `public` when it carries a grade. An object that also
-has spectra from a proprietary program is published under the evidence rule
-(`dr_public_overrides`, `supabase/tests/check_dr_public_projection.sql`): the
-release does not publish a redshift whose evidence is proprietary.
+**Objects whose inspection may rest on spectra outside the release.** An
+object is published as it stood at the freeze, with `redshift_evidence` =
+`public` when it carries a grade, unless it is *judged*: it also has spectra
+from a proprietary program, or its sign-off set names a spectrum that is not
+one of its public spectra in the release (a proprietary or revoked spectrum
+that has since left the object). A judged object is published under the
+evidence rule (`dr_public_overrides`,
+`supabase/tests/check_dr_public_projection.sql`): the release does not publish
+a redshift whose evidence is not in it.
 
 | `redshift_evidence` | when | what the row carries |
 |---|---|---|
-| `public` | every spectrum in view at sign-off is public | the inspected redshift and grade, unchanged |
-| `corroborated` | the sign-off also had proprietary spectra in view (or its set is not recorded), and a public spectrum's automatic redshift agrees within 1% in (1+z) | the inspected redshift and grade, unchanged; `redshift_evidence_spectrum_id` names the agreeing spectrum |
+| `public` | every spectrum in view at sign-off is one of its public spectra | the inspected redshift and grade, unchanged |
+| `corroborated` | otherwise, and a public spectrum's automatic redshift agrees within 1% in (1+z) | the inspected redshift and grade, unchanged; `redshift_evidence_spectrum_id` names the agreeing spectrum |
 | `withheld` | neither | no inspected redshift, grade 0, the automatic redshift of its public spectra |
 | null | not inspected | the automatic redshift of its public spectra |
 
 A grade of 1 (no redshift can be determined) is always kept. A sign-off set
-that is missing, empty or does not resolve is not the first case. For these
-objects `redshift_auto` and `z_source_spectrum_id` are recomputed over the
-public spectra.
+that is missing or empty is not the first case. For a judged object
+`redshift_auto` and `z_source_spectrum_id` are the automatic-redshift rule
+over its public spectra, so the value is always that of the named anchor.
 
-**Line fits follow the published redshift.** A line fit made at a redshift
-the release does not publish (an object whose published redshift differs from
-the one it had at the freeze) is left out of `line_fits`, and its file out of
-`manifest`.
-
-### spectra
-
-`id` (live `spectra.id`), `spectrum_id` (the text key), `target_id`,
-`object_id` (the object's public name, null when the spectrum's target had no
-active object), `object_db_id`, `grating`, `filter` (the NIRSpec filter, #683;
-null in releases frozen before the column was backfilled), `fits_path`, `file_hash`,
-`science_hash`, `file_size`, `signal_to_noise`, `exposure_time`,
-`cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`,
-`redshift_auto`, `chi2_min`, `confidence`, `dq_flags`, `program_slug`,
-`observation`, `field`.
-
-### line_fits
-
-`spectrum_id` (live `spectra.id`), `spectrum_name` (the text key), `target_id`,
-`grating`, `program_slug`, `observation`, `object_id` (name), `object_version`,
-`z_used`, `z_source`, `z_quality`, `z_fit`, `z_fit_err`, `dv`, `dv_err`,
-`sigma_v`, `sigma_v_err`, `kin_source`, `n_lines`, `n_detected`, `n_broad`,
-`chi2`, `dof`, `lines`, `fit_version`, `cfpipe_version`, `f_lsf`,
-`spectrum_hash`, `spectrum_science_hash`, `fitted_at`, `stale_redshift`,
-`stale_spectrum` (both evaluated inside the freeze snapshot).
-
-### photometry
-
-`id` (live `catalog_matches.id`), `object_id` (live `objects.id`),
-`programs` (`[<file program>]`, as on the objects stream), `field`, `catalog_name`, `catalog_id`,
-`ra`, `dec`, `match_distance_arcsec`, `photometry`, `photo_z`,
-`photo_z_err_lo`, `photo_z_err_hi`, `has_pz`.
-
-### manifest
-
-`storage_key` (the live key at the freeze), `component`, `program_slug`,
-`field`, `product_type`, `spectrum_id` (text key; null for field-level rows),
-`backend`, `bucket`, `content_hash`, `science_hash`, `size_bytes`,
-`archive_key` (the content-addressed archive copy, set by the byte pass),
-`byte_state` (`pending` | `copied` | `stamped` | `failed`), `stamped_hash`
-(whole-file hash of the stamped archive bytes). A reader downloads
-`archive_key` when `byte_state` is `copied` or `stamped`, else the live key.
-Field-level components also carry the field's exposure maps, their renders, the
-layout plot and the mosaic thumbnails / quick-looks (product types
-`nircam_expmap`, `nircam_expmap_plot`, `nircam_layout`, `nircam_mosaic_thumbnail`,
-`nircam_mosaic_quicklook`; P6b-3). The release page document's figures
-(`dr_manifest` component `page`, product type `dr_page_asset`, content-addressed
-under `dr/<tag>/page/<first 16 hex of the sha256>/<name>`, never overwritten) are
-not exported: they belong to the release page, not the catalog.
+**Line fits follow the published redshift.** A line fit records the redshift
+it was made at (`z_used`; `ZUSED` in its file, to six decimals). For a judged
+object a fit is published only when that redshift is the one the release
+publishes for the object: a fit made at a withheld or an earlier redshift is
+left out of `line_fits`, and its files out of `manifest`; a fit already made
+at the published redshift stays. Fits of every other object are published as
+frozen.
 
 ## Ledger and lifecycle
 
