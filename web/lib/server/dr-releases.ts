@@ -1,5 +1,4 @@
 import 'server-only';
-import type { ReleaseSupplement } from '@/lib/dr-releases';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RequestPrincipal } from '@/lib/auth/identity';
@@ -12,10 +11,6 @@ import {
   openComponentScopes,
   type DrExportLedgerRow,
   type DrReleaseRow,
-  coveredByPublic,
-  fetchPublicPrograms,
-  fetchProgramRoster,
-  type DrProgramRosterEntry,
 } from '@/lib/server/dr-exports';
 
 /**
@@ -126,8 +121,6 @@ export async function getReleaseDoc(
 
 export interface ReleaseDetail {
   release: DrReleaseRow;
-  /** The viewer's proprietary programs frozen with the release (empty for most readers). */
-  supplements: ReleaseSupplement[];
   /** The docs pages the release keeps as its own copy (empty for a release without). */
   docs: ReleaseDoc[];
   /** Filters and tiles of a field release (null for NIRSpec, or when unknown). */
@@ -141,22 +134,11 @@ export interface ReleaseDetail {
   complete: boolean;
 }
 
-/**
- * The ledger files this viewer downloads, in stream / scope order: the
- * `public` file of each table, plus the files of the programs they hold that
- * it does not cover (the proprietary ones). The per-program files of public
- * programs are left out: the public file says the same.
- */
-export function visibleFiles(
-  ledger: DrExportLedgerRow[],
-  accessible: ReadonlySet<string>,
-  components: unknown,
-  publicPrograms: ReadonlySet<string> = new Set(),
-): ReleaseFile[] {
+/** The release's files, in stream / scope order: the same for every reader. */
+export function visibleFiles(ledger: DrExportLedgerRow[], components: unknown): ReleaseFile[] {
   const open = openComponentScopes(components);
   return ledger
-    .filter((r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, accessible, open))
-    .filter((r) => !coveredByPublic(r, ledger, publicPrograms))
+    .filter((r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, open))
     .map((r) => ({ stream: r.stream, scope: r.partition, rows: r.rows, size: r.size_bytes, sha256: r.sha256 }));
 }
 
@@ -165,31 +147,20 @@ export async function loadReleaseDetail(principal: RequestPrincipal, tag: string
   const release = await getRelease(principal.supabase, tag);
   if (!release) return null;
 
-  const accessible = new Set(principal.access.accessibleSlugs);
   const service = createServiceClient();
-  const [ledger, publicPrograms, pageMembers, shapes, docs, roster] = await Promise.all([
+  const [ledger, pageMembers, shapes, docs] = await Promise.all([
     fetchLedger(service, tag),
-    // a database from before the public export file has no such function
-    fetchPublicPrograms(service, tag).catch(() => new Set<string>()),
     listReleaseMembers(principal.supabase, tag, { component: 'page' }).catch(() => []),
     fetchNircamShapes(principal.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
     // a database from before release docs has no such table: no docs
     listReleaseDocs(principal.supabase, tag).catch(() => [] as ReleaseDoc[]),
-    // the caller's own among the proprietary programs (the function scopes it)
-    fetchProgramRoster(service, tag, principal.access.accessibleSlugs)
-      .catch(() => ({}) as Record<string, DrProgramRosterEntry>),
   ]);
-  const supplements = Object.entries(roster)
-    .filter(([slug, e]) => !e.is_public && accessible.has(slug))
-    .map(([slug, e]) => ({ slug, name: e.name || slug, spectra: e.spectra }))
-    .sort((a, b) => a.name.localeCompare(b.name));
   return {
     release,
-    supplements,
     docs,
     nircam: shapes.get(tag) ?? null,
     pageAssets: pageMembers.map((m) => ({ name: pageAssetName(m.storageKey) })).filter((a) => a.name),
-    files: visibleFiles(ledger, accessible, release.components, publicPrograms),
+    files: visibleFiles(ledger, release.components),
     exported: ledger.length > 0,
     complete: ledger.length > 0 && ledger.every((r) => r.state === 'ready'),
   };

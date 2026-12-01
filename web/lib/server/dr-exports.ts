@@ -6,16 +6,16 @@ import { READABLE_RELEASE_STATES, releaseReadable } from '@/lib/dr-releases';
 /**
  * Data-release exports (P4b, python/dr-format-v1.md).
  *
- * A frozen release is exported as one gzip JSONL file per (stream, scope:
- * program slug or field-level component) under `dr/<tag>/exports/` on the
- * private data bucket, recorded in the `dr_exports` ledger. The files are built
+ * A frozen release is exported as one gzip JSONL file per table for the
+ * programs public at its freeze (scope `public`), plus one file list per
+ * field-level component, under `dr/<tag>/exports/` on the private data
+ * bucket, recorded in the `dr_exports` ledger. The files are built
  * by `campfire dr export` (python/campfire/dr_export.py); this module is the
  * reader side: which files a viewer may fetch.
  *
  * Like the sync snapshots, the keys are not layout products: never registered
  * in storage_objects, never presignable through the storage routes; readers
- * get them only through /api/v1/dr/<tag>/files, which hands out the files the
- * caller may read.
+ * get them only through /api/v1/dr/<tag>/files.
  */
 
 /** Bump when the row shapes or the file layout change; recorded on dr_releases. */
@@ -89,52 +89,20 @@ export function openComponentScopes(components: unknown): ReadonlySet<string> {
 }
 
 /**
- * Whether a viewer holding `accessible` programs may fetch a (stream, scope)
- * file: program files of any stream within their programs; the `public` file
- * of any stream (the programs public at the freeze, readable by everyone who
- * can read the release); a field-level component file only on the `manifest`
- * stream, and only when it is one of the release's components (published
- * field deployments are visible to every account, as live).
- */
-export function fileVisible(
-  stream: string,
-  scope: string,
-  accessible: ReadonlySet<string>,
-  openComponents: ReadonlySet<string>,
-): boolean {
-  if (scope === PUBLIC_SCOPE) return true;
-  if (stream === 'manifest' && openComponents.has(scope)) return true;
-  return accessible.has(scope);
-}
-
-/**
  * The partition holding every program that was public when the release was
  * frozen, one file per table (`dr_export_partitions`). A reserved name: the
  * export refuses a release with a program slugged like it.
  */
 export const PUBLIC_SCOPE = 'public';
 
-/** The programs a release's `public` files hold (`dr_public_programs`; service role). */
-export async function fetchPublicPrograms(supabase: SupabaseClient, tag: string): Promise<Set<string>> {
-  const { data, error } = await supabase.rpc('dr_public_programs', { p_tag: tag });
-  if (error) throw new Error(`dr_public_programs failed: ${error.message}`);
-  return new Set(Array.isArray(data) ? (data as string[]) : []);
-}
-
 /**
- * Is this file's content already in its table's `public` file? True for the
- * file of a public program when the release has a `public` file of that table
- * ready. A reader then takes the public file and leaves these out: the
- * per-program files of public programs exist for readers (and clients) from
- * before the public file, and say nothing more.
+ * Whether a (stream, scope) file is one a reader of the release fetches. A
+ * release is public: its files are the `public` file of each table and the
+ * file list of each of its field-level components. The same for every reader.
  */
-export function coveredByPublic(
-  row: Pick<DrExportLedgerRow, 'stream' | 'partition'>,
-  ledger: readonly DrExportLedgerRow[],
-  publicPrograms: ReadonlySet<string>,
-): boolean {
-  if (row.partition === PUBLIC_SCOPE || !publicPrograms.has(row.partition)) return false;
-  return ledger.some((r) => r.stream === row.stream && r.partition === PUBLIC_SCOPE && r.state === 'ready' && !!r.storage_key);
+export function fileVisible(stream: string, scope: string, openComponents: ReadonlySet<string>): boolean {
+  if (scope === PUBLIC_SCOPE) return true;
+  return stream === 'manifest' && openComponents.has(scope);
 }
 
 /** Readers see a published or retired release; admins see every state (the shadow run). */
@@ -223,20 +191,15 @@ export interface DrProgramRosterEntry {
 }
 
 /**
- * The per-program roster of a release as THIS caller may see it (P5-3,
- * `campfire cite`): every program public at the freeze plus the caller's own
- * among the proprietary ones. Computed by `dr_program_roster` per call and
- * never stored on `dr_releases`, which every account reads whole.
+ * The programs of a release (those public at its freeze), each with its
+ * spectra and pipeline versions: what `campfire cite` lists. The same for
+ * every caller.
  */
 export async function fetchProgramRoster(
   supabase: SupabaseClient,
   tag: string,
-  accessibleSlugs: readonly string[],
 ): Promise<Record<string, DrProgramRosterEntry>> {
-  const { data, error } = await supabase.rpc('dr_program_roster', {
-    p_tag: tag,
-    p_program_slugs: [...accessibleSlugs],
-  });
+  const { data, error } = await supabase.rpc('dr_program_roster', { p_tag: tag });
   if (error) throw new Error(`dr_program_roster failed: ${error.message}`);
   return (data as Record<string, DrProgramRosterEntry> | null) ?? {};
 }

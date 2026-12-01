@@ -12,8 +12,8 @@ does not know.
 dr/<tag>/exports/<stream>/<scope>.<sha16>.<claim8>.jsonl.gz
 ```
 
-on the private data bucket (OSN). One file per (stream, scope); the scope is a
-program slug, or a field-level component for the manifest. Each line is one JSON
+on the private data bucket (OSN). One file per (stream, scope); the scope is
+`public`, or a field-level component for the manifest. Each line is one JSON
 object; the file is gzip bytes (content type `application/gzip`, not
 `Content-Encoding`), hashed as stored. The same rows always give the same bytes.
 
@@ -34,13 +34,12 @@ reason).
 
 The keys are **not layout products**: never registered in `storage_objects`,
 never presignable through the storage routes. Readers obtain presigned urls from
-`/api/v1/dr/<tag>/files`, which returns only the files the caller may read, each
-with `stream`, `scope`, `sha256`, `size` and `rows` to verify against. A client
-merges a stream's files into one table (one row per id; an object in several of
-the reader's programs appears in each program's file).
+`/api/v1/dr/<tag>/files`, which returns the release's files, each with
+`stream`, `scope`, `sha256`, `size` and `rows` to verify against. They are the
+same for every caller.
 
 `<scope>` in the key is the scope name when it is already key-safe
-(`[A-Za-z0-9._-]+`, every program slug); any other name (component names carry
+(`[A-Za-z0-9._-]+`, as `public` is); any other name (component names carry
 `/`, catalog names spaces) is sanitised to that alphabet **and suffixed with
 `-` plus the first 8 hex digits of its md5**, so names that sanitise alike
 (`CAT v1` / `CAT_v1`) still get distinct keys. The files route carries the
@@ -48,62 +47,40 @@ real name alongside the url, so a reader never inverts the mapping.
 
 ## Streams and scopes
 
+A release is public. It holds the programs that were **public when the release
+was frozen** (a program all of whose frozen spectra are public;
+`dr_public_programs`), in one file per table with the scope `public`. A
+proprietary program frozen at the same time is not exported with the release.
+
 | stream | scope | rows |
 |---|---|---|
-| `objects` | program slug | every frozen object whose `programs` contains the slug |
-| `spectra` | program slug | frozen published spectra of that program |
-| `line_fits` | program slug | frozen line fits of that program's spectra |
-| `photometry` | program slug | frozen photometry rows whose object's `programs` contains the slug |
-| `manifest` | program slug | NIRSpec finals + sidecars of that program |
+| `objects` | `public` | every frozen object with a spectrum in a public program |
+| `spectra` | `public` | frozen published spectra of the public programs |
+| `line_fits` | `public` | frozen line fits of those spectra |
+| `photometry` | `public` | frozen photometry rows of those objects |
+| `manifest` | `public` | NIRSpec finals + sidecars of the public programs |
 | `manifest` | `nircam/<field>` | the published mosaics of the field component |
 
 P(z) sidecars are not in the manifest (they are key-only products the layout cannot
 archive; the `photometry` rows carry the catalog values).
 
-A file is produced only when it has rows. Program files are
-visible to a viewer holding that program (the same `accessible_program_slugs()`
-scope as live); the field-level manifest files are visible to every
-account, as published field deployments are live. Share-link accounts get
-nothing (the `/api/v1` bearer routes refuse them).
+A file is produced only when it has rows. Every file is visible to every
+account that can read the release. Share-link accounts get nothing (the
+`/api/v1` bearer routes refuse them).
 
-An object (or photometry row) that belongs to several programs appears in each
-of those programs' `objects` (`photometry`) files. The **aggregates on an
-objects row are scoped to the file's program** (`n_targets`, `n_spectra`,
-`gratings`, `observations`, `max_snr`, `max_exposure_time` count only that
-program's frozen spectra), exactly what the live scoped sync returns to a caller
-holding that one program. A reader holding several programs merges rows by `id`
-and recomputes the aggregates from the spectra it holds. Nothing in a program's
-file names another program or another program's spectra: `programs` and
-`evidence_programs` are `[<file program>]`, `reviewed_spectrum_ids` keeps
-that program's spectra only, and `z_source_spectrum_id` is null when the anchor
-spectrum belongs to another program (a reader holding several programs unions
-the arrays across its copies).
+One row per id. An object's program lists and aggregates (`n_targets`,
+`n_spectra`, `gratings`, `observations`, `max_snr`, `max_exposure_time`) cover
+its public programs only, as the live scoped sync returns to a caller holding
+exactly those programs (`supabase/tests/check_dr_exports.sql`). Nothing names
+a proprietary program or one of its spectra: `programs` and
+`evidence_programs` list public programs, `reviewed_spectrum_ids` keeps public
+spectra, and `z_source_spectrum_id` is null when the anchor spectrum is
+proprietary. The set of public programs is fixed at the freeze: a later change
+of a program's access does not move it in or out. `public` is a reserved scope
+name (the export refuses a release with a program slugged so).
 
-### The `public` file
-
-Splitting by program is an access mechanism, and most readers hold only public
-data. So each table also has one file with the scope `public`: the rows of
-every program that was **public when the release was frozen** (a program all
-of whose frozen spectra are public; `dr_public_programs`). It is built by the
-same row function as a program's file, for a reader holding exactly those
-programs: one row per id, an object's program lists and aggregates over its
-public programs. It is therefore what merging those programs' files gives, and
-`supabase/tests/check_dr_exports.sql` holds the two together. It never names a
-proprietary program or carries one's rows. The set is fixed at the freeze: a
-later change of a program's access does not move it in or out. `public` is a
-reserved scope name (the export refuses a release with a program slugged so).
-
-The per-program files of public programs are still built, and
-`/api/v1/dr/<tag>/files` marks each with `covered_by_public: true`. A reader
-takes a table's `public` file and skips the files so marked; the files of
-proprietary programs it holds are never marked, and are merged in as above. A
-client from before the public file ignores the mark and merges every file, to
-the same table.
-
-Two readers implement the merge and must agree: the Python client's release
-store (`campfire/dr_store.py`) and the release page's one-download-per-table
-(`web/lib/dr-merge.ts`, served by `/api/dr/table`). For a reader of public data
-neither merges anything: the page redirects to the `public` file.
+A release frozen before this rule may carry per-program files in its ledger;
+the files route no longer offers them.
 
 Within a file rows are ordered by the stream's key (`objects`: `object_id`
 name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;
@@ -111,10 +88,10 @@ name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;
 
 ## What a reader downloads: ECSV
 
-The export files above are the format the client and the API read and merge.
-A reader downloading a table gets it as ECSV instead (`campfire/dr_ecsv.py`;
-`web/lib/dr-ecsv.ts` is the same writer for the release page, pinned to it by
-a shared fixture). The columns are declared in `campfire/dr_tables.json`:
+The export files above are the format the client and the API read. A reader
+downloading a table gets it as ECSV instead (`campfire/dr_ecsv.py`), built
+once with the release; the release page redirects to that file. The columns
+are declared in `campfire/dr_tables.json`:
 
 - a list column is a comma-separated string;
 - `line_fits` has one set of columns per emission line (`<line>_flux`,

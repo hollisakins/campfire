@@ -6,10 +6,8 @@ import { authenticateApiRequest } from '@/lib/api-auth';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 import {
-  coveredByPublic,
   fetchLedger,
   fetchProgramRoster,
-  fetchPublicPrograms,
   fetchRelease,
   fileVisible,
   openComponentScopes,
@@ -65,16 +63,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
       return NextResponse.json({ error: 'not_found' }, { status: 404, headers: noStore });
     }
 
-    const accessible = new Set(principal.access.accessibleSlugs);
     const open = openComponentScopes(release.components);
-    const [ledger, programs, publicPrograms] = await Promise.all([
+    const [ledger, programs] = await Promise.all([
       fetchLedger(supabase, tag),
-      fetchProgramRoster(supabase, tag, principal.access.accessibleSlugs),
-      fetchPublicPrograms(supabase, tag).catch(() => new Set<string>()),
+      fetchProgramRoster(supabase, tag),
     ]);
     const complete = ledger.length > 0 && ledger.every((r) => r.state === 'ready');
     const held = ledger.filter(
-      (r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, accessible, open),
+      (r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, open),
     );
 
     const client = getS3ClientForBackend('osn');
@@ -86,10 +82,6 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
         sha256: r.sha256,
         size: r.size_bytes,
         rows: r.rows,
-        // this program's rows are also in the table's `public` file: a client
-        // that takes the public file skips this one (older clients ignore the
-        // flag and merge both, to the same table)
-        ...(coveredByPublic(r, ledger, publicPrograms) ? { covered_by_public: true } : {}),
         url: await getSignedUrl(
           client,
           new GetObjectCommand({ Bucket: bucket, Key: r.storage_key as string }),

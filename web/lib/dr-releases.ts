@@ -255,24 +255,6 @@ function bibKey(tag: string): string {
   return `campfire_${tag.replace(/[^A-Za-z0-9]+/g, '_')}`;
 }
 
-/** A proprietary program's snapshot within a release, as a member of it sees
- * it: the program's rows frozen with the release, read by its members only. */
-export interface ReleaseSupplement {
-  slug: string;
-  /** The program's name (its slug when it has none). */
-  name: string;
-  spectra: number;
-}
-
-/**
- * How a proprietary program's snapshot is named: the program and the
- * release's version ("EMBER v1.0"). That it is the program as frozen with
- * that release is said in prose where needed, not in the name.
- */
-export function supplementLabel(s: Pick<ReleaseSupplement, 'name'>, r: Pick<ReleaseName, 'version_label'>): string {
-  return r.version_label ? `${s.name} ${r.version_label}` : s.name;
-}
-
 /**
  * Plain-text and BibTeX citations for a release: its authors (the people
  * whose reductions it holds, as listed on the release), the month and year it
@@ -334,13 +316,6 @@ export function releaseTables(bundle: unknown, tag: string): Record<string, { st
     if (m && m[1] === tag) out[name] = { storageKey: key, size: typeof t.size_bytes === 'number' ? t.size_bytes : null };
   }
   return out;
-}
-
-/** `<tag>_<stream>_<scope><ext>`: the name an export file downloads under. */
-export function exportDownloadName(tag: string, stream: string, scope: string, storageKey: string): string {
-  const ext = /(\.[A-Za-z0-9.]{1,12})$/.exec(storageKey.split('/').pop() ?? '')?.[1] ?? '';
-  const clean = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-  return `${clean(tag)}_${clean(stream)}_${clean(scope)}${ext}`;
 }
 
 /** Bytes as a short human string (1.2 MB). Powers of 1024, like every other

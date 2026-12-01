@@ -1,4 +1,4 @@
-"""A release's tables as ECSV: the columns, and the same text as the web writer."""
+"""A release's tables as ECSV: the columns, and the pinned text."""
 import json
 from pathlib import Path
 
@@ -6,17 +6,11 @@ import pytest
 
 from campfire import dr_ecsv
 
-WEB_LIB = Path(__file__).resolve().parents[2] / 'web' / 'lib'
-pytestmark = pytest.mark.skipif(not WEB_LIB.is_dir(), reason='needs the repository checkout')
+FIXTURE = Path(__file__).with_name('data') / 'dr_ecsv_fixture.json'
 
 
 def _fixture():
-    return json.loads((WEB_LIB / 'dr-ecsv.fixture.json').read_text(encoding='utf-8'))
-
-
-def test_the_web_mirror_of_the_columns_is_in_step():
-    assert (WEB_LIB / 'dr-tables.json').read_text(encoding='utf-8') == dr_ecsv.SCHEMA_PATH.read_text(encoding='utf-8'), \
-        'run python scripts/sync_dr_tables.py'
+    return json.loads(FIXTURE.read_text(encoding='utf-8'))
 
 
 @pytest.mark.parametrize('stream', ['objects', 'spectra', 'line_fits', 'photometry', 'manifest'])

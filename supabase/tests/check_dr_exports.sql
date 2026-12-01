@@ -5,8 +5,9 @@
 -- and nothing changes it afterwards, so for a seeded program P the export
 -- partition must equal the live sync RPC's answer for a caller holding P
 -- alone -- the design's "built with the scoped sync RPC per program" promise:
---   1. dr_export_partitions lists every (stream, partition) with rows, with a
---      key-safe storage key; nothing for streams/partitions without rows;
+--   1. dr_export_partitions lists the 'public' partition of every table with
+--      rows and the field-level file lists, with a key-safe storage key; no
+--      per-program files (a release is public);
 --   2. spectra partition == get_spectra_for_sync([P]) (ids); line_fits
 --      partition == get_line_fits_for_sync([P]) (ids + staleness); objects
 --      partition == get_objects_for_sync([P]) on id, n_spectra, gratings
@@ -68,8 +69,9 @@ BEGIN
   -- ------------------------------------------------------------------ 1.
   SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.n_rows = 0;
   IF n <> 0 THEN RAISE EXCEPTION 'partitions with zero rows listed: %', n; END IF;
-  SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'spectra' AND p.partition = prog;
-  IF n <> 1 THEN RAISE EXCEPTION 'spectra partition for % missing', prog; END IF;
+  -- a release is public: no per-program files
+  SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.partition <> 'public';
+  IF n <> 0 THEN RAISE EXCEPTION 'DR-seed lists % partition(s) other than the public one', n; END IF;
   SELECT p.storage_key INTO k FROM dr_export_partitions(ftag) p WHERE p.stream = 'manifest' AND p.partition = 'nircam/' || fld;
   IF k <> dr_export_key(ftag, 'manifest', 'nircam/' || fld) OR k !~ ('^dr/[A-Za-z0-9._-]+/exports/manifest/nircam_[A-Za-z0-9._-]+-[0-9a-f]{8}\.jsonl\.gz$') THEN
     RAISE EXCEPTION 'unexpected member key %', k;
@@ -85,21 +87,9 @@ BEGIN
   IF dr_export_key('T', 'manifest', 'photometry/goods-n/CAT v1') = dr_export_key('T', 'manifest', 'photometry/goods-n/CAT_v1') THEN
     RAISE EXCEPTION 'export keys collide for names that sanitise alike';
   END IF;
-  IF (SELECT p.n_rows FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'spectra' AND p.partition = prog)
-     <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-seed' AND program_slug = prog) THEN
-    RAISE EXCEPTION 'spectra partition row count wrong';
-  END IF;
-  -- DR-seed carries every photometry catalog with a frozen cross-match
-  -- (seed.sql §13, P6b-2), so the photometry stream has partitions: one per
-  -- program of the frozen photometry rows' objects, each with rows
-  SELECT count(*) INTO n FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'photometry' AND p.partition <> 'public';
-  IF n = 0 OR n <> (SELECT count(DISTINCT e) FROM dr_catalog_matches ph
-                    JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id
-                    CROSS JOIN LATERAL unnest(o.evidence_programs) e WHERE ph.tag = 'DR-seed') THEN
-    RAISE EXCEPTION 'photometry partitions do not match the frozen rows'' programs: %', n;
-  END IF;
-  -- One more partition per table, 'public': the programs public at the freeze
-  -- (every frozen spectrum of the program is public), as one file.
+  -- One partition per table, 'public': the programs public at the freeze
+  -- (every frozen spectrum of the program is public), as one file. DR-seed
+  -- carries every photometry catalog with a frozen cross-match (seed.sql §13).
   IF (SELECT count(*) FROM dr_export_partitions('DR-seed') p WHERE p.partition = 'public') <> 5 THEN
     RAISE EXCEPTION 'expected a public partition for each of the 5 tables, got %',
       (SELECT string_agg(p.stream, ',') FROM dr_export_partitions('DR-seed') p WHERE p.partition = 'public');
@@ -233,11 +223,6 @@ BEGIN
   JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (r.row_json->>'id')::int
   WHERE r.row_json->'programs' <> to_jsonb(ARRAY(SELECT e FROM unnest(o.evidence_programs) e WHERE e = ANY (pub) ORDER BY e));
   IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows do not name exactly their public programs', bad; END IF;
-  -- the per-program partition is unchanged by it: still that program alone
-  IF (SELECT count(*) FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000)) <>
-     (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-seed' AND program_slug = prog) THEN
-    RAISE EXCEPTION 'the per-program spectra partition changed';
-  END IF;
 
   -- A program that was not public at the freeze stays out of the public
   -- partition entirely: none of its spectra, files or line fits, and no
@@ -260,9 +245,9 @@ BEGIN
   JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (r.row_json->>'id')::int
   WHERE o.evidence_programs = ARRAY[prog];
   IF bad <> 0 THEN RAISE EXCEPTION '% objects of a proprietary program alone are in the public partition', bad; END IF;
-  -- its own file still holds it
-  IF (SELECT count(*) FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000)) = 0 THEN
-    RAISE EXCEPTION 'the proprietary program lost its own partition';
+  -- and the release lists no file for it
+  IF EXISTS (SELECT 1 FROM dr_export_partitions('DR-seed') p WHERE p.partition = prog) THEN
+    RAISE EXCEPTION 'a proprietary program has an export file';
   END IF;
   UPDATE dr_spectra SET is_public = true WHERE tag = 'DR-seed' AND program_slug = prog;
 
@@ -313,25 +298,25 @@ BEGIN
 
   -- mark every file ready but one -> still exporting; the last -> exported
   UPDATE dr_exports SET state = 'ready', sha256 = 'sha256:' || repeat('0', 64), size_bytes = 1, rows = 1, built_at = now()
-   WHERE tag = 'DR-seed' AND NOT (stream = 'spectra' AND partition = prog);
+   WHERE tag = 'DR-seed' AND NOT (stream = 'spectra' AND partition = 'public');
   got := pg_temp.zzz_as('authenticated', '11111111-1111-1111-1111-111111111111',
-    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'building'))->>'state'$q$, prog));
+    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'building'))->>'state'$q$, 'public'));
   IF got <> 'exporting' THEN RAISE EXCEPTION 'building mark should keep exporting, got %', got; END IF;
   got := pg_temp.zzz_as('authenticated', '11111111-1111-1111-1111-111111111111',
-    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'failed', NULL, NULL, NULL, 'boom'))->>'state'$q$, prog));
-  IF got <> 'exporting' OR (SELECT error FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'spectra' AND partition = prog) <> 'boom' THEN
+    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'failed', NULL, NULL, NULL, 'boom'))->>'state'$q$, 'public'));
+  IF got <> 'exporting' OR (SELECT error FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'spectra' AND partition = 'public') <> 'boom' THEN
     RAISE EXCEPTION 'failed mark not recorded (%)', got;
   END IF;
   -- ready only from building: a failed (or pending) file was never built
   got := pg_temp.zzz_as('authenticated', '11111111-1111-1111-1111-111111111111',
-    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'ready', 'sha256:%s', 123, 45))->>'state'$q$, prog, repeat('a', 64)));
+    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'ready', 'sha256:%s', 123, 45))->>'state'$q$, 'public', repeat('a', 64)));
   IF got NOT LIKE 'ERR: export file spectra % was invalidated while it was being built%' THEN
     RAISE EXCEPTION 'ready without building accepted: %', got;
   END IF;
   got := pg_temp.zzz_as('authenticated', '11111111-1111-1111-1111-111111111111',
-    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'building'))->>'state'$q$, prog));
+    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'building'))->>'state'$q$, 'public'));
   got := pg_temp.zzz_as('authenticated', '11111111-1111-1111-1111-111111111111',
-    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'ready', 'sha256:%s', 123, 45))->>'state'$q$, prog, repeat('a', 64)));
+    format($q$SELECT (dr_export_mark('DR-seed', 'spectra', %L, 'ready', 'sha256:%s', 123, 45))->>'state'$q$, 'public', repeat('a', 64)));
   IF got <> 'exported' THEN RAISE EXCEPTION 'last ready mark should move to exported, got %', got; END IF;
   IF (SELECT state FROM dr_releases WHERE tag = 'DR-seed') <> 'exported' THEN RAISE EXCEPTION 'release not exported'; END IF;
 
@@ -340,25 +325,25 @@ BEGIN
   -- member copied the derived state is ready, and copying while members are
   -- half done (the byte pass in flight)
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
-  got := (dr_export_invalidate('DR-seed', 'manifest', prog))->>'invalidated';
-  IF got <> '1' OR (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'manifest' AND partition = prog) <> 'pending'
+  got := (dr_export_invalidate('DR-seed', 'manifest', 'public'))->>'invalidated';
+  IF got <> '1' OR (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'manifest' AND partition = 'public') <> 'pending'
      OR (SELECT state FROM dr_releases WHERE tag = 'DR-seed') <> 'exporting' THEN
     RAISE EXCEPTION 'invalidate did not reset the partition (got %, state %)', got, (SELECT state FROM dr_releases WHERE tag = 'DR-seed');
   END IF;
   -- invalidated WHILE building: the builder's ready mark is refused (Codex on #601)
-  PERFORM dr_export_mark('DR-seed', 'manifest', prog, 'building');
-  PERFORM dr_export_invalidate('DR-seed', 'manifest', prog);
-  IF (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'manifest' AND partition = prog) <> 'pending' THEN
+  PERFORM dr_export_mark('DR-seed', 'manifest', 'public', 'building');
+  PERFORM dr_export_invalidate('DR-seed', 'manifest', 'public');
+  IF (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'manifest' AND partition = 'public') <> 'pending' THEN
     RAISE EXCEPTION 'invalidate should reset a building file';
   END IF;
   BEGIN
-    PERFORM dr_export_mark('DR-seed', 'manifest', prog, 'ready', 'sha256:' || repeat('b', 64), 1, 1);
+    PERFORM dr_export_mark('DR-seed', 'manifest', 'public', 'ready', 'sha256:' || repeat('b', 64), 1, 1);
     RAISE EXCEPTION 'a file invalidated mid-build was marked ready';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM NOT LIKE 'export file manifest % was invalidated while it was being built%' THEN RAISE; END IF;
   END;
-  PERFORM dr_export_mark('DR-seed', 'manifest', prog, 'building');
-  IF (dr_export_mark('DR-seed', 'manifest', prog, 'ready', 'sha256:' || repeat('b', 64), 1, 1))->>'state' <> 'exported' THEN
+  PERFORM dr_export_mark('DR-seed', 'manifest', 'public', 'building');
+  IF (dr_export_mark('DR-seed', 'manifest', 'public', 'ready', 'sha256:' || repeat('b', 64), 1, 1))->>'state' <> 'exported' THEN
     RAISE EXCEPTION 'rebuild should return to exported';
   END IF;
   UPDATE dr_manifest SET byte_state = 'copied', archive_key = 'archive/x/' || storage_key WHERE tag = 'DR-seed' AND program_slug = prog;
@@ -369,8 +354,8 @@ BEGIN
   IF (dr_export_begin('DR-seed'))->>'state' <> 'ready' THEN RAISE EXCEPTION 'begin on ready should keep ready'; END IF;
   UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE tag = 'DR-seed';
   IF dr_derive_state('DR-seed') <> 'exported' THEN RAISE EXCEPTION 'reverting members should derive exported'; END IF;
-  IF (SELECT rows FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'spectra' AND partition = prog) <> 45
-     OR (SELECT error FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'spectra' AND partition = prog) IS NOT NULL THEN
+  IF (SELECT rows FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'spectra' AND partition = 'public') <> 45
+     OR (SELECT error FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'spectra' AND partition = 'public') IS NOT NULL THEN
     RAISE EXCEPTION 'ready mark did not record rows / clear the error';
   END IF;
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -387,55 +372,55 @@ BEGIN
   DECLARE
     c1 uuid; c2 uuid; res jsonb;
   BEGIN
-    PERFORM dr_export_invalidate('DR-seed', 'objects', prog);
-    c1 := (dr_export_mark('DR-seed', 'objects', prog, 'building'))->>'claim';
+    PERFORM dr_export_invalidate('DR-seed', 'objects', 'public');
+    c1 := (dr_export_mark('DR-seed', 'objects', 'public', 'building'))->>'claim';
     IF c1 IS NULL THEN RAISE EXCEPTION 'building returned no claim'; END IF;
     BEGIN
-      PERFORM dr_export_mark('DR-seed', 'objects', prog, 'building');
+      PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'building');
       RAISE EXCEPTION 'a second claim on a fresh building row was accepted';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM NOT LIKE 'export file objects % is being built by another run%' THEN RAISE; END IF;
     END;
     -- a wrong token cannot finish it, and a stale-claim failure leaves it alone
     BEGIN
-      PERFORM dr_export_mark('DR-seed', 'objects', prog, 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, gen_random_uuid());
+      PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, gen_random_uuid());
       RAISE EXCEPTION 'ready with a foreign claim was accepted';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM NOT LIKE 'export file objects % is no longer claimed by this run%' THEN RAISE; END IF;
     END;
-    res := dr_export_mark('DR-seed', 'objects', prog, 'failed', NULL, NULL, NULL, 'late', gen_random_uuid());
+    res := dr_export_mark('DR-seed', 'objects', 'public', 'failed', NULL, NULL, NULL, 'late', gen_random_uuid());
     IF NOT (res->>'stale_claim')::boolean
-       OR (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog) <> 'building' THEN
+       OR (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public') <> 'building' THEN
       RAISE EXCEPTION 'a stale failed mark overwrote the claim: %', res;
     END IF;
     -- the holder finishes it; a later loser cannot mark the ready file failed
-    PERFORM dr_export_mark('DR-seed', 'objects', prog, 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, c1);
-    res := dr_export_mark('DR-seed', 'objects', prog, 'failed', NULL, NULL, NULL, 'loser', c1);
-    IF (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog) <> 'ready' THEN
+    PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, c1);
+    res := dr_export_mark('DR-seed', 'objects', 'public', 'failed', NULL, NULL, NULL, 'loser', c1);
+    IF (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public') <> 'ready' THEN
       RAISE EXCEPTION 'the losing run clobbered a ready file';
     END IF;
     BEGIN
-      PERFORM dr_export_mark('DR-seed', 'objects', prog, 'building');
+      PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'building');
       RAISE EXCEPTION 'claiming a ready file was accepted';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM NOT LIKE 'export file objects % is already ready%' THEN RAISE; END IF;
     END;
     -- a dead run's claim older than the ceiling is taken over
-    PERFORM dr_export_invalidate('DR-seed', 'objects', prog);
-    c1 := (dr_export_mark('DR-seed', 'objects', prog, 'building'))->>'claim';
-    UPDATE dr_exports SET claimed_at = now() - interval '11 minutes' WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog;
-    c2 := (dr_export_mark('DR-seed', 'objects', prog, 'building'))->>'claim';
+    PERFORM dr_export_invalidate('DR-seed', 'objects', 'public');
+    c1 := (dr_export_mark('DR-seed', 'objects', 'public', 'building'))->>'claim';
+    UPDATE dr_exports SET claimed_at = now() - interval '11 minutes' WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public';
+    c2 := (dr_export_mark('DR-seed', 'objects', 'public', 'building'))->>'claim';
     IF c2 IS NULL OR c2 = c1 THEN RAISE EXCEPTION 'stale claim not taken over'; END IF;
-    PERFORM dr_export_mark('DR-seed', 'objects', prog, 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, c2);
-    IF (SELECT claim_token FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog) IS NOT NULL THEN
+    PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, c2);
+    IF (SELECT claim_token FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public') IS NOT NULL THEN
       RAISE EXCEPTION 'ready did not clear the claim';
     END IF;
     -- a ready file is recorded under its build's key, content hash + claim
     -- (Codex on #600), the same string contentExportKey computes in the builder
-    IF (SELECT storage_key FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog)
-       <> dr_export_content_key(dr_export_key('DR-seed', 'objects', prog), 'sha256:' || repeat('c', 64), c2::uuid) THEN
+    IF (SELECT storage_key FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public')
+       <> dr_export_content_key(dr_export_key('DR-seed', 'objects', 'public'), 'sha256:' || repeat('c', 64), c2::uuid) THEN
       RAISE EXCEPTION 'ready file not under its build key: %',
-        (SELECT storage_key FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog);
+        (SELECT storage_key FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public');
     END IF;
     IF dr_export_content_key('dr/T/exports/spectra/pub.jsonl.gz', 'sha256:' || repeat('0123456789abcdef', 4),
                              'a1b2c3d4-e5f6-4711-8899-aabbccddeeff')
@@ -443,8 +428,8 @@ BEGIN
       RAISE EXCEPTION 'content key format drifted from the builder''s';
     END IF;
     -- a rebuild names its own file (the replaced one is the export run's sweep's)
-    PERFORM dr_export_invalidate('DR-seed', 'objects', prog);
-    c1 := (dr_export_mark('DR-seed', 'objects', prog, 'building'))->>'claim';
+    PERFORM dr_export_invalidate('DR-seed', 'objects', 'public');
+    c1 := (dr_export_mark('DR-seed', 'objects', 'public', 'building'))->>'claim';
     -- a purge waits for a live build claim (its upload would outlive the prefix delete)
     BEGIN
       PERFORM dr_purge_release('DR-seed');
@@ -452,20 +437,20 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM NOT LIKE 'release DR-seed is being exported%' THEN RAISE; END IF;
     END;
-    PERFORM dr_export_mark('DR-seed', 'objects', prog, 'ready', 'sha256:' || repeat('d', 64), 1, 1, NULL, c1);
-    IF (SELECT storage_key FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = prog)
-       <> dr_export_content_key(dr_export_key('DR-seed', 'objects', prog), 'sha256:' || repeat('d', 64), c1::uuid) THEN
+    PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'ready', 'sha256:' || repeat('d', 64), 1, 1, NULL, c1);
+    IF (SELECT storage_key FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'objects' AND partition = 'public')
+       <> dr_export_content_key(dr_export_key('DR-seed', 'objects', 'public'), 'sha256:' || repeat('d', 64), c1::uuid) THEN
       RAISE EXCEPTION 'a rebuild should name its own build key';
     END IF;
-    PERFORM dr_export_invalidate('DR-seed', 'objects', prog);
-    c1 := (dr_export_mark('DR-seed', 'objects', prog, 'building'))->>'claim';
+    PERFORM dr_export_invalidate('DR-seed', 'objects', 'public');
+    c1 := (dr_export_mark('DR-seed', 'objects', 'public', 'building'))->>'claim';
     BEGIN
-      PERFORM dr_export_mark('DR-seed', 'objects', prog, 'ready', 'not-a-hash', 1, 1, NULL, c1);
+      PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'ready', 'not-a-hash', 1, 1, NULL, c1);
       RAISE EXCEPTION 'ready without a sha256 accepted';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM NOT LIKE 'a ready export file needs its sha256%' THEN RAISE; END IF;
     END;
-    PERFORM dr_export_mark('DR-seed', 'objects', prog, 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, c1);
+    PERFORM dr_export_mark('DR-seed', 'objects', 'public', 'ready', 'sha256:' || repeat('c', 64), 1, 1, NULL, c1);
   END;
 
   -- a program slugged exactly like one of the release's components is refused

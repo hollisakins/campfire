@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
     const supabase = createServiceClient();
     const releases = await fetchVisibleReleases(supabase, principal.access.isAdmin);
     const rosters = await Promise.all(
-      releases.map((r) => fetchProgramRoster(supabase, r.tag, principal.access.accessibleSlugs)),
+      releases.map((r) => fetchProgramRoster(supabase, r.tag)),
     );
     return NextResponse.json(
       {

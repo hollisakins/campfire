@@ -1,5 +1,4 @@
-// Data-release exports (P4b), reader side: which export files a viewer may
-// fetch (the files are built by `campfire dr export`, tested in Python).
+// Data-release exports, reader side: which export files a release offers (the files are built by `campfire dr export`, tested in Python).
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
@@ -10,24 +9,23 @@ import { fetchLatestPublishedRelease, fileVisible, openComponentScopes, releaseV
 describe('visibility', () => {
   const open = openComponentScopes(['nirspec', 'nircam/cosmos', 'photometry/cosmos/COSMOS v1.2']);
 
-  it('program files need the program; the release components are open on the manifest', () => {
-    const held = new Set(['pub']);
-    expect(fileVisible('spectra', 'pub', held, open)).toBe(true);
-    expect(fileVisible('spectra', 'priv', held, open)).toBe(false);
-    expect(fileVisible('manifest', 'nircam/cosmos', held, open)).toBe(true);
-    expect(fileVisible('manifest', 'photometry/cosmos/COSMOS v1.2', held, open)).toBe(true);
+  it('a release offers the public file of each table and its own field file lists, to everyone', () => {
+    for (const stream of ['objects', 'spectra', 'line_fits', 'photometry', 'manifest']) {
+      expect(fileVisible(stream, 'public', open)).toBe(true);
+    }
+    expect(fileVisible('manifest', 'nircam/cosmos', open)).toBe(true);
+    expect(fileVisible('manifest', 'photometry/cosmos/COSMOS v1.2', open)).toBe(true);
     expect([...open]).not.toContain('nirspec');
   });
 
-  it('a component-shaped name is not open on other streams or outside the release (Codex on #600)', () => {
-    const held = new Set(['pub']);
-    // a private program slugged like a component: its program streams stay gated
+  it('no per-program file is offered, and a component only on the file list of a release that froze it', () => {
+    // a ledger from before releases were public may still hold program files
+    expect(fileVisible('spectra', 'pub', open)).toBe(false);
+    expect(fileVisible('spectra', 'priv', open)).toBe(false);
     for (const stream of ['objects', 'spectra', 'line_fits', 'photometry']) {
-      expect(fileVisible(stream, 'nircam/cosmos', held, open)).toBe(false);
+      expect(fileVisible(stream, 'nircam/cosmos', open)).toBe(false);
     }
-    // a component the release did not freeze is not open either
-    expect(fileVisible('manifest', 'nircam/egs', held, open)).toBe(false);
-    expect(fileVisible('manifest', 'nircam/egs', new Set(['nircam/egs']), open)).toBe(true);
+    expect(fileVisible('manifest', 'nircam/egs', open)).toBe(false);
     expect(openComponentScopes(null).size).toBe(0);
     expect(openComponentScopes([1, 'nircam/x']).has('nircam/x')).toBe(true);
   });

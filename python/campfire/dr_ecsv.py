@@ -12,12 +12,10 @@ columns of each table are declared once, in ``dr_tables.json``:
   (``<band>_flux``, ``<band>_flux_err``), empty where a row lacks the band;
 * a column the declaration does not know is kept, after the declared ones.
 
-``web/lib/dr-ecsv.ts`` is the same writer for the release page's downloads
-(which merge a member's programs on request): the two must give the same
-text for the same rows. ``web/lib/dr-ecsv.fixture.json`` pins that, checked
-by the tests on both sides; ``web/lib/dr-tables.json`` mirrors the columns.
-Numbers are written the way JavaScript prints them (shortest round-trip
-digits, no ``.0``), so neither side depends on its language's float repr.
+This is the only writer: the tables are built once with the release and the
+release page redirects to them. ``tests/data/dr_ecsv_fixture.json`` pins the
+text. Numbers are written with shortest round-trip digits and no ``.0``
+(``format_number``), independent of the language's float repr.
 """
 from __future__ import annotations
 

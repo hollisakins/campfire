@@ -13182,7 +13182,7 @@ CREATE OR REPLACE FUNCTION public.dr_export_partitions(p_tag text)
 RETURNS TABLE(stream text, partition text, storage_key text, n_rows bigint)
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
--- catalog-wide GROUP BYs over every frozen table: service_role would inherit
+-- catalog-wide counts over every frozen table: service_role would inherit
 -- authenticator's 8 s (the sync-RPC trap), as dr_export_rows does
 SET statement_timeout = '120s'
 AS $$
@@ -13192,32 +13192,10 @@ BEGIN
   PERFORM dr_require_admin();
   RETURN QUERY
   WITH counts AS (
-    -- objects and photometry partition on the frozen object's EVIDENCE
-    -- programs (the programs of its published members); line fits on their
-    -- frozen spectrum's program, not the fit's own denormalized copy
-    SELECT 'objects'::text AS stream, p AS partition, count(*) AS n
-    FROM dr_objects o, unnest(o.evidence_programs) AS p WHERE o.tag = p_tag GROUP BY p
-    UNION ALL
-    SELECT 'spectra', s.program_slug, count(*) FROM dr_spectra s WHERE s.tag = p_tag GROUP BY s.program_slug
-    UNION ALL
-    SELECT 'line_fits', s.program_slug, count(*)
-    FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
-    WHERE f.tag = p_tag GROUP BY s.program_slug
-    UNION ALL
-    SELECT 'photometry', p, count(*)
-    FROM dr_catalog_matches ph
-    JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id, unnest(o.evidence_programs) AS p
-    WHERE ph.tag = p_tag GROUP BY p
-    UNION ALL
-    -- the release page document (component 'page', P6b-3) is served by the
-    -- release page, not exported
-    SELECT 'manifest', COALESCE(m.program_slug, m.component), count(*)
-    FROM dr_manifest m WHERE m.tag = p_tag AND m.component <> 'page'
-    GROUP BY COALESCE(m.program_slug, m.component)
-    UNION ALL
-    -- 'public': one file per table for every program public at the freeze
-    -- (dr_public_programs), beside the per-program files
-    SELECT x.stream, 'public', x.n FROM (
+    -- A release is public: one file per table, 'public', for the programs
+    -- public at the freeze (dr_public_programs). Proprietary programs frozen
+    -- with it are not exported.
+    SELECT x.stream, 'public'::text AS partition, x.n FROM (
       SELECT 'objects'::text AS stream, count(*) AS n FROM dr_objects o WHERE o.tag = p_tag AND o.evidence_programs && v_pub
       UNION ALL
       SELECT 'spectra', count(*) FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = ANY (v_pub)
@@ -13232,6 +13210,13 @@ BEGIN
       SELECT 'manifest', count(*) FROM dr_manifest m
       WHERE m.tag = p_tag AND m.component <> 'page' AND m.program_slug = ANY (v_pub)
     ) x WHERE x.n > 0
+    UNION ALL
+    -- field-level files (no program): one file list per component. The
+    -- release page document (component 'page') is served by the release
+    -- page, not exported.
+    SELECT 'manifest', m.component, count(*)
+    FROM dr_manifest m WHERE m.tag = p_tag AND m.component <> 'page' AND m.program_slug IS NULL
+    GROUP BY m.component
   )
   SELECT c.stream, c.partition, dr_export_key(p_tag, c.stream, c.partition), c.n
   FROM counts c
@@ -13239,7 +13224,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_export_partitions(text) IS 'Every (stream, partition) of a data release that has rows, with the export storage key and the row count (P4b). Program-scoped streams partition by program slug; field-level member rows by component. Admin or service_role.';
+COMMENT ON FUNCTION public.dr_export_partitions(text) IS 'Every (stream, partition) of a data release that has rows, with the export storage key and the row count. One ''public'' file per table for the programs public at the freeze; field-level file lists by component. Admin or service_role.';
 
 REVOKE ALL ON FUNCTION public.dr_export_partitions(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_export_partitions(text) TO authenticated, service_role;
@@ -14078,7 +14063,9 @@ BEGIN
                WHEN 'stamped' THEN n_stamped := n_stamped + 1;
                WHEN 'failed' THEN n_failed := n_failed + 1;
                ELSE n_pending := n_pending + 1; END CASE;
-    v_partitions := array_append(v_partitions, COALESCE(m.program_slug, m.component));
+    -- the file list that names this member: 'public' for a program's file
+    -- (the one program-scoped export file), else its field-level component
+    v_partitions := array_append(v_partitions, CASE WHEN m.program_slug IS NOT NULL THEN 'public' ELSE m.component END);
   END LOOP;
 
   -- Built member files no longer match the rows: back to pending.
@@ -15160,40 +15147,34 @@ COMMENT ON FUNCTION public.identify_files(jsonb, text[], boolean) IS 'What the a
 REVOKE ALL ON FUNCTION public.identify_files(jsonb, text[], boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.identify_files(jsonb, text[], boolean) TO service_role;
 
--- dr_program_roster(tag, slugs): the per-program roster of a frozen release as
--- ONE caller may see it (P5-3, `campfire cite`): every program public at the
--- freeze (the set the DOI record holds) plus the caller's own among the
--- proprietary ones, each with its spectra and the distinct cfpipe versions /
--- CRDS contexts they were reduced with. Computed per call, never stored on the
--- release row: dr_releases is read whole by every account and by
--- campfire_reader, so a stored roster would list private programs to everyone
--- (Codex on #672). SECURITY DEFINER with explicit scope, service_role only,
--- like identify_files: the bearer routes pass the principal's slugs.
-CREATE OR REPLACE FUNCTION public.dr_program_roster(p_tag text, p_program_slugs text[])
+-- dr_program_roster(tag): the programs of a frozen release (those public at
+-- its freeze: a release is public), each with its spectra and the distinct
+-- cfpipe versions / CRDS contexts they were reduced with. The same for every
+-- caller. SECURITY DEFINER, service_role only: the routes attach it.
+DROP FUNCTION IF EXISTS public.dr_program_roster(text, text[]);
+
+CREATE OR REPLACE FUNCTION public.dr_program_roster(p_tag text)
 RETURNS jsonb
 LANGUAGE sql
 STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT COALESCE(jsonb_object_agg(t.program_slug, jsonb_build_object(
-           'is_public', t.is_public, 'spectra', t.n,
-           -- the program's name, for "<program> <version>" (a proprietary
-           -- program's snapshot is named by it and the release's version)
+           'is_public', true, 'spectra', t.n,
            'name', (SELECT p.program_name FROM programs p WHERE p.slug = t.program_slug),
            'cfpipe_versions', t.versions, 'crds_contexts', t.contexts)), '{}'::jsonb)
-  FROM (SELECT s.program_slug, bool_or(s.is_public) AS is_public, count(*) AS n,
+  FROM (SELECT s.program_slug, count(*) AS n,
                COALESCE(jsonb_agg(DISTINCT s.cfpipe_version) FILTER (WHERE s.cfpipe_version IS NOT NULL), '[]'::jsonb) AS versions,
                COALESCE(jsonb_agg(DISTINCT s.crds_context) FILTER (WHERE s.crds_context IS NOT NULL), '[]'::jsonb) AS contexts
         FROM dr_spectra s
-        WHERE s.tag = p_tag
-        GROUP BY s.program_slug
-        HAVING bool_or(s.is_public) OR s.program_slug = ANY (COALESCE(p_program_slugs, '{}'::text[]))) t;
+        WHERE s.tag = p_tag AND s.program_slug = ANY (dr_public_programs(p_tag))
+        GROUP BY s.program_slug) t;
 $$;
 
-COMMENT ON FUNCTION public.dr_program_roster(text, text[]) IS 'The per-program roster of a frozen release as one caller may see it (P5-3, campfire cite): programs public at the freeze plus the caller''s own among the proprietary ones, each with spectra, cfpipe_versions and crds_contexts. Computed per call; never stored on dr_releases, which every account reads whole.';
+COMMENT ON FUNCTION public.dr_program_roster(text) IS 'The programs of a release (those public at its freeze), each with spectra, cfpipe_versions and crds_contexts: what campfire cite and the release record list. The same for every caller.';
 
-REVOKE ALL ON FUNCTION public.dr_program_roster(text, text[]) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.dr_program_roster(text, text[]) TO service_role;
+REVOKE ALL ON FUNCTION public.dr_program_roster(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_program_roster(text) TO service_role;
 
 -- db_stall_status(): is the database stuck on its disk or on locks? Read by
 -- the web's status probe (web/lib/server/db-status.ts) behind /api/health and

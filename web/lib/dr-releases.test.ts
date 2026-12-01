@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { releaseBundle, supplementLabel, formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -56,11 +56,6 @@ describe('releaseCitation', () => {
     const undated = releaseCitation({ ...base, published_at: null, frozen_at: null }, 'x');
     expect(undated.text).toContain('(n.d.)');
     expect(undated.bibtex).not.toContain('month');
-  });
-  it('names a proprietary program\'s snapshot by the program and the release\'s version', () => {
-    const r = { ...base, tag: 'nirspec-v1.0', scope: 'nirspec' as const, version_label: 'v1.0', doi: '10.5281/zenodo.1' };
-    const ember = { slug: 'ember', name: 'EMBER', spectra: 412 };
-    expect(supplementLabel(ember, r)).toBe('EMBER v1.0');
   });
   it('names the authors of the release, in its order', () => {
     const c = releaseCitation({ ...base, doi: '10.5281/zenodo.1', authors: [{ name: 'Ada Lovelace' }, { name: ' Grace Hopper ' }, { nope: 1 }] }, 'x');

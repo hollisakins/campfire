@@ -359,40 +359,30 @@ BEGIN
     RAISE EXCEPTION 'by_component / nirspec_programs disagree with the frozen tables: %', r.counts;
   END IF;
 
-  -- the per-program roster (P5-3) is never stored on the row (every account and
-  -- campfire_reader read dr_releases whole): dr_program_roster answers per caller,
-  -- the public programs for everyone plus the caller's own proprietary ones
+  -- the program roster is not stored on the row; dr_program_roster answers
+  -- with the programs public at the freeze, the same for every caller
   IF r.counts ? 'programs' THEN RAISE EXCEPTION 'the program roster must not be stored on dr_releases'; END IF;
-  -- (the nirspec component freezes the seed's published programs too: the
-  -- roster without grants is every public program and no private one)
-  IF NOT (public.dr_program_roster('DR-zzz', '{}') ? 'zzz_dr_pub')
-     OR public.dr_program_roster('DR-zzz', '{}') ? 'zzz_dr_priv'
-     OR EXISTS (SELECT 1 FROM jsonb_each(public.dr_program_roster('DR-zzz', '{}')) AS e(slug, v)
+  IF NOT (public.dr_program_roster('DR-zzz') ? 'zzz_dr_pub')
+     OR public.dr_program_roster('DR-zzz') ? 'zzz_dr_priv'
+     OR EXISTS (SELECT 1 FROM jsonb_each(public.dr_program_roster('DR-zzz')) AS e(slug, v)
                 WHERE NOT (v->>'is_public')::boolean) THEN
-    RAISE EXCEPTION 'roster without grants should hold the public programs only: %', public.dr_program_roster('DR-zzz', '{}');
+    RAISE EXCEPTION 'the roster should hold the public programs only: %', public.dr_program_roster('DR-zzz');
   END IF;
-  IF NOT (public.dr_program_roster('DR-zzz', '{zzz_dr_priv}') ? 'zzz_dr_priv')
-     OR EXISTS (SELECT 1 FROM jsonb_each(public.dr_program_roster('DR-zzz', '{zzz_dr_priv}')) AS e(slug, v)
-                WHERE NOT (v->>'is_public')::boolean AND e.slug <> 'zzz_dr_priv') THEN
-    RAISE EXCEPTION 'roster with the grant should add that program only: %', public.dr_program_roster('DR-zzz', '{zzz_dr_priv}');
+  IF (SELECT count(*) FROM jsonb_object_keys(public.dr_program_roster('DR-zzz')))
+       <> cardinality(public.dr_public_programs('DR-zzz')) THEN
+    RAISE EXCEPTION 'roster size disagrees with the public programs';
   END IF;
-  IF (SELECT count(*) FROM jsonb_object_keys(public.dr_program_roster('DR-zzz', '{zzz_dr_priv}')))
-       <> (SELECT count(DISTINCT program_slug) FROM dr_spectra WHERE tag = 'DR-zzz' AND (is_public OR program_slug = 'zzz_dr_priv')) THEN
-    RAISE EXCEPTION 'roster size disagrees with the frozen tables';
-  END IF;
-  IF (public.dr_program_roster('DR-zzz', '{zzz_dr_priv}')->'zzz_dr_priv'->>'spectra')::int
-       <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-zzz' AND program_slug = 'zzz_dr_priv')
-     OR (public.dr_program_roster('DR-zzz', '{zzz_dr_priv}')->'zzz_dr_priv'->>'is_public')::boolean
-     OR NOT (public.dr_program_roster('DR-zzz', '{}')->'zzz_dr_pub'->>'is_public')::boolean
-     OR jsonb_array_length(public.dr_program_roster('DR-zzz', '{}')->'zzz_dr_pub'->'cfpipe_versions')
+  IF (public.dr_program_roster('DR-zzz')->'zzz_dr_pub'->>'spectra')::int
+       <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-zzz' AND program_slug = 'zzz_dr_pub')
+     OR jsonb_array_length(public.dr_program_roster('DR-zzz')->'zzz_dr_pub'->'cfpipe_versions')
        <> (SELECT count(DISTINCT cfpipe_version) FROM dr_spectra WHERE tag = 'DR-zzz' AND program_slug = 'zzz_dr_pub' AND cfpipe_version IS NOT NULL)
-     OR jsonb_array_length(public.dr_program_roster('DR-zzz', '{}')->'zzz_dr_pub'->'crds_contexts')
+     OR jsonb_array_length(public.dr_program_roster('DR-zzz')->'zzz_dr_pub'->'crds_contexts')
        <> (SELECT count(DISTINCT crds_context) FROM dr_spectra WHERE tag = 'DR-zzz' AND program_slug = 'zzz_dr_pub' AND crds_context IS NOT NULL) THEN
-    RAISE EXCEPTION 'roster entries disagree with the frozen tables: %', public.dr_program_roster('DR-zzz', '{zzz_dr_priv}');
+    RAISE EXCEPTION 'roster entries disagree with the frozen tables: %', public.dr_program_roster('DR-zzz');
   END IF;
-  IF has_function_privilege('authenticated', 'public.dr_program_roster(text, text[])', 'EXECUTE')
-     OR has_function_privilege('anon', 'public.dr_program_roster(text, text[])', 'EXECUTE')
-     OR NOT has_function_privilege('service_role', 'public.dr_program_roster(text, text[])', 'EXECUTE') THEN
+  IF has_function_privilege('authenticated', 'public.dr_program_roster(text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.dr_program_roster(text)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.dr_program_roster(text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'dr_program_roster must be executable by service_role only';
   END IF;
 
@@ -480,15 +470,13 @@ BEGIN
     RAISE EXCEPTION 'MIX line fit should be stale on both axes';
   END IF;
   -- the frozen fit is the live row verbatim (its stale program copy included);
-  -- the EXPORT partitions it by its spectrum's program (Codex on #599)
+  -- the EXPORT places it by its spectrum's program (Codex on #599)
   IF (SELECT program_slug FROM dr_line_fits WHERE tag = 'DR-zzz' AND target_id = 'zzz-dr-t-pub') <> 'zzz_dr_priv' THEN
     RAISE EXCEPTION 'frozen line fit is not the live row';
   END IF;
   got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT string_agg(p.partition || ':' || p.n_rows, ',' ORDER BY p.partition) FROM public.dr_export_partitions('DR-zzz') p WHERE p.stream = 'line_fits' AND p.partition LIKE 'zzz_%'$q$);
-  IF got <> 'zzz_dr_pub:2' THEN RAISE EXCEPTION 'line_fits export partitions should follow the spectra, got %', got; END IF;
-  got := pg_temp.zzz_dr_as('authenticated', admin,
-    $q$SELECT string_agg(r.row_json->>'program_slug', ',') FROM public.dr_export_rows('DR-zzz', 'line_fits', 'zzz_dr_pub', NULL, 10) r$q$);
+    $q$SELECT string_agg(r.row_json->>'program_slug', ',') FROM public.dr_export_rows('DR-zzz', 'line_fits', 'public', NULL, 10000) r
+       WHERE r.row_json->>'target_id' LIKE 'zzz-dr-t-%'$q$);
   IF got <> 'zzz_dr_pub,zzz_dr_pub' THEN RAISE EXCEPTION 'exported fits should carry their spectrum program, got %', got; END IF;
   -- the frozen fit is the live row verbatim (minus the in-snapshot stale_spectrum;
   -- stale_redshift is a live column since phase 2a and is copied like the rest)

@@ -248,7 +248,7 @@ BEGIN
   PERFORM dr_export_mark('DR-seed', e.stream, e.partition, 'ready', 'sha256:' || repeat('a', 64), 1, 1)
   FROM dr_exports e WHERE e.tag = 'DR-seed';
   IF (SELECT state FROM dr_releases WHERE tag = 'DR-seed') <> 'exported' THEN RAISE EXCEPTION 'fixture: release not exported'; END IF;
-  SELECT COALESCE(program_slug, component) INTO part FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.s1;
+  SELECT CASE WHEN program_slug IS NOT NULL THEN 'public' ELSE component END INTO part FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.s1;
   SELECT count(*) INTO events_before FROM deploy_events WHERE action = 'archive' AND metadata->>'dr_tag' = 'DR-seed';
 
   -- ------------------------------------------------------------------ 3.
@@ -297,7 +297,7 @@ BEGIN
     RAISE EXCEPTION 'member partition % not invalidated', part;
   END IF;
   IF EXISTS (SELECT 1 FROM dr_exports WHERE tag = 'DR-seed' AND state <> 'ready'
-             AND NOT (stream = 'manifest' AND partition IN (SELECT COALESCE(m.program_slug, m.component) FROM dr_manifest m
+             AND NOT (stream = 'manifest' AND partition IN (SELECT CASE WHEN m.program_slug IS NOT NULL THEN 'public' ELSE m.component END FROM dr_manifest m
                                                            WHERE m.tag = 'DR-seed' AND m.storage_key IN (p.s1, p.s2, p.j1, p.j2)))) THEN
     RAISE EXCEPTION 'unrelated export files were invalidated';
   END IF;
@@ -325,11 +325,11 @@ BEGIN
   -- a member file being BUILT when the byte pass changes its rows goes back
   -- to pending, and the builder's ready mark is then refused (Codex on #601)
   PERFORM dr_export_mark('DR-seed', 'manifest',
-    (SELECT COALESCE(program_slug, component) FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1), 'building');
+    (SELECT CASE WHEN program_slug IS NOT NULL THEN 'public' ELSE component END FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1), 'building');
   PERFORM pg_temp.zzz_mark('DR-seed', jsonb_build_array(
     jsonb_build_object('storage_key', p.j1, 'content_hash', pg_temp.zzz_ch(p.j1), 'state', 'copied', 'archive_key', j1_key)));
   IF (SELECT state FROM dr_exports WHERE tag = 'DR-seed' AND stream = 'manifest' AND partition =
-        (SELECT COALESCE(program_slug, component) FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1)) <> 'pending' THEN
+        (SELECT CASE WHEN program_slug IS NOT NULL THEN 'public' ELSE component END FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1)) <> 'pending' THEN
     RAISE EXCEPTION 'a building member file was not invalidated';
   END IF;
   -- a science hash the pass computed for a member frozen without one is kept
