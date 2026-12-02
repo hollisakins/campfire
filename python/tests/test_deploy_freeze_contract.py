@@ -39,6 +39,7 @@ EXEMPT = {
     'shutters': 'shutters are not frozen',
     'pointings': 'pointings are not frozen',
     'delete-local': 'local files only',
+    'rename-migrate': 'one atomic request (migrate_renamed_observation)',
     'sync-programs': 'config tables, not frozen',
     'sync-fields': 'config tables, not frozen',
     'fetch-config': 'retired (answers with its replacement)',
