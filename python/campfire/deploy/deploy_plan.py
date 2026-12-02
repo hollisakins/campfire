@@ -320,13 +320,14 @@ class NircamDeployPlan:
         upload; a draft only the new/changed ones (unchanged mosaics stay on
         their published deployment). ``None`` without a push plan for a draft.
         """
-        keys = self.mosaic_keys
+        # Count rows, not keys: an epoch alias shares its full mosaic's key.
         if self.push is None:
-            return None if self.draft else len(keys)
+            return None if self.draft else len(self.mosaics)
         if self.draft:
-            return sum(1 for t in self.push.to_upload if t.r2_key in keys)
+            changed = {t.r2_key for t in self.push.to_upload}
+            return sum(1 for m in self.mosaics if m['storage_key'] in changed)
         missing = {t.r2_key for t in self.push.missing}
-        return len(keys - missing)
+        return sum(1 for m in self.mosaics if m['storage_key'] not in missing)
 
 
 def render_nircam_plan(plan: NircamDeployPlan, *, dry_run: bool) -> str:

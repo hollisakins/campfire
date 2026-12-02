@@ -94,6 +94,16 @@ class SubtractBackground:
     tier_npixels: list = field(default_factory=lambda: [15, 10, 3, 1])
     tier_nsigma: list = field(default_factory=lambda: [1.5, 1.5, 1.5, 1.5])
     tier_dilate_size: list = field(default_factory=lambda: [33, 25, 21, 19])
+    # Hysteresis (opt-in; [] = off, a single cut at tier_nsigma). With a seed
+    # threshold per tier, a tier keeps the connected regions above its
+    # tier_nsigma that contain a seed: tier_npixels connected pixels above
+    # tier_seed_nsigma. Faint wings are reached by growth from a real source;
+    # faint structure with no seed (row stripes, noise) stays out of the mask.
+    # Both thresholds are in units of the unsmoothed rms, as tier_nsigma is.
+    tier_seed_nsigma: list = field(default_factory=list)
+    # A region that grows past this many times its seed area (a stripe or
+    # wing running off from a source) keeps only its seed pixels. 0 = no cap.
+    tier_grow_max_factor: float = 0.0
 
     # -- Background estimation -------------------------------------------------
     bg_box_size: int = 10
@@ -429,20 +439,26 @@ class SubtractBackground:
             threads=self.n_threads,
         )
 
-        labels = K.detect(
-            convolved,
-            self.tier_nsigma[tiernum] * background_rms,
-            self.tier_npixels[tiernum],
-            mask=mask,
-            threads=self.n_threads,
-        )
-        del convolved
-        if labels is None:
-            log(f"No sources detected for tier {tiernum}, moving to next tier...")
-            return None
-
-        base = labels != 0
-        del labels
+        if self.tier_seed_nsigma:
+            base = self._hysteresis_detect(convolved, mask, background_rms, tiernum)
+            del convolved
+            if base is None:
+                log(f"No sources detected for tier {tiernum}, moving to next tier...")
+                return None
+        else:
+            labels = K.detect(
+                convolved,
+                self.tier_nsigma[tiernum] * background_rms,
+                self.tier_npixels[tiernum],
+                mask=mask,
+                threads=self.n_threads,
+            )
+            del convolved
+            if labels is None:
+                log(f"No sources detected for tier {tiernum}, moving to next tier...")
+                return None
+            base = labels != 0
+            del labels
         if self.tier_dilate_size[tiernum] == 0:
             tier_result = base
         else:
@@ -458,6 +474,41 @@ class SubtractBackground:
         log(f"  tier_npixels = {self.tier_npixels[tiernum]}")
         log(f"  tier_dilate_size = {self.tier_dilate_size[tiernum]}")
         return tier_result
+
+    def _hysteresis_detect(self, convolved, mask, background_rms, tiernum):
+        """Seeded detection for one tier (see ``tier_seed_nsigma``).
+
+        Returns the boolean base mask (before dilation), or None.
+        """
+        seeds = K.detect(
+            convolved,
+            self.tier_seed_nsigma[tiernum] * background_rms,
+            self.tier_npixels[tiernum],
+            mask=mask,
+            threads=self.n_threads,
+        )
+        if seeds is None:
+            return None
+        seed = seeds != 0
+        del seeds
+        grown = K.detect(convolved, self.tier_nsigma[tiernum] * background_rms,
+                         1, mask=mask, threads=self.n_threads)
+        # Every seed pixel is above the (lower) grow threshold, so it lies in
+        # some grown region; keep the regions that hold a seed.
+        n = int(grown.max())
+        seed_area = np.bincount(grown[seed], minlength=n + 1)
+        area = np.bincount(grown.ravel(), minlength=n + 1)
+        keep = seed_area > 0
+        keep[0] = False
+        flood = keep.copy()
+        cap = float(self.tier_grow_max_factor)
+        if cap > 0:
+            flood &= area <= cap * seed_area
+        n_capped = int((keep & ~flood).sum())
+        if n_capped:
+            log(f"  tier {tiernum}: {n_capped} region(s) grew past "
+                f"{cap:g}x their seed; kept their seed pixels only")
+        return flood[grown] | (seed & keep[grown] & ~flood[grown])
 
     def mask_sources(
         self,

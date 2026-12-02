@@ -321,6 +321,26 @@
         # per-exposure masks and test mosaics of that one field.
         tier_nsigma = [0.5, 0.5, 0.5, 0.5]
         tier_dilate_size = [17, 13, 11, 9]
+        # Seeded (hysteresis) detection, opt-in. tier_nsigma is in units of
+        # the UNSMOOTHED rms but cuts the smoothed image, so the fine tiers
+        # sit near the noise: at 0.5 the 2 px tier (~3.5 sigma of its own
+        # noise) masks +1 sigma amp-row 1/f stripes as sources, which keeps
+        # them out of the 1/f fit and lets them through to the mosaic
+        # (RXCJ2211 F200W). With a seed per tier, a tier keeps only the
+        # regions above tier_nsigma that hold tier_npixels connected pixels
+        # above tier_seed_nsigma: wings grow from a real source, unseeded
+        # stripes stay unmasked. [] = off (one cut at tier_nsigma).
+        # On RXCJ2211 F200W, seed 1.5 / grow 0.5 removed a stripe as well as
+        # the pre-2026-11 1.5-sigma mask did, with source fluxes within 0.3%
+        # of the 0.5-sigma mask. Not yet checked on MACS0647, the field the
+        # 0.5 threshold was tuned on, so it is not the default.
+        tier_seed_nsigma = []
+        # With seeds: a region growing past this many times its seed area
+        # keeps only its seed pixels (guards a stripe attached to a source).
+        # 0 = no cap. At 10 it fired mostly on ordinary galaxies (a 1.5-sigma
+        # seed is small next to the 0.5 isophote) and added photometric
+        # scatter, so it is off.
+        tier_grow_max_factor = 0.0
         # Fold JUMP_DET/SATURATED/PERSISTENCE DQ into the *fit* mask (not
         # detection): they carry residual signal that would bias the per-amp
         # estimate; the GP tolerates the extra masking.

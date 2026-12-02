@@ -9,7 +9,8 @@ Backends:
     gaia      Gaia DR3 via astroquery.gaia. Defaults to filtering for
               point sources with finite magnitude errors.
     ls_dr10   DESI Legacy Surveys DR10 ``tractor`` table via the NOIRLab
-              Astro Data Lab TAP service (``ls_dr10.tractor``). Defaults
+              Astro Data Lab TAP service (``ls_dr10.tractor``), or with
+              ``source='bricks'`` from the per-brick tractor files. Defaults
               to ``brick_primary=1``, ``maskbits=0``, ``type='PSF'``, and
               ``stars='gaia'``: Gaia stars carry their proper motion and
               recognizable stars without one are dropped.
@@ -320,10 +321,100 @@ def _hsc_cone_table(target, center, radius_deg, band, *,
 
 LS_STARS_MODES = ("keep", "gaia")
 
+# Where the DR10 tractor rows come from. "tap": the NOIRLab Astro Data Lab TAP
+# service (one cone query). "bricks": the survey's own per-brick tractor files
+# at NERSC, read and cut locally to the same selection; the fallback when Data
+# Lab's query service is down (in late 2026 it accepted queries but ran none
+# for weeks). DR10 is DECam-only, so both cover the "south" footprint.
+# "bricks-dr9-north": DR9's BASS/MzLS tractor files, for fields north of the
+# DECam footprint (e.g. NEP), which DR10 does not cover; DR9 north has no i band.
+LS_DR10_SOURCES = ("tap", "bricks", "bricks-dr9-north")
+_LS_URL = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey"
+_LS_BRICK_TREES = {"bricks": "dr10/south", "bricks-dr9-north": "dr9/north"}
+_LS_TRACTOR_COLUMNS = ("ra", "dec", "type", "ref_cat", "ref_id", "ref_epoch",
+                       "pmra", "pmdec", "parallax", "pmra_ivar", "pmdec_ivar",
+                       "brick_primary", "maskbits")
+# A DR10 brick is 0.25 deg on a side; its half-diagonal bounds how far its
+# centre can sit from a cone it overlaps.
+_LS_BRICK_HALF_DIAGONAL_DEG = 0.18
+
+
+def _separation_deg(center, ra_deg, dec_deg):
+    """Great-circle distance (deg) from ``center`` to each (ra, dec)."""
+    ra0, dec0 = np.radians(center[0]), np.radians(center[1])
+    ra = np.radians(np.asarray(ra_deg, dtype=float))
+    dec = np.radians(np.asarray(dec_deg, dtype=float))
+    cos_sep = (np.sin(dec0) * np.sin(dec)
+               + np.cos(dec0) * np.cos(dec) * np.cos(ra - ra0))
+    return np.degrees(np.arccos(np.clip(cos_sep, -1.0, 1.0)))
+
+
+def _ls_dr10_brick_names(center, radius_deg, bricks):
+    """Names of the bricks in ``bricks`` (the survey-bricks table) a cone may
+    touch, by centre distance (RA-wrap safe)."""
+    near = (_separation_deg(center, bricks["RA"], bricks["DEC"])
+            < radius_deg + _LS_BRICK_HALF_DIAGONAL_DEG)
+    # astype(str) decodes a FITS bytes column (str() on np.bytes_ would not)
+    return list(np.char.strip(np.asarray(bricks["BRICKNAME"]).astype(str)[near]))
+
+
+def _ls_dr10_brick_rows(path, band):
+    """The tractor columns ``_ls_dr10_table`` reads, from one brick file.
+
+    Data Lab's ``mag_<band>`` is not in the files; it is the nanomaggy flux on
+    the AB scale, 22.5 - 2.5 log10(flux) (NaN for non-positive flux).
+    """
+    from astropy.io import fits
+
+    with fits.open(path, memmap=True) as hdul:
+        data = hdul[1].data
+        cols = {c: np.asarray(data[c]) for c in
+                _LS_TRACTOR_COLUMNS + (f"flux_{band}", f"flux_ivar_{band}")}
+    flux = cols[f"flux_{band}"].astype(float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cols[f"mag_{band}"] = np.where(flux > 0, 22.5 - 2.5 * np.log10(flux), np.nan)
+    for c in ("type", "ref_cat"):
+        cols[c] = np.char.strip(cols[c].astype(str))
+    return Table(cols)
+
+
+def _ls_dr10_bricks_cone(center, radius_deg, band, tree="dr10/south"):
+    """Tractor rows within a cone, from the per-brick files at NERSC
+    (``tree``: ``dr10/south``, or ``dr9/north`` for the northern sky).
+
+    Downloads go through astropy's download cache, so a re-run (or another
+    field on the same bricks) reads them from disk. A brick in the all-sky
+    brick table with no DR10 file has no DR10 data and is skipped.
+    """
+    from urllib.error import HTTPError
+
+    from astropy.utils.data import download_file
+
+    bricks = Table.read(download_file(f"{_LS_URL}/dr10/survey-bricks.fits.gz",
+                                      cache=True, show_progress=False))
+    names = _ls_dr10_brick_names(center, radius_deg, bricks)
+    parts = []
+    for name in names:
+        url = f"{_LS_URL}/{tree}/tractor/{name[:3]}/tractor-{name}.fits"
+        try:
+            path = download_file(url, cache=True, show_progress=False)
+        except HTTPError as e:
+            if e.code == 404:
+                continue
+            raise
+        parts.append(_ls_dr10_brick_rows(path, band))
+    log(f"refcat query: ls bricks ({tree}): {len(parts)} of {len(names)} "
+        f"nearby bricks have data")
+    if not parts:
+        return Table({c: [] for c in _LS_TRACTOR_COLUMNS
+                      + (f"flux_{band}", f"flux_ivar_{band}", f"mag_{band}")})
+    rows = vstack(parts)
+    return rows[_separation_deg(center, rows["ra"], rows["dec"]) <= radius_deg]
+
 
 def query_ls_dr10(center, radius_deg, *, mag_band="i", point_sources=True,
                   brick_primary=True, maskbits_zero=True, mag_max=None,
-                  stars="gaia", star_snr_min=20.0):
+                  stars="gaia", star_snr_min=20.0, source="tap"):
     """Legacy Surveys DR10 ``tractor`` cone search.
 
     Mirrors the cuts in ``campfire-data/reference/nircam/rj0911/astrom_cats/
@@ -366,35 +457,60 @@ def query_ls_dr10(center, radius_deg, *, mag_band="i", point_sources=True,
         COSMOS2025: unlisted point sources
         above 20 had moved with the Gaia stars, those below 20 sat with the
         galaxies.
+    source : {'tap', 'bricks', 'bricks-dr9-north'}
+        Where the rows come from (see ``LS_DR10_SOURCES``): the Data Lab TAP
+        service, or the per-brick tractor files, with the same cuts applied
+        locally (same catalog either way). ``'bricks-dr9-north'`` reads DR9's
+        northern (BASS/MzLS) bricks instead, for fields DR10 does not cover.
     """
-    import pyvo
-
     band = mag_band.lower()
     if band not in ("g", "r", "i", "z"):
         raise ValueError(f"mag_band must be g/r/i/z (got {mag_band!r})")
     if stars not in LS_STARS_MODES:
         raise ValueError(f"stars must be one of {LS_STARS_MODES!r} (got {stars!r})")
 
-    where = [f"'t' = q3c_radial_query(ra, dec, "
-             f"{center[0]:.6f}, {center[1]:.6f}, {radius_deg:g})"]
-    if brick_primary:
-        where.append("brick_primary = 1")
-    if maskbits_zero:
-        where.append("maskbits = 0")
-    if point_sources:
-        where.append("type = 'PSF'")
-    if mag_max is not None:
-        where.append(f"mag_{band} < {mag_max:g}")
+    if source not in LS_DR10_SOURCES:
+        raise ValueError(f"source must be one of {LS_DR10_SOURCES!r} (got {source!r})")
 
-    adql = f"""
-        SELECT ra, dec, mag_{band}, flux_{band}, flux_ivar_{band},
-               type, ref_cat, ref_id, ref_epoch, pmra, pmdec, parallax,
-               pmra_ivar, pmdec_ivar
-        FROM ls_dr10.tractor
-        WHERE {' AND '.join(where)}
-    """
-    tap = pyvo.dal.TAPService("https://datalab.noirlab.edu/tap")
-    result = tap.search(adql).to_table()
+    if source in _LS_BRICK_TREES:
+        if source == "bricks-dr9-north" and band == "i":
+            raise ValueError("DR9 north has no i band; use mag_band g/r/z")
+        result = _ls_dr10_bricks_cone(center, radius_deg, band,
+                                      _LS_BRICK_TREES[source])
+        sel = np.ones(len(result), dtype=bool)
+        if brick_primary:
+            sel &= np.asarray(result["brick_primary"], dtype=bool)
+        if maskbits_zero:
+            sel &= np.asarray(result["maskbits"]) == 0
+        if point_sources:
+            sel &= np.char.strip(np.asarray(result["type"]).astype(str)) == "PSF"
+        if mag_max is not None:
+            with np.errstate(invalid="ignore"):
+                sel &= _float_col(result, f"mag_{band}") < mag_max
+        result = result[sel]
+    else:
+        import pyvo
+
+        where = [f"'t' = q3c_radial_query(ra, dec, "
+                 f"{center[0]:.6f}, {center[1]:.6f}, {radius_deg:g})"]
+        if brick_primary:
+            where.append("brick_primary = 1")
+        if maskbits_zero:
+            where.append("maskbits = 0")
+        if point_sources:
+            where.append("type = 'PSF'")
+        if mag_max is not None:
+            where.append(f"mag_{band} < {mag_max:g}")
+
+        adql = f"""
+            SELECT ra, dec, mag_{band}, flux_{band}, flux_ivar_{band},
+                   type, ref_cat, ref_id, ref_epoch, pmra, pmdec, parallax,
+                   pmra_ivar, pmdec_ivar
+            FROM ls_dr10.tractor
+            WHERE {' AND '.join(where)}
+        """
+        tap = pyvo.dal.TAPService("https://datalab.noirlab.edu/tap")
+        result = tap.search(adql).to_table()
     out, info = _ls_dr10_table(result, band, stars, star_snr_min)
     if stars == "gaia":
         log(f"refcat query: ls_dr10 stars=gaia: {info['n_gaia_stars']} Gaia stars carry a "

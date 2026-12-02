@@ -28,7 +28,35 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+### Algorithm
+- **An epoch mosaic with the full-field mosaic's inputs links to it instead
+  of duplicating it.** When `combine --epoch <name>` finds that a tile's epoch
+  exposures are exactly those of the current full-field mosaic (for example a
+  filter only one program observed), it writes the epoch's files as symlinks to
+  the full mosaic's and an epoch manifest with `alias_of`, rather than drizzling
+  identical pixels a second time. The full-field mosaic has to be combined
+  first; if it is missing or stale the tile is skipped with a message. Once the
+  epoch's inputs differ, the links are removed and the epoch is drizzled as
+  before. `campfire deploy` indexes an alias as its own epoch row on the full
+  mosaic's stored object, so the epoch stays listed without a second upload.
+- **Opt-in seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
+  `tier_seed_nsigma`, `tier_grow_max_factor`). The 0.5-sigma single cut
+  introduced in 2026-11 masks faint amp-row 1/f stripes as sources, so the
+  1/f fit never removes them and they reach the mosaic as streaks. With a seed
+  threshold, a tier keeps only the low-threshold regions that contain a real
+  source. Off by default (output unchanged); RXCJ2211 uses seed 1.5.
+
 ### Infrastructure
+- **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
+  files instead of Data Lab.** NOIRLab Data Lab's TAP service has been
+  accepting queries without running them, so `ls_dr10` queries hung. The new
+  source downloads the per-brick tractor files from NERSC (through astropy's
+  cache) and applies the same cuts locally; it rebuilds the A2744 catalog row
+  for row. `tap` stays the default. `--ls-source bricks-dr9-north` reads
+  DR9's northern (BASS/MzLS) bricks the same way, for fields north of the
+  DECam footprint that DR10 does not cover (NEP); it has no i band, so use
+  `--mag-band z`. `--star-snr-min` sets the S/N above which a point source
+  with no proper motion is dropped as a star (default 20).
 - `cfpipe version` prints the version string stamped into output headers (bare, for
   scripting).
 - The `[pipeline].version` config override is removed: the stamped version always

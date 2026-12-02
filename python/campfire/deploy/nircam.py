@@ -762,8 +762,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
             'image_height': dims[1] if dims else None,
         })
 
-    mosaic_tasks = [UploadTask(local_path=m['path'], r2_key=m['storage_key'],
-                               content_type=m['content_type']) for m in mosaics]
+    mosaic_tasks = mosaic_upload_tasks(mosaics)
     # Per-mosaic science thumbnails ride the same plan/registration: they get a
     # nircam_mosaic_thumbnail storage_objects row (key-derived product_type) but
     # NO nircam_images row; the web shows them on the sci extension row.
@@ -949,7 +948,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
         } for m in plan.mosaics if m['storage_key'] in indexable]
         n_img = _upsert_nircam_images(client, img_rows)
         note = ''
-        n_unindexed = len(mosaic_keys) - n_img if not draft else 0
+        n_unindexed = len(plan.mosaics) - n_img if not draft else 0
         if n_unindexed:
             note = f"; {n_unindexed:,} not indexed (upload failed, re-run to retry)"
         print(f"  {n_img:,} mosaic index rows ({img_status}){note}")
@@ -1201,21 +1200,42 @@ def discover_mosaics(dirs, field, filters):
                 expected += f'_{epoch}'
             if base != expected:
                 continue
+            # An epoch alias (the pipeline's resample step) is an epoch whose
+            # inputs are exactly the full-field mosaic's: its files are
+            # symlinks to that mosaic's, and it is keyed under the target's
+            # name, so the epoch gets its own nircam_images row pointing at the
+            # one stored object instead of a second upload.
+            alias_of = m.get('alias_of') or None
             for suffix, ext in _MOSAIC_EXTENSIONS:
                 fpath = filter_dir / f'{base}{suffix}'
                 if not fpath.exists():
                     continue
+                stored_name = f'{alias_of}{suffix}' if alias_of else fpath.name
                 key = storage_key('nircam_mosaic', Scope(field=field, filt=filtname),
-                                  fpath.name, scheme=KeyScheme.CANONICAL)
+                                  stored_name, scheme=KeyScheme.CANONICAL)
                 out.append({
                     'path': fpath, 'filter': mfilter, 'tile': tile,
                     'pixel_scale': pixel_scale, 'epoch': epoch,
                     'extension': ext, 'storage_key': key,
                     'content_type': (_GZIP_CONTENT_TYPE if is_compressed_key(key)
                                      else _FITS_CONTENT_TYPE),
-                    'mosaic_name': base,
+                    'mosaic_name': base, 'alias_of': alias_of,
                 })
     return out
+
+
+def mosaic_upload_tasks(mosaics):
+    """One upload task per stored mosaic object.
+
+    An epoch alias shares its storage key with the full-field mosaic it links
+    to, so several mosaic rows can name one object; it is uploaded once.
+    """
+    tasks = {}
+    for m in mosaics:
+        tasks.setdefault(m['storage_key'], UploadTask(
+            local_path=m['path'], r2_key=m['storage_key'],
+            content_type=m['content_type']))
+    return list(tasks.values())
 
 
 def scope_mosaics_to_fields_toml(mosaics, field):
@@ -1281,6 +1301,8 @@ def discover_mosaic_thumbnail_tasks(mosaics, field):
     tasks = []
     seen = set()
     for m in mosaics:
+        if m.get('alias_of'):  # the web shows the linked mosaic's thumbnails
+            continue
         filt = m['path'].parent.name
         key_id = (filt, m['mosaic_name'])
         if key_id in seen:
