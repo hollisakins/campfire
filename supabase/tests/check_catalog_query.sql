@@ -19,7 +19,11 @@
 --      #659);
 --   7. the service role with a viewer's explicit scope selects exactly what
 --      the viewer selects under RLS, through every node kind, lists included
---      (Codex on #659: the bearer routes run on the service-role client).
+--      (Codex on #659: the bearer routes run on the service-role client);
+--   8. the id lists on the other legacy RPCs;
+--   9. several line / band columns at once;
+--  10. the CSV exports' per-row display columns equal the helpers' values,
+--      for a viewer and for the service role.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_catalog_query.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -498,5 +502,61 @@ BEGIN
   RAISE NOTICE 'OK 9: several line / band columns at once, display only, sortable';
 END $$;
 RESET ROLE;
+
+-- ------------------------------------------------------------------ 10 (the CSV exports' display columns)
+-- The exports fill Line S/N, Mag / Band S/N, the column maps and the
+-- photometry map with per-row lookups written inline (the #619 plan shape),
+-- not by joining object_line_values / object_band_values / *_columns /
+-- bands_jsonb_of. Every cell must equal what those helpers give for the row,
+-- for a viewer under RLS and for the service role with the viewer's explicit
+-- scope (the bearer routes).
+CREATE FUNCTION pg_temp.zzz_csv_columns_parity(slugs text[], who text) RETURNS void
+LANGUAGE plpgsql SET extra_float_digits = 1 AS $f$
+DECLARE
+  lc jsonb := '{"CIII1908": {}, "OIII5007": {"snr_min": 9}}';
+  bc jsonb := '{"f444w": {}}';
+  n int; bad int;
+BEGIN
+  -- objects: a line filter (its value and the maps) ...
+  SELECT count(*), count(*) FILTER (WHERE
+           g.line_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_line_values('OIII5007', 5, NULL, true, slugs) v WHERE v.object_id = o.id)
+        OR g.line_columns IS DISTINCT FROM (SELECT v.line_columns FROM public.object_line_columns(lc, true, slugs) v WHERE v.object_id = o.id)
+        OR g.band_columns IS DISTINCT FROM (SELECT v.band_columns FROM public.object_band_columns(bc, slugs) v WHERE v.object_id = o.id)
+        OR g.photometry IS DISTINCT FROM (SELECT public.bands_jsonb_of(m.id) FROM public.catalog_matches m WHERE m.object_id = o.id ORDER BY m.updated_at DESC LIMIT 1))
+    INTO n, bad
+    FROM public.get_csv_export_objects(slugs, p_line := 'OIII5007', p_line_snr_min := 5, p_line_include_stale := true,
+                                       p_line_columns := lc, p_band_columns := bc) g
+    JOIN public.objects o ON o.object_id = g.object_id;
+  IF n = 0 OR bad > 0 THEN RAISE EXCEPTION '% CSV objects (line): % of % rows differ from the helpers', who, bad, n; END IF;
+  -- ... and a band filter, over the seeded catalog's photometry
+  SELECT count(*), count(*) FILTER (WHERE
+           g.band_mag IS DISTINCT FROM (SELECT v.mag FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = o.id)
+        OR g.band_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = o.id)
+        OR g.photometry IS DISTINCT FROM (SELECT public.bands_jsonb_of(m.id) FROM public.catalog_matches m WHERE m.object_id = o.id ORDER BY m.updated_at DESC LIMIT 1))
+    INTO n, bad
+    FROM public.get_csv_export_objects(slugs, p_band := 'f444w', p_band_mag_max := 30) g
+    JOIN public.objects o ON o.object_id = g.object_id;
+  IF n = 0 OR bad > 0 THEN RAISE EXCEPTION '% CSV objects (band): % of % rows differ from the helpers', who, bad, n; END IF;
+  -- spectra: the band values and map belong to the spectrum's object
+  SELECT count(*), count(*) FILTER (WHERE
+           g.band_mag IS DISTINCT FROM (SELECT v.mag FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = t.object_id)
+        OR g.band_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = t.object_id)
+        OR g.band_columns IS DISTINCT FROM (SELECT v.band_columns FROM public.object_band_columns(bc, slugs) v WHERE v.object_id = t.object_id))
+    INTO n, bad
+    FROM public.get_csv_export_spectra(slugs, p_band := 'f444w', p_band_mag_max := 30, p_band_columns := bc) g
+    JOIN public.targets t ON t.target_id = g.target_id;
+  IF n = 0 OR bad > 0 THEN RAISE EXCEPTION '% CSV spectra (band): % of % rows differ from the helpers', who, bad, n; END IF;
+END $f$;
+GRANT EXECUTE ON FUNCTION pg_temp.zzz_csv_columns_parity(text[], text) TO authenticated, service_role;
+
+SELECT set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.zzz_csv_columns_parity(public.accessible_program_slugs(), 'viewer');
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SET LOCAL ROLE service_role;
+SELECT pg_temp.zzz_csv_columns_parity((SELECT s.slugs FROM pg_temp.cq_scope s), 'service role');
+RESET ROLE;
+\echo 'OK 10: the CSV exports'' display columns equal the helpers'', viewer and service role'
 
 ROLLBACK;
