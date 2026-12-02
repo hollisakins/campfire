@@ -24,8 +24,8 @@ What is recorded for every ``*.fits`` under the given directories:
 * a SHA-256 of the WCS-defining header cards (``manifest.compute_wcs_hash``).
 
 and for every ``*_manifest.json``: its content with the fields that legitimately
-differ between two runs removed (timestamps, pipeline version, file size and
-mtime of the inputs).
+differ between two runs removed (timestamps, pipeline version, file size,
+mtime and flag-file token of the inputs).
 
 Not recorded, on purpose: table HDUs (``ASDF`` and ``HDRTAB`` carry save
 timestamps), headers other than the WCS cards, and the drizzle context cube
@@ -43,10 +43,11 @@ import sys
 
 from astropy.io import fits
 
-from campfire_pipeline.nircam.manifest import compute_wcs_hash
+from campfire_pipeline.imaging.manifest import compute_wcs_hash
 
 _VOLATILE_MANIFEST_KEYS = ('created_at', 'pipeline_version')
-_VOLATILE_INPUT_KEYS = ('size', 'mtime_ns')
+# flags_id is a random token written with every combine flag file.
+_VOLATILE_INPUT_KEYS = ('size', 'mtime_ns', 'flags_id')
 _CHUNK_ROWS = 1024
 
 
