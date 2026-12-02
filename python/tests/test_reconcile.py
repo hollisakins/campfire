@@ -682,3 +682,24 @@ def test_apply_proposals_renames_before_the_rpc():
     upd.return_value.eq.assert_called_with('id', 200)
     names = [c[0] for c in client.mock_calls if c[0] in ('table().update().eq().execute', 'rpc')]
     assert names.index('table().update().eq().execute') < names.index('rpc')
+
+
+def test_last_bit_centroid_difference_is_unchanged():
+    # Float round-trip noise in the stored centroid must not cause a rewrite.
+    from campfire.deploy.objects import generate_iau_name
+    targets = [_target(1, 't1', 53.1804862, -27.805654, 100)]
+    obj = _obj(100, generate_iau_name(53.1804862, -27.805654),
+               53.180486200000004, -27.805653999995)
+    obj.update({
+        'n_targets': 1, 'n_spectra': 0,
+        'programs': ['prog'], 'gratings': [], 'observations': ['obs'],
+        'max_snr': None, 'max_exposure_time': None,
+    })
+
+    p = classify(
+        groups=[[0]], targets=targets, existing_objects=[obj],
+        members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
+    )
+
+    assert p.unchanged == 1
+    assert p.updates == []

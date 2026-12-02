@@ -276,6 +276,19 @@ def build_cluster_aggregates(
     )
 
 
+# Centroids are means of float8 columns; the value read back from the database
+# can differ from a freshly computed mean in the last bit (53.180486200000004
+# vs 53.1804862), which made exact equality rewrite ~3% of a field's objects
+# on every reconcile. 1e-9 deg is ~4 micro-arcsec, far below any real shift.
+_POSITION_ATOL_DEG = 1e-9
+
+
+def _same_position(a: float | None, b: float | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    return abs(a - b) <= _POSITION_ATOL_DEG
+
+
 def _aggregates_match_object(agg: ClusterAggregates, obj: dict) -> bool:
     """True if the cluster's aggregates equal the existing object's stored aggregates.
 
@@ -290,8 +303,8 @@ def _aggregates_match_object(agg: ClusterAggregates, obj: dict) -> bool:
     """
     return (
         agg.object_id == obj.get('object_id')
-        and agg.ra == obj.get('ra')
-        and agg.dec == obj.get('dec')
+        and _same_position(agg.ra, obj.get('ra'))
+        and _same_position(agg.dec, obj.get('dec'))
         and agg.n_targets == obj.get('n_targets')
         and agg.n_spectra == obj.get('n_spectra')
         and list(agg.programs) == list(obj.get('programs') or [])
