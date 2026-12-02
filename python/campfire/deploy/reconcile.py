@@ -117,6 +117,16 @@ class Orphan:
 
 
 @dataclass
+class Rename:
+    """An object that ends this reconcile inactive (already inactive and
+    unmatched, or an orphan being soft-deleted) holds an IAU name that a live
+    object is about to take. The inactive holder gets a ``_N`` suffix so the
+    live object keeps the clean coordinate name."""
+    object: dict
+    new_object_id: str
+
+
+@dataclass
 class ComplexOverlap:
     """A cluster that is simultaneously a split-daughter and a merge-sink.
 
@@ -144,6 +154,7 @@ class Proposals:
     merges: list[Merge] = dc_field(default_factory=list)
     orphans: list[Orphan] = dc_field(default_factory=list)
     complex_overlaps: list[ComplexOverlap] = dc_field(default_factory=list)
+    renames: list[Rename] = dc_field(default_factory=list)
     # No-op 1:1 matches: cluster and existing object have identical aggregates
     # (membership and aggregates unchanged). Skipped in apply_proposals to avoid bumping
     # updated_at on every row (which would bloat incremental sync cursors).
@@ -528,6 +539,11 @@ def classify(
             continue  # already inactive, not a fresh orphan
         proposals.orphans.append(Orphan(object=obj))
 
+    # 7) Inactive holders of names that live objects are about to take.
+    proposals.renames = _plan_inactive_renames(
+        proposals, existing_objects, handled_objects,
+    )
+
     return proposals
 
 
@@ -687,6 +703,72 @@ def confirm_proposals(
     click.confirm("Apply these split/merge changes?", abort=True)
 
 
+def _plan_inactive_renames(
+    proposals: Proposals,
+    existing_objects: list[dict],
+    handled_objects: set[int],
+) -> list[Rename]:
+    """Move inactive objects off IAU names that live objects are about to take.
+
+    A centroid shift can rename an existing object (update, revival, merge
+    survivor, split daughter) to an IAU name still held by an object that is
+    inactive at the end of this reconcile: an older soft-deleted ghost, or an
+    orphan being soft-deleted now. ``objects.object_id`` is globally unique, so
+    the write would fail. The inactive holder is renamed ``<name>_N`` instead;
+    every FK to objects is by integer id, so nothing else changes.
+
+    Inserts are deliberately excluded: the apply RPC upserts on object_id and
+    re-adopts a holder row (ghost recovery). Collisions with an object that
+    stays active can't occur here, because every active object with members is
+    in a cluster and cluster names are already de-duplicated (two live objects
+    on the same name are a clustering/merge matter, not a rename).
+    """
+    holders: dict[str, dict] = {}
+    for obj in existing_objects:
+        if obj['id'] not in handled_objects and not obj.get('is_active'):
+            holders[obj['object_id']] = obj
+    for o in proposals.orphans:
+        holders[o.object['object_id']] = o.object
+    if not holders:
+        return []
+
+    claimed: list[str] = [u.aggregates.object_id for u in proposals.updates]
+    claimed += [r.aggregates.object_id for r in proposals.revivals]
+    claimed += [m.aggregates.object_id for m in proposals.merges]
+    claimed += [d.object_id for s in proposals.splits for d in s.daughters]
+
+    taken = {o['object_id'] for o in existing_objects}
+    taken.update(claimed)
+    taken.update(i.aggregates.object_id for i in proposals.inserts)
+
+    renames: list[Rename] = []
+    for name in claimed:
+        obj = holders.pop(name, None)
+        if obj is None:
+            continue
+        n = 1
+        while f"{name}_{n}" in taken:
+            n += 1
+        new = f"{name}_{n}"
+        taken.add(new)
+        renames.append(Rename(object=obj, new_object_id=new))
+    return renames
+
+
+def _apply_renames(client: Client, renames: list[Rename], now: str) -> None:
+    """Rename inactive holders before anything takes their names.
+
+    Runs ahead of the apply RPC rather than inside it. A renamed holder is
+    inactive and memberless, so the rename is harmless even if the apply that
+    follows fails, and a rerun simply finds no collision.
+    """
+    for r in renames:
+        client.table('objects').update({
+            'object_id': r.new_object_id,
+            'updated_at': now,
+        }).eq('id', r.object['id']).execute()
+
+
 # ---------------------------------------------------------------------------
 # Apply
 # ---------------------------------------------------------------------------
@@ -718,6 +800,7 @@ def apply_proposals(
             "aborted before reaching this point."
         )
     now = datetime.now(timezone.utc).isoformat()
+    _apply_renames(client, proposals.renames, now)
     if proposals.splits or proposals.merges:
         return _apply_proposals_legacy(client, field, proposals, now)
     if not (
@@ -1434,6 +1517,10 @@ def print_summary(field: str, proposals: Proposals, stats: dict[str, int] | None
     print(f"    Splits:          {len(proposals.splits)}")
     print(f"    Merges:          {len(proposals.merges)}")
     print(f"    Orphans:         {len(proposals.orphans)}")
+    if proposals.renames:
+        print(f"    Renamed:         {len(proposals.renames)} inactive (name taken by a live object)")
+        for r in proposals.renames[:10]:
+            print(f"      {r.object['id']}: {r.object['object_id']} -> {r.new_object_id}")
     if proposals.complex_overlaps:
         print(f"    Overlaps:        {len(proposals.complex_overlaps)} (split+merge — operator must resolve)")
     if stats:
