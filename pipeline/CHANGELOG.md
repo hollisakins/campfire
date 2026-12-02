@@ -70,6 +70,10 @@ Release procedure: edit the `## Unreleased` section below, then run
   exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; refuses to relabel real releases or products
   newer than the target. For products whose reduction the unreleased changes did
   not affect.
+- Stage 2a no longer crashes when the stuck-shutter re-run turns a source into a
+  nodata marker (every usable shutter stuck): the final `CFEXPGRP` stamping now
+  rediscovers the canonicals after the re-run instead of opening the deleted file.
+  Output unchanged.
 
 ## v1.0.4 — 2026-12-01
 
