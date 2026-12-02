@@ -123,3 +123,69 @@ def test_an_id_is_a_number_and_a_name_a_name_in_every_table():
     assert kinds == {'object_id': {'int64'}, 'spectrum_id': {'int64'}, 'object_name': {'string'}, 'spectrum_name': {'string'},
                      'target_name': {'string'}}
     assert 'id' not in names and not any(n.endswith('_db_id') for n in names)
+
+
+@pytest.mark.parametrize('table', ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'manifest'])
+def test_the_fits_table_is_the_ecsv_table(table):
+    """Same columns, units and values in both formats, and the same bytes for the same rows."""
+    import io
+    import warnings
+
+    import numpy as np
+    from astropy.io import fits
+    from astropy.table import Table
+
+    from campfire import dr_fits
+    meta = {'release': 'nirspec-v1.0', 'table': dr_ecsv.table_name(table), 'data_model': dr_ecsv.data_model_of(table)}
+    data = dr_fits.to_fits(table, _rows(table), meta)
+    assert data == dr_fits.to_fits(table, _rows(table), meta) and len(data) % 2880 == 0
+    with fits.open(io.BytesIO(data)) as hdul:
+        hdul.verify('exception')
+        assert hdul[0].header['RELEASE'] == 'nirspec-v1.0' and hdul[0].header['DATAMODL'] == 'spectroscopy/1'
+        assert hdul[1].name == dr_ecsv.table_name(table).upper()
+        header = hdul[1].header
+        assert 'DATE' not in hdul[0].header and 'CHECKSUM' not in header
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')          # a missing boolean reads as False, with a warning
+        got = Table.read(io.BytesIO(data), hdu=1)
+    want = Table.read(dr_ecsv.to_ecsv(table, _rows(table), meta), format='ascii.ecsv')
+    assert got.colnames == want.colnames and len(got) == len(want)
+    columns, _ = dr_ecsv.table_values(table, _rows(table))
+    for i, c in enumerate(columns, start=1):
+        a, b = got[c['name']], want[c['name']]
+        assert str(a.unit or '') == str(b.unit or '')
+        assert header.get(f'TCOMM{i}') == c['description']
+        if not len(got):
+            continue
+        missing = np.ma.getmaskarray(b)
+        if c['datatype'] == 'float64':
+            assert np.array_equal(np.ma.filled(a.astype(float), np.nan), np.ma.filled(b.astype(float), np.nan), equal_nan=True)
+        elif c['datatype'] == 'int64':
+            assert np.array_equal(np.ma.getmaskarray(a), missing) and np.array_equal(np.asarray(a)[~missing], np.asarray(b)[~missing])
+        elif c['datatype'] == 'bool':
+            assert np.array_equal(np.asarray(a)[~missing], np.asarray(b)[~missing])
+        else:
+            # (astropy's ECSV reader strips a quoted string's outer spaces; the FITS keeps them)
+            assert [str(x).strip() for x in np.ma.filled(a, '')] == [str(x).strip() for x in np.ma.filled(b, '')]
+
+
+def test_a_missing_value_in_fits_is_nan_a_declared_null_or_the_logical_null():
+    import io
+
+    from astropy.io import fits
+
+    from campfire import dr_fits
+    rows = [{'id': 1, 'object_id': 'a', 'ra': None, 'n_spectra': None, 'inspected_used_auto': None, 'gratings': ['prism', 'g395m']},
+            {'id': 2, 'object_id': 'b', 'ra': 1.5, 'n_spectra': 3, 'inspected_used_auto': False, 'gratings': None}]
+    with fits.open(io.BytesIO(dr_fits.to_fits('objects', rows)), logical_as_bytes=True) as hdul:
+        t, h = hdul[1].data, hdul[1].header
+        names = [h[f'TTYPE{i}'] for i in range(1, h['TFIELDS'] + 1)]
+        n = names.index('n_spectra') + 1
+        assert h[f'TFORM{n}'] == 'K' and h[f'TNULL{n}'] == dr_fits.INT_NULL and list(t['n_spectra']) == [dr_fits.INT_NULL, 3]
+        assert t['ra'][0] != t['ra'][0] and t['ra'][1] == 1.5
+        assert list(t['inspected_used_auto']) == [b'', b'F']          # the zero byte, as numpy shows it
+        assert list(t['gratings']) == ['prism,g395m', ''] and list(t['object_name']) == ['a', 'b']
+
+
+def test_download_sh_reads_the_first_four_columns_of_the_file_list():
+    assert [c['name'] for c in dr_ecsv.schema()['manifest']['columns'][:4]] == ['path', 'url', 'size_bytes', 'sha256']

@@ -109,9 +109,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   program. A proprietary program frozen with a release is read by its members
   only, named "<program> <version>", and added by the client or the page on
   request; never put its rows in a prebuilt artifact.
-- A reader's tables are ECSV (`dr_ecsv.py`, columns in `dr_tables.json`); the
-  JSON Lines export files are for the client and the API. This is the only
-  writer: the web app redirects to the tables built here.
+- A reader's tables are ECSV and FITS (`dr_ecsv.py`, `dr_fits.py`, columns in
+  `dr_tables.json`); the JSON Lines export files are for the client and the
+  API. These are the only writers: the web app redirects to the tables built
+  here. `download.sh` reads the first four columns of `files.ecsv`
+  (`path`, `url`, `size_bytes`, `sha256`): keep them first.
 - `dr_tables.json` is the release's data model. Every column needs a
   description and an explicit `unit` (`null` when dimensionless); a test and
   the bundle build fail otherwise. Changing what a column means, a key, or a

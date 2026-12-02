@@ -153,9 +153,10 @@ def _columns(spec: dict) -> list[dict]:
     return out
 
 
-def flatten(stream: str, rows: list[dict]) -> tuple[list[dict], list[list[str]]]:
-    """``(columns, cells)``: the columns of *stream*'s table for these rows
-    (``[{name, datatype, unit, description}]``) and each row's cells as ECSV text."""
+def table_values(stream: str, rows: list[dict]) -> tuple[list[dict], list[list]]:
+    """``(columns, values)``: the columns of *stream*'s table for these rows
+    (``[{name, datatype, unit, description}]``) and each row's values as they
+    are in the export (``None`` where missing). Every format is written from this."""
     spec = schema().get(stream) or {'columns': []}
     if spec.get('explode'):
         rows = _explode(spec, rows)
@@ -177,8 +178,19 @@ def flatten(stream: str, rows: list[dict]) -> tuple[list[dict], list[list[str]]]
             for f in wide['fields']:
                 columns.append({'name': f"{key}_{f['name']}", 'datatype': f['type'], 'unit': f.get('unit'),
                                 'description': f.get('description'), 'get': [*wide['path'], key, f['name']]})
-    cells = [[_cell(_dig(r, c['get']), c['datatype']) for c in columns] for r in rows]
-    return [{k: c[k] for k in ('name', 'datatype', 'unit', 'description')} for c in columns], cells
+    values = [[_dig(r, c['get']) for c in columns] for r in rows]
+    return [{k: c[k] for k in ('name', 'datatype', 'unit', 'description')} for c in columns], values
+
+
+def flatten(stream: str, rows: list[dict]) -> tuple[list[dict], list[list[str]]]:
+    """``(columns, cells)``: the table's columns and each row's cells as ECSV text."""
+    columns, values = table_values(stream, rows)
+    return columns, [[_cell(v, c['datatype']) for v, c in zip(row, columns)] for row in values]
+
+
+def list_text(v) -> str:
+    """A list value as the comma-separated string every format writes."""
+    return ','.join(_text(x) for x in v) if isinstance(v, list) else _text(v)
 
 
 def _json(v) -> str:
@@ -256,6 +268,18 @@ def data_model_markdown(model: str) -> str:
                 out += [f"### Bits of `{spec['name']}.{c['name']}`", '', '| Value | Meaning |', '|---|---|',
                         *(f"| {k} | {v.replace('|', '/')} |" for k, v in c['bits'].items()), '']
     return '\n'.join(out)
+
+
+def data_model_version(model: str) -> int:
+    return json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))['_models'][model]['version']
+
+
+def data_model_json(model: str) -> dict:
+    """The data model as data: ``{model, version, tables: {name: declaration}}``,
+    the declarations of ``dr_tables.json`` for the tables of *model*."""
+    m = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))['_models'][model]
+    tables = {v['name']: v for k, v in schema().items() if k in m['tables'] or v.get('from') in m['tables']}
+    return {'model': model, 'version': m['version'], 'tables': tables}
 
 
 def parse_json_lines(data: bytes | str) -> list[dict]:

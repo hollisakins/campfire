@@ -910,34 +910,34 @@
  },
  "manifest": {
   "name": "files",
-  "description": "One row per file of the release.",
+  "description": "One row per file of the release: where it is, how large, and the sha256 that verifies it.",
   "key": [
-   "storage_key"
+   "path"
   ],
   "columns": [
    {
-    "name": "storage_key",
+    "name": "path",
     "type": "string",
     "unit": null,
-    "description": "The file's key in the archive's storage: the key of this table."
+    "description": "Path of the file within the release: the key of this table. download.sh saves the file there."
    },
    {
-    "name": "component",
+    "name": "url",
     "type": "string",
     "unit": null,
-    "description": "Part of the release the file belongs to (nirspec, or nircam/<field>)."
+    "description": "Address the file downloads from, signed out. Empty while the release's copy is not made."
    },
    {
-    "name": "program_slug",
-    "type": "string",
-    "unit": null,
-    "description": "CAMPFIRE program of the file. Empty for field-level files."
+    "name": "size_bytes",
+    "type": "int64",
+    "unit": "byte",
+    "description": "Size of the file as it downloads."
    },
    {
-    "name": "field",
+    "name": "sha256",
     "type": "string",
     "unit": null,
-    "description": "Field of the file, for imaging products."
+    "description": "sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded."
    },
    {
     "name": "product_type",
@@ -953,53 +953,44 @@
     "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files."
    },
    {
-    "name": "backend",
+    "name": "program_slug",
     "type": "string",
     "unit": null,
-    "description": "Storage service holding the file."
+    "description": "Program the file comes from. Empty for field-level files."
    },
    {
-    "name": "bucket",
+    "name": "field",
     "type": "string",
     "unit": null,
-    "description": "Bucket holding the file."
+    "description": "Field of the file, for imaging products."
    },
    {
-    "name": "size_bytes",
-    "type": "int64",
-    "unit": "byte",
-    "description": "Size of the file."
-   },
-   {
-    "name": "content_hash",
+    "name": "component",
     "type": "string",
     "unit": null,
-    "description": "sha256 of the file at the freeze."
+    "description": "Part of the release the file belongs to (nirspec, or nircam/<field>)."
    },
    {
     "name": "science_hash",
     "type": "string",
     "unit": null,
-    "description": "Science-content sha256, for spectrum and line-fit FITS files."
+    "description": "sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash)."
    },
    {
-    "name": "archive_key",
-    "type": "string",
+    "name": "stamped",
+    "type": "bool",
     "unit": null,
-    "description": "Key of the release's own copy of the file."
-   },
-   {
-    "name": "byte_state",
-    "type": "string",
-    "unit": null,
-    "description": "State of the release's copy: 'copied' (identical bytes), 'stamped' (FITS header carries the release name), 'pending' or 'failed'."
-   },
-   {
-    "name": "stamped_hash",
-    "type": "string",
-    "unit": null,
-    "description": "sha256 of the stamped copy, when byte_state is 'stamped'."
+    "description": "True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card."
    }
+  ],
+  "drop": [
+   "storage_key",
+   "backend",
+   "bucket",
+   "content_hash",
+   "archive_key",
+   "byte_state",
+   "stamped_hash"
   ]
  }
 }

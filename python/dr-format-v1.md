@@ -86,11 +86,15 @@ Within a file rows are ordered by the stream's key (`objects`: `object_id`
 name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;
 `manifest`: `storage_key`), the order `dr_export_rows` pages in.
 
-## What a reader downloads: ECSV
+## What a reader downloads: ECSV and FITS tables
 
 The export files above are the format the client and the API read. A reader
 downloading a table gets it as ECSV instead (`campfire/dr_ecsv.py`), built
-once with the release; the release page redirects to that file. The columns
+once with the release; the release page redirects to that file. The bundle
+holds each table a second time as a FITS binary table (`campfire/dr_fits.py`):
+the same columns, units and descriptions (`TUNITn`, `TCOMMn`), a missing float
+as NaN, a missing integer as `TNULLn` (-2^63), a missing boolean as the FITS
+null of a logical. The columns
 are declared in `campfire/dr_tables.json`, the release's **data model**: every
 column's type, unit and description, and each table's key. A release carries
 it as `docs/data-model.md` (`dr_ecsv.data_model_markdown`), each ECSV column
@@ -117,13 +121,29 @@ would. In the tables:
 - `photometry` has `<band>_flux` and `<band>_flux_err` per band and a
   `flux_unit` column;
 - a missing value is an empty field; a column the declaration does not know
-  is kept after the declared ones.
+  is kept after the declared ones;
+- `files` is the file list a reader acts on, not the manifest's export row:
+  `path` (the file's place in the release, the storage key without
+  `data/products/`), `url` (`<download base>/<the release's copy's key>`),
+  and `size_bytes` and `sha256` (hex) of the bytes as they download: the
+  stamped copy of a stamped FITS, the stored `.gz` of a mosaic. A file whose
+  copy is not made has neither address nor checksum.
 
 `campfire dr bundle` writes each table of the `public` files this way into the
-bundle (`tables/<table>.ecsv`) and uploads it on its own
-(`dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz`, recorded in
+bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on
+its own (`dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz`, recorded in
 `dr_releases.bundle.tables`). The release page redirects every reader to that
 file.
+
+Beside the tables the bundle holds `release.json`, the citation,
+`LICENSE.txt` (CC BY 4.0), the data model as `docs/data-model.md` and
+`docs/data-model.json`, `download.sh` and `SHA256SUMS`. `download.sh` needs
+`curl` and a sha256 tool, nothing of CAMPFIRE: it reads the first four columns
+of `tables/files.ecsv` (`path`, `url`, `size_bytes`, `sha256`, which must stay
+the first four), saves each file at its path, verifies it, resumes, and takes
+a shell pattern for a subset. `SHA256SUMS` covers every other file of the
+bundle, the file list among them, so the bundle's own hash anchors every
+product.
 
 ## Row shapes
 
