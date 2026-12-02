@@ -269,8 +269,16 @@ campfire_pipeline/
 │   ├── constants.py        #   Filter lists, detector geometry
 │   ├── stage1.py           #   Detector1Pipeline + snowball/wisp/striping
 │   ├── stage2.py           #   Image2Pipeline + edge/sky/variance/masks
-│   ├── stage3.py           #   JHAT alignment + skymatch + resample
-│   └── bkgsub.py           #   Tiered background subtraction
+│   └── stage3.py           #   JHAT alignment + skymatch + resample
+├── imaging/                # Shared by every imaging instrument
+│   ├── geometry.py         #   Footprint and tile overlap
+│   ├── drizzle.py          #   Tile drizzle
+│   ├── flags.py            #   Combine flag files
+│   ├── manifest.py         #   Mosaic manifests, staleness, naming
+│   ├── mosaic_exp.py       #   Exposure-time and count maps
+│   ├── bkgsub.py           #   Tiered background subtraction
+│   ├── refcat/             #   Reference catalogs (query, extract, merge)
+│   └── align/              #   Source detection, footprint clip, matcher
 └── metadata/               # Product metadata
     ├── reader.py           #   FITS metadata extraction
     ├── summary.py          #   Observation summary tables (ECSV)

@@ -52,6 +52,21 @@ Release procedure: edit the `## Unreleased` section below, then run
   per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
   gains the `miri` instrument and the `raw_miri` product. Download only: there
   is no MIRI reduction yet.
+- **Golden-pixel test of the combine path.** A synthetic four-exposure scene
+  goes through the per-visit outlier step and the tile drizzle and is compared
+  with a stored reference (`tests/test_nircam_mosaic_golden.py`): within
+  tolerance on any platform, bit-identical on the platform that wrote it.
+  `scripts/mosaic_baseline.py` snapshots and compares the arrays of real
+  combine runs. Both guard the move of the mosaic machinery into a package
+  shared by other imaging instruments.
+- **New `campfire_pipeline.imaging` package for instrument-neutral imaging
+  code.** `geometry`, `manifest`, `mosaic_exp`, `bkgsub` (with
+  `_bkg_kernels`), `flags`, `drizzle`, the `refcat` library and
+  `align/{detect,footprint,histmatch}` move out of `nircam/` unchanged. Each
+  old `campfire_pipeline.nircam.<name>` path stays importable as an alias of
+  the same module object. No logic change: the golden-pixel test is
+  bit-identical. The refcat CLI, `refcat/reference.py` and
+  `align/{solve,apply,dva,tie,tiemap}` stay under `nircam/`.
 - **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
   files instead of Data Lab.** NOIRLab Data Lab's TAP service has been
   accepting queries without running them, so `ls_dr10` queries hung. The new
@@ -72,9 +87,9 @@ Release procedure: edit the `## Unreleased` section below, then run
   `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
   keeps line fits in sync with their edited spectra (no refit) and regenerates the
   summary. `cfpipe nircam clean-version-string --field F` does the same for
-  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; refuses to relabel real releases or products
-  newer than the target. For products whose reduction the unreleased changes did
-  not affect.
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; 
+  refuses to relabel real releases or products newer than the target. For products 
+  whose reduction the unreleased changes did not affect.
 - Stage 2a no longer crashes when the stuck-shutter re-run turns a source into a
   nodata marker (every usable shutter stuck): the final `CFEXPGRP` stamping now
   rediscovers the canonicals after the re-run instead of opening the deleted file.
