@@ -447,9 +447,47 @@ def test_unknown_stored_size_of_a_gzipped_mosaic_is_not_drift(monkeypatch):
                component='nircam/cosmos', program_slug=None)
     o = B.process_member(row, tag=TAG, s3=_s3(**{MOSAIC_KEY: stored}), bucket=BUCKET)
     assert (o.state, o.action) == ('copied', 'copy-verified')
-    monkeypatch.setattr(B, 'COPY_LIMIT_BYTES', len(stored) - 1)
-    o = B.process_member(row, tag=TAG, s3=_s3(**{MOSAIC_KEY: stored}), bucket=BUCKET)
-    assert o.state == 'failed' and '5 GB CopyObject limit' in o.error
+
+
+def test_an_object_over_the_copy_limit_is_copied_in_parts_bound_to_the_verified_etag(monkeypatch):
+    """CopyObject stops at 5 GB: above it the copy is a multipart upload of
+    server-side range copies. The bytes arrive whole, and a source replaced
+    during the copy fails the member and leaves no object behind."""
+    import gzip
+    import os
+    logical = _fits_bytes(2) + os.urandom(11 << 20)          # S3 parts are at least 5 MiB
+    stored = gzip.compress(logical)
+    row = _row(MOSAIC_KEY, logical, product_type='nircam_mosaic', source_stored_size=len(stored),
+               component='nircam/cosmos', program_slug=None, pool='public')
+    monkeypatch.setattr(B, 'VERIFY_LIMIT_BYTES', 0)           # streamed verify, then a server-side copy
+    monkeypatch.setattr(B, 'COPY_LIMIT_BYTES', 6 << 20)
+    monkeypatch.setattr(B, 'PART_COPY_BYTES', 5 << 20)
+    s3 = _s3(**{MOSAIC_KEY: stored})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy-verified') and s3.body(BUCKET, o.archive_key) == stored
+    parts = s3.ops('UploadPartCopy')
+    assert len(parts) == -(-len(stored) // (5 << 20)) == 3 and not s3.ops('CopyObject')
+    assert all(kw['CopySourceIfMatch'] for _, kw in parts)
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(stored), len(stored))
+    # an archive copy moved into the public pool takes the same route
+    private = B._copy_target(dict(row, pool='archive'))
+    s3 = _s3(**{private: stored})
+    o = B.process_member(dict(row, source_root='archive', source_key=private), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy') and s3.body(BUCKET, o.archive_key) == stored
+    assert s3.ops('UploadPartCopy')
+    # the source replaced after the first part: the member fails, the upload is aborted
+    s3 = _s3(**{private: stored})
+    real, calls = s3.upload_part_copy, []
+
+    def flaky(**kw):
+        calls.append(kw['PartNumber'])
+        if len(calls) == 2:
+            s3.seed(BUCKET, private, b'other bytes')
+        return real(**kw)
+    s3.upload_part_copy = flaky
+    o = B.process_member(dict(row, source_root='archive', source_key=private), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('failed', 'drift') and 'changed during the copy' in o.error
+    assert not s3.exists(BUCKET, B._copy_target(row)) and s3.ops('AbortMultipartUpload')
 
 
 def test_copy_from_a_retained_copy_stays_server_side():
@@ -484,10 +522,6 @@ def test_copy_member_failures():
     o = B.process_member(_row(JSON_KEY, body, product_type='spectrum_json'), tag=TAG,
                          s3=_s3(**{JSON_KEY: body + b' '}), bucket=BUCKET)
     assert o.state == 'failed' and 'registry says' in o.error
-    # over the CopyObject ceiling
-    o = B.process_member(_row(JSON_KEY, body, product_type='spectrum_json', source_stored_size=6 * 10 ** 9),
-                         tag=TAG, s3=_s3(**{JSON_KEY: body}), bucket=BUCKET)
-    assert o.state == 'failed' and '5 GB' in o.error
     # wrong backend
     o = B.process_member(_row(JSON_KEY, body, product_type='spectrum_json', backend='r2'),
                          tag=TAG, s3=_s3(), bucket=BUCKET)

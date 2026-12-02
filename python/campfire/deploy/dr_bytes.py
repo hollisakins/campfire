@@ -30,9 +30,9 @@ proprietary member may point at a copy already in the public pool. Below,
   writes an object before it registers its hash. Objects up to 64 MiB are
   then uploaded from the verified body; larger ones are copied server-side
   with ``CopySourceIfMatch`` on the same ETag (OSN answers 412 when the object
-  changed in between), so the bytes archived are the bytes verified.
-  CopyObject's 5 GB ceiling is checked up front; no stored mosaic exceeds
-  4.3 GB today.
+  changed in between), so the bytes archived are the bytes verified. An
+  object over CopyObject's 5 GB ceiling is copied as a multipart upload of
+  server-side range copies (UploadPartCopy), each bound to that ETag.
 * **The bytes as they download** are recorded per member where they differ
   from the frozen ones (``delivered_hash``, ``delivered_size_bytes``): the
   stamped copy of a FITS, and the stored ``.gz`` of a mosaic, whose frozen
@@ -78,7 +78,8 @@ from campfire.transient import retry_transient
 STAMPED_PRODUCT_TYPES = frozenset({'nirspec_spec', 'nirspec_lines'})
 STAMP_KEYWORD = 'CMPFRDR'
 STAMP_COMMENT = 'CAMPFIRE data release that first archived it'   # fits the card for tags up to 12 chars
-COPY_LIMIT_BYTES = 5 * 1000 ** 3          # S3 CopyObject: 5 GB per object
+COPY_LIMIT_BYTES = 5 * 1000 ** 3          # S3 CopyObject: 5 GB per object; larger ones are copied in parts
+PART_COPY_BYTES = 1 << 30                 # UploadPartCopy part size (parts may be up to 5 GB)
 VERIFY_LIMIT_BYTES = 64 * 1024 * 1024     # live copies verified by download (else streamed) up to this
 BLOCK = 2880
 CARD = 80
@@ -342,6 +343,36 @@ def _delivered(row: dict, s3, bucket: str, target: str, *, stored: Optional[byte
     return {'delivered_hash': sha, 'delivered_size_bytes': size}
 
 
+def _server_copy(s3, bucket: str, src: str, target: str, etag: str, size: int) -> None:
+    """Copy *src* to *target* inside the bucket, bound to *etag* (a 412 when
+    the source changed; the caller classifies it). One CopyObject up to 5 GB;
+    above it a multipart upload whose parts are server-side range copies, each
+    bound to the same ETag, aborted if any part fails."""
+    if size <= COPY_LIMIT_BYTES:
+        s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
+                       CopySourceIfMatch=etag, MetadataDirective='COPY')
+        return
+    head = s3.head_object(Bucket=bucket, Key=src)
+    upload = s3.create_multipart_upload(Bucket=bucket, Key=target,
+                                        ContentType=head.get('ContentType') or 'application/octet-stream')
+    uid = upload['UploadId']
+    try:
+        parts = []
+        for n, start in enumerate(range(0, size, PART_COPY_BYTES), start=1):
+            end = min(start + PART_COPY_BYTES, size) - 1
+            part = s3.upload_part_copy(Bucket=bucket, Key=target, UploadId=uid, PartNumber=n,
+                                       CopySource={'Bucket': bucket, 'Key': src},
+                                       CopySourceRange=f'bytes={start}-{end}', CopySourceIfMatch=etag)
+            parts.append({'PartNumber': n, 'ETag': part['CopyPartResult']['ETag']})
+        s3.complete_multipart_upload(Bucket=bucket, Key=target, UploadId=uid, MultipartUpload={'Parts': parts})
+    except Exception:
+        try:
+            s3.abort_multipart_upload(Bucket=bucket, Key=target, UploadId=uid)
+        except Exception:  # noqa: BLE001 - the original error is the one to report
+            pass
+        raise
+
+
 def _collected_since(row: dict, head: Optional[dict]) -> bool:
     """True when a collection deleted the member's copy target after the
     object *head* describes was written (``target_collected_at`` from
@@ -412,8 +443,7 @@ def _into_public(s3, bucket: str, key: str) -> tuple[Optional[str], Optional[int
         if int(there.get('ContentLength', -1)) != size:
             return None, None, f'{target} exists with a different size'
         return target, size, None
-    s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': key},
-                   CopySourceIfMatch=(head.get('ETag') or '').strip('"'), MetadataDirective='COPY')
+    _server_copy(s3, bucket, key, target, (head.get('ETag') or '').strip('"'), size)
     return target, size, None
 
 
@@ -537,9 +567,6 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
     key, src = row['storage_key'], row['source_key']
     target = _copy_target(row)
     stored = row.get('source_stored_size')
-    if stored is not None and int(stored) > COPY_LIMIT_BYTES:
-        return Outcome(key, 'failed', 'error',
-                       error=f'{int(stored):,} bytes exceeds the 5 GB CopyObject limit (UploadPartCopy not implemented)')
     reg = _registry(row, size_bytes=row.get('size_bytes'))
     existing = _head(s3, bucket, target)
     if existing is not None and _collected_since(row, existing):
@@ -569,12 +596,6 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
     if stored is not None and int(head.get('ContentLength', -1)) != int(stored):
         return Outcome(key, 'failed', 'drift',
                        error=f"source {src} is {head.get('ContentLength')} bytes, the registry says {stored}")
-    # the stored size may be unknown (an old .fits.gz row): the ceiling is
-    # checked against what the store reports (Codex on #601)
-    if int(head.get('ContentLength') or 0) > COPY_LIMIT_BYTES:
-        return Outcome(key, 'failed', 'error',
-                       error=f"{int(head['ContentLength']):,} bytes exceeds the 5 GB CopyObject limit "
-                             f"(UploadPartCopy not implemented)")
     etag = (head.get('ETag') or '').strip('"')
     if row.get('source_root') == 'live':
         # A live object may hold bytes the registry never recorded: `campfire
@@ -599,8 +620,7 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
                 return Outcome(key, 'failed', 'drift',
                                error=f'source {src} holds {got}, the release froze {row["content_hash"]}')
             try:
-                s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
-                               CopySourceIfMatch=etag, MetadataDirective='COPY')
+                _server_copy(s3, bucket, src, target, etag, size)
             except Exception as e:  # noqa: BLE001
                 if _status_code(e) == 412:
                     return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the copy')
@@ -638,8 +658,7 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
         return Outcome(key, 'copied', 'copy-verified', archive_key=target, registry=reg,
                        bytes_moved=2 * len(body), **_delivered(row, s3, bucket, target, stored=body))
     try:
-        s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
-                       CopySourceIfMatch=etag, MetadataDirective='COPY')
+        _server_copy(s3, bucket, src, target, etag, int(head.get('ContentLength') or 0))
     except Exception as e:  # noqa: BLE001
         if _status_code(e) == 412:
             return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the copy')
