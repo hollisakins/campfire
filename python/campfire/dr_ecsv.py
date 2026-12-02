@@ -245,12 +245,16 @@ def data_model_markdown(model: str) -> str:
         cols += [{**f, 'name': f"<{'band' if key == 'photometry' else 'key'}>_{f['name']}"} for f in (spec.get('wide') or {}).get('fields') or []]
         for c in cols:
             desc = c['description']
-            for label, table in (('Values', c.get('values')), ('Bits', c.get('bits'))):
-                if table:
-                    desc += f" {label}: " + '; '.join(f"{k} = {v}" for k, v in table.items()) + '.'
+            if c.get('values'):
+                desc += " Values: " + '; '.join(f"{k} = {v}" for k, v in c['values'].items()) + '.'
             typ = 'string (list)' if c['type'] == 'list' else c['type']
             out.append(f"| `{c['name']}` | {typ} | {c.get('unit') or ''} | {desc.replace('|', '/')} |")
         out.append('')
+        # A bitmask's bits are a list of their own: too long for a description.
+        for c in cols:
+            if c.get('bits'):
+                out += [f"### Bits of `{spec['name']}.{c['name']}`", '', '| Value | Meaning |', '|---|---|',
+                        *(f"| {k} | {v.replace('|', '/')} |" for k, v in c['bits'].items()), '']
     return '\n'.join(out)
 
 

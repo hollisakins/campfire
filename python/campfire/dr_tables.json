@@ -240,7 +240,7 @@
     "from": "object_db_id",
     "type": "int64",
     "unit": null,
-    "description": "Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty when the target has no object."
+    "description": "Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty if the target has no object."
    },
    {
     "name": "object_name",
@@ -253,13 +253,13 @@
     "name": "program_slug",
     "type": "string",
     "unit": null,
-    "description": "CAMPFIRE program of the spectrum."
+    "description": "Program the spectrum comes from."
    },
    {
     "name": "observation",
     "type": "string",
     "unit": null,
-    "description": "Observation (one MSA configuration or visit set) the spectrum comes from."
+    "description": "Observation the spectrum comes from."
    },
    {
     "name": "field",
@@ -283,7 +283,7 @@
     "name": "signal_to_noise",
     "type": "float64",
     "unit": null,
-    "description": "Signal-to-noise ratio of the extracted spectrum, as the pipeline computes it."
+    "description": "Peak signal-to-noise of the extracted 1D spectrum."
    },
    {
     "name": "exposure_time",
@@ -295,7 +295,7 @@
     "name": "redshift_auto",
     "type": "float64",
     "unit": null,
-    "description": "Template-fit redshift of this spectrum."
+    "description": "Redshift derived from automatic template-fitting of this spectrum."
    },
    {
     "name": "chi2_min",
@@ -313,7 +313,18 @@
     "name": "dq_flags",
     "type": "int64",
     "unit": null,
-    "description": "Data-quality bitmask of the spectrum."
+    "description": "Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md).",
+    "bits": {
+     "1": "chip_gap: spectrum affected by a detector chip gap",
+     "2": "contamination: contamination from a nearby source or open shutter",
+     "4": "stuck_shutter: possible stuck closed shutter",
+     "8": "multiple_sources: multiple sources in the slitlet",
+     "16": "no_detection: no source detected in the spectrum",
+     "32": "low_snr: low signal-to-noise ratio",
+     "64": "spectral_overlap: spectral overlap in a grating spectrum",
+     "128": "prism_corrupted: PRISM data corrupted or unusable",
+     "256": "grating_corrupted: grating data corrupted or unusable"
+    }
    },
    {
     "name": "date_obs",
@@ -349,19 +360,19 @@
     "name": "file_size",
     "type": "int64",
     "unit": "byte",
-    "description": "Size of the spectrum's FITS file."
+    "description": "Size of the spec.fits file."
    },
    {
     "name": "file_hash",
     "type": "string",
     "unit": null,
-    "description": "sha256 of the FITS file as reduced (before the release stamp; the files table gives the checksum of the file as delivered)."
+    "description": "sha256 of the spec.fits as reduced (including all header info)."
    },
    {
     "name": "science_hash",
     "type": "string",
     "unit": null,
-    "description": "sha256 of the FITS file's science content: every data block and the headers without the cards that change on a re-save."
+    "description": "sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords)."
    }
   ],
   "drop": [
@@ -405,13 +416,13 @@
     "name": "program_slug",
     "type": "string",
     "unit": null,
-    "description": "CAMPFIRE program of the spectrum."
+    "description": "Program the spectrum comes from."
    },
    {
     "name": "observation",
     "type": "string",
     "unit": null,
-    "description": "Observation of the spectrum."
+    "description": "Observation the spectrum comes from."
    },
    {
     "name": "grating",
@@ -716,7 +727,7 @@
     "name": "flags",
     "type": "int64",
     "unit": null,
-    "description": "Bitmask describing how the line was fit.",
+    "description": "Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).",
     "bits": {
      "1": "tied: flux is ratio-tied to its doublet primary",
      "2": "blended: unresolved, folded into a blend primary; no flux of its own",

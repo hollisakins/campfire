@@ -85,9 +85,22 @@ def test_the_data_model_document_lists_every_table_and_column():
     for table in ('objects', 'spectra', 'line_fits', 'lines', 'photometry', 'files'):
         assert f'\n## {table}\n' in md
     assert '| `redshift_source` | string |' in md and '| `flux` | float64 | erg / (s cm2) |' in md
-    assert '2048 = resolved' in md and '4 = secure' in md and '`<band>_flux`' in md
+    assert '4 = secure' in md and '`<band>_flux`' in md
     assert dr_ecsv.data_model_of('lines') == 'spectroscopy/1'
     assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 1
+
+
+def test_a_bitmask_lists_its_bits_under_the_table_and_they_are_the_clients():
+    """The bits are too long for a column description: the document lists them
+    under the table, and the description (the one an ECSV column carries) points there."""
+    from campfire.flags import DQFlags, LineFlags
+    md = dr_ecsv.data_model_markdown('spectroscopy')
+    assert '\n### Bits of `lines.flags`\n' in md and '| 2048 | resolved: ' in md
+    assert '\n### Bits of `spectra.dq_flags`\n' in md and '| 256 | grating_corrupted: ' in md
+    for table, column, flags in (('lines', 'flags', LineFlags), ('spectra', 'dq_flags', DQFlags)):
+        spec = next(c for c in dr_ecsv.schema()[table]['columns'] if c['name'] == column)
+        assert {int(k): v.split(':')[0] for k, v in spec['bits'].items()} == {int(f): f.name.lower() for f in flags}
+        assert 'docs/data-model.md' in spec['description'] and len(spec['description']) < 120
 
 
 def test_the_tables_rename_for_readers_and_leave_out_what_a_reader_does_not_need():
