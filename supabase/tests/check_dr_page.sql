@@ -259,7 +259,7 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', link, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed' AND component = 'page'$q$);
   IF got <> '0' THEN RAISE EXCEPTION 'link account must not see page rows, got %', got; END IF;
   got := pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed' AND component = 'page'$q$);
-  IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'anon must be denied, got %', got; END IF;
+  IF got <> '2' THEN RAISE EXCEPTION 'a signed-out visitor should see the 2 page rows of a published tag, got %', got; END IF;
 
   -- The data is frozen; the words are not. The page, the docs and the author
   -- list stay editable after publication, by an admin only, and an edit of
@@ -327,7 +327,7 @@ BEGIN
   IF got NOT LIKE 'ERR:%withdrawn%' THEN RAISE EXCEPTION 'withdrawn docs should not be edited, got %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_page_set('DR-seed', '# late', '[]'::jsonb)$q$);
   IF got NOT LIKE 'ERR:%withdrawn%' THEN RAISE EXCEPTION 'withdrawn page should stay frozen, got %', got; END IF;
-  RAISE NOTICE 'OK 4: page, docs and authors editable after publication (admin only, dated), not once withdrawn; reader RLS; link and anon denied';
+  RAISE NOTICE 'OK 4: page, docs and authors editable after publication (admin only, dated), not once withdrawn; reader RLS; anon reads a published page; link denied';
 END $$;
 
 ROLLBACK;

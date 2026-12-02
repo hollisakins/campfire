@@ -17,11 +17,11 @@ vi.mock('@/lib/auth/identity', () => ({
 }));
 let release: unknown = null;
 vi.mock('@/lib/server/dr-releases', () => ({
-  releaseViewer: (p: unknown) => ({ supabase: {}, publicOnly: p === null }),
-  // as the real one: a signed-out visitor reads a published or retired release only
-  getReadableRelease: async (viewer: { publicOnly: boolean }) => {
+  releaseViewer: async (p: unknown) => ({ supabase: {}, signedIn: p !== null }),
+  // as the policies: a signed-out visitor reads a published or retired release only
+  getReadableRelease: async (viewer: { signedIn: boolean }) => {
     const state = (release as { state?: string } | null)?.state;
-    return viewer.publicOnly && state !== 'published' && state !== 'retired' ? null : release;
+    return !viewer.signedIn && state !== 'published' && state !== 'retired' ? null : release;
   },
 }));
 vi.mock('@aws-sdk/s3-request-presigner', () => ({

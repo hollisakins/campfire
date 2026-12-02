@@ -820,16 +820,18 @@ DECLARE
     ['dr_filter_options',$q$SELECT count(*)::text FROM dr_filter_options WHERE tag = 'DR-zzz'$q$],
     ['dr_exports',       $q$SELECT count(*)::text FROM dr_exports WHERE tag = 'DR-zzz'$q$]
   ];
-  -- frozen (unpublished): [anon, nogrant, grantee, link, admin]
+  -- frozen (unpublished): [anon, nogrant, grantee, link, admin]. anon is
+  -- granted the release row, the manifest and the mosaic index alone (the
+  -- release pages, signed out): nothing unpublished, then the program-less rows
   frozen_expected text[][] := ARRAY[
-    ['ERR', '0', '0', '0', '2'],
+    ['0', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '6'],
     ['ERR', '0', '0', '0', '5'],
     ['ERR', '0', '0', '0', '3'],
-    ['ERR', '0', '0', '0', '38'],
+    ['0', '0', '0', '0', '38'],
     ['ERR', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '1'],
-    ['ERR', '0', '0', '0', '2'],
+    ['0', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '3'],
     ['ERR', '0', '0', '0', '1'],
     ['ERR', '0', '0', '0', '1']
@@ -837,17 +839,17 @@ DECLARE
   -- published: what the LIVE policies would show (P6b): public-program rows
   -- for nogrant; both for grantee; link nothing; admin everything
   pub_expected text[][] := ARRAY[
-    ['ERR', '2', '2', '0', '2'],
+    ['2', '2', '2', '0', '2'],
     ['ERR', '3', '6', '0', '6'],     -- spectra: pub, mixp, inact are public-program
     ['ERR', '3', '5', '0', '5'],     -- targets: likewise
     -- objects by program OVERLAP, as live: nogrant sees PUB and MIX (MIX has a
     -- public member); the RPCs scope MIX's aggregates per viewer, as live
     ['ERR', '2', '3', '0', '3'],
     -- members: 3 public spectra x 5 = 15 + 2 mosaics + 6 field products = 23 ; grantee all 38
-    ['ERR', '23', '38', '0', '38'],
+    ['8', '23', '38', '0', '38'],
     ['ERR', '2', '2', '0', '2'],     -- fits: through their (public-program) spectra
     ['ERR', '1', '1', '0', '1'],     -- MIX photometry: through the (overlap-visible) object
-    ['ERR', '2', '2', '0', '2'],     -- published mosaics: every non-link account
+    ['2', '2', '2', '0', '2'],     -- published mosaics: every non-link account
     -- the field with a visible mosaic, in the release that holds the mosaic;
     -- the catalog release's two field rows (no mosaics there) are admin-only
     ['ERR', '1', '1', '0', '3'],

@@ -105,11 +105,11 @@ land atomically.
 - Name a release with `releaseLabel()` / `releaseCiteName()`, never the raw tag.
 - The release pages and `/api/dr/*` take a `ReleaseViewer`
   (`lib/server/dr-releases.ts`), never a principal. Under
-  `NEXT_PUBLIC_DR_PAGES=public` a signed-out visitor is one: the service
-  client, marked `publicOnly`. Resolve the release with `getReadableRelease()`
-  before reading anything else for it, and read for such a viewer only what
-  every reader may see (the release row, its docs, page figures, mosaic
-  index). Browsing a release's catalog (`?dr=`) still needs an account.
+  `NEXT_PUBLIC_DR_PAGES=public` a signed-out visitor is one, reading as
+  `anon`: the database policies decide what they see (a published or retired
+  release's row, docs, mosaic index and program-less manifest rows), never
+  the service client. Browsing a release's catalog (`?dr=`) still needs an
+  account.
 - `/api/dr/file/<key>` hands out any key under `public/` with no account and
   no database read. That is safe only because nothing but the byte pass
   writes there (`python/AGENTS.md`); never widen it to another prefix.

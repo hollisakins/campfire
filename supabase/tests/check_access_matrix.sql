@@ -38,7 +38,10 @@ BEGIN
   SELECT count(*), string_agg(DISTINCT table_name, ', ')
     INTO n, bad
   FROM information_schema.role_table_grants
-  WHERE grantee = 'anon' AND table_schema = 'public';
+  WHERE grantee = 'anon' AND table_schema = 'public'
+    -- the release pages, signed out: SELECT under the reader's rule
+    -- (check_reader_role.sql, 4b), and nothing else
+    AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_manifest'));
   IF n > 0 THEN
     RAISE EXCEPTION 'LINT 2: anon holds privileges on % relation grant(s) in public: %', n, bad;
   END IF;
@@ -74,7 +77,7 @@ BEGIN
     RAISE EXCEPTION 'LINT 4: % default-privilege entr(ies) for postgres still grant anon or PUBLIC execute', n;
   END IF;
 
-  RAISE NOTICE 'OK lints: no PUBLIC policies, no anon relation privileges, no anon/PUBLIC function execute, clean defaults.';
+  RAISE NOTICE 'OK lints: no PUBLIC policies, no anon relation privileges beyond the four release-page tables, no anon/PUBLIC function execute, clean defaults.';
 END $$;
 
 -- ============================================================================

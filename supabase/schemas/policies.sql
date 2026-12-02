@@ -2073,9 +2073,22 @@ CREATE POLICY "reader_select_photometry"
   ON photometry FOR SELECT TO campfire_reader
   USING (EXISTS (SELECT 1 FROM public.catalog_matches p WHERE p.id = photometry.match_id));
 
+-- anon and the release pages: a signed-out visitor of /releases reads as
+-- anon, under the reader's own policies where one fits (the release row, the
+-- mosaic index, the docs). On dr_manifest anon gets only the arm that needs
+-- no frozen spectrum: rows no program owns (page figures, field products).
 CREATE POLICY "reader_select_dr_releases"
-  ON dr_releases FOR SELECT TO campfire_reader
+  ON dr_releases FOR SELECT TO campfire_reader, anon
   USING (state IN ('published', 'retired'));
+
+CREATE POLICY "reader_select_dr_docs"
+  ON dr_docs FOR SELECT TO campfire_reader, anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_docs.tag AND r.state IN ('published', 'retired')));
+
+CREATE POLICY "anon_select_dr_manifest"
+  ON dr_manifest FOR SELECT TO anon
+  USING (spectrum_id IS NULL AND program_slug IS NULL
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_objects"
   ON dr_objects FOR SELECT TO campfire_reader
@@ -2110,7 +2123,7 @@ CREATE POLICY "reader_select_dr_photometry"
   USING (EXISTS (SELECT 1 FROM public.dr_catalog_matches p WHERE p.tag = dr_photometry.tag AND p.id = dr_photometry.match_id));
 
 CREATE POLICY "reader_select_dr_nircam_images"
-  ON dr_nircam_images FOR SELECT TO campfire_reader
+  ON dr_nircam_images FOR SELECT TO campfire_reader, anon
   USING (deploy_status = 'published'
          AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_nircam_images.tag AND r.state IN ('published', 'retired')));
 

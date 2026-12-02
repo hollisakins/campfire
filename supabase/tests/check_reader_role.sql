@@ -52,7 +52,7 @@ DECLARE
   allow text[] := ARRAY['programs','observations','fields','nircam_images','targets','spectra',
                         'line_fits','lines','catalog_matches','photometry',
                         'dr_releases','dr_targets','dr_spectra','dr_line_fits','dr_lines',
-                        'dr_catalog_matches','dr_photometry','dr_nircam_images','dr_fields','dr_manifest'];
+                        'dr_catalog_matches','dr_photometry','dr_nircam_images','dr_fields','dr_manifest','dr_docs'];
   aggregates text[] := ARRAY['programs','observations','gratings','n_targets','n_spectra','max_snr','max_exposure_time','search_text'];
   got text[]; extra text[]; missing text[]; n int; bad text;
 BEGIN
@@ -363,6 +363,69 @@ BEGIN
   END LOOP;
   UPDATE dr_releases SET state = 'published' WHERE tag = tag_field;
   RAISE NOTICE 'OK 4: % reads as frozen for the reader (manifest through the frozen spectrum, filter options withheld); withdrawn = invisible on all % twins', tag_pub, array_length(twins, 1);
+END $$;
+
+-- ============================================================================
+-- 4b. anon (a signed-out visitor of the release pages): the release row, its
+--     docs, its mosaic index and the manifest rows no program owns, of a
+--     published or retired release; the frozen catalog tables stay closed
+-- ============================================================================
+CREATE FUNCTION pg_temp.zzz_anon_count(p_sql text) RETURNS int
+LANGUAGE plpgsql AS $$
+DECLARE n int;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  SET LOCAL ROLE anon;
+  EXECUTE p_sql INTO n;
+  RESET ROLE;
+  RETURN n;
+EXCEPTION WHEN insufficient_privilege THEN
+  RESET ROLE;
+  RETURN -1;
+END $$;
+
+DO $$
+DECLARE
+  tag_pub text; tag_field text; want int; got int; t text;
+BEGIN
+  SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' AND scope = 'nirspec' ORDER BY tag LIMIT 1;
+  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'nircam' ORDER BY tag LIMIT 1;
+  INSERT INTO dr_docs (tag, slug, title, markdown, position) VALUES (tag_pub, 'zzz-anon', 'zzz', 'zzz', 99);
+  -- exactly the readable releases are listed
+  SELECT count(*) INTO want FROM dr_releases WHERE state IN ('published', 'retired');
+  got := pg_temp.zzz_anon_count('SELECT count(*) FROM public.dr_releases');
+  IF got <> want THEN RAISE EXCEPTION 'ANON dr_releases: anon % vs readable %', got, want; END IF;
+  SELECT count(*) INTO want FROM dr_docs WHERE tag = tag_pub;
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_docs WHERE tag = %L$q$, tag_pub));
+  IF got <> want THEN RAISE EXCEPTION 'ANON dr_docs: anon % vs %', got, want; END IF;
+  SELECT count(*) INTO want FROM dr_nircam_images WHERE tag = tag_field AND deploy_status = 'published';
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_nircam_images WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_nircam_images: anon % vs frozen published %', got, want; END IF;
+  -- the manifest: rows no program owns, never a spectrum's
+  FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
+    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_id IS NULL AND program_slug IS NULL;
+    got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_manifest WHERE tag = %L$q$, t));
+    IF got <> want THEN RAISE EXCEPTION 'ANON dr_manifest %: anon % vs program-less %', t, got, want; END IF;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'ANON: the seed release should freeze spectra';
+  END IF;
+  -- the frozen catalog, the options and the export ledger are not anon's
+  FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
+                           'dr_photometry','dr_fields','dr_filter_options','dr_exports'] LOOP
+    IF pg_temp.zzz_anon_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
+      RAISE EXCEPTION 'ANON %: readable', t;
+    END IF;
+  END LOOP;
+  -- a release readers cannot see is invisible to anon
+  UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_manifest'] LOOP
+    got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
+    IF got <> 0 THEN RAISE EXCEPTION 'ANON %: % row(s) visible of a withdrawn release', t, got; END IF;
+  END LOOP;
+  UPDATE dr_releases SET state = 'published' WHERE tag IN (tag_pub, tag_field);
+  DELETE FROM dr_docs WHERE tag = tag_pub AND slug = 'zzz-anon';
+  RAISE NOTICE 'OK 4b: anon reads the release pages'' rows of % and %, and no frozen catalog table', tag_pub, tag_field;
 END $$;
 
 -- ============================================================================

@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RequestPrincipal } from '@/lib/auth/identity';
+import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { READABLE_RELEASE_STATES } from '@/lib/dr-releases';
 import { listReleaseMembers } from '@/lib/server/dr-files';
@@ -24,34 +25,28 @@ import {
  */
 
 /**
- * Who is reading the release pages. A signed-in viewer reads through their
- * own client: the policies decide (published releases for everyone, every
- * state for admins). A signed-out visitor (`NEXT_PUBLIC_DR_PAGES=public`)
- * has no database role to read as, so the service client reads for them and
- * this module scopes every row itself, the way the public SQL login's
- * policies do: only a release in a readable state (published, retired), and
- * of it only what is public for every reader (its row, its docs, its page
- * figures, its mosaic index, its public file list). `publicOnly` marks that
- * case; never pass such a client anywhere that does not check it.
+ * Who is reading the release pages, and the client they read through. Every
+ * read runs under the database's policies: a signed-in viewer as themselves
+ * (published releases for everyone, every state for admins), a signed-out
+ * visitor (`NEXT_PUBLIC_DR_PAGES=public`) as `anon`, which the policies show
+ * what the public SQL login sees of a published or retired release: its row,
+ * its docs, its mosaic index, and the manifest rows no program owns.
  */
 export interface ReleaseViewer {
   supabase: SupabaseClient;
-  publicOnly: boolean;
+  signedIn: boolean;
 }
 
 /** The viewer for a principal the pages flag admits (see `drPagesAccess`). */
-export function releaseViewer(principal: RequestPrincipal | null): ReleaseViewer {
+export async function releaseViewer(principal: RequestPrincipal | null): Promise<ReleaseViewer> {
   return principal
-    ? { supabase: principal.supabase, publicOnly: false }
-    : { supabase: createServiceClient(), publicOnly: true };
+    ? { supabase: principal.supabase, signedIn: true }
+    : { supabase: await createClient(), signedIn: false };
 }
 
-/** The release a viewer may read, or null: for a signed-out visitor only a readable one. */
+/** The release as the viewer may read it, or null (the policies decide). */
 export async function getReadableRelease(viewer: ReleaseViewer, tag: string): Promise<DrReleaseRow | null> {
-  const release = await getRelease(viewer.supabase, tag);
-  if (!release) return null;
-  if (viewer.publicOnly && !(READABLE_RELEASE_STATES as readonly string[]).includes(release.state)) return null;
-  return release;
+  return getRelease(viewer.supabase, tag);
 }
 
 const RELEASE_COLUMNS =
@@ -110,8 +105,6 @@ export interface NircamShape {
 export async function fetchNircamShapes(supabase: SupabaseClient, tags: string[]): Promise<Map<string, NircamShape>> {
   const out = new Map<string, NircamShape>();
   if (tags.length === 0) return out;
-  // published mosaics only: what the policies show every reader, said here
-  // too for the signed-out read (ReleaseViewer.publicOnly)
   const { data, error } = await supabase
     .from('dr_nircam_images')
     .select('tag, filter, tile')

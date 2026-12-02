@@ -105,11 +105,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = ('public.' || frozen)::regclass AND c.contype = 'f') THEN
       RAISE EXCEPTION 'parity: % has a foreign key', frozen;
     END IF;
-    -- 6. read under RLS by authenticated, never anon, never written directly
+    -- 6. read under RLS by authenticated, never written directly; anon reads
+    -- only the mosaic index and the manifest (check_reader_role.sql, 4b)
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || frozen)::regclass) THEN
       RAISE EXCEPTION 'parity: % has RLS disabled', frozen;
     END IF;
-    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') THEN
+    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') AND frozen NOT IN ('dr_nircam_images', 'dr_manifest') THEN
       RAISE EXCEPTION 'parity: anon can read %', frozen;
     END IF;
     IF NOT has_table_privilege('authenticated', 'public.' || frozen, 'SELECT')

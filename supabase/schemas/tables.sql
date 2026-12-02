@@ -3528,7 +3528,8 @@ GRANT ALL ON TABLE "public"."archive_collections" TO "service_role";
 -- Data releases (P4a): frozen tables are read under RLS by authenticated
 -- accounts (policies.sql) and written only through the SECURITY DEFINER
 -- dr_* RPCs, so authenticated gets SELECT alone; the export ledger is
--- admin-only through its policy. Never anon.
+-- admin-only through its policy. anon reads only what the release pages
+-- show signed out (granted after this block).
 REVOKE ALL ON TABLE "public"."dr_releases" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_releases" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_releases" TO "authenticated";
@@ -3577,6 +3578,16 @@ REVOKE ALL ON TABLE "public"."dr_docs" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_docs" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_docs" TO "service_role";
+
+-- What a release page shows a signed-out visitor, read as anon under the
+-- same rule as the public SQL reader (policies.sql, "anon and the release
+-- pages"): the release row, its docs, its mosaic index, and the manifest
+-- rows no program owns (page figures, field products). The frozen catalog
+-- tables stay closed to anon.
+GRANT SELECT ON TABLE "public"."dr_releases" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_docs" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_nircam_images" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_manifest" TO "anon";
 
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "authenticated";
@@ -3810,6 +3821,7 @@ GRANT SELECT ON TABLE "public"."dr_photometry" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_nircam_images" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_fields" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_manifest" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."dr_docs" TO "campfire_reader";
 
 
 

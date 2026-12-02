@@ -28,7 +28,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   // Once the pages are public, a published release is what a search engine
   // should find (the rest of the portal is not indexed).
   if (drPagesMode() !== 'public' || !TAG_RE.test(tag)) return fallback;
-  const release = await getReadableRelease(releaseViewer(null), tag).catch(() => null);
+  const release = await getReadableRelease(await releaseViewer(null), tag).catch(() => null);
   if (!release || release.state !== 'published') return fallback;
   const url = `${SITE_URL.replace(/\/$/, '')}/releases/${encodeURIComponent(tag)}`;
   return {
@@ -82,7 +82,7 @@ export default async function ReleasePage({ params }: Params) {
   if (!detail) notFound();
   return (
     <Shell>
-      <ReleaseBody detail={detail} signedIn={!viewer.publicOnly} />
+      <ReleaseBody detail={detail} signedIn={viewer.signedIn} />
     </Shell>
   );
 }

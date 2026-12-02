@@ -22,8 +22,8 @@ export async function releasePagesPrincipal(): Promise<RequestPrincipal | null> 
 }
 
 /**
- * Who reads the /releases pages: the viewer (their own client, or the scoped
- * public read for a signed-out visitor when the flag is `public`), null when
+ * Who reads the /releases pages: the viewer (their own client, or the
+ * anonymous one for a signed-out visitor when the flag is `public`), null when
  * a sign-in prompt should render, and a 404 otherwise.
  */
 export async function releasePagesViewer(): Promise<ReleaseViewer | null> {
@@ -34,5 +34,5 @@ export async function releasePagesViewer(): Promise<ReleaseViewer | null> {
     isLinkAccount: principal?.access.isLinkAccount ?? false,
   });
   if (access === 'not-found') notFound();
-  return access === 'show' ? releaseViewer(principal) : null;
+  return access === 'show' ? await releaseViewer(principal) : null;
 }

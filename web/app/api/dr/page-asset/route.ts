@@ -4,7 +4,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { requestReleaseViewer } from '@/lib/server/dr-viewer';
 import { parseDrTag } from '@/lib/dr/tag';
 import { listReleaseMembers } from '@/lib/server/dr-files';
-import { getReadableRelease, pageAssetName } from '@/lib/server/dr-releases';
+import { pageAssetName } from '@/lib/server/dr-releases';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -28,10 +28,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
   try {
-    // signed out: the figures of a published or retired release only
-    if (viewer.publicOnly && !(await getReadableRelease(viewer, tag))) {
-      return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    }
     const members = await listReleaseMembers(viewer.supabase, tag, { component: 'page' });
     const member = members.find((m) => pageAssetName(m.storageKey) === name);
     if (!member) return NextResponse.json({ error: 'Not found' }, { status: 404 });

@@ -124,9 +124,9 @@ DECLARE
   names text[] := ARRAY['anon', 'nogrant', 'grantee', 'link', 'admin'];
   -- what each principal may see of the four rows, as a sorted list of components
   -- (frozen = unpublished: admins only; published: the policy's rules)
-  frozen_expected text[] := ARRAY['ERR', '', '', '', 'nircam/zzz_ms_field,nirspec,nirspec,page'];
+  frozen_expected text[] := ARRAY['', '', '', '', 'nircam/zzz_ms_field,nirspec,nirspec,page'];
   pub_expected text[] := ARRAY[
-    'ERR',                                           -- anon: no grant on the table at all
+    'nircam/zzz_ms_field,page',                      -- anon: the rows no program owns
     'nircam/zzz_ms_field,nirspec,page',              -- nogrant: public program + field + page
     'nircam/zzz_ms_field,nirspec,nirspec,page',      -- grantee: + the private program's row
     '',                                              -- link: nothing
@@ -168,7 +168,7 @@ BEGIN
   got := pg_temp.zzz_ms_as('authenticated', admin, q);
   IF got <> 'nircam/zzz_ms_field,nirspec,nirspec,page' THEN RAISE EXCEPTION 'admin lost the withdrawn manifest: %', got; END IF;
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'DR-zzz-ms';
-  RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon no grant; unpublished and withdrawn admin-only)';
+  RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the program-less rows; unpublished and withdrawn admin-only)';
 END $$;
 
 -- The bearer gate (web/lib/server/bearer-release.ts) admits admins to any
