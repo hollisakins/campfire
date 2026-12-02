@@ -146,6 +146,34 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     return sorted(out, key=lambda r: r['path'])
 
 
+MOSAIC_MANIFEST = 'nircam_mosaic_manifest'
+
+
+def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
+    """The rows of ``mosaic_inputs``: one per exposure of each mosaic, read
+    from the release's copy of every mosaic manifest in *file_list* (the rows
+    of :func:`file_rows`). Each manifest is checked against its sha256 first.
+    A manifest whose copy is not made is an error: the table would be short."""
+    out = []
+    for f in file_list:
+        if f.get('product_type') != MOSAIC_MANIFEST:
+            continue
+        if not f.get('archive_key') or not f.get('sha256'):
+            raise BundleError(f"the release's copy of {f['path']} is not made (finish `campfire dr archive` first)")
+        data = s3.get_object(Bucket=bucket, Key=f['archive_key'])['Body'].read()
+        if hashlib.sha256(data).hexdigest() != f['sha256']:
+            raise BundleError(f"{f['archive_key']} does not match the hash the manifest records")
+        m = json.loads(data)
+        for e in m.get('inputs') or []:
+            # the declared facts of an input only: a manifest also keeps the pipeline's own bookkeeping
+            e = {k: e.get(k) for k in ('filename', 'visit', 'detector', 'date_obs', 'program', 'cal_ver', 'crds_ctx')}
+            out.append({**e, 'field': m.get('field') or f.get('field'), 'tile': m.get('tile'), 'filter': m.get('filter'),
+                        'pixel_scale': m.get('pixel_scale'), 'epoch': m.get('epoch') or None,
+                        'mosaic_pipeline_version': m.get('pipeline_version'), 'manifest_path': f['path']})
+    return sorted(out, key=lambda r: tuple(str(r.get(k) or '') for k in
+                                           ('field', 'tile', 'filter', 'pixel_scale', 'epoch', 'filename')))
+
+
 def download_script(release: dict) -> str:
     """``download.sh``: fetch the release's products with ``curl`` alone, from
     the addresses in ``tables/files.ecsv``, each verified against its sha256.
@@ -304,6 +332,14 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
             ecsv, fits_bytes = to_ecsv(key, rows, meta).encode('utf-8'), to_fits(key, rows, meta)
             t['derived'].append({'stream': key, 'name': f"tables/{table_name(key)}.ecsv", 'ecsv': ecsv, 'fits': fits_bytes,
                                  'rows': sum(1 for line in ecsv.decode('utf-8').split('\n') if line and not line.startswith('#')) - 1,
+                                 'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
+                                 'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
+        if t['stream'] == 'manifest' and release.get('field'):      # the exposures behind each mosaic
+            inputs = mosaic_input_rows(s3, bucket, rows)
+            meta = {'release': tag, 'table': 'mosaic_inputs', 'data_model': model}
+            ecsv, fits_bytes = to_ecsv('mosaic_inputs', inputs, meta).encode('utf-8'), to_fits('mosaic_inputs', inputs, meta)
+            t['derived'].append({'stream': 'mosaic_inputs', 'name': 'tables/mosaic_inputs.ecsv', 'ecsv': ecsv,
+                                 'fits': fits_bytes, 'rows': len(inputs),
                                  'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
                                  'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     tables = [x for t in tables for x in (t, *t.pop('derived'))]

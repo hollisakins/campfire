@@ -136,7 +136,12 @@ would. In the tables:
   pixel scale, epoch) with the path of each of its images (`sci_path`,
   `err_path`, `wht_path`, `srcmask_path`), built from the file list: a
   mosaic's manifest export row carries `tile`, `filter`, `pixel_scale`,
-  `extension` and `epoch`.
+  `extension` and `epoch`;
+- a field release also has `mosaic_inputs`, one row per exposure that went
+  into a mosaic (exposure name, visit, detector, date, JWST program,
+  calibration software version, CRDS context). It has no export stream:
+  `campfire dr bundle` reads the release's copy of each mosaic manifest file
+  (`nircam_mosaic_manifest`), checked against its sha256.
 
 `campfire dr bundle` writes each table of the `public` files this way into the
 bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on

@@ -168,7 +168,19 @@ def test_a_field_bundle_holds_the_fields_file_list():
               'size_bytes': 100, 'byte_state': 'copied', 'archive_key': 'public/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz',
               'delivered_hash': 'sha256:' + 'e' * 64, 'delivered_size_bytes': 40,
               'tile': 'full', 'filter': 'f444w', 'pixel_scale': '30mas', 'extension': 'sci', 'epoch': None}
-    s3.objects[key] = _gz([mosaic, {'storage_key': 'data/products/nircam/cosmos/cosmos_layout.png', 'component': 'nircam/cosmos',
+    manifest = json.dumps({'field': 'cosmos', 'filter': 'f444w', 'tile': 'full', 'pixel_scale': '30mas', 'epoch': '',
+                           'pipeline_version': '2.3.0', 'inputs': [
+                               {'filename': 'jw01727002001_02101_00002_nrcalong_crf.fits', 'visit': 'jw01727002001', 'detector': 'nrcalong',
+                                'date_obs': '2023-01-05', 'program': '01727', 'cal_ver': '1.14.0', 'crds_ctx': 'jwst_1210.pmap',
+                                'file_hash': 'sha256:' + '1' * 64, 'wcs_hash': 'x', 'size': 9, 'mtime_ns': 1},
+                               {'filename': 'jw01727002001_02101_00001_nrcalong_crf.fits', 'visit': 'jw01727002001', 'detector': 'nrcalong'}]}).encode()
+    mkey = 'public/' + hashlib.sha256(manifest).hexdigest() + '/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_manifest.json'
+    s3.objects[mkey] = manifest
+    mrow = {'storage_key': 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_manifest.json',
+            'component': 'nircam/cosmos', 'field': 'cosmos', 'product_type': 'nircam_mosaic_manifest',
+            'content_hash': 'sha256:' + hashlib.sha256(manifest).hexdigest(), 'size_bytes': len(manifest), 'byte_state': 'copied',
+            'archive_key': mkey}
+    s3.objects[key] = _gz([mosaic, mrow, {'storage_key': 'data/products/nircam/cosmos/cosmos_layout.png', 'component': 'nircam/cosmos',
                                     'field': 'cosmos', 'product_type': 'nircam_layout', 'content_hash': 'sha256:' + 'a' * 64,
                                     'size_bytes': 5, 'byte_state': 'copied', 'archive_key': 'public/' + 'a' * 64 + '/products/nircam/cosmos/cosmos_layout.png'}])
     client.tables['dr_exports'][:] = [{'tag': 'cosmos-v1.3', 'stream': 'manifest', 'partition': 'nircam/cosmos',
@@ -181,9 +193,24 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert root + 'tables/files.fits' in got and b'"data_model":"imaging-field/1"' in got[root + 'tables/files.ecsv']
     record = json.loads(got[root + 'release.json'])
     assert record['data_model'] == 'imaging-field/1' and record['files'] == {
-        'count': 2, 'size_bytes': 45, 'download_base': 'https://download.campfire-jwst.org'}
+        'count': 3, 'size_bytes': 45 + len(manifest), 'download_base': 'https://download.campfire-jwst.org'}
     # the mosaics table: one row per mosaic, built from the file list, in both formats
-    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv'] and record['tables'][1]['rows'] == 1
+    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv', 'tables/mosaic_inputs.ecsv']
+    assert record['tables'][1]['rows'] == 1 and record['tables'][2]['rows'] == 2
+    # the exposures behind each mosaic, read from the release's copy of its manifest file
+    inputs = got[root + 'tables/mosaic_inputs.ecsv'].decode().splitlines()
+    assert inputs[-3].startswith('field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,jwst_program_id,')
+    assert inputs[-2] == ('cosmos,full,f444w,30mas,,jw01727002001_02101_00001_nrcalong_crf.fits,jw01727002001,nrcalong,,,,,2.3.0,'
+                          'nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_manifest.json')
+    assert ',2023-01-05,01727,1.14.0,jwst_1210.pmap,2.3.0,' in inputs[-1] and root + 'tables/mosaic_inputs.fits' in got
+    # a manifest that is not the frozen bytes, or not archived, stops the bundle
+    s3.objects[mkey] = manifest + b' '
+    with pytest.raises(B.BundleError, match='does not match'):
+        B.collect_members(client, s3, 'data', rel)
+    s3.objects[mkey] = manifest
+    s3.objects[key] = _gz([dict(mrow, archive_key=None, byte_state='pending')])
+    with pytest.raises(B.BundleError, match='is not made'):
+        B.collect_members(client, s3, 'data', rel)
     mosaics = got[root + 'tables/mosaics.ecsv'].decode().splitlines()
     assert mosaics[-1] == 'cosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,,,40'
     assert root + 'tables/mosaics.fits' in got and b'## mosaics' in got[root + 'docs/data-model.md']

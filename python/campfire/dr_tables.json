@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -16,7 +16,8 @@
    "version": 1,
    "tables": [
     "manifest",
-    "mosaics"
+    "mosaics",
+    "mosaic_inputs"
    ]
   }
  },
@@ -1091,6 +1092,107 @@
     "type": "int64",
     "unit": "byte",
     "description": "Size of the mosaic's files together, as they download."
+   }
+  ]
+ },
+ "mosaic_inputs": {
+  "name": "mosaic_inputs",
+  "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the MAST exposure name.",
+  "key": [
+   "field",
+   "tile",
+   "filter",
+   "pixel_scale",
+   "epoch",
+   "exposure"
+  ],
+  "columns": [
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the mosaic (mosaics.field)."
+   },
+   {
+    "name": "tile",
+    "type": "string",
+    "unit": null,
+    "description": "Tile of the mosaic (mosaics.tile)."
+   },
+   {
+    "name": "filter",
+    "type": "string",
+    "unit": null,
+    "description": "Filter of the mosaic (mosaics.filter)."
+   },
+   {
+    "name": "pixel_scale",
+    "type": "string",
+    "unit": null,
+    "description": "Pixel scale of the mosaic (mosaics.pixel_scale)."
+   },
+   {
+    "name": "epoch",
+    "type": "string",
+    "unit": null,
+    "description": "Epoch of the mosaic (mosaics.epoch). Empty for the mosaic of all epochs."
+   },
+   {
+    "name": "exposure",
+    "from": "filename",
+    "type": "string",
+    "unit": null,
+    "description": "File name of the calibrated exposure that was drizzled into the mosaic."
+   },
+   {
+    "name": "visit",
+    "type": "string",
+    "unit": null,
+    "description": "JWST visit of the exposure (the first part of its name: program, observation, visit)."
+   },
+   {
+    "name": "detector",
+    "type": "string",
+    "unit": null,
+    "description": "Detector of the exposure."
+   },
+   {
+    "name": "date_obs",
+    "type": "string",
+    "unit": null,
+    "description": "Date of the exposure (UTC), from its header."
+   },
+   {
+    "name": "jwst_program_id",
+    "from": "program",
+    "type": "string",
+    "unit": null,
+    "description": "JWST program of the exposure, from its header."
+   },
+   {
+    "name": "cal_ver",
+    "type": "string",
+    "unit": null,
+    "description": "Version of the JWST calibration software the exposure was processed with."
+   },
+   {
+    "name": "crds_context",
+    "from": "crds_ctx",
+    "type": "string",
+    "unit": null,
+    "description": "CRDS context (reference-file set) the exposure was calibrated with."
+   },
+   {
+    "name": "mosaic_pipeline_version",
+    "type": "string",
+    "unit": null,
+    "description": "CAMPFIRE pipeline version that built the mosaic."
+   },
+   {
+    "name": "manifest_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the mosaic's manifest file, which holds the full record (files.path)."
    }
   ]
  }

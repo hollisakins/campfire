@@ -87,7 +87,7 @@ def test_the_data_model_document_lists_every_table_and_column():
     assert '| `redshift_source` | string |' in md and '| `flux` | float64 | erg / (s cm2) |' in md
     assert '4 = secure' in md and '`<band>_flux`' in md
     assert dr_ecsv.data_model_of('lines') == 'spectroscopy/1'
-    assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 2      # files, mosaics
+    assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 3      # files, mosaics, mosaic_inputs
 
 
 def test_a_bitmask_lists_its_bits_under_the_table_and_they_are_the_clients():
