@@ -5339,7 +5339,8 @@ $$;
 REVOKE ALL ON FUNCTION public.catalog_query_scope_sql(text, text, text, jsonb) FROM PUBLIC, anon;
 
 -- One node, evaluated against table p_table under alias p_alias. p_catalog is
--- 'live' or 'dr' (which table names the {T:...} tokens render to); p_depth
+-- 'live', 'dr' or 'rel:<schema>' (which table names the {T:...} tokens render
+-- to; a release schema also brings its own whitelist and correlations); p_depth
 -- bounds nesting, p_idx is the node's index among its siblings (aliases are
 -- x<depth>_<idx>: unique within a scope, and each nesting level is its own
 -- subquery scope).
@@ -5372,6 +5373,10 @@ BEGIN
   END IF;
   IF p_node IS NULL OR jsonb_typeof(p_node) <> 'object' THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'catalog_query: every node is a JSON object';
+  END IF;
+  -- a release schema ('rel:<schema>'): its own columns are the whitelist
+  IF p_catalog LIKE 'rel:%' THEN
+    wl := public.release_query_whitelist(substr(p_catalog, 5));
   END IF;
   cols := wl -> p_table;
   IF cols IS NULL THEN
@@ -5426,7 +5431,8 @@ BEGIN
   -- exists --------------------------------------------------------------
   IF p_node ? 'exists' THEN
     v_child := p_node ->> 'exists';
-    v_tmpl := public.catalog_query_correlations() -> p_table ->> v_child;
+    v_tmpl := CASE WHEN p_catalog LIKE 'rel:%' THEN public.release_query_correlations(substr(p_catalog, 5))
+                   ELSE public.catalog_query_correlations() END -> p_table ->> v_child;
     IF v_tmpl IS NULL THEN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: %s has no %s to test', p_table, COALESCE(v_child, '(missing)'));
     END IF;
@@ -5435,7 +5441,9 @@ BEGIN
     -- table tokens: live base tables, or the cat_* views of the browsed
     -- release (lists are never frozen: object_list_members stays live)
     v_tmpl := regexp_replace(v_tmpl, '\{T:([a-z_]+)\}',
-                CASE WHEN p_catalog = 'dr' THEN 'public.cat_\1' ELSE 'public.\1' END, 'g');
+                CASE WHEN p_catalog = 'dr' THEN 'public.cat_\1'
+                     WHEN p_catalog LIKE 'rel:%' THEN format('%I', substr(p_catalog, 5)) || '.\1'
+                     ELSE 'public.\1' END, 'g');
     IF p_catalog = 'dr' THEN
       v_tmpl := replace(v_tmpl, 'public.cat_object_list_members', 'public.object_list_members');
     END IF;
@@ -15739,6 +15747,227 @@ COMMENT ON FUNCTION public.dr_snapshot_restore_seal(text) IS 'Seal a snapshot re
 
 REVOKE ALL ON FUNCTION public.dr_snapshot_restore_seal(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_snapshot_restore_seal(text) TO authenticated, service_role;
+
+
+-- ---------------------------------------------------------------------------
+-- Queries over a release schema (rel_<tag>): the predicate tree of the live
+-- catalog (catalog_query_node_sql above), compiled against the release's own
+-- tables and columns. The whitelist is read from the schema itself, so a
+-- release is filtered by the columns of its day; how its tables join is a
+-- property of its data model (release_query_correlations). The schema is
+-- always named explicitly (catalog 'rel:<schema>' inside the compiler),
+-- never chosen through the search path. release_query is the one entry
+-- point, and the only catalog function anon may call: a release is public
+-- and the same for every reader, so it runs as its owner and reads nothing
+-- but the sealed schema of a release public.releases lists.
+-- check_release_query.sql is the guard.
+-- ---------------------------------------------------------------------------
+
+-- table -> column -> type for a release schema, in the compiler's types.
+-- Bitmask columns are the data model's (spectra.dq_flags, lines.flags).
+CREATE OR REPLACE FUNCTION public.release_query_whitelist(p_schema text)
+RETURNS jsonb
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(jsonb_object_agg(t.relname, t.cols), '{}'::jsonb)
+  FROM (
+    SELECT c.relname,
+           jsonb_object_agg(a.attname,
+             CASE WHEN (c.relname, a.attname) IN (('spectra', 'dq_flags'), ('lines', 'flags')) THEN 'bits'
+                  WHEN a.atttypid IN ('bigint'::regtype, 'integer'::regtype) THEN 'int'
+                  WHEN a.atttypid = 'double precision'::regtype THEN 'num'
+                  WHEN a.atttypid = 'boolean'::regtype THEN 'bool'
+                  WHEN a.atttypid = 'text[]'::regtype THEN 'text[]'
+                  ELSE 'text' END) AS cols
+    FROM pg_class c
+    JOIN pg_namespace ns ON ns.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    WHERE ns.nspname = p_schema AND p_schema ~ '^rel_[a-z0-9_]+$' AND c.relkind = 'r'
+      AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'double precision'::regtype, 'boolean'::regtype,
+                         'text'::regtype, 'text[]'::regtype)
+    GROUP BY c.relname
+  ) t;
+$$;
+
+REVOKE ALL ON FUNCTION public.release_query_whitelist(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.release_query_whitelist(text) TO authenticated, service_role;
+
+
+-- How the tables of a release join, by (parent, child), for the data model
+-- of the schema ({T:name}, {c}, {p} as in catalog_query_correlations). A
+-- data model this does not know has no exists nodes.
+CREATE OR REPLACE FUNCTION public.release_query_correlations(p_schema text)
+RETURNS jsonb
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE (SELECT i.data_model FROM dr_index_schemas i WHERE i.schema_name = p_schema AND i.kind = 'release')
+    WHEN 'spectroscopy/1' THEN $j${
+      "objects": {
+        "spectra":    "{T:spectra} {c} WHERE {c}.object_id = {p}.object_id",
+        "lines":      "{T:lines} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
+        "line_fits":  "{T:line_fits} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
+        "photometry": "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
+        "files":      "{T:files} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_name = {c}.spectrum_name WHERE {c}_s.object_id = {p}.object_id"
+      },
+      "spectra": {
+        "objects":    "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
+        "lines":      "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "line_fits":  "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "photometry": "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
+        "files":      "{T:files} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
+      },
+      "lines": {
+        "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "line_fits":  "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "objects":    "{T:objects} {c} JOIN {T:spectra} {c}_s ON {c}_s.object_id = {c}.object_id WHERE {c}_s.spectrum_id = {p}.spectrum_id"
+      },
+      "line_fits": {
+        "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "lines":      "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id"
+      },
+      "photometry": {
+        "objects":    "{T:objects} {c} WHERE {c}.object_id = {p}.object_id"
+      },
+      "files": {
+        "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
+      }
+    }$j$::jsonb
+    ELSE '{}'::jsonb END;
+$$;
+
+REVOKE ALL ON FUNCTION public.release_query_correlations(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.release_query_correlations(text) TO authenticated, service_role;
+
+
+-- release_query(tag, table, tree, sort, direction, limit, after, count):
+-- rows of one table of a published release, filtered by a predicate tree
+-- rooted at that table, sorted by one of its columns (missing values last,
+-- the table's key breaking ties), keyset-paged.
+--   -> {"rows": [{column: value, ...}], "next": cursor or null, "total": n or null}
+-- Pass "next" back as p_after for the following page. NULL when the tag is
+-- not a published release with a schema; 22023 for anything the release's
+-- columns do not allow.
+CREATE OR REPLACE FUNCTION public.release_query(
+  p_tag text, p_table text, p_tree jsonb DEFAULT NULL,
+  p_sort text DEFAULT NULL, p_direction text DEFAULT 'asc',
+  p_limit integer DEFAULT 50, p_after jsonb DEFAULT NULL, p_count boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+SET statement_timeout = '8s'
+AS $$
+DECLARE
+  v_schema text;
+  wl jsonb;
+  cols jsonb;
+  v_key text[];
+  v_keytypes text[];
+  v_sort text;
+  v_sort_type text;
+  v_desc boolean := lower(COALESCE(p_direction, 'asc')) = 'desc';
+  v_where text := 'true';
+  v_page text := 'true';
+  v_order text;
+  v_keyrow text;
+  v_keylit text;
+  v_s jsonb;
+  v_rows jsonb;
+  v_last jsonb;
+  v_total bigint;
+  v_more boolean;
+  i integer;
+BEGIN
+  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
+  IF v_schema IS NULL THEN RETURN NULL; END IF;
+  IF lower(COALESCE(p_direction, 'asc')) NOT IN ('asc', 'desc') THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: direction is asc or desc';
+  END IF;
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: limit is between 1 and 1000';
+  END IF;
+  wl := public.release_query_whitelist(v_schema);
+  cols := wl -> p_table;
+  IF p_table IS NULL OR cols IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s has no table %s', p_tag, COALESCE(p_table, '(null)'));
+  END IF;
+
+  -- the table's key: the tie-break of every sort
+  SELECT array_agg(a.attname::text ORDER BY k.ord), array_agg(cols ->> a.attname ORDER BY k.ord) INTO v_key, v_keytypes
+  FROM pg_index x
+  CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+  JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum
+  WHERE x.indrelid = format('%I.%I', v_schema, p_table)::regclass AND x.indisprimary;
+  IF v_key IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: table %s has no key to page by', p_table);
+  END IF;
+  v_sort := COALESCE(NULLIF(p_sort, ''), v_key[1]);
+  v_sort_type := cols ->> v_sort;
+  IF v_sort_type IS NULL OR v_sort_type NOT IN ('num', 'int', 'text', 'bool', 'bits') THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, v_sort);
+  END IF;
+
+  IF p_tree IS NOT NULL AND p_tree <> 'null'::jsonb THEN
+    IF jsonb_typeof(p_tree) <> 'object' OR length(p_tree::text) > 20000 THEN
+      RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: the tree is a JSON object of at most 20 kB';
+    END IF;
+    v_where := public.catalog_query_node_sql(CASE WHEN p_tree ? 'and' OR p_tree ? 'or' THEN p_tree - 'v' ELSE p_tree END,
+                                             p_table, 'r', 'rel:' || v_schema, 0, 1, NULL);
+  END IF;
+
+  v_keyrow := (SELECT string_agg(format('r.%I', k), ', ' ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord));
+  v_order := format('r.%I %s NULLS LAST, %s', v_sort, CASE WHEN v_desc THEN 'DESC' ELSE 'ASC' END, v_keyrow);
+
+  -- the page after a cursor {"s": <sort value or null>, "k": [key values]}
+  IF p_after IS NOT NULL AND p_after <> 'null'::jsonb THEN
+    IF jsonb_typeof(p_after) <> 'object' OR jsonb_typeof(p_after -> 'k') IS DISTINCT FROM 'array'
+       OR jsonb_array_length(p_after -> 'k') <> array_length(v_key, 1) THEN
+      RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: not a cursor of this query';
+    END IF;
+    v_keylit := '';
+    FOR i IN 1 .. array_length(v_key, 1) LOOP
+      v_keylit := v_keylit || CASE WHEN i > 1 THEN ', ' ELSE '' END
+                  || public.catalog_query_literal(p_after -> 'k' -> (i - 1), CASE v_keytypes[i] WHEN 'bits' THEN 'int' ELSE v_keytypes[i] END);
+    END LOOP;
+    v_s := p_after -> 's';
+    IF v_s IS NULL OR jsonb_typeof(v_s) = 'null' THEN
+      v_page := format('(r.%I IS NULL AND (%s) > (%s))', v_sort, v_keyrow, v_keylit);
+    ELSE
+      v_page := format('(r.%1$I %2$s %3$s OR (r.%1$I = %3$s AND (%4$s) > (%5$s)) OR r.%1$I IS NULL)',
+                       v_sort, CASE WHEN v_desc THEN '<' ELSE '>' END,
+                       public.catalog_query_literal(v_s, CASE v_sort_type WHEN 'bits' THEN 'int' ELSE v_sort_type END),
+                       v_keyrow, v_keylit);
+    END IF;
+  END IF;
+
+  EXECUTE format(
+    'SELECT COALESCE(jsonb_agg(q.j ORDER BY q.n), ''[]''::jsonb) FROM ('
+    '  SELECT to_jsonb(r) AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$I.%2$I r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s) q',
+    v_schema, p_table, v_order, v_where, v_page, p_limit + 1) INTO v_rows;
+  v_more := jsonb_array_length(v_rows) > p_limit;
+  IF v_more THEN v_rows := v_rows - p_limit; END IF;
+  v_last := v_rows -> (jsonb_array_length(v_rows) - 1);
+  IF COALESCE(p_count, false) THEN
+    EXECUTE format('SELECT count(*) FROM %I.%I r WHERE (%s)', v_schema, p_table, v_where) INTO v_total;
+  END IF;
+  RETURN jsonb_build_object(
+    'rows', v_rows,
+    'next', CASE WHEN v_more THEN jsonb_build_object('s', v_last -> v_sort,
+                                                      'k', (SELECT jsonb_agg(v_last -> k ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord))) END,
+    'total', v_total);
+EXCEPTION
+  WHEN data_exception THEN
+    IF SQLSTATE = '22023' THEN RAISE; END IF;
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: invalid value: ' || SQLERRM;
+END;
+$$;
+
+COMMENT ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean) IS 'Rows of one table of a published data release ({"rows", "next", "total"}), filtered by a predicate tree over the release''s own tables and columns, sorted by a column of the table (missing values last, the key breaking ties) and keyset-paged ("next" goes back as p_after). Public: a release is the same for every reader. NULL when the tag is not a published release with a schema; 22023 for anything its columns do not allow.';
+
+REVOKE ALL ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean) TO anon, authenticated, service_role;
 
 
 -- dr_set_authors(tag, authors): the ordered list a release is cited as, a

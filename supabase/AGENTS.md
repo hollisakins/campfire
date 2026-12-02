@@ -62,6 +62,14 @@ guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
 with the frozen tables' policies. Never grant a snapshot schema to `anon` or
 `campfire_reader`.
 
+The portal reads a release schema through `release_query(tag, table, tree,
+sort, …)` only: the live catalog's predicate tree compiled against the
+release's own columns (the whitelist is read from the schema), keyset-paged.
+It is the one catalog function `anon` may execute, and it is SECURITY DEFINER:
+keep it reading nothing but the sealed schema of a release `public.releases`
+lists. How a data model's tables join is `release_query_correlations`; a new
+data-model version adds its entry there. Guard: `check_release_query.sql`.
+
 ## Tests
 
 - `supabase/tests/check_*.sql` are self-contained guards (`BEGIN … ROLLBACK`)

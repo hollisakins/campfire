@@ -61,6 +61,10 @@ BEGIN
     -- against dr_visible_tags() and either sets a transaction-local setting
     -- or raises PT404; without the header it returns (check_cat_views.sql).
     AND p.proname <> 'dr_request_context'
+    -- release_query reads published releases, which are public and the same
+    -- for every reader: the one catalog function a signed-out visitor calls
+    -- (check_release_query.sql)
+    AND p.proname <> 'release_query'
     AND (has_function_privilege('anon', p.oid, 'EXECUTE')
          OR EXISTS (SELECT 1 FROM unnest(p.proacl) a WHERE a::text LIKE '=X/%'));
   IF n > 0 THEN
