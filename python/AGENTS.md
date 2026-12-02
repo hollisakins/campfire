@@ -123,6 +123,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   description and an explicit `unit` (`null` when dimensionless); a test and
   the bundle build fail otherwise. Changing what a column means, a key, or a
   table's row grain is a new data-model version, not an edit.
+- `tests/data/golden/<model>/` is a tiny release of each data model as files,
+  built by the real builder (`tests/golden.py`). A test fails when the builder
+  no longer makes those bytes: after a deliberate change to what a release's
+  files hold, run `python -m tests.golden --write` from `python/` and commit
+  the trees. Never edit them by hand.
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes.
 

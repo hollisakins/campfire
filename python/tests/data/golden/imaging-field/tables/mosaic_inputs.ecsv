@@ -1,0 +1,33 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"field","datatype":"string","description":"Field of the mosaic (mosaics.field)."}
+# - {"name":"tile","datatype":"string","description":"Tile of the mosaic (mosaics.tile)."}
+# - {"name":"filter","datatype":"string","description":"Filter of the mosaic (mosaics.filter)."}
+# - {"name":"pixel_scale","datatype":"string","description":"Pixel scale of the mosaic (mosaics.pixel_scale)."}
+# - {"name":"epoch","datatype":"string","description":"Epoch of the mosaic (mosaics.epoch). Empty for the mosaic of all epochs."}
+# - {"name":"exposure","datatype":"string","description":"File name of the calibrated exposure that was drizzled into the mosaic."}
+# - {"name":"visit","datatype":"string","description":"JWST visit of the exposure (the first part of its name: program, observation, visit)."}
+# - {"name":"detector","datatype":"string","description":"Detector of the exposure."}
+# - {"name":"date_obs","datatype":"string","description":"Date of the exposure (UTC), from its header."}
+# - {"name":"jwst_program_id","datatype":"string","description":"JWST program of the exposure, from its header."}
+# - {"name":"cal_ver","datatype":"string","description":"Version of the JWST calibration software the exposure was processed with."}
+# - {"name":"crds_context","datatype":"string","description":"CRDS context (reference-file set) the exposure was calibrated with."}
+# - {"name":"mosaic_pipeline_version","datatype":"string","description":"CAMPFIRE pipeline version that built the mosaic."}
+# - {"name":"manifest_path","datatype":"string","description":"Path of the mosaic's manifest file, which holds the full record (files.path)."}
+# meta: {"release":"a2744-v0.1","table":"mosaic_inputs","data_model":"imaging-field/1"}
+# schema: astropy-2.0
+field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,jwst_program_id,cal_ver,crds_context,mosaic_pipeline_version,manifest_path
+a2744,full,f200w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+a2744,full,f200w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+a2744,full,f200w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+a2744,full,f200w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+a2744,full,f200w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+a2744,full,f200w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+a2744,full,f277w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+a2744,full,f277w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+a2744,full,f277w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+a2744,full,f277w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+a2744,full,f277w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+a2744,full,f277w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json

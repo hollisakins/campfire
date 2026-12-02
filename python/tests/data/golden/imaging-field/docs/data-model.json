@@ -1,0 +1,292 @@
+{
+ "model": "imaging-field",
+ "version": 1,
+ "tables": {
+  "files": {
+   "name": "files",
+   "description": "One row per file of the release: where it is, how large, and the sha256 that verifies it.",
+   "key": [
+    "path"
+   ],
+   "columns": [
+    {
+     "name": "path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the file within the release: the key of this table. download.sh saves the file there."
+    },
+    {
+     "name": "url",
+     "type": "string",
+     "unit": null,
+     "description": "Address the file downloads from, signed out. Empty while the release's copy is not made."
+    },
+    {
+     "name": "size_bytes",
+     "type": "int64",
+     "unit": "byte",
+     "description": "Size of the file as it downloads."
+    },
+    {
+     "name": "sha256",
+     "type": "string",
+     "unit": null,
+     "description": "sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded."
+    },
+    {
+     "name": "product_type",
+     "type": "string",
+     "unit": null,
+     "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic)."
+    },
+    {
+     "name": "spectrum_name",
+     "from": "spectrum_id",
+     "type": "string",
+     "unit": null,
+     "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files."
+    },
+    {
+     "name": "program_slug",
+     "type": "string",
+     "unit": null,
+     "description": "Program the file comes from. Empty for field-level files."
+    },
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field of the file, for imaging products."
+    },
+    {
+     "name": "component",
+     "type": "string",
+     "unit": null,
+     "description": "Part of the release the file belongs to (nirspec, or nircam/<field>)."
+    },
+    {
+     "name": "science_hash",
+     "type": "string",
+     "unit": null,
+     "description": "sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash)."
+    },
+    {
+     "name": "stamped",
+     "type": "bool",
+     "unit": null,
+     "description": "True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card."
+    }
+   ],
+   "drop": [
+    "storage_key",
+    "backend",
+    "bucket",
+    "content_hash",
+    "archive_key",
+    "byte_state",
+    "stamped_hash",
+    "delivered_hash",
+    "delivered_size_bytes",
+    "tile",
+    "filter",
+    "pixel_scale",
+    "extension",
+    "epoch"
+   ]
+  },
+  "mosaics": {
+   "name": "mosaics",
+   "from": "manifest",
+   "description": "One row per mosaic: one filter of one tile at one pixel scale (and epoch), with the path of each of its images in the files table.",
+   "key": [
+    "field",
+    "tile",
+    "filter",
+    "pixel_scale",
+    "epoch"
+   ],
+   "group": {
+    "where": {
+     "product_type": "nircam_mosaic"
+    },
+    "by": [
+     "field",
+     "tile",
+     "filter",
+     "pixel_scale",
+     "epoch"
+    ],
+    "spread": "extension",
+    "fields": [
+     "path"
+    ],
+    "sum": [
+     "size_bytes"
+    ]
+   },
+   "columns": [
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field of the mosaic."
+    },
+    {
+     "name": "tile",
+     "type": "string",
+     "unit": null,
+     "description": "Tile of the field the mosaic covers ('full': the whole field)."
+    },
+    {
+     "name": "filter",
+     "type": "string",
+     "unit": null,
+     "description": "Filter of the mosaic."
+    },
+    {
+     "name": "pixel_scale",
+     "type": "string",
+     "unit": null,
+     "description": "Pixel scale of the mosaic (e.g. 30mas)."
+    },
+    {
+     "name": "epoch",
+     "type": "string",
+     "unit": null,
+     "description": "Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs."
+    },
+    {
+     "name": "sci_path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the science image (files.path)."
+    },
+    {
+     "name": "err_path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the uncertainty image (files.path)."
+    },
+    {
+     "name": "wht_path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the weight image (files.path)."
+    },
+    {
+     "name": "srcmask_path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the source mask (files.path)."
+    },
+    {
+     "name": "size_bytes",
+     "type": "int64",
+     "unit": "byte",
+     "description": "Size of the mosaic's files together, as they download."
+    }
+   ]
+  },
+  "mosaic_inputs": {
+   "name": "mosaic_inputs",
+   "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the MAST exposure name.",
+   "key": [
+    "field",
+    "tile",
+    "filter",
+    "pixel_scale",
+    "epoch",
+    "exposure"
+   ],
+   "columns": [
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field of the mosaic (mosaics.field)."
+    },
+    {
+     "name": "tile",
+     "type": "string",
+     "unit": null,
+     "description": "Tile of the mosaic (mosaics.tile)."
+    },
+    {
+     "name": "filter",
+     "type": "string",
+     "unit": null,
+     "description": "Filter of the mosaic (mosaics.filter)."
+    },
+    {
+     "name": "pixel_scale",
+     "type": "string",
+     "unit": null,
+     "description": "Pixel scale of the mosaic (mosaics.pixel_scale)."
+    },
+    {
+     "name": "epoch",
+     "type": "string",
+     "unit": null,
+     "description": "Epoch of the mosaic (mosaics.epoch). Empty for the mosaic of all epochs."
+    },
+    {
+     "name": "exposure",
+     "from": "filename",
+     "type": "string",
+     "unit": null,
+     "description": "File name of the calibrated exposure that was drizzled into the mosaic."
+    },
+    {
+     "name": "visit",
+     "type": "string",
+     "unit": null,
+     "description": "JWST visit of the exposure (the first part of its name: program, observation, visit)."
+    },
+    {
+     "name": "detector",
+     "type": "string",
+     "unit": null,
+     "description": "Detector of the exposure."
+    },
+    {
+     "name": "date_obs",
+     "type": "string",
+     "unit": null,
+     "description": "Date of the exposure (UTC), from its header."
+    },
+    {
+     "name": "jwst_program_id",
+     "from": "program",
+     "type": "string",
+     "unit": null,
+     "description": "JWST program of the exposure, from its header."
+    },
+    {
+     "name": "cal_ver",
+     "type": "string",
+     "unit": null,
+     "description": "Version of the JWST calibration software the exposure was processed with."
+    },
+    {
+     "name": "crds_context",
+     "from": "crds_ctx",
+     "type": "string",
+     "unit": null,
+     "description": "CRDS context (reference-file set) the exposure was calibrated with."
+    },
+    {
+     "name": "mosaic_pipeline_version",
+     "type": "string",
+     "unit": null,
+     "description": "CAMPFIRE pipeline version that built the mosaic."
+    },
+    {
+     "name": "manifest_path",
+     "type": "string",
+     "unit": null,
+     "description": "Path of the mosaic's manifest file, which holds the full record (files.path)."
+    }
+   ]
+  }
+ }
+}

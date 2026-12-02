@@ -1,0 +1,19 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"field","datatype":"string","description":"Field of the mosaic."}
+# - {"name":"tile","datatype":"string","description":"Tile of the field the mosaic covers ('full': the whole field)."}
+# - {"name":"filter","datatype":"string","description":"Filter of the mosaic."}
+# - {"name":"pixel_scale","datatype":"string","description":"Pixel scale of the mosaic (e.g. 30mas)."}
+# - {"name":"epoch","datatype":"string","description":"Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs."}
+# - {"name":"sci_path","datatype":"string","description":"Path of the science image (files.path)."}
+# - {"name":"err_path","datatype":"string","description":"Path of the uncertainty image (files.path)."}
+# - {"name":"wht_path","datatype":"string","description":"Path of the weight image (files.path)."}
+# - {"name":"srcmask_path","datatype":"string","description":"Path of the source mask (files.path)."}
+# - {"name":"size_bytes","unit":"byte","datatype":"int64","description":"Size of the mosaic's files together, as they download."}
+# meta: {"release":"a2744-v0.1","table":"mosaics","data_model":"imaging-field/1"}
+# schema: astropy-2.0
+field,tile,filter,pixel_scale,epoch,sci_path,err_path,wht_path,srcmask_path,size_bytes
+a2744,full,f200w,30mas,,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_sci.fits.gz,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_err.fits.gz,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_wht.fits.gz,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_srcmask.fits.gz,35059
+a2744,full,f277w,30mas,,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_sci.fits.gz,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_err.fits.gz,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_wht.fits.gz,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_srcmask.fits.gz,35059

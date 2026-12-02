@@ -1,0 +1,14 @@
+NIRCam / A2744: Release v0.1
+
+The data of this release (its tables and data files) are licensed under the
+Creative Commons Attribution 4.0 International license (CC BY 4.0):
+
+    https://creativecommons.org/licenses/by/4.0/
+    https://creativecommons.org/licenses/by/4.0/legalcode
+
+You may share and adapt them for any purpose, provided you give credit. Give
+it by citing the release as CITATION.txt says.
+
+Not covered: measurements reproduced from external catalogs (the photometry
+table) stay under the terms of their sources, named on the release page. The
+CAMPFIRE software is licensed separately (MIT).

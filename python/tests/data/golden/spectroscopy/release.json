@@ -1,0 +1,107 @@
+{
+  "authors": [
+    {
+      "name": "CAMPFIRE Collaboration"
+    }
+  ],
+  "contents": {
+    "objects": 3,
+    "programs": 3,
+    "spectra": 4
+  },
+  "data_model": "spectroscopy/1",
+  "doi": null,
+  "field": null,
+  "files": {
+    "count": 18,
+    "download_base": "https://download.campfire-jwst.org",
+    "size_bytes": 37733
+  },
+  "format_version": 1,
+  "frozen_at": "2026-12-01T00:00:00Z",
+  "jwst_program_ids": [
+    1345,
+    1871,
+    3073
+  ],
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "name": "NIRSpec data release v0.1",
+  "programs": [
+    {
+      "jwst_program_ids": [
+        1871
+      ],
+      "name": "GO 1871",
+      "observations": 1,
+      "slug": "go_1871",
+      "spectra": 2
+    },
+    {
+      "jwst_program_ids": [
+        3073
+      ],
+      "name": "GO3073",
+      "observations": 1,
+      "slug": "castellano3073",
+      "spectra": 1
+    },
+    {
+      "jwst_program_ids": [
+        1345
+      ],
+      "name": "CEERS",
+      "observations": 1,
+      "slug": "ceers",
+      "spectra": 1
+    }
+  ],
+  "published_at": "2026-12-02T00:00:00Z",
+  "scope": "nirspec",
+  "tables": [
+    {
+      "file": "tables/line_fits.ecsv",
+      "fits": "tables/line_fits.fits",
+      "fits_sha256": "sha256:3638a768b01cc0a9308305df0a7460ca20a5f27beb9dde3d1a3200cdf7da8583",
+      "rows": 3,
+      "sha256": "sha256:54838514f7281517bb40b72182ea8a28e6671024fae5bda984630f5289ba95b0"
+    },
+    {
+      "file": "tables/lines.ecsv",
+      "fits": "tables/lines.fits",
+      "fits_sha256": "sha256:05dd19ea0dd1b15590ddbf8529bb4cc1888ff0f51fd96f0709130c9ddebe70b1",
+      "rows": 40,
+      "sha256": "sha256:1bb72c46aa483f809f268a9608b7c326bee87339c6f4183b001aa0a32648d447"
+    },
+    {
+      "file": "tables/files.ecsv",
+      "fits": "tables/files.fits",
+      "fits_sha256": "sha256:a0611e062f291fa23f8868519a7d7e86017ed354abd89f2fad85c6fa1b8ce8cc",
+      "rows": 18,
+      "sha256": "sha256:2fd323dcc07ef8142fce7fc339c77708d192cfc4198dce033f07987a8b654a1b"
+    },
+    {
+      "file": "tables/objects.ecsv",
+      "fits": "tables/objects.fits",
+      "fits_sha256": "sha256:84a210b99799b464c80e52e0681d6d262d0efd5b996959eceb73551147e55695",
+      "rows": 3,
+      "sha256": "sha256:0316572d250d2bfed0a336da79f62069196c2a945c1c7666442a47a3f658ba55"
+    },
+    {
+      "file": "tables/photometry.ecsv",
+      "fits": "tables/photometry.fits",
+      "fits_sha256": "sha256:9c57d47841f068c44044907795d841f2ea3b8829810ad6b8f037d3bccf7d2a1e",
+      "rows": 3,
+      "sha256": "sha256:32ce1409af1481a260eeca91a338cac282f044b9c3d757fa32babf741957ae64"
+    },
+    {
+      "file": "tables/spectra.ecsv",
+      "fits": "tables/spectra.fits",
+      "fits_sha256": "sha256:5aa3fdf64b6bf808a22d8d43e0d32b5db7485734c6b6da19eaf18028b13e306e",
+      "rows": 4,
+      "sha256": "sha256:8fbeda07de7fdccc8402171425a6c29ccf679f54ec08cb73136aced939b49427"
+    }
+  ],
+  "tag": "nirspec-v0.1",
+  "version": "v0.1"
+}
