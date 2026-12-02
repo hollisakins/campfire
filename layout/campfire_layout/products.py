@@ -75,6 +75,7 @@ class ProductSpec:
 
 NS = Instrument.NIRSPEC
 NC = Instrument.NIRCAM
+MI = Instrument.MIRI
 LC = LifecycleClass
 
 PRODUCTS: dict[str, ProductSpec] = {}
@@ -357,6 +358,11 @@ _register(ProductSpec(
     name="raw_nircam", instrument=NC, tree="raw", bucket=None,
     lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
     subdir=lambda s: f"nircam/{s.pid}/{s.filt}",
+))
+_register(ProductSpec(
+    name="raw_miri", instrument=MI, tree="raw", bucket=None,
+    lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
+    subdir=lambda s: f"miri/{s.pid}/{s.filt}",
 ))
 
 

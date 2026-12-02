@@ -47,6 +47,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   source. Off by default (output unchanged); RXCJ2211 uses seed 1.5.
 
 ### Infrastructure
+- **`cfpipe download --instrument miri` fetches MIRI imaging.** Uncal files of
+  `MIR_IMAGE` exposures go to `raw/miri/{PID}/{filter}/` with a `manifest.ecsv`
+  per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
+  gains the `miri` instrument and the `raw_miri` product. Download only: there
+  is no MIRI reduction yet.
 - **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
   files instead of Data Lab.** NOIRLab Data Lab's TAP service has been
   accepting queries without running them, so `ls_dr10` queries hung. The new

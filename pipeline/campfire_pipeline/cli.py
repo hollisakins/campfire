@@ -145,13 +145,13 @@ def info(config_path):
 @main.command()
 @click.option('--program', type=int, required=True,
               help='JWST program ID.')
-@click.option('--instrument', type=click.Choice(['nirspec', 'nircam'],
+@click.option('--instrument', type=click.Choice(['nirspec', 'nircam', 'miri'],
               case_sensitive=False), default='nirspec',
               help='Instrument (default: nirspec).')
 @click.option('--obs-id', 'obs_ids', type=int, multiple=True,
               help='JWST observation number(s); repeat for multiple (e.g. --obs-id 1 --obs-id 2).')
 @click.option('--filters', 'filters', multiple=True,
-              help='NIRCam: restrict to these filters (repeat for multiple). Ignored for NIRSpec.')
+              help='NIRCam, MIRI: restrict to these filters (repeat for multiple). Ignored for NIRSpec.')
 @click.option('--target', 'targets', multiple=True,
               help='Cone-search center: object name (e.g. "M1") or "RA Dec" in '
                    'decimal degrees (e.g. "150.1163 2.2070"). Repeat for multiple.')
@@ -163,7 +163,7 @@ def info(config_path):
               help='Units for --radius.')
 @click.option('--exp-type', 'exp_types', multiple=True,
               help='Exposure type; repeat for several (default: NIRSpec MSA '
-                   'and fixed slit, NIRCam imaging).')
+                   'and fixed slit, NIRCam imaging, MIRI imaging).')
 @click.option('--download-dir', default=None,
               help='Download directory (default: $CAMPFIRE_ROOT/raw, or ~/campfire/raw if unset).')
 @click.option('--dry-run', is_flag=True,
@@ -184,6 +184,8 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
 
     NIRSpec layout: $CAMPFIRE_ROOT/raw/nirspec/{PID}/{filename}
     NIRCam layout:  $CAMPFIRE_ROOT/raw/nircam/{PID}/{filter}/{filename}
+                    plus a manifest.ecsv per PID directory.
+    MIRI layout:    $CAMPFIRE_ROOT/raw/miri/{PID}/{filter}/{filename}
                     plus a manifest.ecsv per PID directory.
 
     Auxiliary metafiles (e.g. NIRSpec MSA metadata) are fetched first so
@@ -207,7 +209,7 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
 
     token = token or os.environ.get('MAST_API_TOKEN')
 
-    if filters and instrument_upper != 'NIRCAM':
+    if filters and instrument_upper not in ('NIRCAM', 'MIRI'):
         click.echo("Warning: --filters is ignored for NIRSpec.")
         filters = ()
 
