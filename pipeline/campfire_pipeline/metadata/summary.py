@@ -323,8 +323,7 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     cfpipe_version : str
         Fallback campfire-pipeline version for the observation-level metadata.
         The authoritative per-row value is read from each product's CMPFRVER
-        header (config-aware, so a ``[pipeline].version`` override flows
-        through); this argument is only used when a product lacks the card.
+        header; this argument is only used when a product lacks the card.
     field : str
         Field name (e.g. 'uds') to store in table metadata
     program_slug : str
@@ -467,8 +466,7 @@ def generate_observation_summary(obs_name: str, obs_dir: Path,
     # Provenance is read ONCE from the FITS primary headers (authoritative) and
     # carried verbatim into the observation-level metadata — never recomputed
     # from package metadata. cfpipe_version is the single pipeline-version
-    # string (CMPFRVER, config-aware so a [pipeline].version override flows
-    # through); jwst_version/crds_context pin the calibration; reduced_at is the
+    # string (CMPFRVER); jwst_version/crds_context pin the calibration; reduced_at is the
     # earliest real reduction time (CMPFRTIM) across this observation's
     # products, not the summary-build wall-clock (which is generated_at).
     if len(summary) > 0:
@@ -532,12 +530,11 @@ def write_effective_config(
             nirspec[stage_name] = deep_merge(nirspec.get(stage_name, {}), overrides)
 
     # Add provenance header. Resolve the version config-aware so a
-    # [pipeline].version override is reflected here too (matches CMPFRVER).
     from campfire_pipeline.common.version import get_reduction_version
     provenance = {
         'generated_at': datetime.now(timezone.utc).isoformat(),
         'obs_name': obs_name,
-        'cfpipe_version': get_reduction_version(config),
+        'cfpipe_version': get_reduction_version(),
     }
 
     output = {**effective, '_provenance': provenance}

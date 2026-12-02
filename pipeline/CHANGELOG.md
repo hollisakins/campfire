@@ -57,6 +57,19 @@ Release procedure: edit the `## Unreleased` section below, then run
   DECam footprint that DR10 does not cover (NEP); it has no i band, so use
   `--mag-band z`. `--star-snr-min` sets the S/N above which a point source
   with no proper motion is dropped as a star (default 20).
+- `cfpipe version` prints the version string stamped into output headers (bare, for
+  scripting).
+- The `[pipeline].version` config override is removed: the stamped version always
+  comes from the git tag, and a config that still sets it now fails to load with a
+  message. Use `clean-version-string` (below) to relabel products from an unreleased
+  commit.
+- Hidden `cfpipe nirspec clean-version-string --obs X --to 1.0.5 [--apply]` rewrites
+  `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
+  keeps line fits in sync with their edited spectra (no refit) and regenerates the
+  summary. `cfpipe nircam clean-version-string --field F` does the same for
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; refuses to relabel real releases or products
+  newer than the target. For products whose reduction the unreleased changes did
+  not affect.
 
 ## v1.0.4 — 2026-12-01
 

@@ -4,8 +4,7 @@
 [pipeline]
     # Reduction version is auto-resolved from setuptools-scm git tags of the
     # form `pipeline-vX.Y.Z` (e.g. "0.4.0", or "0.4.1.dev3+g7f4e2c1.d20260504"
-    # for unreleased dev builds). Override only for ad-hoc tagged runs:
-    # version = "experimental-bkg-tweak"
+    # for unreleased dev builds). It cannot be overridden here.
 
 [environment]
     CRDS_SERVER_URL = "https://jwst-crds.stsci.edu"

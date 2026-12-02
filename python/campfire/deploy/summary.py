@@ -267,8 +267,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     """
     meta_program_slug = _clean_str(summary.meta.get('program_slug'))
     # cfpipe_version is the single pipeline-version string. Prefer the per-row
-    # value (read verbatim from each product's CMPFRVER header, so a
-    # [pipeline].version override flows through); fall back to the observation-
+    # value (read verbatim from each product's CMPFRVER header); fall back to the observation-
     # level meta for old ECSVs that only carried it there.
     meta_cfpipe_version = _clean_str(summary.meta.get('cfpipe_version'))
 

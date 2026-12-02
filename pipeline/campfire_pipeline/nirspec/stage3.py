@@ -37,7 +37,7 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     stage_config : dict
         Merged stage3 configuration.
     config : dict
-        Full pipeline config (for pipeline.version).
+        Full pipeline config.
     source_ids : list or 'all'
     n_processes, overwrite : int, bool
     data_dir, products_dir : str
@@ -47,7 +47,7 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     from campfire_pipeline.nirspec.observation import Observation
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(config)
+    version = get_reduction_version()
     log(f"Stage 3 config for {obs.name}: {stage_config}")
 
     bkg_subtraction_method = stage_config.get('method', 'nodded')
