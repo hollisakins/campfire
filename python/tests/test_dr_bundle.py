@@ -163,7 +163,14 @@ def test_a_field_bundle_holds_the_fields_file_list():
     rel.update(tag='cosmos-v1.3', scope='nircam', field='cosmos', version_label='v1.3', page_md=None,
                counts={'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4}}})
     key = 'dr/cosmos-v1.3/exports/manifest/nircam_cosmos.jsonl.gz'
-    s3.objects[key] = _gz([{'storage_key': 'k'}])
+    mosaic = {'storage_key': 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz',
+              'component': 'nircam/cosmos', 'field': 'cosmos', 'product_type': 'nircam_mosaic', 'content_hash': 'sha256:' + 'd' * 64,
+              'size_bytes': 100, 'byte_state': 'copied', 'archive_key': 'archive/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz',
+              'delivered_hash': 'sha256:' + 'e' * 64, 'delivered_size_bytes': 40,
+              'tile': 'full', 'filter': 'f444w', 'pixel_scale': '30mas', 'extension': 'sci', 'epoch': None}
+    s3.objects[key] = _gz([mosaic, {'storage_key': 'data/products/nircam/cosmos/cosmos_layout.png', 'component': 'nircam/cosmos',
+                                    'field': 'cosmos', 'product_type': 'nircam_layout', 'content_hash': 'sha256:' + 'a' * 64,
+                                    'size_bytes': 5, 'byte_state': 'copied', 'archive_key': 'archive/' + 'a' * 64 + '/products/nircam/cosmos/cosmos_layout.png'}])
     client.tables['dr_exports'][:] = [{'tag': 'cosmos-v1.3', 'stream': 'manifest', 'partition': 'nircam/cosmos',
                                        'storage_key': key, 'sha256': None, 'rows': 1, 'state': 'ready'}]
     client.tables['dr_docs'][:] = []
@@ -172,10 +179,17 @@ def test_a_field_bundle_holds_the_fields_file_list():
     root = 'campfire-cosmos-v1.3/'
     assert root + 'tables/files.ecsv' in got and root + 'tables/objects.ecsv' not in got
     assert root + 'tables/files.fits' in got and b'"data_model":"imaging-field/1"' in got[root + 'tables/files.ecsv']
-    assert json.loads(got[root + 'release.json'])['data_model'] == 'imaging-field/1'
+    record = json.loads(got[root + 'release.json'])
+    assert record['data_model'] == 'imaging-field/1' and record['files'] == {
+        'count': 2, 'size_bytes': 45, 'download_base': 'https://download.campfire-jwst.org'}
+    # the mosaics table: one row per mosaic, built from the file list, in both formats
+    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv'] and record['tables'][1]['rows'] == 1
+    mosaics = got[root + 'tables/mosaics.ecsv'].decode().splitlines()
+    assert mosaics[-1] == 'cosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,,,40'
+    assert root + 'tables/mosaics.fits' in got and b'## mosaics' in got[root + 'docs/data-model.md']
     assert b'# Data model: imaging-field/1' in got[root + 'docs/data-model.md']
     assert got[root + 'README.md'] == b'# NIRCam / COSMOS: Release v1.3\n'
-    assert json.loads(got[root + 'release.json'])['contents'] == {'area_arcmin2': 148.4}
+    assert record['contents'] == {'area_arcmin2': 148.4}
 
 
 def test_no_bundle_before_the_export_is_complete():

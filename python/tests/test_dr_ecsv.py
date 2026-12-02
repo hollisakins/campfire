@@ -19,7 +19,7 @@ def _rows(table):
     return cases[cases[table].get('from', table)]['rows']
 
 
-@pytest.mark.parametrize('table', ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'manifest'])
+@pytest.mark.parametrize('table', ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'manifest', 'mosaics'])
 def test_the_text_is_pinned(table):
     meta = {'release': 'nirspec-v1.0', 'table': dr_ecsv.table_name(table)}
     assert dr_ecsv.to_ecsv(table, _rows(table), meta) == _fixture()[table]['ecsv']
@@ -87,7 +87,7 @@ def test_the_data_model_document_lists_every_table_and_column():
     assert '| `redshift_source` | string |' in md and '| `flux` | float64 | erg / (s cm2) |' in md
     assert '4 = secure' in md and '`<band>_flux`' in md
     assert dr_ecsv.data_model_of('lines') == 'spectroscopy/1'
-    assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 1
+    assert dr_ecsv.data_model_markdown('imaging-field').count('\n## ') == 2      # files, mosaics
 
 
 def test_a_bitmask_lists_its_bits_under_the_table_and_they_are_the_clients():
@@ -125,7 +125,7 @@ def test_an_id_is_a_number_and_a_name_a_name_in_every_table():
     assert 'id' not in names and not any(n.endswith('_db_id') for n in names)
 
 
-@pytest.mark.parametrize('table', ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'manifest'])
+@pytest.mark.parametrize('table', ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'manifest', 'mosaics'])
 def test_the_fits_table_is_the_ecsv_table(table):
     """Same columns, units and values in both formats, and the same bytes for the same rows."""
     import io
@@ -141,7 +141,7 @@ def test_the_fits_table_is_the_ecsv_table(table):
     assert data == dr_fits.to_fits(table, _rows(table), meta) and len(data) % 2880 == 0
     with fits.open(io.BytesIO(data)) as hdul:
         hdul.verify('exception')
-        assert hdul[0].header['RELEASE'] == 'nirspec-v1.0' and hdul[0].header['DATAMODL'] == 'spectroscopy/1'
+        assert hdul[0].header['RELEASE'] == 'nirspec-v1.0' and hdul[0].header['DATAMODL'] == dr_ecsv.data_model_of(table)
         assert hdul[1].name == dr_ecsv.table_name(table).upper()
         header = hdul[1].header
         assert 'DATE' not in hdul[0].header and 'CHECKSUM' not in header
@@ -189,3 +189,24 @@ def test_a_missing_value_in_fits_is_nan_a_declared_null_or_the_logical_null():
 
 def test_download_sh_reads_the_first_four_columns_of_the_file_list():
     assert [c['name'] for c in dr_ecsv.schema()['manifest']['columns'][:4]] == ['path', 'url', 'size_bytes', 'sha256']
+
+
+def test_the_mosaics_table_has_one_row_per_mosaic_with_the_path_of_each_image():
+    """Built from the file list: the files of one filter, tile, pixel scale and
+    epoch are one mosaic, each image's path in its own column."""
+    assert dr_ecsv.derived_tables('manifest', 'imaging-field') == ['mosaics']
+    assert dr_ecsv.derived_tables('manifest', 'spectroscopy') == [] and dr_ecsv.data_model_of('mosaics') == 'imaging-field/1'
+    columns, cells = dr_ecsv.flatten('mosaics', _rows('mosaics'))
+    names = [c['name'] for c in columns]
+    assert names == ['field', 'tile', 'filter', 'pixel_scale', 'epoch', 'sci_path', 'err_path', 'wht_path', 'srcmask_path', 'size_bytes']
+    rows = [dict(zip(names, r)) for r in cells]
+    assert [(r['filter'], r['epoch']) for r in rows] == [('f444w', ''), ('f444w', 'ep04')]      # a spectrum's files are not mosaics
+    stack = rows[0]
+    assert stack['sci_path'].endswith('_full_sci.fits.gz') and stack['wht_path'].endswith('_full_wht.fits.gz')
+    assert stack['err_path'] == '' and stack['size_bytes'] == str(4200000000 + 1200000000)
+    assert rows[1]['sci_path'].endswith('_ep04_sci.fits.gz') and rows[1]['wht_path'] == ''
+    # an empty epoch string is the same missing value
+    again = dr_ecsv.flatten('mosaics', [dict(r, epoch='' if r.get('epoch') is None else r['epoch']) for r in _rows('mosaics')])
+    assert again[1] == cells
+    # the file list itself stays the declared columns
+    assert 'extension' not in [c['name'] for c in dr_ecsv.flatten('manifest', _rows('manifest'))[0]]

@@ -297,7 +297,7 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
         t['rows'], t['sha256'] = len(rows), 'sha256:' + hashlib.sha256(t['ecsv']).hexdigest()
         t['fits_sha256'] = 'sha256:' + hashlib.sha256(t['fits']).hexdigest()
         t['derived'] = []
-        for key in derived_tables(t['stream']):      # e.g. the emission lines of the line fits, one row each
+        for key in derived_tables(t['stream'], model_name):      # e.g. the emission lines of the line fits, one row each
             meta = {'release': tag, 'table': table_name(key), 'data_model': model}
             ecsv, fits_bytes = to_ecsv(key, rows, meta).encode('utf-8'), to_fits(key, rows, meta)
             t['derived'].append({'stream': key, 'name': f"tables/{table_name(key)}.ecsv", 'ecsv': ecsv, 'fits': fits_bytes,

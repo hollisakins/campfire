@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -15,7 +15,8 @@
   "imaging-field": {
    "version": 1,
    "tables": [
-    "manifest"
+    "manifest",
+    "mosaics"
    ]
   }
  },
@@ -992,7 +993,105 @@
    "byte_state",
    "stamped_hash",
    "delivered_hash",
-   "delivered_size_bytes"
+   "delivered_size_bytes",
+   "tile",
+   "filter",
+   "pixel_scale",
+   "extension",
+   "epoch"
+  ]
+ },
+ "mosaics": {
+  "name": "mosaics",
+  "from": "manifest",
+  "description": "One row per mosaic: one filter of one tile at one pixel scale (and epoch), with the path of each of its images in the files table.",
+  "key": [
+   "field",
+   "tile",
+   "filter",
+   "pixel_scale",
+   "epoch"
+  ],
+  "group": {
+   "where": {
+    "product_type": "nircam_mosaic"
+   },
+   "by": [
+    "field",
+    "tile",
+    "filter",
+    "pixel_scale",
+    "epoch"
+   ],
+   "spread": "extension",
+   "fields": [
+    "path"
+   ],
+   "sum": [
+    "size_bytes"
+   ]
+  },
+  "columns": [
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the mosaic."
+   },
+   {
+    "name": "tile",
+    "type": "string",
+    "unit": null,
+    "description": "Tile of the field the mosaic covers ('full': the whole field)."
+   },
+   {
+    "name": "filter",
+    "type": "string",
+    "unit": null,
+    "description": "Filter of the mosaic."
+   },
+   {
+    "name": "pixel_scale",
+    "type": "string",
+    "unit": null,
+    "description": "Pixel scale of the mosaic (e.g. 30mas)."
+   },
+   {
+    "name": "epoch",
+    "type": "string",
+    "unit": null,
+    "description": "Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs."
+   },
+   {
+    "name": "sci_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the science image (files.path)."
+   },
+   {
+    "name": "err_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the uncertainty image (files.path)."
+   },
+   {
+    "name": "wht_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the weight image (files.path)."
+   },
+   {
+    "name": "srcmask_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the source mask (files.path)."
+   },
+   {
+    "name": "size_bytes",
+    "type": "int64",
+    "unit": "byte",
+    "description": "Size of the mosaic's files together, as they download."
+   }
   ]
  }
 }

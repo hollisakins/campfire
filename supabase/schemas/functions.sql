@@ -13485,7 +13485,12 @@ BEGIN
              'size_bytes', m.size_bytes, 'archive_key', m.archive_key,
              'byte_state', m.byte_state, 'stamped_hash', m.stamped_hash,
              'delivered_hash', m.delivered_hash, 'delivered_size_bytes', m.delivered_size_bytes)
+           -- a mosaic's file also says which mosaic it is (the release's mosaics table is built from these)
+           || CASE WHEN i.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+                'tile', i.tile, 'filter', i.filter, 'pixel_scale', i.pixel_scale,
+                'extension', i.extension, 'epoch', i.epoch) END
     FROM dr_manifest m
+    LEFT JOIN dr_nircam_images i ON i.tag = m.tag AND i.file_path = m.storage_key
     WHERE m.tag = p_tag
       -- 'public': the files of the public programs (component files stay their own)
       AND CASE WHEN p_partition = 'public' THEN m.program_slug = ANY (v_progs)

@@ -129,7 +129,12 @@ would. In the tables:
   stamped copy of a stamped FITS, the stored `.gz` of a mosaic (the byte pass
   records both on the manifest row, `delivered_hash` / `delivered_size_bytes`,
   which the export row carries). A file whose copy is not made has neither
-  address nor checksum.
+  address nor checksum;
+- a field release also has `mosaics`, one row per mosaic (field, tile, filter,
+  pixel scale, epoch) with the path of each of its images (`sci_path`,
+  `err_path`, `wht_path`, `srcmask_path`), built from the file list: a
+  mosaic's manifest export row carries `tile`, `filter`, `pixel_scale`,
+  `extension` and `epoch`.
 
 `campfire dr bundle` writes each table of the `public` files this way into the
 bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on

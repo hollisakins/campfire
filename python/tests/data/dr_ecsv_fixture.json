@@ -180,6 +180,24 @@
  "manifest": {
   "rows": [
    {
+    "path": "nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz",
+    "url": null,
+    "size_bytes": 1000,
+    "sha256": null,
+    "product_type": "nircam_mosaic",
+    "spectrum_id": null,
+    "program_slug": null,
+    "field": "cosmos",
+    "component": "nircam/cosmos",
+    "science_hash": null,
+    "stamped": false,
+    "tile": "full",
+    "filter": "f444w",
+    "pixel_scale": "30mas",
+    "extension": "sci",
+    "epoch": "ep04"
+   },
+   {
     "path": "nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz",
     "url": "https://download.campfire-jwst.org/archive/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz",
     "size_bytes": 4200000000,
@@ -190,7 +208,30 @@
     "field": "cosmos",
     "component": "nircam/cosmos",
     "science_hash": null,
-    "stamped": false
+    "stamped": false,
+    "tile": "full",
+    "filter": "f444w",
+    "pixel_scale": "30mas",
+    "extension": "sci",
+    "epoch": null
+   },
+   {
+    "path": "nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz",
+    "url": "https://download.campfire-jwst.org/archive/9999999999999999999999999999999999999999999999999999999999999999/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz",
+    "size_bytes": 1200000000,
+    "sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+    "product_type": "nircam_mosaic",
+    "spectrum_id": null,
+    "program_slug": null,
+    "field": "cosmos",
+    "component": "nircam/cosmos",
+    "science_hash": null,
+    "stamped": false,
+    "tile": "full",
+    "filter": "f444w",
+    "pixel_scale": "30mas",
+    "extension": "wht",
+    "epoch": null
    },
    {
     "path": "nirspec/ceers1/ceers1_prism_clear_7_spec.fits",
@@ -219,10 +260,14 @@
     "stamped": false
    }
   ],
-  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"path\",\"datatype\":\"string\",\"description\":\"Path of the file within the release: the key of this table. download.sh saves the file there.\"}\n# - {\"name\":\"url\",\"datatype\":\"string\",\"description\":\"Address the file downloads from, signed out. Empty while the release's copy is not made.\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the file as it downloads.\"}\n# - {\"name\":\"sha256\",\"datatype\":\"string\",\"description\":\"sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded.\"}\n# - {\"name\":\"product_type\",\"datatype\":\"string\",\"description\":\"Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic).\"}\n# - {\"name\":\"spectrum_name\",\"datatype\":\"string\",\"description\":\"Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files.\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\",\"description\":\"Program the file comes from. Empty for field-level files.\"}\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the file, for imaging products.\"}\n# - {\"name\":\"component\",\"datatype\":\"string\",\"description\":\"Part of the release the file belongs to (nirspec, or nircam/<field>).\"}\n# - {\"name\":\"science_hash\",\"datatype\":\"string\",\"description\":\"sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash).\"}\n# - {\"name\":\"stamped\",\"datatype\":\"bool\",\"description\":\"True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"files\"}\n# schema: astropy-2.0\npath,url,size_bytes,sha256,product_type,spectrum_name,program_slug,field,component,science_hash,stamped\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,https://download.campfire-jwst.org/archive/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,4200000000,,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnirspec/ceers1/ceers1_prism_clear_7_spec.fits,https://download.campfire-jwst.org/archive/3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits,887040,3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad,nirspec_spec,ceers1_prism_clear_7,ceers,,nirspec,sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,True\nnirspec/ceers1/ceers1_prism_clear_7_zfit.fits,,207360,cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,zfit,ceers1_prism_clear_7,ceers,,nirspec,,False\n"
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"path\",\"datatype\":\"string\",\"description\":\"Path of the file within the release: the key of this table. download.sh saves the file there.\"}\n# - {\"name\":\"url\",\"datatype\":\"string\",\"description\":\"Address the file downloads from, signed out. Empty while the release's copy is not made.\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the file as it downloads.\"}\n# - {\"name\":\"sha256\",\"datatype\":\"string\",\"description\":\"sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded.\"}\n# - {\"name\":\"product_type\",\"datatype\":\"string\",\"description\":\"Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic).\"}\n# - {\"name\":\"spectrum_name\",\"datatype\":\"string\",\"description\":\"Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files.\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\",\"description\":\"Program the file comes from. Empty for field-level files.\"}\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the file, for imaging products.\"}\n# - {\"name\":\"component\",\"datatype\":\"string\",\"description\":\"Part of the release the file belongs to (nirspec, or nircam/<field>).\"}\n# - {\"name\":\"science_hash\",\"datatype\":\"string\",\"description\":\"sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash).\"}\n# - {\"name\":\"stamped\",\"datatype\":\"bool\",\"description\":\"True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"files\"}\n# schema: astropy-2.0\npath,url,size_bytes,sha256,product_type,spectrum_name,program_slug,field,component,science_hash,stamped\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz,,1000,,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,https://download.campfire-jwst.org/archive/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,4200000000,,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,https://download.campfire-jwst.org/archive/9999999999999999999999999999999999999999999999999999999999999999/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,1200000000,8888888888888888888888888888888888888888888888888888888888888888,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnirspec/ceers1/ceers1_prism_clear_7_spec.fits,https://download.campfire-jwst.org/archive/3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits,887040,3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad,nirspec_spec,ceers1_prism_clear_7,ceers,,nirspec,sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,True\nnirspec/ceers1/ceers1_prism_clear_7_zfit.fits,,207360,cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,zfit,ceers1_prism_clear_7,ceers,,nirspec,,False\n"
  },
  "lines": {
   "from": "line_fits",
   "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"spectrum_id\",\"datatype\":\"int64\",\"description\":\"Numeric identifier of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id).\"}\n# - {\"name\":\"spectrum_name\",\"datatype\":\"string\",\"description\":\"Name of the fitted spectrum (spectra.spectrum_name).\"}\n# - {\"name\":\"object_name\",\"datatype\":\"string\",\"description\":\"Name of the object the fit's redshift was taken from (objects.object_name).\"}\n# - {\"name\":\"line\",\"datatype\":\"string\",\"description\":\"Line name (e.g. OIII5007). A doublet total has its own name.\"}\n# - {\"name\":\"label\",\"datatype\":\"string\",\"description\":\"Display label of the line.\"}\n# - {\"name\":\"component\",\"datatype\":\"string\",\"description\":\"'narrow' or 'broad'.\"}\n# - {\"name\":\"wave_rest\",\"unit\":\"Angstrom\",\"datatype\":\"float64\",\"description\":\"Rest wavelength (vacuum).\"}\n# - {\"name\":\"wave_obs\",\"unit\":\"um\",\"datatype\":\"float64\",\"description\":\"Observed wavelength of the fitted line.\"}\n# - {\"name\":\"flux\",\"unit\":\"erg / (s cm2)\",\"datatype\":\"float64\",\"description\":\"Line flux.\"}\n# - {\"name\":\"flux_err\",\"unit\":\"erg / (s cm2)\",\"datatype\":\"float64\",\"description\":\"Uncertainty of flux.\"}\n# - {\"name\":\"snr\",\"datatype\":\"float64\",\"description\":\"flux / flux_err.\"}\n# - {\"name\":\"ew_rest\",\"unit\":\"Angstrom\",\"datatype\":\"float64\",\"description\":\"Rest-frame equivalent width. Empty when the continuum is undetected (flags bit 128).\"}\n# - {\"name\":\"ew_rest_err\",\"unit\":\"Angstrom\",\"datatype\":\"float64\",\"description\":\"Uncertainty of ew_rest.\"}\n# - {\"name\":\"cont\",\"unit\":\"erg / (s cm2 Angstrom)\",\"datatype\":\"float64\",\"description\":\"Continuum flux density at the line.\"}\n# - {\"name\":\"cont_err\",\"unit\":\"erg / (s cm2 Angstrom)\",\"datatype\":\"float64\",\"description\":\"Uncertainty of cont.\"}\n# - {\"name\":\"dv\",\"unit\":\"km / s\",\"datatype\":\"float64\",\"description\":\"Velocity offset of the line relative to the fit's z_used.\"}\n# - {\"name\":\"dv_err\",\"unit\":\"km / s\",\"datatype\":\"float64\",\"description\":\"Uncertainty of dv. Empty when dv was fixed.\"}\n# - {\"name\":\"sigma_v\",\"unit\":\"km / s\",\"datatype\":\"float64\",\"description\":\"Intrinsic velocity dispersion of the line.\"}\n# - {\"name\":\"sigma_v_err\",\"unit\":\"km / s\",\"datatype\":\"float64\",\"description\":\"Uncertainty of sigma_v. Empty when sigma_v was fixed.\"}\n# - {\"name\":\"sigma_lsf_kms\",\"unit\":\"km / s\",\"datatype\":\"float64\",\"description\":\"Instrumental dispersion (line-spread function) at the line.\"}\n# - {\"name\":\"flags\",\"datatype\":\"int64\",\"description\":\"Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).\"}\n# - {\"name\":\"complex\",\"datatype\":\"int64\",\"description\":\"Index of the group of lines fitted together that this line belongs to, within its spectrum's fit.\"}\n# - {\"name\":\"blend_into\",\"datatype\":\"string\",\"description\":\"Name of the line this one is folded into when unresolved (flags bit 2).\"}\n# - {\"name\":\"tied_to\",\"datatype\":\"string\",\"description\":\"Name of the line this one's kinematics are tied to.\"}\n# - {\"name\":\"members\",\"datatype\":\"string\",\"description\":\"For a doublet total: the two lines it was built from.\"}\n# - {\"name\":\"chi2\",\"datatype\":\"float64\",\"description\":\"Chi-squared of the line's complex (repeats on every line of the complex).\"}\n# - {\"name\":\"dof\",\"datatype\":\"int64\",\"description\":\"Degrees of freedom of the line's complex.\"}\n# - {\"name\":\"npix\",\"datatype\":\"int64\",\"description\":\"Number of pixels in the line's complex.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"lines\"}\n# schema: astropy-2.0\nspectrum_id,spectrum_name,object_name,line,label,component,wave_rest,wave_obs,flux,flux_err,snr,ew_rest,ew_rest_err,cont,cont_err,dv,dv_err,sigma_v,sigma_v_err,sigma_lsf_kms,flags,complex,blend_into,tied_to,members,chi2,dof,npix\n5,s5,,NeV3426,,,3426.864,,-9.48691542801169e-21,,,,,,,,,,,,160,,,,,,,\n5,s5,,Ha,H\u03b1,,6564.6,,4.2e-20,2.5e-21,16.8,,,,,,,,,,0,,,,,,,\n6,s6,,OIII5007,,,5008.24,,1,,,,,,,,,,,,,,,,,,,\n6,s6,,unplaced,,,,,2,,,,,,,,,,,,,,,,,,,\n"
+ },
+ "mosaics": {
+  "from": "manifest",
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the mosaic.\"}\n# - {\"name\":\"tile\",\"datatype\":\"string\",\"description\":\"Tile of the field the mosaic covers ('full': the whole field).\"}\n# - {\"name\":\"filter\",\"datatype\":\"string\",\"description\":\"Filter of the mosaic.\"}\n# - {\"name\":\"pixel_scale\",\"datatype\":\"string\",\"description\":\"Pixel scale of the mosaic (e.g. 30mas).\"}\n# - {\"name\":\"epoch\",\"datatype\":\"string\",\"description\":\"Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs.\"}\n# - {\"name\":\"sci_path\",\"datatype\":\"string\",\"description\":\"Path of the science image (files.path).\"}\n# - {\"name\":\"err_path\",\"datatype\":\"string\",\"description\":\"Path of the uncertainty image (files.path).\"}\n# - {\"name\":\"wht_path\",\"datatype\":\"string\",\"description\":\"Path of the weight image (files.path).\"}\n# - {\"name\":\"srcmask_path\",\"datatype\":\"string\",\"description\":\"Path of the source mask (files.path).\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the mosaic's files together, as they download.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"mosaics\"}\n# schema: astropy-2.0\nfield,tile,filter,pixel_scale,epoch,sci_path,err_path,wht_path,srcmask_path,size_bytes\ncosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,,5400000000\ncosmos,full,f444w,30mas,ep04,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz,,,,1000\n"
  }
 }

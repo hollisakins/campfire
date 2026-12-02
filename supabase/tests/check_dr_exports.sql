@@ -181,6 +181,18 @@ BEGIN
   IF n <> (SELECT count(*) FROM nircam_images WHERE field = fld AND deploy_status = 'published') OR n = 0 THEN
     RAISE EXCEPTION 'nircam member partition has % rows', n;
   END IF;
+  -- a mosaic's file says which mosaic it is (the mosaics table is built from these); no other file does
+  SELECT count(*) INTO bad FROM dr_export_rows(ftag, 'manifest', 'nircam/' || fld, NULL, 10000) r
+    LEFT JOIN dr_nircam_images i ON i.tag = ftag AND i.file_path = r.row_json->>'storage_key'
+   WHERE (i.id IS NULL) <> NOT (r.row_json ? 'extension')
+      OR (i.id IS NOT NULL AND (r.row_json->>'tile' IS DISTINCT FROM i.tile OR r.row_json->>'filter' IS DISTINCT FROM i.filter
+                                OR r.row_json->>'pixel_scale' IS DISTINCT FROM i.pixel_scale
+                                OR r.row_json->>'extension' IS DISTINCT FROM i.extension
+                                OR r.row_json->>'epoch' IS DISTINCT FROM i.epoch));
+  IF bad <> 0 THEN RAISE EXCEPTION '% manifest rows carry the wrong mosaic identity', bad; END IF;
+  IF EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'manifest', 'public', NULL, 10000) r WHERE r.row_json ? 'extension') THEN
+    RAISE EXCEPTION 'a spectrum file carries a mosaic identity';
+  END IF;
   -- The 'public' partition is what a reader holding every public program
   -- sees: the live scoped sync for those programs, one row per id.
   pub := dr_public_programs('DR-seed');

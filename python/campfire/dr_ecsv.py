@@ -41,10 +41,12 @@ def table_name(stream: str) -> str:
     return (schema().get(stream) or {}).get('name') or stream
 
 
-def derived_tables(stream: str) -> list[str]:
+def derived_tables(stream: str, model: str | None = None) -> list[str]:
     """The tables built from *stream*'s rows besides its own (``lines`` from
-    ``line_fits``)."""
-    return [k for k, v in schema().items() if isinstance(v, dict) and v.get('from') == stream]
+    ``line_fits``, ``mosaics`` from the file list), those of *model* when given."""
+    keep = None if model is None else json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))['_models'][model]['tables']
+    return [k for k, v in schema().items() if isinstance(v, dict) and v.get('from') == stream
+            and (keep is None or k in keep)]
 
 
 def _explode(spec: dict, rows: list[dict]) -> list[dict]:
@@ -62,6 +64,26 @@ def _explode(spec: dict, rows: list[dict]) -> list[dict]:
             entry = entries[k] if isinstance(entries[k], dict) else {}
             out.append({**entry, **{c: r.get(c) for c in ex.get('carry') or []}, ex['key']: k})
     return out
+
+
+def _group(spec: dict, rows: list[dict]) -> list[dict]:
+    """One row per distinct ``group.by`` values of the rows matching
+    ``group.where``: the ``by`` columns, ``<spread value>_<field>`` for each
+    row of the group, and the ``sum`` columns added up. Sorted by the ``by``
+    values (missing first)."""
+    g = spec['group']
+    out: dict[tuple, dict] = {}
+    for r in rows:
+        if any(r.get(k) != v for k, v in (g.get('where') or {}).items()):
+            continue
+        key = tuple(r.get(c) if r.get(c) != '' else None for c in g['by'])      # '' is a missing value
+        row = out.setdefault(key, {**dict(zip(g['by'], key)), **{c: 0 for c in g.get('sum') or []}})
+        if r.get(g['spread']) is not None:
+            for f in g['fields']:
+                row[f"{r[g['spread']]}_{f}"] = r.get(f)
+        for c in g.get('sum') or []:
+            row[c] += int(r.get(c) or 0)
+    return [out[k] for k in sorted(out, key=lambda k: tuple((v is not None, v or '') for v in k))]
 
 
 def format_number(x) -> str:
@@ -160,6 +182,8 @@ def table_values(stream: str, rows: list[dict]) -> tuple[list[dict], list[list]]
     spec = schema().get(stream) or {'columns': []}
     if spec.get('explode'):
         rows = _explode(spec, rows)
+    if spec.get('group'):
+        rows = _group(spec, rows)
     columns = _columns(spec)
     wide = spec.get('wide')
     known = {c['get'][0] for c in columns} | set(spec.get('drop') or []) | ({wide['path'][0]} if wide else set())
@@ -200,8 +224,7 @@ def _json(v) -> str:
 def data_model_of(stream: str) -> str | None:
     """``<model>/<version>`` of the first data model that lists *stream*'s table."""
     for name, m in (json.loads(SCHEMA_PATH.read_text(encoding='utf-8')).get('_models') or {}).items():
-        key = (schema().get(stream) or {}).get('from') or stream
-        if stream in m['tables'] or key in m['tables']:
+        if stream in m['tables']:
             return f"{name}/{m['version']}"
     return None
 
@@ -245,9 +268,11 @@ def data_model_markdown(model: str) -> str:
     carries it (``docs/data-model.md`` of the bundle)."""
     models = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))['_models']
     m = models[model]
-    tables = [k for k, v in schema().items() if k in m['tables'] or v.get('from') in m['tables']]
+    tables = [k for k in schema() if k in m['tables']]
     out = [f"# Data model: {model}/{m['version']}", '',
-           'Every table of the release, as ECSV (`tables/<table>.ecsv`). An empty field is a missing value. '
+           'Every table of the release, as ECSV and FITS (`tables/<table>.ecsv`, `tables/<table>.fits`). '
+           'In the ECSV an empty field is a missing value; in the FITS a missing float is NaN, a missing '
+           'integer the column\'s TNULL, a missing boolean the null of a FITS logical. '
            'A list is a comma-separated string. Tables join on the columns named in each description.', '']
     for key in tables:
         spec = schema()[key]
@@ -278,7 +303,7 @@ def data_model_json(model: str) -> dict:
     """The data model as data: ``{model, version, tables: {name: declaration}}``,
     the declarations of ``dr_tables.json`` for the tables of *model*."""
     m = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))['_models'][model]
-    tables = {v['name']: v for k, v in schema().items() if k in m['tables'] or v.get('from') in m['tables']}
+    tables = {v['name']: v for k, v in schema().items() if k in m['tables']}
     return {'model': model, 'version': m['version'], 'tables': tables}
 
 
