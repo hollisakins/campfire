@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { CATALOGUE, CORRELATIONS, OPS_BY_TYPE, TREE_TABLES } from './catalogue';
 import { describeNode, encodeConditions, parseConditions, rerootNodes, validateNode, type TreeNode } from './tree';
 import { activeLinesOf, distanceReferenceOf, filterNodes, legacyNodes, liftConditions, measurementColumnParams, normalizeFilters } from './legacy';
-import { displayParams, selectionParams } from './selection';
+import { displayParams, selectionParams, sortParams } from './selection';
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { isValidSortColumn } from '@/lib/actions/spectra-types';
 import { filtersToURLParams, parseFiltersFromURL, parseSortingFromURL } from '@/lib/utils/url-params';
@@ -318,5 +318,13 @@ describe('the one selection path', () => {
     // an unknown line never reaches an RPC
     expect('p_line' in displayParams({ line: 'NOPE' }, 'objects')).toBe(false);
     expect(displayParams(DEFAULT_FILTERS, 'spectra')).toEqual({});
+  });
+
+  it('orders the queue and prev / next as the table: the reference position always, the window only for its sort', () => {
+    // the default sort turns into distance on the RPC side, as in the table
+    expect(sortParams(everything, 'objects', 'object_id')).toEqual({ p_coord_ra: 150, p_coord_dec: 2, p_radius_degrees: 180 });
+    expect(sortParams(everything, 'objects', 'line_snr')).toMatchObject({ p_line: 'OIII5007', p_line_snr_min: 5, p_coord_ra: 150 });
+    expect(sortParams(everything, 'objects', 'line_snr')).not.toHaveProperty('p_band');
+    expect(sortParams({ ...DEFAULT_FILTERS, band: 'f444w' }, 'objects', 'redshift')).toEqual({});
   });
 });

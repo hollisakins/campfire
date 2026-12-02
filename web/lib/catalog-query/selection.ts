@@ -75,19 +75,22 @@ const SORT_KEYS: Record<string, string[]> = {
   line_snr: PILL_LINE,
   band_mag: PILL_BAND,
   band_snr: PILL_BAND,
-  distance: ['p_coord_ra', 'p_coord_dec', 'p_radius_degrees'],
 };
+// always sent: with a reference position the RPCs turn the default order
+// into distance, as the table does
+const REFERENCE = ['p_coord_ra', 'p_coord_dec', 'p_radius_degrees'];
 
 /**
  * The display knobs a consumer that shows no measurement column needs for
- * its order alone (the inspection queue, prev / next): the ones
- * `sortColumn` reads, nothing else. Sending the line / band window
- * otherwise only makes the RPC re-run a filter the ids already applied.
+ * its order alone (the inspection queue, prev / next): the reference
+ * position and the ones `sortColumn` reads, nothing else. Sending the line /
+ * band window otherwise only makes the RPC re-run a filter the ids already
+ * applied.
  */
 export function sortParams(filters: Partial<FilterOptions> | undefined, root: TreeRoot, sortColumn: string): Record<string, unknown> {
   const prefix = /^(line_snr|band_mag|band_snr):/.exec(sortColumn)?.[1];
-  const keys = prefix === 'line_snr' ? ['p_line_columns', 'p_line_include_stale']
+  const keys = [...REFERENCE, ...(prefix === 'line_snr' ? ['p_line_columns', 'p_line_include_stale']
     : prefix ? ['p_band_columns']
-    : SORT_KEYS[sortColumn] ?? [];
+    : SORT_KEYS[sortColumn] ?? [])];
   return Object.fromEntries(Object.entries(displayParams(filters, root)).filter(([k]) => keys.includes(k)));
 }
