@@ -84,6 +84,11 @@ SELECT (SELECT storage_key FROM spec WHERE i = 1) AS s1,
        (SELECT storage_key FROM js WHERE i = 1) AS j1,
        (SELECT storage_key FROM js WHERE i = 2) AS j2,
        (SELECT storage_key FROM js WHERE i = 3) AS j3;
+-- the pool a member's copy belongs to (public/ when its program is public at the freeze)
+CREATE FUNCTION pg_temp.zzz_pool(p_key text) RETURNS text LANGUAGE sql AS $f$
+  SELECT dr_member_pool(m.program_slug, dr_public_programs('DR-seed')) FROM dr_manifest m
+   WHERE m.tag = 'DR-seed' AND m.storage_key = p_key
+$f$;
 -- the seed's registry rows carry no science hash; give the two FITS one each
 UPDATE dr_manifest m SET science_hash = 'sha256:' || repeat(CASE WHEN m.storage_key = p.s1 THEN '1' ELSE '2' END, 64)
 FROM zzz_pick p WHERE m.tag = 'DR-seed' AND m.storage_key IN (p.s1, p.s2);
@@ -93,7 +98,7 @@ DECLARE
   p zzz_pick%ROWTYPE;
   n int; n2 int; got text; r record; res jsonb;
   obs_prefix text;
-  prev_key text := 'archive/' || repeat('c', 64) || '/products/nirspec/prev/prev_spec.fits';
+  prev_key text := pg_temp.zzz_pool((SELECT s2 FROM zzz_pick)) || '/' || repeat('c', 64) || '/products/nirspec/prev/prev_spec.fits';
   ret_key text;
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -210,8 +215,33 @@ BEGIN
   IF got NOT LIKE 'ERR: a stamped member needs the sha256%' THEN RAISE EXCEPTION 'stamp without hash accepted: %', got; END IF;
   got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": %s, "state": "stamped", "archive_key": "archive/x", "stamped_hash": "sha256:%s", "registry": {}}]')$q$, to_jsonb(p.j1), to_jsonb(pg_temp.zzz_ch(p.j1)), repeat('e', 64)));
   IF got NOT LIKE 'ERR: only NIRSpec FITS finals are stamped%' THEN RAISE EXCEPTION 'json stamp accepted: %', got; END IF;
-  got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": %s, "state": "copied", "archive_key": "archive/nowhere"}]')$q$, to_jsonb(p.j1), to_jsonb(pg_temp.zzz_ch(p.j1))));
-  IF got NOT LIKE 'ERR: archive object archive/nowhere is not registered%' THEN RAISE EXCEPTION 'unregistered archive object accepted: %', got; END IF;
+  got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": %s, "state": "copied", "archive_key": %s}]')$q$, to_jsonb(p.j1), to_jsonb(pg_temp.zzz_ch(p.j1)), to_jsonb(pg_temp.zzz_pool(p.j1) || '/nowhere')));
+  IF got NOT LIKE 'ERR: archive object %/nowhere is not registered%' THEN RAISE EXCEPTION 'unregistered archive object accepted: %', got; END IF;
+
+  -- The two pools. public/ is served signed out: a file of a program that is
+  -- not public at the freeze is refused there, and a public file is refused
+  -- anywhere else. dr_bytes_pending names each member's pool.
+  DECLARE
+    k_pub text; k_prop text;
+  BEGIN
+    SELECT m.storage_key INTO k_pub FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.byte_state = 'pending'
+       AND m.program_slug = ANY (dr_public_programs('DR-seed')) ORDER BY m.storage_key LIMIT 1;
+    SELECT m.storage_key INTO k_prop FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.byte_state = 'pending'
+       AND NOT m.program_slug = ANY (dr_public_programs('DR-seed')) ORDER BY m.storage_key LIMIT 1;
+    IF k_pub IS NULL OR k_prop IS NULL THEN RAISE EXCEPTION 'seed: DR-seed needs a public and a proprietary pending member'; END IF;
+    IF pg_temp.zzz_pool(k_pub) <> 'public' OR pg_temp.zzz_pool(k_prop) <> 'archive'
+       OR dr_member_pool(NULL, dr_public_programs('DR-seed')) <> 'public' THEN
+      RAISE EXCEPTION 'member pools wrong';
+    END IF;
+    IF EXISTS (SELECT 1 FROM dr_bytes_pending('DR-seed', NULL, 2000) pp WHERE pp.pool IS DISTINCT FROM pg_temp.zzz_pool(pp.storage_key)) THEN
+      RAISE EXCEPTION 'dr_bytes_pending names the wrong pool';
+    END IF;
+    got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": %s, "state": "copied", "archive_key": "public/x", "registry": {}}]')$q$, to_jsonb(k_prop), to_jsonb(pg_temp.zzz_ch(k_prop))));
+    IF got NOT LIKE 'ERR: % is not public at the freeze of DR-seed: its copy cannot be under public/%' THEN RAISE EXCEPTION 'proprietary file accepted under public/: %', got; END IF;
+    got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": %s, "state": "copied", "archive_key": "archive/x", "registry": {}}]')$q$, to_jsonb(k_pub), to_jsonb(pg_temp.zzz_ch(k_pub))));
+    IF got NOT LIKE 'ERR: % is public at the freeze of DR-seed: its copy belongs under public/%' THEN RAISE EXCEPTION 'public file accepted under archive/: %', got; END IF;
+    IF EXISTS (SELECT 1 FROM storage_objects WHERE storage_key IN ('public/x', 'archive/x')) THEN RAISE EXCEPTION 'a refused mark registered an object'; END IF;
+  END;
   -- an outcome for another freeze generation's bytes is refused (Codex on #601)
   got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": "sha256:%s", "state": "failed"}]')$q$, to_jsonb(p.j1), repeat('9', 64)));
   IF got NOT LIKE 'ERR: outcome for % is for content % but the member froze%' THEN RAISE EXCEPTION 'cross-generation mark accepted: %', got; END IF;
@@ -233,14 +263,14 @@ DO $$
 DECLARE
   p zzz_pick%ROWTYPE;
   res jsonb; n int; part text; got text;
-  s1_key text := 'archive/' || repeat('f', 64) || '/stamped/s1_spec.fits';
+  s1_key text := pg_temp.zzz_pool((SELECT s1 FROM zzz_pick)) || '/' || repeat('f', 64) || '/stamped/s1_spec.fits';
   j1_key text;
-  prev_key text := 'archive/' || repeat('c', 64) || '/products/nirspec/prev/prev_spec.fits';
+  prev_key text := pg_temp.zzz_pool((SELECT s2 FROM zzz_pick)) || '/' || repeat('c', 64) || '/products/nirspec/prev/prev_spec.fits';
   events_before int;
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   SELECT * INTO p FROM zzz_pick;
-  j1_key := 'archive/' || substr((SELECT content_hash FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1), 8) || '/' || substr(p.j1, 6);
+  j1_key := pg_temp.zzz_pool(p.j1) || '/' || substr((SELECT content_hash FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1), 8) || '/' || substr(p.j1, 6);
 
   -- every export file built and ready first
   PERFORM dr_export_begin('DR-seed');
@@ -361,11 +391,11 @@ BEGIN
     RAISE EXCEPTION 'fixture: s3 should have no science hash';
   END IF;
   res := pg_temp.zzz_mark('DR-seed', jsonb_build_array(
-    jsonb_build_object('storage_key', p.s3, 'content_hash', pg_temp.zzz_ch(p.s3), 'state', 'stamped', 'archive_key', 'archive/' || repeat('7', 64) || '/s3_spec.fits',
+    jsonb_build_object('storage_key', p.s3, 'content_hash', pg_temp.zzz_ch(p.s3), 'state', 'stamped', 'archive_key', pg_temp.zzz_pool(p.s3) || '/' || repeat('7', 64) || '/s3_spec.fits',
                        'stamped_hash', 'sha256:' || repeat('7', 64), 'science_hash', 'sha256:' || repeat('3', 64),
                        'registry', jsonb_build_object('size_bytes', 10))));
   IF (SELECT science_hash FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.s3) <> 'sha256:' || repeat('3', 64)
-     OR (SELECT science_hash FROM storage_objects WHERE storage_key = 'archive/' || repeat('7', 64) || '/s3_spec.fits') <> 'sha256:' || repeat('3', 64)
+     OR (SELECT science_hash FROM storage_objects WHERE storage_key = pg_temp.zzz_pool(p.s3) || '/' || repeat('7', 64) || '/s3_spec.fits') <> 'sha256:' || repeat('3', 64)
      -- and on the live registry row the next freeze reads (Codex on #601)
      OR (SELECT science_hash FROM storage_objects WHERE storage_key = p.s3 AND root = 'live') IS DISTINCT FROM 'sha256:' || repeat('3', 64) THEN
     RAISE EXCEPTION 'computed science hash not persisted';
@@ -382,7 +412,7 @@ BEGIN
   -- ------------------------------------------------------------------ 4.
   res := pg_temp.zzz_mark('DR-seed', (
     SELECT jsonb_agg(jsonb_build_object('storage_key', m.storage_key, 'content_hash', m.content_hash, 'state', 'copied',
-                                        'archive_key', 'archive/' || md5(m.storage_key) || md5(m.storage_key) || '/' || substr(m.storage_key, 6),
+                                        'archive_key', dr_member_pool(m.program_slug, dr_public_programs(m.tag)) || '/' || md5(m.storage_key) || md5(m.storage_key) || '/' || substr(m.storage_key, 6),
                                         'registry', jsonb_build_object('content_type', 'application/octet-stream')))
     FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.byte_state IN ('pending', 'failed')));
   IF res->>'state' <> 'exporting' THEN RAISE EXCEPTION 'every member done but member files pending: expected exporting, got %', res; END IF;

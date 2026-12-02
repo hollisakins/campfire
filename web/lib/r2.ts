@@ -25,7 +25,7 @@ import {
   getBucketNameForBackend,
   type DataBackend,
 } from './storage';
-import { ARCHIVE_ROOT, storageKey, toCanonicalKey, toLegacyKey } from './layout';
+import { archivePool, storageKey, toCanonicalKey, toLegacyKey } from './layout';
 import { createServiceClient } from './supabase/server';
 
 // Max keys per storage_objects lookup. The `.in()` list rides in the request URL,
@@ -46,10 +46,11 @@ function toLegacyKeySafe(key: string): string {
   }
 }
 
-/** True for a content-addressed archive key (`archive/<sha256>/<relpath>`).
- * Archive objects live on OSN only; there is no R2 form to fall back to. */
+/** True for a content-addressed archive key (`archive/<sha256>/<relpath>`, or
+ * the same under the public pool `public/`). Archive objects live on OSN only;
+ * there is no R2 form to fall back to. */
 function isArchiveKey(key: string): boolean {
-  return key.startsWith(`${ARCHIVE_ROOT}/`);
+  return archivePool(key) !== null;
 }
 
 /** The no-registry answer for one key: an archive key stays on OSN under its

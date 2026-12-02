@@ -54,7 +54,7 @@ BEGIN
   c := dr_archive_claim(p_tag);          -- as one archive run
   PERFORM dr_bytes_mark(p_tag, (
     SELECT jsonb_agg(jsonb_build_object('storage_key', m.storage_key, 'content_hash', m.content_hash, 'state', 'copied',
-                                        'archive_key', 'archive/' || md5(m.storage_key) || md5(m.storage_key) || '/' || substr(m.storage_key, 6),
+                                        'archive_key', dr_member_pool(m.program_slug, dr_public_programs(m.tag)) || '/' || md5(m.storage_key) || md5(m.storage_key) || '/' || substr(m.storage_key, 6),
                                         'registry', jsonb_build_object('content_type', 'application/octet-stream')))
     FROM dr_manifest m WHERE m.tag = p_tag AND m.byte_state NOT IN ('copied', 'stamped')), c);
   PERFORM dr_archive_release(p_tag, c);

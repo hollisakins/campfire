@@ -13824,6 +13824,25 @@ GRANT EXECUTE ON FUNCTION public.dr_export_invalidate(text, text, text) TO authe
 --       (dr_derive_state counts every member of the tag);
 --   dr_bytes_summary(tag)   counts and bytes per byte_state (progress / status).
 
+-- The archive pool a release member's copy belongs to: 'public' (the prefix
+-- public/, the only one served signed out) for a file public at the freeze,
+-- 'archive' for everything else. Public at the freeze: a file of a program
+-- whose every frozen spectrum is public (dr_public_programs), or a file with
+-- no program (a field's mosaics and plots; imaging has no proprietary gate).
+CREATE OR REPLACE FUNCTION public.dr_member_pool(p_program_slug text, p_public_programs text[])
+RETURNS text
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE WHEN p_program_slug IS NULL OR p_program_slug = ANY (p_public_programs) THEN 'public' ELSE 'archive' END;
+$$;
+
+COMMENT ON FUNCTION public.dr_member_pool(text, text[]) IS 'The archive pool (public / archive) of a release member, from its program and the programs public at the freeze. The byte pass writes there and dr_bytes_mark enforces it.';
+
+REVOKE ALL ON FUNCTION public.dr_member_pool(text, text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_member_pool(text, text[]) TO service_role;
+
+
 CREATE OR REPLACE FUNCTION public.dr_bytes_pending(
   p_tag text,
   p_after text DEFAULT NULL,
@@ -13840,11 +13859,14 @@ RETURNS TABLE (
   registry jsonb,
   target_collected_at timestamptz,
   page_at timestamptz,
-  known_delivered_hash text
+  known_delivered_hash text,
+  pool text
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+DECLARE
+  v_pub text[] := dr_public_programs(p_tag);
 BEGIN
   PERFORM dr_require_admin();
   IF NOT EXISTS (SELECT 1 FROM dr_releases r WHERE r.tag = p_tag) THEN
@@ -13852,7 +13874,7 @@ BEGIN
   END IF;
   RETURN QUERY
   WITH page AS (
-    SELECT m.* FROM dr_manifest m
+    SELECT m.*, dr_member_pool(m.program_slug, v_pub) AS pool FROM dr_manifest m
     WHERE m.tag = p_tag
       AND m.byte_state IN ('pending', 'failed')
       AND (m.byte_state = 'pending' OR p_include_failed)
@@ -13892,7 +13914,7 @@ BEGIN
          -- healing on an object that predates it (stamped targets carry the tag
          -- in their bytes, so only this tag's own purge could have deleted one)
          (SELECT c.collected_at FROM archive_collections c
-           WHERE c.storage_key = 'archive/' || substr(pg.content_hash, 8) || '/' || substr(pg.storage_key, 6)),
+           WHERE c.storage_key = pg.pool || '/' || substr(pg.content_hash, 8) || '/' || substr(pg.storage_key, 6)),
          -- when this page was handed out (server clock): an outcome built on
          -- it is refused by dr_bytes_mark if a collection deleted its key after
          now(),
@@ -13902,9 +13924,10 @@ BEGIN
          -- the object that hash was taken from)
          (SELECT d.delivered_hash FROM dr_manifest d
            JOIN dr_releases dr ON dr.tag = d.tag AND dr.state IN ('published', 'withdrawn')
-           WHERE d.archive_key = 'archive/' || substr(pg.content_hash, 8) || '/' || substr(pg.storage_key, 6)
+           WHERE d.archive_key = pg.pool || '/' || substr(pg.content_hash, 8) || '/' || substr(pg.storage_key, 6)
              AND d.byte_state = 'copied' AND d.delivered_hash IS NOT NULL
-           LIMIT 1)
+           LIMIT 1),
+         pg.pool
   FROM page pg
   -- the registry row the freeze captured (its metadata survives a redeploy)
   LEFT JOIN storage_objects src ON src.id = pg.registry_id
@@ -13921,7 +13944,9 @@ BEGIN
     SELECT so.* FROM storage_objects so
     WHERE so.root = 'archive' AND so.status = 'archived'
       AND so.content_hash = pg.content_hash AND so.archived_from_key = pg.storage_key
-    ORDER BY so.id
+    -- the copy already in the member's pool first; a public member is copied
+    -- there from a private copy, a private member may point at a public one
+    ORDER BY (so.storage_key LIKE pg.pool || '/%') DESC, so.id
     LIMIT 1
   ) ret ON true
   -- stamped objects another release made from the same science (D-P4-2,
@@ -14029,6 +14054,7 @@ DECLARE
   n_copied int := 0; n_stamped int := 0; n_pending int := 0; n_stale int := 0;
   v_partitions text[] := '{}';
   v_rows int;
+  v_pub text[] := dr_public_programs(p_tag);
 BEGIN
   PERFORM dr_require_admin();
   IF jsonb_typeof(p_results) IS DISTINCT FROM 'array' THEN
@@ -14056,8 +14082,8 @@ BEGIN
     IF v_new IS NULL OR v_new NOT IN ('pending', 'copied', 'stamped', 'failed') THEN
       RAISE EXCEPTION 'invalid byte state % for %', v_new, e->>'storage_key';
     END IF;
-    IF v_new IN ('copied', 'stamped') AND (v_key IS NULL OR v_key NOT LIKE 'archive/%') THEN
-      RAISE EXCEPTION 'a % member needs an archive key under archive/ (%)', v_new, e->>'storage_key';
+    IF v_new IN ('copied', 'stamped') AND (v_key IS NULL OR (v_key NOT LIKE 'archive/%' AND v_key NOT LIKE 'public/%')) THEN
+      RAISE EXCEPTION 'a % member needs an archive key under archive/ or public/ (%)', v_new, e->>'storage_key';
     END IF;
     IF v_new = 'stamped' AND (v_hash IS NULL OR v_hash !~ '^sha256:[0-9a-f]{64}$') THEN
       RAISE EXCEPTION 'a stamped member needs the sha256 of the stamped bytes (%)', e->>'storage_key';
@@ -14083,6 +14109,17 @@ BEGIN
     END IF;
     IF v_new = 'stamped' AND m.product_type NOT IN ('nirspec_spec', 'nirspec_lines') THEN
       RAISE EXCEPTION 'only NIRSpec FITS finals are stamped (% is %)', m.storage_key, m.product_type;
+    END IF;
+    -- The pools. public/ is served signed out, so nothing reaches it that was
+    -- not public at the freeze; and a public file's copy is there and nowhere
+    -- else, or the release's file list would name an address nobody can read.
+    IF v_new IN ('copied', 'stamped') THEN
+      IF v_key LIKE 'public/%' AND dr_member_pool(m.program_slug, v_pub) <> 'public' THEN
+        RAISE EXCEPTION '% is not public at the freeze of %: its copy cannot be under public/', m.storage_key, p_tag;
+      END IF;
+      IF v_key LIKE 'archive/%' AND dr_member_pool(m.program_slug, v_pub) = 'public' THEN
+        RAISE EXCEPTION '% is public at the freeze of %: its copy belongs under public/ (got %)', m.storage_key, p_tag, v_key;
+      END IF;
     END IF;
     -- A science hash the pass computed for a member frozen without one is kept
     -- (member + archive row), so later releases can reuse the stamped object
@@ -15253,7 +15290,7 @@ BEGIN
                               ORDER BY c.collected_at DESC), '[]'::jsonb)
       INTO v_col
       FROM archive_collections c
-     WHERE v_hex IS NOT NULL AND c.storage_key LIKE 'archive/' || v_hex || '/%';
+     WHERE v_hex IS NOT NULL AND (c.storage_key LIKE 'archive/' || v_hex || '/%' OR c.storage_key LIKE 'public/' || v_hex || '/%');
 
     v_out := v_out || jsonb_build_array(jsonb_build_object(
       'sha256', v_sha, 'science_hash', v_sci,

@@ -36,12 +36,12 @@ MANIFEST = [
     {'storage_key': 'data/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits', 'component': 'nirspec', 'program_slug': 'ceers',
      'field': None, 'product_type': 'nirspec_spec', 'spectrum_id': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
      'content_hash': 'sha256:' + 'a' * 64, 'science_hash': 'sha256:' + 'b' * 64, 'size_bytes': len(SPEC), 'byte_state': 'stamped',
-     'archive_key': f"archive/{hashlib.sha256(SPEC).hexdigest()}/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits",
+     'archive_key': f"public/{hashlib.sha256(SPEC).hexdigest()}/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits",
      'stamped_hash': 'sha256:' + hashlib.sha256(SPEC).hexdigest()},
     {'storage_key': 'data/products/nirspec/ceers1/ceers1_prism_clear_7_1d.json', 'component': 'nirspec', 'program_slug': 'ceers',
      'field': None, 'product_type': 'spectrum_1d_json', 'spectrum_id': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
      'content_hash': 'sha256:' + hashlib.sha256(b'{}').hexdigest(), 'science_hash': None, 'size_bytes': 2, 'byte_state': 'copied',
-     'archive_key': f"archive/{hashlib.sha256(b'{}').hexdigest()}/products/nirspec/ceers1/ceers1_prism_clear_7_1d.json",
+     'archive_key': f"public/{hashlib.sha256(b'{}').hexdigest()}/products/nirspec/ceers1/ceers1_prism_clear_7_1d.json",
      'stamped_hash': None},
     {'storage_key': 'data/products/nirspec/ceers1/ceers1_prism_clear_7_zfit.fits', 'component': 'nirspec', 'program_slug': 'ceers',
      'field': None, 'product_type': 'zfit', 'spectrum_id': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
@@ -165,12 +165,12 @@ def test_a_field_bundle_holds_the_fields_file_list():
     key = 'dr/cosmos-v1.3/exports/manifest/nircam_cosmos.jsonl.gz'
     mosaic = {'storage_key': 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz',
               'component': 'nircam/cosmos', 'field': 'cosmos', 'product_type': 'nircam_mosaic', 'content_hash': 'sha256:' + 'd' * 64,
-              'size_bytes': 100, 'byte_state': 'copied', 'archive_key': 'archive/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz',
+              'size_bytes': 100, 'byte_state': 'copied', 'archive_key': 'public/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz',
               'delivered_hash': 'sha256:' + 'e' * 64, 'delivered_size_bytes': 40,
               'tile': 'full', 'filter': 'f444w', 'pixel_scale': '30mas', 'extension': 'sci', 'epoch': None}
     s3.objects[key] = _gz([mosaic, {'storage_key': 'data/products/nircam/cosmos/cosmos_layout.png', 'component': 'nircam/cosmos',
                                     'field': 'cosmos', 'product_type': 'nircam_layout', 'content_hash': 'sha256:' + 'a' * 64,
-                                    'size_bytes': 5, 'byte_state': 'copied', 'archive_key': 'archive/' + 'a' * 64 + '/products/nircam/cosmos/cosmos_layout.png'}])
+                                    'size_bytes': 5, 'byte_state': 'copied', 'archive_key': 'public/' + 'a' * 64 + '/products/nircam/cosmos/cosmos_layout.png'}])
     client.tables['dr_exports'][:] = [{'tag': 'cosmos-v1.3', 'stream': 'manifest', 'partition': 'nircam/cosmos',
                                        'storage_key': key, 'sha256': None, 'rows': 1, 'state': 'ready'}]
     client.tables['dr_docs'][:] = []
@@ -202,15 +202,17 @@ def test_no_bundle_before_the_export_is_complete():
 def test_the_file_list_gives_each_file_a_path_an_address_and_the_checksum_it_downloads_with():
     rows = B.file_rows(MANIFEST + [{'storage_key': 'data/products/nircam/cosmos/f444w/m_sci.fits.gz', 'component': 'nircam/cosmos',
                                     'product_type': 'nircam_mosaic', 'content_hash': 'sha256:' + 'd' * 64, 'size_bytes': 10,
-                                    'byte_state': 'copied', 'archive_key': 'archive/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz'}])
+                                    'byte_state': 'copied', 'archive_key': 'public/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz'}])
     by = {r['path']: r for r in rows}
     assert [r['path'] for r in rows] == sorted(by)                       # sorted by path, the table's key
     spec = by['nirspec/ceers1/ceers1_prism_clear_7_spec.fits']
     # a stamped FITS downloads as its stamped copy: that copy's address and hash, not the hash as reduced
     assert spec['sha256'] == hashlib.sha256(SPEC).hexdigest() and spec['stamped'] is True
-    assert spec['url'] == f"https://download.campfire-jwst.org/archive/{spec['sha256']}/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits"
+    assert spec['url'] == f"https://download.campfire-jwst.org/public/{spec['sha256']}/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits"
     side = by['nirspec/ceers1/ceers1_prism_clear_7_1d.json']
     assert side['sha256'] == hashlib.sha256(b'{}').hexdigest() and side['stamped'] is False
+    # a copy outside the public pool is not served signed out: no address
+    assert B.file_rows([dict(MANIFEST[1], archive_key=MANIFEST[1]['archive_key'].replace('public/', 'archive/', 1))])[0]['url'] is None
     # not archived yet: no address and no checksum
     pending = by['nirspec/ceers1/ceers1_prism_clear_7_zfit.fits']
     assert pending['url'] is None and pending['sha256'] is None

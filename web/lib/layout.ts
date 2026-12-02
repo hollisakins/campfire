@@ -188,6 +188,17 @@ export function storageKey(productType: string, scope: Scope, filename?: string,
  * 'dr' is the local release tree `dr/<tag>/products/<relpath>` (never a cloud key). */
 export type KeyRoot = 'live' | 'archive' | 'dr';
 export const ARCHIVE_ROOT = 'archive';
+/** The archive's second pool, same key shape: `public/<sha256>/<relpath>` holds
+ * the files of public data releases and is the only prefix served signed out
+ * (mirror of keys.PUBLIC_ROOT). */
+export const PUBLIC_ROOT = 'public';
+export type ArchivePool = typeof ARCHIVE_ROOT | typeof PUBLIC_ROOT;
+
+/** Mirror of keys.archive_pool: the pool an archive key is in, or null. */
+export function archivePool(key: string): ArchivePool | null {
+  const head = key.split('/', 1)[0];
+  return key.includes('/') && (head === ARCHIVE_ROOT || head === PUBLIC_ROOT) ? head : null;
+}
 export const DR_ROOT = 'dr';
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -229,6 +240,8 @@ export interface ParsedKey {
   root: KeyRoot;
   /** Archive content hash (64 hex) or the DR tag; null for live. */
   rootId: string | null;
+  /** The pool of an archive key ('archive' or 'public'); absent otherwise. */
+  pool?: ArchivePool;
 }
 
 export function isDrTag(tag: string): boolean {
@@ -361,17 +374,18 @@ export function parseKey(key: string, opts?: { bucket?: Bucket }): ParsedKey {
   // Content-addressed archive: archive/<sha256 hex>/<relpath> (P1). The relpath
   // is the product's live relpath; the root rides on the result and every
   // rebuild goes through keyForParsed.
-  if (key.startsWith(`${ARCHIVE_ROOT}/`)) {
+  const pool = archivePool(key);
+  if (pool) {
     const seg = key.split('/');
     if (seg.length < 3 || !SHA256_HEX.test(seg[1])) {
-      throw new LayoutError(`unrecognized storage key '${key}' (archive/<sha256>/<relpath> expected)`);
+      throw new LayoutError(`unrecognized storage key '${key}' (${pool}/<sha256>/<relpath> expected)`);
     }
     const inner = parseRelpath(seg.slice(2).join('/'));
     if (inner.root !== 'live') throw new LayoutError(`unrecognized storage key '${key}' (nested roots)`);
     if (!isArchivable(inner.productType)) {
       throw new LayoutError(`unrecognized storage key '${key}' ('${inner.productType}' is not archivable)`);
     }
-    return { ...inner, root: 'archive', rootId: seg[1] };
+    return { ...inner, root: 'archive', rootId: seg[1], pool };
   }
   // Canonical 'data/' key: relpath (mirrored products) or 'data/' + legacy-form
   // prefix (key-only products like photometry, with no local relpath to mirror).
@@ -450,7 +464,9 @@ export function toCanonicalKey(key: string, opts?: { bucket?: Bucket }): string 
 /** Archive key for one object: `archive/<sha256 hex>/<relpath>` (mirror of
  * keys.archive_key). Only mirrored cloud products (NIRSpec finals and sidecars,
  * NIRCam mosaics) can be archived. */
-export function archiveKey(productType: string, scope: Scope, filename: string | undefined, contentHash: string): string {
+export function archiveKey(
+  productType: string, scope: Scope, filename: string | undefined, contentHash: string, pool: ArchivePool = ARCHIVE_ROOT,
+): string {
   const s = get(productType);
   if (!isArchivable(productType)) {
     throw new LayoutError(`product '${productType}' cannot be archived (not a mirrored data-bucket cloud product)`);
@@ -459,7 +475,7 @@ export function archiveKey(productType: string, scope: Scope, filename: string |
   const hex = archiveHex(contentHash);
   let fname = resolveFilename(s, scope, filename);
   if (s.compressedSuffixes.some((sfx) => fname.endsWith(sfx))) fname = `${fname}.gz`;
-  return `${ARCHIVE_ROOT}/${hex}/${relDir(s, scope)}/${fname}`;
+  return `${pool}/${hex}/${relDir(s, scope)}/${fname}`;
 }
 
 /** Rebuild the storage key a ParsedKey came from, honouring its root: live →
@@ -469,7 +485,7 @@ export function keyForParsed(pk: ParsedKey, scheme: KeyScheme = 'canonical'): st
   if (pk.root === 'live') return storageKey(pk.productType, pk.scope, pk.filename, scheme);
   if (pk.root === 'archive') {
     if (!pk.rootId) throw new LayoutError('archive ParsedKey without a content hash cannot be rebuilt');
-    return archiveKey(pk.productType, pk.scope, pk.filename, pk.rootId);
+    return archiveKey(pk.productType, pk.scope, pk.filename, pk.rootId, pk.pool ?? ARCHIVE_ROOT);
   }
   throw new LayoutError(`a '${pk.root}' path has no storage key`);
 }

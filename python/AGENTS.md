@@ -93,6 +93,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - A release has one scope: the NIRSpec catalog, or one NIRCam field. Its stored
   tag is `<field>-<version>` / `nirspec-<version>`; name it from `scope` / `field` /
   `version_label` (`dr.release_label`), never by parsing the tag.
+- The archive has two pools, `public/<sha256>/…` and `archive/<sha256>/…`.
+  `public/` is served signed out: only the byte pass writes there, only a file
+  public at the freeze (`dr_member_pool`; `dr_bytes_mark` refuses anything
+  else), and a public file's copy is nowhere else. Never write under `public/`
+  from another path, and never move a file out of it.
 - A mosaic manifest is never uploaded on its own hash (its timestamp changes on
   every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule.
 - `dr retire` collects archive objects with no tag. Passing the tag would leave

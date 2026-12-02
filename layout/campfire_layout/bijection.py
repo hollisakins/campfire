@@ -41,6 +41,8 @@ class ParsedKey:
     root: str = ROOT_LIVE
     #: The archive content hash (64 hex) or the DR tag; None for live.
     root_id: Optional[str] = None
+    #: The pool of an archive key (``'archive'`` or ``'public'``); None otherwise.
+    pool: Optional[str] = None
 
     @property
     def is_live(self) -> bool:
@@ -239,17 +241,17 @@ def parse_key(key: str, *, bucket: Optional[str] = None) -> ParsedKey:
     # Content-addressed archive: archive/<sha256 hex>/<relpath>. The relpath is
     # the product's live relpath, so parsing is delegated; the root is kept on
     # the result and every rebuild goes through key_for_parsed.
-    if key.startswith(_keys.ARCHIVE_ROOT + "/"):
+    if _keys.archive_pool(key) is not None:
         seg = key.split("/")
         if len(seg) < 3 or not _keys._SHA256_HEX.match(seg[1]):
-            raise LayoutError(f"unrecognized storage key '{key}' (archive/<sha256>/<relpath> expected)")
+            raise LayoutError(f"unrecognized storage key '{key}' ({seg[0]}/<sha256>/<relpath> expected)")
         inner = parse_relpath("/".join(seg[2:]))
         if inner.root != ROOT_LIVE:
             raise LayoutError(f"unrecognized storage key '{key}' (nested roots)")
         if not products.is_archivable(inner.product_type):
             raise LayoutError(f"unrecognized storage key '{key}' ('{inner.product_type}' is not archivable)")
         return ParsedKey(inner.product_type, inner.scope, inner.filename,
-                         root=ROOT_ARCHIVE, root_id=seg[1])
+                         root=ROOT_ARCHIVE, root_id=seg[1], pool=seg[0])
 
     # Canonical data-bucket key: 'data/' + relpath (mirrored products), or
     # 'data/' + legacy-form prefix (key-only products like photometry, which have
@@ -333,7 +335,8 @@ def key_for_parsed(pk: ParsedKey, *, scheme: KeyScheme = KeyScheme.CANONICAL) ->
     if pk.root == ROOT_ARCHIVE:
         if not pk.root_id:
             raise LayoutError("archive ParsedKey without a content hash cannot be rebuilt")
-        return _keys.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=pk.root_id)
+        return _keys.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=pk.root_id,
+                                 pool=pk.pool or _keys.ARCHIVE_ROOT)
     raise LayoutError(f"a '{pk.root}' path has no storage key")
 
 

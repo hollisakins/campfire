@@ -1,8 +1,9 @@
 """Archive tooling: collection of unreferenced objects (`campfire archive gc`)
 and the delete-then-collect step `campfire dr purge` shares with it.
 
-The content-addressed archive (``archive/<sha256>/<relpath>``, registry rows
-with ``root = 'archive'``) holds exactly the files data releases reference. An
+The content-addressed archive (``archive/<sha256>/<relpath>`` and its public
+pool ``public/<sha256>/<relpath>``, registry rows with ``root = 'archive'``)
+holds exactly the files data releases reference. An
 object is referenced by a release when its manifest names it, either as the
 byte pass's copy (``dr_manifest.archive_key``) or as a copy the deploy gate
 retained for a member (the object's ``archived_from_key`` / ``content_hash``
@@ -156,7 +157,7 @@ def delete_archive_objects(s3, bucket: str, keys: list[str]) -> int:
     :class:`CollectError` before the rows are touched.
     """
     for k in keys:
-        if not k.startswith('archive/'):
+        if not k.startswith(('archive/', 'public/')):      # the archive's two pools
             raise CollectError(f"refusing to delete a non-archive key: {k}")
     errors: list[str] = []
     for i in range(0, len(keys), _DELETE_BATCH):

@@ -58,7 +58,8 @@ from .dr_page import asset_name, page_prefix
 PUBLIC_SCOPE = 'public'
 LICENSE_ID = 'CC-BY-4.0'
 LICENSE_URL = 'https://creativecommons.org/licenses/by/4.0/'
-#: Where a release's files download from, signed out: ``<base>/<the release's copy's key>``.
+#: Where a release's files download from, signed out: ``<base>/<the release's
+#: copy's key>``, a key of the archive's public pool (``public/<sha256>/<relpath>``).
 DOWNLOAD_BASE = 'https://download.campfire-jwst.org'
 #: How the client is installed today: from the repository (it is not on PyPI,
 #: and neither is campfire-layout, which it needs).
@@ -137,7 +138,8 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
         size = r.get('delivered_size_bytes')
         out.append({**r,
                     'path': key.removeprefix('data/products/'),
-                    'url': f"{base}/{r['archive_key']}" if r.get('archive_key') else None,
+                    # only the public pool is served signed out
+                    'url': f"{base}/{r['archive_key']}" if (r.get('archive_key') or '').startswith('public/') else None,
                     'size_bytes': size if size is not None else r.get('size_bytes'),
                     'sha256': (sha or '').removeprefix('sha256:') or None,
                     'stamped': stamped})

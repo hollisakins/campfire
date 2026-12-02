@@ -32,7 +32,8 @@ from .bijection import (
     parse_relpath,
     relpath_to_key,
 )
-from .keys import ARCHIVE_ROOT, archive_hex, archive_key, bucket_for, key_prefix, storage_key
+from .keys import (ARCHIVE_POOLS, ARCHIVE_ROOT, PUBLIC_ROOT, archive_hex, archive_key, archive_pool, bucket_for,
+                   key_prefix, repool_key, storage_key)
 from .lifecycle import tree_class
 from .migrate import LayoutMigrator, apply_migration, plan_migration
 from .paths import (
@@ -75,6 +76,7 @@ __all__ = [
     "glob_pattern",
     # keys
     "bucket_for", "key_prefix", "storage_key", "archive_key", "archive_hex", "ARCHIVE_ROOT",
+    "PUBLIC_ROOT", "ARCHIVE_POOLS", "archive_pool", "repool_key",
     # bijection
     "ParsedKey", "parse_key", "parse_relpath", "key_to_relpath", "relpath_to_key",
     "key_for_parsed", "derive_sibling", "is_known_key", "is_readable_key", "is_writable_key",

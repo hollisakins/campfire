@@ -2374,7 +2374,8 @@ def dr_export(tag, as_json, local):
 @click.option("--json", "as_json", is_flag=True, help="Print the report as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
 def dr_archive(tag, obs, field, workers, limit, retry_failed, dry_run, status_only, as_json, local):
-    """Archive the files of a frozen release (P4c): its manifest, under archive/.
+    """Archive the files of a frozen release (P4c): its manifest, under archive/
+    (under public/, the pool served signed out, for a file public at the freeze).
 
     Every file is first verified against the hash recorded at the freeze.
     NIRSpec FITS finals are stamped with CMPFRDR = TAG in the primary header

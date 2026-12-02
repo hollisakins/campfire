@@ -2,8 +2,16 @@
 Data-release byte pass.
 
 ``campfire dr archive --tag T`` makes every member of a frozen release exist
-under ``archive/`` on the data bucket, so the release keeps resolving after the
-live objects are redeployed or removed:
+in the archive on the data bucket, so the release keeps resolving after the
+live objects are redeployed or removed. The archive has two pools with the
+same key shape: ``public/<sha256>/<relpath>`` for a file public at the freeze
+(the only prefix served signed out, where a public release's file list
+points) and ``archive/<sha256>/<relpath>`` for everything else.
+``dr_bytes_pending`` names each member's pool and ``dr_bytes_mark`` enforces
+it. A file that became public since an earlier release archived it is copied
+into the public pool byte for byte (a stamped FITS keeps its stamp); a
+proprietary member may point at a copy already in the public pool. Below,
+``archive/`` stands for the member's pool:
 
 * **NIRSpec FITS finals** (``nirspec_spec``, ``nirspec_lines``) are downloaded,
   verified against the frozen content hash, stamped (``CMPFRDR = '<tag>'`` in
@@ -63,7 +71,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional
 
-from campfire_layout import LayoutError, archive_key, parse_key
+from campfire_layout import ARCHIVE_ROOT, PUBLIC_ROOT, LayoutError, archive_key, archive_pool, parse_key, repool_key
 
 from campfire.transient import retry_transient
 
@@ -371,14 +379,42 @@ def plan_action(row: dict) -> str:
         target = _copy_target(row)
     except LayoutError:
         return 'error'
-    if row.get('source_root') == 'archive' and row['source_key'] == target:
+    if row.get('source_root') == 'archive' and (
+            row['source_key'] == target
+            # a proprietary member whose bytes are already in the public pool points there
+            or (_pool(row) == ARCHIVE_ROOT and row['source_key'] == repool_key(target, PUBLIC_ROOT))):
         return 'reuse-copy'
     return 'copy'
 
 
+def _pool(row: dict) -> str:
+    """The archive pool the member's copy belongs to (``dr_bytes_pending.pool``)."""
+    return row.get('pool') or ARCHIVE_ROOT
+
+
 def _copy_target(row: dict) -> str:
     pk = parse_key(row['storage_key'])
-    return archive_key(pk.product_type, pk.scope, pk.filename, content_hash=row['content_hash'])
+    return archive_key(pk.product_type, pk.scope, pk.filename, content_hash=row['content_hash'], pool=_pool(row))
+
+
+def _into_public(s3, bucket: str, key: str) -> tuple[Optional[str], Optional[int], Optional[str]]:
+    """Copy the archive object *key* into the public pool, byte for byte:
+    ``(public key, size, None)``, or ``(None, None, what is wrong)``. An
+    object already there with the same size is the same object (the key is
+    the hash of its bytes)."""
+    head = _head(s3, bucket, key)
+    if head is None:
+        return None, None, f'{key} is registered but missing from the bucket'
+    size = int(head.get('ContentLength') or 0)
+    target = repool_key(key, PUBLIC_ROOT)
+    there = _head(s3, bucket, target)
+    if there is not None:
+        if int(there.get('ContentLength', -1)) != size:
+            return None, None, f'{target} exists with a different size'
+        return target, size, None
+    s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': key},
+                   CopySourceIfMatch=(head.get('ETag') or '').strip('"'), MetadataDirective='COPY')
+    return target, size, None
 
 
 def process_member(row: dict, *, tag: str, s3, bucket: str,
@@ -425,6 +461,14 @@ def _process_member(row: dict, key: str, action: str, *, tag: str, s3, bucket: s
         problems = []
         for c in cands:
             problem = _check_existing(s3, bucket, c['archive_key'], c.get('size_bytes'))
+            if problem is None and _pool(row) == PUBLIC_ROOT and archive_pool(c['archive_key']) != PUBLIC_ROOT:
+                # stamped while proprietary, public now: the same bytes, copied
+                # into the public pool (the stamp of its first release stays)
+                target, size, problem = _into_public(s3, bucket, c['archive_key'])
+                if problem is None:
+                    return Outcome(key, 'stamped', 'reuse-stamp', archive_key=target, stamped_hash=c['stamped_hash'],
+                                   delivered_hash=c['stamped_hash'], delivered_size_bytes=size,
+                                   registry=_registry(row, size_bytes=size, stored_size_bytes=None), bytes_moved=size)
             if problem is None:
                 return Outcome(key, 'stamped', 'reuse-stamp', archive_key=c['archive_key'],
                                stamped_hash=c['stamped_hash'], delivered_hash=c['stamped_hash'],
@@ -467,7 +511,7 @@ def _stamp_member(row: dict, *, tag: str, s3, bucket: str, verify_science: bool)
             return Outcome(key, 'failed', 'error',
                            error=f'science hash changed by the stamp ({expected} -> {after})')
     pk = parse_key(key)
-    target = archive_key(pk.product_type, pk.scope, pk.filename, content_hash=stamped_hash)
+    target = archive_key(pk.product_type, pk.scope, pk.filename, content_hash=stamped_hash, pool=_pool(row))
     reg = _registry(row, size_bytes=len(stamped), stored_size_bytes=None,
                     content_type=(row.get('registry') or {}).get('content_type') or 'application/fits')
     try:

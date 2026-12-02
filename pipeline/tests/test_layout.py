@@ -134,6 +134,20 @@ def test_archive_keys_parse_read_only(case):
     # The live key is a different object: rebuilding a LIVE parse of the same relpath gives it.
     live = L.parse_relpath(case["relpath"])
     assert live.is_live and L.key_for_parsed(live) == case["live_canonical"]
+    # The public pool: the same key shape under public/, the same object rules.
+    assert pk.pool == "archive" and L.archive_pool(key) == "archive"
+    public = L.repool_key(key, "public")
+    assert public == "public/" + key.split("/", 1)[1] and L.archive_pool(public) == "public"
+    ppk = L.parse_key(public)
+    assert (ppk.root, ppk.root_id, ppk.pool) == (L.ROOT_ARCHIVE, case["root_id"], "public")
+    assert (ppk.product_type, ppk.scope, ppk.filename) == (pk.product_type, pk.scope, pk.filename)
+    assert L.key_for_parsed(ppk) == public and L.repool_key(public, "archive") == key
+    assert L.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=case["root_id"], pool="public") == public
+    assert L.key_to_relpath(public) == case["relpath"]
+    assert L.is_readable_key(public) and not L.is_writable_key(public)
+    with pytest.raises(L.LayoutError):
+        L.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=case["root_id"], pool="live")
+    assert L.archive_pool(case["live_canonical"]) is None and L.archive_pool("public") is None
     assert L.is_readable_key(key) is True and L.is_known_key(key) is True
     assert L.is_writable_key(key) is False
     assert L.is_compressed_key(key) is case["compressed"]

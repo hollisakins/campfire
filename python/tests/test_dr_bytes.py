@@ -1012,3 +1012,62 @@ def test_a_stamped_fits_records_the_size_and_hash_of_the_stamped_copy_and_a_plai
     side = b'{"a": 1}'
     o = B.process_member(_row(JSON_KEY, side, product_type='spectrum_json'), tag=TAG, s3=_s3(**{JSON_KEY: side}), bucket=BUCKET)
     assert o.state == 'copied' and o.delivered_hash is None and 'delivered_hash' not in o.as_result()
+
+
+# ---------------------------------------------------------------------------
+# The two pools: public/ for a file public at the freeze, archive/ otherwise
+# ---------------------------------------------------------------------------
+
+def test_a_public_members_copy_goes_to_the_public_pool_and_a_proprietary_ones_does_not():
+    body = _fits_bytes(1)
+    side = b'{"a": 1}'
+    for pool, prefix in (('public', 'public/'), ('archive', 'archive/'), (None, 'archive/')):
+        extra = {} if pool is None else {'pool': pool}
+        s3 = _s3(**{SPEC_KEY: body, JSON_KEY: side})
+        stamped = B.process_member(_row(SPEC_KEY, body, **extra), tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+        copied = B.process_member(_row(JSON_KEY, side, product_type='spectrum_json', **extra), tag=TAG, s3=s3, bucket=BUCKET)
+        assert (stamped.state, copied.state) == ('stamped', 'copied')
+        assert stamped.archive_key.startswith(prefix) and copied.archive_key.startswith(prefix)
+        assert s3.body(BUCKET, copied.archive_key) == side
+
+
+def test_a_file_that_became_public_is_copied_into_the_public_pool_byte_for_byte():
+    """An earlier release archived it while proprietary (archive/). Public now:
+    the same bytes are copied under public/, a stamped FITS keeping its stamp."""
+    side = b'{"a": 1}'
+    private = B._copy_target(_row(JSON_KEY, side, product_type='spectrum_json'))
+    row = _row(JSON_KEY, side, product_type='spectrum_json', pool='public', source_root='archive', source_key=private)
+    assert B.plan_action(row) == 'copy'
+    s3 = _s3(**{private: side})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy') and o.archive_key == 'public/' + private.split('/', 1)[1]
+    assert s3.body(BUCKET, o.archive_key) == side and o.registry is not None
+    # a stamped FITS: the published release's stamped object, copied as it is
+    body = _fits_bytes(1)
+    stamped = B.stamp_fits(body, 'DR-first')
+    old = 'archive/' + B.sha256_hex(stamped)[7:] + '/products/nirspec/abc_p1/abc_p1_123_prism_spec.fits'
+    row = _row(SPEC_KEY, body, pool='public', source_key='', reuse_archive_key=old,
+               reuse_stamped_hash=B.sha256_hex(stamped), reuse_size_bytes=len(stamped))
+    s3 = _s3(**{old: stamped})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert (o.state, o.action) == ('stamped', 'reuse-stamp')
+    assert o.archive_key == 'public/' + old.split('/', 1)[1] and s3.body(BUCKET, o.archive_key) == stamped
+    assert o.stamped_hash == B.sha256_hex(stamped) and o.registry['size_bytes'] == len(stamped)
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(stamped), len(stamped))
+    # again (a crash after the copy): the object there is found, nothing is rewritten
+    again = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert again.archive_key == o.archive_key and again.bytes_moved == len(stamped)
+    # a private member reuses the same published object where it is
+    o = B.process_member(dict(row, pool='archive'), tag=TAG, s3=_s3(**{old: stamped}), bucket=BUCKET, verify_science=False)
+    assert o.archive_key == old and o.registry is None
+
+
+def test_a_proprietary_member_points_at_a_copy_already_in_the_public_pool():
+    side = b'{"a": 1}'
+    public = B._copy_target(_row(JSON_KEY, side, product_type='spectrum_json', pool='public'))
+    row = _row(JSON_KEY, side, product_type='spectrum_json', pool='archive', source_root='archive', source_key=public)
+    assert B.plan_action(row) == 'reuse-copy'
+    s3 = _s3(**{public: side})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action, o.archive_key) == ('copied', 'reuse-copy', public)
+    assert not any(k.startswith('archive/') for k in s3.keys(BUCKET)) if hasattr(s3, 'keys') else True
