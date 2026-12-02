@@ -54,6 +54,14 @@ Release procedure: edit the `## Unreleased` section below, then run
   `scripts/mosaic_baseline.py` snapshots and compares the arrays of real
   combine runs. Both guard the move of the mosaic machinery into a package
   shared by other imaging instruments.
+- **New `campfire_pipeline.imaging` package for instrument-neutral imaging
+  code.** `geometry`, `manifest`, `mosaic_exp`, `bkgsub` (with
+  `_bkg_kernels`), `flags`, `drizzle`, the `refcat` library and
+  `align/{detect,footprint,histmatch}` move out of `nircam/` unchanged. Each
+  old `campfire_pipeline.nircam.<name>` path stays importable as an alias of
+  the same module object. No logic change: the golden-pixel test is
+  bit-identical. The refcat CLI, `refcat/reference.py` and
+  `align/{solve,apply,dva,tie,tiemap}` stay under `nircam/`.
 - **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
   files instead of Data Lab.** NOIRLab Data Lab's TAP service has been
   accepting queries without running them, so `ls_dr10` queries hung. The new
