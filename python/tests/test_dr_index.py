@@ -209,8 +209,11 @@ class PsqlClient:
     """`client.rpc(name, params).execute().data` over psql, as service role."""
 
     def rpc(self, name, params):
-        args = ', '.join(f"{k} => $cfq${v if isinstance(v, str) else json.dumps(v)}$cfq$::{'text' if isinstance(v, str) else 'jsonb'}"
-                         for k, v in params.items())
+        def literal(v):
+            if isinstance(v, bool) or not isinstance(v, (str, int)):
+                return f"$cfq${json.dumps(v)}$cfq$::jsonb"
+            return f"$cfq${v}$cfq$::text" if isinstance(v, str) else str(int(v))
+        args = ', '.join(f"{k} => {literal(v)}" for k, v in params.items())
         sql = "\\set QUIET on\n" + CLAIMS + f"\\pset tuples_only on\n\\pset format unaligned\nSELECT 'OUT:' || to_json({name}({args}))::text;\n"
 
         def execute():

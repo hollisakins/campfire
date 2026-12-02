@@ -1,0 +1,281 @@
+-- =============================================================================
+-- The snapshot of a release (dr_snapshot_build and its dump / restore), on the
+-- seed's DR-seed (two frozen proprietary programs; user@ holds both, viewer@
+-- neither) -> schema snap_dr_seed.
+-- =============================================================================
+--   1. admin only; a spectroscopy release with frozen rows only;
+--   2. build copies the ten catalog tables without `tag`, every program's
+--      rows, sealed: owned by campfire_release_owner, every write rejected,
+--      SELECT to authenticated and service_role, nothing to anon or the
+--      public SQL reader;
+--   3. each account reads in the snapshot exactly what the frozen tables'
+--      policies show it (the live rules): admin and a member everything, an
+--      account without the proprietary programs the public rows, a share
+--      link nothing;
+--   4. access is decided at the request: a member added later sees their
+--      program, a removed one loses it, a program made public is everyone's;
+--   5. the dump reads every row out (admin only), and a restore from it gives
+--      the same rows under the same rules; a bad dump header is refused;
+--   6. a sealed snapshot is not rebuilt in place; drop removes it.
+-- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_snapshot.sql
+\set ON_ERROR_STOP on
+BEGIN;
+
+INSERT INTO dr_releases (tag, state, scope, field, components, version_label, published_at)
+VALUES ('DR-zzz-sn-empty', 'published', 'nirspec', NULL, '["nirspec"]', 'v9.7', now()),
+       ('zzz-snf-v1', 'published', 'nircam', 'zzz_snf', '["nircam/zzz_snf"]', 'v1', now());
+
+CREATE FUNCTION pg_temp.zzz_as(p_role text, p_uid uuid, p_sql text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', p_role)::text, true);
+  EXECUTE format('SET LOCAL ROLE %I', p_role);
+  EXECUTE p_sql INTO v;
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  RETURN v;
+EXCEPTION WHEN OTHERS THEN
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  RETURN 'ERR: ' || SQLERRM;
+END $$;
+
+CREATE FUNCTION pg_temp.zzz_try(p_sql text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v text;
+BEGIN
+  EXECUTE p_sql INTO v;
+  RETURN coalesce(v, 'ok');
+EXCEPTION WHEN OTHERS THEN
+  RETURN 'ERR: ' || SQLERRM;
+END $$;
+
+-- what an account counts in the seven catalog tables and the file list, in the snapshot or in the frozen tables
+CREATE FUNCTION pg_temp.zzz_counts(p_uid uuid, p_snapshot boolean) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE t text; out text := ''; q text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'manifest'] LOOP
+    q := CASE WHEN p_snapshot THEN format('SELECT count(*)::text FROM snap_dr_seed.%I', t)
+              ELSE format($q$SELECT count(*)::text FROM public.%I WHERE tag = 'DR-seed'$q$, 'dr_' || t) END;
+    out := out || ' ' || t || '=' || pg_temp.zzz_as('authenticated', p_uid, q);
+  END LOOP;
+  RETURN out;
+END $$;
+
+-- every table's rows as one hash
+CREATE FUNCTION pg_temp.zzz_content() RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE t text; h text; out text := '';
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'snap_dr_seed' ORDER BY tablename LOOP
+    EXECUTE format($q$SELECT md5(coalesce(string_agg(x::text, E'\n' ORDER BY x::text), '')) || '/' || count(*) FROM snap_dr_seed.%I x$q$, t) INTO h;
+    out := out || ' ' || t || ':' || h;
+  END LOOP;
+  RETURN out;
+END $$;
+
+CREATE TEMP TABLE zzz_dump (name text, page int, rows jsonb);
+
+DO $$
+DECLARE
+  adm uuid := (SELECT id FROM auth.users WHERE email = 'admin@campfire.dev');
+  usr uuid := (SELECT id FROM auth.users WHERE email = 'user@campfire.dev');
+  vwr uuid := (SELECT id FROM auth.users WHERE email = 'viewer@campfire.dev');
+  lnk uuid := (SELECT user_id FROM user_profiles WHERE is_link_account ORDER BY user_id LIMIT 1);
+  priv text[]; got text; t text; n int; n_priv int; before text; describe jsonb; d jsonb; pg int;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  -- the proprietary programs frozen in DR-seed that user@ holds and viewer@ does not
+  SELECT array_agg(DISTINCT s.program_slug ORDER BY s.program_slug) INTO priv
+  FROM dr_spectra s JOIN programs p ON p.slug = s.program_slug
+  WHERE s.tag = 'DR-seed' AND NOT p.is_public
+    AND EXISTS (SELECT 1 FROM user_program_access a WHERE a.user_id = usr AND a.program_slug = s.program_slug)
+    AND NOT EXISTS (SELECT 1 FROM user_program_access a WHERE a.user_id = vwr AND a.program_slug = s.program_slug);
+  IF priv IS NULL OR lnk IS NULL THEN
+    RAISE EXCEPTION 'the seed should freeze a proprietary program user@ holds and viewer@ does not, and carry a share-link account';
+  END IF;
+
+  -- 1. who and what
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_build('DR-seed')::text$q$);
+  IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'a non-admin built a snapshot: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('zzz-snf-v1')::text$q$);
+  IF got NOT LIKE 'ERR:%no frozen spectra%' THEN RAISE EXCEPTION 'an imaging release got a snapshot: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-zzz-sn-empty')::text$q$);
+  IF got NOT LIKE 'ERR:%no frozen spectra%' THEN RAISE EXCEPTION 'a release without frozen rows got a snapshot: %', got; END IF;
+  IF has_function_privilege('anon', 'public.dr_snapshot_build(text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.dr_snapshot_dump_page(text, text, bigint, integer)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.dr_snapshot_seal_internal(text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.dr_snapshot_prepare(text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon can execute a snapshot function, or authenticated an internal one';
+  END IF;
+  RAISE NOTICE 'OK 1: admin only; a spectroscopy release with frozen rows only';
+
+  -- 2. build
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
+  IF (got::jsonb)->>'schema' <> 'snap_dr_seed' THEN RAISE EXCEPTION 'build: %', got; END IF;
+  IF (SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables WHERE schemaname = 'snap_dr_seed')
+     <> ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations', 'photometry', 'programs', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'the snapshot does not hold the ten catalog tables';
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'snap_dr_seed' AND column_name = 'tag') THEN
+    RAISE EXCEPTION 'a snapshot table kept the tag column';
+  END IF;
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'manifest'] LOOP
+    EXECUTE format($q$SELECT (SELECT count(*) FROM snap_dr_seed.%I) - (SELECT count(*) FROM public.%I WHERE tag = 'DR-seed')$q$, t, 'dr_' || t) INTO n;
+    IF n <> 0 THEN RAISE EXCEPTION 'snapshot table % differs from the frozen rows by % rows', t, n; END IF;
+    -- the same columns as the frozen table, minus tag
+    IF (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'snap_dr_seed' AND table_name = t)
+       IS DISTINCT FROM (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns
+                         WHERE table_schema = 'public' AND table_name = 'dr_' || t AND column_name <> 'tag') THEN
+      RAISE EXCEPTION 'snapshot table % does not carry the frozen table''s columns', t;
+    END IF;
+  END LOOP;
+  SELECT count(*) INTO n_priv FROM snap_dr_seed.spectra WHERE program_slug = ANY (priv);
+  IF n_priv = 0 THEN RAISE EXCEPTION 'the snapshot holds no proprietary spectrum'; END IF;
+  IF (SELECT count(*) FROM snap_dr_seed.programs) <> (SELECT count(DISTINCT program_slug) FROM dr_spectra WHERE tag = 'DR-seed')
+     OR (SELECT count(*) FROM snap_dr_seed.observations) <> (SELECT count(DISTINCT observation) FROM dr_spectra WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'the snapshot''s programs or observations are not those of its spectra';
+  END IF;
+  IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'snap_dr_seed') <> 'campfire_release_owner'
+     OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'snap_dr_seed' AND (tableowner <> 'campfire_release_owner' OR NOT rowsecurity)) THEN
+    RAISE EXCEPTION 'a snapshot table is not owned by campfire_release_owner or has no row-level security';
+  END IF;
+  IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND cmd = 'SELECT' AND roles = '{authenticated}') <> 10
+     OR EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND (cmd <> 'SELECT' OR roles <> '{authenticated}')) THEN
+    RAISE EXCEPTION 'each snapshot table should carry one SELECT policy for authenticated';
+  END IF;
+  FOREACH t IN ARRAY ARRAY['anon', 'campfire_reader'] LOOP
+    IF pg_temp.zzz_as(t, NULL, 'SELECT count(*)::text FROM snap_dr_seed.spectra') NOT LIKE 'ERR:%permission denied%' THEN
+      RAISE EXCEPTION '% can read the snapshot', t;
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM information_schema.role_table_grants g WHERE g.table_schema = 'snap_dr_seed'
+             AND (g.grantee NOT IN ('authenticated', 'service_role', 'campfire_release_owner', 'postgres') OR
+                  (g.grantee IN ('authenticated', 'service_role') AND g.privilege_type <> 'SELECT'))) THEN
+    RAISE EXCEPTION 'the snapshot is granted beyond SELECT to authenticated and service_role';
+  END IF;
+  FOREACH got IN ARRAY ARRAY['UPDATE snap_dr_seed.objects SET redshift = 1', 'DELETE FROM snap_dr_seed.spectra',
+                             'INSERT INTO snap_dr_seed.programs (slug) VALUES (''x'')', 'TRUNCATE snap_dr_seed.lines'] LOOP
+    IF pg_temp.zzz_try(got) NOT LIKE 'ERR:%sealed data release%' THEN RAISE EXCEPTION 'a sealed snapshot table took: %', got; END IF;
+  END LOOP;
+  IF pg_temp.zzz_as('authenticated', adm, 'UPDATE snap_dr_seed.objects SET redshift = 1 RETURNING ''wrote''') NOT LIKE 'ERR:%' THEN
+    RAISE EXCEPTION 'an admin account can write to the snapshot';
+  END IF;
+  IF pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM public.releases WHERE schema_name LIKE 'snap%'$q$) <> '0' THEN
+    RAISE EXCEPTION 'public.releases lists a snapshot schema';
+  END IF;
+  RAISE NOTICE 'OK 2: ten tables, every program''s rows (% proprietary spectra), sealed, SELECT to authenticated and service_role only', n_priv;
+
+  -- 3. each account reads what the frozen tables' policies show it
+  FOREACH t IN ARRAY ARRAY[adm::text, usr::text, vwr::text, lnk::text] LOOP
+    IF pg_temp.zzz_counts(t::uuid, true) <> pg_temp.zzz_counts(t::uuid, false) THEN
+      RAISE EXCEPTION 'account % reads % in the snapshot and % in the frozen tables', t, pg_temp.zzz_counts(t::uuid, true), pg_temp.zzz_counts(t::uuid, false);
+    END IF;
+  END LOOP;
+  IF pg_temp.zzz_counts(usr, true) = pg_temp.zzz_counts(vwr, true) THEN RAISE EXCEPTION 'user@ and viewer@ read the same snapshot'; END IF;
+  IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = ANY (%L)', priv)) <> n_priv::text
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = ANY (%L)', priv)) <> '0'
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.manifest WHERE program_slug = ANY (%L)', priv)) <> '0'
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.programs WHERE slug = ANY (%L)', priv)) <> '0'
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.lines l JOIN snap_dr_seed.spectra s ON s.id = l.spectrum_id WHERE s.program_slug = ANY (%L)', priv)) <> '0' THEN
+    RAISE EXCEPTION 'the proprietary rows are not scoped to their members';
+  END IF;
+  IF pg_temp.zzz_as('authenticated', lnk, 'SELECT (SELECT count(*) FROM snap_dr_seed.objects) + (SELECT count(*) FROM snap_dr_seed.spectra) + (SELECT count(*) FROM snap_dr_seed.manifest) + (SELECT count(*) FROM snap_dr_seed.programs) + (SELECT count(*) FROM snap_dr_seed.observations)') <> '0' THEN
+    RAISE EXCEPTION 'a share-link account reads the snapshot';
+  END IF;
+  RAISE NOTICE 'OK 3: admin, member, non-member and share link read what the live rules show them (programs %)', priv;
+
+  -- 4. access is decided at the request
+  INSERT INTO user_program_access (user_id, program_slug) VALUES (vwr, priv[1]);
+  got := pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', priv[1]));
+  IF got = '0' THEN RAISE EXCEPTION 'a member added after the freeze does not see their program'; END IF;
+  DELETE FROM user_program_access WHERE user_id = vwr AND program_slug = priv[1];
+  DELETE FROM user_program_access WHERE user_id = usr AND program_slug = priv[1];
+  IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', priv[1])) <> '0' THEN
+    RAISE EXCEPTION 'a removed member still sees the program';
+  END IF;
+  UPDATE programs SET is_public = true WHERE slug = priv[1];      -- the embargo ends
+  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', priv[1])) <> got
+     OR pg_temp.zzz_as('anon', NULL, 'SELECT count(*)::text FROM snap_dr_seed.spectra') NOT LIKE 'ERR:%' THEN
+    RAISE EXCEPTION 'a program made public is not every account''s, or the snapshot opened to anon';
+  END IF;
+  UPDATE programs SET is_public = false WHERE slug = priv[1];
+  INSERT INTO user_program_access (user_id, program_slug) VALUES (usr, priv[1]);
+  RAISE NOTICE 'OK 4: a member added later sees the program, a removed one loses it, a public program is every account''s';
+
+  -- 5. dump and restore
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_describe('DR-seed')::text$q$);
+  IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'a non-admin described the snapshot: %', left(got, 80); END IF;
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_dump_page('DR-seed', 'spectra', 0, 10)::text$q$);
+  IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'a non-admin dumped the snapshot: %', left(got, 80); END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_dump_page('DR-seed', 'pg_class', 0, 10)::text$q$);
+  IF got NOT LIKE 'ERR:%no table%' THEN RAISE EXCEPTION 'a dump of an undeclared table: %', left(got, 80); END IF;
+  describe := dr_snapshot_describe('DR-seed');
+  before := pg_temp.zzz_content();
+  FOR d IN SELECT value FROM jsonb_array_elements(describe) LOOP
+    pg := 0;
+    LOOP
+      INSERT INTO zzz_dump VALUES (d->>'name', pg, dr_snapshot_dump_page('DR-seed', d->>'name', pg * 40, 40));
+      EXIT WHEN (SELECT jsonb_array_length(rows) FROM zzz_dump WHERE name = d->>'name' AND page = pg) < 40;
+      pg := pg + 1;
+    END LOOP;
+  END LOOP;
+  IF (SELECT sum(jsonb_array_length(rows)) FROM zzz_dump WHERE name = 'spectra') <> (SELECT count(*) FROM snap_dr_seed.spectra) THEN
+    RAISE EXCEPTION 'the dump of spectra does not hold every row';
+  END IF;
+  got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed', describe));
+  IF got NOT LIKE 'ERR:%already has a sealed snapshot%' THEN RAISE EXCEPTION 'a restore over a sealed snapshot: %', got; END IF;
+  PERFORM dr_index_drop('DR-seed', 'snapshot');
+  got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed', describe - 0));
+  IF got NOT LIKE 'ERR:%exactly the ten catalog tables%' THEN RAISE EXCEPTION 'a dump missing a table accepted: %', got; END IF;
+  got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed',
+           jsonb_set(describe, '{0,columns,0,type}', '"integer); DROP TABLE dr_releases; --"')));
+  IF got NOT LIKE 'ERR:%bad type%' THEN RAISE EXCEPTION 'a hostile type accepted: %', got; END IF;
+  got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed',
+           jsonb_set(describe, '{0,columns,0,type}', '"spectra"')));
+  IF got NOT LIKE 'ERR:%not a built-in type%' THEN RAISE EXCEPTION 'a table''s row type accepted as a column type: %', got; END IF;
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'snap_dr_seed') THEN RAISE EXCEPTION 'a refused restore left a schema'; END IF;
+  got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed', describe));
+  IF got <> 'snap_dr_seed' THEN RAISE EXCEPTION 'restore begin: %', got; END IF;
+  IF pg_temp.zzz_as('authenticated', adm, 'SELECT count(*)::text FROM snap_dr_seed.spectra') NOT LIKE 'ERR:%' THEN
+    RAISE EXCEPTION 'a snapshot being restored is readable';
+  END IF;
+  FOR d IN SELECT to_jsonb(z) FROM zzz_dump z WHERE NOT (z.name = 'spectra' AND z.page = 0) ORDER BY z.name, z.page LOOP
+    PERFORM dr_index_load('DR-seed', 'snapshot', d->>'name', d->'rows');
+  END LOOP;
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_restore_seal('DR-seed')::text$q$);
+  IF got NOT LIKE 'ERR:%were declared%' THEN RAISE EXCEPTION 'a short restore sealed: %', got; END IF;
+  PERFORM dr_index_load('DR-seed', 'snapshot', 'spectra', (SELECT rows FROM zzz_dump WHERE name = 'spectra' AND page = 0));
+  PERFORM dr_snapshot_restore_seal('DR-seed');
+  IF pg_temp.zzz_content() <> before THEN RAISE EXCEPTION 'the restored snapshot differs from the one dumped'; END IF;
+  FOREACH t IN ARRAY ARRAY[adm::text, usr::text, vwr::text, lnk::text] LOOP
+    IF pg_temp.zzz_counts(t::uuid, true) <> pg_temp.zzz_counts(t::uuid, false) THEN
+      RAISE EXCEPTION 'after the restore account % reads % (frozen tables: %)', t, pg_temp.zzz_counts(t::uuid, true), pg_temp.zzz_counts(t::uuid, false);
+    END IF;
+  END LOOP;
+  IF pg_temp.zzz_try('DELETE FROM snap_dr_seed.spectra') NOT LIKE 'ERR:%sealed data release%'
+     OR (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'snap_dr_seed') <> 'campfire_release_owner' THEN
+    RAISE EXCEPTION 'the restored snapshot is not sealed';
+  END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_dump_set('DR-seed', '{"spectra": {"storage_key": "public/x", "sha256": "sha256:0"}}')::text$q$);
+  IF got NOT LIKE 'ERR:%must live at dr/DR-seed/snapshot/%' THEN RAISE EXCEPTION 'a dump recorded outside dr/<tag>/snapshot/: %', got; END IF;
+  PERFORM dr_snapshot_dump_set('DR-seed', jsonb_build_object('spectra', jsonb_build_object(
+    'storage_key', 'dr/DR-seed/snapshot/' || repeat('a', 16) || '/spectra.jsonl.gz', 'sha256', 'sha256:' || repeat('a', 64), 'rows', 1)));
+  IF (SELECT source->'dump'->'spectra'->>'rows' FROM dr_index_schemas WHERE tag = 'DR-seed' AND kind = 'snapshot') <> '1' THEN
+    RAISE EXCEPTION 'the dump is not recorded';
+  END IF;
+  RAISE NOTICE 'OK 5: the dump reads every row out (admin only); a restore gives the same rows under the same rules; a bad header is refused';
+
+  -- 6. not rebuilt in place; drop
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
+  IF got NOT LIKE 'ERR:%already has a sealed snapshot%' THEN RAISE EXCEPTION 'a sealed snapshot was rebuilt in place: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_index_drop('DR-seed', 'snapshot')::text$q$);
+  IF got <> '{snap_dr_seed}' OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'snap_dr_seed') THEN
+    RAISE EXCEPTION 'drop left the snapshot: %', got;
+  END IF;
+  RAISE NOTICE 'OK 6: a sealed snapshot is not rebuilt in place; drop removes it';
+END $$;
+
+ROLLBACK;

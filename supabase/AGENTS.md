@@ -51,6 +51,17 @@ over one, never alter one in place (drop and rebuild it with
 `campfire dr index TAG --rebuild`), and never expose one through PostgREST
 (`config.toml` `schemas`). Guard: `check_dr_index.sql`.
 
+A release's snapshot, `snap_<tag>`, is the other kind: the whole frozen catalog,
+proprietary programs included, copied from the frozen rows by
+`dr_snapshot_build`. It is sealed the same way but granted to `authenticated`
+and `service_role` only, and every table carries one policy, the live table's
+read rule (`dr_snapshot_seal_internal`). When a live read policy on `spectra`,
+`targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
+`programs` or `observations` changes, change the snapshot's rule with it; the
+guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
+with the frozen tables' policies. Never grant a snapshot schema to `anon` or
+`campfire_reader`.
+
 ## Tests
 
 - `supabase/tests/check_*.sql` are self-contained guards (`BEGIN … ROLLBACK`)

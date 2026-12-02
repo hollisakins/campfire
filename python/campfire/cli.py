@@ -2873,6 +2873,7 @@ def _release_bundle_step(sb, s3, bucket, tag, *, say=None):
     if result.get('uploaded'):
         say(f"  Release bundle built: {len(result['members'])} files, {result['size_bytes']:,} bytes.")
     _release_index_step(sb, s3, bucket, tag, say=say)
+    _release_snapshot_step(sb, s3, bucket, tag, say=say)
     return result
 
 
@@ -2956,6 +2957,90 @@ def dr_bundle(tag, out_path, no_upload):
         click.echo(f"  uploaded to {result['storage_key']}")
     if not no_upload:
         _release_index_step(sb, s3, bucket, tag)
+
+
+def _release_snapshot_step(sb, s3, bucket, tag, *, say=None):
+    """Copy the release's frozen catalog, every program's, into its snapshot
+    schema (`snap_<tag>`) and write its dump. Spectroscopy releases only.
+    Never blocks: `campfire dr snapshot` does it later."""
+    from .dr_snapshot import build_snapshot, dump_snapshot
+    say = say or click.echo
+    try:
+        release = (sb.table('dr_releases').select('scope').eq('tag', tag).limit(1).execute().data or [{}])[0]
+        if release.get('scope') != 'nirspec':
+            return None
+        result = build_snapshot(sb, tag)
+        if not result.get('current'):
+            dump_snapshot(sb, s3, bucket, tag)
+            say(f"  Snapshot built and dumped: schema {result['schema']}, "
+                f"{sum(int(v or 0) for v in result['rows'].values()):,} rows in {len(result['rows'])} tables.")
+    except Exception as e:  # noqa: BLE001
+        say(f"  (no snapshot: {getattr(e, 'message', None) or e}; `campfire dr snapshot {tag}` builds it)")
+        return None
+    return result
+
+
+@dr_group.command(name="snapshot")
+@click.argument("tag")
+@click.option("--rebuild", is_flag=True, help="Drop the schema and copy it again from the frozen rows")
+@click.option("--dump", "dump_only", is_flag=True, help="Write the dump of the existing snapshot again")
+@click.option("--restore", is_flag=True, help="Rebuild the schema from its dump (after --drop, or when the frozen rows are gone)")
+@click.option("--drop", is_flag=True, help="Drop the schema and stop (its dump stays)")
+@click.option("--status", "status_only", is_flag=True, help="Show the schema and its tables; change nothing")
+def dr_snapshot(tag, rebuild, dump_only, restore, drop, status_only):
+    """Build the snapshot of release TAG: its catalog with every program.
+
+    A release is published as its public programs. Its snapshot, the schema
+    `snap_<tag>`, holds the whole frozen catalog, proprietary programs
+    included, for signed-in members: each sees the programs they may read
+    today. It is copied from the frozen rows and dumped to the data bucket
+    (`dr/<tag>/snapshot/`), from which `--restore` rebuilds it. `dr release`
+    builds it for you. Admin only.
+    """
+    from .dr_snapshot import (SnapshotError, build_snapshot, drop_snapshot, dump_snapshot, restore_snapshot,
+                              snapshot_status)
+
+    if sum(map(bool, (rebuild, dump_only, restore, drop, status_only))) > 1:
+        click.echo("✗ choose one of --rebuild, --dump, --restore, --drop, --status")
+        sys.exit(2)
+    config, sb = _dr_client(False, what="`campfire dr snapshot`")
+    try:
+        if status_only:
+            row = snapshot_status(sb, tag)
+            if not row:
+                click.echo(f"{tag}: no snapshot schema")
+                return
+            dumped = (row.get('source') or {}).get('dumped_at')
+            click.echo(f"{tag}: schema {row['schema_name']}, {row['state']}, " + (f"dumped {dumped}" if dumped else "not dumped"))
+            for t in row.get('tables') or []:
+                click.echo(f"  {t['name']:<16} {int(t.get('rows') or 0):>9,} rows")
+            return
+        if drop:
+            dropped = drop_snapshot(sb, tag)
+            click.echo(f"{tag}: dropped {', '.join(dropped)}" if dropped else f"{tag}: no snapshot schema")
+            return
+        s3, bucket = _dr_osn_s3(config)
+        if s3 is None:
+            click.echo(f"✗ `campfire dr snapshot` needs OSN credentials for the data bucket ({bucket}).")
+            sys.exit(2)
+        if restore:
+            result = restore_snapshot(sb, s3, bucket, tag, log=click.echo)
+        else:
+            result = {'schema': (snapshot_status(sb, tag) or {}).get('schema_name')} if dump_only else \
+                build_snapshot(sb, tag, rebuild=rebuild)
+            if dump_only or not result.get('current') or not ((snapshot_status(sb, tag) or {}).get('source') or {}).get('dump'):
+                dump = dump_snapshot(sb, s3, bucket, tag, log=click.echo)
+                click.echo(f"  dumped to dr/{tag}/snapshot/ ({sum(t['size_bytes'] for t in dump['tables'].values()):,} bytes)")
+    except SnapshotError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    rows = result.get('rows') or {}
+    click.echo(f"{tag}: schema {result.get('schema')}"
+               + (f", {sum(int(v or 0) for v in rows.values()):,} rows in {len(rows)} tables" if rows else "")
+               + (" (already current)" if result.get('current') else ""))
 
 
 @dr_group.command(name="index")

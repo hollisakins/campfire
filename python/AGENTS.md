@@ -134,6 +134,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   `docs/data-model.json`. Never fill it from live or frozen rows, and never
   read today's `dr_tables.json` there: an old release must load with the
   columns of its day, and the schema must rebuild from the files alone.
+- A release's snapshot (`snap_<tag>`, `dr_snapshot.py`) is the frozen catalog
+  of every program, for signed-in members. It is the one release artifact
+  that holds proprietary rows: its dump lives under `dr/<tag>/snapshot/`,
+  never under `public/`, and nothing built for the public release (bundle,
+  tables, index schema) may read it.
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes.
 
