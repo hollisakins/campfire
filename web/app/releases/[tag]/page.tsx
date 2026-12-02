@@ -6,30 +6,66 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
-  formatArea, formatBytes, releaseBundle, releaseCitation, releaseLabel, releaseTables, releaseReadable, releaseSummary,
+  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseCitation, releaseLabel, releaseTables, releaseReadable,
+  releaseSummary,
 } from '@/lib/dr-releases';
-import { loadReleaseDetail, type ReleaseDetail } from '@/lib/server/dr-releases';
+import { drPagesMode } from '@/lib/dr-pages';
+import { getReadableRelease, loadReleaseDetail, releaseViewer, type ReleaseDetail } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
-import { releasePagesPrincipal } from '../gate';
+import { releasePagesViewer } from '../gate';
 
 export const dynamic = 'force-dynamic';
 
 const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://campfire-jwst.org';
+const LICENSE_URL = 'https://creativecommons.org/licenses/by/4.0/';
 
 type Params = { params: Promise<{ tag: string }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
-  const { tag } = await params;
-  return { title: `${decodeURIComponent(tag)} — CAMPFIRE data release` };
+  const tag = decodeURIComponent((await params).tag);
+  const fallback = { title: `${tag} — CAMPFIRE data release` };
+  // Once the pages are public, a published release is what a search engine
+  // should find (the rest of the portal is not indexed).
+  if (drPagesMode() !== 'public' || !TAG_RE.test(tag)) return fallback;
+  const release = await getReadableRelease(releaseViewer(null), tag).catch(() => null);
+  if (!release || release.state !== 'published') return fallback;
+  const url = `${SITE_URL.replace(/\/$/, '')}/releases/${encodeURIComponent(tag)}`;
+  return {
+    title: `CAMPFIRE ${releaseLabel(release)}`,
+    description: release.notes ?? `CAMPFIRE ${releaseLabel(release)}: JWST data release.`,
+    alternates: { canonical: url },
+    robots: { index: true, follow: true },
+  };
+}
+
+/** schema.org Dataset for a published release (search engines and dataset indexes read it). */
+function datasetJsonLd(r: ReleaseDetail['release'], bundle: boolean): string {
+  const url = `${SITE_URL.replace(/\/$/, '')}/releases/${encodeURIComponent(r.tag)}`;
+  return JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': 'Dataset',
+    name: `CAMPFIRE ${releaseLabel(r)}`,
+    description: r.notes ?? `CAMPFIRE ${releaseLabel(r)}: JWST data release.`,
+    url,
+    identifier: r.doi ? `https://doi.org/${r.doi}` : url,
+    version: r.version_label ?? r.tag,
+    datePublished: r.published_at ?? undefined,
+    license: LICENSE_URL,
+    isAccessibleForFree: true,
+    creator: releaseAuthors(r.authors).map((name) => ({ '@type': 'Person', name })),
+    distribution: bundle
+      ? [{ '@type': 'DataDownload', encodingFormat: 'application/gzip', contentUrl: `${SITE_URL.replace(/\/$/, '')}/api/dr/bundle?tag=${encodeURIComponent(r.tag)}` }]
+      : undefined,
+  }).replace(/</g, '\\u003c');
 }
 
 export default async function ReleasePage({ params }: Params) {
-  const principal = await releasePagesPrincipal();
+  const viewer = await releasePagesViewer();
   const tag = decodeURIComponent((await params).tag);
   if (!TAG_RE.test(tag)) notFound();
 
-  if (!principal) {
+  if (!viewer) {
     return (
       <Shell>
         <div className="rounded-card border border-border bg-card p-5 text-text-secondary">
@@ -42,11 +78,11 @@ export default async function ReleasePage({ params }: Params) {
 
   // RLS shows an unpublished tag to admins only (they review it here before
   // publishing); everyone else gets the 404.
-  const detail = await loadReleaseDetail(principal, tag);
+  const detail = await loadReleaseDetail(viewer, tag);
   if (!detail) notFound();
   return (
     <Shell>
-      <ReleaseBody detail={detail} />
+      <ReleaseBody detail={detail} signedIn={!viewer.publicOnly} />
     </Shell>
   );
 }
@@ -129,7 +165,7 @@ function DownloadTables({ tag, prebuilt }: { tag: string; prebuilt: ReturnType<t
 const n = (v: number | null) => (v == null ? '—' : v.toLocaleString());
 const plural = (v: number | null, one: string, many: string) => (v === 1 ? one : many);
 
-function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
+function ReleaseBody({ detail, signedIn }: { detail: ReleaseDetail; signedIn: boolean }) {
   const { release: r, files, complete, pageAssets, docs } = detail;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
@@ -140,14 +176,20 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   // Browsing is what most readers come to a release to do: the same catalog
   // or field page, showing this release.
   const field = r.field ?? s.nircam?.fields[0]?.field ?? null;
-  const browse = s.nirspec
-    ? { href: `/nirspec?${dr}`, label: 'Browse catalog' }
-    : field
-      ? { href: `/nircam/${encodeURIComponent(field)}?${dr}`, label: 'Browse field' }
-      : null;
+  // (it needs an account: a signed-out visitor is not offered it)
+  const browse = !signedIn
+    ? null
+    : s.nirspec
+      ? { href: `/nirspec?${dr}`, label: 'Browse catalog' }
+      : field
+        ? { href: `/nircam/${encodeURIComponent(field)}?${dr}`, label: 'Browse field' }
+        : null;
 
   return (
     <div className="space-y-6">
+      {r.state === 'published' && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: datasetJsonLd(r, !!bundle) }} />
+      )}
       <header>
         <div className="flex flex-wrap items-center gap-3">
           <Archive className="h-7 w-7 text-primary" />
@@ -215,28 +257,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         />
       )}
 
-      {/* What the release is, in words and figures: after the numbers, so a
-          long page does not push them (or Browse) off the screen. */}
-      {r.page_md && (
-        <article>
-          <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
-        </article>
-      )}
-
-      {docs.length > 0 && (
-        <Section title="Documentation">
-          <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-            {docs.map((d) => (
-              <li key={d.slug}>
-                <Link href={`/releases/${encodeURIComponent(r.tag)}/docs/${d.slug}`} className="text-primary hover:underline">
-                  {d.title}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
       <Section title="Download">
         {bundle && (
           <a
@@ -269,12 +289,41 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         </details>
       </Section>
 
-      <Section title="Cite">
+      <Section
+        title="Cite"
+        aside={
+          <a href={LICENSE_URL} className="text-xs text-text-secondary hover:text-primary" target="_blank" rel="license noreferrer">
+            CC BY 4.0
+          </a>
+        }
+      >
         <div className="space-y-3">
           <CopyBlock label="citation" text={cite.text} />
           <CopyBlock label="BibTeX" text={cite.bibtex} />
         </div>
       </Section>
+
+      {/* What the release is, in words and figures: after the downloads and the
+          citation, so a long page does not push them off the screen. */}
+      {r.page_md && (
+        <article>
+          <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
+        </article>
+      )}
+
+      {docs.length > 0 && (
+        <Section title="Documentation">
+          <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {docs.map((d) => (
+              <li key={d.slug}>
+                <Link href={`/releases/${encodeURIComponent(r.tag)}/docs/${d.slug}`} className="text-primary hover:underline">
+                  {d.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
     </div>
   );
 }

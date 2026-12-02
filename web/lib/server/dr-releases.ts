@@ -23,6 +23,37 @@ import {
  * that route would hand them (never the storage keys).
  */
 
+/**
+ * Who is reading the release pages. A signed-in viewer reads through their
+ * own client: the policies decide (published releases for everyone, every
+ * state for admins). A signed-out visitor (`NEXT_PUBLIC_DR_PAGES=public`)
+ * has no database role to read as, so the service client reads for them and
+ * this module scopes every row itself, the way the public SQL login's
+ * policies do: only a release in a readable state (published, retired), and
+ * of it only what is public for every reader (its row, its docs, its page
+ * figures, its mosaic index, its public file list). `publicOnly` marks that
+ * case; never pass such a client anywhere that does not check it.
+ */
+export interface ReleaseViewer {
+  supabase: SupabaseClient;
+  publicOnly: boolean;
+}
+
+/** The viewer for a principal the pages flag admits (see `drPagesAccess`). */
+export function releaseViewer(principal: RequestPrincipal | null): ReleaseViewer {
+  return principal
+    ? { supabase: principal.supabase, publicOnly: false }
+    : { supabase: createServiceClient(), publicOnly: true };
+}
+
+/** The release a viewer may read, or null: for a signed-out visitor only a readable one. */
+export async function getReadableRelease(viewer: ReleaseViewer, tag: string): Promise<DrReleaseRow | null> {
+  const release = await getRelease(viewer.supabase, tag);
+  if (!release) return null;
+  if (viewer.publicOnly && !(READABLE_RELEASE_STATES as readonly string[]).includes(release.state)) return null;
+  return release;
+}
+
 const RELEASE_COLUMNS =
   'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at, bundle';
 
@@ -79,10 +110,13 @@ export interface NircamShape {
 export async function fetchNircamShapes(supabase: SupabaseClient, tags: string[]): Promise<Map<string, NircamShape>> {
   const out = new Map<string, NircamShape>();
   if (tags.length === 0) return out;
+  // published mosaics only: what the policies show every reader, said here
+  // too for the signed-out read (ReleaseViewer.publicOnly)
   const { data, error } = await supabase
     .from('dr_nircam_images')
     .select('tag, filter, tile')
     .in('tag', tags)
+    .eq('deploy_status', 'published')
     .limit(10000);
   if (error) throw new Error(`dr_nircam_images lookup failed: ${error.message}`);
   const sets = new Map<string, { filters: Set<string>; tiles: Set<string> }>();
@@ -143,17 +177,17 @@ export function visibleFiles(ledger: DrExportLedgerRow[], components: unknown): 
 }
 
 /** Everything /releases/<tag> shows, or null when the tag is not visible to the viewer. */
-export async function loadReleaseDetail(principal: RequestPrincipal, tag: string): Promise<ReleaseDetail | null> {
-  const release = await getRelease(principal.supabase, tag);
+export async function loadReleaseDetail(viewer: ReleaseViewer, tag: string): Promise<ReleaseDetail | null> {
+  const release = await getReadableRelease(viewer, tag);
   if (!release) return null;
 
   const service = createServiceClient();
   const [ledger, pageMembers, shapes, docs] = await Promise.all([
     fetchLedger(service, tag),
-    listReleaseMembers(principal.supabase, tag, { component: 'page' }).catch(() => []),
-    fetchNircamShapes(principal.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
+    listReleaseMembers(viewer.supabase, tag, { component: 'page' }).catch(() => []),
+    fetchNircamShapes(viewer.supabase, [tag]).catch(() => new Map<string, NircamShape>()),
     // a database from before release docs has no such table: no docs
-    listReleaseDocs(principal.supabase, tag).catch(() => [] as ReleaseDoc[]),
+    listReleaseDocs(viewer.supabase, tag).catch(() => [] as ReleaseDoc[]),
   ]);
   return {
     release,

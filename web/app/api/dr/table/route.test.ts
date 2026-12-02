@@ -3,7 +3,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/dr-pages', () => ({ drPagesMode: () => 'all', drPagesAccess: (_m: string, v: { signedIn: boolean }) => (v.signedIn ? 'show' : 'not-found') }));
+let mode = 'all';
+vi.mock('@/lib/dr-pages', () => ({
+  drPagesMode: () => mode,
+  drPagesAccess: (m: string, v: { signedIn: boolean }) => (m === 'public' || v.signedIn ? 'show' : 'not-found'),
+}));
 
 let signedIn = true;
 vi.mock('@/lib/auth/identity', () => ({
@@ -12,7 +16,14 @@ vi.mock('@/lib/auth/identity', () => ({
     : null),
 }));
 let release: unknown = null;
-vi.mock('@/lib/server/dr-releases', () => ({ getRelease: async () => release }));
+vi.mock('@/lib/server/dr-releases', () => ({
+  releaseViewer: (p: unknown) => ({ supabase: {}, publicOnly: p === null }),
+  // as the real one: a signed-out visitor reads a published or retired release only
+  getReadableRelease: async (viewer: { publicOnly: boolean }) => {
+    const state = (release as { state?: string } | null)?.state;
+    return viewer.publicOnly && state !== 'published' && state !== 'retired' ? null : release;
+  },
+}));
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
   getSignedUrl: async (_c: unknown, cmd: { input: { Key: string; ResponseContentDisposition: string } }) =>
     `https://osn.example/${cmd.input.Key}?cd=${encodeURIComponent(cmd.input.ResponseContentDisposition)}`,
@@ -32,8 +43,9 @@ const get = (query: string) => GET(new NextRequest(`http://x/api/dr/table?${quer
 
 beforeEach(() => {
   signedIn = true;
+  mode = 'all';
   read.length = 0;
-  release = { tag: 'nirspec-v1.0', components: ['nirspec'], bundle: { tables: { objects: table('objects'), files: table('files') } } };
+  release = { tag: 'nirspec-v1.0', state: 'published', components: ['nirspec'], bundle: { tables: { objects: table('objects'), files: table('files') } } };
 });
 
 describe('GET /api/dr/table', () => {
@@ -77,5 +89,16 @@ describe('GET /api/dr/table', () => {
   it('is not found signed out', async () => {
     signedIn = false;
     expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(404);
+  });
+
+  it('once the pages are public, a signed-out visitor gets a published release\'s table and nothing unpublished', async () => {
+    signedIn = false;
+    expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(404);      // pages still need an account
+    mode = 'public';
+    expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(302);
+    release = { ...(release as object), state: 'ready' };
+    expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(404);
+    signedIn = true;                                                                // an admin's own read still decides for them
+    expect((await get('tag=nirspec-v1.0&stream=objects')).status).toBe(302);
   });
 });

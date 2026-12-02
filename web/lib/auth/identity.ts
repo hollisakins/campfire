@@ -126,7 +126,8 @@ async function drGate(identity: RequestIdentity): Promise<RequestIdentity> {
     isAdmin: access?.isAdmin ?? false,
     isLinkAccount: access?.isLinkAccount ?? false,
   });
-  if (verdict !== 'show') notFound();
+  // browsing a release's catalog needs an account, whoever may read its page
+  if (verdict !== 'show' || !identity.user) notFound();
   return identity;
 }
 

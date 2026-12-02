@@ -126,7 +126,9 @@ would. In the tables:
   `path` (the file's place in the release, the storage key without
   `data/products/`), `url` (`<download base>/<the release's copy's key>`, a
   key of the archive's public pool, `public/<sha256>/<relpath>`; a copy
-  outside that pool has no address),
+  outside that pool has no address; the download host redirects that address
+  to the portal's signed-out `/api/dr/file/<key>`, which redirects to a
+  short-lived link in the object store),
   and `size_bytes` and `sha256` (hex) of the bytes as they download: the
   stamped copy of a stamped FITS, the stored `.gz` of a mosaic (the byte pass
   records both on the manifest row, `delivered_hash` / `delivered_size_bytes`,

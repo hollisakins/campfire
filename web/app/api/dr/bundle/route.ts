@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { getRequestPrincipal } from '@/lib/auth/identity';
-import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
+import { requestReleaseViewer } from '@/lib/server/dr-viewer';
 import { parseDrTag } from '@/lib/dr/tag';
 import { releaseBundle } from '@/lib/dr-releases';
-import { getRelease } from '@/lib/server/dr-releases';
+import { getReadableRelease } from '@/lib/server/dr-releases';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 
 const URL_TTL_SECONDS = 3600;
@@ -22,18 +21,13 @@ const URL_TTL_SECONDS = 3600;
  */
 export async function GET(request: NextRequest) {
   const notFound = () => NextResponse.json({ error: 'Not found' }, { status: 404 });
-  const principal = await getRequestPrincipal();
-  const access = drPagesAccess(drPagesMode(), {
-    signedIn: principal !== null,
-    isAdmin: principal?.access.isAdmin ?? false,
-    isLinkAccount: principal?.access.isLinkAccount ?? false,
-  });
-  if (!principal || access !== 'show') return notFound();
+  const viewer = await requestReleaseViewer();
+  if (!viewer) return notFound();
   const tag = parseDrTag(request.nextUrl.searchParams.get('tag'));
   if (!tag) return notFound();
 
   try {
-    const release = await getRelease(principal.supabase, tag);
+    const release = await getReadableRelease(viewer, tag);
     const bundle = release ? releaseBundle(release.bundle, tag) : null;
     if (!bundle) return notFound();
     const url = await getSignedUrl(

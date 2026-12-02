@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Archive } from 'lucide-react';
-import type { RequestPrincipal } from '@/lib/auth/identity';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { formatArea, formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
 import type { DrReleaseRow } from '@/lib/server/dr-exports';
 import { listReleaseMembers, releaseDownloadUrls } from '@/lib/server/dr-files';
-import { fetchNircamShapes, listReleases, type NircamShape } from '@/lib/server/dr-releases';
+import { fetchNircamShapes, listReleases, type NircamShape, type ReleaseViewer } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
-import { releasePagesPrincipal } from './gate';
+import { releasePagesViewer } from './gate';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +22,7 @@ const SCOPE_TITLE: Record<Scope, string> = { nirspec: 'NIRSpec releases', nircam
 /** `/releases` lists every release; `?scope=nircam|nirspec` (the instrument
  * menus) lists one instrument's. */
 export default async function ReleasesPage({ searchParams }: { searchParams: Promise<{ scope?: string | string[] }> }) {
-  const principal = await releasePagesPrincipal();
+  const viewer = await releasePagesViewer();
   const raw = (await searchParams).scope;
   const scope: Scope | null = raw === 'nirspec' || raw === 'nircam' ? raw : null;
 
@@ -36,7 +35,7 @@ export default async function ReleasesPage({ searchParams }: { searchParams: Pro
         </div>
         <p className="text-text-secondary mb-8">Stable, citable snapshots of CAMPFIRE data.</p>
 
-        {principal ? <ReleaseList principal={principal} scope={scope} /> : <SignInPrompt />}
+        {viewer ? <ReleaseList viewer={viewer} scope={scope} /> : <SignInPrompt />}
         {scope && (
           <p className="mt-8 text-sm">
             <Link href="/releases" className="text-primary hover:underline">All releases</Link>
@@ -56,9 +55,9 @@ function SignInPrompt() {
   );
 }
 
-async function ReleaseList({ principal, scope }: { principal: RequestPrincipal; scope: Scope | null }) {
+async function ReleaseList({ viewer, scope }: { viewer: ReleaseViewer; scope: Scope | null }) {
   // Published only, for admins too: the admin view is /admin/releases.
-  const all = await listReleases(principal.supabase, { publishedOnly: true });
+  const all = await listReleases(viewer.supabase, { publishedOnly: true });
   const releases = scope ? all.filter((r) => releaseScope(r) === scope) : all;
 
   if (releases.length === 0) {
@@ -81,9 +80,9 @@ async function ReleaseList({ principal, scope }: { principal: RequestPrincipal; 
   }
   const fields = [...byField.keys()].sort((a, b) => a.localeCompare(b));
   const [shapes, layouts] = await Promise.all([
-    fetchNircamShapes(principal.supabase, fields.map((f) => byField.get(f)![0].tag))
+    fetchNircamShapes(viewer.supabase, fields.map((f) => byField.get(f)![0].tag))
       .catch(() => new Map<string, NircamShape>()),
-    fieldLayoutUrls(principal.supabase, fields.map((f) => ({ field: f, tag: byField.get(f)![0].tag }))),
+    fieldLayoutUrls(viewer.supabase, fields.map((f) => ({ field: f, tag: byField.get(f)![0].tag }))),
   ]);
 
   return (
@@ -122,7 +121,7 @@ async function ReleaseList({ principal, scope }: { principal: RequestPrincipal; 
  * without one, or whose files are gone, simply shows no picture.
  */
 async function fieldLayoutUrls(
-  supabase: RequestPrincipal['supabase'],
+  supabase: ReleaseViewer['supabase'],
   latest: { field: string; tag: string }[],
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();

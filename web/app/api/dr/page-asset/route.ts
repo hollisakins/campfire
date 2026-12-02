@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { getRequestPrincipal } from '@/lib/auth/identity';
-import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
+import { requestReleaseViewer } from '@/lib/server/dr-viewer';
 import { parseDrTag } from '@/lib/dr/tag';
 import { listReleaseMembers } from '@/lib/server/dr-files';
-import { pageAssetName } from '@/lib/server/dr-releases';
+import { getReadableRelease, pageAssetName } from '@/lib/server/dr-releases';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -21,22 +20,19 @@ const URL_TTL_SECONDS = 3600;
  * the object itself is immutable (content-addressed key).
  */
 export async function GET(request: NextRequest) {
-  const principal = await getRequestPrincipal();
-  const access = drPagesAccess(drPagesMode(), {
-    signedIn: principal !== null,
-    isAdmin: principal?.access.isAdmin ?? false,
-    isLinkAccount: principal?.access.isLinkAccount ?? false,
-  });
-  if (!principal || access !== 'show') {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  }
+  const viewer = await requestReleaseViewer();
+  if (!viewer) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const tag = parseDrTag(request.nextUrl.searchParams.get('tag'));
   const name = request.nextUrl.searchParams.get('name') ?? '';
   if (!tag || !NAME_RE.test(name)) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
   try {
-    const members = await listReleaseMembers(principal.supabase, tag, { component: 'page' });
+    // signed out: the figures of a published or retired release only
+    if (viewer.publicOnly && !(await getReadableRelease(viewer, tag))) {
+      return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    }
+    const members = await listReleaseMembers(viewer.supabase, tag, { component: 'page' });
     const member = members.find((m) => pageAssetName(m.storageKey) === name);
     if (!member) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     const url = await getSignedUrl(

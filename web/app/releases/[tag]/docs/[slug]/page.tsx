@@ -5,9 +5,9 @@ import { ArrowLeft } from 'lucide-react';
 import MarkdownServer from '@/components/docs/MarkdownServer';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { releaseLabel } from '@/lib/dr-releases';
-import { getRelease, getReleaseDoc, listReleaseDocs } from '@/lib/server/dr-releases';
+import { getReadableRelease, getReleaseDoc, listReleaseDocs } from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
-import { releasePagesPrincipal } from '../../../gate';
+import { releasePagesViewer } from '../../../gate';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,13 +28,13 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
  * is (RLS decides both).
  */
 export default async function ReleaseDocPage({ params }: Params) {
-  const principal = await releasePagesPrincipal();
+  const viewer = await releasePagesViewer();
   const p = await params;
   const tag = decodeURIComponent(p.tag);
   const slug = decodeURIComponent(p.slug);
   if (!TAG_RE.test(tag) || !SLUG_RE.test(slug)) notFound();
 
-  if (!principal) {
+  if (!viewer) {
     return (
       <div className="container mx-auto px-4 py-12">
         <div className="max-w-3xl mx-auto rounded-card border border-border bg-card p-5 text-text-secondary">
@@ -44,11 +44,11 @@ export default async function ReleaseDocPage({ params }: Params) {
     );
   }
 
-  const release = await getRelease(principal.supabase, tag);
+  const release = await getReadableRelease(viewer, tag);
   if (!release) notFound();
   const [doc, docs] = await Promise.all([
-    getReleaseDoc(principal.supabase, tag, slug),
-    listReleaseDocs(principal.supabase, tag),
+    getReleaseDoc(viewer.supabase, tag, slug),
+    listReleaseDocs(viewer.supabase, tag),
   ]);
   if (!doc) notFound();
   const home = `/releases/${encodeURIComponent(tag)}`;

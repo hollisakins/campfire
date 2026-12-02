@@ -83,7 +83,7 @@ export type DrRequestDecision =
  *   - a repeated, empty or malformed `dr` → 404;
  *   - else → that release.
  */
-export function drRequestDecision(url: URL | string, mode: 'off' | 'admin' | 'all', method = 'GET'): DrRequestDecision {
+export function drRequestDecision(url: URL | string, mode: 'off' | 'admin' | 'all' | 'public', method = 'GET'): DrRequestDecision {
   const u = typeof url === 'string' ? new URL(url, 'http://local') : url;
   // The bearer API owns its own gate and answers JSON errors itself:
   // middleware neither stamps nor rewrites anything under /api/v1 (P6c-2).
