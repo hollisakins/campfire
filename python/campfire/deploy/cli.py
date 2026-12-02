@@ -1020,6 +1020,63 @@ def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
             sys.exit(1)
 
 
+@deploy_group.command('rename-migrate')
+@click.option('--config', 'config_path', default=None, help='Path to deploy config TOML.')
+@click.option('--from', 'old', required=True, help='Old observation name (still deployed).')
+@click.option('--to', 'new', required=True, help='New observation name (already deployed).')
+@click.option('--apply', 'do_apply', is_flag=True,
+              help='Write the migration. Without it, print the plan only.')
+@click.option('--force', is_flag=True,
+              help='Apply despite blockers (objects that removal would orphan).')
+@click.option('--yes', is_flag=True, help='Skip interactive confirmation.')
+@click.option('--local', is_flag=True, help='Use local Supabase (127.0.0.1:54321).')
+@click.pass_context
+def rename_migrate(ctx, config_path, old, new, do_apply, force, yes, local):
+    """Move user-made state from an observation to its renamed re-reduction (admin).
+
+    Run after deploying NEW while OLD is still live, and before
+    `campfire deploy remove --obs OLD`. Moves comments, flag history,
+    per-spectrum DQ flags, reviewed-spectrum sets, program grants and
+    observation share links, pairing targets by source id. Prints the plan
+    unless --apply.
+    """
+    import socket
+
+    from campfire.deploy import rename_migrate as rm
+    from campfire.deploy.supabase import log_deploy_event
+
+    local = _resolve_local(ctx, local)
+    config = load_config(config_path, local=local)
+    if not local:
+        _gate_admin(config, what='rename-migrate')
+    sb = get_supabase_client(config)
+
+    report = rm.plan(sb, old, new)
+    click.echo(rm.format_report(report))
+    if not do_apply:
+        click.echo("\nDry run. Re-run with --apply to write.")
+        return
+    if report.get('blockers') and not force:
+        click.echo("\n✗ Refused: resolve the blockers above, or pass --force.")
+        sys.exit(1)
+    if not yes and not click.confirm("\nApply?", default=False):
+        click.echo("Aborted.")
+        return
+
+    result = rm.apply(sb, old, new, force=force)
+    click.echo(rm.format_report(result))
+    written = result.get('written') or {}
+    log_deploy_event(
+        sb, action='config_sync', actor=get_user_id_from_token(config),
+        observation=new, field=result.get('field'),
+        affected_count=sum(v for v in written.values() if isinstance(v, int)),
+        host=socket.gethostname(),
+        metadata={'scope': 'rename_migrate', 'from': old, 'to': new,
+                  'force': force, 'written': written},
+    )
+    click.echo(f"\nDone. Next: campfire deploy remove --obs {old} --force")
+
+
 # ---------------------------------------------------------------------------
 # objects subgroup (Phase C: persistent reconciliation)
 # ---------------------------------------------------------------------------
