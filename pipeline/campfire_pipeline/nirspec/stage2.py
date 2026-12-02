@@ -376,6 +376,12 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
                 _skip_stuck_detection=True,
             )
 
+            # The re-run can drop canonicals (a source whose detected stuck
+            # shutters leave no usable data becomes a nodata marker), so the
+            # table discovered above is stale.
+            files = Observation.group_files(
+                obs.discover_files(ext='canonical', source_ids=source_ids_processed))
+
     # Stamp the pipeline-computed exp_group (CFEXPGRP) on each canonical's primary
     # header (§4.2) so deploy populates the nods grid with the exact grouping. Runs
     # on every run_stage2a invocation (incl. the stuck-shutter re-run above, which
