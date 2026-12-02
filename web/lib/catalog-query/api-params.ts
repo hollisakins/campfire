@@ -7,7 +7,7 @@
  * at parity with those parameters. `q=` is ANDed with them.
  */
 import { DEFAULT_FILTERS, type FilterMode, type FilterOptions } from '@/lib/actions/filter-params';
-import { legacyNodes } from './legacy';
+import { aggregateForm, legacyNodes } from './legacy';
 import { isGroup, type TreeNode, type TreeRoot } from './tree';
 
 function csv(value: string | null): string[] {
@@ -106,7 +106,8 @@ export function apiFilterNodes(
     band_snr_min: num(sp, 'band_snr_min'),
     band_snr_max: num(sp, 'band_snr_max'),
   };
-  const nodes = legacyNodes(filters, root);
+  // the line / band parameters bound the object's aggregates, as before
+  const nodes = legacyNodes(filters, root).flatMap(aggregateForm);
   if (root === 'objects') {
     // the objects list's own parameter (the portal has no photo-z pill)
     const photoZ = between('photo_z', num(sp, 'photo_z_min'), num(sp, 'photo_z_max'));

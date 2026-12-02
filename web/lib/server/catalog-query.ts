@@ -1,7 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FilterOptions } from '@/lib/actions/filter-params';
-import { filterNodes } from '@/lib/catalog-query/legacy';
+import { selectionNodes } from '@/lib/catalog-query/legacy';
 import { selectionParams, type SelectionParams } from '@/lib/catalog-query/selection';
 import { treeOf, type TreeRoot } from '@/lib/catalog-query/tree';
 
@@ -25,7 +25,7 @@ type Tree = NonNullable<ReturnType<typeof treeOf>>;
 
 /** The RPC-side tree for a filter state, or null when nothing selects. */
 export function filterTree(filters: Partial<FilterOptions> | undefined, root: TreeRoot): Tree | null {
-  return treeOf(filterNodes(filters, root));
+  return treeOf(selectionNodes(filters, root));
 }
 
 /** A tree the database refused (SQLSTATE 22023) as the message to show, else null. */

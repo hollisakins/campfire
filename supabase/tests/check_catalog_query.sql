@@ -580,6 +580,26 @@ UPDATE objects SET max_snr = CASE object_id WHEN 'CQ-B' THEN 20 ELSE 10 END,
                    max_exposure_time = CASE object_id WHEN 'CQ-B' THEN 2000 ELSE 1000 END,
                    has_photometry = object_id IN ('CQ-A', 'CQ-C')
  WHERE object_id LIKE 'CQ-%';
+-- second measurements, where a bound on the aggregate and a test of one
+-- row disagree: B's G395M spectrum fits OIII5007 at S/N 4 (its PRISM fit
+-- has 12), and A has a second f444w match at mag 26 (S/N 14; the first is
+-- mag 24, S/N 91)
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT s.id AS sid, s.target_id, o.object_id, o.version, o.redshift_quality, o.redshift INTO r
+    FROM spectra s JOIN targets t ON t.target_id = s.target_id JOIN objects o ON o.id = t.object_id
+   WHERE s.fits_path = '/tmp/cq_b_g395m.fits';
+  PERFORM public.line_fits_upsert(jsonb_build_array(jsonb_build_object(
+    'spectrum_id', r.sid, 'target_id', r.target_id, 'grating', 'G395M', 'program_slug', 'zzz_cq_pub', 'observation', 'cq_obs_pub',
+    'z_used', r.redshift, 'z_source', 'inspected', 'z_quality', r.redshift_quality, 'object_id', r.object_id,
+    'object_version', r.version, 'n_lines', 1, 'n_detected', 1, 'fit_version', 'test',
+    'lines', jsonb_build_object('OIII5007', jsonb_build_object('component', 'narrow', 'snr', 4.0, 'flux', 1e-18, 'flux_err', 1e-19)))));
+  PERFORM public.catalog_matches_upsert((
+    SELECT jsonb_agg(jsonb_build_object('object_id', o.id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_cq_cat2', 'catalog_id', o.object_id,
+             'photometry', jsonb_build_object('flux_unit', 'uJy', 'bands', jsonb_build_object('f444w', jsonb_build_object('flux', 0.1445, 'flux_err', 0.01, 'wav', 4.4)))))
+    FROM objects o WHERE o.object_id = 'CQ-A'));
+END $$;
 INSERT INTO object_lists (name, slug, created_by, visibility)
   VALUES ('CQ list', 'zzz-cq-list', '22222222-2222-2222-2222-222222222222', 'public_read');
 INSERT INTO object_list_members (list_id, object_id, ra, dec)
@@ -627,8 +647,22 @@ BEGIN
     jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 5, 'tree', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 5}, {"exists": "line_fits", "where": [{"col": "stale_redshift", "op": "eq", "v": false}]}]}'::jsonb),
     jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 10, 'p_line_include_stale', true, 'tree', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 10}]}'::jsonb),
     jsonb_build_object('p_band', 'f444w', 'p_band_mag_max', 25, 'tree', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lte", "v": 25}]}'::jsonb),
-    jsonb_build_object('p_photo_z_min', 5, 'tree', '{"col": "photo_z", "op": "gte", "v": 5}'::jsonb)
+    jsonb_build_object('p_photo_z_min', 5, 'tree', '{"col": "photo_z", "op": "gte", "v": 5}'::jsonb),
+    -- the line / band pill bounds the object's aggregates: the selection's
+    -- aggregate form (legacy.ts aggregateForm), on objects whose rows straddle the bound
+    jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_max', 10, 'p_line_include_stale', true, 'tree', '{"and": [{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "lte", "v": 10}]}, {"exists": "lines", "not": true, "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gt", "v": 10}]}]}'::jsonb),
+    jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 3, 'p_line_snr_max', 10, 'p_line_include_stale', true, 'tree', '{"and": [{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "between", "v": [3, 10]}]}, {"exists": "lines", "not": true, "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gt", "v": 10}]}]}'::jsonb),
+    jsonb_build_object('p_band', 'f444w', 'p_band_mag_min', 25, 'tree', '{"and": [{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "gte", "v": 25}]}, {"exists": "photometry", "not": true, "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lt", "v": 25}]}]}'::jsonb),
+    jsonb_build_object('p_band', 'f444w', 'p_band_snr_max', 50, 'tree', '{"and": [{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}]}, {"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "snr", "op": "lte", "v": 50}]}, {"exists": "photometry", "not": true, "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "snr", "op": "gt", "v": 50}]}]}'::jsonb),
+    jsonb_build_object('p_band', 'f444w', 'p_band_mag_max', 25, 'p_band_snr_min', 20, 'tree', '{"and": [{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lte", "v": 25}]}, {"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "snr", "op": "gte", "v": 20}]}]}'::jsonb)
   );
+  -- the single-row form of those bounds would differ (it admits CQ-B through its S/N 4 fit)
+  IF NOT ('CQ-B' = ANY (ARRAY(SELECT o.object_id FROM unnest(public.catalog_match_ids('objects', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "lte", "v": 10}]}')) i JOIN public.objects o ON o.id = i))) THEN
+    RAISE EXCEPTION 'fixture: CQ-B should have an OIII5007 row under S/N 10';
+  END IF;
+  IF NOT ('CQ-A' = ANY (ARRAY(SELECT o.object_id FROM unnest(public.catalog_match_ids('objects', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "gte", "v": 25}]}')) i JOIN public.objects o ON o.id = i))) THEN
+    RAISE EXCEPTION 'fixture: CQ-A should have an f444w row fainter than 25';
+  END IF;
   -- over the fixtures with members (CQ-*): the CQW ones have no targets, and
   -- a program / observation / grating is a question about an object's
   -- visible members (section 2), which the stored programs array of a

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CATALOGUE, CORRELATIONS, OPS_BY_TYPE, TREE_TABLES } from './catalogue';
 import { describeNode, encodeConditions, parseConditions, rerootNodes, validateNode, type TreeNode } from './tree';
-import { activeLinesOf, distanceReferenceOf, filterNodes, legacyNodes, liftConditions, measurementColumnParams, normalizeFilters } from './legacy';
+import { activeLinesOf, aggregateForm, distanceReferenceOf, filterNodes, legacyNodes, liftConditions, measurementColumnParams, normalizeFilters, selectionNodes } from './legacy';
 import { displayParams, selectionParams, sortParams } from './selection';
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { isValidSortColumn } from '@/lib/actions/spectra-types';
@@ -326,5 +326,45 @@ describe('the one selection path', () => {
     expect(sortParams(everything, 'objects', 'line_snr')).toMatchObject({ p_line: 'OIII5007', p_line_snr_min: 5, p_coord_ra: 150 });
     expect(sortParams(everything, 'objects', 'line_snr')).not.toHaveProperty('p_band');
     expect(sortParams({ ...DEFAULT_FILTERS, band: 'f444w' }, 'objects', 'redshift')).toEqual({});
+  });
+});
+
+describe('the line / band pill selects on the object\'s aggregates', () => {
+  const lineEq = { col: 'line', op: 'eq', v: 'OIII5007' } as const;
+  const fresh = { exists: 'line_fits', where: [{ col: 'stale_redshift', op: 'eq', v: false }] } as const;
+  const bandEq = { col: 'band', op: 'eq', v: 'f444w' } as const;
+
+  it('adds "no counted row above" for an upper S/N bound, with the same fresh gate', () => {
+    const node = legacyNodes({ line: 'OIII5007', line_snr_min: 3, line_snr_max: 10 }, 'objects')[0];
+    expect(aggregateForm(node)).toEqual([
+      node,
+      { exists: 'lines', not: true, where: [lineEq, fresh, { col: 'snr', op: 'gt', v: 10 }] },
+    ]);
+    // a lower bound alone is already the aggregate's
+    const low = legacyNodes({ line: 'OIII5007', line_snr_min: 3 }, 'objects')[0];
+    expect(aggregateForm(low)).toEqual([low]);
+  });
+
+  it('bounds min(mag) and max(snr) of the band each on its own', () => {
+    const node = legacyNodes({ band: 'f444w', band_mag_min: 22, band_mag_max: 27, band_snr_min: 5, band_snr_max: 100 }, 'objects')[0];
+    expect(aggregateForm(node)).toEqual([
+      { exists: 'photometry', where: [bandEq, { col: 'mag', op: 'between', v: [22, 27] }] },
+      { exists: 'photometry', where: [bandEq, { col: 'snr', op: 'between', v: [5, 100] }] },
+      { exists: 'photometry', not: true, where: [bandEq, { col: 'mag', op: 'lt', v: 22 }] },
+      { exists: 'photometry', not: true, where: [bandEq, { col: 'snr', op: 'gt', v: 100 }] },
+    ]);
+    const plain = legacyNodes({ band: 'f444w' }, 'objects')[0];
+    expect(aggregateForm(plain)).toEqual([plain]);
+  });
+
+  it('applies to the pills only: a free condition, the URL and the columns keep the node', () => {
+    const f = normalizeFilters({ ...DEFAULT_FILTERS, line: 'OIII5007', line_snr_max: 10, line_include_stale: true, show_lines: ['OIII5007'] }, 'objects');
+    expect(selectionNodes(f, 'objects')).toHaveLength(2);
+    expect(filterNodes(f, 'objects')).toHaveLength(1);
+    // a line node inside an OR is a free condition, not the pill: it means what it says
+    const free = { or: [{ exists: 'lines', where: [lineEq, { col: 'snr', op: 'lte', v: 10 }] }, { col: 'photo_z', op: 'gte', v: 5 }] } as TreeNode;
+    const cond = normalizeFilters({ ...DEFAULT_FILTERS, conditions: [free] }, 'objects');
+    expect(selectionNodes(cond, 'objects')).toEqual([free]);
+    expect(measurementColumnParams(f, 'objects').p_line_columns).toEqual({ OIII5007: { snr_max: 10 } });
   });
 });
