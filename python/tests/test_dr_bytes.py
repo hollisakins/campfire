@@ -941,3 +941,74 @@ def test_a_claim_taken_over_stops_the_run():
     finally:
         B.CLAIM_HEARTBEAT_S = old
     assert len(state['marks']) == 1          # only the first page was recorded
+
+
+# ---------------------------------------------------------------------------
+# The bytes as they download (delivered_hash / delivered_size_bytes)
+# ---------------------------------------------------------------------------
+
+def _mosaic_row(logical, stored, **kw):
+    return _row(MOSAIC_KEY, logical, product_type='nircam_mosaic', source_stored_size=len(stored),
+                component='nircam/cosmos', program_slug=None, **kw)
+
+
+def test_a_mosaic_records_the_sha256_of_its_stored_gzip():
+    """The frozen hash and the archive key name the uncompressed image; what
+    downloads is the stored .gz, so that is the checksum the member carries."""
+    import gzip
+    logical = _fits_bytes(2)
+    stored = gzip.compress(logical)
+    s3 = _s3(**{MOSAIC_KEY: stored})
+    o = B.process_member(_mosaic_row(logical, stored), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy-verified')
+    assert o.delivered_hash == B.sha256_hex(stored) != B.sha256_hex(logical)
+    assert o.delivered_size_bytes == len(stored)
+    assert o.as_result()['delivered_hash'] == B.sha256_hex(stored) and o.as_result()['delivered_size_bytes'] == len(stored)
+    # a large one is hashed in the streamed read that verifies it, then copied server-side
+    s3 = _s3(**{MOSAIC_KEY: stored})
+    import unittest.mock as mock
+    with mock.patch.object(B, 'VERIFY_LIMIT_BYTES', 0):
+        o = B.process_member(_mosaic_row(logical, stored), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy-verified')
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(stored), len(stored))
+
+
+def test_a_mosaic_already_archived_takes_its_checksum_from_the_object_there():
+    """The archive key names the logical content, so the object under it may be
+    another gzip encoding than the live one: its own bytes are what is hashed,
+    unless a published release already recorded them."""
+    import gzip
+    logical = _fits_bytes(2)
+    live, there = gzip.compress(logical, compresslevel=9), gzip.compress(logical, compresslevel=1)
+    assert live != there
+    row = _mosaic_row(logical, live)
+    target = B._copy_target(row)
+    s3 = _s3(**{MOSAIC_KEY: live, target: there})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'heal')
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(there), len(there))
+    # a hash a published release recorded for that object is taken without reading it
+    s3 = _s3(**{MOSAIC_KEY: live, target: there})
+    reads = []
+    real = s3.get_object
+    s3.get_object = lambda **kw: (reads.append(kw['Key']), real(**kw))[1]
+    o = B.process_member(dict(row, known_delivered_hash='sha256:' + 'ab' * 32), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.delivered_hash, o.delivered_size_bytes) == ('sha256:' + 'ab' * 32, len(there)) and reads == []
+    # reused from the archive (an earlier release's copy): the same rule
+    s3 = _s3(**{target: there})
+    o = B.process_member(dict(row, source_root='archive', source_key=target, source_stored_size=len(there)),
+                         tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'reuse-copy')
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(there), len(there))
+
+
+def test_a_stamped_fits_records_the_size_and_hash_of_the_stamped_copy_and_a_plain_copy_nothing():
+    body = _fits_bytes(1)
+    s3 = _s3(**{SPEC_KEY: body})
+    o = B.process_member(_row(SPEC_KEY, body), tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert o.state == 'stamped' and o.delivered_hash == o.stamped_hash
+    assert o.delivered_size_bytes == len(s3.body(BUCKET, o.archive_key))
+    # a sidecar copied as it is downloads as the frozen bytes: nothing more to record
+    side = b'{"a": 1}'
+    o = B.process_member(_row(JSON_KEY, side, product_type='spectrum_json'), tag=TAG, s3=_s3(**{JSON_KEY: side}), bucket=BUCKET)
+    assert o.state == 'copied' and o.delivered_hash is None and 'delivered_hash' not in o.as_result()

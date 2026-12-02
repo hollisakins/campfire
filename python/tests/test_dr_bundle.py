@@ -257,3 +257,10 @@ def test_download_sh_fetches_verifies_resumes_and_takes_a_subset(tmp_path, monke
         assert not (tree / 'nirspec/ceers2').exists() or not list((tree / 'nirspec/ceers2').iterdir())
     finally:
         server.shutdown()
+
+
+def test_the_file_list_has_the_declared_columns_and_no_storage_detail():
+    from campfire.dr_ecsv import flatten, schema
+    exported = dict(MANIFEST[0], delivered_hash='sha256:' + 'e' * 64, delivered_size_bytes=4)
+    columns, _ = flatten('manifest', B.file_rows([exported]))
+    assert [c['name'] for c in columns] == [c['name'] for c in schema()['manifest']['columns']]

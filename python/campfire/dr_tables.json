@@ -990,7 +990,9 @@
    "content_hash",
    "archive_key",
    "byte_state",
-   "stamped_hash"
+   "stamped_hash",
+   "delivered_hash",
+   "delivered_size_bytes"
   ]
  }
 }

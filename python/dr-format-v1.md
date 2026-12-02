@@ -126,8 +126,10 @@ would. In the tables:
   `path` (the file's place in the release, the storage key without
   `data/products/`), `url` (`<download base>/<the release's copy's key>`),
   and `size_bytes` and `sha256` (hex) of the bytes as they download: the
-  stamped copy of a stamped FITS, the stored `.gz` of a mosaic. A file whose
-  copy is not made has neither address nor checksum.
+  stamped copy of a stamped FITS, the stored `.gz` of a mosaic (the byte pass
+  records both on the manifest row, `delivered_hash` / `delivered_size_bytes`,
+  which the export row carries). A file whose copy is not made has neither
+  address nor checksum.
 
 `campfire dr bundle` writes each table of the `public` files this way into the
 bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on

@@ -13483,7 +13483,8 @@ BEGIN
              'spectrum_id', m.spectrum_id, 'backend', m.backend, 'bucket', m.bucket,
              'content_hash', m.content_hash, 'science_hash', m.science_hash,
              'size_bytes', m.size_bytes, 'archive_key', m.archive_key,
-             'byte_state', m.byte_state, 'stamped_hash', m.stamped_hash)
+             'byte_state', m.byte_state, 'stamped_hash', m.stamped_hash,
+             'delivered_hash', m.delivered_hash, 'delivered_size_bytes', m.delivered_size_bytes)
     FROM dr_manifest m
     WHERE m.tag = p_tag
       -- 'public': the files of the public programs (component files stay their own)
@@ -13833,7 +13834,8 @@ RETURNS TABLE (
   reuse_archive_key text, reuse_stamped_hash text, reuse_size_bytes bigint, reuse_candidates jsonb,
   registry jsonb,
   target_collected_at timestamptz,
-  page_at timestamptz
+  page_at timestamptz,
+  known_delivered_hash text
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
@@ -13888,7 +13890,16 @@ BEGIN
            WHERE c.storage_key = 'archive/' || substr(pg.content_hash, 8) || '/' || substr(pg.storage_key, 6)),
          -- when this page was handed out (server clock): an outcome built on
          -- it is refused by dr_bytes_mark if a collection deleted its key after
-         now()
+         now(),
+         -- the sha256 of the copy target as it is stored, when another release
+         -- already recorded it (an unchanged mosaic is then not read again)
+         -- (a published release's: its object is referenced for good, so it is
+         -- the object that hash was taken from)
+         (SELECT d.delivered_hash FROM dr_manifest d
+           JOIN dr_releases dr ON dr.tag = d.tag AND dr.state IN ('published', 'withdrawn')
+           WHERE d.archive_key = 'archive/' || substr(pg.content_hash, 8) || '/' || substr(pg.storage_key, 6)
+             AND d.byte_state = 'copied' AND d.delivered_hash IS NOT NULL
+           LIMIT 1)
   FROM page pg
   -- the registry row the freeze captured (its metadata survives a redeploy)
   LEFT JOIN storage_objects src ON src.id = pg.registry_id
@@ -14046,6 +14057,15 @@ BEGIN
     IF v_new = 'stamped' AND (v_hash IS NULL OR v_hash !~ '^sha256:[0-9a-f]{64}$') THEN
       RAISE EXCEPTION 'a stamped member needs the sha256 of the stamped bytes (%)', e->>'storage_key';
     END IF;
+    -- the bytes as they download, where they differ from the frozen ones: the
+    -- stored .gz of a mosaic (its frozen hash is of the uncompressed image),
+    -- the size of a stamped copy
+    IF e->>'delivered_hash' IS NOT NULL AND e->>'delivered_hash' !~ '^sha256:[0-9a-f]{64}$' THEN
+      RAISE EXCEPTION 'malformed delivered hash for %', e->>'storage_key';
+    END IF;
+    IF v_new IN ('copied', 'stamped') AND e->>'storage_key' LIKE '%.gz' AND e->>'delivered_hash' IS NULL THEN
+      RAISE EXCEPTION 'a compressed member needs the sha256 of its stored bytes (%)', e->>'storage_key';
+    END IF;
     SELECT * INTO m FROM dr_manifest WHERE tag = p_tag AND storage_key = e->>'storage_key' FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'no member % in %', e->>'storage_key', p_tag; END IF;
     -- The outcome must be for THIS member's frozen bytes: a pass that fetched
@@ -14149,6 +14169,8 @@ BEGIN
            science_hash = m.science_hash,
            archive_key = CASE WHEN v_new IN ('copied', 'stamped') THEN v_key END,
            stamped_hash = CASE WHEN v_new = 'stamped' THEN v_hash END,
+           delivered_hash = CASE WHEN v_new IN ('copied', 'stamped') THEN e->>'delivered_hash' END,
+           delivered_size_bytes = CASE WHEN v_new IN ('copied', 'stamped') THEN (e->>'delivered_size_bytes')::bigint END,
            byte_error = CASE WHEN v_new = 'failed' THEN left(COALESCE(e->>'error', 'failed'), 2000) END,
            updated_at = now()
      WHERE tag = p_tag AND storage_key = m.storage_key;

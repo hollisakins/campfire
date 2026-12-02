@@ -232,7 +232,7 @@ END $$;
 DO $$
 DECLARE
   p zzz_pick%ROWTYPE;
-  res jsonb; n int; part text;
+  res jsonb; n int; part text; got text;
   s1_key text := 'archive/' || repeat('f', 64) || '/stamped/s1_spec.fits';
   j1_key text;
   prev_key text := 'archive/' || repeat('c', 64) || '/products/nirspec/prev/prev_spec.fits';
@@ -256,6 +256,7 @@ BEGIN
   res := pg_temp.zzz_mark('DR-seed', jsonb_build_array(
     jsonb_build_object('storage_key', p.s1, 'content_hash', pg_temp.zzz_ch(p.s1), 'state', 'stamped', 'archive_key', s1_key,
                        'stamped_hash', 'sha256:' || repeat('f', 64),
+                       'delivered_hash', 'sha256:' || repeat('f', 64), 'delivered_size_bytes', 12345,
                        'registry', jsonb_build_object('size_bytes', 12345, 'content_type', 'application/fits',
                                                       'instrument', 'nirspec', 'observation', 'no-such-obs', 'deployment_id', -1, 'cfpipe_version', '9.9.9')),
     jsonb_build_object('storage_key', p.j1, 'content_hash', pg_temp.zzz_ch(p.j1), 'state', 'copied', 'archive_key', j1_key,
@@ -284,6 +285,28 @@ BEGIN
      <> 'stamped|' || s1_key || '|sha256:' || repeat('f', 64) THEN
     RAISE EXCEPTION 's1 member not stamped';
   END IF;
+  -- the bytes as they download are kept with the member and reach the file list
+  IF (SELECT delivered_hash || '|' || delivered_size_bytes FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.s1)
+     IS DISTINCT FROM 'sha256:' || repeat('f', 64) || '|12345' THEN
+    RAISE EXCEPTION 'delivered hash and size not recorded';
+  END IF;
+  -- (a program's files are in the 'public' file list only when the program is public)
+  IF EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'manifest', part, NULL, 10000) r
+              JOIN dr_manifest m ON m.tag = 'DR-seed' AND m.storage_key = r.row_json->>'storage_key'
+             WHERE NOT (r.row_json ? 'delivered_hash' AND r.row_json ? 'delivered_size_bytes')
+                OR r.row_json->>'delivered_hash' IS DISTINCT FROM m.delivered_hash
+                OR (r.row_json->>'delivered_size_bytes')::bigint IS DISTINCT FROM m.delivered_size_bytes) THEN
+    RAISE EXCEPTION 'delivered hash and size not exported as recorded';
+  END IF;
+  IF (SELECT delivered_hash FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j1) IS NOT NULL THEN
+    RAISE EXCEPTION 'a plain copy needs no delivered hash';
+  END IF;
+  got := pg_temp.zzz_try(format($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": %s, "content_hash": %s, "state": "copied", "archive_key": "archive/x", "delivered_hash": "md5:abc"}]')$q$, to_jsonb(p.j2), to_jsonb(pg_temp.zzz_ch(p.j2))));
+  IF got NOT LIKE 'ERR: malformed delivered hash%' THEN RAISE EXCEPTION 'malformed delivered hash accepted: %', got; END IF;
+  -- a mosaic is stored gzipped and frozen by the hash of its uncompressed image:
+  -- it is not marked copied without the sha256 of what is stored
+  got := pg_temp.zzz_try($q$SELECT pg_temp.zzz_mark('DR-seed', '[{"storage_key": "data/products/nircam/x/f200w/m_sci.fits.gz", "state": "copied", "archive_key": "archive/x"}]')$q$);
+  IF got NOT LIKE 'ERR: a compressed member needs the sha256 of its stored bytes%' THEN RAISE EXCEPTION 'compressed member marked without its stored hash: %', got; END IF;
   IF (SELECT byte_state || '|' || byte_error FROM dr_manifest WHERE tag = 'DR-seed' AND storage_key = p.j2) <> 'failed|frozen bytes are gone' THEN
     RAISE EXCEPTION 'failure not recorded';
   END IF;

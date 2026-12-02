@@ -1909,6 +1909,8 @@ CREATE TABLE IF NOT EXISTS "public"."dr_manifest" (
     -- Whole-file hash of the archived (stamped) bytes.
     "stamped_hash" "text",
     "byte_error" "text",
+    "delivered_hash" "text",
+    "delivered_size_bytes" bigint,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     CONSTRAINT "dr_manifest_pkey" PRIMARY KEY ("tag", "storage_key"),
     CONSTRAINT "dr_manifest_byte_state_check" CHECK (("byte_state" = ANY (ARRAY['pending'::"text", 'copied'::"text", 'stamped'::"text", 'failed'::"text", 'retired'::"text"])))

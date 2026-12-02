@@ -25,6 +25,13 @@ live objects are redeployed or removed:
   changed in between), so the bytes archived are the bytes verified.
   CopyObject's 5 GB ceiling is checked up front; no stored mosaic exceeds
   4.3 GB today.
+* **The bytes as they download** are recorded per member where they differ
+  from the frozen ones (``delivered_hash``, ``delivered_size_bytes``): the
+  stamped copy of a FITS, and the stored ``.gz`` of a mosaic, whose frozen
+  hash and archive key name the uncompressed image. The mosaic's is taken in
+  the read that verifies it; for an object already archived it is the one a
+  published release recorded, or the object is read once. The release's file
+  list publishes these.
 * **Reuse (D-P4-2)**: a FITS another release already stamped from the same
   science is reused (the first release to archive a file owns its stamp; two
   passes racing on the same file may each stamp their own copy, which costs one
@@ -235,6 +242,11 @@ class Outcome:
     registry: Optional[dict] = None
     bytes_moved: int = 0
     science_hash: Optional[str] = None   # computed here for a member frozen without one
+    # the bytes as they download, where they differ from the frozen ones: the
+    # stored .gz of a mosaic (frozen by the hash of its uncompressed image),
+    # the stamped copy of a FITS
+    delivered_hash: Optional[str] = None
+    delivered_size_bytes: Optional[int] = None
     # the server time the pass fetched this member's page (dr_bytes_pending
     # page_at), carried into the mark so it can refuse an outcome whose key a
     # collection deleted after the page was handed out (P4e)
@@ -254,6 +266,10 @@ class Outcome:
             r['registry'] = self.registry
         if self.science_hash:
             r['science_hash'] = self.science_hash
+        if self.delivered_hash:
+            r['delivered_hash'] = self.delivered_hash
+        if self.delivered_size_bytes is not None:
+            r['delivered_size_bytes'] = int(self.delivered_size_bytes)
         return r
 
 
@@ -280,6 +296,42 @@ def _check_existing(s3, bucket: str, key: str, size: Optional[int]) -> Optional[
     if size is not None and int(head.get('ContentLength', -1)) != int(size):
         return f"{key} is {head.get('ContentLength')} bytes, the registry says {size}"
     return None
+
+
+def _stored_sha256(s3, bucket: str, key: str, *, chunk: int = 8 << 20) -> tuple[str, int]:
+    """``(sha256, size)`` of an object's bytes as they are stored, streamed."""
+    body = s3.get_object(Bucket=bucket, Key=key)['Body']
+    h, n = hashlib.sha256(), 0
+    while True:
+        piece = body.read(chunk)
+        if not piece:
+            break
+        h.update(piece)
+        n += len(piece)
+    return 'sha256:' + h.hexdigest(), n
+
+
+def _delivered(row: dict, s3, bucket: str, target: str, *, stored: Optional[bytes] = None,
+               known: Optional[tuple[str, int]] = None) -> dict:
+    """The download checksum and size of a copied member, as Outcome fields.
+
+    Only a product stored compressed needs them: its archive key and frozen
+    hash name the uncompressed content, and the stored bytes depend on the
+    compressor. *stored* / *known*: what this pass just read or wrote. Else a
+    hash another published release recorded for the same object is taken
+    (``known_delivered_hash``), or the object is read once."""
+    if not _stored_compressed(row['storage_key']):
+        return {}
+    if known is not None:
+        return {'delivered_hash': known[0], 'delivered_size_bytes': known[1]}
+    if stored is not None:
+        return {'delivered_hash': sha256_hex(stored), 'delivered_size_bytes': len(stored)}
+    if row.get('known_delivered_hash'):
+        head = _head(s3, bucket, target)
+        if head is not None and head.get('ContentLength') is not None:
+            return {'delivered_hash': row['known_delivered_hash'], 'delivered_size_bytes': int(head['ContentLength'])}
+    sha, size = _stored_sha256(s3, bucket, target)
+    return {'delivered_hash': sha, 'delivered_size_bytes': size}
 
 
 def _collected_since(row: dict, head: Optional[dict]) -> bool:
@@ -375,7 +427,8 @@ def _process_member(row: dict, key: str, action: str, *, tag: str, s3, bucket: s
             problem = _check_existing(s3, bucket, c['archive_key'], c.get('size_bytes'))
             if problem is None:
                 return Outcome(key, 'stamped', 'reuse-stamp', archive_key=c['archive_key'],
-                               stamped_hash=c['stamped_hash'])
+                               stamped_hash=c['stamped_hash'], delivered_hash=c['stamped_hash'],
+                               delivered_size_bytes=c.get('size_bytes'))
             problems.append(problem)
         problem = '; '.join(problems)
         if not row.get('source_key'):
@@ -388,7 +441,8 @@ def _process_member(row: dict, key: str, action: str, *, tag: str, s3, bucket: s
         if problem is not None:
             return Outcome(key, 'failed', 'drift',
                            error=f"archived copy {problem} (registry/bucket drift: run `campfire verify --cloud`)")
-        return Outcome(key, 'copied', 'reuse-copy', archive_key=row['source_key'])
+        return Outcome(key, 'copied', 'reuse-copy', archive_key=row['source_key'],
+                       **_delivered(row, s3, bucket, row['source_key']))
     if action == 'stamp':
         return _stamp_member(row, tag=tag, s3=s3, bucket=bucket, verify_science=verify_science)
     return _copy_member(row, s3=s3, bucket=bucket)
@@ -428,9 +482,11 @@ def _stamp_member(row: dict, *, tag: str, s3, bucket: str, verify_science: bool)
         if head is None or int(head.get('ContentLength', -1)) != len(stamped):
             return Outcome(key, 'failed', 'error', error=f'{target} exists with different bytes')
         return Outcome(key, 'stamped', 'heal', archive_key=target, stamped_hash=stamped_hash,
-                       registry=reg, science_hash=computed)
+                       registry=reg, science_hash=computed, delivered_hash=stamped_hash,
+                       delivered_size_bytes=len(stamped))
     return Outcome(key, 'stamped', 'stamp', archive_key=target, stamped_hash=stamped_hash,
-                   registry=reg, bytes_moved=len(body) + len(stamped), science_hash=computed)
+                   registry=reg, bytes_moved=len(body) + len(stamped), science_hash=computed,
+                   delivered_hash=stamped_hash, delivered_size_bytes=len(stamped))
 
 
 def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
@@ -461,7 +517,8 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
             # register what is actually there (the live object may have been
             # recompressed to another size since; Codex on #601)
             reg = {**reg, 'stored_size_bytes': int(existing['ContentLength'])}
-        return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg)
+        return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg,
+                       **_delivered(row, s3, bucket, target))
     head = _head(s3, bucket, src)
     if head is None:
         return Outcome(key, 'failed', 'drift', error=f'source {src} is missing in the bucket')
@@ -488,8 +545,8 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
         size = int(head.get('ContentLength') or 0)
         if size > VERIFY_LIMIT_BYTES:
             try:
-                got = _stream_logical_sha256(s3, bucket, src, etag,
-                                             compressed=_stored_compressed(row['storage_key']))
+                got, stored_sha, stored_size = _stream_logical_sha256(
+                    s3, bucket, src, etag, compressed=_stored_compressed(row['storage_key']), with_stored=True)
             except Exception as e:  # noqa: BLE001
                 if _status_code(e) == 412:   # replaced between the HEAD and the GET
                     return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the read')
@@ -504,8 +561,9 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
                 if _status_code(e) == 412:
                     return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the copy')
                 raise
+            # the copy is bound to the ETag just read: the bytes copied are the bytes hashed
             return Outcome(key, 'copied', 'copy-verified', archive_key=target, registry=reg,
-                           bytes_moved=2 * size)
+                           bytes_moved=2 * size, **_delivered(row, s3, bucket, target, known=(stored_sha, stored_size)))
         try:
             body = s3.get_object(Bucket=bucket, Key=src, IfMatch=etag)['Body'].read()
         except Exception as e:  # noqa: BLE001
@@ -530,9 +588,11 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
             winner = _head(s3, bucket, target)
             if winner is not None and winner.get('ContentLength') is not None:
                 reg = {**reg, 'stored_size_bytes': int(winner['ContentLength'])}
-            return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg)
+            # the winner's bytes, not ours: read them for the checksum
+            return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg,
+                           **_delivered(row, s3, bucket, target))
         return Outcome(key, 'copied', 'copy-verified', archive_key=target, registry=reg,
-                       bytes_moved=2 * len(body))
+                       bytes_moved=2 * len(body), **_delivered(row, s3, bucket, target, stored=body))
     try:
         s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
                        CopySourceIfMatch=etag, MetadataDirective='COPY')
@@ -541,21 +601,26 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
             return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the copy')
         raise
     return Outcome(key, 'copied', 'copy', archive_key=target, registry=reg,
-                   bytes_moved=int(head.get('ContentLength') or 0))
+                   bytes_moved=int(head.get('ContentLength') or 0), **_delivered(row, s3, bucket, target))
 
 
 def _stream_logical_sha256(s3, bucket: str, key: str, etag: str, *, compressed: bool,
-                           chunk: int = 8 << 20) -> str:
+                           chunk: int = 8 << 20, with_stored: bool = False):
     """sha256 of an object's logical bytes, streamed (never held in memory),
-    under If-Match on *etag*; gunzipped on the fly when stored compressed."""
+    under If-Match on *etag*; gunzipped on the fly when stored compressed.
+    ``with_stored``: ``(logical sha256, stored sha256, stored size)``, the
+    stored bytes hashed in the same read."""
     import zlib
     body = s3.get_object(Bucket=bucket, Key=key, IfMatch=etag)['Body']
     h = hashlib.sha256()
+    raw, raw_size = hashlib.sha256(), 0
     d = zlib.decompressobj(16 + zlib.MAX_WBITS) if compressed else None
     while True:
         piece = body.read(chunk)
         if not piece:
             break
+        raw.update(piece)
+        raw_size += len(piece)
         if d is not None:
             _inflate_into(h, d, piece)
         else:
@@ -566,6 +631,8 @@ def _stream_logical_sha256(s3, bucket: str, key: str, etag: str, *, compressed: 
             raise ValueError(f'{key}: truncated gzip body')
         if d.unused_data:
             raise ValueError(f'{key}: trailing data after the gzip stream')
+    if with_stored:
+        return 'sha256:' + h.hexdigest(), 'sha256:' + raw.hexdigest(), raw_size
     return 'sha256:' + h.hexdigest()
 
 
