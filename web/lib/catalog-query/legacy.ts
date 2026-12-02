@@ -1,10 +1,9 @@
 /**
- * The legacy filter contract as a predicate tree (phase 3b). The pills keep
- * editing `FilterOptions`; when a query also carries free conditions, the
- * whole filter state is evaluated as one tree, so every pill must have a
- * tree form that selects what its RPC parameter selects. The shapes here are
- * the ones check_catalog_query.sql proves at parity with the legacy RPCs
- * (section 3) as a viewer.
+ * The pills as a predicate tree (phase 3b). The pills keep editing
+ * `FilterOptions`; every consumer evaluates the whole filter state as one
+ * tree (lib/server/catalog-query.ts), so a pill selects exactly what its
+ * tree form selects. The shapes here are the ones check_catalog_query.sql
+ * proves at parity with the legacy RPC parameters (section 3) as a viewer.
  *
  * `liftConditions` is the inverse for the shapes the pills write: a tree a
  * user pastes from the API docs lands in the pills where it can, and the
@@ -130,15 +129,6 @@ export function legacyNodes(filters: Partial<FilterOptions> | undefined, root: T
 /** The whole filter state as tree nodes: the pills' nodes, then the conditions. */
 export function filterNodes(filters: Partial<FilterOptions> | undefined, root: TreeRoot): TreeNode[] {
   return [...legacyNodes(filters, root), ...(filters?.conditions ?? [])];
-}
-
-/**
- * True when the legacy RPC parameters cannot carry the (normalized) state:
- * it holds conditions beyond the pills' shapes. (The columns are display-only
- * parameters on every RPC, so they never decide the path.)
- */
-export function needsTreePath(filters: Partial<FilterOptions> | undefined): boolean {
-  return (filters?.conditions?.length ?? 0) > 0;
 }
 
 /** The lines whose S/N the table shows and may sort on (`show_lines`),

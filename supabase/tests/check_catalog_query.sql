@@ -23,7 +23,10 @@
 --   8. the id lists on the other legacy RPCs;
 --   9. several line / band columns at once;
 --  10. the CSV exports' per-row display columns equal the helpers' values,
---      for a viewer and for the service role.
+--      for a viewer and for the service role;
+--  11. every pill's tree form (the portal's and the REST API's one selection
+--      path) selects what its legacy parameter did, on both roots, and the
+--      spectra list given the tree's ids returns the plain filter's pages.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_catalog_query.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -558,5 +561,239 @@ SET LOCAL ROLE service_role;
 SELECT pg_temp.zzz_csv_columns_parity((SELECT s.slugs FROM pg_temp.cq_scope s), 'service role');
 RESET ROLE;
 \echo 'OK 10: the CSV exports'' display columns equal the helpers'', viewer and service role'
+
+-- ------------------------------------------------------------------ 11 (every pill's tree form, both roots; the spectra list's id path)
+-- The portal and the REST API select only through the tree (one selection
+-- path, web/lib/server/catalog-query.ts): each pill is its tree form
+-- (web/lib/catalog-query/legacy.ts legacyNodes, the API's photo_z and DQ
+-- bitmasks in api-params.ts), so each form must select exactly what the
+-- legacy parameter selected, as a viewer, on the objects and the spectra
+-- root. Then the spectra list given the tree's ids returns the plain
+-- filter's page, whatever the sort and with or without the count (its id
+-- path narrows the join by the ids' targets and objects).
+UPDATE spectra SET dq_flags = 5 WHERE fits_path = '/tmp/cq_b_g395m.fits';
+UPDATE spectra SET dq_flags = 1 WHERE fits_path = '/tmp/cq_cq-a.fits';
+UPDATE objects SET needs_review = true WHERE object_id = 'CQ-B';
+UPDATE objects SET photo_z = 5.2 WHERE object_id IN ('CQ-A', 'CQ-B');
+UPDATE objects SET photo_z = 1.5 WHERE object_id = 'CQ-C';
+UPDATE objects SET max_snr = CASE object_id WHEN 'CQ-B' THEN 20 ELSE 10 END,
+                   max_exposure_time = CASE object_id WHEN 'CQ-B' THEN 2000 ELSE 1000 END,
+                   has_photometry = object_id IN ('CQ-A', 'CQ-C')
+ WHERE object_id LIKE 'CQ-%';
+INSERT INTO object_lists (name, slug, created_by, visibility)
+  VALUES ('CQ list', 'zzz-cq-list', '22222222-2222-2222-2222-222222222222', 'public_read');
+INSERT INTO object_list_members (list_id, object_id, ra, dec)
+  SELECT (SELECT id FROM object_lists WHERE slug = 'zzz-cq-list'), o.id, o.ra, o.dec FROM objects o WHERE o.object_id IN ('CQ-A', 'CQ-C');
+
+-- legacy parameters as named arguments: a JSON array becomes an array literal,
+-- anything else its text; Postgres resolves each literal to the parameter's type
+CREATE FUNCTION pg_temp.cq_args(p jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $f$
+  SELECT COALESCE(string_agg(format(', %I := %L', k,
+           CASE jsonb_typeof(v) WHEN 'array' THEN '{' || (SELECT string_agg(e, ',') FROM jsonb_array_elements_text(v) e) || '}'
+                                ELSE v #>> '{}' END), ''), '')
+  FROM jsonb_each(p) AS x(k, v)
+$f$;
+GRANT EXECUTE ON FUNCTION pg_temp.cq_args(jsonb) TO authenticated, service_role;
+
+SELECT set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  slugs text[] := public.accessible_program_slugs();
+  list_id int := (SELECT id FROM object_lists WHERE slug = 'zzz-cq-list');
+  objects_cases jsonb;
+  spectra_cases jsonb;
+  c jsonb; legacy int[]; tree int[]; nonempty int := 0; legacy_g text[];
+BEGIN
+  objects_cases := jsonb_build_array(
+    jsonb_build_object('p_filter_programs', '["zzz_cq_pub"]'::jsonb, 'tree', '{"exists": "targets", "where": [{"col": "program_slug", "op": "in", "v": ["zzz_cq_pub"]}]}'::jsonb),
+    jsonb_build_object('p_fields', '["zzz_cq_field"]'::jsonb, 'tree', '{"col": "field", "op": "in", "v": ["zzz_cq_field"]}'::jsonb),
+    jsonb_build_object('p_observations', '["cq_obs_pub"]'::jsonb, 'tree', '{"exists": "targets", "where": [{"col": "observation", "op": "in", "v": ["cq_obs_pub"]}]}'::jsonb),
+    jsonb_build_object('p_redshift_quality', '[3, 4]'::jsonb, 'tree', '{"col": "redshift_quality", "op": "in", "v": [3, 4]}'::jsonb),
+    jsonb_build_object('p_redshift_min', 4.9, 'p_redshift_max', 5.6, 'tree', '{"col": "redshift", "op": "between", "v": [4.9, 5.6]}'::jsonb),
+    jsonb_build_object('p_max_snr_min', 15, 'tree', '{"col": "max_snr", "op": "gte", "v": 15}'::jsonb),
+    jsonb_build_object('p_max_exposure_time_max', 1500, 'tree', '{"col": "max_exposure_time", "op": "lte", "v": 1500}'::jsonb),
+    jsonb_build_object('p_inspected_only', true, 'tree', '{"col": "redshift_quality", "op": "gt", "v": 0}'::jsonb),
+    jsonb_build_object('p_inspected_only', false, 'tree', '{"col": "redshift_quality", "op": "eq", "v": 0}'::jsonb),
+    jsonb_build_object('p_needs_review', true, 'tree', '{"col": "needs_review", "op": "eq", "v": true}'::jsonb),
+    jsonb_build_object('p_has_photometry', true, 'tree', '{"col": "has_photometry", "op": "eq", "v": true}'::jsonb),
+    jsonb_build_object('p_has_photometry', false, 'tree', '{"col": "has_photometry", "op": "eq", "v": false}'::jsonb),
+    jsonb_build_object('p_gratings', '["G395M"]'::jsonb, 'p_gratings_mode', 'any', 'tree', '{"exists": "spectra", "where": [{"col": "grating", "op": "in", "v": ["G395M"]}]}'::jsonb),
+    jsonb_build_object('p_gratings', '["PRISM", "G395M"]'::jsonb, 'p_gratings_mode', 'all', 'tree', '{"and": [{"exists": "spectra", "where": [{"col": "grating", "op": "eq", "v": "PRISM"}]}, {"exists": "spectra", "where": [{"col": "grating", "op": "eq", "v": "G395M"}]}]}'::jsonb),
+    jsonb_build_object('p_gratings', '["G395M"]'::jsonb, 'p_gratings_mode', 'none', 'tree', '{"exists": "spectra", "not": true, "where": [{"col": "grating", "op": "in", "v": ["G395M"]}]}'::jsonb),
+    jsonb_build_object('p_list_ids', jsonb_build_array(list_id), 'tree', jsonb_build_object('exists', 'object_list_members', 'where', jsonb_build_array(jsonb_build_object('col', 'list_id', 'op', 'in', 'v', jsonb_build_array(list_id))))),
+    jsonb_build_object('p_list_ids', jsonb_build_array(list_id), 'p_list_ids_mode', 'none', 'tree', jsonb_build_object('exists', 'object_list_members', 'not', true, 'where', jsonb_build_array(jsonb_build_object('col', 'list_id', 'op', 'in', 'v', jsonb_build_array(list_id))))),
+    jsonb_build_object('p_coord_ra', 158.1, 'p_coord_dec', 2.0, 'p_radius_degrees', 0.15, 'tree', '{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.15}}'::jsonb),
+    jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 5, 'tree', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 5}, {"exists": "line_fits", "where": [{"col": "stale_redshift", "op": "eq", "v": false}]}]}'::jsonb),
+    jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 10, 'p_line_include_stale', true, 'tree', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 10}]}'::jsonb),
+    jsonb_build_object('p_band', 'f444w', 'p_band_mag_max', 25, 'tree', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lte", "v": 25}]}'::jsonb),
+    jsonb_build_object('p_photo_z_min', 5, 'tree', '{"col": "photo_z", "op": "gte", "v": 5}'::jsonb)
+  );
+  -- over the fixtures with members (CQ-*): the CQW ones have no targets, and
+  -- a program / observation / grating is a question about an object's
+  -- visible members (section 2), which the stored programs array of a
+  -- memberless object does not answer
+  FOR c IN SELECT jsonb_array_elements(objects_cases) LOOP
+    -- against the table's RPC (get_filtered_object_ids never applied
+    -- has_photometry or photo_z: the map and the queue ignored them)
+    EXECUTE format('SELECT COALESCE(array_agg(o.id ORDER BY o.id), ''{}'') FROM public.get_filtered_objects_paginated(%L%s, p_page_size := 1000) g, jsonb_array_elements(g.targets) e JOIN public.objects o ON o.object_id = e ->> ''object_id'' WHERE o.object_id LIKE ''CQ-%%''',
+                   slugs, pg_temp.cq_args(c - 'tree'))
+      INTO legacy;
+    SELECT COALESCE(array_agg(i ORDER BY i), '{}') INTO tree
+      FROM unnest(public.catalog_match_ids('objects', c -> 'tree')) i JOIN public.objects o ON o.id = i WHERE o.object_id LIKE 'CQ-%';
+    IF legacy IS DISTINCT FROM tree THEN RAISE EXCEPTION 'objects pill parity (%): legacy % vs tree %', c - 'tree', legacy, tree; END IF;
+    IF cardinality(tree) > 0 THEN nonempty := nonempty + 1; ELSE RAISE NOTICE 'objects pill parity: % selects nothing here', c - 'tree'; END IF;
+  END LOOP;
+  IF nonempty < jsonb_array_length(objects_cases) - 2 THEN RAISE EXCEPTION 'objects pill parity: only % non-empty cases, fixture broken', nonempty; END IF;
+
+  nonempty := 0;
+  spectra_cases := jsonb_build_array(
+    jsonb_build_object('p_filter_programs', '["zzz_cq_pub"]'::jsonb, 'tree', '{"col": "program_slug", "op": "in", "v": ["zzz_cq_pub"]}'::jsonb),
+    jsonb_build_object('p_fields', '["zzz_cq_field"]'::jsonb, 'tree', '{"exists": "targets", "where": [{"col": "field", "op": "in", "v": ["zzz_cq_field"]}]}'::jsonb),
+    jsonb_build_object('p_observations', '["cq_obs_pub"]'::jsonb, 'tree', '{"col": "observation", "op": "in", "v": ["cq_obs_pub"]}'::jsonb),
+    jsonb_build_object('p_redshift_quality', '[3, 4]'::jsonb, 'tree', '{"exists": "objects", "where": [{"col": "redshift_quality", "op": "in", "v": [3, 4]}]}'::jsonb),
+    jsonb_build_object('p_redshift_min', 5.2, 'tree', '{"exists": "objects", "where": [{"col": "redshift", "op": "gte", "v": 5.2}]}'::jsonb),
+    jsonb_build_object('p_max_snr_min', 15, 'tree', '{"col": "signal_to_noise", "op": "gte", "v": 15}'::jsonb),
+    jsonb_build_object('p_max_exposure_time_max', 1500, 'tree', '{"col": "exposure_time", "op": "lte", "v": 1500}'::jsonb),
+    jsonb_build_object('p_inspected_only', true, 'tree', '{"exists": "objects", "where": [{"col": "redshift_quality", "op": "gt", "v": 0}]}'::jsonb),
+    jsonb_build_object('p_needs_review', true, 'tree', '{"exists": "objects", "where": [{"col": "needs_review", "op": "eq", "v": true}]}'::jsonb),
+    jsonb_build_object('p_has_photometry', true, 'tree', '{"exists": "objects", "where": [{"col": "has_photometry", "op": "eq", "v": true}]}'::jsonb),
+    jsonb_build_object('p_gratings', '["G395M"]'::jsonb, 'tree', '{"col": "grating", "op": "in", "v": ["G395M"]}'::jsonb),
+    jsonb_build_object('p_dq_flags_include_any', 4, 'tree', '{"col": "dq_flags", "op": "anybits", "v": 4}'::jsonb),
+    jsonb_build_object('p_dq_flags_include_all', 5, 'tree', '{"col": "dq_flags", "op": "allbits", "v": 5}'::jsonb),
+    jsonb_build_object('p_dq_flags_exclude', 1, 'tree', '{"col": "dq_flags", "op": "nobits", "v": 1}'::jsonb),
+    jsonb_build_object('p_list_ids', jsonb_build_array(list_id), 'tree', jsonb_build_object('exists', 'object_list_members', 'where', jsonb_build_array(jsonb_build_object('col', 'list_id', 'op', 'in', 'v', jsonb_build_array(list_id))))),
+    jsonb_build_object('p_coord_ra', 158.1, 'p_coord_dec', 2.0, 'p_radius_degrees', 0.06, 'tree', '{"exists": "targets", "where": [{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.06}}]}'::jsonb),
+    jsonb_build_object('p_line', 'OIII5007', 'p_line_snr_min', 5, 'tree', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 5}, {"exists": "line_fits", "where": [{"col": "stale_redshift", "op": "eq", "v": false}]}]}'::jsonb),
+    jsonb_build_object('p_band', 'f444w', 'p_band_mag_max', 25, 'tree', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lte", "v": 25}]}'::jsonb)
+  );
+  FOR c IN SELECT jsonb_array_elements(spectra_cases) LOOP
+    EXECUTE format('SELECT COALESCE(array_agg(g.id ORDER BY g.id), ''{}'') FROM public.get_csv_export_spectra(%L%s, p_page_size := 10000) g WHERE g.fits_path LIKE ''/tmp/cq_%%''',
+                   slugs, pg_temp.cq_args(c - 'tree'))
+      INTO legacy;
+    SELECT COALESCE(array_agg(i ORDER BY i), '{}') INTO tree
+      FROM unnest(public.catalog_match_ids('spectra', c -> 'tree')) i JOIN public.spectra s ON s.id = i WHERE s.fits_path LIKE '/tmp/cq_%';
+    IF legacy IS DISTINCT FROM tree THEN RAISE EXCEPTION 'spectra pill parity (%): legacy % vs tree %', c - 'tree', legacy, tree; END IF;
+    IF cardinality(tree) > 0 THEN nonempty := nonempty + 1; ELSE RAISE NOTICE 'spectra pill parity: % selects nothing here', c - 'tree'; END IF;
+  END LOOP;
+  IF nonempty < jsonb_array_length(spectra_cases) - 2 THEN RAISE EXCEPTION 'spectra pill parity: only % non-empty cases, fixture broken', nonempty; END IF;
+  -- a grating exclusion: the legacy spectra RPCs read every mode as "any of"
+  -- (they returned the excluded grating); the tree excludes it
+  SELECT COALESCE(array_agg(s.grating ORDER BY s.grating), '{}') INTO legacy_g
+    FROM unnest(public.catalog_match_ids('spectra', '{"col": "grating", "op": "nin", "v": ["G395M"]}')) i JOIN public.spectra s ON s.id = i WHERE s.fits_path LIKE '/tmp/cq_%';
+  IF 'G395M' = ANY (legacy_g) OR cardinality(legacy_g) = 0 THEN RAISE EXCEPTION 'spectra grating exclusion: %', legacy_g; END IF;
+  RAISE NOTICE 'OK 11a: every pill''s tree form selects what its parameter did, objects and spectra';
+END $$;
+
+DO $$
+DECLARE
+  slugs text[] := public.accessible_program_slugs();
+  sids int[] := public.catalog_match_ids('spectra', '{"exists": "targets", "where": [{"col": "field", "op": "in", "v": ["zzz_cq_field"]}]}');
+  sort text; cnt boolean; pg int; a text; b text;
+BEGIN
+  IF cardinality(sids) < 3 THEN RAISE EXCEPTION 'fixture: % spectra in the CQ field', cardinality(sids); END IF;
+  FOREACH sort IN ARRAY ARRAY['target_id', 'spectrum_id', 'redshift', 'signal_to_noise', 'grating'] LOOP
+    FOREACH cnt IN ARRAY ARRAY[true, false] LOOP
+      FOREACH pg IN ARRAY ARRAY[1, 2] LOOP
+        SELECT g.targets::text || g.total_count || g.has_more INTO a FROM public.get_filtered_spectra_paginated(slugs,
+          p_fields := '{zzz_cq_field}', p_sort_column := sort, p_page := pg, p_page_size := 2, p_include_count := cnt) g;
+        SELECT g.targets::text || g.total_count || g.has_more INTO b FROM public.get_filtered_spectra_paginated(slugs,
+          p_spectrum_ids := sids, p_measurements_display_only := true, p_sort_column := sort, p_page := pg, p_page_size := 2, p_include_count := cnt) g;
+        IF a IS DISTINCT FROM b THEN RAISE EXCEPTION 'spectra list by ids (sort %, count %, page %): % vs %', sort, cnt, pg, b, a; END IF;
+      END LOOP;
+    END LOOP;
+  END LOOP;
+  RAISE NOTICE 'OK 11b: the spectra list given the tree''s ids returns the plain filter''s pages';
+END $$;
+RESET ROLE;
+
+-- 11c: catalog_query_spectra / _objects select their page with the tree
+-- compiled in and fill its rows by key; every page, count and cursor must be
+-- the list RPC's given the tree's ids (the route they replace), for every
+-- sort column, both directions, offset and keyset pages, with the display
+-- columns, the distance reference, the search and thumbnails.
+CREATE FUNCTION pg_temp.cq_page_parity(root text, tree jsonb, extra jsonb, who text) RETURNS int
+LANGUAGE plpgsql AS $f$
+DECLARE
+  slugs text[] := COALESCE((SELECT s.slugs FROM pg_temp.cq_scope s WHERE who = 'service role'), public.accessible_program_slugs());
+  viewer uuid := CASE WHEN who = 'service role' THEN '22222222-2222-2222-2222-222222222222'::uuid END;
+  ids int[] := public.catalog_match_ids(root, tree, slugs, false, viewer);
+  sorts text[] := CASE root
+    WHEN 'spectra' THEN ARRAY['target_id', 'spectrum_id', 'field', 'observation', 'program_slug', 'grating', 'ra', 'dec', 'redshift',
+                              'redshift_quality', 'redshift_auto', 'signal_to_noise', 'exposure_time', 'distance', 'line_snr', 'nonsense']
+    ELSE ARRAY['object_id', 'ra', 'dec', 'redshift', 'redshift_quality', 'field', 'n_targets', 'n_spectra', 'max_snr',
+               'max_exposure_time', 'photo_z', 'distance', 'last_inspected_at', 'line_snr', 'nonsense'] END;
+  sort text; dir text; cnt boolean; a record; b record; checked int := 0;
+  args text := pg_temp.cq_args(extra);
+  wrapper text := CASE root WHEN 'spectra' THEN 'catalog_query_spectra' ELSE 'catalog_query_objects' END;
+  list text := CASE root WHEN 'spectra' THEN 'get_filtered_spectra_paginated' ELSE 'get_filtered_objects_paginated' END;
+  idp text := CASE root WHEN 'spectra' THEN 'p_spectrum_ids' ELSE 'p_object_ids' END;
+  radius text := CASE WHEN extra ? 'p_coord_ra' THEN ', p_radius_degrees := 180' ELSE '' END;
+  tb text[]; st text; sn double precision; step int;
+BEGIN
+  IF cardinality(ids) < 3 THEN RAISE EXCEPTION '% fixture: % ids', root, cardinality(ids); END IF;
+  FOREACH sort IN ARRAY sorts LOOP
+    -- (a distance sort without the reference position is refused, 22023)
+    CONTINUE WHEN sort = 'distance' AND NOT extra ? 'p_coord_ra';
+    FOREACH dir IN ARRAY ARRAY['asc', 'desc'] LOOP
+      FOREACH cnt IN ARRAY ARRAY[true, false] LOOP
+        tb := NULL; st := NULL; sn := NULL;
+        -- page 2 by offset, then a keyset walk of two steps from page 1's cursor
+        FOR step IN 0..2 LOOP
+          EXECUTE format('SELECT * FROM public.%s(%L::jsonb, %L::text[]%s, p_sort_column := %L, p_sort_direction := %L, p_page := %s, p_page_size := 2, p_include_count := %L, p_viewer_id := %L, p_after_sort_text := %L, p_after_sort_num := %L, p_after_tiebreak := %L::text[])',
+                         wrapper, tree, slugs, args, sort, dir, CASE WHEN step = 0 THEN 2 ELSE 1 END, cnt, viewer, st, sn, tb) INTO a;
+          EXECUTE format('SELECT * FROM public.%s(%L::text[]%s%s, %s := %L::int[], p_measurements_display_only := true, p_include_unpublished := false, p_sort_column := %L, p_sort_direction := %L, p_page := %s, p_page_size := 2, p_include_count := %L, p_after_sort_text := %L, p_after_sort_num := %L, p_after_tiebreak := %L::text[]%s)',
+                         list, slugs, args, radius, idp, ids, sort, dir, CASE WHEN step = 0 THEN 2 ELSE 1 END, cnt, st, sn, tb,
+                         CASE WHEN root = 'objects' THEN format(', p_viewer_id := %L', viewer) ELSE '' END) INTO b;
+          IF a IS DISTINCT FROM b THEN
+            RAISE EXCEPTION '% % page parity (sort % %, count %, step %): wrapper % vs list %', who, root, sort, dir, cnt, step, a, b;
+          END IF;
+          checked := checked + 1;
+          EXIT WHEN step > 0 AND NOT b.has_more;
+          IF step = 0 THEN
+            -- page 1's cursor starts the walk
+            EXECUTE format('SELECT * FROM public.%s(%L::jsonb, %L::text[]%s, p_sort_column := %L, p_sort_direction := %L, p_page_size := 2, p_include_count := false, p_viewer_id := %L)',
+                           wrapper, tree, slugs, args, sort, dir, viewer) INTO a;
+            EXIT WHEN NOT a.has_more;
+            st := a.next_sort_text; sn := a.next_sort_num; tb := a.next_tiebreak;
+          ELSE
+            st := b.next_sort_text; sn := b.next_sort_num; tb := b.next_tiebreak;
+          END IF;
+        END LOOP;
+      END LOOP;
+    END LOOP;
+  END LOOP;
+  RETURN checked;
+END $f$;
+GRANT EXECUTE ON FUNCTION pg_temp.cq_page_parity(text, jsonb, jsonb, text) TO authenticated, service_role;
+
+SELECT set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE n int := 0;
+  field jsonb := '{"col": "field", "op": "eq", "v": "zzz_cq_field"}';
+  sfield jsonb := '{"and": [{"exists": "targets", "where": [{"col": "field", "op": "eq", "v": "zzz_cq_field"}]}]}';
+BEGIN
+  n := n + pg_temp.cq_page_parity('spectra', sfield, '{}', 'viewer');
+  n := n + pg_temp.cq_page_parity('spectra', sfield, '{"p_include_thumbnails": true, "p_coord_ra": 158.1, "p_coord_dec": 2.0, "p_line": "OIII5007", "p_line_snr_min": 5, "p_band": "f444w", "p_line_columns": {"OIII5007": {}, "CIII1908": {"snr_min": 5}}, "p_band_columns": {"f444w": {"mag_max": 30}}}', 'viewer');
+  n := n + pg_temp.cq_page_parity('spectra', sfield, '{"p_search": "cq"}', 'viewer');
+  n := n + pg_temp.cq_page_parity('objects', field, '{}', 'viewer');
+  n := n + pg_temp.cq_page_parity('objects', field, '{"p_coord_ra": 158.1, "p_coord_dec": 2.0, "p_line": "OIII5007", "p_line_snr_min": 5, "p_band": "f444w", "p_band_mag_max": 30, "p_line_columns": {"OIII5007": {}, "CIII1908": {"snr_min": 5}}, "p_band_columns": {"f444w": {"mag_max": 30}}}', 'viewer');
+  n := n + pg_temp.cq_page_parity('objects', field, '{"p_search": "cq", "p_line": "CIII1908", "p_line_include_stale": true}', 'viewer');
+  RAISE NOTICE 'OK 11c: the tree wrappers'' pages, counts and cursors equal the list RPCs'' (% pages)', n;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SET LOCAL ROLE service_role;
+DO $$
+DECLARE n int;
+BEGIN
+  n := pg_temp.cq_page_parity('spectra', '{"exists": "targets", "where": [{"col": "field", "op": "eq", "v": "zzz_cq_field"}]}',
+                              '{"p_line": "OIII5007", "p_band": "f444w", "p_band_columns": {"f444w": {}}}', 'service role');
+  n := n + pg_temp.cq_page_parity('objects', '{"col": "field", "op": "eq", "v": "zzz_cq_field"}',
+                                  '{"p_line": "OIII5007", "p_band": "f444w", "p_band_columns": {"f444w": {}}}', 'service role');
+  RAISE NOTICE 'OK 11c: and for the service role with the explicit scope (% pages)', n;
+END $$;
+RESET ROLE;
 
 ROLLBACK;
