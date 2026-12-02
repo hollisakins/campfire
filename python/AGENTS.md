@@ -128,6 +128,12 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   no longer makes those bytes: after a deliberate change to what a release's
   files hold, run `python -m tests.golden --write` from `python/` and commit
   the trees. Never edit them by hand.
+- A spectroscopy release's database schema (`rel_<tag>`) is loaded by
+  `dr_index.py` from the release bundle and nothing else: the columns come
+  from each ECSV's header, keys and list columns from the bundle's
+  `docs/data-model.json`. Never fill it from live or frozen rows, and never
+  read today's `dr_tables.json` there: an old release must load with the
+  columns of its day, and the schema must rebuild from the files alone.
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes.
 

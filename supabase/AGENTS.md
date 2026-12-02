@@ -38,6 +38,19 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `seed.sql` (`scripts/generate_seed.py`, then `scripts/check_seed_privacy.py`).
   `seed_admin_fixtures.sql` is hand-maintained and builds on the rows `seed.sql` inserts.
 
+## Release schemas
+
+A published spectroscopy release has a schema of its own, `rel_<tag>`, created
+by the `dr_index_*` functions from the release's files (`campfire dr index`).
+These schemas are not in `supabase/schemas/` and never get a migration: each
+keeps the columns of its day. They are sealed (a trigger rejects writes, the
+owner is `campfire_release_owner`, a role without login) and granted SELECT to
+`anon`, `authenticated`, `service_role` and `campfire_reader`, with no
+row-level rules: a release is public. Never join a live table from a query
+over one, never alter one in place (drop and rebuild it with
+`campfire dr index TAG --rebuild`), and never expose one through PostgREST
+(`config.toml` `schemas`). Guard: `check_dr_index.sql`.
+
 ## Tests
 
 - `supabase/tests/check_*.sql` are self-contained guards (`BEGIN … ROLLBACK`)

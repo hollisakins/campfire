@@ -57,7 +57,7 @@ SET default_table_access_method = "heap";
 -- ---------------------------------------------------------------------------
 
 -- The reader schema (Catalog Read Model phase 4): views with the names and
--- columns of objects / dr_objects whose member aggregates (programs,
+-- columns of objects whose member aggregates (programs,
 -- observations, gratings, counts, maxima, search_text, evidence) are computed
 -- over the public, published members only. campfire_reader's search_path is
 -- `reader, public`, so `objects` resolves to reader.objects; the table itself
@@ -2116,6 +2116,32 @@ CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
 
 ALTER TABLE "public"."dr_filter_options" OWNER TO "postgres";
 
+-- dr_index_schemas: the index schemas built for releases (functions.sql,
+-- "The database index of a release"). One row per release and kind: the
+-- schema's name, the data model of its tables, and what it was loaded from
+-- (per table: key, declared rows, sha256 of the file). Operational state,
+-- admin-only; readers find schemas through the public.releases view.
+CREATE TABLE IF NOT EXISTS "public"."dr_index_schemas" (
+    "tag" "text" NOT NULL,
+    "kind" "text" DEFAULT 'release'::"text" NOT NULL,
+    "schema_name" "text" NOT NULL,
+    "data_model" "text" NOT NULL,
+    "state" "text" DEFAULT 'loading'::"text" NOT NULL,
+    "tables" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
+    "source" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "started_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "sealed_at" timestamp with time zone,
+    CONSTRAINT "dr_index_schemas_pkey" PRIMARY KEY ("tag", "kind"),
+    CONSTRAINT "dr_index_schemas_schema_name_key" UNIQUE ("schema_name"),
+    CONSTRAINT "dr_index_schemas_kind_check" CHECK (("kind" = ANY (ARRAY['release'::"text", 'snapshot'::"text"]))),
+    CONSTRAINT "dr_index_schemas_state_check" CHECK (("state" = ANY (ARRAY['loading'::"text", 'sealed'::"text"]))),
+    CONSTRAINT "dr_index_schemas_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag")
+);
+
+ALTER TABLE "public"."dr_index_schemas" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_index_schemas" IS 'Index schemas of data releases: one row per release and kind with the schema name (rel_<tag>), the data model, the load state (loading, sealed) and what it was loaded from. Written only by the dr_index_* functions; admin-only. Readers use the public.releases view.';
+
 -- dr_docs: the documentation a release was published with. The site's docs
 -- (/docs) describe the current reduction and change with it; a release keeps
 -- its own copy of the pages that describe it (reduction method, file
@@ -3578,6 +3604,10 @@ REVOKE ALL ON TABLE "public"."dr_docs" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_docs" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_docs" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_index_schemas" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_index_schemas" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_index_schemas" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_index_schemas" TO "service_role";
 
 -- What a release page shows a signed-out visitor, read as anon under the
 -- same rule as the public SQL reader (policies.sql, "anon and the release
@@ -3790,8 +3820,10 @@ GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "authenticated";
 GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "service_role";
 
 -- campfire_reader (Catalog Read Model phase 4, supabase/roles.sql): SELECT on
--- the catalog and the published releases, under the reader_* policies in
--- policies.sql. Nothing else is granted to it: no other table, no sequence, no
+-- the catalog and the registry rows of published releases, under the
+-- reader_* policies in policies.sql. A release's catalog tables are read in
+-- its own schema (rel_<tag>, granted at the seal by dr_index_seal), not in
+-- the frozen dr_* tables. Nothing else is granted to it: no other table, no sequence, no
 -- function (postgres default privileges name only authenticated and
 -- service_role). check_reader_role.sql asserts this set is the whole grant.
 GRANT SELECT ON TABLE "public"."programs" TO "campfire_reader";
@@ -3811,13 +3843,6 @@ GRANT SELECT ON TABLE "public"."lines" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."catalog_matches" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."photometry" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_releases" TO "campfire_reader";
-GRANT SELECT ("tag", "id", "object_id", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "staleness_reason", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."dr_objects" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_targets" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_spectra" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_line_fits" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_lines" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_catalog_matches" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_photometry" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_nircam_images" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_fields" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_manifest" TO "campfire_reader";

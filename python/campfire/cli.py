@@ -2872,6 +2872,28 @@ def _release_bundle_step(sb, s3, bucket, tag, *, say=None):
         return None
     if result.get('uploaded'):
         say(f"  Release bundle built: {len(result['members'])} files, {result['size_bytes']:,} bytes.")
+    _release_index_step(sb, s3, bucket, tag, say=say)
+    return result
+
+
+def _release_index_step(sb, s3, bucket, tag, *, say=None):
+    """Load the release's tables into its own schema (`rel_<tag>`), from the
+    bundle just built. Spectroscopy releases only. Never blocks:
+    `campfire dr index` builds it later."""
+    from .dr_index import IndexBuildError, build_index
+    say = say or click.echo
+    try:
+        result = build_index(sb, s3, bucket, tag)
+    except IndexBuildError as e:
+        if 'imaging release' not in str(e):
+            say(f"  (no database index: {e}; `campfire dr index {tag}` builds it)")
+        return None
+    except Exception as e:  # noqa: BLE001
+        say(f"  (no database index: {getattr(e, 'message', None) or e}; `campfire dr index {tag}` builds it)")
+        return None
+    if not result.get('current'):
+        say(f"  Database index built: schema {result['schema']}, "
+            f"{sum(result['rows'].values()):,} rows in {len(result['rows'])} tables.")
     return result
 
 
@@ -2932,6 +2954,58 @@ def dr_bundle(tag, out_path, no_upload):
         click.echo(f"  written to {out_path}")
     if result.get('uploaded'):
         click.echo(f"  uploaded to {result['storage_key']}")
+    if not no_upload:
+        _release_index_step(sb, s3, bucket, tag)
+
+
+@dr_group.command(name="index")
+@click.argument("tag")
+@click.option("--rebuild", is_flag=True, help="Drop the schema and load it again from the release's files")
+@click.option("--drop", is_flag=True, help="Drop the schema and stop (the release keeps its files)")
+@click.option("--status", "status_only", is_flag=True, help="Show the schema and its tables; change nothing")
+def dr_index(tag, rebuild, drop, status_only):
+    """Load the tables of release TAG into its own database schema.
+
+    A spectroscopy release is browsed and queried in SQL through one schema,
+    `rel_<tag>`, holding its tables as published. It is loaded from the
+    release bundle and from nothing else, so it can be dropped and rebuilt at
+    any time; `dr release` and `dr bundle` build it for you. An imaging
+    release has no schema. Admin only.
+    """
+    from .dr_index import IndexBuildError, build_index, drop_index, index_status
+
+    if sum(map(bool, (rebuild, drop, status_only))) > 1:
+        click.echo("✗ choose one of --rebuild, --drop, --status")
+        sys.exit(2)
+    config, sb = _dr_client(False, what="`campfire dr index`")
+    try:
+        if status_only:
+            row = index_status(sb, tag)
+            if not row:
+                click.echo(f"{tag}: no index schema")
+                return
+            click.echo(f"{tag}: schema {row['schema_name']} ({row['data_model']}), {row['state']}")
+            for t in row.get('tables') or []:
+                click.echo(f"  {t['name']:<14} {int(t.get('rows') or 0):>9,} rows")
+            return
+        if drop:
+            dropped = drop_index(sb, tag)
+            click.echo(f"{tag}: dropped {', '.join(dropped)}" if dropped else f"{tag}: no index schema")
+            return
+        s3, bucket = _dr_osn_s3(config)
+        if s3 is None:
+            click.echo(f"✗ `campfire dr index` needs OSN credentials for the data bucket ({bucket}).")
+            sys.exit(2)
+        result = build_index(sb, s3, bucket, tag, rebuild=rebuild, log=click.echo)
+    except IndexBuildError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(f"{tag}: schema {result['schema']} ({result['data_model']}), "
+               f"{sum(result['rows'].values()):,} rows in {len(result['rows'])} tables"
+               + (" (already current)" if result.get('current') else ""))
 
 
 @dr_group.command(name="authors")

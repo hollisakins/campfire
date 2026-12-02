@@ -12670,6 +12670,7 @@ BEGIN
   DELETE FROM dr_fields           WHERE tag = p_tag; GET DIAGNOSTICS n_fields = ROW_COUNT;
   DELETE FROM dr_filter_options   WHERE tag = p_tag;
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
+  PERFORM dr_index_drop_internal(p_tag);      -- its index schema goes with it
   DELETE FROM dr_releases         WHERE tag = p_tag;
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'delete', n_spectra::int,
@@ -14979,6 +14980,343 @@ COMMENT ON FUNCTION public.dr_bundle_set(text, jsonb) IS 'Record a data release'
 
 REVOKE ALL ON FUNCTION public.dr_bundle_set(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_bundle_set(text, jsonb) TO authenticated, service_role;
+
+
+-- ---------------------------------------------------------------------------
+-- The database index of a release: one schema per spectroscopy release,
+-- rel_<tag>, holding the release's own tables as plain rows. It is built from
+-- the release's files (the bundle's tables, by `campfire dr index`), never
+-- from live or frozen rows, so it can be dropped and rebuilt and nothing in
+-- it joins a live table. Three calls build it: dr_index_begin creates the
+-- schema and its tables from the columns the files declare, dr_index_load
+-- inserts rows, dr_index_seal checks the row counts, adds keys and indexes,
+-- rejects every later write with a trigger, hands the schema to
+-- campfire_release_owner (no login) and grants SELECT to anon,
+-- authenticated and campfire_reader. No row-level rules: a release is public
+-- and the same for every reader. The schemas are not in supabase/schemas/
+-- (the loader makes them) and are not exposed through PostgREST.
+-- check_dr_index.sql is the guard.
+-- ---------------------------------------------------------------------------
+
+-- The schema of a release's index: rel_ + the tag, lower case, every other
+-- character an underscore (nirspec-v1.0 -> rel_nirspec_v1_0).
+CREATE OR REPLACE FUNCTION public.dr_index_schema_name(p_tag text, p_kind text)
+RETURNS text
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE p_kind WHEN 'snapshot' THEN 'snap_' ELSE 'rel_' END
+         || btrim(regexp_replace(lower(p_tag), '[^a-z0-9]+', '_', 'g'), '_');
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_index_schema_name(text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_index_schema_name(text, text) TO authenticated, service_role;
+
+
+-- The trigger of every table of a sealed index schema.
+CREATE OR REPLACE FUNCTION public.dr_index_reject_write()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  RAISE EXCEPTION '%.% belongs to a sealed data release and cannot be changed', TG_TABLE_SCHEMA, TG_TABLE_NAME
+    USING ERRCODE = 'read_only_sql_transaction';
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_index_reject_write() FROM PUBLIC, anon;
+
+
+-- Drop the index schemas of a tag (every kind, or one) and their registry
+-- rows. Internal: dr_index_drop and dr_purge call it after their own checks.
+CREATE OR REPLACE FUNCTION public.dr_index_drop_internal(p_tag text, p_kind text DEFAULT NULL)
+RETURNS text[]
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  i record;
+  v_dropped text[] := '{}';
+BEGIN
+  FOR i IN SELECT kind, schema_name FROM dr_index_schemas
+           WHERE tag = p_tag AND (p_kind IS NULL OR kind = p_kind) ORDER BY kind FOR UPDATE LOOP
+    IF i.schema_name !~ '^(rel|snap)_[a-z0-9_]+$' THEN
+      RAISE EXCEPTION 'refusing to drop schema %', i.schema_name;
+    END IF;
+    EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', i.schema_name);
+    DELETE FROM dr_index_schemas WHERE tag = p_tag AND kind = i.kind;
+    v_dropped := v_dropped || i.schema_name;
+  END LOOP;
+  RETURN v_dropped;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_index_drop_internal(text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_index_drop_internal(text, text) TO service_role;
+
+
+-- dr_index_begin(tag, kind, data_model, tables, source): create the schema
+-- and its empty tables. `tables` is the files' own declaration, in order:
+--   [{name, description, key: [column, ...], rows, sha256,
+--     columns: [{name, type, unit, description}, ...]}, ...]
+-- with type one of int64, float64, bool, string, list (a text array).
+-- A load that stopped halfway is started over; a sealed index is replaced
+-- only after dr_index_drop.
+CREATE OR REPLACE FUNCTION public.dr_index_begin(p_tag text, p_kind text, p_data_model text, p_tables jsonb, p_source jsonb DEFAULT '{}'::jsonb)
+RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+SET statement_timeout = '120s'
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  v_old dr_index_schemas%ROWTYPE;
+  v_schema text;
+  t jsonb;
+  c jsonb;
+  v_table text;
+  v_cols text;
+  v_type text;
+  v_seen text[] := '{}';
+  v_colnames text[];
+  v_comment text;
+  v_registry jsonb := '[]'::jsonb;
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_kind IS DISTINCT FROM 'release' THEN
+    RAISE EXCEPTION 'unknown index kind % (release)', coalesce(p_kind, '(null)');
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.scope IS DISTINCT FROM 'nirspec' THEN
+    RAISE EXCEPTION 'release % is an imaging release; it has no index schema', p_tag;
+  END IF;
+  IF r.state IN ('draft', 'freezing', 'failed', 'withdrawn', 'purging') OR r.bundle IS NULL THEN
+    RAISE EXCEPTION 'release % is % and has % bundle; its index is built from the bundle', p_tag, r.state,
+      CASE WHEN r.bundle IS NULL THEN 'no' ELSE 'a' END;
+  END IF;
+  IF p_data_model IS NULL OR p_data_model !~ '^[a-z][a-z0-9-]{0,62}/[0-9]{1,6}$' THEN
+    RAISE EXCEPTION 'data model must be <name>/<version>, not %', coalesce(p_data_model, '(null)');
+  END IF;
+  IF p_tables IS NULL OR jsonb_typeof(p_tables) <> 'array'
+     OR jsonb_array_length(p_tables) NOT BETWEEN 1 AND 64 THEN
+    RAISE EXCEPTION 'p_tables must be an array of 1 to 64 table declarations';
+  END IF;
+  IF jsonb_typeof(COALESCE(p_source, '{}'::jsonb)) <> 'object' THEN
+    RAISE EXCEPTION 'p_source must be an object';
+  END IF;
+  v_schema := dr_index_schema_name(p_tag, p_kind);
+  IF length(v_schema) > 63 OR v_schema !~ '^rel_[a-z0-9_]+$' THEN
+    RAISE EXCEPTION 'the tag % gives no usable schema name (%)', p_tag, v_schema;
+  END IF;
+
+  SELECT * INTO v_old FROM dr_index_schemas WHERE tag = p_tag AND kind = p_kind FOR UPDATE;
+  IF FOUND AND v_old.state = 'sealed' THEN
+    RAISE EXCEPTION 'release % already has a sealed index (schema %); drop it first to rebuild', p_tag, v_old.schema_name;
+  END IF;
+  IF FOUND THEN
+    PERFORM dr_index_drop_internal(p_tag, p_kind);
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = v_schema)
+     OR EXISTS (SELECT 1 FROM dr_index_schemas WHERE schema_name = v_schema) THEN
+    RAISE EXCEPTION 'schema % exists and is not the index of %', v_schema, p_tag;
+  END IF;
+
+  EXECUTE format('CREATE SCHEMA %I', v_schema);
+  FOR t IN SELECT value FROM jsonb_array_elements(p_tables) LOOP
+    v_table := t->>'name';
+    IF v_table IS NULL OR v_table !~ '^[a-z][a-z0-9_]{0,62}$' OR v_table = ANY (v_seen) THEN
+      RAISE EXCEPTION 'bad or repeated table name %', coalesce(v_table, '(null)');
+    END IF;
+    v_seen := v_seen || v_table;
+    IF jsonb_typeof(t->'columns') IS DISTINCT FROM 'array' OR jsonb_array_length(t->'columns') NOT BETWEEN 1 AND 1500 THEN
+      RAISE EXCEPTION 'table % needs 1 to 1500 columns', v_table;
+    END IF;
+    IF jsonb_typeof(COALESCE(t->'key', '[]'::jsonb)) <> 'array'
+       OR (t ? 'rows' AND jsonb_typeof(t->'rows') <> 'number') THEN
+      RAISE EXCEPTION 'table %: key must be an array of columns and rows a number', v_table;
+    END IF;
+    v_cols := '';
+    v_colnames := '{}';
+    FOR c IN SELECT value FROM jsonb_array_elements(t->'columns') LOOP
+      IF c->>'name' IS NULL OR c->>'name' !~ '^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,62}$' OR (c->>'name') = ANY (v_colnames) THEN
+        RAISE EXCEPTION 'table %: bad or repeated column name %', v_table, coalesce(c->>'name', '(null)');
+      END IF;
+      v_type := CASE c->>'type' WHEN 'int64' THEN 'bigint' WHEN 'float64' THEN 'double precision'
+                                WHEN 'bool' THEN 'boolean' WHEN 'string' THEN 'text' WHEN 'list' THEN 'text[]' END;
+      IF v_type IS NULL THEN
+        RAISE EXCEPTION 'table %, column %: unknown type %', v_table, c->>'name', coalesce(c->>'type', '(null)');
+      END IF;
+      v_colnames := v_colnames || (c->>'name');
+      v_cols := v_cols || CASE WHEN v_cols = '' THEN '' ELSE ', ' END || format('%I %s', c->>'name', v_type);
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(t->'key', '[]'::jsonb)) k WHERE k <> ALL (v_colnames)) THEN
+      RAISE EXCEPTION 'table %: a key column is not a column of the table', v_table;
+    END IF;
+    EXECUTE format('CREATE TABLE %I.%I (%s)', v_schema, v_table, v_cols);
+    IF COALESCE(t->>'description', '') <> '' THEN
+      EXECUTE format('COMMENT ON TABLE %I.%I IS %L', v_schema, v_table, t->>'description');
+    END IF;
+    FOR c IN SELECT value FROM jsonb_array_elements(t->'columns') LOOP
+      v_comment := concat_ws(' ', NULLIF(c->>'description', ''),
+                             CASE WHEN COALESCE(c->>'unit', '') <> '' THEN '[' || (c->>'unit') || ']' END);
+      IF v_comment <> '' THEN
+        EXECUTE format('COMMENT ON COLUMN %I.%I.%I IS %L', v_schema, v_table, c->>'name', v_comment);
+      END IF;
+    END LOOP;
+    v_registry := v_registry || jsonb_build_object('name', v_table, 'key', COALESCE(t->'key', '[]'::jsonb),
+                                                   'rows', t->'rows', 'sha256', t->'sha256',
+                                                   'columns', jsonb_array_length(t->'columns'));
+  END LOOP;
+  EXECUTE format('COMMENT ON SCHEMA %I IS %L', v_schema,
+                 format('CAMPFIRE data release %s (data model %s): its tables as published. Read-only.', p_tag, p_data_model));
+
+  INSERT INTO dr_index_schemas (tag, kind, schema_name, data_model, state, tables, source)
+  VALUES (p_tag, p_kind, v_schema, p_data_model, 'loading', v_registry, COALESCE(p_source, '{}'::jsonb));
+  RETURN v_schema;
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) IS 'Create the index schema of a data release (rel_<tag>) and its empty tables from the columns the release''s files declare. Followed by dr_index_load per batch of rows and dr_index_seal. A load that stopped halfway is started over; a sealed index must be dropped first (dr_index_drop). Admin only; spectroscopy releases with a bundle.';
+
+REVOKE ALL ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) TO authenticated, service_role;
+
+
+-- dr_index_load(tag, kind, table, rows): insert a batch of rows, a JSON array
+-- of objects keyed by column name, into a table of an index being loaded.
+CREATE OR REPLACE FUNCTION public.dr_index_load(p_tag text, p_kind text, p_table text, p_rows jsonb)
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+SET statement_timeout = '120s'
+AS $$
+DECLARE
+  i dr_index_schemas%ROWTYPE;
+  n integer;
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO i FROM dr_index_schemas WHERE tag = p_tag AND kind = p_kind FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'release % has no index being loaded (dr_index_begin first)', p_tag; END IF;
+  IF i.state <> 'loading' THEN
+    RAISE EXCEPTION 'the index of % is %; it takes no more rows', p_tag, i.state;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(i.tables) t WHERE t->>'name' = p_table) THEN
+    RAISE EXCEPTION 'the index of % has no table %', p_tag, coalesce(p_table, '(null)');
+  END IF;
+  IF p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' THEN
+    RAISE EXCEPTION 'p_rows must be a JSON array of rows';
+  END IF;
+  EXECUTE format('INSERT INTO %1$I.%2$I SELECT * FROM jsonb_populate_recordset(NULL::%1$I.%2$I, $1)', i.schema_name, p_table)
+    USING p_rows;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_index_load(text, text, text, jsonb) IS 'Insert a batch of rows (a JSON array of objects keyed by column name) into a table of a release index being loaded. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_index_load(text, text, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_index_load(text, text, text, jsonb) TO authenticated, service_role;
+
+
+-- dr_index_seal(tag, kind): finish a load. Every table must hold the number
+-- of rows its file declared. Adds each table's key and an index on every
+-- column that is another table's key (the joins a reader makes), analyzes,
+-- rejects later writes, hands the schema to campfire_release_owner and
+-- grants SELECT to the reading roles.
+CREATE OR REPLACE FUNCTION public.dr_index_seal(p_tag text, p_kind text)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+SET statement_timeout = '600s'
+AS $$
+DECLARE
+  i dr_index_schemas%ROWTYPE;
+  t jsonb;
+  v_table text;
+  v_key text[];
+  v_join text[];
+  v_col text;
+  n bigint;
+  v_counts jsonb := '{}'::jsonb;
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO i FROM dr_index_schemas WHERE tag = p_tag AND kind = p_kind FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'release % has no index being loaded', p_tag; END IF;
+  IF i.state <> 'loading' THEN RAISE EXCEPTION 'the index of % is already %', p_tag, i.state; END IF;
+
+  -- the columns readers join on: every column that is (part of) a table's key
+  SELECT COALESCE(array_agg(DISTINCT k), '{}') INTO v_join
+  FROM jsonb_array_elements(i.tables) x, jsonb_array_elements_text(x->'key') k;
+
+  FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
+    v_table := t->>'name';
+    EXECUTE format('SELECT count(*) FROM %I.%I', i.schema_name, v_table) INTO n;
+    IF jsonb_typeof(t->'rows') = 'number' AND n <> (t->>'rows')::bigint THEN
+      RAISE EXCEPTION 'table % of % holds % rows; its file declares %', v_table, p_tag, n, t->>'rows';
+    END IF;
+    v_counts := v_counts || jsonb_build_object(v_table, n);
+    SELECT COALESCE(array_agg(k ORDER BY ord), '{}') INTO v_key
+    FROM jsonb_array_elements_text(t->'key') WITH ORDINALITY AS k(k, ord);
+    IF array_length(v_key, 1) > 0 THEN
+      EXECUTE format('ALTER TABLE %I.%I ADD PRIMARY KEY (%s)', i.schema_name, v_table,
+                     (SELECT string_agg(format('%I', k), ', ' ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord)));
+    END IF;
+    FOR v_col IN
+      SELECT a.attname FROM pg_attribute a
+      WHERE a.attrelid = format('%I.%I', i.schema_name, v_table)::regclass AND a.attnum > 0 AND NOT a.attisdropped
+        AND a.attname = ANY (v_join) AND a.attname IS DISTINCT FROM v_key[1]
+      ORDER BY a.attnum
+    LOOP
+      EXECUTE format('CREATE INDEX ON %I.%I (%I)', i.schema_name, v_table, v_col);
+    END LOOP;
+    EXECUTE format('ANALYZE %I.%I', i.schema_name, v_table);
+    EXECUTE format('CREATE TRIGGER sealed_rows BEFORE INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
+    EXECUTE format('CREATE TRIGGER sealed_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
+  END LOOP;
+
+  -- reading roles: SELECT and nothing else, whatever the default privileges gave
+  EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
+  EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO anon, authenticated, service_role, campfire_reader', i.schema_name);
+  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO anon, authenticated, service_role, campfire_reader', i.schema_name);
+  -- the owner: a role nobody logs in as
+  EXECUTE format('ALTER SCHEMA %I OWNER TO campfire_release_owner', i.schema_name);
+  FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
+    EXECUTE format('ALTER TABLE %I.%I OWNER TO campfire_release_owner', i.schema_name, t->>'name');
+  END LOOP;
+
+  UPDATE dr_index_schemas SET state = 'sealed', sealed_at = now() WHERE tag = p_tag AND kind = p_kind;
+  RETURN jsonb_build_object('tag', p_tag, 'schema', i.schema_name, 'data_model', i.data_model, 'rows', v_counts);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_index_seal(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger, the schema owned by campfire_release_owner, SELECT granted to anon, authenticated, service_role and campfire_reader. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_index_seal(text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_index_seal(text, text) TO authenticated, service_role;
+
+
+-- dr_index_drop(tag, kind): drop a release's index schema, sealed or not. The
+-- release itself loses nothing: the index is rebuilt from its files.
+CREATE OR REPLACE FUNCTION public.dr_index_drop(p_tag text, p_kind text)
+RETURNS text[]
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_kind IS NULL THEN RAISE EXCEPTION 'p_kind is required'; END IF;
+  RETURN dr_index_drop_internal(p_tag, p_kind);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_index_drop(text, text) IS 'Drop the index schema of a data release (to rebuild it from the release''s files). Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_index_drop(text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_index_drop(text, text) TO authenticated, service_role;
 
 
 -- dr_set_authors(tag, authors): the ordered list a release is cited as, a
