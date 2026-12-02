@@ -11474,6 +11474,10 @@ BEGIN
 
   -- Serialize against itself and against deploys touching these targets.
   PERFORM 1 FROM targets WHERE observation IN (p_old, p_new) FOR UPDATE;
+  -- DQ edits lock only the spectrum row, so lock the spectra too: the
+  -- dq_flags snapshot in _rm_spair must stay current until the copy below.
+  PERFORM 1 FROM spectra s JOIN targets t ON t.target_id = s.target_id
+  WHERE t.observation IN (p_old, p_new) FOR UPDATE OF s;
 
   DROP TABLE IF EXISTS _rm_old, _rm_new, _rm_tpair, _rm_spair, _rm_risk;
   CREATE TEMP TABLE _rm_old ON COMMIT DROP AS
@@ -11622,7 +11626,7 @@ BEGIN
 
   UPDATE spectra s SET dq_flags = p.old_dq
   FROM _rm_spair p
-  WHERE s.id = p.new_sid AND p.old_dq <> 0 AND p.new_dq = 0;
+  WHERE s.id = p.new_sid AND p.old_dq <> 0 AND p.new_dq = 0 AND s.dq_flags = 0;
   GET DIAGNOSTICS v_n = ROW_COUNT;
   v_applied := v_applied || jsonb_build_object('dq_copied', v_n);
 
