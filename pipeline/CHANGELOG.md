@@ -61,6 +61,21 @@ Release procedure: edit the `## Unreleased` section below, then run
   source. On by default at 1.5 sigma (see Calibration).
 
 ### Infrastructure
+- **zfit never uses a missing or out-of-date template grid** (#746). Each grid
+  file now records a fingerprint of the code and config that built it (the
+  continuum SEDs, `dv`, the redshift range and bins, and `SFHZ_GRID_VERSION`).
+  `zfit` checks every grid it needs before fitting anything and rebuilds one
+  that is missing or stale; if the rebuild fails, the run stops with the cause.
+  Before, a missing grid was logged and skipped while the command still
+  succeeded, and a grid built by older code (for example, without the
+  post-starburst template) was used as is. Grids built before this change carry
+  no fingerprint and are rebuilt on first use. `make-templates` now skips
+  current grids (`--overwrite` rebuilds them), writes each grid atomically so a
+  failed build leaves the old file in place, and reports a missing bagpipes or
+  missing bagpipes stellar grids directly rather than as an `AttributeError`.
+  `pyneb`, which the bagpipes fork imports but doesn't declare, is now a
+  pipeline dependency. The unused observed-frame ("legacy") template generator
+  is removed.
 - **Golden-pixel test of the combine path.** A synthetic four-exposure scene
   goes through the per-visit outlier step and the tile drizzle and is compared
   with a stored reference (`tests/test_nircam_mosaic_golden.py`): within
