@@ -47,6 +47,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   source. Off by default (output unchanged); RXCJ2211 uses seed 1.5.
 
 ### Infrastructure
+- **The per-exposure background loop moved to `imaging/bkg_chain.py`.** The
+  NIRCam `bkg` step now hands its pedestal and 1/f estimators to a shared
+  `run_chain`, so another imaging instrument can run the same loop with its own
+  regions and readout terms. NIRCam output is unchanged (checked bit-identical
+  on a synthetic exposure for the default, `subtract_2d` and median arms).
 - **Golden-pixel test of the combine path.** A synthetic four-exposure scene
   goes through the per-visit outlier step and the tile drizzle and is compared
   with a stored reference (`tests/test_nircam_mosaic_golden.py`): within
