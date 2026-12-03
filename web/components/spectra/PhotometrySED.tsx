@@ -8,7 +8,7 @@ import { getPlotColors } from './plotting-utils';
 import { PhotometryTable } from './PhotometryTable';
 import { useInView } from '@/lib/hooks/useInView';
 import { fetchJson } from '@/lib/fetch-json';
-import { useDrTag } from '@/lib/dr/client';
+import { useReadOnly } from '@/lib/sources/client';
 import type { ObjectPhotometry } from '@/lib/types';
 import { LazyPlot as Plot } from '@/components/plot/LazyPlot';
 
@@ -61,7 +61,7 @@ export const PhotometrySED: React.FC<PhotometrySEDProps> = ({
   // P(z) is optional, and the panel simply does not appear.
   const containerRef = useRef<HTMLDivElement>(null);
   const inView = useInView(containerRef);
-  const readOnly = useDrTag() !== null;
+  const readOnly = useReadOnly();
   const pzQuery = useQuery({
     queryKey: ['photometry-pz', objectId],
     queryFn: ({ signal }) =>

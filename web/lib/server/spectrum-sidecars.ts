@@ -157,6 +157,7 @@ export function releaseSpectrumAvailable(urls: SpectrumSidecarUrls | undefined):
  * carry the tag (lib/spectrum-sidecars keys).
  */
 export function dehydrateSidecarUrls(sidecars: Map<string, SpectrumSidecarUrls>, dr?: string | null): DehydratedState {
+  // `dr`: the key suffix of the page's source (a release tag under `?dr=`, or a source key)
   const client = new QueryClient();
   for (const [fitsPath, urls] of sidecars) client.setQueryData(spectrumSidecarsKey(fitsPath, dr), urls);
   const state = dehydrate(client);

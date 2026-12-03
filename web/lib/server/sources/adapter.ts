@@ -1,0 +1,205 @@
+import 'server-only';
+
+import type { FilterOptions } from '@/lib/actions/filter-params';
+import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
+import type { SortColumn, SortDirection, ViewMode } from '@/lib/actions/spectra-types';
+import type { FilterOptionsResult } from '@/app/api/filter-options/route';
+import type { ObjectLinesResponse } from '@/app/api/objects/lines/route';
+import type { NearbyObject } from '@/app/api/objects/near/route';
+import type {
+  DatabaseOverview, ObservationOverview, ObservationStat, ProgramOverview,
+} from '@/lib/server/programs';
+import type { TreeNode } from '@/lib/catalog-query/tree';
+import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
+import type { ObjectHeader, ObjectPhotometry, Pointing } from '@/lib/types';
+import type { Row, SchemaReader, SourceSummary } from './reader';
+
+/**
+ * One adapter per data-model version: it reads a release's (or snapshot's)
+ * own tables through a SchemaReader and answers in the shapes the portal's
+ * components already take from the live catalog. A new data-model version
+ * is a new adapter, and the pages do not change.
+ */
+
+export interface ListArgs {
+  filters: Partial<FilterOptions> | undefined;
+  page: number;
+  pageSize: number;
+  sortColumn: SortColumn;
+  sortDirection: SortDirection;
+  viewMode: ViewMode;
+  includeCount: boolean;
+}
+
+/** Which sidecar of a spectrum a streaming fallback asks for. */
+export type SidecarKind = 'spectrum' | 'spectrum_1d' | 'zfit' | 'lines';
+
+/** What the object page renders from. */
+export interface ObjectPayload {
+  object: ObjectHeader;
+  photometry: ObjectPhotometry | null;
+  /** fits_path -> where its sidecars are served from. */
+  sidecars: Record<string, SpectrumSidecarUrls>;
+  /** fits_paths with a plot payload, and with the FITS itself. */
+  plottable: string[];
+  downloadable: string[];
+  /** fits_path -> a link to the FITS, where the source has a public one. */
+  downloads: Record<string, string>;
+}
+
+export interface CatalogAdapter {
+  list(args: ListArgs): Promise<PaginatedSpectraResult>;
+  filterOptions(): Promise<FilterOptionsResult>;
+  object(name: string): Promise<ObjectPayload | null>;
+  sidecars(fitsPath: string): Promise<SpectrumSidecarUrls | null>;
+  /** The storage key the streaming fallback serves for one sidecar, or null. */
+  sidecarKey(fitsPath: string, kind: SidecarKind): Promise<string | null>;
+  /** The FITS of a spectrum: its public address, or the storage key of its archived copy. */
+  fits(fitsPath: string): Promise<{ url: string } | { key: string } | null>;
+  lines(spectrumIds: number[]): Promise<ObjectLinesResponse>;
+  near(ra: number, dec: number, radiusArcsec: number, limit: number, exclude: string | null): Promise<NearbyObject[]>;
+}
+
+export const MAX_PAGE_SIZE = 500;
+const IN_CHUNK = 400;
+
+/** Rows of `table` whose `col` is one of `values` (chunked under the compiler's array cap). */
+export async function rowsIn<T = Row>(
+  reader: SchemaReader, table: string, col: string, values: (string | number)[], extra: TreeNode[] = [],
+): Promise<T[]> {
+  const unique = [...new Set(values)];
+  const out: T[] = [];
+  for (let i = 0; i < unique.length; i += IN_CHUNK) {
+    const node: TreeNode = { col, op: 'in', v: unique.slice(i, i + IN_CHUNK) };
+    out.push(...(await reader.all<T>(table, extra.length ? { and: [node, ...extra] } : node)));
+  }
+  return out;
+}
+
+/** `%text%` for ILIKE, with the pattern characters of `text` escaped. */
+export function containsPattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/** Angular separation in degrees (Haversine). */
+export function separationDeg(ra1: number, dec1: number, ra2: number, dec2: number): number {
+  const rad = Math.PI / 180;
+  const a = Math.sin(((dec2 - dec1) * rad) / 2) ** 2
+    + Math.cos(dec1 * rad) * Math.cos(dec2 * rad) * Math.sin(((ra2 - ra1) * rad) / 2) ** 2;
+  return (2 * Math.asin(Math.min(1, Math.sqrt(a)))) / rad;
+}
+
+export function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+export function str(v: unknown): string | null {
+  return typeof v === 'string' ? v : null;
+}
+export function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/** An empty page carrying a message the table shows. */
+export function listError(args: ListArgs, message: string): PaginatedSpectraResult {
+  return {
+    spectra: [], total: 0, page: args.page, pageSize: args.pageSize, totalPages: 0,
+    isComplete: true, error: message, isAuthenticated: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The program and observation pages, from the source's summary. The summary
+// has one shape for every data model (release_summary / snapshot_summary).
+// ---------------------------------------------------------------------------
+
+function intOr0(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function programsOf(summary: SourceSummary): ProgramOverview[] {
+  return summary.programs.map((p) => ({
+    slug: p.slug,
+    program_name: str(p.program_name),
+    pi_name: str(p.pi_name),
+    description: str(p.description),
+    is_public: typeof p.is_public === 'boolean' ? p.is_public : true,
+    cycle: num(p.cycle),
+    target_count: intOr0(p.target_count),
+    gratings: strings(p.gratings),
+    fields: strings(p.fields),
+    observations: strings(p.observations),
+    jwst_pids: Array.isArray(p.jwst_program_ids) ? p.jwst_program_ids.map(Number).filter(Number.isFinite) : [],
+    n_observations: intOr0(p.n_observations),
+    last_reduced_at: str(p.last_reduced_at),
+  }));
+}
+
+const NO_DEPLOYMENT = {
+  deployed_at: null, deployed_by_username: null, deployed_by_full_name: null,
+  n_patches_since_full: 0, last_patch_at: null,
+};
+
+export function observationsOf(summary: SourceSummary): ObservationOverview[] {
+  const programs = new Map(programsOf(summary).map((p) => [p.slug, p]));
+  return summary.observations.map((o) => {
+    const pointings = Array.isArray(o.pointings) ? (o.pointings as Pointing[]) : null;
+    return {
+      observation: o.observation,
+      program_slug: o.program_slug,
+      program_name: programs.get(o.program_slug)?.program_name ?? null,
+      field: str(o.field) ?? '',
+      cycle: programs.get(o.program_slug)?.cycle ?? null,
+      gratings: strings(o.gratings),
+      pointing_count: pointings?.length ?? intOr0(o.n_pointings),
+      pointings,
+      target_count: intOr0(o.target_count),
+      spectrum_count: intOr0(o.spectrum_count),
+      total_size_bytes: intOr0(o.total_size_bytes),
+      crds_context: str(o.crds_context),
+      cfpipe_version: str(o.cfpipe_version),
+      jwst_version: str(o.jwst_version),
+      reduced_at: str(o.reduced_at),
+      ...NO_DEPLOYMENT,
+    };
+  });
+}
+
+export function observationStatsOf(summary: SourceSummary, programSlug: string): ObservationStat[] {
+  return observationsOf(summary)
+    .filter((o) => o.program_slug === programSlug)
+    .map((o) => ({
+      observation: o.observation, program_slug: o.program_slug, program_name: o.program_name ?? o.program_slug,
+      field: o.field, target_count: o.target_count, spectrum_count: o.spectrum_count,
+      total_size_bytes: o.total_size_bytes, pointings: o.pointings,
+      crds_context: o.crds_context, cfpipe_version: o.cfpipe_version, jwst_version: o.jwst_version,
+      reduced_at: o.reduced_at, ...NO_DEPLOYMENT,
+    }));
+}
+
+export function overviewOf(summary: SourceSummary): DatabaseOverview {
+  const t = summary.totals;
+  return {
+    n_programs: intOr0(t.n_programs),
+    n_observations: intOr0(t.n_observations),
+    n_pointings: observationsOf(summary).reduce((n, o) => n + o.pointing_count, 0),
+    n_targets: intOr0(t.n_targets),
+    n_spectra: intOr0(t.n_spectra),
+    total_size_bytes: intOr0(t.total_size_bytes),
+    latest_deployed_at: null,
+    latest_cfpipe_version: str(t.latest_cfpipe_version),
+  };
+}
+
+/** The filter menus: programs, fields, observations and bands of the source. */
+export function filterOptionsOf(summary: SourceSummary): FilterOptionsResult {
+  return {
+    programs: programsOf(summary).map((p) => ({
+      slug: p.slug, program_name: p.program_name ?? p.slug, pi_name: p.pi_name, description: p.description,
+      is_public: p.is_public, cycle: p.cycle, jwst_pids: p.jwst_pids, created_at: '',
+    })),
+    fields: [...summary.fields].sort(),
+    observations: summary.observations.map((o) => o.observation).sort(),
+    photometry_bands: summary.bands,
+  };
+}

@@ -28,7 +28,7 @@ import { Card } from '@/components/ui/Card';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { formatDistance } from '@/lib/utils/coordinate-parser';
 import { setNavCache } from '@/lib/navigation-cache';
-import { useDrTag } from '@/lib/dr/client';
+import { useCatalogLinks, useReadOnly } from '@/lib/sources/client';
 import {
   ColumnVisibilityDropdown,
   useColumnVisibility,
@@ -276,8 +276,8 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
 }) => {
   const { user, userProfile } = useAuth();
   // Release browsing (P6c-1): pins, inspection and bulk downloads are live-only.
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const readOnly = useReadOnly();
+  const links = useCatalogLinks();
   const canInspect = !!(user && userProfile?.can_inspect) && !readOnly;
   const isSpectraMode = viewMode === 'spectra';
   const isObjectsMode = viewMode === 'objects';
@@ -452,7 +452,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
           const filterStr = currentFilterParams?.toString() || '';
           return (
             <Link
-              href={`/nirspec/objects/${encodeURIComponent(row.original.target_id)}${filterStr ? `?${filterStr}` : ''}`}
+              href={links.object(row.original.target_id, filterStr)}
               className="text-sm font-mono text-primary hover:underline"
               onClick={() => {
                 const rows = table.getRowModel().rows;
@@ -495,7 +495,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
             .filter(Boolean)
             .join('&');
           const href = parentObjectId
-            ? `/nirspec/objects/${encodeURIComponent(parentObjectId)}${linkParams ? `?${linkParams}` : ''}`
+            ? links.object(parentObjectId, linkParams)
             : `/nirspec/targets/${encodeURIComponent(row.original.target_id)}${linkParams ? `?${linkParams}` : ''}`;
 
           return (
@@ -972,7 +972,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
     ],
     // readOnly (P6c-1) toggles the pin column; the rest were already omitted upstream
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly]
+    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links]
   );
 
   // Convert column visibility state to TanStack Table format.

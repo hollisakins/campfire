@@ -95,10 +95,40 @@ parameters that deployed clients still send until the client floor
 (`/api/v1/version`) moves past them, because migrations and the web image don't
 land atomically.
 
+**Catalog sources.** The catalog a page reads is its address, never a
+parameter (`lib/sources/source.ts`): `/nirspec/...` is the live catalog,
+`/releases/<tag>/browse/...` a release (public data, the same for everyone,
+readable signed out), `/snapshots/<tag>/...` its snapshot (the frozen catalog
+of every program, for signed-in members, scoped by the database to the
+programs they may read).
+- The three share one set of page components. A component never asks which
+  kind of source it is on: it takes `useCatalogSource()` /
+  `useReadOnly()` / `useCatalogLinks()` / `useSourceAccess()`
+  (`lib/sources/client.tsx`), offers a feature by a capability (only the live
+  catalog can be edited), and builds links from the source's base.
+- A read hook fetches with `useSourceReads().get('/api/<live path>')` and puts
+  its `key` in the query key. For a release or snapshot the same path is
+  served under `/api/catalog/<kind>/<tag>/`, in the live route's response
+  shape. So a read a release page needs is a path in
+  `app/api/catalog/[kind]/[tag]/[...path]/route.ts` and a method on the
+  adapters, never a branch in a live route.
+- `lib/server/sources/` is the only code that reads a release or snapshot:
+  through `release_query` / `snapshot_query` and their summaries
+  (`reader.ts`), with one adapter per data-model version (`spectroscopy1.ts`
+  for a release, `workspace1.ts` for a snapshot) turning the release's own
+  tables into the shapes the components take. A new data-model version is a
+  new adapter. Nothing reachable from there may read a live catalog table:
+  `isolation.test.ts` walks the imports, and `lib/hooks/source-reads.test.tsx`
+  holds the hooks to the source's routes.
+- A snapshot object's counts, programs and gratings are recomputed from the
+  member rows the viewer can read (`workspace1.ts`), as on the live object
+  page: the stored aggregates cover every program.
+
 **Data releases.**
-- Components read the browsed release with `useDrTag()` / `useDrRelease()`
-  (`lib/dr/client.tsx`), never `?dr=` themselves: the shell is rendered once and
-  kept across in-app navigations, so a server-provided tag goes stale.
+- The old release browsing (`?dr=<tag>` on the live pages, `useDrTag()` /
+  `useDrRelease()` in `lib/dr/client.tsx`, the `cat_*` views behind it) is
+  still wired and is being removed: add nothing to it. New work goes through
+  the catalog sources above.
 - Test whether readers can see a release with `releaseReadable()`
   (`lib/dr-releases.ts`), not `state === 'published'`: a retired field release
   stays readable.
@@ -108,8 +138,8 @@ land atomically.
   `NEXT_PUBLIC_DR_PAGES=public` a signed-out visitor is one, reading as
   `anon`: the database policies decide what they see (a published or retired
   release's row, docs, mosaic index and program-less manifest rows), never
-  the service client. Browsing a release's catalog (`?dr=`) still needs an
-  account.
+  the service client. Its browser (`/releases/<tag>/browse`) follows the
+  same flag.
 - `/api/dr/file/<key>` hands out any key under `public/` with no account and
   no database read. That is safe only because nothing but the byte pass
   writes there (`python/AGENTS.md`); never widen it to another prefix.

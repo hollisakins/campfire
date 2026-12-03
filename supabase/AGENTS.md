@@ -63,12 +63,21 @@ with the frozen tables' policies. Never grant a snapshot schema to `anon` or
 `campfire_reader`.
 
 The portal reads a release schema through `release_query(tag, table, tree,
-sort, …)` only: the live catalog's predicate tree compiled against the
-release's own columns (the whitelist is read from the schema), keyset-paged.
-It is the one catalog function `anon` may execute, and it is SECURITY DEFINER:
-keep it reading nothing but the sealed schema of a release `public.releases`
-lists. How a data model's tables join is `release_query_correlations`; a new
-data-model version adds its entry there. Guard: `check_release_query.sql`.
+sort, …)` and `release_summary(tag)` only: the live catalog's predicate tree
+compiled against the release's own columns (the whitelist is read from the
+schema), keyset- or offset-paged, and the counts its menus and program pages
+show. They are the catalog functions `anon` may execute, and they are
+SECURITY DEFINER: keep them reading nothing but the sealed schema of a
+release `public.releases` lists. How a data model's tables join is
+`release_query_correlations`; a new data-model version adds its entry there.
+Guard: `check_release_query.sql`.
+
+A snapshot is read through `snapshot_query` / `snapshot_summary`: the same
+query (`dr_schema_query`, shared by both entry points) run SECURITY INVOKER,
+so the snapshot's row rules apply to the caller. Never make them SECURITY
+DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
+cut to its columns, so the deploy-time aggregates on `objects` are neither
+filterable nor sortable there either. Guard: `check_dr_snapshot.sql` (4b).
 
 ## Tests
 

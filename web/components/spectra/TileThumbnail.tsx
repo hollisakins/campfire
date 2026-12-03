@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useNearbyShuttersQuery } from '@/lib/hooks/useNearbyShuttersQuery';
 import { computeShutterRects, type ShutterGeometry } from '@/lib/utils/shutter-overlay';
 import { useAssetVersion } from '@/lib/contexts/AssetVersionContext';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogSource } from '@/lib/sources/client';
 
 /** Which catalog `targetId` names. Target and object ids are looked up in
  *  different tables and are not guaranteed disjoint, so the caller must say. */
@@ -54,6 +56,11 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   className,
 }) => {
   const cssSize = displaySize ?? size;
+  // The cutout is cut from the live map, which needs an account: a signed-out
+  // visitor (a public release page) gets the empty box, with no request.
+  const { user, loading: authLoading } = useAuth();
+  // The shutter overlay is the live catalog's: not drawn over a release.
+  const live = useCatalogSource().capabilities.edit;
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
 
@@ -70,7 +77,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // geometry that only changes on a deployment.
   const hasCoordinates = ra !== undefined && dec !== undefined && field !== undefined;
   const shuttersQuery = useNearbyShuttersQuery({
-    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates,
+    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates && live && !!user,
   });
   const rawShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
 
@@ -82,7 +89,10 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
     [rawShutters, ra, dec, fov, cssSize, targetId, memberColors],
   );
 
-  if (hasError) {
+  if (authLoading) {
+    return <div className={`bg-surface-2 rounded animate-pulse ${className || ''}`} style={{ width: cssSize, height: cssSize }} />;
+  }
+  if (hasError || !user) {
     const placeholder = (
       <div
         className={`bg-surface-2 rounded flex items-center justify-center ${className || ''}`}

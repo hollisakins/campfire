@@ -57,7 +57,10 @@ BEGIN
        {"name": "has_photometry", "type": "bool"}]},
     {"name": "spectra", "key": ["spectrum_id"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "spectrum_name", "type": "string"}, {"name": "object_id", "type": "int64"},
-       {"name": "grating", "type": "string"}, {"name": "signal_to_noise", "type": "float64"}, {"name": "dq_flags", "type": "int64"}]},
+       {"name": "grating", "type": "string"}, {"name": "signal_to_noise", "type": "float64"}, {"name": "dq_flags", "type": "int64"},
+       {"name": "program_slug", "type": "string"}, {"name": "observation", "type": "string"}, {"name": "field", "type": "string"},
+       {"name": "target_name", "type": "string"}, {"name": "file_size", "type": "int64"}, {"name": "crds_context", "type": "string"},
+       {"name": "cfpipe_version", "type": "string"}, {"name": "jwst_version", "type": "string"}, {"name": "reduced_at", "type": "string"}]},
     {"name": "lines", "key": ["spectrum_id", "line"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "line", "type": "string"}, {"name": "snr", "type": "float64"},
        {"name": "flags", "type": "int64"}]},
@@ -72,12 +75,12 @@ BEGIN
     {"object_id": 5, "object_name": "E", "ra": 359.999, "dec": 0.0, "redshift": null, "programs": null},
     {"object_id": 6, "object_name": "F", "ra": 0.001, "dec": 0.0, "redshift": 9.1, "programs": ["glass"], "has_photometry": true}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'spectra', '[
-    {"spectrum_id": 10, "spectrum_name": "a_prism", "object_id": 1, "grating": "PRISM", "signal_to_noise": 12.5, "dq_flags": 0},
-    {"spectrum_id": 11, "spectrum_name": "a_g395m", "object_id": 1, "grating": "G395M", "signal_to_noise": 4.0, "dq_flags": 5},
-    {"spectrum_id": 12, "spectrum_name": "b_prism", "object_id": 2, "grating": "PRISM", "signal_to_noise": null, "dq_flags": 4},
-    {"spectrum_id": 13, "spectrum_name": "c_prism", "object_id": 3, "grating": "PRISM", "signal_to_noise": 4.0, "dq_flags": null},
-    {"spectrum_id": 14, "spectrum_name": "d_g140m", "object_id": 4, "grating": "G140M", "signal_to_noise": 30.0, "dq_flags": 1},
-    {"spectrum_id": 15, "spectrum_name": "f_prism", "object_id": 6, "grating": "PRISM", "signal_to_noise": null, "dq_flags": 0}]');
+    {"spectrum_id": 10, "program_slug": "glass", "observation": "glass_p1", "field": "cosmos", "target_name": "glass_1", "file_size": 100, "spectrum_name": "a_prism", "object_id": 1, "grating": "PRISM", "signal_to_noise": 12.5, "dq_flags": 0},
+    {"spectrum_id": 11, "program_slug": "ceers", "observation": "ceers_p1", "field": "cosmos", "target_name": "ceers_1", "file_size": 100, "spectrum_name": "a_g395m", "object_id": 1, "grating": "G395M", "signal_to_noise": 4.0, "dq_flags": 5},
+    {"spectrum_id": 12, "program_slug": "ceers", "observation": "ceers_p1", "field": "cosmos", "target_name": "ceers_2", "file_size": 100, "spectrum_name": "b_prism", "object_id": 2, "grating": "PRISM", "signal_to_noise": null, "dq_flags": 4},
+    {"spectrum_id": 13, "program_slug": "uds", "observation": "uds_p1", "field": "uds", "target_name": "uds_3", "file_size": 100, "spectrum_name": "c_prism", "object_id": 3, "grating": "PRISM", "signal_to_noise": 4.0, "dq_flags": null},
+    {"spectrum_id": 14, "program_slug": "uds", "observation": "uds_p1", "field": "uds", "target_name": "uds_4", "file_size": 100, "spectrum_name": "d_g140m", "object_id": 4, "grating": "G140M", "signal_to_noise": 30.0, "dq_flags": 1},
+    {"spectrum_id": 15, "program_slug": "glass", "observation": "glass_p1", "field": "cosmos", "target_name": "glass_6", "file_size": 100, "spectrum_name": "f_prism", "object_id": 6, "grating": "PRISM", "signal_to_noise": null, "dq_flags": 0}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'lines', '[
     {"spectrum_id": 10, "line": "OIII5007", "snr": 9.0, "flags": 0}, {"spectrum_id": 10, "line": "Halpha", "snr": 2.0, "flags": 2},
     {"spectrum_id": 11, "line": "OIII5007", "snr": 1.0, "flags": 0}, {"spectrum_id": 14, "line": "Halpha", "snr": 20.0, "flags": 0}]');
@@ -93,7 +96,8 @@ BEGIN
       RAISE EXCEPTION '% cannot query the release', got;
     END IF;
   END LOOP;
-  IF has_function_privilege('campfire_reader', 'public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean)', 'EXECUTE')
+  IF has_function_privilege('campfire_reader', 'public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.dr_schema_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.release_query_whitelist(text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.release_query_correlations(text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.catalog_query_node_sql(jsonb, text, text, text, integer, integer, jsonb)', 'EXECUTE') THEN
@@ -161,7 +165,21 @@ BEGIN
      OR public.release_query('DR-zzz-rq', 'objects') -> 'total' <> 'null'::jsonb THEN
     RAISE EXCEPTION 'the last page should carry no cursor, and no total unless asked';
   END IF;
-  RAISE NOTICE 'OK 3: missing values sort last both ways, ties break by key, the cursor walks every row once, total counts the filter';
+  -- numbered pages: an offset walks the same order
+  IF public.release_query('DR-zzz-rq', 'objects', NULL, 'object_name', 'asc', 2, NULL, false, 2) -> 'rows'
+       <> (SELECT jsonb_agg(r ORDER BY ord) FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'objects', NULL, 'object_name', 'asc', 6) -> 'rows') WITH ORDINALITY AS t(r, ord) WHERE ord IN (3, 4)) THEN
+    RAISE EXCEPTION 'an offset does not continue the same order';
+  END IF;
+  -- the summary the portal's menus and program pages read: public, counted from the release's own tables
+  q := public.release_summary('DR-zzz-rq');
+  IF (q -> 'totals' ->> 'n_objects')::int <> 6
+     OR jsonb_array_length(q -> 'programs') < 1 OR jsonb_array_length(q -> 'observations') < 1
+     OR (SELECT sum((p ->> 'n_observations')::int) FROM jsonb_array_elements(q -> 'programs') p) <> jsonb_array_length(q -> 'observations')
+     OR pg_temp.zzz_as('anon', $q$SELECT (public.release_summary('DR-zzz-rq') -> 'totals' ->> 'n_objects')$q$) <> '6'
+     OR public.release_summary('no-such-tag') IS NOT NULL THEN
+    RAISE EXCEPTION 'release_summary: %', q;
+  END IF;
+  RAISE NOTICE 'OK 3: missing values sort last both ways, ties break by key, the cursor walks every row once, an offset pages the same order, total counts the filter; the summary is public';
 
   -- 4. only the release schema, and only its columns
   got := public.catalog_query_node_sql('{"exists": "lines", "where": [{"col": "snr", "op": "gt", "v": 1}]}', 'objects', 'r', 'rel:rel_dr_zzz_rq', 0, 1, NULL);

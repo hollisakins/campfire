@@ -69,6 +69,16 @@ export function canonicalOrNull(key: string): string | null {
   }
 }
 
+/** A manifest row (of `dr_manifest`, or of a snapshot's `manifest` table) as
+ * the archived copy it names, or null while the copy is not archived. */
+export function archivedMember(row: {
+  storage_key: string; product_type: string; component: string; program_slug: string | null;
+  archive_key: string | null; content_hash: string; stamped_hash: string | null; size_bytes: number | null;
+  backend: string; bucket: string; byte_state: string;
+}): ReleaseMember | null {
+  return toMember(row);
+}
+
 function toMember(row: ManifestRow): ReleaseMember | null {
   if (!row.archive_key) return null;
   if (!(ARCHIVED_STATES as readonly string[]).includes(row.byte_state)) return null;

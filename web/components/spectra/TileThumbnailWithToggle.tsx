@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Download } from 'lucide-react';
 import { TileThumbnail, type TileThumbnailKind } from './TileThumbnail';
 import { generateShutterRegion } from '@/lib/actions/shutter-region';
+import { useCatalogSource } from '@/lib/sources/client';
 
 interface TileThumbnailWithToggleProps {
   targetId: string;
@@ -39,6 +40,8 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
   linkToMap,
   memberColors,
 }) => {
+  // the shutter overlay and its region file are the live catalog's
+  const live = useCatalogSource().capabilities.edit;
   const [showShutters, setShowShutters] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
@@ -80,6 +83,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
         linkToMap={linkToMap}
         memberColors={memberColors}
       />
+      {live && (
       <div className="flex items-center gap-3">
         <button
           onClick={() => setShowShutters((prev) => !prev)}
@@ -102,6 +106,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
           {downloading ? 'Preparing...' : '.reg'}
         </button>
       </div>
+      )}
     </div>
   );
 };

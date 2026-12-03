@@ -9,6 +9,8 @@ export interface ReleaseOption {
   state: string;
   /** When it was published, else frozen. */
   date: string | null;
+  /** Whether members can browse the release's snapshot (every program, frozen). */
+  has_snapshot: boolean;
 }
 
 export interface ReleasesResponse {
@@ -29,10 +31,16 @@ export async function GET() {
   const principal = await getRequestPrincipal();
   if (!principal) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data, error } = await principal.supabase
-    .from('dr_releases')
-    .select('tag, scope, field, version_label, state, published_at, frozen_at')
-    .not('frozen_at', 'is', null);
+  const [{ data, error }, registry] = await Promise.all([
+    principal.supabase
+      .from('dr_releases')
+      .select('tag, scope, field, version_label, state, published_at, frozen_at')
+      .not('frozen_at', 'is', null),
+    principal.supabase.from('releases').select('tag, has_snapshot'),
+  ]);
+  const withSnapshot = new Set(
+    ((registry.data as { tag: string; has_snapshot: boolean }[] | null) ?? []).filter((r) => r.has_snapshot).map((r) => r.tag),
+  );
   if (error) {
     console.error('Error in GET /api/releases:', error);
     return Response.json({ error: 'Internal server error' }, { status: 500 });
@@ -49,6 +57,7 @@ export async function GET() {
       version_label: r.version_label,
       state: r.state,
       date: r.published_at ?? r.frozen_at,
+      has_snapshot: withSnapshot.has(r.tag),
     }))
     .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
   const body: ReleasesResponse = { releases };

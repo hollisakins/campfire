@@ -1,0 +1,208 @@
+// @vitest-environment node
+// Each source against a fixture: the release adapter against the checked-in
+// golden release of its data model (the files a real release holds), the
+// snapshot adapter against a small catalog with one program the viewer
+// cannot read.
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/lib/server/cdn-front', () => ({ cdnFrontBase: () => null }));
+vi.mock('@/lib/server/dr-files', async () => {
+  const canonical = (k: string) => (k.startsWith('data/') ? k : `data/products/${k.replace(/^spectra\//, 'nirspec/')}`);
+  return {
+    canonicalOrNull: canonical,
+    archivedMember: (row: Record<string, string | null>) =>
+      row.archive_key ? { storageKey: row.storage_key, archiveKey: row.archive_key, contentHash: row.content_hash, backend: 'osn', bucket: 'b', productType: row.product_type, component: 'nirspec', programSlug: row.program_slug, sizeBytes: 1 } : null,
+    releaseFrontUrls: async (m: Map<string, unknown>) => new Map([...m.keys()].map((k) => [k, null])),
+  };
+});
+vi.mock('@/lib/layout', () => ({
+  archivePool: (key: string) => (key.startsWith('public/') ? 'public' : key.startsWith('archive/') ? 'archive' : null),
+  PUBLIC_ROOT: 'public',
+  deriveSibling: (fitsPath: string, product: string) => {
+    const suffix = { spectrum_json: '_spec.json', spectrum_1d_json: '_spec_1d.json', zfit: '_zfit.json', nirspec_lines_json: '_lines.json' }[product];
+    return fitsPath.replace(/_spec\.fits$/, suffix ?? '');
+  },
+}));
+
+import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
+import { fakeReader, goldenTables, type Joins } from './fake-reader';
+import { filterOptionsOf, observationsOf, overviewOf, programsOf } from './adapter';
+import { spectroscopy1 } from './spectroscopy1';
+import { workspace1 } from './workspace1';
+import type { Row } from './reader';
+
+const GOLDEN = path.resolve(__dirname, '../../../../python/tests/data/golden/spectroscopy');
+
+const list = { filters: DEFAULT_FILTERS, page: 1, pageSize: 50, sortColumn: 'object_id' as const, sortDirection: 'asc' as const, includeCount: true };
+
+describe('a spectroscopy/1 release (the golden release)', () => {
+  const tables = goldenTables(GOLDEN);
+  const joins: Joins = {
+    'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id),
+  };
+  const make = () => spectroscopy1(fakeReader('release', tables, joins, { programs: [{ slug: 'ceers', program_name: 'CEERS' }] }));
+
+  it('lists every object, with the release name as the id the page links by', async () => {
+    const r = await make().list({ ...list, viewMode: 'objects' });
+    expect(r.error).toBeUndefined();
+    expect(r.total).toBe(tables.objects.length);
+    expect(r.spectra.map((o) => o.target_id).sort()).toEqual(tables.objects.map((o) => o.object_name).sort());
+    const first = r.spectra[0];
+    const row = tables.objects.find((o) => o.object_name === first.target_id) as Row;
+    expect(first.id).toBe(row.object_id);
+    expect(first.programs).toEqual(row.programs);
+    expect(first.n_spectra).toBe(row.n_spectra);
+  });
+
+  it('lists spectra one per row, positioned by their object, named by their FITS in the release', async () => {
+    const r = await make().list({ ...list, viewMode: 'spectra', sortColumn: 'spectrum_id' });
+    expect(r.total).toBe(tables.spectra.length);
+    for (const row of r.spectra) {
+      const s = tables.spectra.find((x) => x.spectrum_id === row.id) as Row;
+      const o = tables.objects.find((x) => x.object_id === s.object_id) as Row;
+      expect(row.parent_object_id).toBe(o.object_name);
+      expect(row.ra).toBe(o.ra);
+      expect(row.spectra).toHaveLength(1);
+      expect(row.spectra[0].fits_path).toBe(`nirspec/${s.observation}/${s.spectrum_name}_spec.fits`);
+      expect(tables.files.some((f) => f.path === row.spectra[0].fits_path)).toBe(true);
+    }
+  });
+
+  it('pages and searches by name', async () => {
+    const a = make();
+    const page2 = await a.list({ ...list, viewMode: 'objects', page: 2, pageSize: 3 });
+    expect(page2.spectra).toHaveLength(Math.min(3, Math.max(0, tables.objects.length - 3)));
+    expect(page2.totalPages).toBe(Math.ceil(tables.objects.length / 3));
+    const name = String(tables.objects[0].object_name);
+    const found = await a.list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, search: name.slice(0, 12) } });
+    expect(found.spectra.map((o) => o.target_id)).toContain(name);
+  });
+
+  it('answers a filter the release cannot evaluate with a sentence, not rows', async () => {
+    const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, list_ids: [1] } });
+    expect(r.spectra).toEqual([]);
+    expect(r.error).toMatch(/lists/);
+    const comments = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, search: 'x', search_scope: 'all_comments' } });
+    expect(comments.error).toMatch(/comments/);
+  });
+
+  it('builds the object page from the release alone: members, files, photometry', async () => {
+    const o = tables.objects.find((x) => Number(x.n_spectra) > 0 && x.has_photometry === true) ?? tables.objects[0];
+    const payload = await make().object(String(o.object_name));
+    expect(payload).not.toBeNull();
+    const { object, sidecars, plottable, downloadable, downloads, photometry } = payload!;
+    const members = tables.spectra.filter((s) => s.object_id === o.object_id);
+    expect(object.object_id).toBe(o.object_name);
+    expect(object.n_spectra).toBe(members.length);
+    expect(object.member_targets.flatMap((m) => m.spectra).map((s) => s.id).sort()).toEqual(members.map((s) => s.spectrum_id).sort());
+    expect(new Set(object.member_targets.map((m) => m.target_id))).toEqual(new Set(members.map((s) => s.target_name)));
+    for (const s of object.member_targets.flatMap((m) => m.spectra)) {
+      const u = sidecars[s.fits_path];
+      expect(u.front).toBe(true);
+      // every address is the file's public one, from the release's file list
+      for (const url of [u.spectrum, u.spectrum_1d, u.zfit, u.lines]) {
+        if (url) expect(tables.files.some((f) => f.url === url)).toBe(true);
+      }
+      expect(u.has_spectrum).toBe(tables.files.some((f) => f.spectrum_name === s.spectrum_id && f.product_type === 'spectrum_json'));
+    }
+    expect(plottable.length).toBeGreaterThan(0);
+    expect(downloadable).toEqual(Object.keys(downloads));
+    if (o.has_photometry === true) {
+      expect(photometry).not.toBeNull();
+      const row = tables.photometry.find((p) => p.object_id === o.object_id) as Row;
+      const band = Object.keys(row).find((c) => c.endsWith('_flux') && typeof row[c] === 'number') as string;
+      expect(photometry!.photometry.bands[band.replace(/_flux$/, '')].flux).toBe(row[band]);
+    }
+    expect(await make().object('no-such-object')).toBeNull();
+  });
+
+  it('serves a sidecar only from the public pool', async () => {
+    const fits = tables.files.find((f) => f.product_type === 'nirspec_spec') as Row;
+    const key = await make().sidecarKey(String(fits.path), 'spectrum');
+    expect(key).toMatch(/^public\/[0-9a-f]{64}\//);
+    expect(await make().sidecarKey('nirspec/x/none_spec.fits', 'spectrum')).toBeNull();
+    expect(await make().fits(String(fits.path))).toEqual({ url: fits.url });
+  });
+
+  it('reads the line fits of a spectrum', async () => {
+    const fit = tables.line_fits[0];
+    const { fits } = await make().lines([Number(fit.spectrum_id)]);
+    expect(fits).toHaveLength(1);
+    expect(fits[0].target_id).toBe(fit.target_name);
+    expect(Object.keys(fits[0].lines).sort()).toEqual(
+      tables.lines.filter((l) => l.spectrum_id === fit.spectrum_id).map((l) => String(l.line)).sort(),
+    );
+  });
+});
+
+describe('a snapshot (workspace/1), read by an account without one of its programs', () => {
+  // Object 1 has a public target and a proprietary one. The row rules have
+  // already removed the proprietary target and spectrum for this viewer; the
+  // object row still carries the aggregates of both.
+  const tables = {
+    objects: [{ id: 1, object_id: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 2, n_spectra: 3, programs: ['open', 'secret'], gratings: ['G395M', 'PRISM'], max_snr: 90, has_photometry: false, version: 2 }],
+    targets: [{ id: 10, target_id: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, redshift_auto: 3.0, max_snr: 12, max_exposure_time: 1000 }],
+    spectra: [{ id: 100, spectrum_id: 'open_p1_prism_clear_1', target_id: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
+    programs: [{ slug: 'open', program_name: 'Open Survey' }],
+    manifest: [
+      { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_spec.fits', product_type: 'nirspec_spec', program_slug: 'open', archive_key: 'archive/aa/spec.fits', content_hash: 'aa', byte_state: 'stamped' },
+      { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_spec.json', product_type: 'spectrum_json', program_slug: 'open', archive_key: 'archive/bb/spec.json', content_hash: 'bb', byte_state: 'copied' },
+      { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_zfit.json', product_type: 'zfit', program_slug: 'open', archive_key: null, content_hash: 'cc', byte_state: 'pending' },
+    ],
+    catalog_matches: [], photometry: [], line_fits: [], lines: [],
+  };
+  const make = () => workspace1(fakeReader('snapshot', tables));
+
+  it('recomputes an object\'s counts, programs and gratings from the members the viewer can read', async () => {
+    const r = await make().list({ ...list, viewMode: 'objects' });
+    expect(r.spectra[0]).toMatchObject({ target_id: 'J1', n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12 });
+    const payload = await make().object('J1');
+    expect(payload!.object).toMatchObject({ n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, redshift: 3.1 });
+    expect(payload!.object.member_targets.map((m) => m.program_name)).toEqual(['Open Survey']);
+  });
+
+  it('names files by the archived copy, and only a copy that exists', async () => {
+    const fitsPath = 'spectra/open_p1/open_p1_prism_clear_1_spec.fits';
+    const payload = await make().object('J1');
+    expect(payload!.sidecars[fitsPath]).toMatchObject({ has_spectrum: true, has_1d: false, has_zfit: false, has_lines: false });
+    expect(payload!.plottable).toEqual([fitsPath]);
+    expect(payload!.downloadable).toEqual([fitsPath]);
+    expect(await make().sidecarKey(fitsPath, 'spectrum_1d')).toBe('archive/bb/spec.json');
+    expect(await make().sidecarKey(fitsPath, 'zfit')).toBeNull();
+    expect(await make().fits(fitsPath)).toEqual({ key: 'archive/aa/spec.fits' });
+    // a spectrum the row rules hide has no files, whatever the manifest says
+    expect(await make().fits('spectra/secret_p1/secret_p1_prism_clear_9_spec.fits')).toBeNull();
+    expect(await make().sidecars('spectra/secret_p1/secret_p1_prism_clear_9_spec.fits')).toBeNull();
+  });
+
+  it('an object with no readable member is not shown', async () => {
+    const hidden = workspace1(fakeReader('snapshot', { ...tables, targets: [], spectra: [] }));
+    expect(await hidden.object('J1')).toBeNull();
+  });
+});
+
+describe('the program and observation pages, from a source summary', () => {
+  const summary = {
+    programs: [{ slug: 'glass', program_name: 'GLASS', pi_name: 'T. Treu', cycle: 1, jwst_program_ids: [1324], target_count: 5, gratings: ['G140H'], fields: ['a2744'], observations: ['glass'], n_observations: 1, last_reduced_at: null },
+               { slug: 'bare', target_count: 2, gratings: [], fields: ['uds'], observations: ['bare_p1'], n_observations: 1 }],
+    observations: [{ observation: 'glass', program_slug: 'glass', field: 'a2744', gratings: ['G140H'], target_count: 5, spectrum_count: 15, total_size_bytes: 100, cfpipe_version: 'v0.3', n_pointings: 2 },
+                   { observation: 'bare_p1', program_slug: 'bare', field: 'uds', gratings: [], target_count: 2, spectrum_count: 2, total_size_bytes: 10 }],
+    fields: ['uds', 'a2744'], gratings: ['G140H'], bands: ['f444w'],
+    totals: { n_programs: 2, n_observations: 2, n_targets: 7, n_spectra: 17, total_size_bytes: 110, latest_cfpipe_version: 'v0.3' },
+  };
+
+  it('names a program from the release when it carries the name, else by its slug', () => {
+    const programs = programsOf(summary);
+    expect(programs[0]).toMatchObject({ slug: 'glass', program_name: 'GLASS', pi_name: 'T. Treu', jwst_pids: [1324], is_public: true });
+    expect(programs[1]).toMatchObject({ slug: 'bare', program_name: null, pi_name: null, jwst_pids: [] });
+    expect(filterOptionsOf(summary).programs.map((p) => p.program_name)).toEqual(['GLASS', 'bare']);
+    expect(filterOptionsOf(summary).fields).toEqual(['a2744', 'uds']);
+  });
+
+  it('counts observations and pointings', () => {
+    expect(observationsOf(summary).map((o) => [o.observation, o.program_name, o.pointing_count])).toEqual([['glass', 'GLASS', 2], ['bare_p1', null, 0]]);
+    expect(overviewOf(summary)).toMatchObject({ n_programs: 2, n_observations: 2, n_pointings: 2, n_spectra: 17, latest_deployed_at: null });
+  });
+});

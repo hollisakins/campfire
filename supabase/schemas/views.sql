@@ -414,13 +414,15 @@ SELECT r.tag,
        r.doi,
        r.published_at,
        i.data_model,
-       i.schema_name
+       i.schema_name,
+       EXISTS (SELECT 1 FROM public.dr_index_schemas s
+               WHERE s.tag = r.tag AND s.kind = 'snapshot' AND s.state = 'sealed') AS has_snapshot
 FROM public.dr_releases r
 LEFT JOIN public.dr_index_schemas i ON i.tag = r.tag AND i.kind = 'release' AND i.state = 'sealed'
 WHERE r.state IN ('published', 'retired');
 
 ALTER VIEW "public"."releases" OWNER TO "postgres";
-COMMENT ON VIEW "public"."releases" IS 'Public registry of CAMPFIRE data releases: tag, collection (spectroscopy, imaging), field, version, state (published, retired), DOI, and for a spectroscopy release the data model and the schema that holds its tables (SELECT * FROM <schema_name>.objects).';
+COMMENT ON VIEW "public"."releases" IS 'Public registry of CAMPFIRE data releases: tag, collection (spectroscopy, imaging), field, version, state (published, retired), DOI, and for a spectroscopy release the data model and the schema that holds its tables (SELECT * FROM <schema_name>.objects); has_snapshot says whether signed-in members can also browse the frozen catalog of every program.';
 
 REVOKE ALL ON TABLE "public"."releases" FROM "anon", "authenticated";
 GRANT SELECT ON TABLE "public"."releases" TO "anon", "authenticated", "service_role", "campfire_reader";

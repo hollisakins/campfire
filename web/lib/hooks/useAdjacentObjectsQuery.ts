@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/fetch-json';
 import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource } from '@/lib/sources/client';
 import type { AdjacentObjectsResponse } from '@/app/api/objects/adjacent/route';
 
 /**
@@ -15,6 +16,8 @@ import type { AdjacentObjectsResponse } from '@/app/api/objects/adjacent/route';
  */
 export function useAdjacentObjectsQuery(objectId: string, filterStr: string, enabled = true) {
   const dr = useDrTag();
+  // only the live catalog walks a filtered list
+  const live = useCatalogSource().capabilities.navigation;
   return useQuery<AdjacentObjectsResponse>({
     queryKey: ['adjacentObjects', objectId, filterStr, dr ?? 'live'],
     queryFn: ({ signal }) =>
@@ -23,7 +26,7 @@ export function useAdjacentObjectsQuery(objectId: string, filterStr: string, ena
         // `filterStr` is the page's own parameter string and already carries ?dr=
         { signal, dr: filterStr.includes('dr=') ? null : dr },
       ),
-    enabled,
+    enabled: enabled && live,
     staleTime: 60 * 1000,
   });
 }

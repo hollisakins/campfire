@@ -20,9 +20,9 @@ import {
   useDatabaseOverviewQuery,
 } from '@/lib/hooks/useProgramsQuery';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogLinks, useSourceAccess } from '@/lib/sources/client';
 import { useDrTag } from '@/lib/dr/client';
-import { DR_PARAM, withDr } from '@/lib/dr/tag';
+import { DR_PARAM } from '@/lib/dr/tag';
 import {
   isWithinRecency,
   metadataFiltersToURLParams,
@@ -121,15 +121,16 @@ function buildSpectraViewerUrl(filtered: ObservationOverview[]): string {
   if (fields.length) params.set('fields', fields.join(','));
   if (gratings.length) params.set('gratings', gratings.join(','));
   const qs = params.toString();
-  return qs ? `/nirspec?${qs}` : '/nirspec';
+  return qs;
 }
 
 function MetadataPageContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { user, loading: authLoading } = useAuth();
-  const enabled = !authLoading && !!user;
+  const access = useSourceAccess();
+  const links = useCatalogLinks();
+  const enabled = access.enabled;
   // Under a release both tabs show the release's frozen rows (the overview
   // RPCs switch on the browsed tag).
   const drTag = useDrTag();
@@ -189,13 +190,13 @@ function MetadataPageContent() {
   );
 
   // Auth gate
-  if (!authLoading && !user) {
+  if (access.signIn) {
     return (
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs
           items={[
             { label: 'CAMPFIRE', href: '/' },
-            { label: 'NIRSpec', href: withDr('/nirspec', drTag) },
+            { label: 'NIRSpec', href: links.list() },
             { label: 'Metadata' },
           ]}
           className="mb-6"
@@ -227,7 +228,7 @@ function MetadataPageContent() {
       <Breadcrumbs
         items={[
           { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRSpec', href: withDr('/nirspec', drTag) },
+          { label: 'NIRSpec', href: links.list() },
           { label: 'Metadata' },
         ]}
         className="mb-6"
@@ -333,7 +334,7 @@ function MetadataPageContent() {
 const ObservationsBulkActions: React.FC<{ filtered: ObservationOverview[] }> = ({
   filtered,
 }) => {
-  const drTag = useDrTag();
+  const links = useCatalogLinks();
   const hasPointings = filtered.some((o) => (o.pointings?.length ?? 0) > 0);
   const downloadCsv = () => {
     const rows = flattenPointings(filtered);
@@ -367,7 +368,7 @@ const ObservationsBulkActions: React.FC<{ filtered: ObservationOverview[] }> = (
         DS9
       </button>
       <Link
-        href={withDr(buildSpectraViewerUrl(filtered), drTag)}
+        href={links.list(buildSpectraViewerUrl(filtered))}
         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
         title="View matching spectra"
       >

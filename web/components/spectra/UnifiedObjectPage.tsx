@@ -23,8 +23,8 @@ import { ObjectComments } from './ObjectComments';
 import { NearbyObjects } from './NearbyObjects';
 import { StalenessBadge } from './StalenessBadge';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag, DrLink } from '@/lib/dr/client';
-import { withDr } from '@/lib/dr/tag';
+import Link from 'next/link';
+import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
 import { ReleaseFilesProvider, type ReleaseFiles } from './release-files';
 
 interface UnifiedObjectPageProps {
@@ -45,11 +45,12 @@ function buildInitialVisibility(members: ObjectMemberTarget[]): Record<number, b
 }
 
 export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, photometry, releaseFiles = null }) => {
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   // Release browsing (P6c-1/2): the page is read-only; its file-driven parts
   // show for the members whose archived copies the release holds.
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const source = useCatalogSource();
+  const links = useCatalogLinks();
+  const readOnly = useReadOnly();
   const plottable = useMemo(() => (readOnly ? new Set(releaseFiles?.plottable ?? []) : null), [readOnly, releaseFiles]);
   const downloadable = useMemo(() => (readOnly ? new Set(releaseFiles?.downloadable ?? []) : null), [readOnly, releaseFiles]);
   // Local override so the "Mark as reviewed" action in the StalenessBadge can
@@ -268,6 +269,8 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             twice (#499). The container reflows instead: stacked above the
             content on small screens, a sticky sidebar from lg up. */}
         <div className="lg:w-[260px] lg:flex-shrink-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:border-r lg:border-border lg:pr-3">
+          {/* the cutout is cut from the live map, which needs an account */}
+          {(source.capabilities.edit || user) && (
           <div className="mb-3">
             <TileThumbnailWithToggle
               targetId={object.object_id}
@@ -278,10 +281,11 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               ra={object.ra}
               dec={object.dec}
               field={object.field}
-              linkToMap={{ field: object.field, ra: object.ra, dec: object.dec }}
+              linkToMap={source.capabilities.edit ? { field: object.field, ra: object.ra, dec: object.dec } : undefined}
               memberColors={cutoutMemberColors}
             />
           </div>
+          )}
           <div className="hidden lg:block">
             <ObjectSidebar
               members={object.member_targets}
@@ -316,12 +320,12 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             </div>
             <div className="flex items-center gap-2 text-sm text-text-secondary mb-3">
               <span>Field:</span>
-              <DrLink
-                href={`/nirspec?view=objects&fields=${object.field}`}
+              <Link
+                href={links.list(`view=objects&fields=${object.field}`)}
                 className="inline-flex items-center hover:bg-card-hover px-2 py-1 rounded transition-colors text-text-primary"
               >
                 {object.field}
-              </DrLink>
+              </Link>
               <span>&middot;</span>
               <span>
                 {object.n_spectra === 1 ? '1 spectrum' : `${object.n_spectra} spectra`}
@@ -331,7 +335,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             </div>
             <div className="flex items-center gap-4 mb-3">
               <CoordinateDisplay ra={object.ra} dec={object.dec} />
-              <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_id} />
+              {source.capabilities.edit && <ShowOnMapLink ra={object.ra} dec={object.dec} field={object.field} objectId={object.object_id} />}
             </div>
             <div className="flex items-end justify-between gap-4 flex-wrap">
               <MetricCards
@@ -341,10 +345,10 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                 numGratings={object.gratings.length}
               />
               <div className="flex gap-4">
-                {downloadableSpectra.length > 0 && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_id} />}
+                {downloadableSpectra.length > 0 && source.capabilities.bulkDownload && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_id} />}
                 <CopyLinkButton
                   targetId={object.object_id}
-                  url={withDr(`/nirspec/objects/${encodeURIComponent(object.object_id)}`, drTag)}
+                  url={links.object(object.object_id)}
                 />
               </div>
             </div>
@@ -470,9 +474,12 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
           )}
 
           {/* === Section 5: Discussion === */}
-          <section className="mb-8">
-            <ObjectComments objectDbId={object.id} memberTargets={object.member_targets} />
-          </section>
+          {/* comments belong to the live catalog: a release or snapshot has none */}
+          {source.capabilities.edit && (
+            <section className="mb-8">
+              <ObjectComments objectDbId={object.id} memberTargets={object.member_targets} />
+            </section>
+          )}
 
           {/* === Section 6: Nearby Objects === */}
           <section className="mb-8">

@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Maximize2 } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag } from '@/lib/dr/client';
+import { useReadOnly } from '@/lib/sources/client';
 
 interface EnterInspectionModeButtonProps {
   targetId: string;
@@ -13,7 +13,7 @@ interface EnterInspectionModeButtonProps {
 
 export const EnterInspectionModeButton: React.FC<EnterInspectionModeButtonProps> = ({ targetId, filterStr }) => {
   const { user, userProfile } = useAuth();
-  const readOnly = useDrTag() !== null;
+  const readOnly = useReadOnly();
   const canInspect = user && userProfile?.can_inspect && !readOnly;
 
   if (!canInspect) return null;

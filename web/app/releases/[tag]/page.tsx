@@ -82,7 +82,7 @@ export default async function ReleasePage({ params }: Params) {
   if (!detail) notFound();
   return (
     <Shell>
-      <ReleaseBody detail={detail} signedIn={viewer.signedIn} />
+      <ReleaseBody detail={detail} />
     </Shell>
   );
 }
@@ -165,24 +165,23 @@ function DownloadTables({ tag, prebuilt }: { tag: string; prebuilt: ReturnType<t
 const n = (v: number | null) => (v == null ? '—' : v.toLocaleString());
 const plural = (v: number | null, one: string, many: string) => (v === 1 ? one : many);
 
-function ReleaseBody({ detail, signedIn }: { detail: ReleaseDetail; signedIn: boolean }) {
+function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const { release: r, files, complete, pageAssets, docs } = detail;
   const s = releaseSummary(r.components, r.counts);
   const cite = releaseCitation(r, SITE_URL);
   const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
-  const dr = `dr=${encodeURIComponent(r.tag)}`;
-  // Browsing is what most readers come to a release to do: the same catalog
-  // or field page, showing this release.
-  const field = r.field ?? s.nircam?.fields[0]?.field ?? null;
-  // (it needs an account: a signed-out visitor is not offered it)
-  const browse = !signedIn
+  // Browsing is what most readers come to a release to do: the release's
+  // own browser (the catalog, or the field's mosaics), open to everyone the
+  // page is.
+  const browseHref = `/releases/${encodeURIComponent(r.tag)}/browse`;
+  const browse = !published
     ? null
     : s.nirspec
-      ? { href: `/nirspec?${dr}`, label: 'Browse catalog' }
-      : field
-        ? { href: `/nircam/${encodeURIComponent(field)}?${dr}`, label: 'Browse field' }
+      ? { href: browseHref, label: 'Browse catalog' }
+      : s.nircam
+        ? { href: browseHref, label: 'Browse mosaics' }
         : null;
 
   return (

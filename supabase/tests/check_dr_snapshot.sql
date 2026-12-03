@@ -14,6 +14,9 @@
 --      link nothing;
 --   4. access is decided at the request: a member added later sees their
 --      program, a removed one loses it, a program made public is everyone's;
+--   4b. snapshot_query / snapshot_summary (the portal's entry points) answer
+--      as the caller: the same rows; the deploy-time aggregates on objects
+--      and the lists are refused; never a signed-out role;
 --   5. the dump reads every row out (admin only), and a restore from it gives
 --      the same rows under the same rules; a bad dump header is refused;
 --   6. a sealed snapshot is not rebuilt in place; drop removes it.
@@ -204,6 +207,46 @@ BEGIN
   UPDATE programs SET is_public = false WHERE slug = priv[1];
   INSERT INTO user_program_access (user_id, program_slug) VALUES (usr, priv[1]);
   RAISE NOTICE 'OK 4: a member added later sees the program, a removed one loses it, a public program is every account''s';
+
+  -- 4b. the portal's entry points: snapshot_query and snapshot_summary run as
+  -- the caller, so they answer with what section 3 shows each account
+  UPDATE dr_releases SET state = 'published', published_at = COALESCE(published_at, now()) WHERE tag = 'DR-seed';
+  IF pg_temp.zzz_as('authenticated', usr, $q$SELECT snapshot_query('DR-seed', 'spectra', NULL, NULL, 'asc', 1, NULL, true) ->> 'total'$q$)
+       <> pg_temp.zzz_as('authenticated', usr, 'SELECT count(*)::text FROM snap_dr_seed.spectra')
+     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT snapshot_query('DR-seed', 'spectra', NULL, NULL, 'asc', 1, NULL, true) ->> 'total'$q$)
+       <> pg_temp.zzz_as('authenticated', vwr, 'SELECT count(*)::text FROM snap_dr_seed.spectra') THEN
+    RAISE EXCEPTION 'snapshot_query does not count what the caller reads';
+  END IF;
+  got := format('{"exists": "spectra", "where": [{"col": "program_slug", "op": "in", "v": %s}]}', to_jsonb(priv));
+  IF pg_temp.zzz_as('authenticated', usr, format($q$SELECT snapshot_query('DR-seed', 'objects', %L, 'redshift', 'desc', 5, NULL, true, 1) ->> 'total'$q$, got))::int < 1
+     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT snapshot_query('DR-seed', 'objects', %L, 'redshift', 'desc', 5, NULL, true) ->> 'total'$q$, got)) <> '0'
+     OR pg_temp.zzz_as('authenticated', lnk, $q$SELECT snapshot_query('DR-seed', 'objects', NULL, NULL, 'asc', 5, NULL, true) ->> 'total'$q$) <> '0' THEN
+    RAISE EXCEPTION 'snapshot_query shows a proprietary program to an account without it, or hides it from a member';
+  END IF;
+  IF pg_temp.zzz_as('authenticated', vwr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = ANY (%L)$q$, priv)) <> '0'
+     OR pg_temp.zzz_as('authenticated', usr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = ANY (%L)$q$, priv)) <> array_length(priv, 1)::text
+     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT snapshot_summary('DR-seed') -> 'totals' ->> 'n_spectra'$q$)
+       <> pg_temp.zzz_as('authenticated', vwr, 'SELECT count(*)::text FROM snap_dr_seed.spectra') THEN
+    RAISE EXCEPTION 'snapshot_summary does not summarize what the caller reads';
+  END IF;
+  -- the deploy-time aggregates on objects are not filterable or sortable (they cover every program), and lists are not frozen
+  FOREACH got IN ARRAY ARRAY[
+    $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'n_spectra')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "programs", "op": "has", "v": "x"}')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', '{"exists": "object_list_members"}')::text$q$,
+    $q$SELECT dr_schema_query('snap_no_such', 'objects', NULL, NULL, 'asc', 1, NULL, false, 0)::text$q$,
+    $q$SELECT dr_schema_query('public', 'objects', NULL, NULL, 'asc', 1, NULL, false, 0)::text$q$]
+  LOOP
+    IF pg_temp.zzz_as('authenticated', usr, got) NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'expected a refusal for %', got; END IF;
+  END LOOP;
+  IF has_function_privilege('anon', 'public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.snapshot_summary(text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.dr_schema_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
+     OR has_function_privilege('campfire_reader', 'public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
+     OR pg_temp.zzz_as('authenticated', usr, $q$SELECT coalesce(snapshot_query('DR-zzz-sn-empty', 'objects')::text, 'null')$q$) <> 'null' THEN
+    RAISE EXCEPTION 'the snapshot entry points are open to a signed-out role, or answer for a release without a snapshot';
+  END IF;
+  RAISE NOTICE 'OK 4b: snapshot_query and snapshot_summary answer as the caller; aggregates and lists are refused; signed-in accounts only';
 
   -- 5. dump and restore
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_describe('DR-seed')::text$q$);

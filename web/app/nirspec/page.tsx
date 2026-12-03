@@ -10,7 +10,6 @@ import { PinnedObjectsBucket } from '@/components/spectra/PinnedObjectsBucket';
 import type { SortColumn, SortDirection, ViewMode } from '@/lib/actions/spectra-types';
 import { isValidSortColumn, defaultSortColumn } from '@/lib/actions/spectra-types';
 import { LogIn, Loader2 } from 'lucide-react';
-import { useAuth } from '@/lib/contexts/AuthContext';
 import {
   parseFiltersFromURL,
   parsePaginationFromURL,
@@ -22,19 +21,31 @@ import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { useSpectraQuery } from '@/lib/hooks/useSpectraQuery';
 import { useFilterOptionsQuery } from '@/lib/hooks/useFilterOptionsQuery';
 import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource, useSourceAccess } from '@/lib/sources/client';
 import { activeBandsOf, activeLinesOf, distanceReferenceOf, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
 import { rerootConditions } from '@/lib/catalog-query/vocabulary';
 import { DR_PARAM } from '@/lib/dr/tag';
 
 // Inner component that uses useSearchParams (must be wrapped in Suspense)
 function SpectraPageContent() {
-  const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   // Release browsing (P6c-1): `?dr=` is not a filter, so it rides beside the
   // filter params on the URL the page writes and on the links it hands out.
   const drTag = useDrTag();
+  // The source this address reads (lib/sources): the live catalog here, a
+  // release or its snapshot when the page is mounted under their addresses.
+  const source = useCatalogSource();
+  const access = useSourceAccess();
+  const crumbs = source.kind === 'live'
+    ? [{ label: 'CAMPFIRE', href: '/' }, { label: 'NIRSpec' }]
+    : [
+        { label: 'CAMPFIRE', href: '/' },
+        { label: 'Releases', href: '/releases' },
+        { label: source.tag ?? '', href: `/releases/${encodeURIComponent(source.tag ?? '')}` },
+        { label: source.kind === 'snapshot' ? 'Snapshot' : 'Browse' },
+      ];
   const withTag = (params: URLSearchParams) => {
     if (drTag) params.set(DR_PARAM, drTag);
     return params;
@@ -77,11 +88,11 @@ function SpectraPageContent() {
     sortColumn,
     sortDirection,
     viewMode,
-    enabled: !authLoading && !!user,
+    enabled: access.enabled,
   });
 
   // TanStack Query for filter options (programs, fields, observations)
-  const { data: filterOptionsResult } = useFilterOptionsQuery(!authLoading && !!user);
+  const { data: filterOptionsResult } = useFilterOptionsQuery(access.enabled);
 
   // Derive values from query results
   const spectra = spectraResult?.spectra ?? [];
@@ -173,14 +184,11 @@ function SpectraPageContent() {
   };
 
   // Show login prompt if not authenticated
-  if (!authLoading && !user) {
+  if (access.signIn) {
     return (
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs
-          items={[
-            { label: 'CAMPFIRE', href: '/' },
-            { label: 'NIRSpec' },
-          ]}
+          items={crumbs}
           className="mb-6"
         />
 
@@ -210,10 +218,7 @@ function SpectraPageContent() {
     <div className="container mx-auto px-4 py-8">
       {/* Breadcrumbs */}
       <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRSpec' },
-        ]}
+        items={crumbs}
         className="mb-6"
       />
 
@@ -225,7 +230,7 @@ function SpectraPageContent() {
             Browse and filter the CAMPFIRE spectroscopic catalog
           </p>
         </div>
-        {!drTag && <PinnedObjectsBucket />}
+        {!drTag && source.capabilities.edit && <PinnedObjectsBucket />}
       </div>
 
       {/* Filter Bar */}

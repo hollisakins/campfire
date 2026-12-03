@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/fetch-json';
 import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource } from '@/lib/sources/client';
 import type { ListsAvailableResponse } from '@/app/api/lists/available/route';
 
 /**
@@ -13,10 +14,12 @@ import type { ListsAvailableResponse } from '@/app/api/lists/available/route';
  */
 export function useAvailableListsQuery(enabled: boolean = true) {
   const dr = useDrTag();
+  // lists belong to the live catalog
+  const live = useCatalogSource().capabilities.edit;
   return useQuery<ListsAvailableResponse>({
     queryKey: ['availableLists', dr ?? 'live'],
     queryFn: ({ signal }) => fetchJson<ListsAvailableResponse>('/api/lists/available', { signal, dr }),
     staleTime: 60 * 1000,
-    enabled,
+    enabled: enabled && live,
   });
 }

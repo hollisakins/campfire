@@ -64,6 +64,22 @@ export function sidecarRouteUrl(url: string, dr?: string | null): string {
 }
 
 /**
+ * Where a spectrum's files are read from, beyond the live catalog: the suffix
+ * its cache keys carry, and the app route a live route path maps to. A bare
+ * release tag (the old `?dr=` browsing) is one; a release or snapshot source
+ * (lib/sources) is another, whose routes live under its own prefix.
+ */
+export interface SidecarAddress {
+  key: string | null;
+  route: (livePath: string) => string;
+}
+
+export function sidecarAddress(dr?: SidecarAddress | string | null): SidecarAddress {
+  if (dr && typeof dr === 'object') return dr;
+  return { key: dr ?? null, route: (livePath) => sidecarRouteUrl(livePath, dr) };
+}
+
+/**
  * Where the 1-D payload comes from. `front`: the front url when the front is
  * on — the 1-D sidecar, or the full JSON (a superset) for a spectrum deployed
  * before the sidecar existed — else null (a null front url is never read as
@@ -76,11 +92,11 @@ export function sidecarRouteUrl(url: string, dr?: string | null): string {
 export function spectrum1dSources(
   urls: SpectrumSidecarUrls | null | undefined,
   fitsPath: string,
-  dr?: string | null,
+  dr?: SidecarAddress | string | null,
 ): { front: string | null; route: string } {
   const u = urls ?? NO_FRONT;
   return {
     front: u.front ? (u.spectrum_1d ?? u.spectrum) : null,
-    route: sidecarRouteUrl(`/api/spectrum?path=${encodeURIComponent(fitsPath)}&include=1d`, dr),
+    route: sidecarAddress(dr).route(`/api/spectrum?path=${encodeURIComponent(fitsPath)}&include=1d`),
   };
 }

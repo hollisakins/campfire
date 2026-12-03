@@ -21,8 +21,7 @@ import {
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProvenanceCell } from './ProvenanceCell';
 import type { ObservationOverview } from '@/lib/server/programs';
-import { useDrTag } from '@/lib/dr/client';
-import { withDr } from '@/lib/dr/tag';
+import { useCatalogLinks } from '@/lib/sources/client';
 
 const COLUMN_DEFS: ColumnDefinition[] = [
   { id: 'observation', label: 'Observation', alwaysVisible: true },
@@ -69,7 +68,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
     'campfire-metadata-obs-columns'
   );
 
-  const drTag = useDrTag();
+  const links = useCatalogLinks();
   const columns = useMemo<ColumnDef<ObservationOverview>[]>(
     () => [
       {
@@ -79,7 +78,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         enableSorting: true,
         cell: ({ row }) => (
           <Link
-            href={withDr(`/nirspec/metadata/programs/${row.original.program_slug}#${row.original.observation}`, drTag)}
+            href={links.program(row.original.program_slug, row.original.observation)}
             className="font-mono text-sm text-text-primary hover:text-primary"
           >
             {row.original.observation}
@@ -93,7 +92,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         enableSorting: true,
         cell: ({ row }) => (
           <Link
-            href={withDr(`/nirspec/metadata/programs/${row.original.program_slug}`, drTag)}
+            href={links.program(row.original.program_slug)}
             className="text-sm text-text-secondary hover:text-primary"
           >
             {row.original.program_name || row.original.program_slug}
@@ -232,7 +231,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
         },
       },
     ],
-    [drTag]
+    [links]
   );
 
   const table = useReactTable({

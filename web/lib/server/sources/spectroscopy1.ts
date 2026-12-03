@@ -1,0 +1,443 @@
+import 'server-only';
+
+import { distanceReferenceOf, filterNodes, normalizeFilters } from '@/lib/catalog-query/legacy';
+import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
+import { archivePool, PUBLIC_ROOT } from '@/lib/layout';
+import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
+import type { ObjectLineFit, ObjectLineRecord } from '@/app/api/objects/lines/route';
+import type { NearbyObject } from '@/app/api/objects/near/route';
+import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
+import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum, SpectrumTarget } from '@/lib/types';
+import {
+  MAX_PAGE_SIZE, containsPattern, filterOptionsOf, listError, num, rowsIn, separationDeg, str, strings,
+  type CatalogAdapter, type ListArgs, type ObjectPayload, type SidecarKind,
+} from './adapter';
+import { QueryRejection, type Row, type SchemaReader } from './reader';
+import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
+
+/**
+ * The adapter for data model `spectroscopy/1` (python/campfire/dr_tables.json):
+ * objects, spectra, line_fits, lines, photometry (one row per match, a
+ * `<band>_flux` column per band) and files. A release has no targets table;
+ * a target here is the spectra that share a `target_name`. A spectrum's
+ * identity on the page (`fits_path`) is the path of its FITS within the
+ * release, and every file is served from its public address in `files.url`.
+ */
+
+const OBJECT_SORT: Record<string, string> = {
+  object_id: 'object_name', field: 'field', ra: 'ra', dec: 'dec', redshift: 'redshift',
+  redshift_quality: 'redshift_quality', n_targets: 'n_targets', n_spectra: 'n_spectra',
+  max_snr: 'max_snr', max_exposure_time: 'max_exposure_time', photo_z: 'photo_z',
+};
+const SPECTRUM_SORT: Record<string, string> = {
+  spectrum_id: 'spectrum_name', target_id: 'target_name', field: 'field', observation: 'observation',
+  program_slug: 'program_slug', redshift_auto: 'redshift_auto', signal_to_noise: 'signal_to_noise',
+  exposure_time: 'exposure_time', grating: 'grating',
+};
+
+const FILE_KIND: Record<string, SidecarKind | 'fits'> = {
+  nirspec_spec: 'fits', spectrum_json: 'spectrum', spectrum_1d_json: 'spectrum_1d', zfit: 'zfit', nirspec_lines_json: 'lines',
+};
+
+interface SpectrumFiles {
+  fits?: Row; spectrum?: Row; spectrum_1d?: Row; zfit?: Row; lines?: Row;
+}
+
+function filesBySpectrum(files: Row[]): Map<string, SpectrumFiles> {
+  const out = new Map<string, SpectrumFiles>();
+  for (const f of files) {
+    const name = str(f.spectrum_name);
+    const kind = FILE_KIND[str(f.product_type) ?? ''];
+    if (!name || !kind) continue;
+    const entry = out.get(name) ?? {};
+    entry[kind] = f;
+    out.set(name, entry);
+  }
+  return out;
+}
+
+/** The page's identity for a spectrum: the path of its FITS within the release. */
+function fitsPathOf(s: Row, files: SpectrumFiles | undefined): string {
+  return str(files?.fits?.path) ?? `nirspec/${str(s.observation) ?? ''}/${str(s.spectrum_name) ?? ''}_spec.fits`;
+}
+
+function sidecarUrls(files: SpectrumFiles | undefined): SpectrumSidecarUrls {
+  const url = (f: Row | undefined) => str(f?.url);
+  return {
+    front: true,
+    spectrum: url(files?.spectrum), spectrum_1d: url(files?.spectrum_1d), zfit: url(files?.zfit), lines: url(files?.lines),
+    has_spectrum: !!files?.spectrum, has_1d: !!files?.spectrum_1d, has_zfit: !!files?.zfit, has_lines: !!files?.lines,
+  };
+}
+
+/** The object-store key behind a public file address (`<host>/public/<sha256>/...`), or null. */
+export function publicKeyOf(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const key = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
+    return archivePool(key) === PUBLIC_ROOT ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
+  return {
+    id: Number(s.spectrum_id),
+    spectrum_id: str(s.spectrum_name) ?? '',
+    target_id: str(s.target_name) ?? '',
+    grating: str(s.grating) ?? '',
+    filter: str(s.filter),
+    fits_path: fitsPathOf(s, files),
+    cfpipe_version: str(s.cfpipe_version),
+    science_hash: str(s.science_hash),
+    signal_to_noise: num(s.signal_to_noise),
+    exposure_time: num(s.exposure_time),
+    created_at: str(s.reduced_at) ?? '',
+    redshift_auto: num(s.redshift_auto),
+    chi2_min: num(s.chi2_min),
+    confidence: num(s.confidence),
+    dq_flags: Number(s.dq_flags ?? 0),
+  };
+}
+
+function and(...nodes: (TreeNode | null)[]): TreeNode | null {
+  const kept = nodes.filter((n): n is TreeNode => n !== null);
+  return kept.length === 0 ? null : kept.length === 1 ? kept[0] : { and: kept };
+}
+
+export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
+  async function list(args: ListArgs): Promise<PaginatedSpectraResult> {
+    const { page, viewMode, sortColumn, sortDirection, includeCount } = args;
+    const pageSize = Math.min(Math.max(1, args.pageSize), MAX_PAGE_SIZE);
+    const root: 'objects' | 'spectra' = viewMode === 'spectra' ? 'spectra' : 'objects';
+    const filters = normalizeFilters(args.filters, root);
+    const objectsView = root === 'objects';
+
+    let tree: TreeNode | null;
+    try {
+      if (filters.search.trim() && filters.search_scope !== 'target_id') throw new UnsupportedFilter('A release has no comments to search.');
+      tree = releaseTree(treeOf(filterNodes(filters, root)) as TreeNode | null, root);
+    } catch (err) {
+      if (err instanceof UnsupportedFilter) return listError(args, err.message);
+      throw err;
+    }
+    const search = filters.search.trim();
+    if (search) {
+      const v = containsPattern(search);
+      const onSpectrum: TreeNode = { or: [{ col: 'target_name', op: 'ilike', v }, { col: 'spectrum_name', op: 'ilike', v }] };
+      tree = and(tree, objectsView
+        ? { or: [{ col: 'object_name', op: 'ilike', v }, { exists: 'spectra', where: [onSpectrum] }] }
+        : { or: [{ col: 'object_name', op: 'ilike', v }, onSpectrum] });
+    }
+
+    const sortMap = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
+    const sort = sortMap[sortColumn] ?? (objectsView ? 'object_name' : 'spectrum_name');
+    let rows: Row[];
+    let total: number | null;
+    try {
+      ({ rows, total } = await reader.query(objectsView ? 'objects' : 'spectra', {
+        tree, sort, direction: sortDirection, limit: pageSize, offset: (Math.max(1, page) - 1) * pageSize, count: includeCount,
+      }));
+    } catch (err) {
+      if (err instanceof QueryRejection) return listError(args, err.message);
+      throw err;
+    }
+
+    const reference = distanceReferenceOf(filters, root);
+    let spectra: SpectrumTarget[];
+    if (objectsView) {
+      spectra = rows.map((o) => ({
+        id: Number(o.object_id),
+        target_id: str(o.object_name) ?? '',
+        field: str(o.field) ?? '',
+        ra: Number(o.ra),
+        dec: Number(o.dec),
+        redshift: num(o.redshift),
+        redshift_quality: Number(o.redshift_quality ?? 0),
+        redshift_inspected: num(o.redshift_inspected),
+        redshift_auto: num(o.redshift_auto),
+        distance: reference ? separationDeg(reference.ra, reference.dec, Number(o.ra), Number(o.dec)) : null,
+        max_snr: num(o.max_snr) ?? undefined,
+        max_exposure_time: num(o.max_exposure_time) ?? undefined,
+        created_at: '',
+        updated_at: '',
+        spectra: [],
+        n_targets: Number(o.n_targets ?? 0),
+        n_spectra: Number(o.n_spectra ?? 0),
+        programs: strings(o.programs),
+        gratings: strings(o.gratings),
+        num_gratings: strings(o.gratings).length,
+        photo_z: num(o.photo_z),
+        has_photometry: o.has_photometry === true,
+        lists: [],
+        last_inspected_at: str(o.last_inspected_at),
+        last_inspected_by: str(o.last_inspected_by),
+        needs_review: false,
+        program_slug: strings(o.programs)[0] ?? '',
+        observation: '',
+        dq_flags: 0,
+      }));
+    } else {
+      const [objects, files, summary] = await Promise.all([
+        rowsIn(reader, 'objects', 'object_id', rows.map((s) => Number(s.object_id))),
+        rowsIn(reader, 'files', 'spectrum_name', rows.map((s) => String(s.spectrum_name)), [{ col: 'product_type', op: 'eq', v: 'nirspec_spec' }]),
+        reader.summary(),
+      ]);
+      const objectById = new Map(objects.map((o) => [Number(o.object_id), o]));
+      const byName = filesBySpectrum(files);
+      const programName = new Map(summary.programs.map((p) => [p.slug, str(p.program_name)]));
+      spectra = rows.map((s) => {
+        const o = objectById.get(Number(s.object_id));
+        const slug = str(s.program_slug) ?? '';
+        return {
+          id: Number(s.spectrum_id),
+          target_id: str(s.target_name) ?? '',
+          parent_object_id: str(s.object_name) ?? undefined,
+          program_slug: slug,
+          program_name: programName.get(slug) ?? undefined,
+          field: str(s.field) ?? '',
+          observation: str(s.observation) ?? '',
+          ra: Number(o?.ra),
+          dec: Number(o?.dec),
+          redshift: num(o?.redshift),
+          redshift_auto: num(s.redshift_auto),
+          redshift_inspected: num(o?.redshift_inspected),
+          redshift_quality: Number(o?.redshift_quality ?? 0),
+          dq_flags: Number(s.dq_flags ?? 0),
+          last_inspected_at: str(o?.last_inspected_at),
+          last_inspected_by: str(o?.last_inspected_by),
+          created_at: '',
+          updated_at: '',
+          distance: reference && o ? separationDeg(reference.ra, reference.dec, Number(o.ra), Number(o.dec)) : null,
+          spectra: [spectrumOf(s, byName.get(String(s.spectrum_name)))],
+          max_snr: num(s.signal_to_noise) ?? undefined,
+          max_exposure_time: num(s.exposure_time) ?? undefined,
+          num_gratings: 1,
+        };
+      });
+    }
+
+    const known = total !== null;
+    return {
+      spectra,
+      total: known ? total! : -1,
+      page,
+      pageSize,
+      totalPages: known ? Math.ceil(total! / pageSize) : -1,
+      isComplete: known && total! <= pageSize,
+      isAuthenticated: true,
+    };
+  }
+
+  async function spectrumFiles(names: string[]): Promise<Map<string, SpectrumFiles>> {
+    return filesBySpectrum(await rowsIn(reader, 'files', 'spectrum_name', names));
+  }
+
+  async function object(name: string): Promise<ObjectPayload | null> {
+    const { rows } = await reader.query('objects', { tree: { col: 'object_name', op: 'eq', v: name }, limit: 1 });
+    const o = rows[0];
+    if (!o) return null;
+    const [spectra, summary, matches] = await Promise.all([
+      reader.all('spectra', { col: 'object_id', op: 'eq', v: Number(o.object_id) }),
+      reader.summary(),
+      o.has_photometry === true
+        ? reader.query('photometry', { tree: { col: 'object_id', op: 'eq', v: Number(o.object_id) }, sort: 'match_id', direction: 'desc', limit: 1 })
+        : Promise.resolve({ rows: [] as Row[], total: null }),
+    ]);
+    const byName = await spectrumFiles(spectra.map((s) => String(s.spectrum_name)));
+    const programName = new Map(summary.programs.map((p) => [p.slug, str(p.program_name)]));
+
+    const groups = new Map<string, Row[]>();
+    for (const s of spectra) {
+      const t = String(s.target_name);
+      groups.set(t, [...(groups.get(t) ?? []), s]);
+    }
+    const max = (values: (number | null)[]) => {
+      const v = values.filter((x): x is number => x !== null);
+      return v.length ? Math.max(...v) : null;
+    };
+    const memberTargets: ObjectMemberTarget[] = [...groups.entries()].map(([target, members]) => {
+      const slug = str(members[0].program_slug) ?? '';
+      return {
+        id: Math.min(...members.map((s) => Number(s.spectrum_id))),
+        target_id: target,
+        program_slug: slug,
+        program_name: programName.get(slug) ?? slug,
+        observation: str(members[0].observation) ?? '',
+        ra: Number(o.ra),
+        dec: Number(o.dec),
+        redshift_auto: num(members.reduce((best, s) => (Number(s.signal_to_noise ?? -1) > Number(best.signal_to_noise ?? -1) ? s : best)).redshift_auto),
+        max_snr: max(members.map((s) => num(s.signal_to_noise))),
+        max_exposure_time: max(members.map((s) => num(s.exposure_time))),
+        spectra: members.map((s) => spectrumOf(s, byName.get(String(s.spectrum_name)))),
+      };
+    }).sort((a, b) => (b.max_snr || 0) - (a.max_snr || 0));
+
+    const header: ObjectHeader = {
+      id: Number(o.object_id),
+      object_id: str(o.object_name) ?? name,
+      field: str(o.field) ?? '',
+      ra: Number(o.ra),
+      dec: Number(o.dec),
+      n_targets: memberTargets.length,
+      n_spectra: spectra.length,
+      programs: strings(o.programs),
+      gratings: strings(o.gratings),
+      max_snr: num(o.max_snr),
+      max_exposure_time: num(o.max_exposure_time),
+      redshift: num(o.redshift),
+      redshift_quality: Number(o.redshift_quality ?? 0),
+      redshift_inspected: num(o.redshift_inspected),
+      redshift_auto: num(o.redshift_auto),
+      inspected_used_auto: o.inspected_used_auto === true,
+      last_inspected_at: str(o.last_inspected_at),
+      last_inspected_by: str(o.last_inspected_by),
+      last_data_change_at: null,
+      staleness_reason: null,
+      needs_review: false,
+      version: 1,
+      is_active: true,
+      photo_z: num(o.photo_z),
+      photo_z_err_lo: num(o.photo_z_err_lo),
+      photo_z_err_hi: num(o.photo_z_err_hi),
+      has_photometry: o.has_photometry === true,
+      created_at: '',
+      member_targets: memberTargets,
+    };
+
+    const sidecars: Record<string, SpectrumSidecarUrls> = {};
+    const plottable: string[] = [];
+    const downloadable: string[] = [];
+    const downloads: Record<string, string> = {};
+    for (const s of spectra) {
+      const files = byName.get(String(s.spectrum_name));
+      const path = fitsPathOf(s, files);
+      sidecars[path] = sidecarUrls(files);
+      if (files?.spectrum || files?.spectrum_1d) plottable.push(path);
+      const fits = str(files?.fits?.url);
+      if (fits) {
+        downloadable.push(path);
+        downloads[path] = fits;
+      }
+    }
+    return { object: header, photometry: photometryOf(matches.rows[0]), sidecars, plottable, downloadable, downloads };
+  }
+
+  /** The spectrum a release path names, with its files. */
+  async function filesOfPath(fitsPath: string): Promise<SpectrumFiles | null> {
+    const { rows } = await reader.query('files', { tree: { col: 'path', op: 'eq', v: fitsPath }, limit: 1 });
+    const name = str(rows[0]?.spectrum_name);
+    if (!name) return null;
+    return (await spectrumFiles([name])).get(name) ?? null;
+  }
+
+  return {
+    list,
+    object,
+    async filterOptions() {
+      return filterOptionsOf(await reader.summary());
+    },
+    async sidecars(fitsPath) {
+      const files = await filesOfPath(fitsPath);
+      return files ? sidecarUrls(files) : null;
+    },
+    async sidecarKey(fitsPath, kind) {
+      const files = await filesOfPath(fitsPath);
+      // the 1-D payload of a spectrum without the sidecar is its full JSON
+      const file = kind === 'spectrum_1d' ? files?.spectrum_1d ?? files?.spectrum : files?.[kind];
+      return publicKeyOf(str(file?.url));
+    },
+    async fits(fitsPath) {
+      const url = str((await filesOfPath(fitsPath))?.fits?.url);
+      return url ? { url } : null;
+    },
+    async lines(spectrumIds) {
+      if (spectrumIds.length === 0) return { fits: [] };
+      const [fits, lines] = await Promise.all([
+        rowsIn(reader, 'line_fits', 'spectrum_id', spectrumIds),
+        rowsIn(reader, 'lines', 'spectrum_id', spectrumIds),
+      ]);
+      return { fits: lineFitsOf(fits, lines, 'target_name') };
+    },
+    async near(ra, dec, radiusArcsec, limit, exclude) {
+      const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
+      return nearest(rows.map((o) => ({
+        id: Number(o.object_id), object_id: str(o.object_name) ?? '', field: str(o.field) ?? '',
+        ra: Number(o.ra), dec: Number(o.dec), redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
+        gratings: strings(o.gratings), n_spectra: Number(o.n_spectra ?? 0), distance: 0,
+      })), ra, dec, limit, exclude);
+    },
+  };
+}
+
+/** Closest first, without `exclude`, at most `limit`. */
+export function nearest(objects: NearbyObject[], ra: number, dec: number, limit: number, exclude: string | null): NearbyObject[] {
+  return objects
+    .filter((o) => o.object_id !== exclude)
+    .map((o) => ({ ...o, distance: separationDeg(ra, dec, o.ra, o.dec) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, limit);
+}
+
+/** line_fits + lines rows as the object page's fits (`targetCol` names the target column of line_fits). */
+export function lineFitsOf(fits: Row[], lines: Row[], targetCol: string): ObjectLineFit[] {
+  const bySpectrum = new Map<number, Record<string, ObjectLineRecord>>();
+  for (const l of lines) {
+    const id = Number(l.spectrum_id);
+    const record: ObjectLineRecord = {
+      label: str(l.label) ?? undefined,
+      component: (str(l.component) ?? 'narrow') as ObjectLineRecord['component'],
+      wave_rest: num(l.wave_rest), wave_obs: num(l.wave_obs), flux: num(l.flux), flux_err: num(l.flux_err),
+      snr: num(l.snr), ew_rest: num(l.ew_rest), ew_rest_err: num(l.ew_rest_err), cont: num(l.cont),
+      cont_err: num(l.cont_err), dv: num(l.dv), dv_err: num(l.dv_err), sigma_v: num(l.sigma_v),
+      sigma_v_err: num(l.sigma_v_err), flags: Number(l.flags ?? 0), blend_into: str(l.blend_into),
+      tied_to: str(l.tied_to), members: Array.isArray(l.members) ? strings(l.members) : undefined,
+    };
+    const entry = bySpectrum.get(id) ?? {};
+    entry[String(l.line)] = record;
+    bySpectrum.set(id, entry);
+  }
+  return fits.map((f) => ({
+    spectrum_id: Number(f.spectrum_id),
+    target_id: str(f[targetCol]) ?? '',
+    grating: str(f.grating) ?? '',
+    z_used: Number(f.z_used),
+    z_source: (str(f.z_source) ?? 'auto') as ObjectLineFit['z_source'],
+    z_quality: Number(f.z_quality ?? 0),
+    z_fit: num(f.z_fit),
+    dv: num(f.dv),
+    sigma_v: num(f.sigma_v),
+    kin_source: str(f.kin_source),
+    n_lines: Number(f.n_lines ?? 0),
+    n_detected: Number(f.n_detected ?? 0),
+    n_broad: Number(f.n_broad ?? 0),
+    fit_version: str(f.fit_version) ?? '',
+    cfpipe_version: str(f.cfpipe_version),
+    fitted_at: str(f.fitted_at),
+    stale_redshift: f.stale_redshift === true,
+    stale_spectrum: f.stale_spectrum === true,
+    lines: bySpectrum.get(Number(f.spectrum_id)) ?? {},
+  }));
+}
+
+/** One wide photometry row as the SED's payload. */
+function photometryOf(row: Row | undefined): ObjectPhotometry | null {
+  if (!row) return null;
+  const bands: Record<string, PhotometryBand> = {};
+  for (const [col, value] of Object.entries(row)) {
+    if (!col.endsWith('_flux') || typeof value !== 'number') continue;
+    const err = row[`${col}_err`];
+    bands[col.slice(0, -'_flux'.length)] = { flux: value, flux_err: typeof err === 'number' ? err : NaN };
+  }
+  return {
+    catalog_name: str(row.catalog_name) ?? '',
+    catalog_id: str(row.catalog_id) ?? '',
+    match_distance_arcsec: Number(row.match_distance_arcsec ?? 0),
+    photometry: { flux_unit: str(row.flux_unit) ?? 'uJy', bands },
+    photo_z: num(row.photo_z),
+    photo_z_err_lo: num(row.photo_z_err_lo),
+    photo_z_err_hi: num(row.photo_z_err_hi),
+    has_pz: row.has_pz === true,
+  };
+}

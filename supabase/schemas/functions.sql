@@ -15763,46 +15763,67 @@ GRANT EXECUTE ON FUNCTION public.dr_snapshot_restore_seal(text) TO authenticated
 -- check_release_query.sql is the guard.
 -- ---------------------------------------------------------------------------
 
--- table -> column -> type for a release schema, in the compiler's types.
--- Bitmask columns are the data model's (spectra.dq_flags, lines.flags).
+-- table -> column -> type for a release or snapshot schema, in the compiler's
+-- types, read from the schema's own columns. A release schema (rel_*) is
+-- filtered by the columns of its day; its bitmask columns are the data
+-- model's (spectra.dq_flags, lines.flags). A snapshot schema (snap_*) holds
+-- the live catalog's tables: those take the live whitelist
+-- (catalog_query_whitelist) cut to the columns the snapshot has, so the
+-- deploy-time aggregates on objects stay out of it for the same reason; its
+-- other tables (manifest, programs, observations) are read from their columns.
 CREATE OR REPLACE FUNCTION public.release_query_whitelist(p_schema text)
 RETURNS jsonb
 LANGUAGE sql STABLE
 SET search_path = public, pg_temp
 AS $$
-  SELECT COALESCE(jsonb_object_agg(t.relname, t.cols), '{}'::jsonb)
-  FROM (
-    SELECT c.relname,
+  WITH own AS (
+    SELECT c.relname::text AS tbl,
            jsonb_object_agg(a.attname,
              CASE WHEN (c.relname, a.attname) IN (('spectra', 'dq_flags'), ('lines', 'flags')) THEN 'bits'
-                  WHEN a.atttypid IN ('bigint'::regtype, 'integer'::regtype) THEN 'int'
-                  WHEN a.atttypid = 'double precision'::regtype THEN 'num'
+                  WHEN a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype) THEN 'int'
+                  WHEN a.atttypid IN ('double precision'::regtype, 'real'::regtype, 'numeric'::regtype) THEN 'num'
                   WHEN a.atttypid = 'boolean'::regtype THEN 'bool'
+                  WHEN a.atttypid = 'timestamptz'::regtype THEN 'ts'
                   WHEN a.atttypid = 'text[]'::regtype THEN 'text[]'
                   ELSE 'text' END) AS cols
     FROM pg_class c
     JOIN pg_namespace ns ON ns.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-    WHERE ns.nspname = p_schema AND p_schema ~ '^rel_[a-z0-9_]+$' AND c.relkind = 'r'
-      AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'double precision'::regtype, 'boolean'::regtype,
+    WHERE ns.nspname = p_schema AND p_schema ~ '^(rel|snap)_[a-z0-9_]+$' AND c.relkind = 'r'
+      AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype, 'double precision'::regtype,
+                         'real'::regtype, 'numeric'::regtype, 'boolean'::regtype, 'timestamptz'::regtype,
                          'text'::regtype, 'text[]'::regtype)
     GROUP BY c.relname
-  ) t;
+  ),
+  live AS (
+    SELECT w.key AS tbl, w.value AS cols FROM jsonb_each(public.catalog_query_whitelist()) w
+  )
+  SELECT COALESCE(jsonb_object_agg(o.tbl,
+           CASE WHEN p_schema LIKE 'snap\_%' AND l.tbl IS NOT NULL
+                THEN (SELECT COALESCE(jsonb_object_agg(c.key, c.value), '{}'::jsonb)
+                      FROM jsonb_each(l.cols) c WHERE o.cols ? c.key OR EXISTS (
+                        SELECT 1 FROM pg_attribute a
+                        WHERE a.attrelid = format('%I.%I', p_schema, o.tbl)::regclass AND a.attname = c.key
+                          AND a.attnum > 0 AND NOT a.attisdropped))
+                ELSE o.cols END), '{}'::jsonb)
+  FROM own o LEFT JOIN live l ON l.tbl = o.tbl;
 $$;
 
 REVOKE ALL ON FUNCTION public.release_query_whitelist(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.release_query_whitelist(text) TO authenticated, service_role;
 
 
--- How the tables of a release join, by (parent, child), for the data model
--- of the schema ({T:name}, {c}, {p} as in catalog_query_correlations). A
--- data model this does not know has no exists nodes.
+-- How the tables of a release or snapshot schema join, by (parent, child),
+-- for the data model of the schema ({T:name}, {c}, {p} as in
+-- catalog_query_correlations). A snapshot (workspace/1) joins as the live
+-- catalog does, without the lists (never frozen). A data model this does not
+-- know has no exists nodes. SECURITY DEFINER only to read the registry.
 CREATE OR REPLACE FUNCTION public.release_query_correlations(p_schema text)
 RETURNS jsonb
-LANGUAGE sql STABLE
+LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT CASE (SELECT i.data_model FROM dr_index_schemas i WHERE i.schema_name = p_schema AND i.kind = 'release')
+  SELECT CASE (SELECT i.data_model FROM dr_index_schemas i WHERE i.schema_name = p_schema)
     WHEN 'spectroscopy/1' THEN $j${
       "objects": {
         "spectra":    "{T:spectra} {c} WHERE {c}.object_id = {p}.object_id",
@@ -15834,6 +15855,10 @@ AS $$
         "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
       }
     }$j$::jsonb
+    WHEN 'workspace/1' THEN (
+      SELECT jsonb_object_agg(e.key, e.value - 'object_list_members')
+      FROM jsonb_each(public.catalog_query_correlations()) e
+      WHERE e.key <> 'object_list_members')
     ELSE '{}'::jsonb END;
 $$;
 
@@ -15841,26 +15866,37 @@ REVOKE ALL ON FUNCTION public.release_query_correlations(text) FROM PUBLIC, anon
 GRANT EXECUTE ON FUNCTION public.release_query_correlations(text) TO authenticated, service_role;
 
 
--- release_query(tag, table, tree, sort, direction, limit, after, count):
--- rows of one table of a published release, filtered by a predicate tree
--- rooted at that table, sorted by one of its columns (missing values last,
--- the table's key breaking ties), keyset-paged.
+-- Is this the schema of a published release, or the sealed snapshot of one?
+-- SECURITY DEFINER only to read the registry.
+CREATE OR REPLACE FUNCTION public.dr_query_schema_listed(p_schema text)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM dr_index_schemas i JOIN dr_releases r ON r.tag = i.tag
+    WHERE i.schema_name = p_schema AND i.state = 'sealed' AND r.state IN ('published', 'retired'));
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_query_schema_listed(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_query_schema_listed(text) TO authenticated, service_role;
+
+
+-- dr_schema_query: the query both entry points run, over one table of one
+-- sealed schema. SECURITY INVOKER: called from release_query it reads as that
+-- function's owner (a release has no row rules); called from snapshot_query
+-- it reads as the caller, under the snapshot's row rules. Not an entry point:
+-- it refuses a schema the registry does not list as sealed.
 --   -> {"rows": [{column: value, ...}], "next": cursor or null, "total": n or null}
--- Pass "next" back as p_after for the following page. NULL when the tag is
--- not a published release with a schema; 22023 for anything the release's
--- columns do not allow.
-CREATE OR REPLACE FUNCTION public.release_query(
-  p_tag text, p_table text, p_tree jsonb DEFAULT NULL,
-  p_sort text DEFAULT NULL, p_direction text DEFAULT 'asc',
-  p_limit integer DEFAULT 50, p_after jsonb DEFAULT NULL, p_count boolean DEFAULT false
+CREATE OR REPLACE FUNCTION public.dr_schema_query(
+  p_schema text, p_table text, p_tree jsonb, p_sort text, p_direction text,
+  p_limit integer, p_after jsonb, p_count boolean, p_offset integer
 )
 RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER
+LANGUAGE plpgsql STABLE
 SET search_path = public, pg_temp
-SET statement_timeout = '8s'
 AS $$
 DECLARE
-  v_schema text;
   wl jsonb;
   cols jsonb;
   v_key text[];
@@ -15878,20 +15914,25 @@ DECLARE
   v_last jsonb;
   v_total bigint;
   v_more boolean;
+  v_offset integer := COALESCE(p_offset, 0);
   i integer;
 BEGIN
-  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
-  IF v_schema IS NULL THEN RETURN NULL; END IF;
+  IF p_schema IS NULL OR p_schema !~ '^(rel|snap)_[a-z0-9_]+$' OR NOT public.dr_query_schema_listed(p_schema) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: not a release schema';
+  END IF;
   IF lower(COALESCE(p_direction, 'asc')) NOT IN ('asc', 'desc') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: direction is asc or desc';
   END IF;
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: limit is between 1 and 1000';
   END IF;
-  wl := public.release_query_whitelist(v_schema);
+  IF v_offset NOT BETWEEN 0 AND 1000000 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: offset is between 0 and 1000000';
+  END IF;
+  wl := public.release_query_whitelist(p_schema);
   cols := wl -> p_table;
   IF p_table IS NULL OR cols IS NULL THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s has no table %s', p_tag, COALESCE(p_table, '(null)'));
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: no table %s', COALESCE(p_table, '(null)'));
   END IF;
 
   -- the table's key: the tie-break of every sort
@@ -15899,13 +15940,13 @@ BEGIN
   FROM pg_index x
   CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
   JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum
-  WHERE x.indrelid = format('%I.%I', v_schema, p_table)::regclass AND x.indisprimary;
-  IF v_key IS NULL THEN
+  WHERE x.indrelid = format('%I.%I', p_schema, p_table)::regclass AND x.indisprimary;
+  IF v_key IS NULL OR array_position(v_keytypes, NULL) IS NOT NULL THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: table %s has no key to page by', p_table);
   END IF;
   v_sort := COALESCE(NULLIF(p_sort, ''), v_key[1]);
   v_sort_type := cols ->> v_sort;
-  IF v_sort_type IS NULL OR v_sort_type NOT IN ('num', 'int', 'text', 'bool', 'bits') THEN
+  IF v_sort_type IS NULL OR v_sort_type NOT IN ('num', 'int', 'text', 'bool', 'bits', 'ts') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, v_sort);
   END IF;
 
@@ -15914,7 +15955,7 @@ BEGIN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: the tree is a JSON object of at most 20 kB';
     END IF;
     v_where := public.catalog_query_node_sql(CASE WHEN p_tree ? 'and' OR p_tree ? 'or' THEN p_tree - 'v' ELSE p_tree END,
-                                             p_table, 'r', 'rel:' || v_schema, 0, 1, NULL);
+                                             p_table, 'r', 'rel:' || p_schema, 0, 1, NULL);
   END IF;
 
   v_keyrow := (SELECT string_agg(format('r.%I', k), ', ' ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord));
@@ -15944,13 +15985,13 @@ BEGIN
 
   EXECUTE format(
     'SELECT COALESCE(jsonb_agg(q.j ORDER BY q.n), ''[]''::jsonb) FROM ('
-    '  SELECT to_jsonb(r) AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$I.%2$I r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s) q',
-    v_schema, p_table, v_order, v_where, v_page, p_limit + 1) INTO v_rows;
+    '  SELECT to_jsonb(r) AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$I.%2$I r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s OFFSET %7$s) q',
+    p_schema, p_table, v_order, v_where, v_page, p_limit + 1, v_offset) INTO v_rows;
   v_more := jsonb_array_length(v_rows) > p_limit;
   IF v_more THEN v_rows := v_rows - p_limit; END IF;
   v_last := v_rows -> (jsonb_array_length(v_rows) - 1);
   IF COALESCE(p_count, false) THEN
-    EXECUTE format('SELECT count(*) FROM %I.%I r WHERE (%s)', v_schema, p_table, v_where) INTO v_total;
+    EXECUTE format('SELECT count(*) FROM %I.%I r WHERE (%s)', p_schema, p_table, v_where) INTO v_total;
   END IF;
   RETURN jsonb_build_object(
     'rows', v_rows,
@@ -15964,10 +16005,247 @@ EXCEPTION
 END;
 $$;
 
-COMMENT ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean) IS 'Rows of one table of a published data release ({"rows", "next", "total"}), filtered by a predicate tree over the release''s own tables and columns, sorted by a column of the table (missing values last, the key breaking ties) and keyset-paged ("next" goes back as p_after). Public: a release is the same for every reader. NULL when the tag is not a published release with a schema; 22023 for anything its columns do not allow.';
+REVOKE ALL ON FUNCTION public.dr_schema_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_schema_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean) TO anon, authenticated, service_role;
+
+-- release_query(tag, table, tree, sort, direction, limit, after, count, offset):
+-- rows of one table of a published release, filtered by a predicate tree
+-- rooted at that table, sorted by one of its columns (missing values last,
+-- the table's key breaking ties), keyset-paged ("next" goes back as p_after)
+-- or, for the portal's numbered pages, by offset.
+-- NULL when the tag is not a published release with a schema; 22023 for
+-- anything the release's columns do not allow.
+CREATE OR REPLACE FUNCTION public.release_query(
+  p_tag text, p_table text, p_tree jsonb DEFAULT NULL,
+  p_sort text DEFAULT NULL, p_direction text DEFAULT 'asc',
+  p_limit integer DEFAULT 50, p_after jsonb DEFAULT NULL, p_count boolean DEFAULT false,
+  p_offset integer DEFAULT 0
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+SET statement_timeout = '8s'
+AS $$
+DECLARE
+  v_schema text;
+BEGIN
+  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
+  IF v_schema IS NULL THEN RETURN NULL; END IF;
+  RETURN public.dr_schema_query(v_schema, p_table, p_tree, p_sort, p_direction, p_limit, p_after, p_count, p_offset);
+END;
+$$;
+
+COMMENT ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) IS 'Rows of one table of a published data release ({"rows", "next", "total"}), filtered by a predicate tree over the release''s own tables and columns, sorted by a column of the table (missing values last, the key breaking ties) and keyset-paged ("next" goes back as p_after). Public: a release is the same for every reader. NULL when the tag is not a published release with a schema; 22023 for anything its columns do not allow.';
+
+REVOKE ALL ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO anon, authenticated, service_role;
+
+
+-- The sealed snapshot schema of a published (or retired) release, or NULL.
+-- SECURITY DEFINER only to read the registry; the name is not a secret
+-- (snap_<tag>), and the schema's own row rules decide what a caller reads.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_schema(p_tag text)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT i.schema_name
+  FROM dr_index_schemas i
+  JOIN dr_releases r ON r.tag = i.tag
+  WHERE i.tag = p_tag AND i.kind = 'snapshot' AND i.state = 'sealed' AND r.state IN ('published', 'retired');
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_schema(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_schema(text) TO authenticated, service_role;
+
+
+-- snapshot_query: release_query over the release's snapshot (the whole
+-- frozen catalog, in the live catalog's tables and columns). SECURITY
+-- INVOKER: the snapshot's row rules apply, so each account reads the
+-- programs it may read today. Signed-in accounts only.
+CREATE OR REPLACE FUNCTION public.snapshot_query(
+  p_tag text, p_table text, p_tree jsonb DEFAULT NULL,
+  p_sort text DEFAULT NULL, p_direction text DEFAULT 'asc',
+  p_limit integer DEFAULT 50, p_after jsonb DEFAULT NULL, p_count boolean DEFAULT false,
+  p_offset integer DEFAULT 0
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE
+SET search_path = public, pg_temp
+SET statement_timeout = '8s'
+AS $$
+DECLARE
+  v_schema text := public.dr_snapshot_schema(p_tag);
+BEGIN
+  IF v_schema IS NULL THEN RETURN NULL; END IF;
+  RETURN public.dr_schema_query(v_schema, p_table, p_tree, p_sort, p_direction, p_limit, p_after, p_count, p_offset);
+END;
+$$;
+
+COMMENT ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) IS 'release_query over a release''s snapshot: the whole frozen catalog, proprietary programs included, in the live catalog''s tables and columns. Runs as the caller, so each account reads the programs it may read today. NULL when the release has no snapshot.';
+
+REVOKE ALL ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO authenticated, service_role;
+
+
+-- release_summary(tag): what the portal's filter menus and its program and
+-- observation pages show of a published release, counted from the release's
+-- own tables: {"programs", "observations", "fields", "gratings", "bands",
+-- "totals"}. A release that carries a programs / observations table names
+-- its programs from it; an older one shows the slugs. Public, like
+-- release_query. NULL when the tag is not a published release with a schema.
+CREATE OR REPLACE FUNCTION public.release_summary(p_tag text)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+SET statement_timeout = '8s'
+AS $$
+DECLARE
+  v_schema text;
+  v_has_programs boolean;
+  v_has_observations boolean;
+  v_out jsonb;
+BEGIN
+  SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
+  IF v_schema IS NULL THEN RETURN NULL; END IF;
+  v_has_programs := to_regclass(format('%I.programs', v_schema)) IS NOT NULL;
+  v_has_observations := to_regclass(format('%I.observations', v_schema)) IS NOT NULL;
+  EXECUTE format($q$
+    WITH s AS (
+      SELECT program_slug, observation, field, grating, target_name, file_size, crds_context, cfpipe_version, jwst_version, reduced_at
+      FROM %1$I.spectra
+    ),
+    obs AS (
+      SELECT s.observation, min(s.program_slug) AS program_slug, min(s.field) AS field,
+             array_agg(DISTINCT s.grating ORDER BY s.grating) AS gratings,
+             count(DISTINCT s.target_name) AS target_count, count(*) AS spectrum_count,
+             COALESCE(sum(s.file_size), 0) AS total_size_bytes,
+             max(s.crds_context) AS crds_context, max(s.cfpipe_version) AS cfpipe_version,
+             max(s.jwst_version) AS jwst_version, max(s.reduced_at) AS reduced_at
+      FROM s GROUP BY s.observation
+    ),
+    prog AS (
+      SELECT s.program_slug, count(DISTINCT s.target_name) AS target_count,
+             array_agg(DISTINCT s.grating ORDER BY s.grating) AS gratings,
+             array_agg(DISTINCT s.field ORDER BY s.field) AS fields,
+             array_agg(DISTINCT s.observation ORDER BY s.observation) AS observations,
+             max(s.reduced_at) AS last_reduced_at
+      FROM s GROUP BY s.program_slug
+    )
+    SELECT jsonb_build_object(
+      'programs', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+          'slug', p.program_slug, 'target_count', p.target_count, 'gratings', p.gratings, 'fields', p.fields,
+          'observations', p.observations, 'n_observations', cardinality(p.observations),
+          'last_reduced_at', p.last_reduced_at) || %2$s ORDER BY p.program_slug), '[]'::jsonb) FROM prog p %3$s),
+      'observations', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+          'observation', o.observation, 'program_slug', o.program_slug, 'field', o.field, 'gratings', o.gratings,
+          'target_count', o.target_count, 'spectrum_count', o.spectrum_count, 'total_size_bytes', o.total_size_bytes,
+          'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'jwst_version', o.jwst_version,
+          'reduced_at', o.reduced_at) || %4$s ORDER BY o.observation), '[]'::jsonb) FROM obs o %5$s),
+      'fields', (SELECT COALESCE(jsonb_agg(DISTINCT s.field), '[]'::jsonb) FROM s),
+      'gratings', (SELECT COALESCE(jsonb_agg(DISTINCT s.grating), '[]'::jsonb) FROM s),
+      'bands', (SELECT COALESCE(jsonb_agg(left(a.attname, -5) ORDER BY a.attname), '[]'::jsonb)
+                FROM pg_attribute a
+                WHERE a.attrelid = to_regclass(%6$L) AND a.attnum > 0 AND NOT a.attisdropped AND a.attname LIKE '%%\_flux'),
+      'totals', jsonb_build_object(
+          'n_programs', (SELECT count(*) FROM prog), 'n_observations', (SELECT count(*) FROM obs),
+          'n_objects', (SELECT count(*) FROM %1$I.objects),
+          'n_targets', (SELECT count(DISTINCT target_name) FROM s), 'n_spectra', (SELECT count(*) FROM s),
+          'total_size_bytes', (SELECT COALESCE(sum(file_size), 0) FROM s),
+          'latest_cfpipe_version', (SELECT max(cfpipe_version) FROM s))
+    )$q$,
+    v_schema,
+    CASE WHEN v_has_programs THEN '(to_jsonb(pt) - ''program_slug'')' ELSE '''{}''::jsonb' END,
+    CASE WHEN v_has_programs THEN format('LEFT JOIN %I.programs pt ON pt.program_slug = p.program_slug', v_schema) ELSE '' END,
+    CASE WHEN v_has_observations THEN '(to_jsonb(ot) - ''observation'' - ''program_slug'' - ''field'' - ''gratings'')' ELSE '''{}''::jsonb' END,
+    CASE WHEN v_has_observations THEN format('LEFT JOIN %I.observations ot ON ot.observation = o.observation', v_schema) ELSE '' END,
+    format('%I.photometry', v_schema)
+  ) INTO v_out;
+  RETURN v_out;
+END;
+$$;
+
+COMMENT ON FUNCTION public.release_summary(text) IS 'Programs, observations, fields, gratings, photometry bands and totals of a published data release, counted from the release''s own tables. Public. NULL when the tag is not a published release with a schema.';
+
+REVOKE ALL ON FUNCTION public.release_summary(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.release_summary(text) TO anon, authenticated, service_role;
+
+
+-- snapshot_summary(tag): release_summary's shape for the release's
+-- snapshot, counted under the caller's row rules (SECURITY INVOKER): the
+-- programs, observations and counts are the ones this account may read.
+CREATE OR REPLACE FUNCTION public.snapshot_summary(p_tag text)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE
+SET search_path = public, pg_temp
+SET statement_timeout = '8s'
+AS $$
+DECLARE
+  v_schema text := public.dr_snapshot_schema(p_tag);
+  v_out jsonb;
+BEGIN
+  IF v_schema IS NULL THEN RETURN NULL; END IF;
+  EXECUTE format($q$
+    WITH s AS (
+      SELECT sp.program_slug, sp.observation, t.field, sp.grating, sp.target_id, sp.file_size,
+             sp.crds_context, sp.cfpipe_version, sp.jwst_version, sp.reduced_at
+      FROM %1$I.spectra sp JOIN %1$I.targets t ON t.target_id = sp.target_id
+    ),
+    obs AS (
+      SELECT s.observation, min(s.program_slug) AS program_slug, min(s.field) AS field,
+             array_agg(DISTINCT s.grating ORDER BY s.grating) AS gratings,
+             count(DISTINCT s.target_id) AS target_count, count(*) AS spectrum_count,
+             COALESCE(sum(s.file_size), 0) AS total_size_bytes,
+             max(s.crds_context) AS crds_context, max(s.cfpipe_version) AS cfpipe_version,
+             max(s.jwst_version) AS jwst_version, max(s.reduced_at) AS reduced_at
+      FROM s GROUP BY s.observation
+    ),
+    prog AS (
+      SELECT s.program_slug, count(DISTINCT s.target_id) AS target_count,
+             array_agg(DISTINCT s.grating ORDER BY s.grating) AS gratings,
+             array_agg(DISTINCT s.field ORDER BY s.field) AS fields,
+             array_agg(DISTINCT s.observation ORDER BY s.observation) AS observations,
+             max(s.reduced_at) AS last_reduced_at
+      FROM s GROUP BY s.program_slug
+    )
+    SELECT jsonb_build_object(
+      'programs', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+          'slug', p.program_slug, 'target_count', p.target_count, 'gratings', p.gratings, 'fields', p.fields,
+          'observations', p.observations, 'n_observations', cardinality(p.observations),
+          'last_reduced_at', p.last_reduced_at, 'program_name', pt.program_name, 'pi_name', pt.pi_name,
+          'description', pt.description, 'cycle', pt.cycle, 'is_public', pt.is_public,
+          'jwst_program_ids', (SELECT COALESCE(jsonb_agg(DISTINCT ot.jwst_program_id), '[]'::jsonb)
+                               FROM %1$I.observations ot
+                               WHERE ot.program_slug = p.program_slug AND ot.name = ANY(p.observations) AND ot.jwst_program_id IS NOT NULL))
+          ORDER BY p.program_slug), '[]'::jsonb)
+        FROM prog p LEFT JOIN %1$I.programs pt ON pt.slug = p.program_slug),
+      'observations', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+          'observation', o.observation, 'program_slug', o.program_slug, 'field', o.field, 'gratings', o.gratings,
+          'target_count', o.target_count, 'spectrum_count', o.spectrum_count, 'total_size_bytes', o.total_size_bytes,
+          'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'jwst_version', o.jwst_version,
+          'reduced_at', o.reduced_at, 'jwst_program_id', ot.jwst_program_id, 'pointings', ot.pointings,
+          'n_pointings', CASE WHEN jsonb_typeof(ot.pointings) = 'array' THEN jsonb_array_length(ot.pointings) END)
+          ORDER BY o.observation), '[]'::jsonb)
+        FROM obs o LEFT JOIN %1$I.observations ot ON ot.name = o.observation),
+      'fields', (SELECT COALESCE(jsonb_agg(DISTINCT s.field), '[]'::jsonb) FROM s),
+      'gratings', (SELECT COALESCE(jsonb_agg(DISTINCT s.grating), '[]'::jsonb) FROM s),
+      'bands', (SELECT COALESCE(jsonb_agg(DISTINCT ph.band), '[]'::jsonb) FROM %1$I.photometry ph),
+      'totals', jsonb_build_object(
+          'n_programs', (SELECT count(*) FROM prog), 'n_observations', (SELECT count(*) FROM obs),
+          'n_objects', (SELECT count(*) FROM %1$I.objects),
+          'n_targets', (SELECT count(DISTINCT target_id) FROM s), 'n_spectra', (SELECT count(*) FROM s),
+          'total_size_bytes', (SELECT COALESCE(sum(file_size), 0) FROM s),
+          'latest_cfpipe_version', (SELECT max(cfpipe_version) FROM s))
+    )$q$, v_schema) INTO v_out;
+  RETURN v_out;
+END;
+$$;
+
+COMMENT ON FUNCTION public.snapshot_summary(text) IS 'release_summary for a release''s snapshot, counted under the caller''s row rules: the programs, observations and counts this account may read. NULL when the release has no snapshot.';
+
+REVOKE ALL ON FUNCTION public.snapshot_summary(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.snapshot_summary(text) TO authenticated, service_role;
 
 
 -- dr_set_authors(tag, authors): the ordered list a release is cited as, a

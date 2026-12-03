@@ -17,6 +17,7 @@ import { defaultSortColumn } from '@/lib/actions/spectra-types';
 import type { Program } from '@/lib/types';
 import { useAvailableListsQuery } from '@/lib/hooks/useAvailableListsQuery';
 import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource } from '@/lib/sources/client';
 import { filtersToURLParams } from '@/lib/utils/url-params';
 import type { CatalogQueryCountResponse } from '@/app/api/catalog-query/count/route';
 import { rootOf } from '@/lib/catalog-query/legacy';
@@ -96,9 +97,11 @@ export function FiltersModal({
 
   // the count of the draft, debounced and aborted by the next edit
   const dr = useDrTag();
+  // the running count is the live catalog's; a release or snapshot shows its total on Apply
+  const counted = useCatalogSource().api === null;
   const [count, setCount] = useState<{ n: number; stale: boolean } | null>(null);
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !counted) return;
     setCount((c) => (c ? { ...c, stale: true } : null));
     const controller = new AbortController();
     const t = setTimeout(() => {
@@ -108,7 +111,7 @@ export function FiltersModal({
         .catch(() => undefined);
     }, 500);
     return () => { clearTimeout(t); controller.abort(); };
-  }, [isOpen, draft, viewMode, dr]);
+  }, [isOpen, draft, viewMode, dr, counted]);
 
   // copy the query, paste one from the clipboard, copy its SQL
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
