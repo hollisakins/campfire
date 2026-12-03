@@ -61,12 +61,14 @@ export async function GET(request: NextRequest) {
     }
 
     // Fetch programs with full metadata
-    const { data: programs, error: programsError } = await supabase
+    // Live: skip retired programs (renamed or removed). A release keeps them,
+    // since its frozen rows still carry the old slug.
+    let programsQuery = supabase
       .from('programs')
       .select('slug, program_name, pi_name, is_public')
-      .in('slug', accessibleProgramSlugs)
-      .is('retired_at', null)
-      .order('slug');
+      .in('slug', accessibleProgramSlugs);
+    if (!release.tag) programsQuery = programsQuery.is('retired_at', null);
+    const { data: programs, error: programsError } = await programsQuery.order('slug');
 
     if (programsError) {
       console.error('Error fetching programs:', programsError);

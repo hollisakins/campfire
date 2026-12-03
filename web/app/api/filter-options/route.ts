@@ -39,9 +39,12 @@ export async function GET() {
   const { supabase, access } = principal;
 
   try {
-    // Retired programs (renamed or removed) have no data left to filter on.
-    const { data: allPrograms, error: programsError } = await supabase
-      .from('programs').select('*').is('retired_at', null);
+    const drTag = await requestDrTag();
+    // Live: retired programs (renamed or removed) have no data left to filter
+    // on. A release keeps them: its frozen rows still carry the old slug.
+    let programsQuery = supabase.from('programs').select('*');
+    if (!drTag) programsQuery = programsQuery.is('retired_at', null);
+    const { data: allPrograms, error: programsError } = await programsQuery;
     if (programsError) {
       console.error('Error fetching programs:', programsError);
       return Response.json({ ...EMPTY, error: programsError.message } satisfies FilterOptionsResult, { headers: NO_STORE });
@@ -52,7 +55,7 @@ export async function GET() {
     let accessible = new Set(access.accessibleSlugs);
     // Under a release, only the programs it holds spectra of: `programs`
     // itself has no frozen counterpart (P6c-2).
-    if (await requestDrTag()) {
+    if (drTag) {
       const { data: held, error: heldError } = await supabase.rpc('cat_program_slugs');
       if (heldError) {
         console.error('Error fetching release programs:', heldError);
