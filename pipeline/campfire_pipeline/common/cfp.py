@@ -7,8 +7,8 @@ keyword in the primary FITS header of the canonical file. The keyword's
 or a short parameter summary, depending on which is more useful for provenance
 and debugging.
 
-The two instruments keep **separate key sets** (``NIRCAM`` and ``NIRSPEC``)
-that share these mechanics. They are deliberately distinct namespaces: the same
+The instruments keep **separate key sets** (``NIRCAM``, ``MIRI`` and
+``NIRSPEC``) that share these mechanics. They are deliberately distinct namespaces: the same
 physical FITS keyword (e.g. ``CFP_BKG``, ``CFP_MASK``) carries different
 semantics per instrument, which is safe only because a NIRCam canonical file
 and a NIRSpec canonical file are never the same file. Every function takes a
@@ -122,6 +122,34 @@ NIRSPEC = Keyset(
         'CFP_MASK': 'campfire: nirspec mask applied',
         'CFP_BKG':  'campfire: nodded bkgsub state',
         'CFP_S2D':  'campfire: s2d rectified views appended',
+    },
+)
+
+
+# --- MIRI imaging canonical-exposure chain -----------------------------------
+# The NIRCam chain's shape: one canonical FITS per exposure, mutated in place.
+# The keys MIRI shares with NIRCam have the same name and meaning (the shared
+# steps stamp them through the default keyset); CFP_SBKG is MIRI's own.
+MIRI = Keyset(
+    name='miri',
+    keys=[
+        'CFP_DET1',  # detector1
+        'CFP_IMG2',  # image2
+        'CFP_EDGE',  # edge flagging
+        'CFP_SBKG',  # super-background template + warm pixels (ensemble)
+        'CFP_BKG',   # per-exposure background: pedestal, rows/columns, variance
+        'CFP_PREV',  # per-exposure preview PNG
+        'CFP_ALGN',  # astrometric align
+        'CFP_MASK',  # user region masks
+        'CFP_BPIX',  # bad pixel mask (unused; shared flag-file slot)
+        'CFP_OUT',   # outlier detection (per-visit ensemble)
+    ],
+    comments={
+        **{k: NIRCAM.comments[k] for k in (
+            'CFP_DET1', 'CFP_IMG2', 'CFP_EDGE', 'CFP_PREV', 'CFP_ALGN',
+            'CFP_MASK', 'CFP_BPIX', 'CFP_OUT')},
+        'CFP_SBKG': 'campfire: super-background subtracted',
+        'CFP_BKG':  'campfire: background (pedestal, rows/cols, variance)',
     },
 )
 

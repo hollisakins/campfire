@@ -25,12 +25,16 @@ from campfire_pipeline.common import cfp
 class StepStatus:
     """A path → set-of-CFP-keys snapshot, plus optional in-memory updates."""
 
-    def __init__(self, present=None):
+    def __init__(self, present=None, keys=None):
         self._present = dict(present) if present else {}
+        # The chain this snapshot tracks: NIRCam's unless another imaging
+        # instrument passes its own (``cfp.MIRI.keys``).
+        self._keys = list(keys) if keys is not None else cfp.CFP_KEYS
 
     @classmethod
-    def scan(cls, paths):
+    def scan(cls, paths, keys=None):
         """Read primary headers once and record which CFP keys are present."""
+        keys = list(keys) if keys is not None else cfp.CFP_KEYS
         present = {}
         for p in paths:
             if not os.path.exists(p):
@@ -39,13 +43,13 @@ class StepStatus:
             try:
                 with fits.open(p, memmap=False) as hdul:
                     hdr = hdul[0].header
-                    present[p] = {k for k in cfp.CFP_KEYS if k in hdr}
+                    present[p] = {k for k in keys if k in hdr}
             except (OSError, IOError):
                 # Corrupt or unreadable: treat as no keys present so the
                 # step itself can decide to fail loudly instead of being
                 # silently skipped here.
                 present[p] = set()
-        return cls(present)
+        return cls(present, keys=keys)
 
     def has(self, path, key):
         """True if ``key`` is recorded on ``path``.
@@ -53,13 +57,14 @@ class StepStatus:
         Falls back to a live FITS read for paths not seen during the
         initial scan (e.g. files written between scan and the check).
         """
-        if key not in cfp.CFP_KEYS:
+        if key not in self._keys:
             raise ValueError(f"Unknown CFP key: {key}")
         if path in self._present:
             return key in self._present[path]
         if not os.path.exists(path):
             return False
-        return cfp.has_step(path, key)
+        with fits.open(path, memmap=False) as hdul:
+            return key in hdul[0].header
 
     def mark(self, path, key):
         self._present.setdefault(path, set()).add(key)
@@ -79,7 +84,7 @@ class StepStatus:
             try:
                 with fits.open(p, memmap=False) as hdul:
                     hdr = hdul[0].header
-                    self._present[p] = {k for k in cfp.CFP_KEYS if k in hdr}
+                    self._present[p] = {k for k in self._keys if k in hdr}
             except (OSError, IOError):
                 self._present[p] = set()
 

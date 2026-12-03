@@ -26,22 +26,16 @@ from shapely.ops import unary_union
 DEFAULT_TILE_BUFFER_DEG = 0.003
 
 
-def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=(2048, 2048)):
+def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None):
     """Return the subset of ``exposure_files`` whose detector footprints
     intersect ``tile_polygon`` (a ``shapely.geometry.Polygon`` in sky
     coordinates).
 
     Each file's footprint is computed from the SCI extension WCS via
-    ``wcs_pix2world`` on the four corners of an ``in_shape`` rectangle
-    (default 2048×2048 = NIRCam detector). NIRCam detectors are all
-    2048², so the default is correct for the pipeline; the parameter
-    exists so this helper can be reused for other instruments.
+    ``wcs_pix2world`` on the four corners of the array: ``NAXIS1`` x
+    ``NAXIS2`` of the SCI extension (2048 x 2048 on a NIRCam detector,
+    1032 x 1024 on MIRI), or ``in_shape = (nx, ny)`` when given.
     """
-    nx, ny = in_shape
-    pixcoords = np.array(
-        [[0.0, 0.0], [float(nx), 0.0],
-         [float(nx), float(ny)], [0.0, float(ny)]]
-    )
 
     selected = []
     for f in exposure_files:
@@ -49,6 +43,15 @@ def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=(2048, 20
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
                 wcs = WCS(hdul[1].header, naxis=2)
+            if in_shape is not None:
+                nx, ny = in_shape
+            else:
+                nx = hdul[1].header.get('NAXIS1', 2048)
+                ny = hdul[1].header.get('NAXIS2', 2048)
+            pixcoords = np.array(
+                [[0.0, 0.0], [float(nx), 0.0],
+                 [float(nx), float(ny)], [0.0, float(ny)]]
+            )
             worldcoords = wcs.wcs_pix2world(pixcoords, 0)
         file_polygon = Polygon(worldcoords)
         if tile_polygon.intersects(file_polygon):

@@ -1374,3 +1374,269 @@
     plot_downsample = 4
     thumbnail_max_dim = 500   # table thumbnail PNG: long-side cap (px)
     quicklook_max_dim = 4096  # popup quick-look PNG: long-side cap (px)
+
+
+# ===========================================================================
+# MIRI imaging
+# ===========================================================================
+#
+# Same shape as [nircam.*]: one flat table per step, overridden per field by
+# [<field>.miri.<step>] in fields.toml. Steps shared with NIRCam (preview,
+# apply_mask, outlier, resample, align) take the same keys.
+#
+# Where a value follows the published MIRI survey reductions it says so; the
+# reference is SMILES (Alberts et al. 2024, section 4), which this arm was
+# checked against on the SMILES data itself.
+
+[miri.detector1]
+    # Detector1Pipeline runs with the parameters CRDS delivers, as the
+    # published reductions do. Cosmic-ray showers are corrected at the short
+    # wavelengths only, where they stand out of a low background; SMILES
+    # applies the correction from F560W to F1500W. With the current CRDS
+    # defaults a threshold of 1.2 and a wider ellipse removed about half of
+    # the shower signal on SMILES F560W, the same as the jwst 1.12 code SMILES
+    # used; F1280W and F1500W already get showers from CRDS.
+    shower_filters = ["f560w", "f770w", "f1000w"]
+
+    [miri.detector1.shower_jump]
+        find_showers = true
+        extend_snr_threshold = 1.2
+        extend_ellipse_expand_ratio = 1.6
+
+    # [miri.detector1.steps.<step>] passes parameters to a pipeline step for
+    # every exposure, e.g. [miri.detector1.steps.jump] rejection_threshold = 5
+
+[miri.image2]
+    # Image2Pipeline with CRDS parameters; its background subtraction and
+    # resampling are always off. [miri.image2.steps.<step>] overrides a step.
+
+[miri.edge]
+    # Rows flagged at the top and bottom of the imager and Lyot fields, and
+    # columns at their left and right. The outermost rows carry a detector
+    # residual the super-background does not fully remove; on SMILES it was
+    # confined to about 25 rows at F2100W and F2550W.
+    rows = 16
+    columns = 0
+
+[miri.superbg]
+    # Median of the field's own exposures per filter, sources masked, the
+    # exposure itself left out (miri/superbg.py).
+    #
+    # A new epoch starts after this many days without an exposure: the
+    # detector pattern drifts over weeks, so epochs do not share a template.
+    epoch_gap_days = 10.0
+    # An epoch with fewer exposures borrows every exposure of the filter and
+    # gets the two-scale term regardless of filter.
+    min_pool = 12
+    # Fewer exposures than this in a filter: no template at all.
+    min_exposures = 4
+    # Rounds of template -> subtract -> re-detect sources before the final
+    # templates. Masks are [miri.bkg.mask].
+    mask_iterations = 2
+    # Filters whose template adds the fine structure of the exposure's own
+    # visit (scales below two_scale_highpass pixels). At F2100W and F2550W
+    # the pattern changes between visits hours apart: on SMILES an all-visits
+    # template leaves 1.7-2.4x the ideal pixel noise there. From F1280W to
+    # F1800W the term cost 11-14% in depth for no gain in flatness.
+    two_scale_filters = ["f2100w", "f2550w"]
+    two_scale_highpass = 25
+    # Pixels this far out of an epoch's stack are flagged in every exposure.
+    # Of pixels above 5 sigma on SMILES, 70-93% repeat between halves of the
+    # data; at the 3 sigma SMILES used, 46-78%.
+    warm_nsigma = 5.0
+
+[miri.bkg]
+    # The chain NIRCam's bkg step runs (imaging/bkg_chain.py), with a level
+    # per region (imager, Lyot), a smooth 2-D model and a median per column
+    # and per row.
+    n_iterations = 3
+    subtract_2d = true
+
+    [miri.bkg.mask]
+        # NIRCam's tiered source mask, lengths written at 30 mas. Each filter
+        # scales them by 0.5 x max(1, FWHM / FWHM(F770W)); a
+        # [miri.bkg.mask.pixel_scale_factor] table (filter = factor)
+        # overrides that.
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 4
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [miri.bkg.pedestal]
+        sigma = 3.0
+        maxiters = 3
+
+    [miri.bkg.striping]
+        rows = true
+        columns = true
+        # Length in rows of a running median over the row levels. 1 = one free
+        # level per row, the published recipe, which left the row residual at
+        # 0.8-0.9x the white-noise expectation on SMILES; a 15-row smoothing
+        # left visible striping.
+        row_smooth = 1
+        remask_each_iter = true
+
+    [miri.bkg.bkg2d]
+        # Mesh size in detector pixels (3.5"), and the size in mesh cells of
+        # the median filter run over the mesh before it is interpolated.
+        box_size = 32
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        # Source footprints are grown by this (30 mas units, scaled like the
+        # mask) before the fit.
+        extra_dilate = 20
+        reject = false
+        # "first": fit the smooth model before the row and column medians.
+        fit_order = "first"
+
+    [miri.bkg.variance]
+        # Rescale the variance arrays and ERR so their total matches the
+        # measured sky scatter. The pipeline's errors are within 4% from F560W
+        # to F1800W on SMILES, 16% low at F2100W and 37% low at F2550W.
+        rescale = true
+        block_size = 7
+
+[miri.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
+[miri.apply_mask]
+
+[miri.align]
+    # Keys not set here are [nircam.align]'s: the align phase is NIRCam's.
+    enabled = false
+    # Detection. A MIRI exposure has few sources (SMILES, per exposure:
+    # 13 at F1800W and F2100W with NIRCam's threshold of 3, 20 with 2, of
+    # which 97% match a catalog source within half a PSF width).
+    snr_thresh = 2.0
+    snr_min = 5.0
+    # Common sources needed to tie two exposures of a visit, so the visit is
+    # fitted to the catalog as one. NIRCam's 20 is more than most MIRI
+    # exposures share beyond F1500W; an exposure that fails the tie is fitted
+    # on its own, on a third as many sources.
+    tie_min_matched = 8
+    # Matching radii and position errors below are written for a PSF as
+    # narrow as F770W's (0.27") or narrower; a longer filter multiplies them
+    # by FWHM / FWHM(F770W). The keys scaled: match_radius, d2d_max,
+    # max_residual_arcsec, tolerance, and the tie's link_radius,
+    # anchor_radius, star_radius, sig_detection and sig_floor.
+    psf_scaling = true
+
+    # Detection FWHM in detector pixels (0.11").
+    [miri.align.psf_fwhm_by_filter]
+        f560w = 1.9
+        f770w = 2.4
+        f1000w = 3.0
+        f1130w = 3.4
+        f1280w = 3.8
+        f1500w = 4.4
+        f1800w = 5.4
+        f2100w = 6.1
+        f2550w = 7.3
+
+    # The catalogs are the field's, as for NIRCam ([<field>.miri.align]
+    # absolute / reference, files in the field's astrometric-catalog
+    # directory). A filter can be given a reference catalog of its own, for
+    # instance one extracted from a shorter filter's mosaic:
+    #     [<field>.miri.align.reference_by_filter]
+    #         f1800w = "<field>_f1500w.ecsv"
+    # It replaces `reference` for that filter only.
+    #
+    # A filter with too few sources per exposure to be fitted (F2550W: about
+    # one detection per exposure) can take the per-visit corrections of
+    # another filter of the same visits instead, named per field:
+    #     [<field>.miri.align.borrow]
+    #         f2550w = "f770w"
+    # The donor is aligned on its own sources and must be aligned first. Only
+    # the visit's correction is passed on (align/borrow.py); a visit the donor
+    # has no solution for stays NOT_ALIGNED. A donor exposure whose own shift
+    # is more than borrow_outlier_mas from its visit's is left out of the
+    # visit's correction.
+    borrow_outlier_mas = 50.0
+
+    [miri.align.tie]
+        # One detector: a per-detector shift would duplicate the visit's.
+        detector_shift = "none"
+        # Detections used to tie visits; NIRCam's 50 leaves a MIRI visit
+        # a handful.
+        snr_min = 20.0
+
+[miri.outlier]
+    # NIRCam's per-visit outlier engine with the stock jwst thresholds
+    # (snr, scale, maskpt are the OutlierDetectionStep defaults, which is
+    # what the published reductions run).
+    grow_large_regions = false
+    max_radius = 20
+    good_bits = "~DO_NOT_USE"
+    weight_type = "ivm"
+    pixfrac = 1.0
+    kernel = "square"
+    fillval = "INDEF"
+    maskpt = 0.7
+    scale = "1.2 0.7"
+    snr = "5.0 4.0"
+    backg = 0.0
+    resample_data = true
+    cross_program_overlap = false
+    plot = true
+
+[miri.resample]
+    mode = "tile"
+    compress_context = true
+    write_context = true
+    # SMILES and the other surveys drizzle to 60 mas.
+    pixel_scale = "60mas"
+    mosaic_name = "mosaic_miri_[filter]_[field_name]_[pixel_scale]_[tile]"
+    pixfrac = 1
+    kernel = "square"
+    # Mosaic background subtraction, NIRCam's recipe and values. Its lengths
+    # are in mosaic pixels and sized for a PSF a few pixels wide, which at
+    # 60 mas is F560W and F770W; with bkgsub_psf_scaling the longer filters
+    # scale them by FWHM / FWHM(F770W). On SMILES this left the 5" sky
+    # scatter at 0.6-0.8x that of the SMILES release in every filter, at
+    # unchanged bright-source fluxes.
+    background_subtract = true
+    bkgsub_psf_scaling = true
+    keep_pre_bkgsub = true
+    crop_to_coverage = true
+    ring_radius_in = 80
+    ring_width = 4
+    ring_downsample = 4
+    ring_clip_max_sigma = 5.0
+    ring_clip_box_size = 100
+    ring_clip_filter_size = 3
+    tier_kernel_size = [25, 15, 5, 2]
+    tier_npixels = [15, 10, 3, 1]
+    tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+    tier_dilate_size = [33, 25, 21, 19]
+    bg_box_size = 10
+    bg_filter_size = 5
+    bg_exclude_percentile = 90
+    bg_sigma = 3
+    bg_interpolator = "zoom"
+    wht_aware = true
+    bg_reject = false
+    bg_reject_sigma_hi = 4.0
+    bg_reject_sigma_lo = 3.0
+    bg_reject_percentile = 60.0
+    bg_reject_dilate = 40.0
+    bg_guard = true
+    guard_ceiling_boxes = [32, 64, 128]
+    guard_ceiling_k = 2.0
+    guard_ceiling_sigma_upper = 1.0
+    guard_trough_sigmas = [5.0, 15.0]
+    guard_trough_t = 2.0
+    guard_trough_npix = 8.0
+    guard_trough_max_iter = 12
+    split_extensions = true
+    plot = true
+    plot_downsample = 4
+    thumbnail_max_dim = 500
+    quicklook_max_dim = 4096

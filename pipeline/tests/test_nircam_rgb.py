@@ -116,6 +116,13 @@ class TestPixelScaleResolution:
     def test_mas_int(self):
         assert _resolve_pixel_scale_str(60) == '60mas'
 
+    def test_label_is_rounded_not_truncated(self):
+        from campfire_pipeline.nircam.steps.resample import _resolve_pixel_scale
+        assert _resolve_pixel_scale_str(0.0599894) == '60mas'
+        assert _resolve_pixel_scale_str(59.9894) == '60mas'
+        assert _resolve_pixel_scale(0.0599894) == (0.0599894, '60mas')
+        assert _resolve_pixel_scale(0.029) == (0.029, '29mas')
+
     def test_bad_string_rejected(self):
         with pytest.raises(ValueError):
             _resolve_pixel_scale_str('60as')
