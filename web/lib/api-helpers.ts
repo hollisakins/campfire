@@ -209,6 +209,17 @@ export function parseTreeParam(searchParams: URLSearchParams): { tree: Record<st
   return { tree: parsed as Record<string, unknown> };
 }
 
+/**
+ * The position the `distance` column and sort measure from: `ra` / `dec`
+ * (with or without `radius`; the cone that selects is in the tree). Only the
+ * tree wrappers take it, which never filter by it.
+ */
+export function distanceReference(searchParams: URLSearchParams): { p_coord_ra?: number; p_coord_dec?: number } {
+  const ra = parseFloat(searchParams.get('ra') ?? '');
+  const dec = parseFloat(searchParams.get('dec') ?? '');
+  return Number.isFinite(ra) && Number.isFinite(dec) ? { p_coord_ra: ra, p_coord_dec: dec } : {};
+}
+
 /** The 400 body for a tree the database refused (SQLSTATE 22023), or null. */
 export function treeRejection(error: { code?: string; message?: string } | null): string | null {
   if (error && error.code === '22023' && error.message) return error.message;

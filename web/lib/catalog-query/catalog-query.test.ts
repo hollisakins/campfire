@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CATALOGUE, CORRELATIONS, OPS_BY_TYPE, TREE_TABLES } from './catalogue';
 import { describeNode, encodeConditions, parseConditions, rerootNodes, validateNode, type TreeNode } from './tree';
-import { activeLinesOf, distanceReferenceOf, filterNodes, legacyNodes, liftConditions, measurementColumnParams, needsTreePath, normalizeFilters } from './legacy';
-import { DEFAULT_FILTERS, buildFilterParams } from '@/lib/actions/filter-params';
+import { activeLinesOf, aggregateForm, distanceReferenceOf, filterNodes, legacyNodes, liftConditions, measurementColumnParams, normalizeFilters, selectionNodes } from './legacy';
+import { displayParams, selectionParams, sortParams } from './selection';
+import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { isValidSortColumn } from '@/lib/actions/spectra-types';
 import { filtersToURLParams, parseFiltersFromURL, parseSortingFromURL } from '@/lib/utils/url-params';
 
@@ -207,7 +208,6 @@ describe('free conditions', () => {
     const f = normalizeFilters({ ...DEFAULT_FILTERS, conditions: [{ col: 'grating', op: 'nin', v: ['PRISM'] }, { col: 'grating', op: 'in', v: ['G395M'] }] }, 'spectra');
     expect(f.gratings).toEqual(['G395M']);
     expect(f.conditions).toEqual([{ col: 'grating', op: 'nin', v: ['PRISM'] }]);
-    expect(needsTreePath(f)).toBe(true);
   });
 
   it('read against the view root from the URL', () => {
@@ -250,10 +250,7 @@ describe('free conditions', () => {
     expect(parseFiltersFromURL(new URLSearchParams({ q: JSON.stringify(either) })).show_lines).toEqual([]);
     expect(parseFiltersFromURL(new URLSearchParams({ line: 'Halpha' })).show_lines).toEqual(['Halpha']);
     expect(parseFiltersFromURL(new URLSearchParams({ z_min: '4' })).show_lines).toEqual([]);
-    // the columns are display-only parameters on every RPC: they never decide the path
     const pill = normalizeFilters({ ...DEFAULT_FILTERS, conditions: legacyNodes({ line: 'Halpha', line_snr_min: 3 }, 'objects') }, 'objects');
-    expect(needsTreePath(pill)).toBe(false);
-    expect(needsTreePath({ ...pill, show_lines: ['OIII5007'], show_bands: ['f444w'] })).toBe(false);
     // the column parameters: each shown key with the window of its own row; the stale flag is the pill's when a pill is set
     const cols = measurementColumnParams({ ...pill, conditions: [...pill.conditions, line, ...legacyNodes({ band: 'f444w', band_mag_max: 27, band_snr_min: 5 }, 'objects')], show_lines: ['Halpha', 'OIII5007', 'CIII1907'], show_bands: ['f444w'] }, 'objects');
     expect(cols.p_line_columns).toEqual({ Halpha: { snr_min: 3 }, OIII5007: { snr_min: 3 } });
@@ -262,7 +259,7 @@ describe('free conditions', () => {
     const noPill = measurementColumnParams({ ...DEFAULT_FILTERS, conditions: [line], show_lines: ['OIII5007'] }, 'objects');
     expect(noPill.p_line_include_stale).toBe(true);
     expect(measurementColumnParams(DEFAULT_FILTERS, 'objects')).toEqual({});
-    expect('p_line_columns' in buildFilterParams(DEFAULT_FILTERS, ['p'])).toBe(false);
+    expect('p_line_columns' in displayParams(DEFAULT_FILTERS, 'objects')).toBe(false);
     // and a measurement column is a sort key of its own
     expect(isValidSortColumn('line_snr:OIII5007', 'objects')).toBe(true);
     expect(isValidSortColumn('band_mag:f444w', 'spectra')).toBe(true);
@@ -274,5 +271,100 @@ describe('free conditions', () => {
     expect(describeNode(either, 'objects')).toBe('any of: has a line where Line = OIII5007 and S/N ≥ 3 and Component = narrow; has photometry where Band = f444w and Magnitude ≤ 24 AB');
     expect(describeNode({ exists: 'spectra', not: true, where: [{ col: 'grating', op: 'eq', v: 'G395M' }] }, 'objects')).toBe('has no spectrum where Grating = G395M');
     expect(describeNode({ cone: { ra: 150.1, dec: 2.2, radius: 1 / 60 } }, 'objects')).toBe('within 1′ of 150.10000, 2.20000');
+  });
+});
+
+describe('the one selection path', () => {
+  // every filter the pills set: none of it may reach an RPC except through the tree
+  const everything = {
+    ...DEFAULT_FILTERS,
+    programs: ['p1'], fields: ['cosmos'], gratings: ['PRISM'], observations: ['o1'], redshift_quality: [3],
+    redshift_min: 1, redshift_max: 5, max_snr_min: 2, max_snr_max: 50, max_exposure_time_min: 10, max_exposure_time_max: 1e5,
+    list_ids: [7], dq_flags: [1], inspected_only: true, needs_review: false, has_photometry: true,
+    coordinate_search: { ra: 150, dec: 2, radius: 10, radius_unit: 'arcsec' as const },
+    line: 'OIII5007', line_snr_min: 5, band: 'f444w', band_mag_max: 27,
+  };
+
+  it('sends the scope and the searches, never a filter parameter', () => {
+    for (const root of ['objects', 'spectra'] as const) {
+      const keys = Object.keys({ ...selectionParams(everything, ['p1'], 'u'), ...displayParams(everything, root) });
+      for (const k of ['p_filter_programs', 'p_fields', 'p_gratings', 'p_observations', 'p_redshift_quality', 'p_redshift_min',
+        'p_max_snr_min', 'p_max_exposure_time_min', 'p_list_ids', 'p_dq_flags_include_any', 'p_inspected_only',
+        'p_needs_review', 'p_has_photometry']) {
+        expect(keys).not.toContain(k);
+      }
+    }
+  });
+
+  it('routes the search box by scope', () => {
+    expect(selectionParams({ search: ' 1234 ' }, ['p'], 'u')).toEqual({
+      p_program_slugs: ['p'], p_search: '1234', p_comment_search: null, p_comment_search_scope: null, p_comment_user_id: null,
+    });
+    expect(selectionParams({ search: 'broad', search_scope: 'my_comments' }, ['p'], 'u')).toMatchObject({
+      p_search: null, p_comment_search: 'broad', p_comment_search_scope: 'just_me', p_comment_user_id: 'u',
+    });
+    expect(selectionParams({ search: 'broad', search_scope: 'all_comments' }, ['p'], 'u').p_comment_search_scope).toBe('everyone');
+  });
+
+  it('keeps the display knobs from narrowing: the radius is the whole sky', () => {
+    const d = displayParams(everything, 'objects');
+    expect(d).toMatchObject({ p_line: 'OIII5007', p_line_snr_min: 5, p_band: 'f444w', p_band_mag_max: 27, p_coord_ra: 150, p_coord_dec: 2, p_radius_degrees: 180 });
+    // the pill's own window is also a top-level node of the tree, so re-applying it is a no-op
+    const tree = filterNodes(everything, 'objects');
+    expect(tree).toContainEqual({ exists: 'lines', where: [{ col: 'line', op: 'eq', v: 'OIII5007' }, { col: 'snr', op: 'gte', v: 5 }, { exists: 'line_fits', where: [{ col: 'stale_redshift', op: 'eq', v: false }] }] });
+    expect(tree).toContainEqual({ exists: 'photometry', where: [{ col: 'band', op: 'eq', v: 'f444w' }, { col: 'mag', op: 'lte', v: 27 }] });
+    // a cone condition alone is the reference too
+    expect(displayParams({ ...DEFAULT_FILTERS, conditions: [{ cone: { ra: 1, dec: 2, radius: 0.1 } }] }, 'objects')).toMatchObject({ p_coord_ra: 1, p_coord_dec: 2, p_radius_degrees: 180 });
+    // an unknown line never reaches an RPC
+    expect('p_line' in displayParams({ line: 'NOPE' }, 'objects')).toBe(false);
+    expect(displayParams(DEFAULT_FILTERS, 'spectra')).toEqual({});
+  });
+
+  it('orders the queue and prev / next as the table: the reference position always, the window only for its sort', () => {
+    // the default sort turns into distance on the RPC side, as in the table
+    expect(sortParams(everything, 'objects', 'object_id')).toEqual({ p_coord_ra: 150, p_coord_dec: 2, p_radius_degrees: 180 });
+    expect(sortParams(everything, 'objects', 'line_snr')).toMatchObject({ p_line: 'OIII5007', p_line_snr_min: 5, p_coord_ra: 150 });
+    expect(sortParams(everything, 'objects', 'line_snr')).not.toHaveProperty('p_band');
+    expect(sortParams({ ...DEFAULT_FILTERS, band: 'f444w' }, 'objects', 'redshift')).toEqual({});
+  });
+});
+
+describe('the line / band pill selects on the object\'s aggregates', () => {
+  const lineEq = { col: 'line', op: 'eq', v: 'OIII5007' } as const;
+  const fresh = { exists: 'line_fits', where: [{ col: 'stale_redshift', op: 'eq', v: false }] } as const;
+  const bandEq = { col: 'band', op: 'eq', v: 'f444w' } as const;
+
+  it('adds "no counted row above" for an upper S/N bound, with the same fresh gate', () => {
+    const node = legacyNodes({ line: 'OIII5007', line_snr_min: 3, line_snr_max: 10 }, 'objects')[0];
+    expect(aggregateForm(node)).toEqual([
+      node,
+      { exists: 'lines', not: true, where: [lineEq, fresh, { col: 'snr', op: 'gt', v: 10 }] },
+    ]);
+    // a lower bound alone is already the aggregate's
+    const low = legacyNodes({ line: 'OIII5007', line_snr_min: 3 }, 'objects')[0];
+    expect(aggregateForm(low)).toEqual([low]);
+  });
+
+  it('bounds min(mag) and max(snr) of the band each on its own', () => {
+    const node = legacyNodes({ band: 'f444w', band_mag_min: 22, band_mag_max: 27, band_snr_min: 5, band_snr_max: 100 }, 'objects')[0];
+    expect(aggregateForm(node)).toEqual([
+      { exists: 'photometry', where: [bandEq, { col: 'mag', op: 'between', v: [22, 27] }] },
+      { exists: 'photometry', where: [bandEq, { col: 'snr', op: 'between', v: [5, 100] }] },
+      { exists: 'photometry', not: true, where: [bandEq, { col: 'mag', op: 'lt', v: 22 }] },
+      { exists: 'photometry', not: true, where: [bandEq, { col: 'snr', op: 'gt', v: 100 }] },
+    ]);
+    const plain = legacyNodes({ band: 'f444w' }, 'objects')[0];
+    expect(aggregateForm(plain)).toEqual([plain]);
+  });
+
+  it('applies to the pills only: a free condition, the URL and the columns keep the node', () => {
+    const f = normalizeFilters({ ...DEFAULT_FILTERS, line: 'OIII5007', line_snr_max: 10, line_include_stale: true, show_lines: ['OIII5007'] }, 'objects');
+    expect(selectionNodes(f, 'objects')).toHaveLength(2);
+    expect(filterNodes(f, 'objects')).toHaveLength(1);
+    // a line node inside an OR is a free condition, not the pill: it means what it says
+    const free = { or: [{ exists: 'lines', where: [lineEq, { col: 'snr', op: 'lte', v: 10 }] }, { col: 'photo_z', op: 'gte', v: 5 }] } as TreeNode;
+    const cond = normalizeFilters({ ...DEFAULT_FILTERS, conditions: [free] }, 'objects');
+    expect(selectionNodes(cond, 'objects')).toEqual([free]);
+    expect(measurementColumnParams(f, 'objects').p_line_columns).toEqual({ OIII5007: { snr_max: 10 } });
   });
 });

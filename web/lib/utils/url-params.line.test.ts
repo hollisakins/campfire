@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FILTERS, buildFilterParams, hasLineFilter } from '@/lib/actions/filter-params';
+import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
+import { displayParams } from '@/lib/catalog-query/selection';
 import { filtersToURLParams, parseFiltersFromURL } from '@/lib/utils/url-params';
 import { normalizeFilters } from '@/lib/catalog-query/legacy';
 import { LINE_FILTER_OPTIONS, isFilterableLine, lineLabel } from '@/lib/linelist';
@@ -29,20 +30,18 @@ describe('emission-line filter', () => {
     // an unknown or component name from a shared link is dropped, never echoed
     for (const bad of ['=HYPERLINK("x")', 'x,y', 'CIII1907', 'nope']) {
       expect(parseFiltersFromURL(new URLSearchParams({ line: bad })).conditions).toEqual([]);
-      expect('p_line' in buildFilterParams({ ...DEFAULT_FILTERS, line: bad }, ['ember-uds'])).toBe(false);
+      expect('p_line' in displayParams({ ...DEFAULT_FILTERS, line: bad }, 'objects')).toBe(false);
     }
   });
 
-  it('sends the RPC parameters only while a line is set', () => {
-    const none = buildFilterParams(DEFAULT_FILTERS, ['ember-uds']);
+  it('sends the display parameters only while a line is set', () => {
+    const none = displayParams(DEFAULT_FILTERS, 'objects');
     expect('p_line' in none).toBe(false);
-    expect(hasLineFilter(DEFAULT_FILTERS)).toBe(false);
-    const some = buildFilterParams({ ...DEFAULT_FILTERS, line: 'OII3727', line_snr_min: 5 }, ['ember-uds']);
+    const some = displayParams({ ...DEFAULT_FILTERS, line: 'OII3727', line_snr_min: 5 }, 'objects');
     expect(some.p_line).toBe('OII3727');
     expect(some.p_line_snr_min).toBe(5);
     expect(some.p_line_snr_max).toBeNull();
     expect(some.p_line_include_stale).toBe(false);
-    expect(hasLineFilter({ line: 'OII3727' })).toBe(true);
   });
 
   it('offers doublet totals and stand-alone lines, never components', () => {

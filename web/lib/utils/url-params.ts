@@ -96,7 +96,7 @@ export function parseFiltersFromURL(searchParams: URLSearchParams, root?: TreeRo
     line_include_stale: parseBoolean('line_stale') === true,
     // a band name is per-field catalog config, not a fixed catalog, so there
     // is nothing to validate it against — an unknown name simply matches no
-    // photometry row (see buildFilterParams).
+    // photometry row.
     band: searchParams.get('band')?.trim() || null,
     band_mag_min: parseNumber('band_mag_min'),
     band_mag_max: parseNumber('band_mag_max'),
