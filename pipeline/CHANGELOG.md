@@ -82,9 +82,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
   keeps line fits in sync with their edited spectra (no refit) and regenerates the
   summary. `cfpipe nircam clean-version-string --field F` does the same for
-  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; refuses to relabel real releases or products
-  newer than the target. For products whose reduction the unreleased changes did
-  not affect.
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`. A
+  product can be relabeled to the release it was built from or a later one
+  (`1.0.5.dev14+g…` is 1.0.4 plus 14 commits, so `--to 1.0.4` or `--to 1.0.5`),
+  never to an older one; real releases are never relabeled. For products whose
+  reduction the unreleased changes did not affect.
 - Stage 2a no longer crashes when the stuck-shutter re-run turns a source into a
   nodata marker (every usable shutter stuck): the final `CFEXPGRP` stamping now
   rediscovers the canonicals after the re-run instead of opening the deleted file.
