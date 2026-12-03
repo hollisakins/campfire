@@ -342,7 +342,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                 numGratings={object.gratings.length}
               />
               <div className="flex gap-4">
-                {downloadableSpectra.length > 0 && source.capabilities.bulkDownload && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_id} />}
+                {downloadableSpectra.length > 0 && <DownloadButtons spectra={downloadableSpectra} targetId={object.object_id} />}
                 <CopyLinkButton
                   targetId={object.object_id}
                   url={links.object(object.object_id)}

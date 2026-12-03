@@ -98,6 +98,13 @@ export function fakeReader(
     async summary() {
       return { programs: [], observations: [], fields: [], gratings: [], bands: [], totals: {}, ...summary };
     },
+    async neighbors(table, options) {
+      const { rows } = await query(table, { tree: options.tree, sort: options.sort, direction: options.direction, limit: 100000 });
+      const i = rows.findIndex((r) => r[options.nameCol] === options.name);
+      if (i < 0) return null;
+      const name = (r: Row | undefined) => (r ? String(r[options.nameCol]) : null);
+      return { prev: name(rows[i - 1]), next: name(rows[i + 1]), index: i + 1, total: rows.length };
+    },
   };
 }
 

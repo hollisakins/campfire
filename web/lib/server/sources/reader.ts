@@ -53,6 +53,15 @@ export interface SchemaReader {
   /** Every row a tree selects, up to `max` (default 5000). */
   all<T = Row>(table: string, tree: TreeNode | null, max?: number): Promise<T[]>;
   summary(): Promise<SourceSummary>;
+  /** Where the row named `name` stands in the filtered, sorted table, and its neighbours; null when the tree does not select it. */
+  neighbors(table: string, options: { tree?: TreeNode | null; sort?: string | null; direction?: 'asc' | 'desc'; nameCol: string; name: string }): Promise<Neighbors | null>;
+}
+
+export interface Neighbors {
+  prev: string | null;
+  next: string | null;
+  index: number;
+  total: number;
 }
 
 /** The database refused the query (an unknown column, a bad value): a 400. */
@@ -66,6 +75,7 @@ const PAGE = 1000;
 function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: string): SchemaReader {
   const queryFn = kind === 'release' ? 'release_query' : 'snapshot_query';
   const summaryFn = kind === 'release' ? 'release_summary' : 'snapshot_summary';
+  const neighborsFn = kind === 'release' ? 'release_neighbors' : 'snapshot_neighbors';
   let summary: Promise<SourceSummary> | null = null;
 
   async function query<T = Row>(table: string, options: QueryOptions = {}): Promise<QueryResult<T>> {
@@ -101,6 +111,17 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
         if (rows.length < PAGE) break;
       }
       return out;
+    },
+    async neighbors(table, options) {
+      const { data, error } = await supabase.rpc(neighborsFn, {
+        p_tag: tag, p_table: table, p_tree: options.tree ?? null, p_sort: options.sort ?? null,
+        p_direction: options.direction ?? 'asc', p_name_col: options.nameCol, p_name: options.name,
+      });
+      if (error) {
+        if (error.code === '22023') throw new QueryRejection(error.message.replace(/^(release_query|catalog_query): /, ''));
+        throw new Error(`${neighborsFn} failed: ${error.message}`);
+      }
+      return (data as Neighbors | null) ?? null;
     },
     summary() {
       summary ??= (async () => {

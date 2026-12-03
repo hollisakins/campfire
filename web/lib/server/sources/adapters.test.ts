@@ -256,3 +256,56 @@ describe('the slit overlay of a release', () => {
     expect(await spectroscopy1(reader).shutters('a2744', 3.5, -30.3, 5)).toEqual([]);
   });
 });
+
+describe('previous and next in the filtered list', () => {
+  it('walks the list in its sort order, on either source', async () => {
+    const tables = goldenTables(GOLDEN);
+    const names = tables.objects.map((o) => String(o.object_name)).sort();
+    const adapter = spectroscopy1(fakeReader('release', tables, { 'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id) }));
+    const mid = await adapter.adjacent(names[1], { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'asc' });
+    expect(mid).toEqual({ prev: names[0], next: names[2] ?? null, currentIndex: 2, total: names.length });
+    const first = await adapter.adjacent(names[0], { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'desc' });
+    expect(first).toMatchObject({ next: null, currentIndex: names.length });
+    // an object the filters leave out has no place in the list
+    expect(await adapter.adjacent('no-such-object', { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'asc' }))
+      .toEqual({ prev: null, next: null, currentIndex: 0, total: 0 });
+  });
+});
+
+describe('the measurement columns and the bulk files of a release list', () => {
+  const tables = goldenTables(GOLDEN);
+  const joins: Joins = {
+    'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id),
+    'objects.lines': (o, t) => t.lines.filter((l) => t.spectra.some((s) => s.spectrum_id === l.spectrum_id && s.object_id === o.object_id)),
+    'lines.line_fits': (l, t) => t.line_fits.filter((f) => f.spectrum_id === l.spectrum_id),
+  };
+  const make = () => spectroscopy1(fakeReader('release', tables, joins));
+
+  it('shows a line\'s S/N (the best member spectrum\'s) and a band\'s magnitude', async () => {
+    const line = tables.lines.find((l) => typeof l.snr === 'number') as Row;
+    const spectrum = tables.spectra.find((s) => s.spectrum_id === line.spectrum_id) as Row;
+    const photo = tables.photometry[0];
+    const band = (Object.keys(photo).find((c) => c.endsWith('_flux') && typeof photo[c] === 'number' && (photo[c] as number) > 0) as string).replace(/_flux$/, '');
+    const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, show_lines: [String(line.line)], show_bands: [band] } });
+    const row = r.spectra.find((o) => o.id === spectrum.object_id)!;
+    const best = Math.max(...tables.lines
+      .filter((l) => l.line === line.line && tables.spectra.some((s) => s.spectrum_id === l.spectrum_id && s.object_id === spectrum.object_id))
+      .map((l) => Number(l.snr)));
+    expect(row.line_columns?.[String(line.line)].snr).toBe(best);
+    const withBand = r.spectra.find((o) => o.id === photo.object_id)!;
+    expect(withBand.band_columns?.[band].mag).toBeCloseTo(23.9 - 2.5 * Math.log10(photo[`${band}_flux`] as number), 9);
+    // nothing asked for, nothing computed
+    const plain = await make().list({ ...list, viewMode: 'objects' });
+    expect(plain.spectra[0].line_columns ?? null).toBeNull();
+  });
+
+  it('lists the FITS of the filtered objects, and counts before it lists', async () => {
+    const all = await make().listFits({ filters: DEFAULT_FILTERS, viewMode: 'objects', sortColumn: 'object_id', sortDirection: 'asc' }, 500);
+    if ('error' in all) throw new Error(all.error);
+    expect(all.total).toBe(tables.spectra.length);
+    expect(all.files.map((f) => f.path).sort()).toEqual(tables.files.filter((f) => f.product_type === 'nirspec_spec').map((f) => String(f.path)).sort());
+    expect(all.files.every((f) => 'url' in f && /\/public\/[0-9a-f]{64}\//.test(f.url))).toBe(true);
+    const tooMany = await make().listFits({ filters: DEFAULT_FILTERS, viewMode: 'spectra', sortColumn: 'spectrum_id', sortDirection: 'asc' }, 2);
+    expect(tooMany).toEqual({ files: [], total: 3 });
+  });
+});

@@ -4,6 +4,7 @@ import { openCatalog, type OpenCatalog } from '@/lib/server/sources';
 import {
   filterOptionsOf, observationStatsOf, observationsOf, overviewOf, programsOf, type SidecarKind,
 } from '@/lib/server/sources/adapter';
+import { BULK_FILE_LIMIT, bulkDownload, type FitsRef } from '@/lib/server/sources/bulk';
 import { exportList } from '@/lib/server/sources/export';
 import { SourceNotFound } from '@/lib/server/sources/reader';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
@@ -27,11 +28,15 @@ export const runtime = 'nodejs';
  *   filter-options                programs, fields, observations, bands
  *   objects/lines?spectra=        emission-line fits of some spectra
  *   objects/near?ra&dec&radius    nearby objects
+ *   objects/adjacent?id=          the previous and next object in the filtered, sorted list
+ *   catalog-query/count           how many rows a filter state selects
  *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
  *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
  *   download?path=                the spectrum's FITS (a redirect)
+ *   download/bundle?path=&path=   several spectra, as links for one zipped download
+ *   download/list                 the FITS of the filtered list, likewise
  *   metadata/overview | programs | programs/<slug> | observations
  *
  * Everything is read through the release's own schema
@@ -99,6 +104,20 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       if (ids.length === 0 || ids.length > MAX_LINE_IDS) return fail(400, `spectra takes 1 to ${MAX_LINE_IDS} ids`);
       return json(await adapter.lines(ids));
     }
+    case 'objects/adjacent': {
+      const id = q.get('id');
+      if (!id) return fail(400, 'Missing id');
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, 'objects');
+      return json(await adapter.adjacent(id, { filters: parseFiltersFromURL(q, 'objects'), sortColumn, sortDirection }));
+    }
+    case 'catalog-query/count': {
+      const viewMode = parseViewModeFromURL(q);
+      const result = await adapter.list({
+        filters: parseFiltersFromURL(q, rootOf(viewMode)), page: 1, pageSize: 1,
+        sortColumn: viewMode === 'spectra' ? 'spectrum_id' : 'object_id', sortDirection: 'asc', viewMode, includeCount: true,
+      });
+      return json({ total: result.error ? -1 : result.total, view: viewMode });
+    }
     case 'objects/near': {
       const [ra, dec, radius] = ['ra', 'dec', 'radius'].map((k) => Number(q.get(k)));
       const limit = Math.min(Math.max(1, Number(q.get('limit') ?? 10) || 10), 50);
@@ -124,6 +143,27 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return stream(catalog, q.get('path'), 'zfit');
     case 'line-fit':
       return stream(catalog, q.get('path'), 'lines');
+    case 'download/list': {
+      // the FITS of a filtered list, for one zipped download
+      const viewMode = parseViewModeFromURL(q);
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
+      const listed = await adapter.listFits({ filters: parseFiltersFromURL(q, rootOf(viewMode)), viewMode, sortColumn, sortDirection }, BULK_FILE_LIMIT);
+      if ('error' in listed) return json({ files: null, zipFilename: null, error: listed.error });
+      if (listed.total > BULK_FILE_LIMIT) {
+        return json({ files: null, zipFilename: null, error: `Too many spectra (${listed.total}); narrow the filters to at most ${BULK_FILE_LIMIT}` });
+      }
+      return json(await bulkDownload(listed.files, `campfire-${catalog.tag}-spectra.zip`), { 'Cache-Control': 'private, no-store' });
+    }
+    case 'download/bundle': {
+      // several named spectra (an object's), for one zipped download
+      const paths = q.getAll('path').slice(0, BULK_FILE_LIMIT);
+      const refs: FitsRef[] = [];
+      for (const p of paths) {
+        const fits = await adapter.fits(p);
+        if (fits) refs.push({ path: p, ...fits });
+      }
+      return json(await bulkDownload(refs, `${q.get('name') ?? catalog.tag}_spectra.zip`.replace(/[^A-Za-z0-9._+-]/g, '_')), { 'Cache-Control': 'private, no-store' });
+    }
     case 'download': {
       const p = q.get('path');
       if (!p) return fail(400, 'path is required');

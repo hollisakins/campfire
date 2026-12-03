@@ -3617,6 +3617,8 @@ GRANT ALL ON TABLE "public"."dr_index_schemas" TO "service_role";
 GRANT SELECT ON TABLE "public"."dr_releases" TO "anon";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "anon";
 GRANT SELECT ON TABLE "public"."dr_nircam_images" TO "anon";
+-- the field record of a published release (name, coverage, grid scale): what its public page shows
+GRANT SELECT ON TABLE "public"."dr_fields" TO "anon";
 GRANT SELECT ON TABLE "public"."dr_manifest" TO "anon";
 
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "anon";

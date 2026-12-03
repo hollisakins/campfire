@@ -12,8 +12,9 @@ import type {
 } from '@/lib/server/programs';
 import type { TreeNode } from '@/lib/catalog-query/tree';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
-import type { ObjectHeader, ObjectPhotometry, Pointing } from '@/lib/types';
+import type { ObjectHeader, ObjectPhotometry, Pointing, SpectrumTarget } from '@/lib/types';
 import type { Row, SchemaReader, SourceSummary } from './reader';
+import type { FitsRef } from './bulk';
 
 /**
  * One adapter per data-model version: it reads a release's (or snapshot's)
@@ -58,6 +59,10 @@ export interface CatalogAdapter {
   /** The FITS of a spectrum: its public address, or the storage key of its archived copy. */
   fits(fitsPath: string): Promise<{ url: string } | { key: string } | null>;
   lines(spectrumIds: number[]): Promise<ObjectLinesResponse>;
+  /** The FITS of every spectrum a filtered list selects (objects view: of its objects), up to `limit` spectra. */
+  listFits(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn' | 'sortDirection'>, limit: number): Promise<{ files: FitsRef[]; total: number } | { error: string }>;
+  /** The object before and after `name` in the filtered, sorted objects list. */
+  adjacent(name: string, args: Pick<ListArgs, 'filters' | 'sortColumn' | 'sortDirection'>): Promise<{ prev: string | null; next: string | null; currentIndex: number; total: number }>;
   /** The apertures within `radiusArcsec` of a position (the cutout's slit overlay). */
   shutters(field: string, ra: number, dec: number, radiusArcsec: number): Promise<Shutter[]>;
   near(ra: number, dec: number, radiusArcsec: number, limit: number, exclude: string | null): Promise<NearbyObject[]>;
@@ -100,6 +105,57 @@ export function str(v: unknown): string | null {
 }
 export function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/** The lines and bands whose measurements the table shows: the filtered one and the shown ones. */
+export function measurementsWanted(filters: Partial<FilterOptions>): { lines: string[]; bands: string[] } {
+  const uniq = (values: (string | null | undefined)[]) => [...new Set(values.map((v) => v?.trim()).filter((v): v is string => !!v))];
+  return { lines: uniq([filters.line, ...(filters.show_lines ?? [])]), bands: uniq([filters.band, ...(filters.show_bands ?? [])]) };
+}
+
+type LineCell = { snr: number | null; flux: number | null };
+type BandCell = { mag: number | null; snr: number | null };
+
+/**
+ * The measurement columns of one list row, as the live list RPCs give them:
+ * each shown line's S/N and flux (the best of the row's spectra), each shown
+ * band's magnitude and S/N, and the filtered line's / band's on their own.
+ */
+export function measurementColumns(
+  filters: Partial<FilterOptions>,
+  lines: Map<string, LineCell>,
+  bands: Map<string, BandCell>,
+): Pick<SpectrumTarget, 'line_snr' | 'band_mag' | 'band_snr' | 'line_columns' | 'band_columns'> {
+  const wanted = measurementsWanted(filters);
+  const line = filters.line?.trim();
+  const band = filters.band?.trim();
+  return {
+    line_snr: line ? lines.get(line)?.snr ?? null : null,
+    band_mag: band ? bands.get(band)?.mag ?? null : null,
+    band_snr: band ? bands.get(band)?.snr ?? null : null,
+    line_columns: wanted.lines.length ? Object.fromEntries(wanted.lines.map((l) => [l, lines.get(l) ?? { snr: null, flux: null }])) : null,
+    band_columns: wanted.bands.length ? Object.fromEntries(wanted.bands.map((b) => [b, bands.get(b) ?? { mag: null, snr: null }])) : null,
+  };
+}
+
+/** The best (highest S/N) measurement of each line among some line rows. */
+export function bestLines(rows: Row[]): Map<string, LineCell> {
+  const out = new Map<string, LineCell>();
+  for (const l of rows) {
+    const name = String(l.line);
+    const snr = num(l.snr);
+    const have = out.get(name);
+    if (!have || (snr ?? -Infinity) > (have.snr ?? -Infinity)) out.set(name, { snr, flux: num(l.flux) });
+  }
+  return out;
+}
+
+/** AB magnitude and S/N of a flux in microjansky. */
+export function magnitudeOf(flux: number | null, err: number | null): BandCell {
+  return {
+    mag: flux !== null && flux > 0 ? 23.9 - 2.5 * Math.log10(flux) : null,
+    snr: flux !== null && err !== null && err > 0 ? flux / err : null,
+  };
 }
 
 /** An empty page carrying a message the table shows. */

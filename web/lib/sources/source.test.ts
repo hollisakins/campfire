@@ -24,7 +24,10 @@ describe('the source a page address reads', () => {
   it('only the live catalog can be edited', () => {
     expect(LIVE_SOURCE.capabilities.edit).toBe(true);
     for (const s of [releaseSource('t-1'), snapshotSource('t-1')]) {
-      expect(Object.values(s.capabilities).some(Boolean)).toBe(false);
+      expect(s.capabilities.edit).toBe(false);
+      expect(s.capabilities.liveFilters).toBe(false);
+      // reading features are every source's
+      expect(s.capabilities.navigation).toBe(true);
     }
   });
 

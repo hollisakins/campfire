@@ -9,7 +9,8 @@ import { archivedMember, canonicalOrNull, releaseFrontUrls, type ReleaseMember }
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
 import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum, SpectrumTarget } from '@/lib/types';
 import {
-  MAX_PAGE_SIZE, containsPattern, filterOptionsOf, listError, num, rowsIn, separationDeg, str, strings,
+  MAX_PAGE_SIZE, bestLines, containsPattern, filterOptionsOf, listError, measurementColumns, measurementsWanted, num, rowsIn,
+  separationDeg, str, strings,
   type CatalogAdapter, type ListArgs, type ObjectPayload, type SidecarKind,
 } from './adapter';
 import { QueryRejection, type Row, type SchemaReader } from './reader';
@@ -89,15 +90,14 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     return out;
   }
 
-  async function list(args: ListArgs): Promise<PaginatedSpectraResult> {
-    const { page, viewMode, sortColumn, sortDirection, includeCount } = args;
-    const pageSize = Math.min(Math.max(1, args.pageSize), MAX_PAGE_SIZE);
-    const root: 'objects' | 'spectra' = viewMode === 'spectra' ? 'spectra' : 'objects';
+  /** The table, tree and sort a list request reads, or the sentence that refuses it. */
+  function plan(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn'>):
+    { tree: TreeNode | null; sort: string; filters: ReturnType<typeof normalizeFilters>; root: 'objects' | 'spectra' } | { error: string } {
+    const root: 'objects' | 'spectra' = args.viewMode === 'spectra' ? 'spectra' : 'objects';
     const filters = normalizeFilters(args.filters, root);
     const objectsView = root === 'objects';
     const search = filters.search.trim();
-    if (search && filters.search_scope !== 'target_id') return listError(args, 'A snapshot has no comments to search.');
-
+    if (search && filters.search_scope !== 'target_id') return { error: 'A snapshot has no comments to search.' };
     let tree = treeOf(filterNodes(filters, root)) as TreeNode | null;
     if (search) {
       const v = containsPattern(search);
@@ -106,7 +106,16 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         : { or: [{ col: 'spectrum_id', op: 'ilike', v }, { col: 'target_id', op: 'ilike', v }] });
     }
     const sortable = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
-    const sort = sortable.has(sortColumn) ? sortColumn : objectsView ? 'object_id' : 'spectrum_id';
+    return { tree, sort: sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_id' : 'spectrum_id', filters, root };
+  }
+
+  async function list(args: ListArgs): Promise<PaginatedSpectraResult> {
+    const { page, sortDirection, includeCount } = args;
+    const pageSize = Math.min(Math.max(1, args.pageSize), MAX_PAGE_SIZE);
+    const planned = plan(args);
+    if ('error' in planned) return listError(args, planned.error);
+    const { tree, sort, filters, root } = planned;
+    const objectsView = root === 'objects';
     let rows: Row[];
     let total: number | null;
     try {
@@ -200,6 +209,40 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           num_gratings: 1,
         };
       });
+    }
+
+    // the Line S/N and Mag columns, from the lines and photometry the viewer can read
+    const wanted = measurementsWanted(filters);
+    if (wanted.lines.length || wanted.bands.length) {
+      const key = (l: Row) => (objectsView ? Number(l.object_id) : Number(l.spectrum_id));
+      const rowKeys = rows.map((r) => Number(r.id));
+      const targets = objectsView ? [] : await rowsIn(reader, 'targets', 'target_id', rows.map((s) => String(s.target_id)));
+      const objectOfTarget = new Map(targets.map((t) => [String(t.target_id), Number(t.object_id)]));
+      const objectIds = objectsView ? rowKeys : rows.map((s) => objectOfTarget.get(String(s.target_id)) ?? -1);
+      const [lineRows, matches] = await Promise.all([
+        wanted.lines.length
+          ? rowsIn(reader, 'lines', objectsView ? 'object_id' : 'spectrum_id', rowKeys, [{ col: 'line', op: 'in', v: wanted.lines }])
+          : Promise.resolve([] as Row[]),
+        wanted.bands.length ? rowsIn(reader, 'catalog_matches', 'object_id', objectIds.filter((id) => id >= 0)) : Promise.resolve([] as Row[]),
+      ]);
+      const linesByRow = new Map<number, Row[]>();
+      for (const l of lineRows) linesByRow.set(key(l), [...(linesByRow.get(key(l)) ?? []), l]);
+      // the most recent match of each object, then its bands
+      const matchOfObject = new Map<number, number>();
+      for (const m of [...matches].sort((a, b) => Number(a.id) - Number(b.id))) matchOfObject.set(Number(m.object_id), Number(m.id));
+      const bandRows = matchOfObject.size
+        ? await rowsIn(reader, 'photometry', 'match_id', [...matchOfObject.values()], [{ col: 'band', op: 'in', v: wanted.bands }])
+        : [];
+      const bandsByMatch = new Map<number, Map<string, { mag: number | null; snr: number | null }>>();
+      for (const b of bandRows) {
+        const m = bandsByMatch.get(Number(b.match_id)) ?? new Map();
+        m.set(String(b.band), { mag: num(b.mag), snr: num(b.snr) });
+        bandsByMatch.set(Number(b.match_id), m);
+      }
+      spectra = spectra.map((row, i) => ({
+        ...row,
+        ...measurementColumns(filters, bestLines(linesByRow.get(rowKeys[i]) ?? []), bandsByMatch.get(matchOfObject.get(objectIds[i]) ?? -1) ?? new Map()),
+      }));
     }
 
     const known = total !== null;
@@ -394,6 +437,36 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         rowsIn(reader, 'lines', 'spectrum_id', spectrumIds),
       ]);
       return { fits: lineFitsOf(fits, lines, 'target_id') };
+    },
+    async listFits(args, limit) {
+      const planned = plan(args);
+      if ('error' in planned) return { error: planned.error };
+      let spectra: Row[];
+      try {
+        if (planned.root === 'spectra') {
+          spectra = (await reader.query('spectra', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
+        } else {
+          const objects = (await reader.query('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
+          spectra = [...(await membersOf(objects.map((o) => Number(o.id)))).values()].flatMap((m) => m.spectra);
+        }
+      } catch (err) {
+        if (err instanceof QueryRejection) return { error: err.message };
+        throw err;
+      }
+      if (spectra.length > limit) return { files: [], total: spectra.length };
+      const paths = spectra.map((s) => String(s.fits_path));
+      const members = await archived(paths);
+      const files = paths.flatMap((p) => {
+        const m = members.get(p);
+        return m ? [{ path: p, key: m.archiveKey }] : [];
+      });
+      return { files, total: spectra.length };
+    },
+    async adjacent(name, args) {
+      const planned = plan({ ...args, viewMode: 'objects' });
+      if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };
+      const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, nameCol: 'object_id', name });
+      return n ? { prev: n.prev, next: n.next, currentIndex: n.index, total: n.total } : { prev: null, next: null, currentIndex: 0, total: 0 };
     },
     // The snapshot holds no shutters: its pages draw the live overlay, which
     // every signed-in account may read.

@@ -15,9 +15,10 @@ const WEB = path.resolve(__dirname, '../../..');
 const ENTRIES = [
   'app/api/catalog/[kind]/[tag]/[...path]/route.ts',
   'components/sources/SourceObjectPage.tsx',
-  'components/sources/ImagingBrowser.tsx',
+  'lib/server/sources/imaging.ts',
   'app/releases/[tag]/browse/layout.tsx',
   'app/releases/[tag]/browse/page.tsx',
+  'app/releases/[tag]/browse/mosaics/page.tsx',
   'app/snapshots/[tag]/layout.tsx',
   'lib/server/sources/index.ts',
 ];
@@ -105,9 +106,9 @@ describe('the server code of a release or snapshot', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('reads a release through the two query functions only', () => {
+  it('reads a release through its query functions only', () => {
     const source = modules.get(path.join(WEB, 'lib/server/sources/reader.ts')) as string;
     const calls = [...source.matchAll(/'((?:release|snapshot)_[a-z_]+)'/g)].map((m) => m[1]);
-    expect(new Set(calls)).toEqual(new Set(['release_query', 'snapshot_query', 'release_summary', 'snapshot_summary']));
+    expect(new Set(calls)).toEqual(new Set(['release_query', 'snapshot_query', 'release_summary', 'snapshot_summary', 'release_neighbors', 'snapshot_neighbors']));
   });
 });

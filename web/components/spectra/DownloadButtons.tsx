@@ -6,7 +6,8 @@ import { Download, Loader2 } from 'lucide-react';
 import type { Spectrum } from '@/lib/types';
 import { generateObjectFitsDownloadUrls } from '@/lib/actions/download';
 import { downloadFilesAsZip } from '@/lib/utils/zip-download';
-import { withDrParam } from '@/lib/fetch-json';
+import { fetchJson, withDrParam } from '@/lib/fetch-json';
+import { useCatalogSource } from '@/lib/sources/client';
 import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
 
 interface DownloadButtonsProps {
@@ -15,6 +16,7 @@ interface DownloadButtonsProps {
 }
 
 export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targetId }) => {
+  const source = useCatalogSource();
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
@@ -35,7 +37,11 @@ export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targe
       // supplies CORS) and zipping is the only reliable way to deliver multiple
       // files — sequential per-file anchor downloads get popup-blocked after the
       // first, so only one file ever saved.
-      const result = await generateObjectFitsDownloadUrls(allPaths, targetId);
+      // a release or snapshot hands out its own copies, through its own route
+      const result = source.api
+        ? await fetchJson<Awaited<ReturnType<typeof generateObjectFitsDownloadUrls>>>(
+            sourceUrl(source, `/api/download/bundle?name=${encodeURIComponent(targetId)}&${allPaths.map((p) => `path=${encodeURIComponent(p)}`).join('&')}`))
+        : await generateObjectFitsDownloadUrls(allPaths, targetId);
 
       if (result.error || !result.files) {
         setError(result.error || 'Failed to generate download URLs');

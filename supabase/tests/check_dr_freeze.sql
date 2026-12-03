@@ -821,8 +821,9 @@ DECLARE
     ['dr_exports',       $q$SELECT count(*)::text FROM dr_exports WHERE tag = 'DR-zzz'$q$]
   ];
   -- frozen (unpublished): [anon, nogrant, grantee, link, admin]. anon is
-  -- granted the release row, the manifest and the mosaic index alone (the
-  -- release pages, signed out): nothing unpublished, then the program-less rows
+  -- granted the release row, the manifest, the mosaic index and the field
+  -- record alone (the release pages, signed out): nothing unpublished, then
+  -- the program-less rows
   frozen_expected text[][] := ARRAY[
     ['0', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '6'],
@@ -832,7 +833,7 @@ DECLARE
     ['ERR', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '1'],
     ['0', '0', '0', '0', '2'],
-    ['ERR', '0', '0', '0', '3'],
+    ['0', '0', '0', '0', '3'],
     ['ERR', '0', '0', '0', '1'],
     ['ERR', '0', '0', '0', '1']
   ];
@@ -852,7 +853,8 @@ DECLARE
     ['2', '2', '2', '0', '2'],     -- published mosaics: every non-link account
     -- the field with a visible mosaic, in the release that holds the mosaic;
     -- the catalog release's two field rows (no mosaics there) are admin-only
-    ['ERR', '1', '1', '0', '3'],
+    -- (signed out too: the field record of a published release, for its public page)
+    ['1', '1', '1', '0', '3'],
     ['ERR', '1', '1', '0', '1'],     -- filter options of a visible release
     ['ERR', '0', '0', '0', '1']      -- exports: admin only
   ];

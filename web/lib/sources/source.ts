@@ -43,7 +43,7 @@ export interface CatalogSource {
 }
 
 const LIVE_CAPABILITIES: SourceCapabilities = { edit: true, bulkDownload: true, navigation: true, liveFilters: true };
-const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: false, liveFilters: false };
+const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: true, liveFilters: false };
 
 /** Same shape the database accepts for a tag. */
 const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;

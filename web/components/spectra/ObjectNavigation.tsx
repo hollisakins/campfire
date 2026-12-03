@@ -54,8 +54,7 @@ export function ObjectNavigation({
   // Server fallback only on a cache miss or at a boundary (a direction the
   // cached page cannot answer). A GET route, not a server action (#506): it
   // runs alongside the page's other reads and aborts if the user moves on.
-  // A release or snapshot walks the page it came from (the cache) and stops there.
-  const needServer = source.capabilities.navigation && cache !== null && (!cache.hit || cache.atStart || cache.atEnd);
+  const needServer = cache !== null && (!cache.hit || cache.atStart || cache.atEnd);
   const adjacent = useAdjacentObjectsQuery(targetId, filterStr, needServer);
 
   // Server answers win where they exist; the cache fills the rest (and
@@ -67,9 +66,6 @@ export function ObjectNavigation({
   const index = server && server.currentIndex > 0 ? server.currentIndex : hit?.index ?? 0;
   const total = server && server.total > 0 ? server.total : hit?.total ?? 0;
   const loading = cache === null || (needServer && adjacent.isPending);
-
-  // Nothing to walk: a release page opened directly, not from a list.
-  if (!source.capabilities.navigation && cache !== null && !cache.hit) return null;
 
   // Build navigation URLs
   const prevHref = prev

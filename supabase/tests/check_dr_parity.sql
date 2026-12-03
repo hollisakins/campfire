@@ -110,7 +110,7 @@ BEGIN
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || frozen)::regclass) THEN
       RAISE EXCEPTION 'parity: % has RLS disabled', frozen;
     END IF;
-    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') AND frozen NOT IN ('dr_nircam_images', 'dr_manifest') THEN
+    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') AND frozen NOT IN ('dr_nircam_images', 'dr_fields', 'dr_manifest') THEN
       RAISE EXCEPTION 'parity: anon can read %', frozen;
     END IF;
     IF NOT has_table_privilege('authenticated', 'public.' || frozen, 'SELECT')

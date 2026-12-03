@@ -2101,7 +2101,7 @@ CREATE POLICY "reader_select_dr_nircam_images"
          AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_nircam_images.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_fields"
-  ON dr_fields FOR SELECT TO campfire_reader
+  ON dr_fields FOR SELECT TO campfire_reader, anon
   USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
          AND EXISTS (SELECT 1 FROM public.dr_nircam_images ni
                      WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'));

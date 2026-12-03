@@ -81,7 +81,7 @@ describe('read hooks under a source', () => {
       expect(getSpectra).not.toHaveBeenCalled();
       const paths = new Set(urls.map((u) => u.slice(source.api!.length).split('?')[0]));
       expect(paths).toEqual(new Set([
-        '/spectra', '/filter-options', '/objects/lines', '/objects/near', '/metadata/programs', '/metadata/observations',
+        '/spectra', '/filter-options', '/objects/lines', '/objects/near', '/objects/adjacent', '/metadata/programs', '/metadata/observations',
         '/metadata/overview', '/metadata/programs/glass', '/spectrum/sidecars', '/spectrum', '/redshift-fit', '/line-fit',
       ]));
       // the list request spells the page, the sort and the view
@@ -91,10 +91,10 @@ describe('read hooks under a source', () => {
       for (const q of captured.filter((c) => c.enabled !== false)) expect(JSON.stringify(q.queryKey), JSON.stringify(q.queryKey)).toContain(source.key);
     });
 
-    it(`a ${source.kind} never asks for lists or the neighbours of a filtered list`, async () => {
+    it(`a ${source.kind} never asks for lists`, async () => {
       await fetched(source);
       const off = captured.filter((q) => q.enabled === false).map((q) => q.queryKey[0]);
-      expect(off).toEqual(expect.arrayContaining(['adjacentObjects', 'availableLists']));
+      expect(off).toEqual(['availableLists']);
     });
   }
 

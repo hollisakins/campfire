@@ -29,7 +29,9 @@ import { TablePagination } from '@/components/ui/TablePagination';
 import { formatDistance } from '@/lib/utils/coordinate-parser';
 import { setNavCache } from '@/lib/navigation-cache';
 import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
-import { sourceUrl } from '@/lib/sources/source';
+import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
+import { fetchJson } from '@/lib/fetch-json';
+import { downloadFilesAsZip, type ProxyFile } from '@/lib/utils/zip-download';
 import {
   ColumnVisibilityDropdown,
   useColumnVisibility,
@@ -252,6 +254,43 @@ const ViewModeTooltip: React.FC = () => {
     </div>
   );
 };
+
+/** The FITS of the filtered list of a release or snapshot, zipped in the browser. */
+function SourceFitsButton({ source, params, viewMode }: { source: CatalogSource; params?: URLSearchParams; viewMode: ViewMode }) {
+  const [state, setState] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  const run = async () => {
+    if (state.busy) return;
+    setState({ busy: true, note: null });
+    try {
+      const p = new URLSearchParams(params?.toString() ?? '');
+      p.set('view', viewMode);
+      p.delete('page');
+      p.delete('pageSize');
+      const r = await fetchJson<{ files: ProxyFile[] | null; zipFilename: string | null; error?: string }>(
+        sourceUrl(source, `/api/download/list?${p.toString()}`));
+      if (r.error || !r.files) {
+        setState({ busy: false, note: r.error ?? 'Download failed' });
+        return;
+      }
+      const out = await downloadFilesAsZip(r.files, r.zipFilename ?? 'campfire_spectra.zip', (done, n) => setState({ busy: true, note: `${done}/${n}` }));
+      setState({ busy: false, note: out.ok ? (out.failed.length ? `${out.failed.length} failed` : null) : out.error ?? 'Download failed' });
+    } catch (err) {
+      setState({ busy: false, note: err instanceof Error ? err.message : 'Download failed' });
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={run}
+      disabled={state.busy}
+      title={state.note ?? undefined}
+      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border text-text-secondary hover:text-text-primary hover:bg-card-hover disabled:opacity-60 transition-colors"
+    >
+      <Download className="w-3.5 h-3.5" />
+      {state.busy ? `FITS ${state.note ?? '…'}` : state.note ? `FITS · ${state.note}` : 'FITS'}
+    </button>
+  );
+}
 
 export const SpectraTable: React.FC<SpectraTableProps> = ({
   spectra,
@@ -1124,6 +1163,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
               CSV
             </a>
           )}
+          {source.api && total > 0 && <SourceFitsButton source={source} params={currentFilterParams} viewMode={viewMode} />}
           <ColumnVisibilityDropdown
             columns={availableColumnsForDropdown}
             visibility={columnVisibility}

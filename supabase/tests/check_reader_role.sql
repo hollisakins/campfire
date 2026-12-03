@@ -338,6 +338,11 @@ BEGIN
   SELECT count(*) INTO want FROM dr_nircam_images WHERE tag = tag_field AND deploy_status = 'published';
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_nircam_images WHERE tag = %L$q$, tag_field));
   IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_nircam_images: anon % vs frozen published %', got, want; END IF;
+  -- the field record of a release with a published mosaic of that field
+  SELECT count(*) INTO want FROM dr_fields f WHERE f.tag = tag_field
+    AND EXISTS (SELECT 1 FROM dr_nircam_images ni WHERE ni.tag = f.tag AND ni.field = f.name AND ni.deploy_status = 'published');
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_fields WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_fields: anon % vs fields with a published mosaic %', got, want; END IF;
   -- the manifest: rows no program owns, never a spectrum's
   FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
     SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_id IS NULL AND program_slug IS NULL;
@@ -349,14 +354,14 @@ BEGIN
   END IF;
   -- the frozen catalog, the options and the export ledger are not anon's
   FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
-                           'dr_photometry','dr_fields','dr_filter_options','dr_exports'] LOOP
+                           'dr_photometry','dr_filter_options','dr_exports'] LOOP
     IF pg_temp.zzz_anon_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
       RAISE EXCEPTION 'ANON %: readable', t;
     END IF;
   END LOOP;
   -- a release readers cannot see is invisible to anon
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
-  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_fields', 'dr_manifest'] LOOP
     got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
     IF got <> 0 THEN RAISE EXCEPTION 'ANON %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;

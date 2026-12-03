@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReleaseFieldPayload } from '@/lib/server/sources/imaging';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -33,6 +34,8 @@ import type {
   NircamFieldCard,
   NircamFieldSummary,
   NircamProductRow,
+  NircamImage,
+  NircamExpmap,
 } from '@/lib/types';
 import { LogIn, Loader2, ImageIcon, ExternalLink, Scissors } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
@@ -102,16 +105,58 @@ const scaleSort = (a: string, b: string): number => {
   return am - bm;
 };
 
-interface NircamFieldPageContentProps {
-  field: string;
+/** The products table's rows: the mosaics, and the exposure maps folded in. */
+function productRows(images: NircamImage[], expmaps: NircamExpmap[]): NircamProductRow[] {
+  // Merge mosaics + expmaps into the single products list. Expmaps ride as
+  // a synthetic 'exp' extension with no tile axis; their scale is the
+  // field's expmap grid (one shared WCS across every filter), not a
+  // per-product axis like a mosaic's. Each mosaic tile also carries its own
+  // full-resolution 'exp' extension (_exp.fits: EXPTIME + NEXP), so 'exp'
+  // spans both scales: per tile at the mosaic scale, field-wide coarse.
+  const mosaicRows: NircamProductRow[] = images.map(
+    (img) => ({
+      kind: 'mosaic',
+      field: img.field,
+      filter: img.filter,
+      tile: img.tile,
+      pixel_scale: img.pixel_scale,
+      extension: img.extension,
+      epoch: img.epoch ?? '',
+      file_path: img.file_path,
+      file_size: img.file_size,
+      file_size_stored: img.file_size_stored,
+    }),
+  );
+  const expmapRows: NircamProductRow[] = expmaps.map(
+    (e) => ({
+      kind: 'expmap',
+      field: e.field,
+      filter: e.filter,
+      tile: null,
+      pixel_scale: e.pixel_scale,
+      extension: 'exp',
+      file_path: e.storage_key,
+      file_size: e.file_size,
+    }),
+  );
+  return [...mosaicRows, ...expmapRows];
 }
 
-export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
+interface NircamFieldPageContentProps {
+  field: string;
+  /** A release read at its own address (/releases/<tag>/browse): everything
+   *  the page shows, loaded by the server from the release's own rows. The
+   *  page is then the release's, for anyone who may read it. */
+  release?: ReleaseFieldPayload;
+}
+
+export function NircamFieldPageContent({ field, release }: NircamFieldPageContentProps) {
   const { user, loading: authLoading } = useAuth();
   // Release browsing: the summary and the mosaic list come from the frozen
   // rows; images, exposure maps and downloads are the release's archived
   // copies (P6c-2); the map bridge, cutouts and the download script are live-only.
-  const drTag = useDrTag();
+  const urlTag = useDrTag();
+  const drTag = release?.tag ?? urlTag;
   const readOnly = drTag !== null;
 
   const [summary, setSummary] = useState<NircamFieldSummary | null>(null);
@@ -138,8 +183,13 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
         { signal },
       ),
   });
-  const releases = releasesQuery.data?.releases ?? [];
-  const browsed = drTag ? releases.find((r) => r.tag === drTag) ?? null : null;
+  const releases = useMemo(() => releasesQuery.data?.releases ?? [], [releasesQuery.data]);
+  const browsed = useMemo(
+    () => (drTag
+      ? releases.find((r) => r.tag === drTag) ?? (release ? { ...release.release, doi: null, files: null } : null)
+      : null),
+    [drTag, releases, release],
+  );
   const scriptRelease = useMemo(
     () =>
       drTag && browsed
@@ -167,6 +217,16 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   // stale response: a slower field-A reply resolving after field-B must not
   // overwrite B's rendered state (claude-review on #379).
   useEffect(() => {
+    // a release at its own address arrives loaded
+    if (release) {
+      loadedField.current = field;
+      setSummary(release.summary);
+      setFieldImages(release.fieldImages);
+      setProducts(productRows(release.images, release.expmaps));
+      setError(null);
+      setLoading(false);
+      return;
+    }
     if (authLoading) return;
     let stale = false;
 
@@ -200,39 +260,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       setAllFields(fieldsRes.error ? [] : fieldsRes.fields);
       setFieldImages(imagesUrlsRes);
 
-      // Merge mosaics + expmaps into the single products list. Expmaps ride as
-      // a synthetic 'exp' extension with no tile axis; their scale is the
-      // field's expmap grid (one shared WCS across every filter), not a
-      // per-product axis like a mosaic's. Each mosaic tile also carries its own
-      // full-resolution 'exp' extension (_exp.fits: EXPTIME + NEXP), so 'exp'
-      // spans both scales: per tile at the mosaic scale, field-wide coarse.
-      const mosaicRows: NircamProductRow[] = (imagesRes.error ? [] : imagesRes.images).map(
-        (img) => ({
-          kind: 'mosaic',
-          field: img.field,
-          filter: img.filter,
-          tile: img.tile,
-          pixel_scale: img.pixel_scale,
-          extension: img.extension,
-          epoch: img.epoch ?? '',
-          file_path: img.file_path,
-          file_size: img.file_size,
-          file_size_stored: img.file_size_stored,
-        }),
-      );
-      const expmapRows: NircamProductRow[] = (expmapsRes.error ? [] : expmapsRes.expmaps).map(
-        (e) => ({
-          kind: 'expmap',
-          field: e.field,
-          filter: e.filter,
-          tile: null,
-          pixel_scale: e.pixel_scale,
-          extension: 'exp',
-          file_path: e.storage_key,
-          file_size: e.file_size,
-        }),
-      );
-      setProducts([...mosaicRows, ...expmapRows]);
+      setProducts(productRows(imagesRes.error ? [] : imagesRes.images, expmapsRes.error ? [] : expmapsRes.expmaps));
       if (imagesRes.error) setError(imagesRes.error);
 
       // Filters covered by a FitsGL dataset enable the per-row map View; a
@@ -261,7 +289,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     };
     // drTag: switching between two releases of one field keeps `readOnly`
     // true, and the rows, previews and downloadable set are the release's.
-  }, [authLoading, field, user, readOnly, drTag]);
+  }, [authLoading, field, user, readOnly, drTag, release]);
 
   const handleSelectionChange = useCallback((selected: NircamProductRow[]) => {
     setSelectedProducts(selected);
@@ -300,7 +328,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   }, [selectedProducts, fieldImages.downloadable]);
 
   // Show login prompt if not authenticated
-  if (!authLoading && !user) {
+  if (!release && !authLoading && !user) {
     return (
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs
@@ -340,18 +368,27 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   return (
     <div className="container mx-auto px-4 py-8">
       <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRCam', href: '/nircam' },   // the field list is always live
-          { label: displayName },
-        ]}
+        items={release
+          ? [
+              { label: 'CAMPFIRE', href: '/' },
+              { label: 'Releases', href: '/releases' },
+              { label: release.tag, href: `/releases/${encodeURIComponent(release.tag)}` },
+              { label: displayName },
+            ]
+          : [
+              { label: 'CAMPFIRE', href: '/' },
+              { label: 'NIRCam', href: '/nircam' },   // the field list is always live
+              { label: displayName },
+            ]}
         className="mb-6"
       />
 
       {/* Field selector — top-left, above the field header */}
-      <div className="mb-4">
-        <FieldSelectorDropdown fields={allFields} current={field} />
-      </div>
+      {!release && (
+        <div className="mb-4">
+          <FieldSelectorDropdown fields={allFields} current={field} />
+        </div>
+      )}
 
       {/* Loading State */}
       {loading && (
@@ -575,7 +612,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             // versioned names; only files the release holds archived.
             scriptRelease && (
               <div className="mb-4">
-                <CurlScriptGenerator selectedImages={releaseSelection} release={scriptRelease} />
+                <CurlScriptGenerator selectedImages={releaseSelection} release={scriptRelease} publicUrls={release?.downloads} />
               </div>
             )
           )}
@@ -589,6 +626,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             <NircamTable
               products={products}
               downloadable={fieldImages.downloadable ?? null}
+              downloads={release?.downloads}
               changedIn={readOnly ? releasesQuery.data?.changedIn ?? null : null}
               version={browsed?.version_label ?? null}
               filters={filters}

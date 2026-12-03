@@ -333,3 +333,72 @@ fi
 
   return out;
 }
+
+/**
+ * The script for a published release's files: each is fetched from its
+ * public address (`urls`: storage key -> address, absolute or a site path),
+ * so it needs no account, key or token. Same resume rule as the keyed
+ * script: finished files are skipped, partial ones (*.part) continue.
+ */
+export function buildPublicDownloadScript(
+  rows: NircamProductRow[],
+  urls: Record<string, string>,
+  origin: string,
+  opts: { now?: Date; release?: { tag: string; version: string | null; label?: string } | null } = {},
+): string {
+  const held = rows.filter((r) => urls[r.file_path]);
+  if (held.length === 0) return '';
+  const now = opts.now ?? new Date();
+  const base = origin.replace(/\/+$/, '');
+  const release = opts.release ?? null;
+  const totalBytes = held.reduce((sum, r) => sum + transferBytes(r), 0);
+  const lines = held.map((r) => {
+    const u = urls[r.file_path];
+    return `fetch ${shellQuote(u.startsWith('/') ? `${base}${u}` : u)} ${shellQuote(`${r.field}/${localFilename(r, release?.version)}`)}`;
+  });
+  return `#!/bin/bash
+# CAMPFIRE NIRCam data download
+# Generated: ${now.toISOString()}${release ? `\n# Release: ${release.label ?? release.tag} (a fixed set of files; names carry the version)` : ''}
+# Files: ${held.length}
+# Total size: ${formatFileSize(totalBytes)}
+#
+# Run: bash ${NIRCAM_DOWNLOAD_SCRIPT_FILENAME}
+# Re-run to resume: finished files are skipped, partial ones (*.part) continue
+# where they stopped. No account is needed.
+
+set -u
+
+OUT_DIR="\${CAMPFIRE_DOWNLOAD_DIR:-nircam_data}"
+ATTEMPTS=5
+TOTAL=${held.length}
+n=0
+failed=0
+
+# fetch <url> <path under OUT_DIR>
+fetch() {
+  local url="$1" out="$OUT_DIR/$2" try=0
+  n=$((n + 1))
+  if [ -f "$out" ]; then
+    echo "[$n/$TOTAL] have $2"
+    return 0
+  fi
+  mkdir -p "$(dirname "$out")"
+  while [ "$try" -lt "$ATTEMPTS" ]; do
+    try=$((try + 1))
+    echo "[$n/$TOTAL] $2"
+    if curl -fL --retry 3 -C - -o "$out.part" "$url"; then
+      mv "$out.part" "$out"
+      return 0
+    fi
+    sleep $((try * 2))
+  done
+  echo "failed: $2" >&2
+  failed=$((failed + 1))
+}
+
+${lines.join('\n')}
+
+echo "done: $((TOTAL - failed)) of $TOTAL files in $OUT_DIR"
+[ "$failed" -eq 0 ]
+`;
+}

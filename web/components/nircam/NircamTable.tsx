@@ -13,7 +13,7 @@ import {
   ColumnDef,
 } from '@tanstack/react-table';
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
-import { useDrTag } from '@/lib/dr/client';
+import { useReadOnly } from '@/lib/sources/client';
 import type { NircamProductRow } from '@/lib/types';
 import type { NircamFilterOptions } from './NircamFilterBar';
 import { Card } from '@/components/ui/Card';
@@ -43,6 +43,8 @@ interface NircamTableProps {
   /** Under a release: storage key -> version of the release the file last
    *  changed in. Null = no "Changed in" column (the live page). */
   changedIn?: Record<string, string> | null;
+  /** A release read at its own address: storage key -> the file's public address. */
+  downloads?: Record<string, string>;
   /** The version of the release being browsed (marks files it changed). */
   version?: string | null;
   onSelectionChange?: (selected: NircamProductRow[]) => void;
@@ -109,11 +111,11 @@ const compareTiles = (a: string | null, b: string | null): number => {
 // Per-row FITS download: authorizes + presigns the key server-side (routed by
 // product kind), then navigates the browser to the credential-free proxy URL.
 // Text-glyph action per the design (↓ FITS), not an icon button.
-const DownloadCell: React.FC<{ row: NircamProductRow; downloadable: string[] | null }> = ({ row, downloadable }) => {
+const DownloadCell: React.FC<{ row: NircamProductRow; downloadable: string[] | null; href?: string }> = ({ row, downloadable, href }) => {
   const [busy, setBusy] = useState(false);
   // Under a release only members the release holds archived are offered;
   // the actions then hand out the archived copies (P6c-2).
-  const readOnly = useDrTag() !== null;
+  const readOnly = useReadOnly();
   const offered = !readOnly || (downloadable?.includes(row.file_path) ?? false);
 
   const handleDownload = async () => {
@@ -141,6 +143,20 @@ const DownloadCell: React.FC<{ row: NircamProductRow; downloadable: string[] | n
   };
 
   if (!offered) return null;
+  // a published release's file has a public address: a plain link
+  if (href) {
+    return (
+      <a
+        href={href}
+        download={row.file_path.split('/').pop() || row.file_path}
+        title="Download FITS"
+        className="group/act inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-2 transition-colors"
+      >
+        <span className="font-mono text-text-tertiary group-hover/act:text-primary">↓</span>
+        <span>FITS</span>
+      </a>
+    );
+  }
   return (
     <button
       type="button"
@@ -162,7 +178,7 @@ export const NircamTable: React.FC<NircamTableProps> = ({
   quicklooks,
   manifests,
   viewableFilters,
-  onSelectionChange, downloadable, changedIn, version,
+  onSelectionChange, downloadable, changedIn, version, downloads,
 }) => {
   const [sorting, setSorting] = useState<SortingState>([
     { id: 'filter', desc: false },
@@ -413,13 +429,13 @@ export const NircamTable: React.FC<NircamTableProps> = ({
                   <span>View</span>
                 </Link>
               )}
-              <DownloadCell row={p} downloadable={downloadable ?? null} />
+              <DownloadCell row={p} downloadable={downloadable ?? null} href={downloads?.[p.file_path]} />
             </div>
           );
         },
       },
     ],
-    [thumbnails, quicklooks, manifests, viewableFilters, hasNamedEpochs, downloadable, changedIn, version]
+    [thumbnails, quicklooks, manifests, viewableFilters, hasNamedEpochs, downloadable, changedIn, version, downloads]
   );
 
   const table = useReactTable({

@@ -120,6 +120,17 @@ programs they may read).
   new adapter. Nothing reachable from there may read a live catalog table:
   `isolation.test.ts` walks the imports, and `lib/hooks/source-reads.test.tsx`
   holds the hooks to the source's routes.
+- **Parity.** A release or snapshot page offers every read feature its live
+  page has (cutouts, slit overlays, previous / next, measurement columns,
+  downloads, exports): leave out only what writes. A feature the live page
+  gains is added to the adapters in the same change; a gap is a defect, not
+  scope. An imaging release's browser is the field page itself
+  (`/releases/<tag>/browse/mosaics`), loaded by the server from the release's
+  own rows (`lib/server/sources/imaging.ts`).
+- Cutouts on a release or snapshot page are asked for by position
+  (`/api/tile-thumbnail?field&ra&dec`), which needs no account and renders
+  public imagery only; never name a live catalog row there. A release draws
+  its own shutters (its `shutters` table); a snapshot draws the live overlay.
 - A snapshot object's counts, programs and gratings are recomputed from the
   member rows the viewer can read (`workspace1.ts`), as on the live object
   page: the stored aggregates cover every program.

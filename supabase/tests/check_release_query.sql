@@ -170,6 +170,19 @@ BEGIN
        <> (SELECT jsonb_agg(r ORDER BY ord) FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'objects', NULL, 'object_name', 'asc', 6) -> 'rows') WITH ORDINALITY AS t(r, ord) WHERE ord IN (3, 4)) THEN
     RAISE EXCEPTION 'an offset does not continue the same order';
   END IF;
+  -- previous / next: the neighbours of a row in the same order release_query walks
+  q := public.release_neighbors('DR-zzz-rq', 'objects', NULL, 'object_name', 'asc', 'object_name', 'C');
+  IF q <> '{"prev": "B", "next": "D", "index": 3, "total": 6}'::jsonb THEN RAISE EXCEPTION 'neighbors: %', q; END IF;
+  q := public.release_neighbors('DR-zzz-rq', 'objects', '{"col": "redshift", "op": "not_null"}', 'redshift', 'desc', 'object_name', 'F');
+  IF q ->> 'prev' IS NOT NULL OR (q ->> 'index')::int <> 1 OR (q ->> 'total')::int <> 4 THEN RAISE EXCEPTION 'neighbors under a filter: %', q; END IF;
+  IF public.release_neighbors('DR-zzz-rq', 'objects', '{"col": "redshift", "op": "not_null"}', NULL, 'asc', 'object_name', 'C') IS NOT NULL
+     OR public.release_neighbors('no-such-tag', 'objects', NULL, NULL, 'asc', 'object_name', 'A') IS NOT NULL
+     OR pg_temp.zzz_as('anon', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'object_name', 'A') ->> 'next'$q$) <> 'B'
+     OR pg_temp.zzz_as('anon', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'redshift', 'A')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR has_function_privilege('anon', 'public.dr_schema_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.snapshot_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'neighbors: a row outside the filter, an unknown tag, a non-name column or a signed-out snapshot call answered';
+  END IF;
   -- the summary the portal's menus and program pages read: public, counted from the release's own tables
   q := public.release_summary('DR-zzz-rq');
   IF (q -> 'totals' ->> 'n_objects')::int <> 6

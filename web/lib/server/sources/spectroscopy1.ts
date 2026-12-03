@@ -9,7 +9,8 @@ import type { NearbyObject } from '@/app/api/objects/near/route';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
 import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum, SpectrumTarget } from '@/lib/types';
 import {
-  MAX_PAGE_SIZE, containsPattern, filterOptionsOf, listError, num, rowsIn, separationDeg, str, strings,
+  MAX_PAGE_SIZE, bestLines, containsPattern, filterOptionsOf, listError, magnitudeOf, measurementColumns, measurementsWanted, num, rowsIn,
+  separationDeg, str, strings,
   type CatalogAdapter, type ListArgs, type ObjectPayload, type SidecarKind,
 } from './adapter';
 import { QueryRejection, type Row, type SchemaReader } from './reader';
@@ -107,19 +108,18 @@ function and(...nodes: (TreeNode | null)[]): TreeNode | null {
 }
 
 export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
-  async function list(args: ListArgs): Promise<PaginatedSpectraResult> {
-    const { page, viewMode, sortColumn, sortDirection, includeCount } = args;
-    const pageSize = Math.min(Math.max(1, args.pageSize), MAX_PAGE_SIZE);
-    const root: 'objects' | 'spectra' = viewMode === 'spectra' ? 'spectra' : 'objects';
+  /** The table, tree and sort a list request reads, or the sentence that refuses it. */
+  function plan(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn'>):
+    { table: 'objects' | 'spectra'; tree: TreeNode | null; sort: string; filters: ReturnType<typeof normalizeFilters>; root: 'objects' | 'spectra' } | { error: string } {
+    const root: 'objects' | 'spectra' = args.viewMode === 'spectra' ? 'spectra' : 'objects';
     const filters = normalizeFilters(args.filters, root);
     const objectsView = root === 'objects';
-
     let tree: TreeNode | null;
     try {
       if (filters.search.trim() && filters.search_scope !== 'target_id') throw new UnsupportedFilter('A release has no comments to search.');
       tree = releaseTree(treeOf(filterNodes(filters, root)) as TreeNode | null, root);
     } catch (err) {
-      if (err instanceof UnsupportedFilter) return listError(args, err.message);
+      if (err instanceof UnsupportedFilter) return { error: err.message };
       throw err;
     }
     const search = filters.search.trim();
@@ -130,9 +130,17 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         ? { or: [{ col: 'object_name', op: 'ilike', v }, { exists: 'spectra', where: [onSpectrum] }] }
         : { or: [{ col: 'object_name', op: 'ilike', v }, onSpectrum] });
     }
-
     const sortMap = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
-    const sort = sortMap[sortColumn] ?? (objectsView ? 'object_name' : 'spectrum_name');
+    return { table: root, tree, sort: sortMap[args.sortColumn] ?? (objectsView ? 'object_name' : 'spectrum_name'), filters, root };
+  }
+
+  async function list(args: ListArgs): Promise<PaginatedSpectraResult> {
+    const { page, sortDirection, includeCount } = args;
+    const pageSize = Math.min(Math.max(1, args.pageSize), MAX_PAGE_SIZE);
+    const planned = plan(args);
+    if ('error' in planned) return listError(args, planned.error);
+    const { tree, sort, filters, root } = planned;
+    const objectsView = root === 'objects';
     let rows: Row[];
     let total: number | null;
     try {
@@ -216,6 +224,38 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
           num_gratings: 1,
         };
       });
+    }
+
+    // the Line S/N and Mag columns of the page's rows, from the release's own lines and photometry
+    const wanted = measurementsWanted(filters);
+    if (wanted.lines.length || wanted.bands.length) {
+      const objectIds = objectsView ? rows.map((o) => Number(o.object_id)) : rows.map((s) => Number(s.object_id));
+      const members = objectsView && wanted.lines.length ? await rowsIn(reader, 'spectra', 'object_id', objectIds) : rows;
+      const spectrumObject = new Map(members.map((m) => [Number(m.spectrum_id), Number(m.object_id)]));
+      const [lineRows, matches] = await Promise.all([
+        wanted.lines.length
+          ? rowsIn(reader, 'lines', 'spectrum_id', [...spectrumObject.keys()], [{ col: 'line', op: 'in', v: wanted.lines }])
+          : Promise.resolve([] as Row[]),
+        wanted.bands.length ? rowsIn(reader, 'photometry', 'object_id', objectIds) : Promise.resolve([] as Row[]),
+      ]);
+      const groupKey = (l: Row) => (objectsView ? spectrumObject.get(Number(l.spectrum_id)) : Number(l.spectrum_id));
+      const linesByRow = new Map<number, Row[]>();
+      for (const l of lineRows) {
+        const k = groupKey(l);
+        if (k !== undefined) linesByRow.set(k, [...(linesByRow.get(k) ?? []), l]);
+      }
+      const bandsByObject = new Map<number, Map<string, { mag: number | null; snr: number | null }>>();
+      for (const m of [...matches].sort((a, b) => Number(a.match_id) - Number(b.match_id))) {
+        const unit = str(m.flux_unit) ?? 'uJy';
+        bandsByObject.set(Number(m.object_id), new Map(wanted.bands.map((b) => {
+          const flux = num(m[`${b.toLowerCase()}_flux`]);
+          return [b, unit === 'uJy' ? magnitudeOf(flux, num(m[`${b.toLowerCase()}_flux_err`])) : { mag: null, snr: null }];
+        })));
+      }
+      spectra = spectra.map((row, i) => ({
+        ...row,
+        ...measurementColumns(filters, bestLines(linesByRow.get(objectsView ? objectIds[i] : Number(rows[i].spectrum_id)) ?? []), bandsByObject.get(objectIds[i]) ?? new Map()),
+      }));
     }
 
     const known = total !== null;
@@ -359,6 +399,37 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         rowsIn(reader, 'lines', 'spectrum_id', spectrumIds),
       ]);
       return { fits: lineFitsOf(fits, lines, 'target_name') };
+    },
+    async listFits(args, limit) {
+      const planned = plan(args);
+      if ('error' in planned) return { error: planned.error };
+      let spectra: Row[];
+      try {
+        if (planned.root === 'spectra') {
+          spectra = (await reader.query('spectra', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
+        } else {
+          // the spectra of the listed objects: counted before any file is looked up
+          const objects = (await reader.query('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
+          spectra = await rowsIn(reader, 'spectra', 'object_id', objects.map((o) => Number(o.object_id)));
+        }
+      } catch (err) {
+        if (err instanceof QueryRejection) return { error: err.message };
+        throw err;
+      }
+      if (spectra.length > limit) return { files: [], total: spectra.length };
+      const byName = await spectrumFiles(spectra.map((s) => String(s.spectrum_name)));
+      const files = spectra.flatMap((s) => {
+        const f = byName.get(String(s.spectrum_name));
+        const url = str(f?.fits?.url);
+        return url ? [{ path: fitsPathOf(s, f), url }] : [];
+      });
+      return { files, total: spectra.length };
+    },
+    async adjacent(name, args) {
+      const planned = plan({ ...args, viewMode: 'objects' });
+      if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };
+      const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, nameCol: 'object_name', name });
+      return n ? { prev: n.prev, next: n.next, currentIndex: n.index, total: n.total } : { prev: null, next: null, currentIndex: 0, total: 0 };
     },
     async shutters(field, ra, dec, radiusArcsec) {
       let rows: Row[];

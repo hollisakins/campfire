@@ -42,7 +42,7 @@ BEGIN
     -- the release pages, signed out: SELECT under the reader's rule
     -- (check_reader_role.sql, 4b), the public registry of releases, and
     -- nothing else
-    AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_manifest',
+    AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_fields', 'dr_manifest',
                                                            'releases'));    -- the public registry view (check_dr_index.sql)
   IF n > 0 THEN
     RAISE EXCEPTION 'LINT 2: anon holds privileges on % relation grant(s) in public: %', n, bad;
@@ -65,7 +65,7 @@ BEGIN
     -- public and the same for every reader: the catalog functions a
     -- signed-out visitor calls
     -- (check_release_query.sql)
-    AND p.proname NOT IN ('release_query', 'release_summary')
+    AND p.proname NOT IN ('release_query', 'release_summary', 'release_neighbors')
     AND (has_function_privilege('anon', p.oid, 'EXECUTE')
          OR EXISTS (SELECT 1 FROM unnest(p.proacl) a WHERE a::text LIKE '=X/%'));
   IF n > 0 THEN

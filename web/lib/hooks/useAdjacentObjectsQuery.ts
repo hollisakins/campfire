@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/fetch-json';
 import { useDrTag } from '@/lib/dr/client';
-import { useCatalogSource } from '@/lib/sources/client';
+import { useSourceReads } from '@/lib/sources/client';
 import type { AdjacentObjectsResponse } from '@/app/api/objects/adjacent/route';
 
 /**
@@ -16,17 +16,18 @@ import type { AdjacentObjectsResponse } from '@/app/api/objects/adjacent/route';
  */
 export function useAdjacentObjectsQuery(objectId: string, filterStr: string, enabled = true) {
   const dr = useDrTag();
-  // only the live catalog walks a filtered list
-  const live = useCatalogSource().capabilities.navigation;
+  const { source, key, get } = useSourceReads();
   return useQuery<AdjacentObjectsResponse>({
-    queryKey: ['adjacentObjects', objectId, filterStr, dr ?? 'live'],
+    queryKey: ['adjacentObjects', objectId, filterStr, key],
     queryFn: ({ signal }) =>
-      fetchJson<AdjacentObjectsResponse>(
-        `/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`,
-        // `filterStr` is the page's own parameter string and already carries ?dr=
-        { signal, dr: filterStr.includes('dr=') ? null : dr },
-      ),
-    enabled: enabled && live,
+      source.api
+        ? get<AdjacentObjectsResponse>(`/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`, { signal })
+        : fetchJson<AdjacentObjectsResponse>(
+            `/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`,
+            // `filterStr` is the page's own parameter string and already carries ?dr=
+            { signal, dr: filterStr.includes('dr=') ? null : dr },
+          ),
+    enabled,
     staleTime: 60 * 1000,
   });
 }
