@@ -65,6 +65,7 @@ export async function GET(request: NextRequest) {
       .from('programs')
       .select('slug, program_name, pi_name, is_public')
       .in('slug', accessibleProgramSlugs)
+      .is('retired_at', null)
       .order('slug');
 
     if (programsError) {

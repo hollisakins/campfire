@@ -39,7 +39,9 @@ export async function GET() {
   const { supabase, access } = principal;
 
   try {
-    const { data: allPrograms, error: programsError } = await supabase.from('programs').select('*');
+    // Retired programs (renamed or removed) have no data left to filter on.
+    const { data: allPrograms, error: programsError } = await supabase
+      .from('programs').select('*').is('retired_at', null);
     if (programsError) {
       console.error('Error fetching programs:', programsError);
       return Response.json({ ...EMPTY, error: programsError.message } satisfies FilterOptionsResult, { headers: NO_STORE });
