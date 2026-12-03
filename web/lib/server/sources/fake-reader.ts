@@ -72,7 +72,7 @@ export function fakeReader(
     const all = tables[table];
     if (!all) throw new Error(`fake reader: no table ${table}`);
     let rows = all.filter((r) => matches(r, options.tree, table, tables, joins));
-    if (options.sort) {
+    if (options.sort && !options.sort.includes(':')) {
       const s = options.sort;
       const dir = options.direction === 'desc' ? -1 : 1;
       rows = [...rows].sort((a, b) => {

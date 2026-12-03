@@ -4,6 +4,7 @@ import { distanceReferenceOf, filterNodes, normalizeFilters } from '@/lib/catalo
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import { deriveSibling } from '@/lib/layout';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
+import { measurementSort } from '@/lib/actions/spectra-types';
 import { cdnFrontBase } from '@/lib/server/cdn-front';
 import { archivedMember, canonicalOrNull, releaseFrontUrls, type ReleaseMember } from '@/lib/server/dr-files';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
@@ -106,7 +107,17 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         : { or: [{ col: 'spectrum_id', op: 'ilike', v }, { col: 'target_id', op: 'ilike', v }] });
     }
     const sortable = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
-    return { tree, sort: sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_id' : 'spectrum_id', filters, root };
+    // a measurement column sorts by the row's related lines or photometry (those the viewer can read)
+    const wanted = measurementSort(args.sortColumn)
+      ?? (args.sortColumn === 'line_snr' && filters.line ? { kind: 'line_snr' as const, key: filters.line }
+        : (args.sortColumn === 'band_mag' || args.sortColumn === 'band_snr') && filters.band ? { kind: args.sortColumn, key: filters.band } : null);
+    let sort: string = sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_id' : 'spectrum_id';
+    if (wanted && /^[A-Za-z0-9_.+-]{1,60}$/.test(wanted.key)) {
+      if (wanted.kind === 'line_snr') sort = `max:lines.snr:line=${wanted.key}`;
+      else if (wanted.kind === 'band_mag') sort = `min:photometry.mag:band=${wanted.key}`;
+      else sort = `max:photometry.snr:band=${wanted.key}`;
+    }
+    return { tree, sort, filters, root };
   }
 
   async function list(args: ListArgs): Promise<PaginatedSpectraResult> {

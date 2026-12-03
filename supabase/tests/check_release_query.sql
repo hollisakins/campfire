@@ -183,6 +183,26 @@ BEGIN
      OR has_function_privilege('anon', 'public.snapshot_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'neighbors: a row outside the filter, an unknown tag, a non-name column or a signed-out snapshot call answered';
   END IF;
+  -- a sort by a related table's value: the best Halpha S/N of each object's lines, missing last
+  q := public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.snr:line=Halpha', 'desc', 6);
+  IF (q -> 'rows' -> 0 ->> 'object_name') <> 'D' OR (q -> 'rows' -> 1 ->> 'object_name') <> 'A' OR jsonb_array_length(q -> 'rows') <> 6 THEN
+    RAISE EXCEPTION 'sort by a related value: %', (SELECT string_agg(r ->> 'object_name', ',') FROM jsonb_array_elements(q -> 'rows') r);
+  END IF;
+  IF public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.snr:line=Halpha', 'desc', 2) -> 'next' <> 'null'::jsonb
+     OR (public.release_neighbors('DR-zzz-rq', 'objects', NULL, 'max:lines.snr:line=Halpha', 'desc', 'object_name', 'A') ->> 'prev') <> 'D' THEN
+    RAISE EXCEPTION 'a related-value sort hands out a cursor, or its neighbours disagree with its order';
+  END IF;
+  FOREACH got IN ARRAY ARRAY[
+    $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.line')::text$q$,
+    $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:pg_class.oid')::text$q$,
+    $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.snr:snr=1')::text$q$,
+    $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.snr); DROP TABLE dr_releases; --')::text$q$,
+    $q$SELECT public.release_query('DR-zzz-rq', 'lines', NULL, 'max:photometry.snr')::text$q$,
+    $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.snr:line=Halpha', 'asc', 2, '{"s": 1, "k": [1]}')::text$q$]
+  LOOP
+    want := pg_temp.zzz_as('authenticated', got);
+    IF want NOT LIKE 'ERR 22023:%' THEN RAISE EXCEPTION 'expected a 22023 refusal for %, got %', got, left(want, 120); END IF;
+  END LOOP;
   -- the summary the portal's menus and program pages read: public, counted from the release's own tables
   q := public.release_summary('DR-zzz-rq');
   IF (q -> 'totals' ->> 'n_objects')::int <> 6

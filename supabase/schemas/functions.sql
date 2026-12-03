@@ -15882,6 +15882,64 @@ REVOKE ALL ON FUNCTION public.dr_query_schema_listed(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_query_schema_listed(text) TO authenticated, service_role;
 
 
+-- The ORDER BY expression of a sort over a sealed schema's table (alias r):
+-- a column of the table, or the largest / smallest value of a column of a
+-- related table among the row's related rows, optionally those with one
+-- value of a text column:
+--   'redshift'                         r.redshift
+--   'max:lines.snr:line=Halpha'        the best Halpha S/N of the row's lines
+--   'min:photometry.mag:band=f444w'    its brightest f444w magnitude
+--   'max:photometry.f444w_flux/f444w_flux_err'   the largest ratio of two columns
+-- The related table joins as an exists node does (release_query_correlations).
+-- Returns {expr, column}: column is the table's own column, or NULL for a
+-- related value (which a keyset cursor cannot continue: offset paging only).
+CREATE OR REPLACE FUNCTION public.dr_schema_sort_sql(p_schema text, p_table text, p_sort text)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  wl jsonb := public.release_query_whitelist(p_schema);
+  m text[];
+  v_tmpl text;
+BEGIN
+  IF p_sort !~ ':' THEN
+    IF wl -> p_table ->> p_sort IS NULL OR wl -> p_table ->> p_sort NOT IN ('num', 'int', 'text', 'bool', 'bits', 'ts') THEN
+      RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, p_sort);
+    END IF;
+    RETURN jsonb_build_object('expr', format('r.%I', p_sort), 'column', p_sort);
+  END IF;
+  m := regexp_match(p_sort, '^(max|min):([a-z_]+)\.([a-z0-9_]+)(?:/([a-z0-9_]+))?(?::([a-z0-9_]+)=(.{1,100}))?$');
+  IF m IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: not a sort: %s', left(p_sort, 80));
+  END IF;
+  IF wl -> m[2] ->> m[3] IS NULL OR wl -> m[2] ->> m[3] NOT IN ('num', 'int') THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s.%s is not a number to sort by', m[2], m[3]);
+  END IF;
+  IF m[4] IS NOT NULL AND (wl -> m[2] ->> m[4] IS NULL OR wl -> m[2] ->> m[4] NOT IN ('num', 'int')) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s.%s is not a number to divide by', m[2], m[4]);
+  END IF;
+  IF m[5] IS NOT NULL AND wl -> m[2] ->> m[5] IS DISTINCT FROM 'text' THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s.%s is not a text column', m[2], m[5]);
+  END IF;
+  v_tmpl := public.release_query_correlations(p_schema) -> p_table ->> m[2];
+  IF v_tmpl IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s has no %s to sort by', p_table, m[2]);
+  END IF;
+  v_tmpl := replace(replace(v_tmpl, '{c}', 's0'), '{p}', 'r');
+  v_tmpl := regexp_replace(v_tmpl, '\{T:([a-z_]+)\}', format('%I', p_schema) || '.\1', 'g');
+  RETURN jsonb_build_object(
+    'expr', format('(SELECT %s(s0.%I%s) FROM %s%s)', m[1], m[3],
+                   CASE WHEN m[4] IS NULL THEN '' ELSE format(' / NULLIF(s0.%I, 0)', m[4]) END, v_tmpl,
+                   CASE WHEN m[5] IS NULL THEN '' ELSE format(' AND s0.%I = %L', m[5], m[6]) END),
+    'column', NULL);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_schema_sort_sql(text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_schema_sort_sql(text, text, text) TO authenticated, service_role;
+
+
 -- dr_schema_query: the query both entry points run, over one table of one
 -- sealed schema. SECURITY INVOKER: called from release_query it reads as that
 -- function's owner (a release has no row rules); called from snapshot_query
@@ -15903,6 +15961,9 @@ DECLARE
   v_keytypes text[];
   v_sort text;
   v_sort_type text;
+  v_sort_expr text;
+  v_sort_col text;
+  v_plan jsonb;
   v_desc boolean := lower(COALESCE(p_direction, 'asc')) = 'desc';
   v_where text := 'true';
   v_page text := 'true';
@@ -15945,10 +16006,10 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: table %s has no key to page by', p_table);
   END IF;
   v_sort := COALESCE(NULLIF(p_sort, ''), v_key[1]);
-  v_sort_type := cols ->> v_sort;
-  IF v_sort_type IS NULL OR v_sort_type NOT IN ('num', 'int', 'text', 'bool', 'bits', 'ts') THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, v_sort);
-  END IF;
+  v_plan := public.dr_schema_sort_sql(p_schema, p_table, v_sort);
+  v_sort_expr := v_plan ->> 'expr';
+  v_sort_col := v_plan ->> 'column';      -- NULL: a related table's value
+  v_sort_type := cols ->> v_sort_col;
 
   IF p_tree IS NOT NULL AND p_tree <> 'null'::jsonb THEN
     IF jsonb_typeof(p_tree) <> 'object' OR length(p_tree::text) > 20000 THEN
@@ -15959,10 +16020,13 @@ BEGIN
   END IF;
 
   v_keyrow := (SELECT string_agg(format('r.%I', k), ', ' ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord));
-  v_order := format('r.%I %s NULLS LAST, %s', v_sort, CASE WHEN v_desc THEN 'DESC' ELSE 'ASC' END, v_keyrow);
+  v_order := format('%s %s NULLS LAST, %s', v_sort_expr, CASE WHEN v_desc THEN 'DESC' ELSE 'ASC' END, v_keyrow);
 
   -- the page after a cursor {"s": <sort value or null>, "k": [key values]}
   IF p_after IS NOT NULL AND p_after <> 'null'::jsonb THEN
+    IF v_sort_col IS NULL THEN
+      RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: a sort by a related value pages by offset, not by cursor';
+    END IF;
     IF jsonb_typeof(p_after) <> 'object' OR jsonb_typeof(p_after -> 'k') IS DISTINCT FROM 'array'
        OR jsonb_array_length(p_after -> 'k') <> array_length(v_key, 1) THEN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: not a cursor of this query';
@@ -15974,10 +16038,10 @@ BEGIN
     END LOOP;
     v_s := p_after -> 's';
     IF v_s IS NULL OR jsonb_typeof(v_s) = 'null' THEN
-      v_page := format('(r.%I IS NULL AND (%s) > (%s))', v_sort, v_keyrow, v_keylit);
+      v_page := format('(r.%I IS NULL AND (%s) > (%s))', v_sort_col, v_keyrow, v_keylit);
     ELSE
       v_page := format('(r.%1$I %2$s %3$s OR (r.%1$I = %3$s AND (%4$s) > (%5$s)) OR r.%1$I IS NULL)',
-                       v_sort, CASE WHEN v_desc THEN '<' ELSE '>' END,
+                       v_sort_col, CASE WHEN v_desc THEN '<' ELSE '>' END,
                        public.catalog_query_literal(v_s, CASE v_sort_type WHEN 'bits' THEN 'int' ELSE v_sort_type END),
                        v_keyrow, v_keylit);
     END IF;
@@ -15995,7 +16059,7 @@ BEGIN
   END IF;
   RETURN jsonb_build_object(
     'rows', v_rows,
-    'next', CASE WHEN v_more THEN jsonb_build_object('s', v_last -> v_sort,
+    'next', CASE WHEN v_more AND v_sort_col IS NOT NULL THEN jsonb_build_object('s', v_last -> v_sort_col,
                                                       'k', (SELECT jsonb_agg(v_last -> k ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord))) END,
     'total', v_total);
 EXCEPTION
@@ -16133,9 +16197,6 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: table %s has no key to page by', p_table);
   END IF;
   v_sort := COALESCE(NULLIF(p_sort, ''), v_key[1]);
-  IF cols ->> v_sort IS NULL OR cols ->> v_sort NOT IN ('num', 'int', 'text', 'bool', 'bits', 'ts') THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, v_sort);
-  END IF;
   IF p_tree IS NOT NULL AND p_tree <> 'null'::jsonb THEN
     IF jsonb_typeof(p_tree) <> 'object' OR length(p_tree::text) > 20000 THEN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: the tree is a JSON object of at most 20 kB';
@@ -16143,7 +16204,7 @@ BEGIN
     v_where := public.catalog_query_node_sql(CASE WHEN p_tree ? 'and' OR p_tree ? 'or' THEN p_tree - 'v' ELSE p_tree END,
                                              p_table, 'r', 'rel:' || p_schema, 0, 1, NULL);
   END IF;
-  v_order := format('r.%I %s NULLS LAST, %s', v_sort, CASE WHEN lower(COALESCE(p_direction, 'asc')) = 'desc' THEN 'DESC' ELSE 'ASC' END,
+  v_order := format('%s %s NULLS LAST, %s', public.dr_schema_sort_sql(p_schema, p_table, v_sort) ->> 'expr', CASE WHEN lower(COALESCE(p_direction, 'asc')) = 'desc' THEN 'DESC' ELSE 'ASC' END,
                     (SELECT string_agg(format('r.%I', k), ', ' ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord)));
   EXECUTE format(
     'SELECT jsonb_build_object(''prev'', q.prev, ''next'', q.next, ''index'', q.n, ''total'', q.total) FROM ('

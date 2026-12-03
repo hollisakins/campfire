@@ -309,3 +309,31 @@ describe('the measurement columns and the bulk files of a release list', () => {
     expect(tooMany).toEqual({ files: [], total: 3 });
   });
 });
+
+describe('sorting by a measurement', () => {
+  it('a release sorts by its lines and photometry; a magnitude is its flux, reversed', async () => {
+    const reader = fakeReader('release', goldenTables(GOLDEN));
+    const a = spectroscopy1(reader);
+    const sorts = async (sortColumn: string, sortDirection: 'asc' | 'desc') => {
+      reader.calls.length = 0;
+      await a.list({ ...list, viewMode: 'objects', sortColumn: sortColumn as never, sortDirection });
+      const c = reader.calls.find((x) => x.table === 'objects')!;
+      return [c.options.sort, c.options.direction];
+    };
+    expect(await sorts('line_snr:Halpha', 'desc')).toEqual(['max:lines.snr:line=Halpha', 'desc']);
+    expect(await sorts('band_mag:f444w', 'asc')).toEqual(['max:photometry.f444w_flux', 'desc']);
+    expect(await sorts('band_snr:F444W', 'desc')).toEqual(['max:photometry.f444w_flux/f444w_flux_err', 'desc']);
+    // a key that is not a plain name never reaches the query
+    expect(await sorts("line_snr:x'; drop", 'asc')).toEqual(['object_name', 'asc']);
+  });
+
+  it('a snapshot sorts by the long tables', async () => {
+    const reader = fakeReader('snapshot', { objects: [], targets: [], spectra: [], programs: [] });
+    const a = workspace1(reader);
+    await a.list({ ...list, viewMode: 'objects', sortColumn: 'band_mag:f444w' as never, sortDirection: 'asc' });
+    expect(reader.calls[0].options).toMatchObject({ sort: 'min:photometry.mag:band=f444w', direction: 'asc' });
+    reader.calls.length = 0;
+    await a.list({ ...list, viewMode: 'spectra', sortColumn: 'line_snr:Halpha' as never, sortDirection: 'desc' });
+    expect(reader.calls[0].options).toMatchObject({ sort: 'max:lines.snr:line=Halpha', direction: 'desc' });
+  });
+});

@@ -51,6 +51,11 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const source = useCatalogSource();
   const links = useCatalogLinks();
   const readOnly = useReadOnly();
+  // a snapshot draws the live shutters: only those of the members this viewer sees here
+  const snapshotTargets = useMemo(
+    () => (source.kind === 'snapshot' ? object.member_targets.map((m) => m.target_id) : undefined),
+    [source.kind, object.member_targets],
+  );
   const plottable = useMemo(() => (readOnly ? new Set(releaseFiles?.plottable ?? []) : null), [readOnly, releaseFiles]);
   const downloadable = useMemo(() => (readOnly ? new Set(releaseFiles?.downloadable ?? []) : null), [readOnly, releaseFiles]);
   // Local override so the "Mark as reviewed" action in the StalenessBadge can
@@ -281,6 +286,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               field={object.field}
               linkToMap={source.capabilities.edit ? { field: object.field, ra: object.ra, dec: object.dec } : undefined}
               memberColors={cutoutMemberColors}
+              onlyTargets={snapshotTargets}
             />
           </div>
           <div className="hidden lg:block">

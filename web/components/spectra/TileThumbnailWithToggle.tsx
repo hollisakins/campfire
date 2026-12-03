@@ -27,6 +27,8 @@ interface TileThumbnailWithToggleProps {
   };
   /** Map of target_id → hex color for multi-target shutter coloring */
   memberColors?: Record<string, string>;
+  /** Draw only these targets' shutters. */
+  onlyTargets?: string[];
 }
 
 /**
@@ -44,6 +46,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
   field,
   linkToMap,
   memberColors,
+  onlyTargets,
 }) => {
   // a release draws its own shutters for anyone; the live overlay needs an account
   const source = useCatalogSource();
@@ -57,9 +60,15 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
     setDownloading(true);
     try {
       // a release: the region file of its own shutters, formatted here
-      const result = source.kind === 'release'
-        ? await fetchJson<NearbyShuttersResponse>(sourceUrl(source, `/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field)}&fov=${fov}`))
-            .then((r) => ({ text: formatDs9Region(r.shutters, targetId), filename: `${targetId}_shutters.reg`, error: undefined as string | undefined }))
+      // (a snapshot: the live shutters of the members shown on the page)
+      const own = source.kind !== 'live';
+      const path = `/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field)}&fov=${fov}`;
+      const result = own
+        ? await fetchJson<NearbyShuttersResponse>(source.kind === 'release' ? sourceUrl(source, path) : path)
+            .then((r) => ({
+              text: formatDs9Region(onlyTargets ? r.shutters.filter((s) => onlyTargets.includes(s.object_id)) : r.shutters, targetId),
+              filename: `${targetId}_shutters.reg`, error: undefined as string | undefined,
+            }))
         : await generateShutterRegion(targetId, fov);
       if (result.error || !result.text || !result.filename) {
         console.error('Region download failed:', result.error);
@@ -93,6 +102,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
         field={field}
         linkToMap={linkToMap}
         memberColors={memberColors}
+        onlyTargets={onlyTargets}
       />
       {live && (
       <div className="flex items-center gap-3">
