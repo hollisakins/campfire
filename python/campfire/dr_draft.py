@@ -92,6 +92,37 @@ def public_programs(client, tag: str) -> list[dict]:
     return out
 
 
+def program_tables(client, tag: str) -> tuple[list[dict], list[dict]]:
+    """The rows of a NIRSpec release's ``programs`` and ``observations``
+    tables (``dr_tables.json``): the program and observation records of the
+    release's public spectra, as they are when the bundle is built. Public
+    programs only, like everything the bundle holds; rows in key order."""
+    spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
+    proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
+    program_of: dict[str, str] = {}      # observation -> program, as the release's spectra have it
+    for s in spectra:
+        if s.get('program_slug') and s.get('program_slug') not in proprietary and s.get('observation'):
+            program_of.setdefault(s['observation'], s['program_slug'])
+    slugs = {s['program_slug'] for s in spectra if s.get('program_slug') and s['program_slug'] not in proprietary}
+    record = {o['name']: o for o in _all(client, 'observations', 'name,field,jwst_program_id,pointings')}
+    observations = []
+    for name in sorted(program_of):
+        o = record.get(name) or {}
+        pointings = o.get('pointings')
+        observations.append({'name': name, 'program_slug': program_of[name], 'field': o.get('field'),
+                             'jwst_program_id': o.get('jwst_program_id'),
+                             'n_pointings': len(pointings) if isinstance(pointings, list) else None})
+    known = {p['slug']: p for p in _all(client, 'programs', 'slug,program_name,pi_name,cycle,description')}
+    programs = []
+    for slug in sorted(slugs):
+        p = known.get(slug) or {}
+        programs.append({'slug': slug, 'program_name': p.get('program_name'), 'pi_name': p.get('pi_name'),
+                         'cycle': p.get('cycle'), 'description': p.get('description'),
+                         'jwst_program_ids': sorted({o['jwst_program_id'] for o in observations
+                                                     if o['program_slug'] == slug and o['jwst_program_id'] is not None})})
+    return programs, observations
+
+
 def _n(v) -> str:
     return '—' if v is None else f"{int(v):,}"
 

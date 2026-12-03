@@ -100,6 +100,20 @@
       "fits_sha256": "sha256:5aa3fdf64b6bf808a22d8d43e0d32b5db7485734c6b6da19eaf18028b13e306e",
       "rows": 4,
       "sha256": "sha256:8fbeda07de7fdccc8402171425a6c29ccf679f54ec08cb73136aced939b49427"
+    },
+    {
+      "file": "tables/programs.ecsv",
+      "fits": "tables/programs.fits",
+      "fits_sha256": "sha256:42bb79d5e4a6f36c11f570cd2b15ce9508134340b7ded124cb5f3a89589242e5",
+      "rows": 3,
+      "sha256": "sha256:11285f7c6000a3d676f2f35ddc5498fc252624c88b4d8e00b8f90d757da21d8f"
+    },
+    {
+      "file": "tables/observations.ecsv",
+      "fits": "tables/observations.fits",
+      "fits_sha256": "sha256:89c4d58329826efdf238a374909835ec32a0b79088f2cd361176033db0082e87",
+      "rows": 3,
+      "sha256": "sha256:fddd17f1206d99cb50815b945cf171abc2c6b52822eab50a29a2a3b83a92e78d"
     }
   ],
   "tag": "nirspec-v0.1",

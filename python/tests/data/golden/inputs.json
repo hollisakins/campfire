@@ -2486,28 +2486,54 @@
    ],
    "observations": [
     {
+     "field": "a2744",
      "jwst_program_id": 3073,
-     "name": "castellano3073_p10"
+     "name": "castellano3073_p10",
+     "pointings": [
+      {
+       "msametid": 1
+      },
+      {
+       "msametid": 2
+      }
+     ]
     },
     {
+     "field": "egs",
      "jwst_program_id": 1345,
-     "name": "ceers2"
+     "name": "ceers2",
+     "pointings": [
+      {
+       "msametid": 1
+      }
+     ]
     },
     {
+     "field": "goods-n",
      "jwst_program_id": 1871,
-     "name": "go1871"
+     "name": "go1871",
+     "pointings": null
     }
    ],
    "programs": [
     {
+     "cycle": 2,
+     "description": null,
+     "pi_name": "M. Castellano",
      "program_name": "GO3073",
      "slug": "castellano3073"
     },
     {
+     "cycle": 1,
+     "description": "The Cosmic Evolution Early Release Science survey.",
+     "pi_name": "S. Finkelstein",
      "program_name": "CEERS",
      "slug": "ceers"
     },
     {
+     "cycle": 1,
+     "description": null,
+     "pi_name": null,
      "program_name": "GO 1871",
      "slug": "go_1871"
     }

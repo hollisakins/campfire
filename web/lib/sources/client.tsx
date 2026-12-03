@@ -87,5 +87,26 @@ export function useCatalogLinks(): {
   }, [source, dr]);
 }
 
+/**
+ * The breadcrumbs that lead to the source's list page: the catalog for the
+ * live one, the release (and its browser) otherwise. `here` leaves the last
+ * one unlinked (the list page itself).
+ */
+export function useSourceCrumbs(here = false): { label: string; href?: string }[] {
+  const source = useCatalogSource();
+  const links = useCatalogLinks();
+  return React.useMemo(() => {
+    const list = here ? undefined : links.list();
+    if (source.kind === 'live') return [{ label: 'CAMPFIRE', href: '/' }, { label: 'NIRSpec', href: list }];
+    const tag = source.tag ?? '';
+    return [
+      { label: 'CAMPFIRE', href: '/' },
+      { label: 'Releases', href: '/releases' },
+      { label: tag, href: `/releases/${encodeURIComponent(tag)}` },
+      { label: source.kind === 'snapshot' ? 'All programs' : 'Browse', href: list },
+    ];
+  }, [source, links, here]);
+}
+
 export { LIVE_SOURCE };
 export type { CatalogSource };

@@ -31,7 +31,11 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
     assert all(str(u).startswith('https://download.campfire-jwst.org/public/') for u in files['url'])
     assert len(set(files['path'])) == len(files) and not any(files['sha256'].mask) if hasattr(files['sha256'], 'mask') else True
     if model == 'spectroscopy':
-        assert set(read) == {'objects', 'spectra', 'line_fits', 'lines', 'photometry', 'files'}
+        assert set(read) == {'objects', 'spectra', 'line_fits', 'lines', 'photometry', 'programs', 'observations', 'files'}
+        # every program and observation a spectrum names has its row
+        assert set(read['spectra']['program_slug']) == set(read['programs']['program_slug'])
+        assert set(read['spectra']['observation']) == set(read['observations']['observation'])
+        assert set(read['observations']['program_slug']) <= set(read['programs']['program_slug'])
         objects, spectra = read['objects'], read['spectra']
         assert (len(objects), len(spectra), len(read['line_fits'])) == (3, 4, 3)
         # the joins a reader makes hold: spectra -> objects, fits and lines -> spectra, files -> spectra

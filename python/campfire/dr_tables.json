@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs and observations have none either: the bundle builds their rows from the program and observation records of the release's public spectra (dr_draft.program_tables). python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -9,6 +9,8 @@
     "line_fits",
     "lines",
     "photometry",
+    "programs",
+    "observations",
     "manifest"
    ]
   },
@@ -909,6 +911,92 @@
     }
    ]
   }
+ },
+ "programs": {
+  "name": "programs",
+  "description": "One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.",
+  "key": [
+   "program_slug"
+  ],
+  "columns": [
+   {
+    "name": "program_slug",
+    "from": "slug",
+    "type": "string",
+    "unit": null,
+    "description": "CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it."
+   },
+   {
+    "name": "program_name",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the program."
+   },
+   {
+    "name": "pi_name",
+    "type": "string",
+    "unit": null,
+    "description": "Principal investigator(s) of the program."
+   },
+   {
+    "name": "cycle",
+    "type": "int64",
+    "unit": null,
+    "description": "JWST cycle of the program."
+   },
+   {
+    "name": "jwst_program_ids",
+    "type": "list",
+    "unit": null,
+    "description": "JWST program numbers (STScI) of the program's observations in the release."
+   },
+   {
+    "name": "description",
+    "type": "string",
+    "unit": null,
+    "description": "Short description of the program."
+   }
+  ]
+ },
+ "observations": {
+  "name": "observations",
+  "description": "One row per observation with a spectrum in the release: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.",
+  "key": [
+   "observation"
+  ],
+  "columns": [
+   {
+    "name": "observation",
+    "from": "name",
+    "type": "string",
+    "unit": null,
+    "description": "CAMPFIRE identifier of the observation: the key of this table. spectra.observation refers to it."
+   },
+   {
+    "name": "program_slug",
+    "type": "string",
+    "unit": null,
+    "description": "Program of the observation (programs.program_slug)."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field the observation is in."
+   },
+   {
+    "name": "jwst_program_id",
+    "type": "int64",
+    "unit": null,
+    "description": "JWST program number (STScI) of the observation."
+   },
+   {
+    "name": "n_pointings",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of MSA pointings of the observation."
+   }
+  ]
  },
  "manifest": {
   "name": "files",

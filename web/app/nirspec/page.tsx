@@ -21,7 +21,8 @@ import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { useSpectraQuery } from '@/lib/hooks/useSpectraQuery';
 import { useFilterOptionsQuery } from '@/lib/hooks/useFilterOptionsQuery';
 import { useDrTag } from '@/lib/dr/client';
-import { useCatalogSource, useSourceAccess } from '@/lib/sources/client';
+import Link from 'next/link';
+import { useCatalogLinks, useCatalogSource, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import { activeBandsOf, activeLinesOf, distanceReferenceOf, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
 import { rerootConditions } from '@/lib/catalog-query/vocabulary';
 import { DR_PARAM } from '@/lib/dr/tag';
@@ -38,14 +39,8 @@ function SpectraPageContent() {
   // release or its snapshot when the page is mounted under their addresses.
   const source = useCatalogSource();
   const access = useSourceAccess();
-  const crumbs = source.kind === 'live'
-    ? [{ label: 'CAMPFIRE', href: '/' }, { label: 'NIRSpec' }]
-    : [
-        { label: 'CAMPFIRE', href: '/' },
-        { label: 'Releases', href: '/releases' },
-        { label: source.tag ?? '', href: `/releases/${encodeURIComponent(source.tag ?? '')}` },
-        { label: source.kind === 'snapshot' ? 'Snapshot' : 'Browse' },
-      ];
+  const crumbs = useSourceCrumbs(true);
+  const links = useCatalogLinks();
   const withTag = (params: URLSearchParams) => {
     if (drTag) params.set(DR_PARAM, drTag);
     return params;
@@ -231,6 +226,12 @@ function SpectraPageContent() {
           </p>
         </div>
         {!drTag && source.capabilities.edit && <PinnedObjectsBucket />}
+        {/* the live catalog's metadata is in the navigation; a release's is reached from here */}
+        {source.kind !== 'live' && (
+          <Link href={links.metadata()} className="text-sm text-primary hover:underline whitespace-nowrap">
+            Programs and observations
+          </Link>
+        )}
       </div>
 
       {/* Filter Bar */}

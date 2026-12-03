@@ -206,3 +206,26 @@ describe('the program and observation pages, from a source summary', () => {
     expect(overviewOf(summary)).toMatchObject({ n_programs: 2, n_observations: 2, n_pointings: 2, n_spectra: 17, latest_deployed_at: null });
   });
 });
+
+describe('the filtered list as CSV', () => {
+  it('writes every page of the list the adapter gives, quoted where needed', async () => {
+    const { exportList, listCsv } = await import('./export');
+    const tables = goldenTables(GOLDEN);
+    const adapter = spectroscopy1(fakeReader('release', tables, { 'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id) }));
+    const out = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'asc', viewMode: 'objects' });
+    if ('error' in out) throw new Error(out.error);
+    const lines = out.csv.trim().split('\n');
+    expect(lines[0]).toBe('object_id,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time,photo_z');
+    expect(lines).toHaveLength(tables.objects.length + 1);
+    expect(out.rows).toBe(tables.objects.length);
+    expect(lines.slice(1).map((l) => l.split(',')[0]).sort()).toEqual(tables.objects.map((o) => String(o.object_name)).sort());
+    const spectra = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'spectrum_id', sortDirection: 'asc', viewMode: 'spectra' });
+    if ('error' in spectra) throw new Error(spectra.error);
+    expect(spectra.csv.split('\n')[0].startsWith('spectrum_id,target_id,object_id,program,')).toBe(true);
+    expect(spectra.rows).toBe(tables.spectra.length);
+    // a filter the source cannot evaluate is an error, not an empty file
+    expect(await exportList(adapter, { filters: { ...DEFAULT_FILTERS, list_ids: [1] }, sortColumn: 'object_id', sortDirection: 'asc', viewMode: 'objects' }))
+      .toEqual({ error: expect.stringMatching(/lists/) });
+    expect(listCsv([{ target_id: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,,');
+  });
+});

@@ -891,6 +891,92 @@
     ]
    }
   },
+  "programs": {
+   "name": "programs",
+   "description": "One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.",
+   "key": [
+    "program_slug"
+   ],
+   "columns": [
+    {
+     "name": "program_slug",
+     "from": "slug",
+     "type": "string",
+     "unit": null,
+     "description": "CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it."
+    },
+    {
+     "name": "program_name",
+     "type": "string",
+     "unit": null,
+     "description": "Name of the program."
+    },
+    {
+     "name": "pi_name",
+     "type": "string",
+     "unit": null,
+     "description": "Principal investigator(s) of the program."
+    },
+    {
+     "name": "cycle",
+     "type": "int64",
+     "unit": null,
+     "description": "JWST cycle of the program."
+    },
+    {
+     "name": "jwst_program_ids",
+     "type": "list",
+     "unit": null,
+     "description": "JWST program numbers (STScI) of the program's observations in the release."
+    },
+    {
+     "name": "description",
+     "type": "string",
+     "unit": null,
+     "description": "Short description of the program."
+    }
+   ]
+  },
+  "observations": {
+   "name": "observations",
+   "description": "One row per observation with a spectrum in the release: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.",
+   "key": [
+    "observation"
+   ],
+   "columns": [
+    {
+     "name": "observation",
+     "from": "name",
+     "type": "string",
+     "unit": null,
+     "description": "CAMPFIRE identifier of the observation: the key of this table. spectra.observation refers to it."
+    },
+    {
+     "name": "program_slug",
+     "type": "string",
+     "unit": null,
+     "description": "Program of the observation (programs.program_slug)."
+    },
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field the observation is in."
+    },
+    {
+     "name": "jwst_program_id",
+     "type": "int64",
+     "unit": null,
+     "description": "JWST program number (STScI) of the observation."
+    },
+    {
+     "name": "n_pointings",
+     "type": "int64",
+     "unit": null,
+     "description": "Number of MSA pointings of the observation."
+    }
+   ]
+  },
   "files": {
    "name": "files",
    "description": "One row per file of the release: where it is, how large, and the sha256 that verifies it.",

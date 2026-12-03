@@ -11,7 +11,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { MarkdownRenderer } from '@/components/docs';
 import { useProgramDetailQuery } from '@/lib/hooks/useProgramsQuery';
 import { LogIn, Telescope, ExternalLink, ArrowRight, AlertCircle, ChevronRight, ChevronDown, Download } from 'lucide-react';
-import { useCatalogLinks, useSourceAccess } from '@/lib/sources/client';
+import { useCatalogLinks, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import { pointingsToCsv, pointingsToDs9, flattenPointings, downloadBlob } from '@/lib/pointings';
 import { ProvenanceCell } from '@/components/metadata/ProvenanceCell';
 import type { Pointing } from '@/lib/types';
@@ -36,6 +36,7 @@ export default function ProgramDetailPage() {
   const programSlug = params.slug as string;
   const access = useSourceAccess();
   const links = useCatalogLinks();
+  const crumbs = useSourceCrumbs();
   const METADATA_HREF = links.metadata();
   const { data, isLoading } = useProgramDetailQuery(programSlug, access.enabled);
   const program = data?.program ?? null;
@@ -79,12 +80,7 @@ export default function ProgramDetailPage() {
 
   const breadcrumbs = (label: string) => (
     <Breadcrumbs
-      items={[
-        { label: 'CAMPFIRE', href: '/' },
-        { label: 'NIRSpec', href: links.list() },
-        { label: 'Metadata', href: METADATA_HREF },
-        { label },
-      ]}
+      items={[...crumbs, { label: 'Metadata', href: METADATA_HREF }, { label }]}
       className="mb-6"
     />
   );

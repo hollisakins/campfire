@@ -4,6 +4,7 @@ import { openCatalog, type OpenCatalog } from '@/lib/server/sources';
 import {
   filterOptionsOf, observationStatsOf, observationsOf, overviewOf, programsOf, type SidecarKind,
 } from '@/lib/server/sources/adapter';
+import { exportList } from '@/lib/server/sources/export';
 import { SourceNotFound } from '@/lib/server/sources/reader';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
 import { NO_FRONT } from '@/lib/spectrum-sidecars';
@@ -22,6 +23,7 @@ export const runtime = 'nodejs';
  * only changes its prefix:
  *
  *   spectra                       the list page (filters, sort, page as the page URL carries them)
+ *   export                        the same list, every page, as CSV (a snapshot's is the reader's own)
  *   filter-options                programs, fields, observations, bands
  *   objects/lines?spectra=        emission-line fits of some spectra
  *   objects/near?ra&dec&radius    nearby objects
@@ -75,6 +77,19 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
         includeCount: q.get('count') !== '0',
       });
       return json(result);
+    }
+    case 'export': {
+      const viewMode = parseViewModeFromURL(q);
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
+      const out = await exportList(adapter, { filters: parseFiltersFromURL(q, rootOf(viewMode)), sortColumn, sortDirection, viewMode });
+      if ('error' in out) return fail(400, out.error);
+      return new Response(out.csv, {
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="campfire-${catalog.tag}-${catalog.kind === 'snapshot' ? 'snapshot-' : ''}${viewMode}.csv"`,
+          'Cache-Control': 'private, no-store',
+        },
+      });
     }
     case 'filter-options':
       return json(filterOptionsOf(await reader.summary()), LONG);

@@ -134,7 +134,7 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
 /** The tables a release may carry, in the order they are listed (`python/campfire/dr_tables.json`). */
 const TABLES: [string, string][] = [
   ['objects', 'Objects'], ['spectra', 'Spectra'], ['line_fits', 'Line fits'], ['lines', 'Emission lines'],
-  ['photometry', 'Photometry'], ['files', 'File list'],
+  ['photometry', 'Photometry'], ['programs', 'Programs'], ['observations', 'Observations'], ['files', 'File list'],
 ];
 
 /** The release's tables, one line each, downloaded as ECSV (/api/dr/table). */

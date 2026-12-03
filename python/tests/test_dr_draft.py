@@ -40,6 +40,21 @@ def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
     assert 'NIRCam / COSMOS: Release v1.3' in text            # named by its label, never the bare tag
 
 
+def test_the_program_and_observation_tables_hold_the_public_programs_only():
+    client = _client()
+    client.tables['observations'][0].update(field='cosmos', pointings=[{'msametid': 1}, {'msametid': 2}])
+    client.tables['programs'][0].update(pi_name='T. Treu', cycle=1)
+    programs, observations = dr_draft.program_tables(client, 'nirspec-v1.0')
+    # the proprietary program (ember) and its observations are in neither table
+    assert [p['slug'] for p in programs] == ['glass', 'jades']
+    assert [o['name'] for o in observations] == ['obs1', 'obs2', 'obs3']
+    assert programs[0] == {'slug': 'glass', 'program_name': 'GLASS', 'pi_name': 'T. Treu', 'cycle': 1, 'description': None,
+                           'jwst_program_ids': [1324, 3073]}
+    assert observations[0] == {'name': 'obs1', 'program_slug': 'glass', 'field': 'cosmos', 'jwst_program_id': 1324, 'n_pointings': 2}
+    # a record the config no longer has still gets its row, from what the spectra say
+    assert observations[2] == {'name': 'obs3', 'program_slug': 'jades', 'field': None, 'jwst_program_id': 1210, 'n_pointings': None}
+
+
 def test_a_nirspec_draft_lists_programs_observations_and_photometry_in_words():
     text = dr_draft.draft_page(_client(), NIRSPEC)
     assert '3 spectra of 2 objects from **2 programs** and 3 observations.' in text

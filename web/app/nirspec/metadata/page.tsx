@@ -20,7 +20,7 @@ import {
   useDatabaseOverviewQuery,
 } from '@/lib/hooks/useProgramsQuery';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
-import { useCatalogLinks, useSourceAccess } from '@/lib/sources/client';
+import { useCatalogLinks, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import { useDrTag } from '@/lib/dr/client';
 import { DR_PARAM } from '@/lib/dr/tag';
 import {
@@ -129,7 +129,7 @@ function MetadataPageContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const access = useSourceAccess();
-  const links = useCatalogLinks();
+  const crumbs = useSourceCrumbs();
   const enabled = access.enabled;
   // Under a release both tabs show the release's frozen rows (the overview
   // RPCs switch on the browsed tag).
@@ -194,11 +194,7 @@ function MetadataPageContent() {
     return (
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs
-          items={[
-            { label: 'CAMPFIRE', href: '/' },
-            { label: 'NIRSpec', href: links.list() },
-            { label: 'Metadata' },
-          ]}
+          items={[...crumbs, { label: 'Metadata' }]}
           className="mb-6"
         />
         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -226,11 +222,7 @@ function MetadataPageContent() {
   return (
     <div className="container mx-auto px-4 py-8">
       <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRSpec', href: links.list() },
-          { label: 'Metadata' },
-        ]}
+        items={[...crumbs, { label: 'Metadata' }]}
         className="mb-6"
       />
 

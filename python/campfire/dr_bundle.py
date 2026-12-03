@@ -49,7 +49,7 @@ from datetime import datetime, timezone
 
 from .cite import release_citation
 from .dr import release_label
-from .dr_draft import public_programs
+from .dr_draft import program_tables, public_programs
 from .dr_ecsv import (data_model_json, data_model_markdown, data_model_version, derived_tables, parse_json_lines,
                       table_name, to_ecsv, undocumented)
 from .dr_fits import to_fits
@@ -343,6 +343,13 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
                                  'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
                                  'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     tables = [x for t in tables for x in (t, *t.pop('derived'))]
+    if not release.get('field'):      # who observed what: the programs and observations of the release's spectra
+        for name, rows in zip(('programs', 'observations'), program_tables(client, tag)):
+            meta = {'release': tag, 'table': name, 'data_model': model}
+            ecsv, fits_bytes = to_ecsv(name, rows, meta).encode('utf-8'), to_fits(name, rows, meta)
+            tables.append({'stream': name, 'name': f'tables/{name}.ecsv', 'ecsv': ecsv, 'fits': fits_bytes, 'rows': len(rows),
+                           'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
+                           'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     cite = release_citation(release)
     programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {

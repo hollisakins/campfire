@@ -203,6 +203,35 @@ Key: `match_id`.
 | `<band>_flux` | float64 |  | Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement. |
 | `<band>_flux_err` | float64 |  | Uncertainty of the band's flux. |
 
+## programs
+
+One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.
+
+Key: `program_slug`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `program_slug` | string |  | CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it. |
+| `program_name` | string |  | Name of the program. |
+| `pi_name` | string |  | Principal investigator(s) of the program. |
+| `cycle` | int64 |  | JWST cycle of the program. |
+| `jwst_program_ids` | string (list) |  | JWST program numbers (STScI) of the program's observations in the release. |
+| `description` | string |  | Short description of the program. |
+
+## observations
+
+One row per observation with a spectrum in the release: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.
+
+Key: `observation`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `observation` | string |  | CAMPFIRE identifier of the observation: the key of this table. spectra.observation refers to it. |
+| `program_slug` | string |  | Program of the observation (programs.program_slug). |
+| `field` | string |  | Field the observation is in. |
+| `jwst_program_id` | int64 |  | JWST program number (STScI) of the observation. |
+| `n_pointings` | int64 |  | Number of MSA pointings of the observation. |
+
 ## files
 
 One row per file of the release: where it is, how large, and the sha256 that verifies it.

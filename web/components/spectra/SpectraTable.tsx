@@ -12,7 +12,7 @@ import {
   ColumnDef,
   VisibilityState,
 } from '@tanstack/react-table';
-import { ArrowUpDown, ArrowUp, ArrowDown, ScanEye, HelpCircle } from 'lucide-react';
+import { ArrowUpDown, ArrowUp, ArrowDown, Download, ScanEye, HelpCircle } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { SpectrumTarget, QUALITY_LABELS } from '@/lib/types';
 import { TileThumbnail } from './TileThumbnail';
@@ -28,7 +28,8 @@ import { Card } from '@/components/ui/Card';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { formatDistance } from '@/lib/utils/coordinate-parser';
 import { setNavCache } from '@/lib/navigation-cache';
-import { useCatalogLinks, useReadOnly } from '@/lib/sources/client';
+import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
+import { sourceUrl } from '@/lib/sources/source';
 import {
   ColumnVisibilityDropdown,
   useColumnVisibility,
@@ -278,6 +279,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
   // Release browsing (P6c-1): pins, inspection and bulk downloads are live-only.
   const readOnly = useReadOnly();
   const links = useCatalogLinks();
+  const source = useCatalogSource();
   const canInspect = !!(user && userProfile?.can_inspect) && !readOnly;
   const isSpectraMode = viewMode === 'spectra';
   const isObjectsMode = viewMode === 'objects';
@@ -1102,6 +1104,23 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
               viewMode={viewMode}
               loading={loading}
             />
+          )}
+          {/* a release or snapshot: the filtered list as CSV (a snapshot's is the reader's own rows) */}
+          {source.api && total > 0 && (
+            <a
+              href={sourceUrl(source, `/api/export?${(() => {
+                const p = new URLSearchParams(currentFilterParams?.toString() ?? '');
+                p.set('view', viewMode);
+                p.delete('page');
+                p.delete('pageSize');
+                return p.toString();
+              })()}`)}
+              download
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border text-text-secondary hover:text-text-primary hover:bg-card-hover transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </a>
           )}
           <ColumnVisibilityDropdown
             columns={availableColumnsForDropdown}
