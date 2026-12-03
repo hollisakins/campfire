@@ -31,6 +31,7 @@ export const runtime = 'nodejs';
  *   objects/adjacent?id=          the previous and next object in the filtered, sorted list
  *   catalog-query/count           how many rows a filter state selects
  *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
+ *   photometry-pz?object_id=      the P(z) curve and best-fit template of an object
  *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
@@ -129,6 +130,12 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const field = q.get('field');
       if (!field || ![ra, dec, fov].every(Number.isFinite) || fov <= 0 || fov > 60) return fail(400, 'ra, dec, field and fov (arcsec, at most 60) are required');
       return json({ shutters: await adapter.shutters(field, ra, dec, fov) }, LONG);
+    }
+    case 'photometry-pz': {
+      const name = q.get('object_id');
+      if (!name) return fail(400, 'Missing object_id parameter');
+      const curve = await adapter.pz(name);
+      return curve ? json(curve, LONG) : fail(404, 'Not found');
     }
     case 'spectrum/sidecars': {
       const p = q.get('path');

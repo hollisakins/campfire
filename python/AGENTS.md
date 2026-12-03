@@ -123,6 +123,12 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   description and an explicit `unit` (`null` when dimensionless); a test and
   the bundle build fail otherwise. Changing what a column means, a key, or a
   table's row grain is a new data-model version, not an edit.
+- Five tables of a spectroscopy release have no export stream: `programs`,
+  `observations`, `shutters`, `photometry_bands` and `photometry_pz` are built
+  when the bundle is built, from the records and P(z) files of the release's
+  public rows (`dr_draft.program_tables`, `dr_draft.shutter_rows`,
+  `dr_pz.py`). P(z) files themselves are not release members: the table
+  carries the curve and template, resampled.
 - `tests/data/golden/<model>/` is a tiny release of each data model as files,
   built by the real builder (`tests/golden.py`). A test fails when the builder
   no longer makes those bytes: after a deliberate change to what a release's

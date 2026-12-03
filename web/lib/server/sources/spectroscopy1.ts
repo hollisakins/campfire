@@ -376,7 +376,16 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         downloads[path] = fits;
       }
     }
-    return { object: header, photometry: photometryOf(matches.rows[0]), sidecars, plottable, downloadable, downloads };
+    // the wavelength of each band, from the release's band table (an older release has none: no SED)
+    let bandRows: Row[] = [];
+    if (matches.rows[0]) {
+      try {
+        bandRows = await reader.all('photometry_bands', { col: 'catalog_name', op: 'eq', v: String(matches.rows[0].catalog_name) });
+      } catch (err) {
+        if (!(err instanceof QueryRejection)) throw err;
+      }
+    }
+    return { object: header, photometry: photometryOf(matches.rows[0], bandRows), sidecars, plottable, downloadable, downloads };
   }
 
   /** The spectrum a release path names, with its files. */
@@ -439,6 +448,30 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         return url ? [{ path: fitsPathOf(s, f), url }] : [];
       });
       return { files, total: spectra.length };
+    },
+    async pz(name) {
+      let rows: Row[];
+      try {
+        rows = (await reader.query('photometry_pz', { tree: { col: 'object_name', op: 'eq', v: name }, sort: 'match_id', direction: 'desc', limit: 1 })).rows;
+      } catch (err) {
+        // a release from before the table has no curve
+        if (err instanceof QueryRejection) return null;
+        throw err;
+      }
+      const r = rows[0];
+      if (!r) return null;
+      // the lists hold numbers, written as text
+      const numbers = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : undefined);
+      return {
+        label: str(r.catalog_name) ?? 'Photometric redshift',
+        color: '#f59e0b',
+        z_best: Number(r.z_best),
+        chi2: Number(r.chi2),
+        z_grid: numbers(r.z_grid),
+        pz: numbers(r.pz),
+        template_wav: numbers(r.template_wav),
+        template_flux_ujy: numbers(r.template_flux),
+      };
     },
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });
@@ -533,13 +566,22 @@ export function lineFitsOf(fits: Row[], lines: Row[], targetCol: string): Object
 }
 
 /** One wide photometry row as the SED's payload. */
-function photometryOf(row: Row | undefined): ObjectPhotometry | null {
+function photometryOf(row: Row | undefined, bandRows: Row[] = []): ObjectPhotometry | null {
   if (!row) return null;
+  const where = new Map(bandRows.map((b) => [String(b.band), b]));
   const bands: Record<string, PhotometryBand> = {};
   for (const [col, value] of Object.entries(row)) {
     if (!col.endsWith('_flux') || typeof value !== 'number') continue;
     const err = row[`${col}_err`];
-    bands[col.slice(0, -'_flux'.length)] = { flux: value, flux_err: typeof err === 'number' ? err : NaN };
+    const band = col.slice(0, -'_flux'.length);
+    const entry: PhotometryBand = { flux: value, flux_err: typeof err === 'number' ? err : NaN };
+    const w = where.get(band);
+    if (w && typeof w.wav === 'number') {
+      entry.wav = w.wav;
+      if (typeof w.wav_min === 'number') entry.wav_min = w.wav_min;
+      if (typeof w.wav_max === 'number') entry.wav_max = w.wav_max;
+    }
+    bands[band] = entry;
   }
   return {
     catalog_name: str(row.catalog_name) ?? '',

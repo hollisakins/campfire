@@ -121,6 +121,20 @@
       "fits_sha256": "sha256:573036ca7d2262e7733bcf6976bed3100a76a0df4848856ffabcd66f3bdb1090",
       "rows": 18,
       "sha256": "sha256:45bf944445a8494c169209480a5e7d9617bf60d4d6225b821b36d3cedf8fd878"
+    },
+    {
+      "file": "tables/photometry_bands.ecsv",
+      "fits": "tables/photometry_bands.fits",
+      "fits_sha256": "sha256:e28659c7f3c5c24e6a67541651d63e7990bb7c8b13c915ed3e5f181c2a78d0a7",
+      "rows": 57,
+      "sha256": "sha256:6b114141121dfd81abefbda224cc3664cc6caf3dfa11faff0fbf848e7b29a668"
+    },
+    {
+      "file": "tables/photometry_pz.ecsv",
+      "fits": "tables/photometry_pz.fits",
+      "fits_sha256": "sha256:8b0ac2b6ab82ea344e610fe68b34f2cb4454e9e066079288172247d8f402d32d",
+      "rows": 2,
+      "sha256": "sha256:c50a4f4b1ce983bd45734d092b887a9f00a0841e507abe8f58924e90c9f9472c"
     }
   ],
   "tag": "nirspec-v0.1",

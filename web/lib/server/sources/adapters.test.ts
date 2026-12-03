@@ -114,6 +114,9 @@ describe('a spectroscopy/1 release (the golden release)', () => {
       const row = tables.photometry.find((p) => p.object_id === o.object_id) as Row;
       const band = Object.keys(row).find((c) => c.endsWith('_flux') && typeof row[c] === 'number') as string;
       expect(photometry!.photometry.bands[band.replace(/_flux$/, '')].flux).toBe(row[band]);
+      // each band is placed at its catalog's wavelength, so the SED can plot it
+      const where = tables.photometry_bands.find((b) => b.catalog_name === row.catalog_name && b.band === band.replace(/_flux$/, '')) as Row;
+      expect(photometry!.photometry.bands[band.replace(/_flux$/, '')].wav).toBe(where.wav);
     }
     expect(await make().object('no-such-object')).toBeNull();
   });
@@ -335,5 +338,19 @@ describe('sorting by a measurement', () => {
     reader.calls.length = 0;
     await a.list({ ...list, viewMode: 'spectra', sortColumn: 'line_snr:Halpha' as never, sortDirection: 'desc' });
     expect(reader.calls[0].options).toMatchObject({ sort: 'max:lines.snr:line=Halpha', direction: 'desc' });
+  });
+});
+
+describe('the P(z) curve of a release object', () => {
+  it('comes from the release table, its lists as numbers', async () => {
+    const tables = goldenTables(GOLDEN);
+    const row = tables.photometry_pz[0];
+    const curve = await spectroscopy1(fakeReader('release', tables)).pz(String(row.object_name));
+    expect(curve).toMatchObject({ label: row.catalog_name, z_best: row.z_best, chi2: row.chi2 });
+    expect(curve!.z_grid).toHaveLength((row.z_grid as string[]).length);
+    expect(curve!.z_grid!.every((v) => typeof v === 'number')).toBe(true);
+    expect(curve!.pz).toHaveLength(curve!.z_grid!.length);
+    expect(curve!.template_flux_ujy).toHaveLength(curve!.template_wav!.length);
+    expect(await spectroscopy1(fakeReader('release', tables)).pz('no-such-object')).toBeNull();
   });
 });

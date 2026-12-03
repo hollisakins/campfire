@@ -50,6 +50,7 @@ from datetime import datetime, timezone
 from .cite import release_citation
 from .dr import release_label
 from .dr_draft import program_tables, public_programs, shutter_rows
+from .dr_pz import band_rows, pz_rows
 from .dr_ecsv import (data_model_json, data_model_markdown, data_model_version, derived_tables, parse_json_lines,
                       table_name, to_ecsv, undocumented)
 from .dr_fits import to_fits
@@ -311,6 +312,7 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     model_name = 'imaging-field' if release.get('field') else 'spectroscopy'
     model = f"{model_name}/{data_model_version(model_name)}"
     file_facts: dict = {}
+    streams: dict[str, list[dict]] = {}      # the export rows, for the tables built from them
     for t in tables:      # each export file (JSON Lines), written as the tables a reader opens
         data = s3.get_object(Bucket=bucket, Key=t['storage_key'])['Body'].read()
         want = (t.get('sha256') or '').removeprefix('sha256:')
@@ -321,6 +323,7 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
             rows = file_rows(rows)
             file_facts = {'count': len(rows), 'size_bytes': sum(int(r.get('size_bytes') or 0) for r in rows),
                           'download_base': download_base()}
+        streams[t['stream']] = rows
         meta = {'release': tag, 'table': table_name(t['stream']), 'data_model': model}
         t['ecsv'] = to_ecsv(t['stream'], rows, meta).encode('utf-8')
         t['fits'] = to_fits(t['stream'], rows, meta)
@@ -344,7 +347,11 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
                                  'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     tables = [x for t in tables for x in (t, *t.pop('derived'))]
     if not release.get('field'):      # who observed what, and where the slits were: programs, observations, shutters
-        for name, rows in zip(('programs', 'observations', 'shutters'), (*program_tables(client, tag), shutter_rows(client, tag))):
+        built = dict(zip(('programs', 'observations', 'shutters'), (*program_tables(client, tag), shutter_rows(client, tag))))
+        if 'photometry' in streams:      # the P(z) curve and template of each match that has one
+            built['photometry_bands'] = band_rows(streams['photometry'])
+            built['photometry_pz'] = pz_rows(s3, bucket, streams['photometry'], streams.get('objects') or [])
+        for name, rows in built.items():
             meta = {'release': tag, 'table': name, 'data_model': model}
             ecsv, fits_bytes = to_ecsv(name, rows, meta).encode('utf-8'), to_fits(name, rows, meta)
             tables.append({'stream': name, 'name': f'tables/{name}.ecsv', 'ecsv': ecsv, 'fits': fits_bytes, 'rows': len(rows),

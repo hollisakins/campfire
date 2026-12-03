@@ -203,6 +203,39 @@ Key: `match_id`.
 | `<band>_flux` | float64 |  | Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement. |
 | `<band>_flux_err` | float64 |  | Uncertainty of the band's flux. |
 
+## photometry_bands
+
+One row per band of each photometric catalog in the release: the wavelength its <band>_flux columns of the photometry table are measured at. Joins to photometry on catalog_name.
+
+Key: `catalog_name`, `band`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `catalog_name` | string |  | Photometric catalog, with its version (photometry.catalog_name). |
+| `band` | string |  | Band: the prefix of its <band>_flux and <band>_flux_err columns in the photometry table. |
+| `wav` | float64 | um | Effective wavelength of the band. |
+| `wav_min` | float64 | um | Short-wavelength edge of the band. |
+| `wav_max` | float64 | um | Long-wavelength edge of the band. |
+
+## photometry_pz
+
+One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template, resampled for plotting. Joins to photometry on match_id. The four list columns hold numbers, comma-separated.
+
+Key: `match_id`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `match_id` | int64 |  | Match number (photometry.match_id): the key of this table. |
+| `object_id` | int64 |  | Numeric identifier of the object (objects.object_id). |
+| `object_name` | string |  | Coordinate-based name of the object (objects.object_name). |
+| `catalog_name` | string |  | Photometric catalog the fit comes from, with its version. |
+| `z_best` | float64 |  | Best-fit photometric redshift of the catalog. |
+| `chi2` | float64 |  | Chi-squared of the best fit. |
+| `z_grid` | string (list) |  | Redshifts the curve is given at: evenly spaced over the range holding all but 0.0001 of the probability on each side, at most 256 values. |
+| `pz` | string (list) |  | P(z) at each redshift of z_grid, on the scale of the catalog (not renormalized after resampling). |
+| `template_wav` | string (list) | um | Observed wavelengths of the best-fit template, evenly spaced in the logarithm between 0.05 and 30 microns, at most 400 values. |
+| `template_flux` | string (list) | uJy | Flux density of the best-fit template at each wavelength of template_wav. |
+
 ## programs
 
 One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.

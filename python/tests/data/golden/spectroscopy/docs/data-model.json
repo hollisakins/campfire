@@ -891,6 +891,115 @@
     ]
    }
   },
+  "photometry_bands": {
+   "name": "photometry_bands",
+   "description": "One row per band of each photometric catalog in the release: the wavelength its <band>_flux columns of the photometry table are measured at. Joins to photometry on catalog_name.",
+   "key": [
+    "catalog_name",
+    "band"
+   ],
+   "columns": [
+    {
+     "name": "catalog_name",
+     "type": "string",
+     "unit": null,
+     "description": "Photometric catalog, with its version (photometry.catalog_name)."
+    },
+    {
+     "name": "band",
+     "type": "string",
+     "unit": null,
+     "description": "Band: the prefix of its <band>_flux and <band>_flux_err columns in the photometry table."
+    },
+    {
+     "name": "wav",
+     "type": "float64",
+     "unit": "um",
+     "description": "Effective wavelength of the band."
+    },
+    {
+     "name": "wav_min",
+     "type": "float64",
+     "unit": "um",
+     "description": "Short-wavelength edge of the band."
+    },
+    {
+     "name": "wav_max",
+     "type": "float64",
+     "unit": "um",
+     "description": "Long-wavelength edge of the band."
+    }
+   ]
+  },
+  "photometry_pz": {
+   "name": "photometry_pz",
+   "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template, resampled for plotting. Joins to photometry on match_id. The four list columns hold numbers, comma-separated.",
+   "key": [
+    "match_id"
+   ],
+   "columns": [
+    {
+     "name": "match_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Match number (photometry.match_id): the key of this table."
+    },
+    {
+     "name": "object_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Numeric identifier of the object (objects.object_id)."
+    },
+    {
+     "name": "object_name",
+     "type": "string",
+     "unit": null,
+     "description": "Coordinate-based name of the object (objects.object_name)."
+    },
+    {
+     "name": "catalog_name",
+     "type": "string",
+     "unit": null,
+     "description": "Photometric catalog the fit comes from, with its version."
+    },
+    {
+     "name": "z_best",
+     "type": "float64",
+     "unit": null,
+     "description": "Best-fit photometric redshift of the catalog."
+    },
+    {
+     "name": "chi2",
+     "type": "float64",
+     "unit": null,
+     "description": "Chi-squared of the best fit."
+    },
+    {
+     "name": "z_grid",
+     "type": "list",
+     "unit": null,
+     "description": "Redshifts the curve is given at: evenly spaced over the range holding all but 0.0001 of the probability on each side, at most 256 values."
+    },
+    {
+     "name": "pz",
+     "type": "list",
+     "unit": null,
+     "description": "P(z) at each redshift of z_grid, on the scale of the catalog (not renormalized after resampling)."
+    },
+    {
+     "name": "template_wav",
+     "type": "list",
+     "unit": "um",
+     "description": "Observed wavelengths of the best-fit template, evenly spaced in the logarithm between 0.05 and 30 microns, at most 400 values."
+    },
+    {
+     "name": "template_flux",
+     "type": "list",
+     "unit": "uJy",
+     "description": "Flux density of the best-fit template at each wavelength of template_wav."
+    }
+   ]
+  },
   "programs": {
    "name": "programs",
    "description": "One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.",

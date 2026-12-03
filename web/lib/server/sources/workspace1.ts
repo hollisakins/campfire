@@ -473,6 +473,10 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       });
       return { files, total: spectra.length };
     },
+    // The snapshot holds no P(z): its pages read the live file, as they draw the live overlay.
+    async pz() {
+      return null;
+    },
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });
       if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };

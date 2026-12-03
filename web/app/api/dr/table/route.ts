@@ -12,7 +12,7 @@ export const runtime = 'nodejs';
 /** The tables a release may carry (`python/campfire/dr_tables.json`), by the
  * name asked for; `manifest` is the file list's stream name. */
 const TABLE_NAME: Record<string, string> = {
-  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines', photometry: 'photometry',
+  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines', photometry: 'photometry', photometry_bands: 'photometry_bands', photometry_pz: 'photometry_pz',
   programs: 'programs', observations: 'observations', shutters: 'shutters', files: 'files', manifest: 'files',
 };
 

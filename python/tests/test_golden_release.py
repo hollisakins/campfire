@@ -31,7 +31,21 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
     assert all(str(u).startswith('https://download.campfire-jwst.org/public/') for u in files['url'])
     assert len(set(files['path'])) == len(files) and not any(files['sha256'].mask) if hasattr(files['sha256'], 'mask') else True
     if model == 'spectroscopy':
-        assert set(read) == {'objects', 'spectra', 'line_fits', 'lines', 'photometry', 'programs', 'observations', 'shutters', 'files'}
+        assert set(read) == {'objects', 'spectra', 'line_fits', 'lines', 'photometry', 'photometry_bands', 'photometry_pz', 'programs', 'observations', 'shutters', 'files'}
+        # every band with a flux column has its wavelength
+        bands = {(r['catalog_name'], r['band']) for r in read['photometry_bands']}
+        for row in read['photometry']:
+            for c in read['photometry'].colnames:
+                if c.endswith('_flux') and not getattr(row[c], 'mask', False) is True and str(row[c]) not in ('--', ''):
+                    assert (row['catalog_name'], c[:-len('_flux')]) in bands, c
+        # a P(z) row for each match that has one, its lists numbers of equal length
+        pz = read['photometry_pz']
+        assert set(pz['match_id']) == {m for m, has in zip(read['photometry']['match_id'], read['photometry']['has_pz']) if has}
+        for row in pz:
+            zs, ps = [float(v) for v in row['z_grid'].split(',')], [float(v) for v in row['pz'].split(',')]
+            assert len(zs) == len(ps) <= 256 and zs == sorted(zs) and zs[0] <= row['z_best'] <= zs[-1]
+            ws = [float(v) for v in row['template_wav'].split(',')]
+            assert len(ws) == len(row['template_flux'].split(',')) <= 400 and 0.05 <= ws[0] < ws[-1] <= 30
         # shutters are the release's targets' only
         assert set(read['shutters']['target_name']) == set(read['spectra']['target_name'])
         # every program and observation a spectrum names has its row

@@ -33,6 +33,18 @@ export interface ListArgs {
   includeCount: boolean;
 }
 
+/** What the SED's P(z) panel plots (the shape of a live `<object>_pz.json`). */
+export interface PzCurve {
+  label: string;
+  color: string;
+  z_best: number;
+  chi2: number;
+  z_grid?: number[];
+  pz?: number[];
+  template_wav?: number[];
+  template_flux_ujy?: number[];
+}
+
 /** Which sidecar of a spectrum a streaming fallback asks for. */
 export type SidecarKind = 'spectrum' | 'spectrum_1d' | 'zfit' | 'lines';
 
@@ -61,6 +73,8 @@ export interface CatalogAdapter {
   lines(spectrumIds: number[]): Promise<ObjectLinesResponse>;
   /** The FITS of every spectrum a filtered list selects (objects view: of its objects), up to `limit` spectra. */
   listFits(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn' | 'sortDirection'>, limit: number): Promise<{ files: FitsRef[]; total: number } | { error: string }>;
+  /** The photometric-redshift curve and best-fit template of an object, in the P(z) file's shape; null when the source has none. */
+  pz(name: string): Promise<PzCurve | null>;
   /** The object before and after `name` in the filtered, sorted objects list. */
   adjacent(name: string, args: Pick<ListArgs, 'filters' | 'sortColumn' | 'sortDirection'>): Promise<{ prev: string | null; next: string | null; currentIndex: number; total: number }>;
   /** The apertures within `radiusArcsec` of a position (the cutout's slit overlay). */
