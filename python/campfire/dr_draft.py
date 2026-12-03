@@ -123,6 +123,35 @@ def program_tables(client, tag: str) -> tuple[list[dict], list[dict]]:
     return programs, observations
 
 
+_SHUTTER_COLUMNS = ('id,object_id,observation,field,source_id,center_ra,center_dec,position_angle,shutter_idx,dither_id,'
+                    'shutter_state,aperture_name,aperture_width_arcsec,aperture_height_arcsec')
+
+
+def shutter_rows(client, tag: str) -> list[dict]:
+    """The rows of a NIRSpec release's ``shutters`` table (``dr_tables.json``):
+    the apertures placed on the targets of the release's public spectra, as
+    they are when the bundle is built, in id order. A shutter belongs to a
+    target (``shutters.object_id`` is the target's id); those of a target
+    without a public spectrum in the release are left out."""
+    spectra = _rows(client, 'dr_spectra', 'spectrum_id,target_id,program_slug,observation,is_public', tag)
+    proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
+    targets: dict[str, set] = {}      # observation -> its targets in the release
+    for s in spectra:
+        if s.get('program_slug') not in proprietary and s.get('observation') and s.get('target_id'):
+            targets.setdefault(s['observation'], set()).add(s['target_id'])
+    out: list[dict] = []
+    for observation in sorted(targets):
+        got = 0
+        while True:
+            chunk = (client.table('shutters').select(_SHUTTER_COLUMNS).eq('observation', observation)
+                     .order('id').range(got, got + _PAGE - 1).execute().data) or []
+            got += len(chunk)
+            out.extend(r for r in chunk if r.get('object_id') in targets[observation])
+            if len(chunk) < _PAGE:
+                break
+    return sorted(out, key=lambda r: r['id'])
+
+
 def _n(v) -> str:
     return '—' if v is None else f"{int(v):,}"
 

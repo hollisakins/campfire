@@ -395,6 +395,11 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       ]);
       return { fits: lineFitsOf(fits, lines, 'target_id') };
     },
+    // The snapshot holds no shutters: its pages draw the live overlay, which
+    // every signed-in account may read.
+    async shutters() {
+      return [];
+    },
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
       const close = nearest(rows.map((o) => ({

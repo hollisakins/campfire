@@ -27,6 +27,7 @@ export const runtime = 'nodejs';
  *   filter-options                programs, fields, observations, bands
  *   objects/lines?spectra=        emission-line fits of some spectra
  *   objects/near?ra&dec&radius    nearby objects
+ *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
  *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
@@ -103,6 +104,12 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const limit = Math.min(Math.max(1, Number(q.get('limit') ?? 10) || 10), 50);
       if (![ra, dec, radius].every(Number.isFinite) || radius <= 0 || radius > 600) return fail(400, 'ra, dec and radius (arcsec, at most 600) are required');
       return json({ objects: await adapter.near(ra, dec, radius, limit, q.get('exclude')) });
+    }
+    case 'shutters': {
+      const [ra, dec, fov] = ['ra', 'dec', 'fov'].map((k) => Number(q.get(k) ?? (k === 'fov' ? '5' : NaN)));
+      const field = q.get('field');
+      if (!field || ![ra, dec, fov].every(Number.isFinite) || fov <= 0 || fov > 60) return fail(400, 'ra, dec, field and fov (arcsec, at most 60) are required');
+      return json({ shutters: await adapter.shutters(field, ra, dec, fov) }, LONG);
     }
     case 'spectrum/sidecars': {
       const p = q.get('path');

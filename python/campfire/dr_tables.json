@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs and observations have none either: the bundle builds their rows from the program and observation records of the release's public spectra (dr_draft.program_tables). python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs, observations and shutters have none either: the bundle builds their rows from the program, observation and shutter records of the release's public spectra (dr_draft.program_tables, dr_draft.shutter_rows). python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -11,6 +11,7 @@
     "photometry",
     "programs",
     "observations",
+    "shutters",
     "manifest"
    ]
   },
@@ -995,6 +996,108 @@
     "type": "int64",
     "unit": null,
     "description": "Number of MSA pointings of the observation."
+   }
+  ]
+ },
+ "shutters": {
+  "name": "shutters",
+  "description": "One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
+  "key": [
+   "shutter_id"
+  ],
+  "columns": [
+   {
+    "name": "shutter_id",
+    "from": "id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier: the key of this table. Only valid within this release."
+   },
+   {
+    "name": "target_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Target the aperture was placed for (spectra.target_name)."
+   },
+   {
+    "name": "observation",
+    "type": "string",
+    "unit": null,
+    "description": "Observation of the target (observations.observation)."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the observation."
+   },
+   {
+    "name": "source_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Source number of the target in the MSA configuration."
+   },
+   {
+    "name": "ra",
+    "from": "center_ra",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Right ascension of the aperture center (ICRS)."
+   },
+   {
+    "name": "dec",
+    "from": "center_dec",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Declination of the aperture center (ICRS)."
+   },
+   {
+    "name": "position_angle",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Position angle of the aperture on the sky, east of north."
+   },
+   {
+    "name": "shutter_idx",
+    "type": "int64",
+    "unit": null,
+    "description": "Index of the shutter within its slitlet."
+   },
+   {
+    "name": "dither_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Nod position the row belongs to."
+   },
+   {
+    "name": "shutter_state",
+    "values": {
+     "source": "holds the target",
+     "open": "open, on sky",
+     "stuck_closed": "failed closed"
+    },
+    "type": "string",
+    "unit": null,
+    "description": "Role of the shutter."
+   },
+   {
+    "name": "aperture_name",
+    "type": "string",
+    "unit": null,
+    "description": "Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2)."
+   },
+   {
+    "name": "aperture_width_arcsec",
+    "type": "float64",
+    "unit": "arcsec",
+    "description": "Extent of the aperture across the slit (dispersion direction)."
+   },
+   {
+    "name": "aperture_height_arcsec",
+    "type": "float64",
+    "unit": "arcsec",
+    "description": "Extent of the aperture along the slit (spatial direction)."
    }
   ]
  },

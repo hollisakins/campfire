@@ -977,6 +977,108 @@
     }
    ]
   },
+  "shutters": {
+   "name": "shutters",
+   "description": "One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
+   "key": [
+    "shutter_id"
+   ],
+   "columns": [
+    {
+     "name": "shutter_id",
+     "from": "id",
+     "type": "int64",
+     "unit": null,
+     "description": "Numeric identifier: the key of this table. Only valid within this release."
+    },
+    {
+     "name": "target_name",
+     "from": "object_id",
+     "type": "string",
+     "unit": null,
+     "description": "Target the aperture was placed for (spectra.target_name)."
+    },
+    {
+     "name": "observation",
+     "type": "string",
+     "unit": null,
+     "description": "Observation of the target (observations.observation)."
+    },
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field of the observation."
+    },
+    {
+     "name": "source_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Source number of the target in the MSA configuration."
+    },
+    {
+     "name": "ra",
+     "from": "center_ra",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Right ascension of the aperture center (ICRS)."
+    },
+    {
+     "name": "dec",
+     "from": "center_dec",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Declination of the aperture center (ICRS)."
+    },
+    {
+     "name": "position_angle",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Position angle of the aperture on the sky, east of north."
+    },
+    {
+     "name": "shutter_idx",
+     "type": "int64",
+     "unit": null,
+     "description": "Index of the shutter within its slitlet."
+    },
+    {
+     "name": "dither_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Nod position the row belongs to."
+    },
+    {
+     "name": "shutter_state",
+     "values": {
+      "source": "holds the target",
+      "open": "open, on sky",
+      "stuck_closed": "failed closed"
+     },
+     "type": "string",
+     "unit": null,
+     "description": "Role of the shutter."
+    },
+    {
+     "name": "aperture_name",
+     "type": "string",
+     "unit": null,
+     "description": "Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2)."
+    },
+    {
+     "name": "aperture_width_arcsec",
+     "type": "float64",
+     "unit": "arcsec",
+     "description": "Extent of the aperture across the slit (dispersion direction)."
+    },
+    {
+     "name": "aperture_height_arcsec",
+     "type": "float64",
+     "unit": "arcsec",
+     "description": "Extent of the aperture along the slit (spatial direction)."
+    }
+   ]
+  },
   "files": {
    "name": "files",
    "description": "One row per file of the release: where it is, how large, and the sha256 that verifies it.",

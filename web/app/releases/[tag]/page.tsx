@@ -134,7 +134,7 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
 /** The tables a release may carry, in the order they are listed (`python/campfire/dr_tables.json`). */
 const TABLES: [string, string][] = [
   ['objects', 'Objects'], ['spectra', 'Spectra'], ['line_fits', 'Line fits'], ['lines', 'Emission lines'],
-  ['photometry', 'Photometry'], ['programs', 'Programs'], ['observations', 'Observations'], ['files', 'File list'],
+  ['photometry', 'Photometry'], ['programs', 'Programs'], ['observations', 'Observations'], ['shutters', 'Shutters'], ['files', 'File list'],
 ];
 
 /** The release's tables, one line each, downloaded as ECSV (/api/dr/table). */
@@ -256,6 +256,27 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         />
       )}
 
+      {/* What the release is, in words and figures, then its documents: before
+          the downloads and the citation. */}
+      {r.page_md && (
+        <article>
+          <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
+        </article>
+      )}
+
+      {docs.length > 0 && (
+        <Section title="Documentation">
+          <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {docs.map((d) => (
+              <li key={d.slug}>
+                <Link href={`/releases/${encodeURIComponent(r.tag)}/docs/${d.slug}`} className="text-primary hover:underline">
+                  {d.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section title="Download">
         {bundle && (
           <a
@@ -302,27 +323,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         </div>
       </Section>
 
-      {/* What the release is, in words and figures: after the downloads and the
-          citation, so a long page does not push them off the screen. */}
-      {r.page_md && (
-        <article>
-          <ReleasePageDoc tag={r.tag} markdown={r.page_md} assets={new Set(pageAssets.map((a) => a.name))} />
-        </article>
-      )}
-
-      {docs.length > 0 && (
-        <Section title="Documentation">
-          <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-            {docs.map((d) => (
-              <li key={d.slug}>
-                <Link href={`/releases/${encodeURIComponent(r.tag)}/docs/${d.slug}`} className="text-primary hover:underline">
-                  {d.title}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
     </div>
   );
 }

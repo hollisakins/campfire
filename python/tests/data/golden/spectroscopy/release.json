@@ -114,6 +114,13 @@
       "fits_sha256": "sha256:89c4d58329826efdf238a374909835ec32a0b79088f2cd361176033db0082e87",
       "rows": 3,
       "sha256": "sha256:fddd17f1206d99cb50815b945cf171abc2c6b52822eab50a29a2a3b83a92e78d"
+    },
+    {
+      "file": "tables/shutters.ecsv",
+      "fits": "tables/shutters.fits",
+      "fits_sha256": "sha256:573036ca7d2262e7733bcf6976bed3100a76a0df4848856ffabcd66f3bdb1090",
+      "rows": 18,
+      "sha256": "sha256:45bf944445a8494c169209480a5e7d9617bf60d4d6225b821b36d3cedf8fd878"
     }
   ],
   "tag": "nirspec-v0.1",

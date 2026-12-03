@@ -77,29 +77,26 @@ function Selector() {
   // A member can switch a release to its snapshot: the frozen catalog of
   // every program they may read.
   const tag = source.tag;
+  const on = source.kind === 'snapshot';
   const toggle = tag && scope === 'nirspec' && here?.has_snapshot
-    ? [
-        { label: 'Public', active: source.kind === 'release', href: samePageIn(pathname, query, source, releaseSource(tag)) },
-        { label: 'All programs', active: source.kind === 'snapshot', href: samePageIn(pathname, query, source, snapshotSource(tag)) },
-      ]
+    ? samePageIn(pathname, query, source, on ? releaseSource(tag) : snapshotSource(tag))
     : null;
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-3">
       {toggle && (
-        <div className="inline-flex rounded-lg border border-border p-0.5 text-xs" role="group" aria-label="Release contents">
-          {toggle.map((t) => (
-            <Link
-              key={t.label}
-              href={t.href}
-              scroll={false}
-              aria-current={t.active ? 'page' : undefined}
-              className={`rounded-md px-2 py-1 transition-colors ${t.active ? 'bg-primary/10 font-medium text-primary' : 'text-text-secondary hover:text-text-primary'}`}
-            >
-              {t.label}
-            </Link>
-          ))}
-        </div>
+        <Link
+          href={toggle}
+          scroll={false}
+          role="switch"
+          aria-checked={on}
+          className="inline-flex items-center gap-2 text-xs text-text-secondary hover:text-text-primary transition-colors"
+        >
+          <span>Include proprietary data</span>
+          <span className={`relative inline-block h-4 w-7 rounded-full transition-colors ${on ? 'bg-primary' : 'bg-border-strong'}`}>
+            <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${on ? 'left-3.5' : 'left-0.5'}`} />
+          </span>
+        </Link>
       )}
       <ReleaseSelector options={options} current={current} hrefFor={hrefFor} align="right" />
     </div>

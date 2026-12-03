@@ -6,6 +6,7 @@ import type { SortColumn, SortDirection, ViewMode } from '@/lib/actions/spectra-
 import type { FilterOptionsResult } from '@/app/api/filter-options/route';
 import type { ObjectLinesResponse } from '@/app/api/objects/lines/route';
 import type { NearbyObject } from '@/app/api/objects/near/route';
+import type { Shutter } from '@/lib/actions/map';
 import type {
   DatabaseOverview, ObservationOverview, ObservationStat, ProgramOverview,
 } from '@/lib/server/programs';
@@ -57,6 +58,8 @@ export interface CatalogAdapter {
   /** The FITS of a spectrum: its public address, or the storage key of its archived copy. */
   fits(fitsPath: string): Promise<{ url: string } | { key: string } | null>;
   lines(spectrumIds: number[]): Promise<ObjectLinesResponse>;
+  /** The apertures within `radiusArcsec` of a position (the cutout's slit overlay). */
+  shutters(field: string, ra: number, dec: number, radiusArcsec: number): Promise<Shutter[]>;
   near(ra: number, dec: number, radiusArcsec: number, limit: number, exclude: string | null): Promise<NearbyObject[]>;
 }
 

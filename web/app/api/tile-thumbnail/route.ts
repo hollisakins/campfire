@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
+import { createServiceClient } from '@/lib/supabase/service';
 import {
   compositeTileThumbnail,
   TRANSPARENT_GIF,
@@ -50,19 +51,34 @@ type Kind = 'object' | 'target';
  * store's ladder (64 / 300 / 600) so the list, bucket and object page share
  * renders; the `<img>` scales down.
  */
+/** `field`, `ra`, `dec` of a position request, or null when they are not all valid. */
+function positionOf(params: URLSearchParams): { field: string; ra: number; dec: number } | null {
+  const field = params.get('field');
+  const ra = Number(params.get('ra'));
+  const dec = Number(params.get('dec'));
+  if (!field || !/^[a-z0-9_-]{1,40}$/i.test(field) || params.get('ra') === null || params.get('dec') === null) return null;
+  if (!Number.isFinite(ra) || ra < 0 || ra > 360 || !Number.isFinite(dec) || dec < -90 || dec > 90) return null;
+  return { field, ra, dec };
+}
+
 export async function GET(request: NextRequest) {
-  const { user, supabase } = await getRequestIdentity();
-  if (!user) {
+  const params = request.nextUrl.searchParams;
+  const targetId = params.get('target_id');
+
+  // A cutout at a position (`field`, `ra`, `dec`): what a release page asks
+  // for. It names no catalog row, so it needs no account: the map imagery is
+  // public, and only a field's public imagery is rendered this way.
+  const at = targetId ? null : positionOf(params);
+  const identity = await getRequestIdentity();
+  if (!at && !identity.user) {
     return new Response(TRANSPARENT_GIF, {
       status: 401,
       headers: { 'Content-Type': 'image/gif' },
     });
   }
+  const supabase = at ? createServiceClient() : identity.supabase;
 
-  // Parse params
-  const params = request.nextUrl.searchParams;
-  const targetId = params.get('target_id');
-  if (!targetId) {
+  if (!targetId && !at) {
     return new Response(TRANSPARENT_GIF, {
       status: 400,
       headers: { 'Content-Type': 'image/gif' },
@@ -85,9 +101,9 @@ export async function GET(request: NextRequest) {
 
   try {
     // Look up coordinates in the table the caller named (legacy: targets, then objects)
-    let obj: { ra: number; dec: number; field: string; programs: string[] } | null = null;
+    let obj: { ra: number; dec: number; field: string; programs: string[] } | null = at ? { ...at, programs: [] } : null;
 
-    if (kind !== 'object') {
+    if (!obj && targetId && kind !== 'object') {
       const { data: target } = await supabase
         .from('targets')
         .select('ra, dec, field, program_slug')
@@ -95,7 +111,7 @@ export async function GET(request: NextRequest) {
         .maybeSingle();
       if (target) obj = { ra: target.ra, dec: target.dec, field: target.field, programs: [target.program_slug] };
     }
-    if (!obj && kind !== 'target') {
+    if (!obj && targetId && kind !== 'target') {
       const { data: object } = await supabase
         .from('objects')
         .select('ra, dec, field, programs')
@@ -115,7 +131,7 @@ export async function GET(request: NextRequest) {
     // (RLS scopes draft-backed datasets to admins). Falls through to the
     // legacy PNG tiles on any render failure while both stacks coexist.
     const [{ source: fitsglSrc, failed: fitsglUnresolved }, versions, publicSlugs] = await Promise.all([
-      resolveFieldCutoutSourceResult(supabase, obj.field),
+      resolveFieldCutoutSourceResult(supabase, obj.field, at ? { requirePublic: true } : {}),
       getAssetVersions(),
       publicProgramSlugs(),
     ]);
@@ -128,7 +144,8 @@ export async function GET(request: NextRequest) {
     // caller's authorization (#509).
     const storeSize = storeSizeFor(size);
     const publicImagery = fitsglSrc ? fitsglSrc.isPublic : true;
-    const publicTarget = catalogIsPublic(obj.programs, publicSlugs);
+    // a position is no one's target: the image shows only what the public map shows
+    const publicTarget = at ? true : catalogIsPublic(obj.programs, publicSlugs);
     const fieldVersion = versions.byField[obj.field];
     const sourceMatchesVersion = sourceMatchesDatasetVersion(
       fitsglSrc, versions.fitsglDatasetVersions[obj.field],

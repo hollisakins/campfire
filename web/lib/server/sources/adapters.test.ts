@@ -31,7 +31,7 @@ import { fakeReader, goldenTables, type Joins } from './fake-reader';
 import { filterOptionsOf, observationsOf, overviewOf, programsOf } from './adapter';
 import { spectroscopy1 } from './spectroscopy1';
 import { workspace1 } from './workspace1';
-import type { Row } from './reader';
+import { QueryRejection, type Row } from './reader';
 
 const GOLDEN = path.resolve(__dirname, '../../../../python/tests/data/golden/spectroscopy');
 
@@ -227,5 +227,32 @@ describe('the filtered list as CSV', () => {
     expect(await exportList(adapter, { filters: { ...DEFAULT_FILTERS, list_ids: [1] }, sortColumn: 'object_id', sortDirection: 'asc', viewMode: 'objects' }))
       .toEqual({ error: expect.stringMatching(/lists/) });
     expect(listCsv([{ target_id: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,,');
+  });
+});
+
+describe('the slit overlay of a release', () => {
+  it('is the release\'s own shutters near the position, in the live overlay\'s shape', async () => {
+    const tables = goldenTables(GOLDEN);
+    const target = tables.shutters[0];
+    const adapter = spectroscopy1(fakeReader('release', tables));
+    const near = await adapter.shutters(String(target.field), Number(target.ra), Number(target.dec), 5);
+    const want = tables.shutters.filter((s) => s.target_name === target.target_name);
+    expect(near.map((s) => s.id).sort()).toEqual(want.map((s) => Number(s.shutter_id)).sort());
+    expect(near[0]).toMatchObject({ object_id: target.target_name, observation: target.observation, center_ra: expect.any(Number), shutter_state: expect.stringMatching(/source|open/) });
+    // another field at the same position has none
+    expect(await adapter.shutters('no-such-field', Number(target.ra), Number(target.dec), 5)).toEqual([]);
+  });
+
+  it('is empty for a release from before the shutters table', async () => {
+    const { shutters: _none, ...older } = goldenTables(GOLDEN);
+    void _none;
+    const reader = fakeReader('release', older);
+    const query = reader.query;
+    // the database refuses a table the release does not have
+    reader.all = async (table, tree, max) => {
+      if (!(table in older)) throw new QueryRejection(`no table ${table}`);
+      return (await query(table, { tree, limit: max })).rows as never;
+    };
+    expect(await spectroscopy1(reader).shutters('a2744', 3.5, -30.3, 5)).toEqual([]);
   });
 });

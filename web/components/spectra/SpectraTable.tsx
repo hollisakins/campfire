@@ -437,6 +437,8 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
             targetId={row.original.target_id}
             kind={isObjectsMode ? 'object' : 'target'}
             field={row.original.field}
+            ra={row.original.ra}
+            dec={row.original.dec}
             size={48}
           />
         ),

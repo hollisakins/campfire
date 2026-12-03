@@ -45,7 +45,7 @@ function buildInitialVisibility(members: ObjectMemberTarget[]): Record<number, b
 }
 
 export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, photometry, releaseFiles = null }) => {
-  const { user, userProfile } = useAuth();
+  const { userProfile } = useAuth();
   // Release browsing (P6c-1/2): the page is read-only; its file-driven parts
   // show for the members whose archived copies the release holds.
   const source = useCatalogSource();
@@ -269,8 +269,6 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             twice (#499). The container reflows instead: stacked above the
             content on small screens, a sticky sidebar from lg up. */}
         <div className="lg:w-[260px] lg:flex-shrink-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:border-r lg:border-border lg:pr-3">
-          {/* the cutout is cut from the live map, which needs an account */}
-          {(source.capabilities.edit || user) && (
           <div className="mb-3">
             <TileThumbnailWithToggle
               targetId={object.object_id}
@@ -285,7 +283,6 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               memberColors={cutoutMemberColors}
             />
           </div>
-          )}
           <div className="hidden lg:block">
             <ObjectSidebar
               members={object.member_targets}

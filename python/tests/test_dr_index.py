@@ -73,7 +73,7 @@ def test_index_tables_of_the_golden_release():
     assert data_model == record['data_model'] == 'spectroscopy/1'
     by_name = {t['name']: t for t in tables}
     # the data model's order, every table of the bundle, the rows the release declares
-    assert [t['name'] for t in tables] == ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'programs', 'observations', 'files']
+    assert [t['name'] for t in tables] == ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'programs', 'observations', 'shutters', 'files']
     assert by_name['programs']['key'] == ['program_slug'] and by_name['observations']['key'] == ['observation']
     assert {t['file'][len('tables/'):-len('.ecsv')]: t['rows'] for t in record['tables']} == {n: t['rows'] for n, t in by_name.items()}
     assert {t['file'][len('tables/'):-len('.ecsv')]: t['sha256'] for t in record['tables']} == {n: t['sha256'] for n, t in by_name.items()}

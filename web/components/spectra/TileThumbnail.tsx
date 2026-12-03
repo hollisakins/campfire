@@ -56,11 +56,14 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   className,
 }) => {
   const cssSize = displaySize ?? size;
-  // The cutout is cut from the live map, which needs an account: a signed-out
-  // visitor (a public release page) gets the empty box, with no request.
+  // The live catalog names the cutout by its row, which needs an account. A
+  // release or snapshot asks for the position, which the public map answers
+  // for anyone.
   const { user, loading: authLoading } = useAuth();
-  // The shutter overlay is the live catalog's: not drawn over a release.
-  const live = useCatalogSource().capabilities.edit;
+  const source = useCatalogSource();
+  const byPosition = source.kind !== 'live' && ra !== undefined && dec !== undefined && field !== undefined;
+  // A release's overlay is its own shutters (public); the live one needs an account.
+  const overlay = source.kind === 'release' || !!user;
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
 
@@ -68,7 +71,9 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // `v` is the field's imaging asset version: the response is browser-cached
   // for a week, so a re-deployed field must change the URL (#497).
   const assetVersion = useAssetVersion(field);
-  const src = `/api/tile-thumbnail?target_id=${encodeURIComponent(targetId)}&kind=${kind}&size=${size}&fov=${fov}`
+  const src = (byPosition
+    ? `/api/tile-thumbnail?field=${encodeURIComponent(field!)}&ra=${ra}&dec=${dec}&size=${size}&fov=${fov}`
+    : `/api/tile-thumbnail?target_id=${encodeURIComponent(targetId)}&kind=${kind}&size=${size}&fov=${fov}`)
     + (assetVersion ? `&v=${assetVersion}` : '');
 
   // Shutter geometry, keyed on the coordinates (not on color/visibility
@@ -77,7 +82,8 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // geometry that only changes on a deployment.
   const hasCoordinates = ra !== undefined && dec !== undefined && field !== undefined;
   const shuttersQuery = useNearbyShuttersQuery({
-    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates && live && !!user,
+    // fetched only where the overlay is drawn (the list's thumbnails have none)
+    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates && shutters && overlay,
   });
   const rawShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
 
@@ -89,10 +95,10 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
     [rawShutters, ra, dec, fov, cssSize, targetId, memberColors],
   );
 
-  if (authLoading) {
+  if (authLoading && !byPosition) {
     return <div className={`bg-surface-2 rounded animate-pulse ${className || ''}`} style={{ width: cssSize, height: cssSize }} />;
   }
-  if (hasError || !user) {
+  if (hasError || (!user && !byPosition)) {
     const placeholder = (
       <div
         className={`bg-surface-2 rounded flex items-center justify-center ${className || ''}`}

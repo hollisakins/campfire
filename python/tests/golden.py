@@ -65,7 +65,7 @@ def build(model: str) -> dict[str, bytes]:
         ledger.append({'tag': tag, 'stream': stream, 'partition': partition, 'storage_key': key, 'sha256': None,
                        'rows': len(rows), 'state': 'ready'})
     tables = {'dr_releases': [release], 'dr_exports': ledger, 'dr_docs': [], 'dr_manifest': [],
-              'dr_spectra': [], 'observations': [], 'programs': [], **(inputs.get('tables') or {})}
+              'dr_spectra': [], 'observations': [], 'programs': [], 'shutters': [], **(inputs.get('tables') or {})}
     base = os.environ.pop('CAMPFIRE_DR_DOWNLOAD_BASE', None)      # the trees name the real download host
     try:
         return dr_bundle.collect_members(FakePostgrest(tables=tables), _S3(objects), 'data', release)

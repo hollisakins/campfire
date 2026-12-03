@@ -5,6 +5,11 @@ import { Eye, EyeOff, Download } from 'lucide-react';
 import { TileThumbnail, type TileThumbnailKind } from './TileThumbnail';
 import { generateShutterRegion } from '@/lib/actions/shutter-region';
 import { useCatalogSource } from '@/lib/sources/client';
+import { sourceUrl } from '@/lib/sources/source';
+import { fetchJson } from '@/lib/fetch-json';
+import { formatDs9Region } from '@/lib/utils/shutter-region';
+import type { NearbyShuttersResponse } from '@/app/api/shutters/route';
+import { useAuth } from '@/lib/contexts/AuthContext';
 
 interface TileThumbnailWithToggleProps {
   targetId: string;
@@ -40,8 +45,10 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
   linkToMap,
   memberColors,
 }) => {
-  // the shutter overlay and its region file are the live catalog's
-  const live = useCatalogSource().capabilities.edit;
+  // a release draws its own shutters for anyone; the live overlay needs an account
+  const source = useCatalogSource();
+  const { user } = useAuth();
+  const live = source.kind === 'release' || !!user;
   const [showShutters, setShowShutters] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
@@ -49,7 +56,11 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
     if (downloading) return;
     setDownloading(true);
     try {
-      const result = await generateShutterRegion(targetId, fov);
+      // a release: the region file of its own shutters, formatted here
+      const result = source.kind === 'release'
+        ? await fetchJson<NearbyShuttersResponse>(sourceUrl(source, `/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field)}&fov=${fov}`))
+            .then((r) => ({ text: formatDs9Region(r.shutters, targetId), filename: `${targetId}_shutters.reg`, error: undefined as string | undefined }))
+        : await generateShutterRegion(targetId, fov);
       if (result.error || !result.text || !result.filename) {
         console.error('Region download failed:', result.error);
         return;

@@ -360,6 +360,31 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       ]);
       return { fits: lineFitsOf(fits, lines, 'target_name') };
     },
+    async shutters(field, ra, dec, radiusArcsec) {
+      let rows: Row[];
+      try {
+        rows = await reader.all('shutters', { and: [{ col: 'field', op: 'eq', v: field }, { cone: { ra, dec, radius: radiusArcsec / 3600 } }] }, 2000);
+      } catch (err) {
+        // a release from before the shutters table has no overlay
+        if (err instanceof QueryRejection) return [];
+        throw err;
+      }
+      return rows.map((s) => ({
+        id: Number(s.shutter_id),
+        object_id: str(s.target_name) ?? '',
+        source_id: Number(s.source_id),
+        center_ra: Number(s.ra),
+        center_dec: Number(s.dec),
+        position_angle: Number(s.position_angle),
+        shutter_idx: Number(s.shutter_idx),
+        dither_id: Number(s.dither_id),
+        shutter_state: (str(s.shutter_state) ?? 'open') as 'source' | 'open' | 'stuck_closed',
+        observation: str(s.observation) ?? '',
+        aperture_name: str(s.aperture_name) ?? undefined,
+        aperture_width_arcsec: num(s.aperture_width_arcsec) ?? undefined,
+        aperture_height_arcsec: num(s.aperture_height_arcsec) ?? undefined,
+      }));
+    },
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
       return nearest(rows.map((o) => ({

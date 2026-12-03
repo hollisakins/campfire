@@ -232,6 +232,29 @@ Key: `observation`.
 | `jwst_program_id` | int64 |  | JWST program number (STScI) of the observation. |
 | `n_pointings` | int64 |  | Number of MSA pointings of the observation. |
 
+## shutters
+
+One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.
+
+Key: `shutter_id`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `shutter_id` | int64 |  | Numeric identifier: the key of this table. Only valid within this release. |
+| `target_name` | string |  | Target the aperture was placed for (spectra.target_name). |
+| `observation` | string |  | Observation of the target (observations.observation). |
+| `field` | string |  | Field of the observation. |
+| `source_id` | int64 |  | Source number of the target in the MSA configuration. |
+| `ra` | float64 | deg | Right ascension of the aperture center (ICRS). |
+| `dec` | float64 | deg | Declination of the aperture center (ICRS). |
+| `position_angle` | float64 | deg | Position angle of the aperture on the sky, east of north. |
+| `shutter_idx` | int64 |  | Index of the shutter within its slitlet. |
+| `dither_id` | int64 |  | Nod position the row belongs to. |
+| `shutter_state` | string |  | Role of the shutter. Values: source = holds the target; open = open, on sky; stuck_closed = failed closed. |
+| `aperture_name` | string |  | Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2). |
+| `aperture_width_arcsec` | float64 | arcsec | Extent of the aperture across the slit (dispersion direction). |
+| `aperture_height_arcsec` | float64 | arcsec | Extent of the aperture along the slit (spatial direction). |
+
 ## files
 
 One row per file of the release: where it is, how large, and the sha256 that verifies it.
