@@ -228,20 +228,28 @@ def stage3(config, obs, source_ids, processes, overwrite, gratings, filters):
         run_stage3(obs_obj, stage_config, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite)
 
 
+def _fit_redshifts(**kwargs):
+    """fit_redshifts, with a template grid that can't be built as a clean CLI error."""
+    from campfire_pipeline.nirspec.redshift_fitting import fit_redshifts
+    from campfire_pipeline.nirspec.templates import TemplateGridError
+    try:
+        return fit_redshifts(**kwargs)
+    except TemplateGridError as e:
+        raise click.ClickException(str(e))
+
+
 @main.command()
 @common_options
 @processing_options
 @mode_options
 def zfit(config, obs, source_ids, processes, overwrite, gratings, filters):
     """Run redshift fitting."""
-    from campfire_pipeline.nirspec.redshift_fitting import fit_redshifts
-
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         sids = _resolve_source_ids(source_ids)
         sids_list = sids if sids != 'all' else None
-        fit_redshifts(
+        _fit_redshifts(
             obs_name=obs_obj.name,
             config=cfg,
             source_ids=sids_list,
@@ -684,7 +692,6 @@ def run(config, obs, source_ids, processes, overwrite,
     from campfire_pipeline.nirspec.stage1 import run_stage1 as _run_stage1
     from campfire_pipeline.nirspec.stage2 import run_stage2a, run_stage2b
     from campfire_pipeline.nirspec.stage3 import run_stage3 as _run_stage3
-    from campfire_pipeline.nirspec.redshift_fitting import fit_redshifts
 
     if do_all:
         do_stage1 = do_stage2a = do_stage2b = do_stage3 = do_zfit = do_summary = True
@@ -718,7 +725,7 @@ def run(config, obs, source_ids, processes, overwrite,
 
         if do_zfit:
             sids_list = sids if sids != 'all' else None
-            fit_redshifts(
+            _fit_redshifts(
                 obs_name=obs_obj.name,
                 config=cfg,
                 source_ids=sids_list,
@@ -746,48 +753,38 @@ def run(config, obs, source_ids, processes, overwrite,
 
 @main.command('make-templates')
 @click.option('--config', default=None, help='Path to configuration file.')
-def make_templates(config):
-    """Generate continuum template grids from config.
+@click.option('--overwrite', is_flag=True, help='Rebuild grids that are already current.')
+def make_templates(config, overwrite):
+    """Build the redshift fitter's template grids.
 
-    Generates sfhz-format (rest-frame, z-binned) templates when
-    format="sfhz" is set in config, or legacy format otherwise.
+    Grids that are missing or stale (built by other code or config) are
+    rebuilt; current ones are kept unless --overwrite is given. zfit runs the
+    same check and rebuilds what it needs on its own.
     """
     import os
-    import numpy as np
-    from campfire_pipeline.nirspec.templates import make_template_grid, make_sfhz_template_grid
+    from campfire_pipeline.nirspec.templates import (
+        TemplateGridError, make_sfhz_template_grid, sfhz_fingerprint, sfhz_grid_spec,
+        template_grid_status)
 
     cfg = load_config(config)
     setup_environment(cfg)
 
     template_grids_config = resolve_template_grid_paths(cfg)
     if not template_grids_config:
-        click.echo("No [template_grids] section found in config")
-        raise SystemExit(1)
+        raise click.ClickException("No [nirspec.template_grids] section found in config")
 
     for name, grid_config in template_grids_config.items():
         output_file = os.path.abspath(grid_config['file'])
-        fmt = grid_config.get('format', 'legacy')
-
-        click.echo(f"\n=== Generating '{name}' template grid (format={fmt}) ===")
-
-        if fmt == 'sfhz':
-            z_bin_edges = grid_config.get('z_bin_edges', None)
-            if z_bin_edges is not None:
-                z_bin_edges = np.array(z_bin_edges, dtype=float)
-            make_sfhz_template_grid(
-                z_min=grid_config.get('z_min', 0),
-                z_max=grid_config.get('z_max', 20),
-                dv=grid_config['dv'],
-                z_bin_edges=z_bin_edges,
-                output_file=output_file,
-            )
-        else:
-            make_template_grid(
-                z_min=grid_config.get('z_min', 0),
-                z_max=grid_config.get('z_max', 20),
-                dv=grid_config['dv'],
-                output_file=output_file,
-            )
+        try:
+            spec = sfhz_grid_spec(grid_config)
+            _, problem = template_grid_status(output_file, sfhz_fingerprint(spec))
+            if problem is None and not overwrite:
+                click.echo(f"'{name}' template grid is current: {output_file}")
+                continue
+            click.echo(f"\n=== Building '{name}' template grid ({problem or 'overwrite'}) ===")
+            make_sfhz_template_grid(**spec, output_file=output_file)
+        except TemplateGridError as e:
+            raise click.ClickException(f"'{name}': {e}")
 
 
 if __name__ == '__main__':

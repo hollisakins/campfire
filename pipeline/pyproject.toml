@@ -35,6 +35,7 @@ dependencies = [
     "spectres>=2.2",
     "numba>=0.59",
     "bagpipes @ git+https://github.com/hollisakins/bagpipes.git",
+    "pyneb",  # imported by the bagpipes fork's nebular models, which doesn't declare it
     "jhat",
     # NIRCam cross-exposure persistence flagging. 1.x needs jwst >= 2 and reads
     # saturation from the rate DQ; its measured per-detector times are the default.

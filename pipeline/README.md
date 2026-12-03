@@ -24,7 +24,7 @@ Requires Python 3.12+ and the following environment:
 - Raw JWST data downloaded from MAST
 
 Key dependencies: `jwst`, `astropy`, `numpy`, `scipy`, `matplotlib`, `click`
-- For redshift fitting: `numba`, `spectres`, `bagpipes`,
+- For redshift fitting: `numba`, `spectres`, `bagpipes` (building the template grids needs its stellar grid files in `bagpipes/models/grids/`)
 - For NIRCam processing: `jhat`, `snowblind`, `photutils`
 
 ## CLI Usage
@@ -53,7 +53,7 @@ cfpipe nirspec mask apply    --obs <obs>                   # Restore + re-bkgsub
 cfpipe nirspec mask validate --obs <obs>                   # Parse and report pixel counts
 cfpipe nirspec mask clear    --obs <obs> --exposure <basename>  # Remove a mask entry
 
-# Template grid generation (one-time)
+# Build missing or stale redshift-fitting template grids (zfit also does this itself)
 cfpipe nirspec make-templates
 ```
 
