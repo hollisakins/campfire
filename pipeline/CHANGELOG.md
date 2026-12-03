@@ -28,6 +28,20 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+### Calibration
+- **The per-exposure bkg source mask uses seeded detection by default**
+  (`[nircam.bkg.mask].tier_seed_nsigma = [1.5, 1.5, 1.5, 1.5]`, was `[]`).
+  Each tier still cuts at 0.5 sigma but keeps only regions that hold a
+  1.5-sigma seed. On MACS0647 (16 exposures beside bright stars, all bkg
+  settings otherwise equal), compared with the 0.5-sigma single cut it leaves
+  about a third as many amp-row streaks (rows above 5 sigma: 118 vs 394 SW,
+  21 vs 62 LW) and a flatter large-scale background; compared with the
+  pre-2026-11 1.5-sigma mask it leaves fewer troughs beside diffraction spikes
+  (6% vs 28% of SW star-exposures with a trough deeper than the 0.5-sigma
+  mask's). Troughs remain beside the extended halos of the brightest stars.
+  Changes SCI of every reprocessed exposure; set `tier_seed_nsigma = []` for
+  the previous mask.
+
 ### Algorithm
 - **An epoch mosaic with the full-field mosaic's inputs links to it instead
   of duplicating it.** When `combine --epoch <name>` finds that a tile's epoch
@@ -39,12 +53,12 @@ Release procedure: edit the `## Unreleased` section below, then run
   epoch's inputs differ, the links are removed and the epoch is drizzled as
   before. `campfire deploy` indexes an alias as its own epoch row on the full
   mosaic's stored object, so the epoch stays listed without a second upload.
-- **Opt-in seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
+- **Seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
   `tier_seed_nsigma`, `tier_grow_max_factor`). The 0.5-sigma single cut
   introduced in 2026-11 masks faint amp-row 1/f stripes as sources, so the
   1/f fit never removes them and they reach the mosaic as streaks. With a seed
   threshold, a tier keeps only the low-threshold regions that contain a real
-  source. Off by default (output unchanged); RXCJ2211 uses seed 1.5.
+  source. On by default at 1.5 sigma (see Calibration).
 
 ### Infrastructure
 - **Golden-pixel test of the combine path.** A synthetic four-exposure scene
