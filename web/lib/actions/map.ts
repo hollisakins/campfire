@@ -6,9 +6,8 @@ import { getRequestIdentity } from '@/lib/auth/identity';
 import { paginateRpc, paginateRpcKeyset, paginateQuery } from '@/lib/supabase/paginate';
 import type { WCSParams } from '@/lib/utils/wcs';
 import type { FilterOptions } from './filter-params';
-import { buildFilterParams } from './filter-params';
-import { needsTreePath, normalizeFilters } from '@/lib/catalog-query/legacy';
-import { matchFilterIds } from '@/lib/server/catalog-query';
+import { normalizeFilters } from '@/lib/catalog-query/legacy';
+import { resolveSelection } from '@/lib/server/catalog-query';
 
 // ============================================
 // Types
@@ -273,62 +272,12 @@ export async function getFilteredObjectIds(
       return { objectIds: [] };
     }
 
-    // Build the subset of filter params applicable to objects
     filters = normalizeFilters(filters, 'objects');
-    const baseParams = buildFilterParams(filters, accessibleProgramSlugs, user.id);
-
-    const rpcParams = {
-      p_program_slugs: baseParams.p_program_slugs,
-      p_filter_programs: baseParams.p_filter_programs,
-      p_fields: baseParams.p_fields,
-      p_gratings: baseParams.p_gratings,
-      p_gratings_mode: baseParams.p_gratings_mode,
-      p_redshift_quality: baseParams.p_redshift_quality,
-      p_redshift_min: baseParams.p_redshift_min,
-      p_redshift_max: baseParams.p_redshift_max,
-      p_max_snr_min: baseParams.p_max_snr_min,
-      p_max_snr_max: baseParams.p_max_snr_max,
-      p_max_exposure_time_min: baseParams.p_max_exposure_time_min,
-      p_max_exposure_time_max: baseParams.p_max_exposure_time_max,
-      p_search: baseParams.p_search,
-      p_inspected_only: baseParams.p_inspected_only,
-      p_needs_review: baseParams.p_needs_review,
-      p_has_photometry: baseParams.p_has_photometry,
-      p_list_ids: baseParams.p_list_ids,
-      p_list_ids_mode: baseParams.p_list_ids_mode,
-      p_coord_ra: baseParams.p_coord_ra,
-      p_coord_dec: baseParams.p_coord_dec,
-      p_radius_degrees: baseParams.p_radius_degrees,
-      p_comment_search: baseParams.p_comment_search,
-      p_comment_search_scope: baseParams.p_comment_search_scope,
-      // emission-line filter keys are present only while a line is set
-      ...(baseParams.p_line !== undefined ? {
-        p_line: baseParams.p_line,
-        p_line_snr_min: baseParams.p_line_snr_min,
-        p_line_snr_max: baseParams.p_line_snr_max,
-        p_line_include_stale: baseParams.p_line_include_stale,
-      } : {}),
-      // likewise the photometry band keys, only while a band is set
-      ...(baseParams.p_band !== undefined ? {
-        p_band: baseParams.p_band,
-        p_band_mag_min: baseParams.p_band_mag_min,
-        p_band_mag_max: baseParams.p_band_mag_max,
-        p_band_snr_min: baseParams.p_band_snr_min,
-        p_band_snr_max: baseParams.p_band_snr_max,
-      } : {}),
-      p_comment_user_id: baseParams.p_comment_user_id,
-    };
-
-    // free conditions (phase 3b): the tree once, its ids to the legacy RPC
-    let objectIds: number[] | null = null;
-    if (needsTreePath(filters)) {
-      const matched = await matchFilterIds(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
-      if (matched.error) return { objectIds: [], error: matched.error };
-      objectIds = matched.ids;
-    }
+    const selection = await resolveSelection(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
+    if (selection.error) return { objectIds: [], error: selection.error };
 
     const { data: allRows, error: rpcError } = await paginateRpc<{ object_id: string }>(
-      supabase, 'get_filtered_object_ids', { ...rpcParams, p_object_ids: objectIds },
+      supabase, 'get_filtered_object_ids', { ...selection.params, p_object_ids: selection.ids },
     );
 
     if (rpcError) {

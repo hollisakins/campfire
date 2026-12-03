@@ -50,7 +50,8 @@ def test_dry_run_changes_nothing(tmp_path):
 
 @pytest.mark.parametrize('old,why', [
     ('1.0.4', 'different release'),
-    ('1.0.6.dev1+gabc', 'newer than target'),
+    ('1.0.7.dev1+gabc', 'built from a later release'),   # built from 1.0.6
+    ('1.0.6+d20260504', 'built from a later release'),   # dirty at 1.0.6
     ('experimental-tweak', 'not PEP 440'),
 ])
 def test_skips(tmp_path, old, why):
@@ -59,6 +60,22 @@ def test_skips(tmp_path, old, why):
     rep = cv.clean_nirspec_obs(tmp_path, '1.0.5', dry_run=False)
     assert rep.n_changed == 0 and any(why in k for k in rep.skipped)
     assert fits.getheader(spec)['CMPFRVER'] == old
+
+
+@pytest.mark.parametrize('old,to', [
+    ('1.0.5.dev14+gf60c888', '1.0.4'),        # #748: the release it was built from
+    ('1.0.5.dev14+gf60c888', '1.0.5'),        # the next release
+    ('1.0.5.dev3+gabc.d20260504', '1.0.4'),   # dirty
+    ('1.0.4+d20260504', '1.0.4'),             # dirty at the tag
+    ('1.0.4+gabc.unresolved', '1.0.4'),
+    ('0.0.0.dev0+gabc', '1.0.4'),             # no tag yet
+])
+def test_relabels_to_release_built_from_or_later(tmp_path, old, to):
+    spec = tmp_path / 'a_spec.fits'
+    _spec(spec, old)
+    rep = cv.clean_nirspec_obs(tmp_path, to, dry_run=False)
+    assert rep.n_changed == 1 and not rep.skipped
+    assert fits.getheader(spec)['CMPFRVER'] == to
 
 
 def test_target_must_be_release():

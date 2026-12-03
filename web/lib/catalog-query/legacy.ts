@@ -1,10 +1,9 @@
 /**
- * The legacy filter contract as a predicate tree (phase 3b). The pills keep
- * editing `FilterOptions`; when a query also carries free conditions, the
- * whole filter state is evaluated as one tree, so every pill must have a
- * tree form that selects what its RPC parameter selects. The shapes here are
- * the ones check_catalog_query.sql proves at parity with the legacy RPCs
- * (section 3) as a viewer.
+ * The pills as a predicate tree (phase 3b). The pills keep editing
+ * `FilterOptions`; every consumer evaluates the whole filter state as one
+ * tree (lib/server/catalog-query.ts), so a pill selects exactly what its
+ * tree form selects. The shapes here are the ones check_catalog_query.sql
+ * proves at parity with the legacy RPC parameters (section 3) as a viewer.
  *
  * `liftConditions` is the inverse for the shapes the pills write: a tree a
  * user pastes from the API docs lands in the pills where it can, and the
@@ -133,12 +132,50 @@ export function filterNodes(filters: Partial<FilterOptions> | undefined, root: T
 }
 
 /**
- * True when the legacy RPC parameters cannot carry the (normalized) state:
- * it holds conditions beyond the pills' shapes. (The columns are display-only
- * parameters on every RPC, so they never decide the path.)
+ * The line / band pill's node as the condition it selects with. The pill
+ * bounds the object's aggregates (its best S/N in the line over the fits it
+ * counts; its faintest / brightest magnitude and best S/N in the band, each
+ * on its own), as object_line_values / object_band_values do and as the
+ * table's measurement columns show; the node's exists alone would admit an
+ * object through any one row inside the window (S/N 3 and 20 under
+ * `snr <= 10`). So: a row inside each window, and no counted row beyond an
+ * upper S/N bound or below a lower magnitude bound. Any other node is its
+ * own condition.
  */
-export function needsTreePath(filters: Partial<FilterOptions> | undefined): boolean {
-  return (filters?.conditions?.length ?? 0) > 0;
+export function aggregateForm(node: TreeNode): TreeNode[] {
+  if (!isExists(node) || node.not || !node.where) return [node];
+  const keyOf = (w: TreeNode, col: string) => isPredicate(w) && w.col === col && w.op === 'eq';
+  const bound = (col: string) => node.where!.find((w) => isPredicate(w) && w.col === col) as PredicateNode | undefined;
+  if (node.exists === 'lines' && node.where.some((w) => keyOf(w, 'line'))) {
+    const snr = bound('snr');
+    const b = snr && bounds(snr);
+    if (!b || b[1] === null) return [node];
+    const counted = node.where.filter((w) => w !== snr);
+    return [node, { exists: 'lines', not: true, where: [...counted, { col: 'snr', op: 'gt', v: b[1] }] }];
+  }
+  if (node.exists === 'photometry' && node.where.some((w) => keyOf(w, 'band'))) {
+    const mag = bound('mag'), snr = bound('snr');
+    const mb = mag && bounds(mag), sb = snr && bounds(snr);
+    if ((mag && !mb) || (snr && !sb)) return [node];
+    const band = node.where.filter((w) => w !== mag && w !== snr);
+    const out: TreeNode[] = [];
+    // magnitude: min(mag) in [lo, hi]; S/N: max(snr) in [lo, hi], independently
+    out.push(mag ? { exists: 'photometry', where: [...band, mag] } : { exists: 'photometry', where: band });
+    if (snr) out.push({ exists: 'photometry', where: [...band, snr] });
+    if (mb && mb[0] !== null) out.push({ exists: 'photometry', not: true, where: [...band, { col: 'mag', op: 'lt', v: mb[0] }] });
+    if (sb && sb[1] !== null) out.push({ exists: 'photometry', not: true, where: [...band, { col: 'snr', op: 'gt', v: sb[1] }] });
+    return out;
+  }
+  return [node];
+}
+
+/**
+ * The whole filter state as the tree it selects with: the pills' nodes, the
+ * line / band pill in its aggregate form, then the conditions as they are (a
+ * free condition means what its nodes say).
+ */
+export function selectionNodes(filters: Partial<FilterOptions> | undefined, root: TreeRoot): TreeNode[] {
+  return [...legacyNodes(filters, root).flatMap(aggregateForm), ...(filters?.conditions ?? [])];
 }
 
 /** The lines whose S/N the table shows and may sort on (`show_lines`),

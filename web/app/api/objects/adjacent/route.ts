@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { buildFilterParams } from '@/lib/actions/filter-params';
 import { parseFiltersFromURL, parseSortingFromURL } from '@/lib/utils/url-params';
-import { measurementColumnParams, needsTreePath, normalizeFilters } from '@/lib/catalog-query/legacy';
-import { matchFilterIds } from '@/lib/server/catalog-query';
+import { normalizeFilters } from '@/lib/catalog-query/legacy';
+import { resolveSelection } from '@/lib/server/catalog-query';
+import { sortParams } from '@/lib/catalog-query/selection';
 
 export interface AdjacentObjectsResponse {
   prev: string | null;
@@ -29,7 +29,7 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
  * A GET route rather than a server action (perf T2-C, #506): as an action
  * this queued behind the page's other actions and could not be aborted when
  * the user moved on. Backed by get_adjacent_objects, which runs under the
- * caller's RLS session with the same filter contract as the list RPC.
+ * caller's RLS session, selecting with the table's tree (resolveSelection).
  */
 export async function GET(request: NextRequest) {
   const principal = await getRequestPrincipal();
@@ -44,32 +44,17 @@ export async function GET(request: NextRequest) {
 
   const filters = normalizeFilters(parseFiltersFromURL(sp, 'objects'), 'objects');
   const { sortColumn, sortDirection } = parseSortingFromURL(sp, 'objects');
-  const rpcParams = buildFilterParams(filters, slugs, principal.user.id);
-
-  // Strip target-only params that the objects RPC doesn't accept
-  /* eslint-disable @typescript-eslint/no-unused-vars */
-  const {
-    p_dq_flags_include_any: _dq1, p_dq_flags_include_all: _dq2, p_dq_flags_exclude: _dq3,
-    ...objectsParams
-  } = rpcParams;
-  /* eslint-enable @typescript-eslint/no-unused-vars */
 
   try {
-    // free conditions (phase 3b): the tree once, its ids to the legacy RPC
-    let objectIds: number[] | null = null;
-    if (needsTreePath(filters)) {
-      const matched = await matchFilterIds(principal.supabase, 'objects', filters, slugs, principal.user.id);
-      if (matched.error) return Response.json({ error: matched.error }, { status: 400 });
-      objectIds = matched.ids;
-    }
+    const selection = await resolveSelection(principal.supabase, 'objects', filters, slugs, principal.user.id);
+    if (selection.error) return Response.json({ error: selection.error }, { status: 400 });
     const { data, error } = await principal.supabase.rpc('get_adjacent_objects', {
       p_current_object_id: objectId,
-      ...objectsParams,
-      // the shown lines / bands, so a 'line_snr:<line>' sort walks the table's order
-      ...measurementColumnParams(filters, 'objects'),
+      ...selection.params,
+      ...sortParams(filters, 'objects', sortColumn),
       p_sort_column: sortColumn,
       p_sort_direction: sortDirection,
-      p_object_ids: objectIds,
+      p_object_ids: selection.ids,
     });
     if (error) {
       console.error('adjacent objects error:', error);

@@ -29,8 +29,13 @@ NIRCam (``clean_nircam_filter_dir``), per ``<field>/<filter>`` directory:
   (``nircam/manifest.py``), so a header-only edit does not read as "modified".
 
 Only versions that parse as PEP 440 and are not already clean releases are
-touched, and only when their base release is <= the target (so a ``1.0.5.dev3``
-product cannot be relabelled ``1.0.4``). Free-form override strings
+touched, and only when the target is at or after the release they were built
+from. ``common/version.py`` bumps the patch for commits past a tag, so
+``1.0.5.dev3`` was built from ``pipeline-v1.0.4`` plus three commits: it may
+become ``1.0.4`` (the usual case) or a later release such as ``1.0.5``, but not
+``1.0.3``, which would also disown the changes released in 1.0.4. A dirty or
+unresolved build at a tag (``1.0.4+d20260504``) was built from that tag, 1.0.4.
+Free-form override strings
 (``experimental-bkg-tweak``) are reported and skipped. Reference catalogs
 (``refcat``) record ``cfpipe_version`` in their ECSV header and are left alone.
 
@@ -99,9 +104,22 @@ def _classify(old: str | None, to: str) -> str | None:
         v = Version(old)
     except InvalidVersion:
         return 'not PEP 440'
-    if Version(v.base_version) > Version(to):
-        return 'newer than target'
+    if Version(to) < _built_from(v):
+        return 'built from a later release than target'
     return None
+
+
+def _built_from(v: Version) -> Version:
+    """The release *v* was built from (see ``common/version.py``).
+
+    A ``.devN`` build is N commits past the previous patch release
+    (``1.0.5.dev3`` -> 1.0.4); anything else (a dirty or unresolved build at a
+    tag) carries its tag's release as the base.
+    """
+    major, minor, patch = (list(v.release) + [0, 0, 0])[:3]
+    if v.is_devrelease and patch > 0:
+        patch -= 1
+    return Version(f'{major}.{minor}.{patch}')
 
 
 def _primary_version(path: Path) -> str | None:

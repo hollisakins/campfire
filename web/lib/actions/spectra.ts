@@ -6,9 +6,9 @@ import { loadObjectHeader, loadObjectPhotometryOf } from '@/lib/server/objects';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { paginateRpc } from '@/lib/supabase/paginate';
 import type { SpectrumTarget, Spectrum, ObjectDetail, PinnedObjectMetadata } from '@/lib/types';
-import { buildFilterParams } from './filter-params';
-import { distanceReferenceOf, measurementColumnParams, needsTreePath, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
-import { filterTree, matchFilterIds, treeRejection } from '@/lib/server/catalog-query';
+import { filterNodes, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
+import { filterTree, resolveSelection, treeRejection } from '@/lib/server/catalog-query';
+import { displayParams, selectionParams, sortParams } from '@/lib/catalog-query/selection';
 import { treeReadsColumn } from '@/lib/catalog-query/vocabulary';
 import type { FilterOptions } from './filter-params';
 export type { FilterOptions, FilterMode } from './filter-params';
@@ -97,120 +97,28 @@ export async function getSpectra(
       };
     }
 
-    // the tree is the state: what its pills' nodes say moves into the legacy
-    // parameters, and only a real residual needs the tree path
+    // One selection path (see lib/server/catalog-query.ts): the tree of the
+    // whole state selects the rows. A state with nothing to select on lists
+    // everything in scope through the list RPC itself.
     const root = rootOf(viewMode);
     filters = normalizeFilters(filters, root);
-    const rpcParams = buildFilterParams(filters, accessibleProgramSlugs, user.id);
-
-    // The tree path (phase 3b): when the legacy parameters cannot carry the
-    // state (conditions beyond the pills, or a column other than the pill's
-    // line / band) the whole of it is one predicate tree, and the wrapper RPC
-    // feeds the legacy list RPC the ids. Line, band and position then only
-    // drive the Line S/N, Mag and distance columns and sorts.
     const tree = filterTree(filters, root);
-    const treePath = needsTreePath(filters) && tree !== null;
-    // the columns (phase 3c): display only, the same on both paths; the
-    // stale flag they carry is the legacy line pill's own question too
-    const columnParams = measurementColumnParams(filters, root);
-    const rpcName = treePath
+    const rpcName = tree
       ? (viewMode === 'spectra' ? 'catalog_query_spectra' : 'catalog_query_objects')
       : (viewMode === 'spectra' ? 'get_filtered_spectra_paginated' : 'get_filtered_objects_paginated');
-
-    // Build final params for the chosen RPC
-    // Objects RPC has a smaller parameter set (no bitmask flags, thumbnails)
-    let callParams: Record<string, unknown>;
-    if (treePath) {
-      const reference = distanceReferenceOf(filters, root);
-      callParams = {
-        p_tree: tree,
-        p_program_slugs: rpcParams.p_program_slugs,
-        p_search: rpcParams.p_search,
-        p_comment_search: rpcParams.p_comment_search,
-        p_comment_search_scope: rpcParams.p_comment_search_scope,
-        p_comment_user_id: rpcParams.p_comment_user_id,
-        p_sort_column: sortColumn,
-        p_sort_direction: sortDirection,
-        p_page: page,
-        p_page_size: pageSize,
-        p_include_count: includeCount,
-        p_viewer_id: user.id,
-        // the legacy scalar column (the API's line_snr / band_mag): the pill's own
-        p_line: rpcParams.p_line ?? null,
-        p_line_snr_min: rpcParams.p_line_snr_min ?? null,
-        p_line_snr_max: rpcParams.p_line_snr_max ?? null,
-        p_line_include_stale: rpcParams.p_line_include_stale ?? true,
-        p_band: rpcParams.p_band ?? null,
-        p_band_mag_min: rpcParams.p_band_mag_min ?? null,
-        p_band_mag_max: rpcParams.p_band_mag_max ?? null,
-        p_band_snr_min: rpcParams.p_band_snr_min ?? null,
-        p_band_snr_max: rpcParams.p_band_snr_max ?? null,
-        p_coord_ra: reference?.ra ?? null,
-        p_coord_dec: reference?.dec ?? null,
-        ...columnParams,
-        ...(viewMode === 'spectra' ? { p_include_thumbnails: true } : {}),
-      };
-    } else if (viewMode === 'objects') {
-      callParams = {
-        p_program_slugs: rpcParams.p_program_slugs,
-        p_filter_programs: rpcParams.p_filter_programs,
-        p_fields: rpcParams.p_fields,
-        p_gratings: rpcParams.p_gratings,
-        p_gratings_mode: rpcParams.p_gratings_mode,
-        p_observations: rpcParams.p_observations,
-        p_redshift_quality: rpcParams.p_redshift_quality,
-        p_redshift_min: rpcParams.p_redshift_min,
-        p_redshift_max: rpcParams.p_redshift_max,
-        p_max_snr_min: rpcParams.p_max_snr_min,
-        p_max_snr_max: rpcParams.p_max_snr_max,
-        p_max_exposure_time_min: rpcParams.p_max_exposure_time_min,
-        p_max_exposure_time_max: rpcParams.p_max_exposure_time_max,
-        p_search: rpcParams.p_search,
-        p_inspected_only: rpcParams.p_inspected_only,
-        p_needs_review: rpcParams.p_needs_review,
-        p_has_photometry: rpcParams.p_has_photometry,
-        p_list_ids: rpcParams.p_list_ids,
-        p_list_ids_mode: rpcParams.p_list_ids_mode,
-        p_coord_ra: rpcParams.p_coord_ra,
-        p_coord_dec: rpcParams.p_coord_dec,
-        p_radius_degrees: rpcParams.p_radius_degrees,
-        p_comment_search: rpcParams.p_comment_search,
-        p_comment_search_scope: rpcParams.p_comment_search_scope,
-        p_comment_user_id: rpcParams.p_comment_user_id,
-        p_sort_column: sortColumn,
-        p_sort_direction: sortDirection,
-        p_page: page,
-        p_page_size: pageSize,
-        p_include_count: includeCount,
-        // emission-line filter keys are present only while a line is set
-        ...(rpcParams.p_line !== undefined ? {
-          p_line: rpcParams.p_line,
-          p_line_snr_min: rpcParams.p_line_snr_min,
-          p_line_snr_max: rpcParams.p_line_snr_max,
-          p_line_include_stale: rpcParams.p_line_include_stale,
-        } : {}),
-        // likewise the photometry band keys, only while a band is set
-        ...(rpcParams.p_band !== undefined ? {
-          p_band: rpcParams.p_band,
-          p_band_mag_min: rpcParams.p_band_mag_min,
-          p_band_mag_max: rpcParams.p_band_mag_max,
-          p_band_snr_min: rpcParams.p_band_snr_min,
-          p_band_snr_max: rpcParams.p_band_snr_max,
-        } : {}),
-        ...columnParams,
-      };
-    } else {
-      callParams = {
-        ...rpcParams,
-        p_sort_column: sortColumn,
-        p_sort_direction: sortDirection,
-        p_page: page,
-        p_page_size: pageSize,
-        p_include_thumbnails: true,
-        p_include_count: includeCount,
-        ...columnParams,
-      };
-    }
+    const callParams: Record<string, unknown> = {
+      ...selectionParams(filters, accessibleProgramSlugs, user.id),
+      ...displayParams(filters, root),
+      ...(tree ? { p_tree: tree, p_viewer_id: user.id } : {}),
+      p_sort_column: sortColumn,
+      p_sort_direction: sortDirection,
+      p_page: page,
+      p_page_size: pageSize,
+      p_include_count: includeCount,
+      ...(viewMode === 'spectra' ? { p_include_thumbnails: true } : {}),
+    };
+    // the wrappers take the reference position alone (they never filter by it)
+    if (tree) delete callParams.p_radius_degrees;
 
     // Call the RPC function for server-side filtering, sorting, and pagination
     const { data, error } = await supabase.rpc(rpcName, callParams);
@@ -580,13 +488,11 @@ export async function getPinnedObjectsMetadata(
  * Returns a stable snapshot ordered by the requested sort column (defaulting
  * to object_id ascending) so inspection mode steps through targets in the
  * same order as the table view it was launched from.
- * If no redshift_quality filter is set, implicitly filters to quality=0 (uninspected).
+ * If the filter state says nothing about the redshift quality, implicitly
+ * filters to quality=0 (uninspected).
  *
- * Backed by `get_filtered_object_ids`; feature/DQ filters aren't supported at
- * this lightweight tier (they require per-spectrum joins). Observation filtering
- * is supported via `p_observations` (the objects table carries an aggregated
- * `observations` array), so the inspection queue stays scoped to the same
- * observation filter as the table view it was launched from.
+ * Selects with the table's tree (resolveSelection), then orders through
+ * `get_filtered_object_ids`.
  */
 export async function getInspectionQueueIds(
   filters?: Partial<FilterOptions>,
@@ -612,44 +518,25 @@ export async function getInspectionQueueIds(
 
     filters = normalizeFilters(filters, 'objects');
     // the queue is the uninspected by default, unless the state says which
-    // qualities it wants: the pill, or a quality predicate the pill cannot
-    // carry (an exclusion, an "any of" arm), which the tree path applies
-    const pillQuality = filters.redshift_quality ?? [];
-    const treeQuality = treeReadsColumn(filters.conditions ?? [], 'objects', 'objects', 'redshift_quality');
-    const qualityFilter = pillQuality.length > 0 ? pillQuality : treeQuality ? null : [0];
+    // qualities it wants (the quality or inspected pill, or any quality
+    // predicate): the tree then applies it
+    const statesQuality = treeReadsColumn(filterNodes(filters, 'objects'), 'objects', 'objects', 'redshift_quality');
+    const qualityFilter = statesQuality ? null : [0];
 
-    const baseRpcParams = buildFilterParams(filters, accessibleProgramSlugs, user.id);
-
-    // Strip params not accepted by get_filtered_object_ids (per-spectrum DQ
-    // filters). p_observations IS accepted and must pass through so the queue
-    // respects the observation filter.
-    /* eslint-disable @typescript-eslint/no-unused-vars */
-    const {
-      p_dq_flags_include_any: _dqa,
-      p_dq_flags_include_all: _dqb,
-      p_dq_flags_exclude: _dqc,
-      ...objectParams
-    } = baseRpcParams;
-    /* eslint-enable @typescript-eslint/no-unused-vars */
-
-    // free conditions (phase 3b): the tree once, its ids to the legacy RPC
-    let objectIds: number[] | null = null;
-    if (needsTreePath(filters)) {
-      const matched = await matchFilterIds(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
-      if (matched.error) return { ids: [], error: matched.error };
-      objectIds = matched.ids;
-    }
+    const selection = await resolveSelection(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
+    if (selection.error) return { ids: [], error: selection.error };
 
     const { data: allRows, error: rpcError } = await paginateRpc<{ object_id: string }>(
       supabase,
       'get_filtered_object_ids',
       {
-        ...objectParams,
-        ...measurementColumnParams(filters, 'objects'),
+        ...selection.params,
+        ...sortParams(filters, 'objects', sortColumn),
+        // the queue's own default (the uninspected), not a filter of the state
         p_redshift_quality: qualityFilter,
         p_sort_column: sortColumn,
         p_sort_direction: sortDirection,
-        p_object_ids: objectIds,
+        p_object_ids: selection.ids,
       },
     );
 

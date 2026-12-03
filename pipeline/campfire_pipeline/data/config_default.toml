@@ -321,7 +321,7 @@
         # per-exposure masks and test mosaics of that one field.
         tier_nsigma = [0.5, 0.5, 0.5, 0.5]
         tier_dilate_size = [17, 13, 11, 9]
-        # Seeded (hysteresis) detection, opt-in. tier_nsigma is in units of
+        # Seeded (hysteresis) detection. tier_nsigma is in units of
         # the UNSMOOTHED rms but cuts the smoothed image, so the fine tiers
         # sit near the noise: at 0.5 the 2 px tier (~3.5 sigma of its own
         # noise) masks +1 sigma amp-row 1/f stripes as sources, which keeps
@@ -332,9 +332,20 @@
         # stripes stay unmasked. [] = off (one cut at tier_nsigma).
         # On RXCJ2211 F200W, seed 1.5 / grow 0.5 removed a stripe as well as
         # the pre-2026-11 1.5-sigma mask did, with source fluxes within 0.3%
-        # of the 0.5-sigma mask. Not yet checked on MACS0647, the field the
-        # 0.5 threshold was tuned on, so it is not the default.
-        tier_seed_nsigma = []
+        # of the 0.5-sigma mask. Default since 2026-12, from an A/B on
+        # MACS0647 (16 exposures beside bright stars, real bkg step):
+        #   mask           streak rows SW/LW  bkg flatness SW/LW  spike troughs
+        #   1.5 cut (old)       46 / 5          1.86 / 1.03        28%
+        #   0.5 cut            394 / 62         2.61 / 1.64        --
+        #   seed 1.5           118 / 21         1.74 / 1.03         6%
+        # (streak rows: amp-row medians > 5x their noise floor; flatness:
+        # scatter of 2" block medians / pure noise; troughs: SW star-
+        # exposures deeper than the 0.5 cut beside the spike by > 0.05 rms).
+        # The troughs come from the applied 2-D fit; giving that fit the 0.5
+        # cut alone removed them but brought back the 0.5 cut's blotchy
+        # background, so one mask is shared. Troughs remain beside the
+        # extended halos of the brightest stars. [] = the single 0.5 cut.
+        tier_seed_nsigma = [1.5, 1.5, 1.5, 1.5]
         # With seeds: a region growing past this many times its seed area
         # keeps only its seed pixels (guards a stripe attached to a source).
         # 0 = no cap. At 10 it fired mostly on ordinary galaxies (a 1.5-sigma
