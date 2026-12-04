@@ -267,9 +267,9 @@ def field_deploy(monkeypatch, tmp_path):
     layout.write_bytes(b'png')
     layout_task = UploadTask(layout, 'nircam/cosmos/cosmos_layout.png', 'image/png')
 
-    monkeypatch.setattr(nircam, '_resolve_nircam_dirs', lambda f: {'products': tmp_path})
+    monkeypatch.setattr(nircam, '_resolve_imaging_dirs', lambda i, f: {'products': tmp_path})
     monkeypatch.setattr(nircam, '_discover_filters', lambda d: ['f444w'])
-    monkeypatch.setattr(nircam, 'discover_exposures', lambda d, f: {})
+    monkeypatch.setattr(nircam, 'discover_exposures', lambda *a: {})
     monkeypatch.setattr(nircam, 'discover_expmap_tasks', lambda *a: [])
     monkeypatch.setattr(nircam, 'discover_layout_tasks', lambda *a: [layout_task])
     monkeypatch.setattr(nircam, 'build_upload_tasks', lambda *a: [])
@@ -286,12 +286,12 @@ def field_deploy(monkeypatch, tmp_path):
                         lambda *a, **k: log.append('field_row'))
     _track_completion(monkeypatch, nircam, log)
 
-    def run(*, failed=0, draft=False):
+    def run(*, failed=0, draft=False, **kw):
         _install_push(monkeypatch, log, to_upload=[layout_task],
                       unchanged=[UploadTask(Path('old.png'), 'nircam/cosmos/old.png',
                                             'image/png')])
         monkeypatch.setattr(nircam, 'upload_files_parallel', _uploader(log, failed=failed))
-        nircam.deploy_nircam('cosmos', {}, draft=draft, auto_approve=True)
+        nircam.deploy_nircam('cosmos', {}, draft=draft, auto_approve=True, **kw)
         return client, log
     return run
 
@@ -302,6 +302,29 @@ def test_field_deploy_completes_after_its_last_write(field_deploy):
     assert client.rows('deployments')[0]['completed_at']
     assert log == ['upload', ('repoint', ('nircam/cosmos/old.png',), 21),
                    'field_row', ('complete', 21), 'claim']
+
+
+@pytest.mark.parametrize('instrument', ['nircam', 'testcam'])
+def test_field_deploy_is_one_instruments(field_deploy, monkeypatch, second_instrument,
+                                         instrument):
+    """The deployment, the exposure rows, the field row and the lease of a field
+    deploy: the instrument's on the first three, the field's on the lease."""
+    seen = {}
+    monkeypatch.setattr(nircam, '_upsert_exposures',
+                        lambda client, records, **k: seen.update(exposures=k) or 0)
+    monkeypatch.setattr(fields_mod, 'upsert_field_on_deploy',
+                        lambda *a, **k: seen.update(field_row=k))
+    lease = nircam.ScopeLease
+    monkeypatch.setattr(nircam, 'ScopeLease',
+                        lambda client, kind, key, *a, **k: seen.update(lease=(kind, key))
+                        or lease(client, kind, key, *a, **k))
+    client, _log = field_deploy(instrument=instrument)
+
+    (dep,) = client.rows('deployments')
+    assert (dep['field'], dep['instrument']) == ('cosmos', instrument)
+    assert seen['exposures']['instrument'] == instrument
+    assert seen['field_row']['instrument'] == instrument
+    assert seen['lease'] == ('field', 'cosmos')
 
 
 def test_field_deploy_draft_completes(field_deploy):

@@ -1,7 +1,7 @@
 """
 DS9 ``.reg`` rendering of portal mask polygons (``mask_regions`` JSONB).
 
-The portal's mask editors (NIRCam exposures, ``/admin/nircam/[id]``; NIRSpec rate
+The portal's mask editors (NIRCam exposures, ``/admin/imaging/[id]``; NIRSpec rate
 files) store polygons as DS9 ``image`` coordinates, 1-indexed. The reduction reads
 them as ``.reg`` files written here: NIRCam masks are synced by the config plane
 (``nircam_review``, ``campfire config pull --masks``), NIRSpec rate masks by

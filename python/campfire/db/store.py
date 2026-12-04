@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from campfire.modality import client_product_types
+
 
 # Schema version — bump when tables change. Existing DBs at a lower version
 # will raise SchemaMismatchError and must be deleted + re-synced.
@@ -31,10 +33,16 @@ SCHEMA_VERSION = 13  # 13: spectra.filter (#683); 12: line_fits / catalog_matche
 # default download set; --intermediate adds the canonical spectrum-exposures.
 # Both are layout-mirrored (have a local relpath), so the same engine places
 # them. Widen these tuples as more product types become client-fetchable.
-FINAL_PRODUCT_TYPES = ("nirspec_spec", "nircam_mosaic")
-INTERMEDIATE_PRODUCT_TYPES = (
-    "nirspec_spectrum_exposure", "nircam_exposure", "nircam_expmap",
-)
+#
+# Both are read from the product vocabulary (campfire.modality), so an
+# instrument added there is mirrored and fetchable with no edit here: today
+# ("nirspec_spec", "nircam_mosaic") and ("nirspec_spectrum_exposure",
+# "nircam_exposure", "nircam_expmap"). The mosaics of every imaging instrument
+# are finals. When a kind joins the finals, an existing local index walks it
+# once in full on its next sync (sync._newly_mirrored_types); the server's
+# snapshot builder keeps the same list (web/app/api/cron/sync-snapshot/route.ts).
+FINAL_PRODUCT_TYPES = client_product_types(final=True)
+INTERMEDIATE_PRODUCT_TYPES = client_product_types(final=False)
 DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
 
 

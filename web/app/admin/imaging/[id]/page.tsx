@@ -20,6 +20,7 @@ import {
   type RelatedExposuresResult,
 } from '@/lib/actions/nircam-exposures';
 import type { NircamExposure, MaskRegionsPayload } from '@/lib/types';
+import { imagingInstrumentLabel, imagingSciExtensions } from '@/lib/imaging-instruments';
 import { stageBadgeClasses } from '@/lib/nircam-stages';
 import MaskEditor from '@/components/nircam/MaskEditor';
 import { storageKey } from '@/lib/layout';
@@ -122,7 +123,7 @@ function ExposureDetailPageInner() {
   // written via history.pushState, so follow popstate ourselves as well.
   useEffect(() => {
     const onPop = () => {
-      const m = window.location.pathname.match(/\/admin\/nircam\/(\d+)(?:\/|$)/);
+      const m = window.location.pathname.match(/\/admin\/imaging\/(\d+)(?:\/|$)/);
       if (m) setId(Number(m[1]));
     };
     window.addEventListener('popstate', onPop);
@@ -744,7 +745,7 @@ function ExposureDetailPageInner() {
     // Keep the URL shareable/refreshable, carrying the filter context so the
     // next exposure's nav walks the same set (see the routeId comment above
     // for why this is history.pushState and not router.push).
-    window.history.pushState(null, '', `/admin/nircam/${targetId}${navQuery ? `?${navQuery}` : ''}`);
+    window.history.pushState(null, '', `/admin/imaging/${targetId}${navQuery ? `?${navQuery}` : ''}`);
   }, [flushDirtySave, navQuery]);
 
   const handleNext = useCallback(() => goTo(nav?.nextId ?? null), [goTo, nav]);
@@ -896,8 +897,8 @@ function ExposureDetailPageInner() {
     return (
       <div className="py-8">
         <p className="text-text-secondary">Exposure not found.</p>
-        <Link href="/admin/nircam" className="text-primary hover:underline mt-2 inline-block">
-          Back to NIRCam
+        <Link href="/admin/imaging" className="text-primary hover:underline mt-2 inline-block">
+          Back to the list
         </Link>
       </div>
     );
@@ -924,12 +925,17 @@ function ExposureDetailPageInner() {
   );
 
   // Canonical OSN key for the exposure SCI FITS, for the live N4 renderer.
+  // Every imaging instrument has an `<instrument>_exposure` product. A product
+  // the layout registry does not hold has no key (storageKey throws), and the
+  // page falls back to the PNG. A detector of several SCI extensions is
+  // stacked by the renderer in the frame of the preview and the mask polygons.
   let fitsKey: string | null = null;
+  const fitsChips = imagingSciExtensions(exposure?.instrument ?? 'nircam');
   try {
     if (exposure && exposure.field && exposure.filter && exposure.filename) {
       const fname = `${exposure.filename.replace(/\.fits$/, '')}.fits`;
       fitsKey = storageKey(
-        'nircam_exposure',
+        `${exposure.instrument ?? 'nircam'}_exposure` as 'nircam_exposure',
         { field: exposure.field, filt: exposure.filter },
         fname,
         'canonical',
@@ -952,7 +958,7 @@ function ExposureDetailPageInner() {
             blurOnMouseClick(e);
             // Leaving the triage flow still flushes a pending decision.
             flushDirtySave();
-            router.push(`/admin/nircam${navQuery ? `?${navQuery}` : ''}`);
+            router.push(`/admin/imaging${navQuery ? `?${navQuery}` : ''}`);
           }}
           className="text-text-secondary hover:text-text-primary"
           title="Back to list"
@@ -966,7 +972,15 @@ function ExposureDetailPageInner() {
             {exposure ? exposure.filename : '\u00A0'}
           </h1>
           <p className="text-sm text-text-secondary">
-            {exposure ? `${exposure.field} / ${exposure.filter} / ${exposure.detector}` : '\u00A0'}
+            {exposure
+              ? [
+                exposure.field,
+                imagingInstrumentLabel(exposure.instrument),
+                exposure.filter,
+                // An instrument without a detector axis carries its own token there.
+                ...(exposure.detector !== exposure.instrument ? [exposure.detector] : []),
+              ].join(' / ')
+              : '\u00A0'}
           </p>
         </div>
         {/* Rendered even while nav is unknown (RPC in flight or the exposure
@@ -1057,7 +1071,7 @@ function ExposureDetailPageInner() {
           <p className="text-amber-800 dark:text-amber-400">
             Trouble saving{' '}
             <Link
-              href={`/admin/nircam/${saveError.id}${navQuery ? `?${navQuery}` : ''}`}
+              href={`/admin/imaging/${saveError.id}${navQuery ? `?${navQuery}` : ''}`}
               className="font-mono underline"
             >
               {saveError.filename}
@@ -1077,7 +1091,7 @@ function ExposureDetailPageInner() {
           <p className="text-red-800 dark:text-red-400">
             Failed to save{' '}
             <Link
-              href={`/admin/nircam/${saveError.id}${navQuery ? `?${navQuery}` : ''}`}
+              href={`/admin/imaging/${saveError.id}${navQuery ? `?${navQuery}` : ''}`}
               className="font-mono underline"
             >
               {saveError.filename}
@@ -1117,6 +1131,7 @@ function ExposureDetailPageInner() {
               <div className="h-[80vh]">
                 <MaskEditor
                   fitsKey={fitsKey!}
+                  fitsChips={fitsChips}
                   exposureKey={exposure.id}
                   imageWidth={exposure.image_width!}
                   imageHeight={exposure.image_height!}
@@ -1209,6 +1224,12 @@ function ExposureDetailPageInner() {
               <div className="flex justify-between">
                 <dt className="text-text-secondary">Field</dt>
                 <dd className="text-text-primary">{exposure?.field ?? '—'}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-text-secondary">Instrument</dt>
+                <dd className="text-text-primary">
+                  {exposure ? imagingInstrumentLabel(exposure.instrument) : '—'}
+                </dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-text-secondary">Filter</dt>
@@ -1438,7 +1459,7 @@ function RelatedList({ title, hint, rows, visit }: {
           {rows.map((r) => (
             <li key={r.id}>
               <a
-                href={`/admin/nircam/${r.id}`}
+                href={`/admin/imaging/${r.id}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`${r.filename} — ${r.review_status}${r.masked ? ', masked' : ''} (opens in a new tab)`}

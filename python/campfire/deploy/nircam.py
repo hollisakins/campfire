@@ -1,5 +1,10 @@
 """
-NIRCam exposure deployment — push canonical exposure state to OSN + Supabase.
+Imaging field deployment — push canonical exposure state to OSN + Supabase.
+
+One code path for every imaging instrument (the module and ``deploy_nircam``
+keep their historical names): what differs between instruments at deploy time
+is an :class:`ImagingProfile`, and one deploy is one instrument's products of
+one field. The text below describes it with NIRCam's names.
 
 Scans the per-filter flat directories (the canonical layout where each exposure
 is a single ``{rootname}.fits`` mutated in place through the ``CFP_*`` provenance
@@ -18,7 +23,7 @@ keys), derives a ``stage`` value from the highest completed CFP key, and:
   surface) to **OSN** under canonical keys and registers them too (epic #261,
   N5) — the admin UI serves both via short-lived presigned OSN GET URLs, so the
   R2 legacy keys + the ``/api/nircam-preview`` proxy are retired;
-* upserts ``nircam_exposures`` while preserving web-triage fields
+* upserts ``exposures`` (the instrument's rows) while preserving web-triage fields
   (``review_status``, ``correction``, ``notes``).
 
 A normal deploy publishes immediately; ``--draft`` holds the field admin-only for
@@ -26,7 +31,7 @@ portal inspection, then ``campfire deploy publish --field`` makes it public.
 
 Reviewer masks and triage status (``mask_regions``, ``review_status``) round-trip
 with the reduction workspace through the config plane (``nircam_review``;
-``campfire config push / pull --masks``): ``reference/nircam/<field>/masks/`` and
+``campfire config push / pull --masks``): ``reference/<instrument>/<field>/masks/`` and
 ``exposures.json``, whose exclusions ``combine`` reads to drop those rootnames.
 The deploy pushes local additions and edits of both.
 """
@@ -34,6 +39,7 @@ The deploy pushes local additions and edits of both.
 import hashlib
 import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -55,8 +61,6 @@ from campfire.deploy.supabase import (
 # same as NIRSpec canonical spectrum-exposures). As of N5 the preview/full PNGs
 # also land here under canonical keys (served via presigned OSN GET URLs).
 _CANONICAL_BACKEND = 'osn'
-# The `campfire push im` / `pull im` product names, in display order.
-IMAGING_PRODUCTS = tuple(IMAGING.product_names(['nircam']))
 _FITS_CONTENT_TYPE = 'application/fits'
 _GZIP_CONTENT_TYPE = 'application/gzip'  # compressed mosaic FITS (stored as .fits.gz)
 _PNG_CONTENT_TYPE = 'image/png'
@@ -86,17 +90,117 @@ _CFP_TO_STAGE = [
 ]
 
 
+def _jwst_name_parts(stem):
+    """``(visit, detector)`` from a JWST exposure name:
+    ``{visit}_{activity}_{exposure}_{detector}``."""
+    parts = stem.split('_')
+    return (parts[0] if parts else None), (parts[3] if len(parts) >= 4 else None)
+
+
+@dataclass(frozen=True)
+class ImagingProfile:
+    """What differs between the imaging instruments at deploy time.
+
+    Everything else (the field deployment, the lease, the push plan and its
+    dedup, the registry rows, the ``exposures`` review table and the reviewer's
+    columns, the ``mosaics`` index, the exposure maps and layout plot, the
+    map-dataset staleness hint) is one code path. An instrument is added by
+    registering its profile in :data:`IMAGING_PROFILES` and its product
+    vocabulary in :data:`campfire.modality.IMAGING`; its layout product kinds
+    are ``<instrument>_<product>`` (``campfire_layout``), its files live under
+    ``products/<instrument>/<field>/`` and ``reference/<instrument>/<field>/``,
+    and its pipeline commands are ``cfpipe <instrument> ...``.
+    """
+
+    #: The token in ``exposures.instrument`` / ``mosaics.instrument`` /
+    #: ``deployments.instrument``, in directory names and in layout kinds.
+    instrument: str
+    #: The name printed to people.
+    label: str
+    #: The canonical exposures of a filter directory. Mosaics (``mosaic_*``),
+    #: transient files and the triage PNGs are excluded by the caller.
+    exposure_glob: str
+    #: ``(CFP_* keyword, stage)`` from earliest to latest step.
+    cfp_to_stage: tuple
+    #: A canonical file exists, so at least this step ran.
+    first_stage: str
+    #: Combine-phase stamps a canonical exposure must not carry: combine works
+    #: on copies, and a canonical with one was mutated in place.
+    combine_stamps: tuple = ()
+    #: ``stem -> (visit, detector)`` from the exposure's file name.
+    name_parts: object = _jwst_name_parts
+    #: Primary-header keyword naming the detector (overrides the file name's);
+    #: None when the header has none.
+    detector_keyword: object = 'DETECTOR'
+    #: The fields.toml table holding this instrument's settings of a field
+    #: (``[<field>.<config_table>]``); None for the field's own table.
+    config_table: object = None
+    #: Nanometers per unit of the number in a filter name (F150W = 150 x 10 nm):
+    #: orders the bands of a map dataset across instruments.
+    filter_unit_nm: int = 10
+
+    def kind(self, product):
+        """Layout product kind: ``kind('exposure_preview')`` -> ``nircam_exposure_preview``."""
+        return f'{self.instrument}_{product}'
+
+    def png_glob(self, kind):
+        """The triage PNGs sit beside the exposure, named after it."""
+        return self.exposure_glob.removesuffix('.fits') + f'_{kind}.png'
+
+    def stage_from_header(self, header):
+        """The highest-completed step, from the CFP_* keys in ``header``."""
+        stage = self.first_stage
+        for key, name in self.cfp_to_stage:
+            if key in header:
+                stage = name
+        return stage
+
+    def field_config(self, section):
+        """This instrument's settings within a field's fields.toml section."""
+        if self.config_table is None:
+            return section or {}
+        table = (section or {}).get(self.config_table)
+        return table if isinstance(table, dict) else {}
+
+
+# Every imaging instrument this client deploys, in display order. Each other
+# instrument registers its own profile here (and its vocabulary in
+# campfire.modality.IMAGING; tests/test_exposures_instrument.py holds the two
+# in step).
+IMAGING_PROFILES = {
+    'nircam': ImagingProfile(
+        instrument='nircam', label='NIRCam', exposure_glob='jw*.fits',
+        cfp_to_stage=tuple(_CFP_TO_STAGE), first_stage='detector1',
+        combine_stamps=('CFP_BPIX', 'CFP_OUT')),
+}
+
+
+def imaging_instruments():
+    """The registered imaging instruments, in display order."""
+    return tuple(IMAGING_PROFILES)
+
+
+#: The instruments registered when this module was imported; code that must
+#: see a profile registered later calls :func:`imaging_instruments`.
+IMAGING_INSTRUMENTS = imaging_instruments()
+
+
+def imaging_profile(instrument):
+    """The profile of ``instrument`` (None: NIRCam's, the historical default)."""
+    try:
+        return IMAGING_PROFILES[instrument or 'nircam']
+    except KeyError:
+        raise ValueError(f"unknown imaging instrument {instrument!r} "
+                         f"(expected one of {', '.join(IMAGING_PROFILES)})") from None
+
+
 def _stage_from_header(header):
-    """Return the highest-completed step name based on CFP_* keys in ``header``.
+    """NIRCam's :meth:`ImagingProfile.stage_from_header`.
 
     Falls back to ``'detector1'`` if a canonical file exists but no CFP key is
     set — that's unusual but the file's mere existence implies detector1 ran.
     """
-    stage = 'detector1'
-    for key, name in _CFP_TO_STAGE:
-        if key in header:
-            stage = name
-    return stage
+    return IMAGING_PROFILES['nircam'].stage_from_header(header)
 
 
 # The science-only change-detection digest (SCI+DQ+CFMASK+CFSPIKE; epic #261, D1) lives
@@ -142,16 +246,41 @@ def _resolve_campfire_root():
     return Path(root)
 
 
-def _resolve_nircam_dirs(field):
-    """Return a dict of NIRCam directory paths for a field."""
+def _resolve_imaging_dirs(instrument, field):
+    """Directory paths of one imaging instrument's field.
+
+    Every imaging instrument has the same shape on disk:
+    ``products/<instrument>/<field>/<filter>/`` for the exposures, previews and
+    mosaics, ``reference/<instrument>/<field>/`` for what review sends back
+    (``masks/<filter>/<name>.reg``, ``exposures.json``).
+    """
+    instrument = imaging_profile(instrument).instrument
     root = _resolve_campfire_root()
-    products = root / 'products' / 'nircam' / field
+    products = root / 'products' / instrument / field
     return {
         'root': root,
         'products': products,
-        'reference': root / 'reference' / 'nircam' / field,
-        'masks': root / 'reference' / 'nircam' / field / 'masks',
+        'reference': root / 'reference' / instrument / field,
+        'masks': root / 'reference' / instrument / field / 'masks',
     }
+
+
+def _resolve_nircam_dirs(field):
+    """Return a dict of NIRCam directory paths for a field."""
+    return _resolve_imaging_dirs('nircam', field)
+
+
+def instruments_on_disk(field):
+    """The imaging instruments with a products directory for ``field`` here, in
+    display order: what a field deploy or push with no ``--instrument`` covers.
+
+    Empty when ``$CAMPFIRE_ROOT`` is not set: the caller then proceeds with the
+    default instrument, whose deploy reports the missing root, and a usage error
+    in the same command line is still reported first."""
+    if not os.environ.get('CAMPFIRE_ROOT'):
+        return []
+    return [instrument for instrument in imaging_instruments()
+            if _resolve_imaging_dirs(instrument, field)['products'].is_dir()]
 
 
 def _discover_filters(dirs):
@@ -174,13 +303,13 @@ def _discover_filters(dirs):
 # Exposure discovery
 # ---------------------------------------------------------------------------
 
-def discover_exposures(dirs, filters):
+def discover_exposures(dirs, filters, profile=None):
     """Discover canonical exposures and derive metadata from their headers.
 
-    Scans ``products/nircam/{field}/{filter}/jw*.fits`` (excluding mosaics and
-    transient files), reads the primary header for CFP_* keys and basic
-    metadata. Mosaics are named ``mosaic_*.fits`` and naturally excluded by
-    the ``jw*`` glob.
+    Scans ``products/<instrument>/{field}/{filter}/`` for the instrument's
+    exposure files (``profile.exposure_glob``: ``jw*.fits`` for NIRCam, the
+    profile when omitted), excluding mosaics (``mosaic_*.fits``) and transient
+    files, and reads the primary header for CFP_* keys and basic metadata.
 
     Returns
     -------
@@ -189,17 +318,19 @@ def discover_exposures(dirs, filters):
         ``filter``, ``path`` (the canonical FITS Path), ``stage``, ``visit``,
         ``detector``, ``date_obs``, ``ra_center``, ``dec_center``.
     """
+    profile = profile or imaging_profile(None)
     exposures = {}
     for filtname in filters:
         filter_dir = dirs['products'] / filtname
         if not filter_dir.exists():
             continue
-        for path in sorted(filter_dir.glob('jw*.fits')):
+        for path in sorted(filter_dir.glob(profile.exposure_glob)):
             name = path.name
-            if name.endswith('.tmp.fits') or name.endswith('_jump.fits'):
+            if (name.endswith('.tmp.fits') or name.endswith('_jump.fits')
+                    or name.startswith('mosaic_')):
                 continue
             basename = name.removesuffix('.fits')
-            info = _read_exposure_metadata(path)
+            info = _read_exposure_metadata(path, profile)
             info['basename'] = basename
             info['filter'] = filtname
             info['path'] = path
@@ -207,10 +338,11 @@ def discover_exposures(dirs, filters):
     return exposures
 
 
-def _read_exposure_metadata(path):
+def _read_exposure_metadata(path, profile=None):
     """Read header → stage + metadata in a single open."""
+    profile = profile or imaging_profile(None)
     info = {
-        'stage': 'detector1',
+        'stage': profile.first_stage,
         'visit': None,
         'detector': None,
         'date_obs': None,
@@ -219,24 +351,20 @@ def _read_exposure_metadata(path):
         'combine_stamped': False,
         'cfp_algn': None,
     }
-    # JWST naming convention: {visit}_{activity}_{exposure}_{detector}.fits
-    parts = path.stem.split('_')
-    if len(parts) >= 1:
-        info['visit'] = parts[0]
-    if len(parts) >= 4:
-        info['detector'] = parts[3]
+    info['visit'], info['detector'] = profile.name_parts(path.stem)
 
     try:
         with fits.open(path, memmap=True) as hdul:
             hdr0 = hdul[0].header
-            info['stage'] = _stage_from_header(hdr0)
+            info['stage'] = profile.stage_from_header(hdr0)
             # A canonical exposure must be the frozen process output; a
             # combine-phase stamp means it was mutated in place (old pipeline).
-            info['combine_stamped'] = ('CFP_BPIX' in hdr0 or 'CFP_OUT' in hdr0)
+            info['combine_stamped'] = any(k in hdr0 for k in profile.combine_stamps)
             algn = hdr0.get('CFP_ALGN')
             info['cfp_algn'] = None if algn is None else str(algn)
             info['date_obs'] = hdr0.get('DATE-OBS')
-            info['detector'] = hdr0.get('DETECTOR', info['detector'])
+            if profile.detector_keyword:
+                info['detector'] = hdr0.get(profile.detector_keyword, info['detector'])
             # Index HDU 1 directly rather than testing len(hdul): len() forces
             # astropy to enumerate *every* HDU, parsing the full structure of a
             # ~120 MB exposure just to learn whether a second one exists. That
@@ -264,7 +392,7 @@ def _read_exposure_metadata(path):
 # Preview PNG discovery
 # ---------------------------------------------------------------------------
 
-def build_upload_tasks(dirs, field, filters):
+def build_upload_tasks(dirs, field, filters, profile=None):
     """Build OSN upload tasks for per-exposure preview PNGs.
 
     The ``preview`` pipeline step writes two PNGs per exposure:
@@ -274,7 +402,7 @@ def build_upload_tasks(dirs, field, filters):
     editor renders at exposure-pixel resolution.
 
     Keyed under the ``campfire-layout`` CANONICAL scheme (OSN,
-    ``data/products/nircam/<field>/<filter>/<rootname>_{preview,full}.png``) —
+    ``data/products/<instrument>/<field>/<filter>/<rootname>_{preview,full}.png``) —
     the same tier as the canonical FITS. The admin UI serves them via
     short-lived presigned OSN GET URLs (epic #261, N5), retiring the R2 legacy
     keys + the ``/api/nircam-preview`` proxy hop.
@@ -282,23 +410,26 @@ def build_upload_tasks(dirs, field, filters):
     Returns list of (UploadTask, basename, filter, kind) tuples where
     ``kind`` is ``'thumb'`` or ``'full'``.
     """
+    profile = profile or imaging_profile(None)
     tasks = []
     for filtname in filters:
         png_dir = dirs['products'] / filtname
         if not png_dir.exists():
             continue
-        for png_path in sorted(png_dir.glob('jw*_preview.png')):
+        for png_path in sorted(png_dir.glob(profile.png_glob('preview'))):
             basename = png_path.name.removesuffix('_preview.png')
-            key = storage_key('nircam_exposure_preview', Scope(field=field, filt=filtname),
+            key = storage_key(profile.kind('exposure_preview'),
+                              Scope(field=field, filt=filtname),
                               png_path.name, scheme=KeyScheme.CANONICAL)
             tasks.append((
                 UploadTask(local_path=png_path, r2_key=key,
                            content_type='image/png'),
                 basename, filtname, 'thumb',
             ))
-        for png_path in sorted(png_dir.glob('jw*_full.png')):
+        for png_path in sorted(png_dir.glob(profile.png_glob('full'))):
             basename = png_path.name.removesuffix('_full.png')
-            key = storage_key('nircam_exposure_full', Scope(field=field, filt=filtname),
+            key = storage_key(profile.kind('exposure_full'),
+                              Scope(field=field, filt=filtname),
                               png_path.name, scheme=KeyScheme.CANONICAL)
             tasks.append((
                 UploadTask(local_path=png_path, r2_key=key,
@@ -338,9 +469,15 @@ def _refcat_hash(path):
     return h.hexdigest()[:8]
 
 
-def check_alignment(field, exposures):
+def check_alignment(field, exposures, profile=None):
     """Alignment guard: a deployed exposure of an align-enabled field is
     aligned to the catalog the field's config names.
+
+    The config is the instrument's (``profile``, NIRCam when omitted): the
+    ``align`` table of its settings of the field (``profile.field_config``), the
+    catalog in its ``reference/<instrument>/<field>/astrom_cats``, the
+    exclusions in its ``exposures.json``. An instrument with no ``align`` table
+    is not checked.
 
     For such a field (``[<field>.align].enabled = true`` in fields.toml) the
     pipeline's process phase no longer aligns; the align phase does, after it.
@@ -360,9 +497,10 @@ def check_alignment(field, exposures):
     included, so one excluded after it was processed keeps whatever stamp it
     had, and no ``cfpipe nircam align`` run would change that.
     """
+    profile = profile or imaging_profile(None)
     try:
         from campfire.deploy.fields import load_fields_toml
-        section = load_fields_toml().get(field) or {}
+        section = profile.field_config(load_fields_toml().get(field))
     except RuntimeError:                      # no $CAMPFIRE_ROOT: nothing to check
         return
     align = section.get('align') or {}
@@ -375,15 +513,15 @@ def check_alignment(field, exposures):
         raise RuntimeError(
             f"Refusing to deploy exposures of '{field}': align is enabled but "
             f"[{field}.align] names no catalog (absolute / reference).")
-    catalog = _resolve_nircam_dirs(field)['reference'] / 'astrom_cats' / name
+    reference_dir = _resolve_imaging_dirs(profile.instrument, field)['reference']
+    catalog = reference_dir / 'astrom_cats' / name
     if not catalog.exists():
         raise RuntimeError(
             f"Refusing to deploy exposures of '{field}': the catalog "
             f"[{field}.align] names does not exist: {catalog}")
     want = _refcat_hash(catalog)
     from campfire.deploy.nircam_review import read_exposures_json
-    review = read_exposures_json(
-        _resolve_nircam_dirs(field)['reference'] / 'exposures.json') or {}
+    review = read_exposures_json(reference_dir / 'exposures.json') or {}
     excluded = {key for key, status in review.items() if status == 'excluded'}
 
     def rc_of(value):
@@ -409,8 +547,8 @@ def check_alignment(field, exposures):
         return "\n  " + "\n  ".join(names[:10]) + more
 
     parts = [f"Refusing to deploy exposures of '{field}' that are not aligned "
-             f"to the catalog its config names ({name}). Run `cfpipe nircam "
-             f"align --field {field}`, then redeploy."]
+             f"to the catalog its config names ({name}). Run `cfpipe "
+             f"{profile.instrument} align --field {field}`, then redeploy."]
     if unaligned:
         parts.append(f"{len(unaligned)} not aligned (no CFP_ALGN):"
                      + listing(unaligned))
@@ -420,11 +558,11 @@ def check_alignment(field, exposures):
     raise RuntimeError("\n".join(parts))
 
 
-def build_fits_upload_tasks(field, exposures):
+def build_fits_upload_tasks(field, exposures, profile=None):
     """Build canonical-key OSN upload tasks for the exposure FITS.
 
-    One ``nircam_exposure`` task per discovered exposure, keyed under the
-    ``campfire-layout`` CANONICAL scheme (``data/products/nircam/<field>/<filter>/
+    One ``<instrument>_exposure`` task per discovered exposure, keyed under the
+    ``campfire-layout`` CANONICAL scheme (``data/products/<instrument>/<field>/<filter>/
     <rootname>.fits``). Returns a list of ``UploadTask``; content-hash dedup is
     applied by the caller (unchanged exposures are dropped before upload).
 
@@ -439,6 +577,7 @@ def build_fits_upload_tasks(field, exposures):
 
     Alignment guard: see :func:`check_alignment`.
     """
+    profile = profile or imaging_profile(None)
     stamped = sorted(
         f'{filtname}/{basename}'
         for (filtname, basename), info in exposures.items()
@@ -447,16 +586,17 @@ def build_fits_upload_tasks(field, exposures):
     if stamped:
         raise RuntimeError(
             "Refusing to deploy combine-mutated canonical exposures — these carry "
-            "CFP_BPIX/CFP_OUT (bad-pixel/outlier flags baked into the canonical by "
-            "an old-pipeline combine). Re-run `cfpipe nircam process` to regenerate "
+            f"{'/'.join(profile.combine_stamps)} (combine-phase flags baked into the "
+            "canonical by a combine that changed it in place). Re-run "
+            f"`cfpipe {profile.instrument} process` to regenerate "
             "the frozen canonical, then redeploy:\n  " + "\n  ".join(stamped)
         )
-    check_alignment(field, exposures)
+    check_alignment(field, exposures, profile)
 
     tasks = []
     for (filtname, basename), info in sorted(exposures.items()):
         path = info['path']
-        key = storage_key('nircam_exposure', Scope(field=field, filt=filtname),
+        key = storage_key(profile.kind('exposure'), Scope(field=field, filt=filtname),
                           path.name, scheme=KeyScheme.CANONICAL)
         tasks.append(UploadTask(local_path=path, r2_key=key,
                                 content_type=_FITS_CONTENT_TYPE))
@@ -474,18 +614,22 @@ _EXPMAP_NONFIDUCIAL_STEMS = ('_uncal', '_canonical')
 
 # The per-filter expmap products deployed together: the coverage FITS and the
 # dark web plot PNG (NIRCam page redesign). product_type is key-derived at
-# registration, so each just needs its canonical key + content type.
+# registration, so each just needs its canonical key + content type. The kind
+# is the instrument's (``<instrument>_expmap``, ``<instrument>_expmap_plot``).
 _EXPMAP_DEPLOY = (
-    ('expmap_*.fits', 'nircam_expmap', _FITS_CONTENT_TYPE),
-    ('expmap_*.png', 'nircam_expmap_plot', _PNG_CONTENT_TYPE),
+    ('expmap_*.fits', 'expmap', _FITS_CONTENT_TYPE),
+    ('expmap_*.png', 'expmap_plot', _PNG_CONTENT_TYPE),
 )
 
 
-def discover_expmap_tasks(dirs, field, filters):
+def discover_expmap_tasks(dirs, field, filters, profile=None):
     """Build canonical-key OSN upload tasks for the per-filter fiducial expmaps.
 
+    ``profile`` is the instrument's :class:`ImagingProfile` (NIRCam when
+    omitted); ``dirs`` are that instrument's.
+
     Expmaps are per-``(field, filter)`` coverage maps written into the canonical
-    filter directory (``products/nircam/<field>/<filter>/expmap_*``), alongside the
+    filter directory (``products/<instrument>/<field>/<filter>/expmap_*``), alongside the
     mosaics/exposures. Deploys both the coverage **FITS** and its dark web **PNG**
     plot; only the **fiducial** map (``expmap_<field>_<filter>.{fits,png}``, no stage
     suffix) is shipped — the reducer-only ``_uncal`` quick-look (and any pre-rename
@@ -494,35 +638,38 @@ def discover_expmap_tasks(dirs, field, filters):
     process-only field may have none yet — deploy is idempotent and picks them up on
     a later run. Returns a list of ``UploadTask`` (empty if none found).
     """
+    profile = profile or imaging_profile(None)
     products = dirs['products']
     tasks = []
     for filtname in filters:
         filter_dir = products / filtname
         if not filter_dir.exists():
             continue
-        for pattern, ptype, content_type in _EXPMAP_DEPLOY:
+        for pattern, product, content_type in _EXPMAP_DEPLOY:
             for path in sorted(filter_dir.glob(pattern)):
                 if path.stem.endswith(_EXPMAP_NONFIDUCIAL_STEMS):
                     continue
-                key = storage_key(ptype, Scope(field=field, filt=filtname),
+                key = storage_key(profile.kind(product),
+                                  Scope(field=field, filt=filtname),
                                   path.name, scheme=KeyScheme.CANONICAL)
                 tasks.append(UploadTask(local_path=path, r2_key=key,
                                         content_type=content_type))
     return tasks
 
 
-def discover_layout_tasks(dirs, field):
+def discover_layout_tasks(dirs, field, profile=None):
     """Canonical-key OSN upload task for the field layout plot, if present.
 
     ``<field>_layout.png`` (stacked-filter coverage + tile outlines) lives at the
-    per-field products root and is the landing-page card preview. Only the fiducial
+    instrument's per-field products root and is the landing-page card preview. Only the fiducial
     (undecorated) plot is deployed; the ``_uncal`` quick-look and the ``.json``
     coverage sidecar (read locally by the field-registry upsert) stay off OSN.
     """
+    profile = profile or imaging_profile(None)
     path = dirs['products'] / f'{field}_layout.png'
     if not path.exists():
         return []
-    key = storage_key('nircam_layout', Scope(field=field), path.name,
+    key = storage_key(profile.kind('layout'), Scope(field=field), path.name,
                       scheme=KeyScheme.CANONICAL)
     return [UploadTask(local_path=path, r2_key=key,
                        content_type=_PNG_CONTENT_TYPE)]
@@ -543,7 +690,7 @@ def _provenance_from_header(path):
         return None, None, None
 
 
-def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True):
+def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True, profile=None):
     """Best-effort ``(cfpipe_version, jwst_version, crds_context)`` for a field.
 
     Prefer the local ``i2d`` mosaic header (the combined science product) — the
@@ -565,7 +712,8 @@ def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True):
     whole point of that mode is that the exposures have moved on from it.
     """
     try:
-        mosaics = discover_mosaics(dirs, field, filters) if prefer_mosaic else []
+        mosaics = (discover_mosaics(dirs, field, filters, profile)
+                   if prefer_mosaic else [])
     except Exception:
         mosaics = []
     if mosaics:
@@ -576,7 +724,7 @@ def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True):
 
     # No mosaic (or an unstamped one): read a representative exposure header.
     try:
-        exposures = discover_exposures(dirs, filters)
+        exposures = discover_exposures(dirs, filters, profile)
     except Exception:
         return None, None, None
     for info in exposures.values():
@@ -588,17 +736,20 @@ def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True):
 
 def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
                   products=None, tiles=None, steal_lease=False, auto_approve=False,
-                  explicit_products=False):
-    """Deploy a NIRCam field: plan, confirm, execute (epic #261, N1/N2).
+                  explicit_products=False, instrument='nircam'):
+    """Deploy one imaging instrument's products of a field: plan, confirm,
+    execute (epic #261, N1/N2). The name is historical: *instrument* picks the
+    :class:`ImagingProfile`, NIRCam by default.
 
     Records a **field-scoped deployment** (provenance + the draft->published
     lifecycle), uploads the canonical exposure FITS, field expmaps, preview and
     layout PNGs and the field's mosaics (+ their thumbnails) to OSN under
     ``campfire-layout`` canonical keys (exposures content-hash deduped on
     ``sha256(SCI+DQ+CFMASK+CFSPIKE)`` and their WCS digest, everything else on
-    the whole file), upserts ``nircam_exposures`` and the ``nircam_images``
-    mosaic index, and registers every landed object in ``storage_objects``
-    tagged with that ``deployment_id``.
+    the whole file), upserts the instrument's ``exposures`` rows and its
+    ``mosaics`` index rows, and registers every landed object in
+    ``storage_objects`` tagged with that ``deployment_id``. The deployment row
+    records the instrument (``deployments.instrument``).
 
     The plan (:class:`~campfire.deploy.deploy_plan.NircamDeployPlan`) is built
     first, from the products on disk plus a read-only check against the
@@ -619,7 +770,7 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
         Deploy config (Supabase + R2/OSN credentials).
     filters : list of str, optional
         Filters to deploy. If None, discovers every directory under
-        ``products/nircam/{field}/``.
+        ``products/<instrument>/{field}/``.
     dry_run : bool
         If True, print the plan without making changes.
     draft : bool
@@ -628,10 +779,10 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
     products : list of str, optional
         What to deploy, in the ``campfire push im`` vocabulary
         (:data:`campfire.modality.IMAGING`): ``exposures`` (the exposure FITS,
-        their preview PNGs and the ``nircam_exposures`` rows), ``expmaps`` (the
+        their preview PNGs and the ``exposures`` rows), ``expmaps`` (the
         coverage maps and the field layout plot) and ``mosaics`` (the mosaic
-        FITS, their thumbnails and the ``nircam_images`` index). ``None`` deploys
-        all three. A product left out is not discovered at all: e.g. without
+        FITS, their thumbnails and the ``mosaics`` index). ``None`` deploys
+        every product of the instrument. A product left out is not discovered at all: e.g. without
         ``mosaics`` (``--no-mosaics``, the inspect-then-rebuild loop, where the
         mosaics built before the masks exist are superseded by the post-mask
         re-combine) a stray on-disk tile cannot abort the deploy.
@@ -642,9 +793,12 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
         nothing on disk is then an error, as for push and pull.
     auto_approve : bool
         Skip the confirmation prompt.
+    instrument : str
+        The imaging instrument (a key of :data:`IMAGING_PROFILES`). One deploy
+        is one instrument's products of the field.
     """
     plan = _build_nircam_plan(field, filters, draft=draft, products=products, tiles=tiles,
-                              explicit_products=explicit_products)
+                              explicit_products=explicit_products, instrument=instrument)
     if plan is None:
         return
 
@@ -668,13 +822,18 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
 
 
 def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
-                       explicit_products=False):
-    """The local half of a field's deploy plan, or None when there is nothing
-    to deploy (the reason is printed). Reads headers and PNG sizes; touches no
-    network. *products* / *tiles* as for :func:`deploy_nircam`."""
-    products = list(products) if products else list(IMAGING_PRODUCTS)
+                       explicit_products=False, instrument='nircam'):
+    """The local half of a field's deploy plan for one instrument, or None when
+    there is nothing to deploy (the reason is printed). Reads headers and PNG
+    sizes; touches no network. *products* / *tiles* / *instrument* as for
+    :func:`deploy_nircam`."""
+    profile = imaging_profile(instrument)
+    offered = IMAGING.product_names([profile.instrument])
+    # A name another instrument offers and this one does not is simply not
+    # part of this instrument's deploy.
+    products = [p for p in products if p in offered] if products else list(offered)
     want = set(products)
-    dirs = _resolve_nircam_dirs(field)
+    dirs = _resolve_imaging_dirs(profile.instrument, field)
     if not dirs['products'].exists():
         print(f"Error: Products directory not found: {dirs['products']}")
         sys.exit(1)
@@ -693,11 +852,11 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         return None
 
     # A product left out of the selection is not discovered at all.
-    exposures = discover_exposures(dirs, filters) if 'exposures' in want else {}
+    exposures = discover_exposures(dirs, filters, profile) if 'exposures' in want else {}
     expmap_tasks, layout_tasks = [], []
     if 'expmaps' in want:
-        expmap_tasks = discover_expmap_tasks(dirs, field, filters)
-        layout_tasks = discover_layout_tasks(dirs, field)
+        expmap_tasks = discover_expmap_tasks(dirs, field, filters, profile)
+        layout_tasks = discover_layout_tasks(dirs, field, profile)
     # Scope mosaic discovery to what the current fields.toml declares: a stray
     # on-disk tile/epoch from a former config must not ride into the cloud.
     # Without mosaics in the selection skip discovery too, not just the upload:
@@ -707,7 +866,7 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
     if 'mosaics' in want:
         try:
             mosaics = scope_mosaics_to_fields_toml(
-                deployable_mosaics(discover_mosaics(dirs, field, filters)), field)
+                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field)
         except ValueError as e:
             print(f"Error: {e}")
             sys.exit(1)
@@ -723,17 +882,18 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         empty = [p for p in products if not found.get(p)]
         if empty:
             print(f"Error: nothing on disk for --products {', '.join(empty)} in field "
-                  f"{field} (filters: {', '.join(filters)}"
+                  f"{field} ({profile.label}; filters: {', '.join(filters)}"
                   + (f"; tiles: {', '.join(tiles)}" if tiles else '') + ").")
             sys.exit(1)
     # Deploy whatever the field has: mosaics/expmaps are independent of the
     # per-exposure FITS (a field can keep its science mosaics after the large cal
     # exposures are pruned). Only bail if there is genuinely nothing to ship.
     if not exposures and not expmap_tasks and not mosaics and not layout_tasks:
-        print(f"Nothing to deploy for field {field}.")
+        print(f"Nothing to deploy for field {field} ({profile.label}).")
         return None
 
-    png_tasks = build_upload_tasks(dirs, field, filters) if 'exposures' in want else []
+    png_tasks = (build_upload_tasks(dirs, field, filters, profile)
+                 if 'exposures' in want else [])
     thumb_r2_keys = {(f, b): t.r2_key for t, b, f, kind in png_tasks if kind == 'thumb'}
     full_r2_keys = {(f, b): t.r2_key for t, b, f, kind in png_tasks if kind == 'full'}
     # Image dimensions come from the full-res PNG (= native exposure shape), so
@@ -742,11 +902,12 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
     full_dims = {(f, b): _read_full_png_dimensions(t.local_path)
                  for t, b, f, kind in png_tasks if kind == 'full'}
 
-    fits_tasks = build_fits_upload_tasks(field, exposures)
+    fits_tasks = build_fits_upload_tasks(field, exposures, profile)
     records = []
     for (filtname, basename), info in sorted(exposures.items()):
         dims = full_dims.get((filtname, basename))
         records.append({
+            'instrument': profile.instrument,
             'field': field,
             'filter': filtname,
             'detector': info['detector'] or 'unknown',
@@ -764,15 +925,15 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
 
     mosaic_tasks = mosaic_upload_tasks(mosaics)
     # Per-mosaic science thumbnails ride the same plan/registration: they get a
-    # nircam_mosaic_thumbnail storage_objects row (key-derived product_type) but
-    # NO nircam_images row; the web shows them on the sci extension row.
+    # <instrument>_mosaic_thumbnail storage_objects row (key-derived product_type)
+    # but NO mosaics row; the web shows them on the sci extension row.
     mosaic_thumb_tasks = discover_mosaic_thumbnail_tasks(mosaics, field)
 
     # Batch-level provenance (audit B2). Without mosaics in the selection they
     # are not part of this deployment, so a stale on-disk i2d must not supply
     # it: read the exposures instead.
     cfpipe_version, jwst_version, crds_context = _read_field_provenance(
-        dirs, field, filters, prefer_mosaic='mosaics' in want)
+        dirs, field, filters, prefer_mosaic='mosaics' in want, profile=profile)
 
     from campfire.deploy.fields import load_fields_toml
     try:
@@ -782,6 +943,9 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
 
     return NircamDeployPlan(
         field=field,
+        instrument=profile.instrument,
+        label=profile.label,
+        offered=list(offered),
         filters=filters,
         file_groups=[
             FileGroup('Exposures (FITS)', fits_tasks),
@@ -820,7 +984,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     from campfire.deploy.push import plan_remote_push, registration_flusher
     from campfire.deploy.registry import set_active_deployment
 
-    field, draft = plan.field, plan.draft
+    field, draft, instrument = plan.field, plan.draft, plan.instrument
     user_id = get_user_id_from_token(config)
 
     # Deploy lease (data releases P1) + the B4 / D12 optimistic-concurrency
@@ -828,7 +992,9 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     # DeployScopeBusy, surfaced by the CLI with --steal-lease — if another
     # deploy of this field is live; a lease with no heartbeat for 30 minutes is
     # taken over as stale), and the version is compare-and-set at finalize so a
-    # concurrent same-field deploy is detected.
+    # concurrent same-field deploy is detected. The scope is the field, not the
+    # instrument: a field's instruments deploy one after another, and publish /
+    # revoke and the data-release freeze fence on the field as a whole.
     lease = ScopeLease(client, 'field', field, actor=user_id, steal=steal_lease)
     lease.begin()
 
@@ -850,7 +1016,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     # registered object hangs off, and each upload batch registers against it
     # as it lands (so an interrupted deploy resumes with its uploads attached).
     deployment_id = insert_deployment(
-        client, field=field, deployed_by=user_id,
+        client, field=field, instrument=instrument, deployed_by=user_id,
         status='draft' if draft else 'published', n_targets=len(plan.records),
         cfpipe_version=plan.cfpipe_version, jwst_version=plan.jwst_version,
         crds_context=plan.crds_context)
@@ -902,7 +1068,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
 
     # ---- Catalog ------------------------------------------------------------
     print("\nWriting catalog...")
-    n_new = _upsert_exposures(client, plan.records)
+    n_new = _upsert_exposures(client, plan.records, instrument=instrument)
     print(f"  {len(plan.records):,} exposures ({n_new:,} new)")
 
     # The masks and triage status this reduction used go to the cloud with the
@@ -912,7 +1078,8 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     try:
         from campfire.deploy import nircam_review
         if nircam_review.can_sync(config, client):
-            review = nircam_review.push_on_deploy(client, field, config)
+            review = nircam_review.push_on_deploy(client, field, config,
+                                                  instrument=instrument)
             if review['pushed']:
                 print(f"  {review['pushed']:,} mask / triage-status "
                       f"entr{'y' if review['pushed'] == 1 else 'ies'} pushed")
@@ -927,10 +1094,10 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     unchanged_keys = {t.r2_key for t in push_plan.unchanged}
     n_img = 0
     if plan.mosaics:
-        # Local size for nircam_images.file_size: the plan stat()s every file.
+        # Local size for mosaics.file_size: the plan stat()s every file.
         for m in plan.mosaics:
             m['size'] = push_plan.stats.get(m['storage_key'], (None, None))[1]
-        # A failed upload must NOT get a nircam_images row (it would advertise a
+        # A failed upload must NOT get a mosaics row (it would advertise a
         # file_path with no object and no registry row; the slot 404s). A re-run
         # heals. PUBLISHED: (re-)index every present mosaic under this
         # deployment. DRAFT is staging: index only the new/changed (uploaded)
@@ -940,13 +1107,14 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
         img_status = 'draft' if draft else 'published'
         indexable = uploaded if draft else present
         img_rows = [{
+            'instrument': instrument,
             'field': field, 'tile': m['tile'], 'filter': m['filter'],
             'pixel_scale': m['pixel_scale'], 'extension': m['extension'],
             'epoch': m.get('epoch', ''),
             'file_path': m['storage_key'], 'file_size': m['size'],
             'deploy_status': img_status, 'deployment_id': deployment_id,
         } for m in plan.mosaics if m['storage_key'] in indexable]
-        n_img = _upsert_nircam_images(client, img_rows)
+        n_img = _upsert_mosaics(client, img_rows)
         note = ''
         n_unindexed = len(plan.mosaics) - n_img if not draft else 0
         if n_unindexed:
@@ -961,13 +1129,16 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     if deployment_id and not draft and unchanged_keys:
         set_active_deployment(client, sorted(unchanged_keys - uploaded), deployment_id)
 
-    # Field registry: the fields.toml config + deploy-computed survey area
-    # (issue #303), latest_deployment_id pointing here. Best-effort: a missing
+    # Field registry: the fields.toml config + this instrument's deploy-computed
+    # survey area (issue #303), recorded per instrument so no instrument's deploy
+    # overwrites another's (NIRCam's in the typed columns with
+    # latest_deployment_id, any other under its own key). Best-effort: a missing
     # fields.toml section or layout.json never fails the deploy.
     try:
         from campfire.deploy.fields import upsert_field_on_deploy
-        upsert_field_on_deploy(client, _resolve_nircam_dirs(field)['products'], field,
-                               deployment_id)
+        upsert_field_on_deploy(
+            client, _resolve_imaging_dirs(instrument, field)['products'], field,
+            deployment_id, instrument=instrument)
     except Exception as e:  # noqa: BLE001 - registry upsert must never sink a deploy
         print(f"  fields: registry upsert skipped ({e})")
 
@@ -993,7 +1164,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
         client, action='upload', actor=user_id, deployment_id=deployment_id,
         observation=None, field=field, affected_count=n_tree_uploaded,
         metadata=deploy_event_metadata(
-            'nircam', field=field, filters=plan.filters, planned=len(plan.records),
+            instrument, field=field, filters=plan.filters, planned=len(plan.records),
             succeeded=n_tree_uploaded, failed=n_failed, skipped=n_skipped,
             items=len(plan.records), draft=draft,
             fits_uploaded=n_tree_uploaded, fits_skipped=n_skipped))
@@ -1002,6 +1173,8 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     # suggested `campfire fitsgl build/deploy` — a hint only, never an auto-build
     # (pyramid builds are expensive; epic #337, Phase 3). Best-effort + fully guarded
     # so a missing fitsgl extra / dataset table never touches the deploy result.
+    # The dataset holds every instrument's mosaics of the field's tiles, so any
+    # instrument's mosaic deploy can leave it stale.
     try:
         from campfire.fitsgl.deploy import suggest_fitsgl_rebuild
         suggest_fitsgl_rebuild(client, field)
@@ -1010,7 +1183,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
 
     # Closing summary: one block stating what happened, after the stage output.
     print()
-    print(f"Deploy complete: field {field} → deployment #{deployment_id} "
+    print(f"Deploy complete: field {field} ({plan.label}) → deployment #{deployment_id} "
           f"({'draft, admin-only' if draft else 'published'})")
     print(f"  files:    {len(uploaded):,} uploaded ({format_bytes(up_bytes)}), "
           f"{len(unchanged_keys):,} already in the cloud"
@@ -1021,14 +1194,18 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     print(f"  catalog:  {', '.join(catalog)}")
 
 
-def _existing_exposure_keys(client, records, batch_size=500):
-    """``{(field, filter, filename)}`` of *records* already in ``nircam_exposures``."""
+def _existing_exposure_keys(client, records, batch_size=500, instrument=None):
+    """``{(field, filter, filename)}`` of *records* already in ``exposures``,
+    among one instrument's rows (the records' own when *instrument* is None)."""
+    if instrument is None:
+        instrument = records[0].get('instrument', 'nircam') if records else 'nircam'
     filenames = [r['filename'] for r in records]
     existing = set()
     for i in range(0, len(filenames), batch_size):
         batch = filenames[i:i + batch_size]
-        resp = (client.table('nircam_exposures')
+        resp = (client.table('exposures')
                 .select('filename, field, filter')
+                .eq('instrument', instrument)
                 .in_('filename', batch)
                 .execute())
         for row in resp.data:
@@ -1036,8 +1213,13 @@ def _existing_exposure_keys(client, records, batch_size=500):
     return existing
 
 
-def _upsert_exposures(client, records, batch_size=500):
+def _upsert_exposures(client, records, batch_size=500, instrument='nircam'):
     """Upsert exposure records, preserving web-triage fields for existing rows.
+
+    One imaging instrument's rows of the ``exposures`` table: every record is
+    written with that ``instrument``, which is part of a row's identity, and
+    only that instrument's rows are read (the same file name under another
+    instrument is another row).
 
     New rows get default ``review_status='pending'``, ``correction='none'``.
     Existing rows: update pipeline-derived columns only (``stage``,
@@ -1047,16 +1229,18 @@ def _upsert_exposures(client, records, batch_size=500):
     if not records:
         return 0
 
-    existing = _existing_exposure_keys(client, records, batch_size)
+    existing = _existing_exposure_keys(client, records, batch_size, instrument)
 
     new_records = []
     update_records = []
     now = datetime.now(timezone.utc).isoformat()
 
     for r in records:
+        r = {**r, 'instrument': instrument}
         key = (r['field'], r['filter'], r['filename'])
         if key in existing:
             update = {
+                'instrument': instrument,
                 'field': r['field'],
                 'filter': r['filter'],
                 'filename': r['filename'],
@@ -1093,22 +1277,22 @@ def _upsert_exposures(client, records, batch_size=500):
 
     for i in range(0, len(new_records), batch_size):
         batch = new_records[i:i + batch_size]
-        client.table('nircam_exposures').insert(batch).execute()
+        client.table('exposures').insert(batch).execute()
 
     for i in range(0, len(update_records), batch_size):
         batch = update_records[i:i + batch_size]
-        client.table('nircam_exposures').upsert(
+        client.table('exposures').upsert(
             batch,
-            on_conflict='field,filter,filename',
+            on_conflict='instrument,field,filter,filename',
         ).execute()
     return len(new_records)
 
 
 # ---------------------------------------------------------------------------
-# Mosaic deploy (epic #261, N2) — combined mosaics → OSN + nircam_images index
+# Mosaic deploy (epic #261, N2) — combined mosaics → OSN + mosaics index
 # ---------------------------------------------------------------------------
 
-# Split-extension products the resample step emits, mapped to the nircam_images
+# Split-extension products the resample step emits, mapped to the mosaics
 # `extension` value. A slot deploys only the files that exist on disk.
 _MOSAIC_EXTENSIONS = (
     ('_i2d.fits', 'i2d'),
@@ -1117,7 +1301,7 @@ _MOSAIC_EXTENSIONS = (
     ('_wht.fits', 'wht'),
     ('_srcmask.fits', 'srcmask'),
     # Per-tile exposure map (EXPTIME + NEXP): the mosaic-scale member of the 'exp'
-    # family whose field-wide, coarse member is the nircam_expmap product.
+    # family whose field-wide, coarse member is the <instrument>_expmap product.
     ('_exp.fits', 'exp'),
 )
 
@@ -1128,7 +1312,7 @@ _MOSAIC_EXTENSIONS = (
 # primary-header CMPFRVER/CAL_VER/CRDS_CTX cards (the split extensions inherit
 # only the SCI *extension* header and carry none of them — see resample.py), and
 # the FitsGL map pyramid falls back to it when a tile has no split sci. It is
-# simply never uploaded to the cloud or indexed in nircam_images. Every
+# simply never uploaded to the cloud or indexed in mosaics. Every
 # cloud-bound path runs discovered mosaics through `deployable_mosaics` first.
 _UNDEPLOYED_MOSAIC_EXTENSIONS = frozenset({'i2d'})
 
@@ -1139,15 +1323,21 @@ def deployable_mosaics(mosaics):
     ``discover_mosaics`` intentionally returns every extension on disk because
     local consumers need i2d (provenance stamping, the FitsGL pyramid fallback);
     the deploy and ``campfire deploy push`` paths run its output through this
-    filter so i2d bytes never leave the reducer and no ``nircam_images`` i2d row
+    filter so i2d bytes never leave the reducer and no ``mosaics`` i2d row
     is written.
     """
     return [m for m in mosaics
             if m['extension'] not in _UNDEPLOYED_MOSAIC_EXTENSIONS]
 
 
-def discover_mosaics(dirs, field, filters):
+def discover_mosaics(dirs, field, filters, profile=None):
     """Discover mosaic products via their manifests.
+
+    ``profile`` is the instrument's :class:`ImagingProfile` (NIRCam when
+    omitted). Every instrument's combine writes the same family of files under
+    ``mosaic_<instrument>_<filter>_<field>_<scale>_<tile>``; the instrument
+    decides the expected name and the layout kind of the storage key, and each
+    returned dict carries it as ``instrument``.
 
     Returns every extension present on disk, including the ``i2d`` cube — local
     consumers (deployment provenance, the FitsGL pyramid) read it. The cloud
@@ -1159,12 +1349,15 @@ def discover_mosaics(dirs, field, filters):
     the manifest rather than parsed from the filename, so a multi-underscore
     field name can't break a positional split. Returns one dict per existing
     mosaic file:
-    ``{path, filter, tile, pixel_scale, epoch, extension, storage_key}`` under
+    ``{path, filter, tile, pixel_scale, epoch, extension, storage_key, instrument}`` under
     the version-free canonical key (epic #261, N2 / D3). ``epoch`` is ``''`` for
     a full-field mosaic and the epoch name for a subset mosaic; it rides in the
     filename so the storage key is unique without any layout change.
     """
     import json
+    profile = profile or imaging_profile(None)
+    instrument = profile.instrument
+    mosaic_kind = profile.kind('mosaic')
     products = dirs['products']
     out = []
     for filtname in filters:
@@ -1189,13 +1382,13 @@ def discover_mosaics(dirs, field, filters):
             # reduced before N2 keeps its old `..._v0_1_..._manifest.json` on
             # disk after re-combine; without this guard that stale slot would
             # both re-upload a version-bearing key to OSN AND collide with the
-            # version-free row on the nircam_images (field,tile,filter,scale,
+            # version-free row on the mosaics (instrument,field,tile,filter,scale,
             # extension,epoch) conflict key, crashing the batch upsert. Reconstruct
             # the expected name deploy-side (deploy must not import the pipeline) —
             # the same version-free contract rgb._find_mosaic enforces. An epoch
             # mosaic appends a trailing ``_<epoch>`` segment (see
             # manifest.build_mosaic_name), so fold it into the expected name.
-            expected = f'mosaic_nircam_{mfilter}_{mfield}_{pixel_scale}_{tile}'
+            expected = f'mosaic_{instrument}_{mfilter}_{mfield}_{pixel_scale}_{tile}'
             if epoch:
                 expected += f'_{epoch}'
             if base != expected:
@@ -1203,7 +1396,7 @@ def discover_mosaics(dirs, field, filters):
             # An epoch alias (the pipeline's resample step) is an epoch whose
             # inputs are exactly the full-field mosaic's: its files are
             # symlinks to that mosaic's, and it is keyed under the target's
-            # name, so the epoch gets its own nircam_images row pointing at the
+            # name, so the epoch gets its own mosaics row pointing at the
             # one stored object instead of a second upload.
             alias_of = m.get('alias_of') or None
             for suffix, ext in _MOSAIC_EXTENSIONS:
@@ -1211,7 +1404,7 @@ def discover_mosaics(dirs, field, filters):
                 if not fpath.exists():
                     continue
                 stored_name = f'{alias_of}{suffix}' if alias_of else fpath.name
-                key = storage_key('nircam_mosaic', Scope(field=field, filt=filtname),
+                key = storage_key(mosaic_kind, Scope(field=field, filt=filtname),
                                   stored_name, scheme=KeyScheme.CANONICAL)
                 out.append({
                     'path': fpath, 'filter': mfilter, 'tile': tile,
@@ -1220,6 +1413,7 @@ def discover_mosaics(dirs, field, filters):
                     'content_type': (_GZIP_CONTENT_TYPE if is_compressed_key(key)
                                      else _FITS_CONTENT_TYPE),
                     'mosaic_name': base, 'alias_of': alias_of,
+                    'instrument': instrument,
                 })
     return out
 
@@ -1249,7 +1443,7 @@ def scope_mosaics_to_fields_toml(mosaics, field):
     build, so the cloud-bound paths (``campfire deploy --field`` / ``campfire
     push``) run discovery through this filter: a mosaic whose tile isn't a declared
     tile — or whose epoch isn't a declared epoch — is skipped (logged, not silently
-    dropped) and never uploaded to OSN or indexed in ``nircam_images``.
+    dropped) and never uploaded to OSN or indexed in ``mosaics``.
 
     Raises ``ValueError`` if the field has mosaics on disk but no ``[<field>]``
     section in fields.toml: we can't tell declared from stray, so refuse to deploy
@@ -1281,10 +1475,11 @@ def scope_mosaics_to_fields_toml(mosaics, field):
 
 
 # The thumbnail pair the pipeline writes per mosaic base (derived from the
-# i2d): a small table rendition + a large quick-look for the web popup.
+# i2d): a small table rendition + a large quick-look for the web popup. The
+# layout kind is ``<instrument>_<product>``.
 _MOSAIC_PNG_RENDITIONS = (
-    ('_thumb.png', 'nircam_mosaic_thumbnail'),
-    ('_quicklook.png', 'nircam_mosaic_quicklook'),
+    ('_thumb.png', 'mosaic_thumbnail'),
+    ('_quicklook.png', 'mosaic_quicklook'),
 )
 
 
@@ -1308,26 +1503,35 @@ def discover_mosaic_thumbnail_tasks(mosaics, field):
         if key_id in seen:
             continue
         seen.add(key_id)
+        profile = imaging_profile(m.get('instrument'))
         for suffix, product in _MOSAIC_PNG_RENDITIONS:
             png_path = m['path'].parent / f"{m['mosaic_name']}{suffix}"
             if png_path.exists():
                 tasks.append(UploadTask(
                     local_path=png_path,
-                    r2_key=storage_key(product,
+                    r2_key=storage_key(profile.kind(product),
                                        Scope(field=field, filt=filt),
                                        png_path.name, scheme=KeyScheme.CANONICAL),
                     content_type=_PNG_CONTENT_TYPE))
     return tasks
 
 
-def _upsert_nircam_images(client, rows, batch_size=500):
-    """Upsert nircam_images rows keyed on
-    (field, tile, filter, pixel_scale, extension, epoch)."""
+def _upsert_mosaics(client, rows, batch_size=500):
+    """Upsert mosaics rows keyed on
+    (instrument, field, tile, filter, pixel_scale, extension, epoch).
+
+    Every row carries its ``instrument``: the table default would make a row
+    written without one NIRCam's, and the conflict key would then never match
+    another instrument's row."""
     if not rows:
         return 0
+    for r in rows:
+        if not r.get('instrument'):
+            raise ValueError("a mosaics row needs its instrument")
     for i in range(0, len(rows), batch_size):
         batch = rows[i:i + batch_size]
-        client.table('nircam_images').upsert(
-            batch, on_conflict='field,tile,filter,pixel_scale,extension,epoch',
+        client.table('mosaics').upsert(
+            batch,
+            on_conflict='instrument,field,tile,filter,pixel_scale,extension,epoch',
         ).execute()
     return len(rows)

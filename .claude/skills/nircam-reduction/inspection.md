@@ -19,7 +19,7 @@ Two outcomes per exposure:
    ```bash
    campfire deploy --field F --no-mosaics [--filters f444w]
    ```
-2. **Review** at `/admin/nircam`. The exposure page renders the exposure, lets you
+2. **Review** at `/admin/imaging`. The exposure page renders the exposure, lets you
    draw mask polygons, and mark the exposure approved or excluded. Approval is
    bookkeeping; only masks and exclusions change the mosaic.
 3. **Pull the decisions down** and combine:

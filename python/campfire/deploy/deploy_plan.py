@@ -1,7 +1,8 @@
 """What a deploy will do, decided before it does any of it.
 
 ``campfire deploy --obs X`` (NIRSpec) and ``campfire deploy --field Y``
-(NIRCam) each build one plan, print it, and then either stop (``--dry-run``)
+(imaging: one plan per instrument) each build one plan, print it, and then
+either stop (``--dry-run``)
 or carry out that same plan. The file list a dry run prints is the list a
 live run uploads, and the catalog section names every table the live run
 writes, so the preview cannot fall behind the deploy as products are added
@@ -12,7 +13,7 @@ the NIRCam dry run was one sentence of counts).
 This module holds the data model and the rendering only. Building a plan
 (discovery, sidecar generation, the read-only registry check) and executing it
 live in :mod:`campfire.deploy.deploy` (NIRSpec) and
-:mod:`campfire.deploy.nircam` (NIRCam).
+:mod:`campfire.deploy.nircam` (imaging).
 """
 
 from __future__ import annotations
@@ -269,12 +270,13 @@ def render_nirspec_plan(plan: NirspecDeployPlan, *, dry_run: bool) -> str:
 
 
 # ---------------------------------------------------------------------------
-# NIRCam: one field
+# Imaging: one instrument's products of one field
 # ---------------------------------------------------------------------------
 
 @dataclass
 class NircamDeployPlan:
-    """Everything one ``campfire deploy --field`` will upload and write.
+    """Everything one ``campfire deploy --field`` will upload and write for one
+    imaging instrument (the name is historical: ``instrument`` says which).
 
     ``existing_exposures`` and ``push`` are the read-only remote check
     (``None`` when it was not made).
@@ -283,17 +285,23 @@ class NircamDeployPlan:
     field: str
     filters: list[str]
     file_groups: list[FileGroup]
-    records: list[dict]          # one per exposure: the `nircam_exposures` table
-    mosaics: list[dict]          # deployable mosaic products (one nircam_images row each)
+    records: list[dict]          # one per exposure: the `exposures` table
+    mosaics: list[dict]          # deployable mosaic products (one `mosaics` row each)
     cfpipe_version: Optional[str] = None
     jwst_version: Optional[str] = None
     crds_context: Optional[str] = None
     in_fields_toml: bool = True  # whether the field registry row is written
 
+    # The imaging instrument (`deployments.instrument`) and its printed name
+    instrument: str = 'nircam'
+    label: str = 'NIRCam'
+
     draft: bool = False
-    # The `push im` product names in this deploy (default all three), and the
-    # tiles the mosaics are narrowed to (empty: every tile)
+    # The `push im` product names in this deploy (default: every one the
+    # instrument offers, `offered`), and the tiles the mosaics are narrowed to
+    # (empty: every tile)
     products: list[str] = field(default_factory=lambda: ['mosaics', 'exposures', 'expmaps'])
+    offered: list[str] = field(default_factory=lambda: ['mosaics', 'exposures', 'expmaps'])
     tiles: list[str] = field(default_factory=list)
 
     warnings: list[str] = field(default_factory=list)
@@ -314,7 +322,7 @@ class NircamDeployPlan:
         return {m['storage_key'] for m in self.mosaics}
 
     def n_mosaic_rows(self) -> Optional[int]:
-        """How many ``nircam_images`` rows the deploy will (re-)index.
+        """How many ``mosaics`` rows the deploy will (re-)index.
 
         A published deploy indexes every mosaic present in the cloud after the
         upload; a draft only the new/changed ones (unchanged mosaics stay on
@@ -331,10 +339,10 @@ class NircamDeployPlan:
 
 
 def render_nircam_plan(plan: NircamDeployPlan, *, dry_run: bool) -> str:
-    """The NIRCam plan as the block of text the CLI prints before acting on it."""
+    """An imaging plan as the block of text the CLI prints before acting on it."""
     from collections import Counter
 
-    facts = [f"{len(plan.filters)} filter(s): {', '.join(plan.filters)}"]
+    facts = [plan.label, f"{len(plan.filters)} filter(s): {', '.join(plan.filters)}"]
     if plan.cfpipe_version:
         facts.append(f"cfpipe {plan.cfpipe_version}")
     if plan.crds_context:
@@ -342,7 +350,7 @@ def render_nircam_plan(plan: NircamDeployPlan, *, dry_run: bool) -> str:
     out = _render_header(f"field {plan.field}", facts, dry_run=dry_run, draft=plan.draft)
     out += _render_warnings(plan.warnings)
 
-    left_out = [p for p in ('mosaics', 'exposures', 'expmaps') if p not in plan.products]
+    left_out = [p for p in plan.offered if p not in plan.products]
     notes = [f"Not in this deploy: {', '.join(left_out)}"] if left_out else []
     if plan.tiles:
         notes.append(f"Mosaics narrowed to tile(s): {', '.join(plan.tiles)}")

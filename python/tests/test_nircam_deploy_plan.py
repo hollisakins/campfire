@@ -53,7 +53,7 @@ def fake_field(tmp_path, monkeypatch):
     def key(p):
         return f'nircam/{field}/{p.parent.name}/{p.name}'
 
-    def png_tasks(dirs, fld, filters):
+    def png_tasks(dirs, fld, filters, profile=None):
         out = []
         for (filt, base) in exposures:
             for kind in ('thumb', 'full'):
@@ -64,16 +64,16 @@ def fake_field(tmp_path, monkeypatch):
     expmap = _touch(prod / 'expmap_f444w.fits', 1000)
     layout = _touch(prod / 'demo_layout.png', 300)
     stubs = {
-        '_resolve_nircam_dirs': lambda f: {'products': prod},
+        '_resolve_imaging_dirs': lambda i, f: {'products': prod},
         '_discover_filters': lambda d: ['f115w', 'f444w'],
-        'discover_exposures': lambda d, f: {k: v for k, v in exposures.items() if k[0] in f},
-        'discover_expmap_tasks': lambda d, f, fl: [UploadTask(expmap, key(expmap), 'application/fits')],
-        'discover_layout_tasks': lambda d, f: [UploadTask(layout, key(layout), 'image/png')],
-        'discover_mosaics': lambda d, f, fl: [m for m in mosaics if m['filter'] in fl],
+        'discover_exposures': lambda d, f, *a: {k: v for k, v in exposures.items() if k[0] in f},
+        'discover_expmap_tasks': lambda d, f, fl, *a: [UploadTask(expmap, key(expmap), 'application/fits')],
+        'discover_layout_tasks': lambda d, f, *a: [UploadTask(layout, key(layout), 'image/png')],
+        'discover_mosaics': lambda d, f, fl, *a: [m for m in mosaics if m['filter'] in fl],
         'scope_mosaics_to_fields_toml': lambda ms, f: ms,
         'build_upload_tasks': png_tasks,
         '_read_full_png_dimensions': lambda p: (2048, 2048),
-        'build_fits_upload_tasks': lambda f, exps: [
+        'build_fits_upload_tasks': lambda f, exps, *a: [
             UploadTask(v['path'], key(v['path']), 'application/fits') for v in exps.values()],
         'discover_mosaic_thumbnail_tasks': lambda ms, f: [
             UploadTask(_touch(prod / m['filter'] / f"{m['mosaic_name']}_thumb.png"),
@@ -301,7 +301,7 @@ def test_live_run_is_one_upload_pass(fake_field, remote_stubs, monkeypatch, caps
     monkeypatch.setattr(push, 'registration_flusher', flusher)
     monkeypatch.setattr(nc, 'upload_files_parallel', upload)
     monkeypatch.setattr(nc, '_upsert_exposures', note('exposures', 1))
-    monkeypatch.setattr(nc, '_upsert_nircam_images',
+    monkeypatch.setattr(nc, '_upsert_mosaics',
                         lambda client, rows: (calls.append('images'), images.extend(rows),
                                               len(rows))[-1])
     monkeypatch.setattr(reg, 'set_active_deployment',

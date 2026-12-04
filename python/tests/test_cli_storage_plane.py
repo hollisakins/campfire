@@ -229,7 +229,8 @@ def _field_deploy(monkeypatch, *args, tiles=None):
     monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
     monkeypatch.setattr(dcli, '_announce_auth_mode', lambda *a, **k: None)
     monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
-    monkeypatch.setattr(push, 'field_mosaic_tiles', lambda f, filters=None: set(tiles or ()))
+    monkeypatch.setattr(push, 'field_mosaic_tiles',
+                        lambda f, filters=None, instruments=None: set(tiles or ()))
     res = CliRunner().invoke(_cli(), ['deploy', *args])
     return res, seen
 
@@ -252,6 +253,45 @@ def test_mosaics_deployed_by_default(monkeypatch):
     assert res.exit_code == 0, res.output
     assert seen['products'] == ['mosaics', 'exposures', 'expmaps']
     assert seen['tiles'] is None
+
+
+def _field_deploys(monkeypatch, on_disk, *args):
+    """Invoke `campfire deploy` and return (result, the instrument of each deploy)."""
+    import campfire.deploy.cli as dcli
+    import campfire.deploy.nircam as dn
+
+    ran = []
+    monkeypatch.setattr(dn, 'deploy_nircam',
+                        lambda field, config, **kw: ran.append(kw['instrument']))
+    monkeypatch.setattr(dn, 'instruments_on_disk', lambda field: list(on_disk))
+    monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
+    monkeypatch.setattr(dcli, '_announce_auth_mode', lambda *a, **k: None)
+    monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
+    return CliRunner().invoke(_cli(), ['deploy', *args]), ran
+
+
+def test_field_deploy_is_one_deploy_per_instrument_on_disk(monkeypatch, second_instrument):
+    res, ran = _field_deploys(monkeypatch, ['nircam', second_instrument], '--field', 'egs')
+    assert res.exit_code == 0, res.output
+    assert ran == ['nircam', second_instrument]
+    assert 'one deploy each' in res.output
+
+    # --instrument narrows, whatever is on disk
+    res, ran = _field_deploys(monkeypatch, ['nircam', second_instrument],
+                              '--field', 'egs', '--instrument', second_instrument)
+    assert res.exit_code == 0, res.output
+    assert ran == [second_instrument]
+
+
+def test_field_deploy_of_a_nircam_only_field_is_one_nircam_deploy(monkeypatch):
+    res, ran = _field_deploys(monkeypatch, ['nircam'], '--field', 'egs')
+    assert res.exit_code == 0, res.output
+    assert ran == ['nircam'] and 'one deploy each' not in res.output
+    # nothing on this machine: still NIRCam's, which reports the missing directory
+    res, ran = _field_deploys(monkeypatch, [], '--field', 'egs')
+    assert ran == ['nircam']
+    res, ran = _field_deploys(monkeypatch, ['nircam'], '--field', 'egs', '--instrument', 'nope')
+    assert res.exit_code != 0 and ran == []
 
 
 def test_field_deploy_products_use_the_push_vocabulary(monkeypatch):

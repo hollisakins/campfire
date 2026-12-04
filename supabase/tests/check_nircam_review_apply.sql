@@ -1,5 +1,5 @@
 -- Guard: nircam_review_apply, the guarded write of the NIRCam reviewer masks and
--- triage status (`campfire config push --masks`, the field deploy) to nircam_exposures.
+-- triage status (`campfire config push --masks`, the field deploy) to exposures.
 --
 -- What must hold:
 --   1. Admin only: anon cannot call it; a signed-in non-admin is refused and writes
@@ -11,6 +11,9 @@
 --   3. A status write stamps review_decided_at (so the portal outbox's
 --      last-writer-wins guard skips an older decision); clearing a mask NULLs it.
 --   4. Malformed changes are rejected whole (one transaction).
+--
+--   5. A change names its instrument and touches that instrument's row only; a
+--      change without one is NIRCam's.
 --
 -- Run locally:
 --   eval "$(supabase status -o env | grep '^DB_URL=')"
@@ -28,7 +31,7 @@ INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_accou
   ('00000000-0000-0000-0000-0000000f1b01', 'zzz-nr-admin', 'ZZZ NR Admin', true,  false, true, true),
   ('00000000-0000-0000-0000-0000000f1b02', 'zzz-nr-user',  'ZZZ NR User',  false, false, true, true);
 
-INSERT INTO nircam_exposures (field, filter, detector, filename, mask_regions, review_status) VALUES
+INSERT INTO exposures (field, filter, detector, filename, mask_regions, review_status) VALUES
   ('zzz_nr_field', 'f444w', 'nrcalong', 'zzz_a', '{"version": 1, "polygons": [{"id": "p", "vertices": [[1, 1], [5, 1], [5, 5]]}]}', 'pending'),
   ('zzz_nr_field', 'f444w', 'nrcalong', 'zzz_b', NULL, 'excluded'),
   ('zzz_nr_field', 'f444w', 'nrcalong', 'zzz_c', NULL, 'pending');
@@ -72,8 +75,8 @@ END $$;
 RESET ROLE;
 DO $$
 BEGIN
-  IF (SELECT review_status FROM nircam_exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_c') <> 'pending' THEN
-    RAISE EXCEPTION 'a non-admin write reached nircam_exposures';
+  IF (SELECT review_status FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_c') <> 'pending' THEN
+    RAISE EXCEPTION 'a non-admin write reached exposures';
   END IF;
 END $$;
 
@@ -108,11 +111,11 @@ BEGIN
   IF res -> 'missing' -> 0 ->> 'filename' <> 'zzz_nope' THEN
     RAISE EXCEPTION 'guarded write: the missing exposure must be named, got %', res -> 'missing';
   END IF;
-  SELECT * INTO r FROM nircam_exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_a';
+  SELECT * INTO r FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_a';
   IF r.mask_regions -> 'polygons' -> 0 ->> 'id' <> 'q' THEN
     RAISE EXCEPTION 'guarded write: the matching mask edit did not land: %', r.mask_regions;
   END IF;
-  IF (SELECT review_status FROM nircam_exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_b') <> 'excluded' THEN
+  IF (SELECT review_status FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_b') <> 'excluded' THEN
     RAISE EXCEPTION 'guarded write: a stale status edit overwrote the row';
   END IF;
 
@@ -124,11 +127,11 @@ BEGIN
   IF (res ->> 'applied')::int <> 2 THEN
     RAISE EXCEPTION 'guarded write: expected 2 applied, got %', res;
   END IF;
-  SELECT * INTO r FROM nircam_exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_b';
+  SELECT * INTO r FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_b';
   IF r.review_status <> 'pending' OR r.review_decided_at IS NULL THEN
     RAISE EXCEPTION 'a status write must set the status and stamp review_decided_at: % %', r.review_status, r.review_decided_at;
   END IF;
-  IF (SELECT mask_regions FROM nircam_exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_a') IS NOT NULL THEN
+  IF (SELECT mask_regions FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_a') IS NOT NULL THEN
     RAISE EXCEPTION 'clearing a mask must NULL mask_regions';
   END IF;
 
@@ -140,7 +143,7 @@ BEGIN
     RAISE EXCEPTION 'an unknown status was accepted';
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
-  IF (SELECT review_status FROM nircam_exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_c') <> 'pending' THEN
+  IF (SELECT review_status FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_c') <> 'pending' THEN
     RAISE EXCEPTION 'a rejected call left a partial write';
   END IF;
   BEGIN
@@ -161,6 +164,39 @@ BEGIN
   END;
 
   RAISE NOTICE 'OK: nircam_review_apply is admin-only and never overwrites a column changed since it was read.';
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 5. A change addresses one instrument's exposure; without one, NIRCam's
+-- ---------------------------------------------------------------------------
+RESET ROLE;
+INSERT INTO exposures (instrument, field, filter, detector, filename, review_status) VALUES
+  ('miri',   'zzz_nr_field', 'f770w', 'mirimage', 'zzz_m', 'pending'),
+  ('nircam', 'zzz_nr_field', 'f770w', 'nrcalong', 'zzz_m', 'pending');
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  PERFORM pg_temp.zzz_as('00000000-0000-0000-0000-0000000f1b01');
+  r := public.nircam_review_apply('zzz_nr_field', '[{"channel": "status", "instrument": "miri",
+        "filter": "f770w", "filename": "zzz_m", "expect": {"value": "pending"}, "set": {"value": "excluded"}}]');
+  IF (r->>'applied')::int <> 1 THEN RAISE EXCEPTION 'the miri change should apply: %', r; END IF;
+  IF (SELECT string_agg(instrument || '=' || review_status, ',' ORDER BY instrument)
+        FROM exposures WHERE field = 'zzz_nr_field' AND filename = 'zzz_m') <> 'miri=excluded,nircam=pending' THEN
+    RAISE EXCEPTION 'a miri change touched another instrument''s row of the same name';
+  END IF;
+  r := public.nircam_review_apply('zzz_nr_field', '[{"channel": "status",
+        "filter": "f770w", "filename": "zzz_m", "expect": {"value": "pending"}, "set": {"value": "approved"}}]');
+  IF (SELECT review_status FROM exposures WHERE instrument = 'nircam' AND field = 'zzz_nr_field' AND filename = 'zzz_m') <> 'approved'
+     OR (SELECT review_status FROM exposures WHERE instrument = 'miri' AND field = 'zzz_nr_field' AND filename = 'zzz_m') <> 'excluded' THEN
+    RAISE EXCEPTION 'a change with no instrument should be NIRCam''s: %', r;
+  END IF;
+  r := public.nircam_review_apply('zzz_nr_field', '[{"channel": "status", "instrument": "acswfc",
+        "filter": "f770w", "filename": "zzz_m", "expect": {"value": "pending"}, "set": {"value": "excluded"}}]');
+  IF r->'missing'->0->>'instrument' IS DISTINCT FROM 'acswfc' THEN
+    RAISE EXCEPTION 'an exposure the instrument lacks should be reported missing with its instrument: %', r;
+  END IF;
+  RAISE NOTICE 'OK: nircam_review_apply addresses one instrument''s exposure.';
 END $$;
 
 RESET ROLE;

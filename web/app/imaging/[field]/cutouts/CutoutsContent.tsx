@@ -52,7 +52,7 @@ function pixelScaleArcsec(tag: string): number | null {
   return null;
 }
 
-const cutoutsRoute = (field: string) => `/nircam/${encodeURIComponent(field)}/cutouts`;
+const cutoutsRoute = (field: string) => `/imaging/${encodeURIComponent(field)}/cutouts`;
 
 function isOneOf<T extends string>(list: readonly T[], value: string | undefined): value is T {
   return value !== undefined && (list as readonly string[]).includes(value);
@@ -521,8 +521,8 @@ export const CutoutsContent: React.FC<CutoutsContentProps> = ({
       <Breadcrumbs
         items={[
           { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRCam', href: '/nircam' },
-          { label: displayName, href: `/nircam/${encodeURIComponent(field)}` },
+          { label: 'Imaging', href: '/imaging' },
+          { label: displayName, href: `/imaging/${encodeURIComponent(field)}` },
           { label: 'Cutouts' },
         ]}
         className="mb-6"
@@ -534,7 +534,7 @@ export const CutoutsContent: React.FC<CutoutsContentProps> = ({
             <Scissors className="h-5 w-5 text-primary" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold text-text-primary">Make a NIRCam cutout</h1>
+            <h1 className="text-2xl font-semibold text-text-primary">Make a cutout</h1>
             <p className="mt-1 max-w-2xl text-sm text-text-secondary">
               Compose a publication-ready preview, then download the figure or its science bands.
             </p>
@@ -554,7 +554,7 @@ export const CutoutsContent: React.FC<CutoutsContentProps> = ({
             This field&apos;s imaging hasn&apos;t been prepared for the cutout service.
           </p>
           <Link
-            href={`/nircam/${encodeURIComponent(field)}`}
+            href={`/imaging/${encodeURIComponent(field)}`}
             className="mt-4 inline-block text-sm text-primary hover:underline"
           >
             ← Back to {displayName} data
@@ -1099,7 +1099,7 @@ export const CutoutsContent: React.FC<CutoutsContentProps> = ({
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={artifact.url}
-                      alt="Generated NIRCam cutout figure"
+                      alt="Generated cutout figure"
                       className="h-auto w-full object-contain"
                     />
                     {(previewStale || previewLoading) && (

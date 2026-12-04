@@ -282,8 +282,10 @@ def _instrument_of(product_type: Optional[str]) -> Optional[str]:
         return None
     if product_type.startswith('nirspec') or product_type.startswith('spectrum'):
         return 'nirspec'
-    if product_type.startswith('nircam'):
-        return 'nircam'
+    from .modality import IMAGING
+    for inst in IMAGING.instruments:
+        if product_type.startswith(inst):
+            return inst
     return None
 
 

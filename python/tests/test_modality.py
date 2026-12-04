@@ -74,6 +74,18 @@ def test_mosaic_tile(field, name, tile):
     assert mosaic_tile(field, name) == tile
 
 
+def test_mosaic_tile_of_another_instrument(second_instrument):
+    """Any instrument of the imaging vocabulary names its mosaics the same way."""
+    name = 'mosaic_testcam_f770w_cosmos_30mas_B2_sci.fits.gz'
+    assert mosaic_tile('cosmos', name) == 'B2'
+    assert mosaic_tile('cosmos', 'mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz') == 'A1'
+    assert mosaic_tile('cosmos', 'mosaic_nope_f770w_cosmos_30mas_B2_sci.fits.gz') is None
+
+
+def test_mosaic_tile_of_an_unregistered_instrument_is_none():
+    assert mosaic_tile('cosmos', 'mosaic_testcam_f770w_cosmos_30mas_B2_sci.fits.gz') is None
+
+
 def _row(key, ptype, field='cosmos', filt='f444w'):
     return {'storage_key': key, 'content_hash': 'sha256:' + key[-12:], 'size_bytes': 1,
             'product_type': ptype, 'status': 'active', 'field': field, 'filter': filt}
@@ -124,15 +136,15 @@ def fake_field(tmp_path, monkeypatch):
 
     products = tmp_path / 'products'
     products.mkdir()
-    monkeypatch.setattr(nc, '_resolve_nircam_dirs', lambda f: {'products': products})
+    monkeypatch.setattr(nc, '_resolve_imaging_dirs', lambda i, f: {'products': products})
     monkeypatch.setattr(nc, '_discover_filters', lambda d: ['f444w'])
-    monkeypatch.setattr(nc, 'discover_exposures', lambda d, f: ['exp'])
-    monkeypatch.setattr(nc, 'build_fits_upload_tasks', lambda f, e: [UploadTask(Path('e'), 'k/e', 'x')])
-    monkeypatch.setattr(nc, 'build_upload_tasks', lambda d, f, fl: [(UploadTask(Path('p'), 'k/p', 'x'),)])
-    monkeypatch.setattr(nc, 'discover_expmap_tasks', lambda d, f, fl: [UploadTask(Path('m'), 'k/m', 'x')])
+    monkeypatch.setattr(nc, 'discover_exposures', lambda d, f, *a: ['exp'])
+    monkeypatch.setattr(nc, 'build_fits_upload_tasks', lambda f, e, *a: [UploadTask(Path('e'), 'k/e', 'x')])
+    monkeypatch.setattr(nc, 'build_upload_tasks', lambda d, f, fl, *a: [(UploadTask(Path('p'), 'k/p', 'x'),)])
+    monkeypatch.setattr(nc, 'discover_expmap_tasks', lambda d, f, fl, *a: [UploadTask(Path('m'), 'k/m', 'x')])
     mosaics = [{'path': Path(t), 'storage_key': f'k/{t}', 'content_type': 'x', 'tile': t}
                for t in ('core', 'E')]
-    monkeypatch.setattr(nc, 'discover_mosaics', lambda d, f, fl: mosaics)
+    monkeypatch.setattr(nc, 'discover_mosaics', lambda d, f, fl, *a: mosaics)
     monkeypatch.setattr(nc, 'deployable_mosaics', lambda m: m)
     monkeypatch.setattr(nc, 'scope_mosaics_to_fields_toml', lambda m, f: m)
 
@@ -202,6 +214,17 @@ def test_push_known_tile_proceeds(push_cli):
     res = CliRunner().invoke(cli, ['push', 'im', '--field', 'nep', '--tile', 'E'])
     assert res.exit_code == 0, res.output
     assert [(f, kw['tiles']) for f, kw in pushed] == [('nep', ['E'])]
+    assert pushed[0][1]['instruments'] is None      # every instrument on disk
+
+
+def test_push_im_instrument_reaches_the_field_push(push_cli):
+    from click.testing import CliRunner
+    cli, pushed = push_cli
+    res = CliRunner().invoke(cli, ['push', 'im', '--field', 'nep', '--instrument', 'nircam'])
+    assert res.exit_code == 0, res.output
+    assert [(f, kw['instruments']) for f, kw in pushed] == [('nep', ['nircam'])]
+    res = CliRunner().invoke(cli, ['push', 'im', '--field', 'nep', '--instrument', 'nope'])
+    assert res.exit_code == 2 and len(pushed) == 1
 
 
 # --- pull im --all: fields known only by their intermediates -------------------

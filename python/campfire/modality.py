@@ -6,7 +6,11 @@ selected follows the modality, not the instrument: spectroscopy is chosen by
 observation, program and grating; imaging by field, filter and tile. An
 instrument is an option within a modality (``--instrument``, every instrument
 of the modality by default), so a new instrument (MIRI, HST) is a new entry
-here, never a new flag. A product name means the same thing whichever verb
+here, never a new flag. The lists of product types the rest of the client
+keeps (what the local index mirrors, which exposures dedup on their science
+arrays, which instruments a release component can name) are read from this
+vocabulary (:func:`client_product_types`, :func:`exposure_types`), so the entry
+is the only place an instrument's products are spelled out. A product name means the same thing whichever verb
 uses it, and ``exposures`` is unambiguous because the modality says which.
 
 Rules both verbs follow:
@@ -102,6 +106,23 @@ IMAGING = Modality("imaging", "im", {
 MODALITIES = {m.name: m for m in (SPECTROSCOPY, IMAGING)}
 
 
+def client_product_types(*, final: bool) -> tuple[str, ...]:
+    """The layout product types ``pull`` can fetch, across every modality and
+    instrument in vocabulary order: the finals, or the intermediates."""
+    types: list[str] = []
+    for modality in MODALITIES.values():
+        for products in modality.instruments.values():
+            for kind in products.values():
+                if kind.pullable and kind.final == final:
+                    types += [t for t in kind.types if t not in types]
+    return tuple(types)
+
+
+def exposure_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """The canonical-exposure product types of a modality's instruments."""
+    return tuple(modality.pull_types(["exposures"]))
+
+
 # ---------------------------------------------------------------------------
 # Option parsing
 # ---------------------------------------------------------------------------
@@ -175,11 +196,14 @@ def normalize_names(values: Sequence[str]) -> list[str]:
 def mosaic_tile(field_name: str, basename: str) -> Optional[str]:
     """The tile a mosaic filename names, or None.
 
-    Mosaic names follow ``mosaic_nircam_<filter>_<field>_<scale>_<tile>[_<epoch>]_<ext>``
-    (``[nircam.mosaic].mosaic_name``); the field is known, the filter and pixel
-    scale carry no underscore, and the tile is the next segment.
+    Mosaic names follow ``mosaic_<instrument>_<filter>_<field>_<scale>_<tile>[_<epoch>]_<ext>``
+    (``[nircam.mosaic].mosaic_name``) for any imaging instrument of the
+    vocabulary; the field is known, the filter and pixel scale carry no
+    underscore, and the tile is the next segment.
     """
-    m = re.match(rf"^mosaic_nircam_[^_]+_{re.escape(field_name)}_[^_]+_([^_.]+)", basename)
+    instruments = "|".join(re.escape(i) for i in IMAGING.instruments)
+    m = re.match(rf"^mosaic_(?:{instruments})_[^_]+_{re.escape(field_name)}_[^_]+_([^_.]+)",
+                 basename)
     return m.group(1) if m else None
 
 

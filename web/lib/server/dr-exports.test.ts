@@ -31,6 +31,19 @@ describe('visibility', () => {
     expect(openComponentScopes([1, 'nircam/x']).has('nircam/x')).toBe(true);
   });
 
+  it('any imaging instrument\'s component of the release is open like NIRCam\'s', () => {
+    const open = openComponentScopes(['nircam/cosmos', 'miri/cosmos', 'acswfc/cosmos', 'wfc3ir/cosmos']);
+    const held = new Set<string>();
+    expect(fileVisible('manifest', 'miri/cosmos', held, open)).toBe(true);
+    expect(fileVisible('manifest', 'acswfc/cosmos', held, open)).toBe(true);
+    expect(fileVisible('manifest', 'wfc3ir/cosmos', held, open)).toBe(true);
+    // not on a program stream, and not a component the release did not freeze
+    expect(fileVisible('spectra', 'miri/cosmos', held, open)).toBe(false);
+    expect(fileVisible('manifest', 'miri/egs', held, open)).toBe(false);
+    // a token that is no imaging instrument is a program name like any other
+    expect(openComponentScopes(['nirspec/cosmos', 'niriss/cosmos', 'miri/']).size).toBe(0);
+  });
+
   it('readers see published releases only; admins every state', () => {
     expect(releaseVisible({ state: 'published' }, false)).toBe(true);
     expect(releaseVisible({ state: 'frozen' }, false)).toBe(false);

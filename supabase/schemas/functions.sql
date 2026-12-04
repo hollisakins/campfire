@@ -274,7 +274,7 @@ GRANT EXECUTE ON FUNCTION public.member_editable_list_ids() TO authenticated;
 -- was built from is published. The pyramid in the public tiles bucket is built from
 -- ALL of the dataset's on-disk mosaics, so a composite that mixes published + draft
 -- mosaics must stay hidden until they ALL publish (a plain EXISTS-any-published would
--- leak the draft imagery). SECURITY DEFINER so it sees draft nircam_images rows the
+-- leak the draft imagery). SECURITY DEFINER so it sees draft mosaics rows the
 -- caller's own RLS would hide — otherwise the "NOT EXISTS unpublished" check can never
 -- fire for a non-admin. Requires ≥1 backing mosaic present AND none unpublished.
 CREATE OR REPLACE FUNCTION public.fitsgl_dataset_is_public(
@@ -284,12 +284,12 @@ LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT EXISTS (
-    SELECT 1 FROM nircam_images ni
+    SELECT 1 FROM mosaics ni
     WHERE ni.field = p_field AND ni.tile = ANY (p_tiles)
       AND ni.filter = ANY (p_bands) AND ni.pixel_scale = p_pixel_scale
       AND ni.epoch = '' AND ni.deploy_status = 'published'
   ) AND NOT EXISTS (
-    SELECT 1 FROM nircam_images ni
+    SELECT 1 FROM mosaics ni
     WHERE ni.field = p_field AND ni.tile = ANY (p_tiles)
       AND ni.filter = ANY (p_bands) AND ni.pixel_scale = p_pixel_scale
       AND ni.epoch = '' AND ni.deploy_status <> 'published'
@@ -302,10 +302,10 @@ GRANT EXECUTE ON FUNCTION public.fitsgl_dataset_is_public(text, text[], text[], 
 -- =============================================================================
 -- NIRCam field summaries  (NIRCam page redesign; issue #303 fields table)
 -- =============================================================================
--- Both are SECURITY INVOKER: nircam_images RLS (deploy_status = 'published' OR
+-- Both are SECURITY INVOKER: mosaics RLS (deploy_status = 'published' OR
 -- is_admin()) does the visibility gating, so non-admins get published-only
 -- aggregates and admins see everything with no manual deploy_status filter.
--- Driven by nircam_images so only fields with visible mosaics appear; the fields
+-- Driven by mosaics so only fields with visible mosaics appear; the fields
 -- table (LEFT JOIN) supplies display_name / center / coverage_area, and
 -- storage_objects supplies the deployed layout-plot key for the card preview.
 
@@ -1039,8 +1039,8 @@ COMMENT ON VIEW public.cat_photometry IS 'Catalog source view: photometry for th
 REVOKE ALL ON TABLE public.cat_photometry FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.cat_photometry TO authenticated, service_role;
 
-DROP VIEW IF EXISTS public.cat_nircam_images;
-CREATE VIEW public.cat_nircam_images
+DROP VIEW IF EXISTS public.cat_mosaics;
+CREATE VIEW public.cat_mosaics
 WITH (security_invoker = true) AS
   SELECT id,
          field,
@@ -1053,7 +1053,8 @@ WITH (security_invoker = true) AS
          file_size,
          deploy_status,
          deployment_id,
-         epoch
+         epoch,
+         instrument
   FROM (
     SELECT 'live'::text AS cat_src,
            ''::text AS cat_tag,
@@ -1068,8 +1069,9 @@ WITH (security_invoker = true) AS
            file_size,
            deploy_status,
            deployment_id,
-           epoch
-    FROM public.nircam_images
+           epoch,
+           instrument
+    FROM public.mosaics
     UNION ALL
     SELECT 'dr'::text AS cat_src,
            tag AS cat_tag,
@@ -1084,8 +1086,9 @@ WITH (security_invoker = true) AS
            file_size,
            deploy_status,
            deployment_id,
-           epoch
-    FROM public.dr_nircam_images
+           epoch,
+           instrument
+    FROM public.dr_mosaics
   ) u
   -- the switch is a qual on the outer subquery, never on an arm (see the
   -- note above); pushed into each arm, cat_src gates it as a One-Time
@@ -1093,9 +1096,9 @@ WITH (security_invoker = true) AS
   WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
     AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
 
-COMMENT ON VIEW public.cat_nircam_images IS 'Catalog source view: nircam_images for the live catalog, dr_nircam_images rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_nircam_images FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_nircam_images TO authenticated, service_role;
+COMMENT ON VIEW public.cat_mosaics IS 'Catalog source view: mosaics for the live catalog, dr_mosaics rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
+REVOKE ALL ON TABLE public.cat_mosaics FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.cat_mosaics TO authenticated, service_role;
 
 DROP VIEW IF EXISTS public.cat_fields;
 CREATE VIEW public.cat_fields
@@ -1119,7 +1122,8 @@ WITH (security_invoker = true) AS
          expmap_pixel_scale_arcsec,
          config_hash,
          config_updated_at,
-         retired_at
+         retired_at,
+         instrument_coverage
   FROM (
     SELECT 'live'::text AS cat_src,
            ''::text AS cat_tag,
@@ -1142,7 +1146,8 @@ WITH (security_invoker = true) AS
            expmap_pixel_scale_arcsec,
            config_hash,
            config_updated_at,
-           retired_at
+           retired_at,
+           instrument_coverage
     FROM public.fields
     UNION ALL
     SELECT 'dr'::text AS cat_src,
@@ -1166,7 +1171,8 @@ WITH (security_invoker = true) AS
            expmap_pixel_scale_arcsec,
            config_hash,
            config_updated_at,
-           retired_at
+           retired_at,
+           instrument_coverage
     FROM public.dr_fields
   ) u
   -- the switch is a qual on the outer subquery, never on an arm (see the
@@ -1258,7 +1264,74 @@ REVOKE ALL ON FUNCTION public.dr_request_context() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.dr_request_context() TO authenticator, anon, authenticated, service_role;
 
 
+-- Sky coverage of a field, one entry per imaging instrument:
+--   {"nircam": {"area_arcmin2", "area_deg2", "pixel_scale_arcsec"},
+--    "acswfc": {..., "deployment_id"}, ...}
+-- from that instrument's <field>_layout.json at its deploy. NIRCam's entry is
+-- built from the typed columns of fields (coverage_area_*, expmap_pixel_scale_
+-- arcsec: they predate the other instruments and are part of the frozen
+-- release rows), the others come from fields.instrument_coverage. One source
+-- per instrument, so nothing is stored twice; the readers take this map.
+CREATE OR REPLACE FUNCTION public.field_coverage(
+  p_instrument_coverage jsonb,
+  p_area_arcmin2 double precision,
+  p_area_deg2 double precision,
+  p_pixel_scale_arcsec double precision
+) RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT (COALESCE(p_instrument_coverage, '{}'::jsonb) - 'nircam')
+    || CASE WHEN p_area_arcmin2 IS NULL AND p_pixel_scale_arcsec IS NULL THEN '{}'::jsonb
+            ELSE jsonb_build_object('nircam', jsonb_strip_nulls(jsonb_build_object(
+                   'area_arcmin2', p_area_arcmin2,
+                   'area_deg2', p_area_deg2,
+                   'pixel_scale_arcsec', p_pixel_scale_arcsec)))
+       END;
+$$;
+
+REVOKE ALL ON FUNCTION public.field_coverage(jsonb, double precision, double precision, double precision) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.field_coverage(jsonb, double precision, double precision, double precision) TO authenticated, service_role;
+
+
+-- Record one instrument's coverage of a field (campfire deploy, after that
+-- instrument's field deploy). Merges one key, so two instruments' deploys
+-- never overwrite each other, which a whole-column upsert would. SECURITY
+-- INVOKER: the admin write policy of fields is the gate, and a caller it does
+-- not admit updates no row, which is reported as an error. NIRCam is refused:
+-- its coverage is the typed columns, written by the field upsert as before.
+CREATE OR REPLACE FUNCTION public.set_field_coverage(
+  p_field text, p_instrument text, p_coverage jsonb
+) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_instrument IS NULL OR p_instrument NOT IN ('miri', 'acswfc', 'wfc3ir') THEN
+    RAISE EXCEPTION 'set_field_coverage: instrument % is not one this records (miri, acswfc, wfc3ir; NIRCam coverage is the typed columns of fields)', COALESCE(p_instrument, 'NULL')
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_coverage IS NULL OR jsonb_typeof(p_coverage) <> 'object' THEN
+    RAISE EXCEPTION 'set_field_coverage: coverage must be a JSON object' USING ERRCODE = '22023';
+  END IF;
+  UPDATE fields
+     SET instrument_coverage = instrument_coverage || jsonb_build_object(p_instrument, p_coverage)
+   WHERE name = p_field;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'set_field_coverage: no field % (or not permitted)', p_field
+      USING ERRCODE = 'P0002';
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.set_field_coverage(text, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_field_coverage(text, text, jsonb) TO authenticated, service_role;
+
+
 -- Landing grid: one row per field the caller can see any mosaic of.
+-- coverage_area_* stay NIRCam's (their meaning before the other instruments);
+-- `coverage` is field_coverage(): every instrument's. The layout plot is the
+-- first instrument's that has one, NIRCam first.
 CREATE OR REPLACE FUNCTION public.get_nircam_fields()
 RETURNS TABLE(
   field text,
@@ -1272,7 +1345,9 @@ RETURNS TABLE(
   n_files bigint,
   total_bytes bigint,
   last_updated timestamp without time zone,
-  layout_key text
+  layout_key text,
+  instruments text[],
+  coverage jsonb
 )
 LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = public
@@ -1284,7 +1359,8 @@ AS $$
     f.center_dec,
     f.coverage_area_arcmin2,
     f.coverage_area_deg2,
-    COUNT(DISTINCT ni.filter)::integer AS n_filters,
+    -- a filter is an (instrument, filter) pair: two instruments may share a name
+    COUNT(DISTINCT (ni.instrument, ni.filter))::integer AS n_filters,
     COUNT(DISTINCT ni.tile)::integer   AS n_tiles,
     COUNT(*)::bigint                    AS n_files,
     COALESCE(SUM(ni.file_size), 0)::bigint AS total_bytes,
@@ -1294,21 +1370,28 @@ AS $$
     -- until the freeze lists field products, P6b-3), never the live key
     CASE WHEN public.dr_browse_tag() IS NULL THEN
       (SELECT so.storage_key FROM storage_objects so
-         WHERE so.product_type = 'nircam_layout'
+         WHERE so.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
+         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
          LIMIT 1)
     ELSE
       (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
          WHERE m.tag = public.dr_browse_tag()
-           AND m.component = 'nircam/' || ni.field
-           AND m.product_type = 'nircam_layout'
-         ORDER BY m.storage_key LIMIT 1)
-    END                                 AS layout_key
-  FROM public.cat_nircam_images ni
+           AND m.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
+           AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
+         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
+                  m.storage_key
+         LIMIT 1)
+    END                                 AS layout_key,
+    array_agg(DISTINCT ni.instrument ORDER BY ni.instrument) AS instruments,
+    public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
+                          f.coverage_area_deg2, f.expmap_pixel_scale_arcsec) AS coverage
+  FROM public.cat_mosaics ni
   LEFT JOIN public.cat_fields f ON f.name = ni.field
   GROUP BY ni.field, f.display_name, f.center_ra, f.center_dec,
-           f.coverage_area_arcmin2, f.coverage_area_deg2
+           f.coverage_area_arcmin2, f.coverage_area_deg2,
+           f.instrument_coverage, f.expmap_pixel_scale_arcsec
   ORDER BY ni.field;
 $$;
 
@@ -1332,7 +1415,9 @@ RETURNS TABLE(
   n_files bigint,
   total_bytes bigint,
   last_updated timestamp without time zone,
-  layout_key text
+  layout_key text,
+  instruments text[],
+  coverage jsonb
 )
 LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = public
@@ -1354,22 +1439,29 @@ AS $$
     MAX(ni.created_at)                     AS last_updated,
     CASE WHEN public.dr_browse_tag() IS NULL THEN
       (SELECT so.storage_key FROM storage_objects so
-         WHERE so.product_type = 'nircam_layout'
+         WHERE so.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
+         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
          LIMIT 1)
     ELSE
       (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
          WHERE m.tag = public.dr_browse_tag()
-           AND m.component = 'nircam/' || ni.field
-           AND m.product_type = 'nircam_layout'
-         ORDER BY m.storage_key LIMIT 1)
-    END                                    AS layout_key
-  FROM public.cat_nircam_images ni
+           AND m.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
+           AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
+         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
+                  m.storage_key
+         LIMIT 1)
+    END                                    AS layout_key,
+    array_agg(DISTINCT ni.instrument ORDER BY ni.instrument)   AS instruments,
+    public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
+                          f.coverage_area_deg2, f.expmap_pixel_scale_arcsec) AS coverage
+  FROM public.cat_mosaics ni
   LEFT JOIN public.cat_fields f ON f.name = ni.field
   WHERE ni.field = p_field
   GROUP BY ni.field, f.display_name, f.center_ra, f.center_dec,
-           f.coverage_area_arcmin2, f.coverage_area_deg2;
+           f.coverage_area_arcmin2, f.coverage_area_deg2,
+           f.instrument_coverage, f.expmap_pixel_scale_arcsec;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_nircam_field_summary(text) TO authenticated;
@@ -3422,7 +3514,7 @@ REVOKE ALL ON FUNCTION public.nirspec_review_apply(text, jsonb) FROM PUBLIC, ano
 GRANT EXECUTE ON FUNCTION public.nirspec_review_apply(text, jsonb) TO authenticated, service_role;
 
 -- nircam_review_apply: the guarded write of `campfire config push --masks` (and the
--- field deploy that pushes the same entries) to nircam_exposures. The NIRCam
+-- field deploy that pushes the same entries) to exposures. The imaging
 -- analogue of nirspec_review_apply: each element of p_changes names one channel of
 -- one exposure of p_field, with the value the client READ ('expect') and the value
 -- it wants ('set'), both as stored:
@@ -3430,6 +3522,8 @@ GRANT EXECUTE ON FUNCTION public.nirspec_review_apply(text, jsonb) TO authentica
 --    "expect": {"value": {"version": 1, "polygons": [...]}},  -- null: mask_regions was NULL
 --    "set":    {"value": null}}                                 -- null: clear the mask
 --   {"channel": "status", ..., "expect": {"value": "pending"}, "set": {"value": "excluded"}}
+-- A change may name its "instrument" (nircam, miri, acswfc, wfc3ir); without one
+-- it is NIRCam's, which is what a client from before the column sends.
 -- A change is applied only while the column still holds 'expect' (jsonb equality),
 -- so a portal edit made between the client's read and its write is refused and
 -- reported with its current value, never overwritten; the other changes still land.
@@ -3449,7 +3543,8 @@ DECLARE
   v_channel    text;
   v_filter     text;
   v_filename   text;
-  v_row        public.nircam_exposures%ROWTYPE;
+  v_instrument text;
+  v_row        public.exposures%ROWTYPE;
   cur_value    jsonb;
   exp_value    jsonb;
   new_value    jsonb;
@@ -3474,6 +3569,7 @@ BEGIN
     v_channel  := c ->> 'channel';
     v_filter   := c ->> 'filter';
     v_filename := c ->> 'filename';
+    v_instrument := COALESCE(NULLIF(c ->> 'instrument', ''), 'nircam');
     IF v_channel IS NULL OR v_channel NOT IN ('mask', 'status') THEN
       RAISE EXCEPTION 'nircam_review_apply: channel must be mask or status, got %', COALESCE(v_channel, 'null')
         USING ERRCODE = '22023';
@@ -3500,12 +3596,14 @@ BEGIN
       END IF;
     END IF;
 
-    SELECT * INTO v_row FROM nircam_exposures
-     WHERE field = p_field AND filter = v_filter AND filename = v_filename
+    SELECT * INTO v_row FROM exposures
+     WHERE instrument = v_instrument AND field = p_field
+       AND filter = v_filter AND filename = v_filename
        FOR UPDATE;
     IF NOT FOUND THEN
       v_missing := v_missing || jsonb_build_array(jsonb_build_object(
-        'channel', v_channel, 'filter', v_filter, 'filename', v_filename));
+        'channel', v_channel, 'instrument', v_instrument,
+        'filter', v_filter, 'filename', v_filename));
       CONTINUE;
     END IF;
 
@@ -3522,17 +3620,18 @@ BEGIN
 
     IF cur_value IS DISTINCT FROM exp_value THEN
       v_refused := v_refused || jsonb_build_array(jsonb_build_object(
-        'channel', v_channel, 'filter', v_filter, 'filename', v_filename,
+        'channel', v_channel, 'instrument', v_instrument,
+        'filter', v_filter, 'filename', v_filename,
         'current', cur_value));
       CONTINUE;
     END IF;
 
     IF v_channel = 'mask' THEN
-      UPDATE nircam_exposures
+      UPDATE exposures
          SET mask_regions = new_value, updated_at = now()
        WHERE id = v_row.id;
     ELSE
-      UPDATE nircam_exposures
+      UPDATE exposures
          SET review_status = new_value #>> '{}', review_decided_at = now(), updated_at = now()
        WHERE id = v_row.id;
     END IF;
@@ -3544,7 +3643,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.nircam_review_apply(text, jsonb) IS 'Guarded write of NIRCam review state (campfire config push --masks, the field deploy): each change carries the value the client read (expect) and the value it wants (set) for one channel (mask -> mask_regions, status -> review_status) of one (filter, filename) of p_field, and lands only while the column still holds what was read, so an edit made in between by the portal is refused and reported instead of overwritten. Returns {applied, unchanged, refused: [{channel, filter, filename, current}], missing: [{channel, filter, filename}]}. Admin or service role.';
+COMMENT ON FUNCTION public.nircam_review_apply(text, jsonb) IS 'Guarded write of imaging review state (campfire config push --masks, the field deploy): each change carries the value the client read (expect) and the value it wants (set) for one channel (mask -> mask_regions, status -> review_status) of one (instrument, filter, filename) of p_field (instrument defaults to nircam), and lands only while the column still holds what was read, so an edit made in between by the portal is refused and reported instead of overwritten. Returns {applied, unchanged, refused: [{channel, instrument, filter, filename, current}], missing: [{channel, instrument, filter, filename}]}. Admin or service role.';
 REVOKE ALL ON FUNCTION public.nircam_review_apply(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.nircam_review_apply(text, jsonb) TO authenticated, service_role;
 
@@ -9459,7 +9558,7 @@ GRANT EXECUTE ON FUNCTION public.get_activity_users TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.get_admin_deployments(
   p_status text DEFAULT NULL,
-  p_instrument text DEFAULT NULL,       -- 'nirspec' | 'nircam' | NULL
+  p_instrument text DEFAULT NULL,       -- 'nirspec' | 'nircam' | 'miri' | 'acswfc' | 'wfc3ir' | NULL
   p_sort_column text DEFAULT 'deployed_at',
   p_sort_direction text DEFAULT 'desc',
   p_page integer DEFAULT 1,
@@ -9477,7 +9576,9 @@ RETURNS TABLE (
   published_at timestamptz,
   revoked_at timestamptz,
   completed_at timestamptz,
-  total_count bigint
+  total_count bigint,
+  -- the imaging instrument of a field deployment; NULL for an observation
+  instrument text
 )
 LANGUAGE plpgsql STABLE
 SET search_path = public, pg_temp
@@ -9497,12 +9598,12 @@ BEGIN
   RETURN QUERY
   SELECT d.id, d.observation, d.field, d.status, d.n_targets, d.n_spectra,
          d.cfpipe_version, d.deployed_at, d.published_at, d.revoked_at,
-         d.completed_at, count(*) OVER ()
+         d.completed_at, count(*) OVER (), d.instrument
   FROM deployments d
   WHERE (p_status IS NULL OR d.status = p_status)
     AND (p_instrument IS NULL
          OR (p_instrument = 'nirspec' AND d.observation IS NOT NULL)
-         OR (p_instrument = 'nircam'  AND d.field IS NOT NULL))
+         OR d.instrument = p_instrument)
   ORDER BY
     CASE WHEN p_sort_column = 'deployed_at' AND p_sort_direction = 'desc' THEN d.deployed_at END DESC NULLS LAST,
     CASE WHEN p_sort_column = 'deployed_at' AND p_sort_direction = 'asc'  THEN d.deployed_at END ASC NULLS LAST,
@@ -9672,11 +9773,14 @@ CREATE OR REPLACE FUNCTION public.get_admin_exposures(
   p_sort_direction text DEFAULT 'asc',
   p_page integer DEFAULT 1,
   p_page_size integer DEFAULT 50,
-  p_search text DEFAULT NULL               -- ILIKE pattern on filename; callers pre-translate
+  p_search text DEFAULT NULL,              -- ILIKE pattern on filename; callers pre-translate
                                            -- the operator's glob (web/lib/admin/exposure-search.ts)
+  p_instrument text DEFAULT NULL           -- 'nircam' | 'miri' | 'acswfc' | 'wfc3ir'; NULL = every instrument.
+                                           -- Last, so a caller that predates it still resolves.
 )
 RETURNS TABLE (
   id integer,
+  instrument text,
   field text,
   filter text,
   detector text,
@@ -9714,20 +9818,21 @@ BEGIN
     RAISE EXCEPTION 'Access denied: Admin privileges required';
   END IF;
   IF p_sort_direction NOT IN ('asc', 'desc') THEN p_sort_direction := 'asc'; END IF;
-  IF p_sort_column NOT IN ('filename', 'field', 'filter', 'detector', 'stage',
+  IF p_sort_column NOT IN ('filename', 'field', 'instrument', 'filter', 'detector', 'stage',
                            'review_status', 'date_obs', 'updated_at') THEN
     p_sort_column := 'filename';
   END IF;
 
   RETURN QUERY
-  SELECT e.id, e.field, e.filter, e.detector, e.filename, e.visit, e.date_obs,
+  SELECT e.id, e.instrument, e.field, e.filter, e.detector, e.filename, e.visit, e.date_obs,
          e.ra_center, e.dec_center, e.stage, e.review_status,
          e.correction, e.png_path, e.full_png_path, e.image_width,
          e.image_height, e.mask_regions, e.notes, e.review_decided_at,
          e.created_at, e.updated_at,
          count(*) OVER ()
-  FROM nircam_exposures e
+  FROM exposures e
   WHERE (p_field IS NULL OR e.field = p_field)
+    AND (p_instrument IS NULL OR e.instrument = p_instrument)
     AND (p_filter IS NULL OR e.filter = p_filter)
     AND (p_detector IS NULL OR e.detector = p_detector)
     AND (p_review_status IS NULL OR e.review_status = p_review_status)
@@ -9735,15 +9840,20 @@ BEGIN
     AND (p_correction IS NULL OR e.correction = p_correction)
     AND (p_search IS NULL OR p_search = '' OR e.filename ILIKE p_search)
   ORDER BY
-    -- Keep in lockstep with get_admin_exposure_neighbors.
+    -- Keep in lockstep with get_admin_exposure_neighbors. The list order is
+    -- (field, instrument, filter, filename): a field's instruments together.
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.field END ASC,
+    CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filename END ASC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.field END DESC,
+    CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filter END DESC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filename END DESC,
     CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'asc'  THEN e.field END ASC,
     CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'desc' THEN e.field END DESC,
+    CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
+    CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
     CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
     CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'desc' THEN e.filter END DESC,
     CASE WHEN p_sort_column = 'detector' AND p_sort_direction = 'asc'  THEN e.detector END ASC,
@@ -9779,7 +9889,8 @@ CREATE OR REPLACE FUNCTION public.get_admin_exposure_neighbors(
   p_sort_column text DEFAULT 'filename',
   p_sort_direction text DEFAULT 'asc',
   p_window integer DEFAULT 3,
-  p_search text DEFAULT NULL   -- ILIKE pattern on filename; same contract as get_admin_exposures
+  p_search text DEFAULT NULL,  -- ILIKE pattern on filename; same contract as get_admin_exposures
+  p_instrument text DEFAULT NULL
 )
 RETURNS TABLE (
   id integer,
@@ -9796,7 +9907,7 @@ BEGIN
     RAISE EXCEPTION 'Access denied: Admin privileges required';
   END IF;
   IF p_sort_direction NOT IN ('asc', 'desc') THEN p_sort_direction := 'asc'; END IF;
-  IF p_sort_column NOT IN ('filename', 'field', 'filter', 'detector', 'stage',
+  IF p_sort_column NOT IN ('filename', 'field', 'instrument', 'filter', 'detector', 'stage',
                            'review_status', 'date_obs', 'updated_at') THEN
     p_sort_column := 'filename';
   END IF;
@@ -9807,13 +9918,17 @@ BEGIN
            row_number() OVER (ORDER BY
              -- Keep in lockstep with get_admin_exposures.
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.field END ASC,
+             CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filename END ASC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.field END DESC,
+             CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filter END DESC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filename END DESC,
              CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'asc'  THEN e.field END ASC,
              CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'desc' THEN e.field END DESC,
+             CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
+             CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
              CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
              CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'desc' THEN e.filter END DESC,
              CASE WHEN p_sort_column = 'detector' AND p_sort_direction = 'asc'  THEN e.detector END ASC,
@@ -9829,8 +9944,9 @@ BEGIN
              e.id ASC
            ) AS rn,
            count(*) OVER () AS n
-    FROM nircam_exposures e
+    FROM exposures e
     WHERE (p_field IS NULL OR e.field = p_field)
+      AND (p_instrument IS NULL OR e.instrument = p_instrument)
       AND (p_filter IS NULL OR e.filter = p_filter)
       AND (p_detector IS NULL OR e.detector = p_detector)
       AND (p_review_status IS NULL OR e.review_status = p_review_status)
@@ -9863,13 +9979,15 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT 'field'::text, e.field FROM nircam_exposures e GROUP BY e.field
+  SELECT 'field'::text, e.field FROM exposures e GROUP BY e.field
   UNION ALL
-  SELECT 'filter'::text, e.filter FROM nircam_exposures e GROUP BY e.filter
+  SELECT 'instrument'::text, e.instrument FROM exposures e GROUP BY e.instrument
   UNION ALL
-  SELECT 'detector'::text, e.detector FROM nircam_exposures e GROUP BY e.detector
+  SELECT 'filter'::text, e.filter FROM exposures e GROUP BY e.filter
   UNION ALL
-  SELECT 'stage'::text, e.stage FROM nircam_exposures e GROUP BY e.stage
+  SELECT 'detector'::text, e.detector FROM exposures e GROUP BY e.detector
+  UNION ALL
+  SELECT 'stage'::text, e.stage FROM exposures e GROUP BY e.stage
   ORDER BY 1, 2;
 END;
 $$;
@@ -10079,7 +10197,7 @@ BEGIN
     count(*) FILTER (WHERE ne.review_status IN ('approved', 'excluded')) AS done,
     count(*) FILTER (WHERE ne.correction = 'needed') AS needs_correction
   INTO v_nircam
-  FROM nircam_exposures ne;
+  FROM exposures ne;
 
   -- Uninspected = quality 0 (the "Not Inspected" enum value) on a live object
   -- with a published spectrum; needs_review is the derived P3 flag.
@@ -10144,7 +10262,7 @@ BEGIN
               'field', t.field, 'filter', t.filter, 'pending', t.pending)
             ORDER BY t.pending DESC, t.field, t.filter), '[]'::jsonb)
           FROM (SELECT ne.field, ne.filter, count(*) AS pending
-                FROM nircam_exposures ne
+                FROM exposures ne
                 WHERE ne.review_status = 'pending'
                 GROUP BY ne.field, ne.filter
                 ORDER BY count(*) DESC, ne.field, ne.filter
@@ -10703,6 +10821,7 @@ DECLARE
   v_is_admin boolean;
   v_obs text;
   v_field text;
+  v_instrument text;
   v_action text;
   v_spectrum_ids integer[];
   v_n_images integer;
@@ -10718,14 +10837,14 @@ BEGIN
     RAISE EXCEPTION 'Invalid status: %', p_to;
   END IF;
 
-  SELECT observation, field INTO v_obs, v_field FROM deployments WHERE id = p_deployment_id;
+  SELECT observation, field, instrument INTO v_obs, v_field, v_instrument FROM deployments WHERE id = p_deployment_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Deployment % not found', p_deployment_id;
   END IF;
 
   -- NIRCam field-scoped deployment (epic #261, N1/N2): exposure/mosaic FITS
   -- visibility rides deployment.status via the storage_objects gate; the public
-  -- mosaic index (nircam_images) carries its own deploy_status, flipped here to
+  -- mosaic index (mosaics) carries its own deploy_status, flipped here to
   -- match (mirrors how the observation path flips spectra.deploy_status).
   IF v_field IS NOT NULL THEN
     v_action := CASE WHEN p_to = 'revoked' THEN 'revoke'
@@ -10736,19 +10855,26 @@ BEGIN
       revoked_at = CASE WHEN p_to = 'revoked' THEN now() ELSE revoked_at END
     WHERE id = p_deployment_id;
     WITH flipped AS (
-      UPDATE nircam_images SET deploy_status = p_to
+      UPDATE mosaics SET deploy_status = p_to
       WHERE deployment_id = p_deployment_id AND deploy_status <> p_to
       RETURNING 1)
     SELECT count(*) INTO v_n_images FROM flipped;
     INSERT INTO deploy_events (actor, action, deployment_id, field, status_to, host, affected_count, metadata)
       VALUES (p_actor, v_action, p_deployment_id, v_field, p_to, p_host, v_n_images,
               jsonb_build_object(
-                'instrument', 'nircam',
+                'instrument', COALESCE(v_instrument, 'nircam'),
                 'scope', jsonb_build_object('field', v_field),
                 'counts', jsonb_build_object('succeeded', v_n_images),
                 'flags', jsonb_build_object('lifecycle', true)));
+    -- 'mosaics' counts the mosaic rows of this deployment's instrument.
+    -- 'nircam_images' is the same block under the key it had until 2026-11,
+    -- kept for one release: the migration lands before the web image is
+    -- swapped, and the image running in between reads the old key. Remove it
+    -- in the release after.
     RETURN json_build_object(
       'deployment_id', p_deployment_id, 'field', v_field, 'status', p_to,
+      'instrument', COALESCE(v_instrument, 'nircam'),
+      'mosaics', json_build_object('updated', v_n_images, 'action', v_action),
       'nircam_images', json_build_object('updated', v_n_images, 'action', v_action));
   END IF;
 
@@ -11182,7 +11308,7 @@ GRANT EXECUTE ON FUNCTION public.claim_deploy_scope(text, text, integer, uuid) T
 -- filter on the same column),
 -- counted over active objects, the rows those RPCs list.
 --
--- redrafted_nircam_fields: nircam_images is UNIQUE on (field, tile, filter,
+-- redrafted_nircam_fields: mosaics is UNIQUE on (field, tile, filter,
 -- pixel_scale, extension, epoch), so a `--draft` re-deploy FLIPS the single
 -- published row to draft (findings §1.2) — there is never a published/draft
 -- pair for one key. "Re-drafted" is therefore detected per field: a field with
@@ -11281,7 +11407,7 @@ BEGIN
   WHERE is_active;
 
   -- 4. NIRCam drafts and deployments by status (small tables).
-  SELECT count(*) INTO v_nircam_drafts FROM nircam_images WHERE deploy_status = 'draft';
+  SELECT count(*) INTO v_nircam_drafts FROM mosaics WHERE deploy_status = 'draft';
 
   SELECT jsonb_build_object(
     'draft', count(*) FILTER (WHERE status = 'draft'),
@@ -11320,7 +11446,7 @@ BEGIN
            count(*) FILTER (WHERE ni.deploy_status = 'published') AS n_published,
            (SELECT count(*) FROM deployments dp
              WHERE dp.field = ni.field AND dp.status = 'published') AS n_published_deployments
-    FROM nircam_images ni
+    FROM mosaics ni
     GROUP BY ni.field
   ) f
   WHERE f.n_draft > 0 AND (f.n_published > 0 OR f.n_published_deployments > 0);
@@ -11348,7 +11474,7 @@ BEGIN
     FROM storage_objects so
     WHERE so.status = 'active'
       AND so.content_hash LIKE 'etag:%'
-      AND (so.backend = 'r2' OR so.product_type IN ('nirspec_spec', 'nircam_mosaic'))
+      AND (so.backend = 'r2' OR so.product_type IN ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic'))
     GROUP BY so.product_type
   ) x;
 
@@ -11381,6 +11507,9 @@ BEGIN
     'published', (v_spectra->'published') || jsonb_build_object('objects', v_objects->'published'),
     'drafts', jsonb_build_object(
       'spectra', v_spectra_status->'draft',
+      'mosaics', v_nircam_drafts,
+      -- the key until 2026-11, for a client that predates the rename
+      -- (`campfire dr status` reads it); remove in the release after
       'nircam_images', v_nircam_drafts,
       'deployments', v_deployments->'draft'),
     'revoked', jsonb_build_object(
@@ -12824,13 +12953,46 @@ $$;
 REVOKE ALL ON FUNCTION public.dr_cron_unschedule(text) FROM PUBLIC, anon, authenticated;
 
 
+-- The field-level product types an imaging component freezes besides its
+-- mosaics: what the field page shows (exposure maps and their renders, the
+-- layout plot, mosaic thumbnails and quick-looks). Each type is prefixed with
+-- its instrument token, which is how the freeze assigns a registry row to its
+-- `<instrument>/<field>` component. The HST instruments have the thumbnail
+-- pair only (no exposure map or layout plot is built for them).
+CREATE OR REPLACE FUNCTION public.dr_field_product_types()
+RETURNS text[]
+LANGUAGE sql IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT ARRAY[
+    'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
+    'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+    'miri_mosaic_thumbnail', 'miri_mosaic_quicklook',
+    'acswfc_expmap', 'acswfc_expmap_plot', 'acswfc_layout',
+    'acswfc_mosaic_thumbnail', 'acswfc_mosaic_quicklook',
+    'wfc3ir_expmap', 'wfc3ir_expmap_plot', 'wfc3ir_layout',
+    'wfc3ir_mosaic_thumbnail', 'wfc3ir_mosaic_quicklook'
+  ]::text[];
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_field_product_types() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_field_product_types() TO authenticated, service_role;
+
+
 -- Validate a components array and return its parts. Raises on anything it
--- does not recognise, on a NIRCam field without published mosaics and on a
--- photometry (field, catalog) with no rows.
+-- does not recognise, on an imaging component without published mosaics and
+-- on a photometry (field, catalog) with no rows.
+--
+-- An imaging component is `<instrument>/<field>` for one imaging instrument
+-- (nircam, miri, acswfc, wfc3ir): that instrument's published mosaics of the field
+-- and nothing of another instrument's. `imaging` holds the component strings
+-- themselves (what the freeze matches mosaics and field products against);
+-- `fields` holds the distinct field names behind them (what dr_fields copies).
 CREATE OR REPLACE FUNCTION public.dr_parse_components(p_components jsonb,
                                                        OUT nirspec boolean,
                                                        OUT fields text[],
-                                                       OUT photometry text[])
+                                                       OUT photometry text[],
+                                                       OUT imaging text[])
 LANGUAGE plpgsql STABLE
 SET search_path = public
 AS $$
@@ -12838,20 +13000,25 @@ DECLARE
   c text;
   v_field text;
   v_catalog text;
+  v_instrument text;
 BEGIN
-  nirspec := false; fields := '{}'; photometry := '{}';
+  nirspec := false; fields := '{}'; photometry := '{}'; imaging := '{}';
   IF p_components IS NULL OR jsonb_typeof(p_components) <> 'array' OR jsonb_array_length(p_components) = 0 THEN
-    RAISE EXCEPTION 'components must be a non-empty JSON array of "nirspec", "nircam/<field>", "photometry/<field>/<catalog_name>"';
+    RAISE EXCEPTION 'components must be a non-empty JSON array of "nirspec", "<nircam|miri|acswfc|wfc3ir>/<field>", "photometry/<field>/<catalog_name>"';
   END IF;
   FOR c IN SELECT jsonb_array_elements_text(p_components) LOOP
     IF c = 'nirspec' THEN
       nirspec := true;
-    ELSIF c LIKE 'nircam/%' THEN
-      v_field := substr(c, 8);
-      IF NOT EXISTS (SELECT 1 FROM nircam_images ni WHERE ni.field = v_field AND ni.deploy_status = 'published') THEN
-        RAISE EXCEPTION 'component %: no published NIRCam images for field %', c, v_field;
+    ELSIF split_part(c, '/', 1) IN ('nircam', 'miri', 'acswfc', 'wfc3ir') AND position('/' IN c) > 0 THEN
+      v_instrument := split_part(c, '/', 1);
+      v_field := substr(c, length(v_instrument) + 2);
+      IF NOT EXISTS (SELECT 1 FROM mosaics ni
+                     WHERE ni.instrument = v_instrument AND ni.field = v_field
+                       AND ni.deploy_status = 'published') THEN
+        RAISE EXCEPTION 'component %: no published % mosaics for field %', c, v_instrument, v_field;
       END IF;
       fields := array_append(fields, v_field);
+      imaging := array_append(imaging, c);
     ELSIF c LIKE 'photometry/%/%' THEN
       v_field := split_part(substr(c, 12), '/', 1);
       v_catalog := substr(substr(c, 12), length(v_field) + 2);
@@ -12865,7 +13032,9 @@ BEGIN
   END LOOP;
   SELECT array_agg(DISTINCT f ORDER BY f) INTO fields FROM unnest(fields) f;
   SELECT array_agg(DISTINCT f ORDER BY f) INTO photometry FROM unnest(photometry) f;
+  SELECT array_agg(DISTINCT f ORDER BY f) INTO imaging FROM unnest(imaging) f;
   fields := COALESCE(fields, '{}'); photometry := COALESCE(photometry, '{}');
+  imaging := COALESCE(imaging, '{}');
   -- Photometry rows hang off the frozen objects (their access scope is the
   -- object's programs), so a photometry component needs the catalog.
   IF cardinality(photometry) > 0 AND NOT nirspec THEN
@@ -12962,7 +13131,7 @@ BEGIN
     DELETE FROM dr_spectra          WHERE tag = p_tag;
     DELETE FROM dr_targets          WHERE tag = p_tag;
     DELETE FROM dr_objects          WHERE tag = p_tag;
-    DELETE FROM dr_nircam_images    WHERE tag = p_tag;
+    DELETE FROM dr_mosaics    WHERE tag = p_tag;
     DELETE FROM dr_fields           WHERE tag = p_tag;
     DELETE FROM dr_filter_options   WHERE tag = p_tag;
     DELETE FROM dr_exports          WHERE tag = p_tag;
@@ -13088,16 +13257,19 @@ BEGIN
       RETURNING 1
     ),
     ins_nircam AS (
-      INSERT INTO dr_nircam_images (tag, id, field, tile, filter, pixel_scale, extension, epoch, file_path, created_at, file_size, deploy_status, deployment_id)
-      SELECT p_tag, ni.id, ni.field, ni.tile, ni.filter, ni.pixel_scale, ni.extension, ni.epoch, ni.file_path, ni.created_at, ni.file_size, ni.deploy_status, ni.deployment_id
-      FROM nircam_images ni
+      INSERT INTO dr_mosaics (tag, id, field, tile, filter, pixel_scale, extension, epoch, file_path, created_at, file_size, deploy_status, deployment_id, instrument)
+      SELECT p_tag, ni.id, ni.field, ni.tile, ni.filter, ni.pixel_scale, ni.extension, ni.epoch, ni.file_path, ni.created_at, ni.file_size, ni.deploy_status, ni.deployment_id, ni.instrument
+      FROM mosaics ni
+      -- one instrument's mosaics per component: `nircam/<field>` never takes
+      -- the field's HST mosaics, which are `acswfc/<field>` / `wfc3ir/<field>`
       WHERE ni.deploy_status = 'published' AND ni.field = ANY (comp.fields)
+        AND (ni.instrument || '/' || ni.field) = ANY (comp.imaging)
       RETURNING 1
     ),
     ins_fields AS (
       -- the NIRCam components and the fields of the frozen targets
-      INSERT INTO dr_fields (tag, name, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
-      SELECT p_tag, f.name, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
+      INSERT INTO dr_fields (tag, name, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
+      SELECT p_tag, f.name, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.instrument_coverage, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
       FROM fields f
       WHERE f.name = ANY (comp.fields)
          OR EXISTS (SELECT 1 FROM pub p WHERE p.target_field = f.name)
@@ -13145,12 +13317,14 @@ BEGIN
         AND so.product_type IN ('zfit', 'nirspec_lines', 'nirspec_lines_json')
         AND so.observation IS NOT DISTINCT FROM c.observation
       UNION ALL
-      -- Published mosaics of each NIRCam field component, joined FROM nircam_images.
-      SELECT p_tag, so.storage_key, 'nircam/' || ni.field, NULL, ni.field, so.product_type,
+      -- Published mosaics of each imaging component (<instrument>/<field>),
+      -- joined FROM mosaics.
+      SELECT p_tag, so.storage_key, ni.instrument || '/' || ni.field, NULL, ni.field, so.product_type,
              NULL, so.backend, so.bucket, so.content_hash, so.science_hash, so.size_bytes, so.id
-      FROM nircam_images ni
+      FROM mosaics ni
       JOIN storage_objects so ON so.storage_key = ni.file_path
       WHERE ni.deploy_status = 'published' AND ni.field = ANY (comp.fields)
+        AND (ni.instrument || '/' || ni.field) = ANY (comp.imaging)
         AND so.root = 'live' AND so.status = 'active' AND so.backend = 'osn' AND so.bucket = 'data'
         -- the bytes of the PUBLISHED deployment: `campfire push --field` can
         -- register a replacement mosaic (deployment_id NULL) before the deploy
@@ -13162,19 +13336,21 @@ BEGIN
         -- has a NULL deployment, 2026-10-13).
         AND so.deployment_id = ni.deployment_id
       UNION ALL
-      -- Field-level NIRCam products of each component field (P6b-3): exposure
+      -- Field-level products of each imaging component (P6b-3): exposure
       -- maps and their renders, the layout plot, mosaic thumbnails and
       -- quick-looks -- what the field page shows besides the mosaics. Not tied
       -- to a deployment row (they are registered per field by push/deploy), so
       -- the active live registry rows are taken as they stand; archived by the
-      -- byte pass like the mosaics (server-side copy, no stamp).
-      SELECT p_tag, so.storage_key, 'nircam/' || so.field, NULL, so.field, so.product_type,
+      -- byte pass like the mosaics (server-side copy, no stamp). The owning
+      -- instrument is the product type's prefix (dr_field_product_types), so a
+      -- component takes its own instrument's products only.
+      SELECT p_tag, so.storage_key, split_part(so.product_type, '_', 1) || '/' || so.field, NULL, so.field, so.product_type,
              NULL, so.backend, so.bucket, so.content_hash, so.science_hash, so.size_bytes, so.id
       FROM storage_objects so
       WHERE so.field = ANY (comp.fields) AND so.root = 'live' AND so.status = 'active'
         AND so.backend = 'osn' AND so.bucket = 'data'
-        AND so.product_type IN ('nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-                                'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
+        AND so.product_type = ANY (public.dr_field_product_types())
+        AND (split_part(so.product_type, '_', 1) || '/' || so.field) = ANY (comp.imaging)
         -- the live storage gate shows field-level rows through their
         -- deployment's status: a --draft redeploy registers active rows under
         -- its draft deployment, and those must not be frozen into the open
@@ -13216,13 +13392,14 @@ BEGIN
             GROUP BY b.band
             ORDER BY min(b.wav) NULLS LAST, b.band);
 
-    -- Every published mosaic of a selected field must have become a member: a
-    -- mosaic without an active registry row would otherwise be dropped with no
-    -- trace (there is no frozen NIRCam table to recover it from). Raising here
-    -- rolls the inserts back and records the release as failed (Codex on #599).
+    -- Every published mosaic of a selected imaging component must have become
+    -- a member: a mosaic without an active registry row would otherwise be
+    -- dropped with no trace. Raising here rolls the inserts back and records
+    -- the release as failed (Codex on #599).
     SELECT string_agg(ni.file_path, ', ' ORDER BY ni.file_path) INTO v_missing
-    FROM nircam_images ni
+    FROM mosaics ni
     WHERE ni.deploy_status = 'published' AND ni.field = ANY (comp.fields)
+      AND (ni.instrument || '/' || ni.field) = ANY (comp.imaging)
       AND NOT EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = p_tag AND m.storage_key = ni.file_path);
     IF v_missing IS NOT NULL THEN
       RAISE EXCEPTION 'published mosaics without an active registry row of their deployment (finish or redo the field deploy, or leave the field out): %',
@@ -13234,8 +13411,8 @@ BEGIN
     FROM storage_objects so
     WHERE so.field = ANY (comp.fields) AND so.root = 'live' AND so.status = 'active'
       AND so.backend = 'osn' AND so.bucket = 'data'
-      AND so.product_type IN ('nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-                              'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook')
+      AND so.product_type = ANY (public.dr_field_product_types())
+      AND (split_part(so.product_type, '_', 1) || '/' || so.field) = ANY (comp.imaging)
       AND so.deployment_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM deployments d
                   WHERE d.id = so.deployment_id AND d.field = so.field AND d.status = 'published')
@@ -13286,7 +13463,7 @@ BEGIN
              'spectra', v_n_spectra, 'objects', v_n_objects, 'line_fits', v_n_lines,
              'photometry', v_n_phot, 'manifest', v_n_manifest,
              'targets', v_n_targets, 'spectrum_lines', v_n_slines, 'photometry_bands', v_n_bands,
-             'nircam_images', v_n_nircam, 'fields', v_n_fields,
+             'mosaics', v_n_nircam, 'fields', v_n_fields,
              -- objects whose live redshift_auto is not the in-snapshot anchor's
              -- value (informational; the row keeps the live value)
              'redshift_auto_mismatch', v_mismatch,
@@ -13298,21 +13475,32 @@ BEGIN
              'manifest_by_type', (SELECT COALESCE(jsonb_object_agg(t.product_type, t.n), '{}'::jsonb)
                                  FROM (SELECT m.product_type, count(*) AS n FROM dr_manifest m
                                        WHERE m.tag = p_tag AND m.component <> 'page' GROUP BY m.product_type) t),
-             'nircam_fields', to_jsonb(comp.fields), 'photometry_components', to_jsonb(comp.photometry),
-             -- per component (nirspec | nircam/<field> | photometry/...): file
+             -- 'nircam_fields' keeps its meaning (the fields with a nircam/
+             -- component); 'imaging_components' lists every imaging component
+             -- of the release, HST instruments included
+             'nircam_fields', (SELECT COALESCE(jsonb_agg(substr(c, 8) ORDER BY c), '[]'::jsonb)
+                               FROM unnest(comp.imaging) c WHERE c LIKE 'nircam/%'),
+             'imaging_components', to_jsonb(comp.imaging),
+             'photometry_components', to_jsonb(comp.photometry),
+             -- per component (nirspec | <instrument>/<field> | photometry/...): file
              -- count and byte volume, the numbers the /releases pages show
              -- (P6a) without aggregating the manifest at read time
              'by_component', (SELECT COALESCE(jsonb_object_agg(t.component,
                                        jsonb_build_object('files', t.n, 'bytes', t.b)
-                                       -- nircam/<field>: how many of the files are the mosaics themselves
-                                       || CASE WHEN t.component LIKE 'nircam/%' THEN jsonb_build_object('mosaics', t.n_mosaics) ELSE '{}'::jsonb END
-                                       -- nircam/<field>: the field's deploy-time sky coverage
-                                       || COALESCE((SELECT jsonb_build_object('area_arcmin2', f.coverage_area_arcmin2)
-                                                    FROM fields f
-                                                    WHERE t.component = 'nircam/' || f.name AND f.coverage_area_arcmin2 IS NOT NULL),
+                                       -- <instrument>/<field>: how many of the files are the mosaics themselves
+                                       || CASE WHEN split_part(t.component, '/', 1) IN ('nircam', 'miri', 'acswfc', 'wfc3ir') THEN jsonb_build_object('mosaics', t.n_mosaics) ELSE '{}'::jsonb END
+                                       -- <instrument>/<field>: that instrument's deploy-time sky coverage of the field
+                                       || COALESCE((SELECT jsonb_build_object('area_arcmin2', (c.cov ->> 'area_arcmin2')::double precision)
+                                                    FROM fields f,
+                                                         LATERAL (SELECT public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
+                                                                                               f.coverage_area_deg2, f.expmap_pixel_scale_arcsec)
+                                                                         -> split_part(t.component, '/', 1) AS cov) c
+                                                    WHERE split_part(t.component, '/', 1) IN ('nircam', 'miri', 'acswfc', 'wfc3ir')
+                                                      AND t.component = split_part(t.component, '/', 1) || '/' || f.name
+                                                      AND c.cov ->> 'area_arcmin2' IS NOT NULL),
                                                    '{}'::jsonb)), '{}'::jsonb)
                               FROM (SELECT m.component, count(*) AS n, COALESCE(sum(m.size_bytes), 0) AS b,
-                                           count(*) FILTER (WHERE m.product_type = 'nircam_mosaic') AS n_mosaics
+                                           count(*) FILTER (WHERE m.product_type IN ('nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic')) AS n_mosaics
                                     FROM dr_manifest m WHERE m.tag = p_tag AND m.component <> 'page' GROUP BY m.component) t),
              'nirspec_programs', (SELECT count(DISTINCT s.program_slug) FROM dr_spectra s WHERE s.tag = p_tag),
              'nirspec_fields', (SELECT count(DISTINCT t.field) FROM dr_spectra s
@@ -13344,7 +13532,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_freeze_job(text) IS 'Data-release freeze (P4a, full-row copies since P6b): rewrites the frozen tables of an UNPUBLISHED tag (dr_spectra, dr_targets, dr_objects, dr_line_fits, dr_lines, dr_catalog_matches, dr_photometry, dr_nircam_images, dr_fields, dr_manifest; then dr_filter_options) in one statement (one snapshot) from the published live rows, then marks the row frozen with counts, snapshot xmin and duration; any error lands in state failed with the message. Runs as postgres from the one-shot pg_cron job dr_enqueue_freeze schedules, inline where pg_cron is absent, and from the seed. Idempotent per tag.';
+COMMENT ON FUNCTION public.dr_freeze_job(text) IS 'Data-release freeze (P4a, full-row copies since P6b): rewrites the frozen tables of an UNPUBLISHED tag (dr_spectra, dr_targets, dr_objects, dr_line_fits, dr_lines, dr_catalog_matches, dr_photometry, dr_mosaics, dr_fields, dr_manifest; then dr_filter_options) in one statement (one snapshot) from the published live rows, then marks the row frozen with counts, snapshot xmin and duration; any error lands in state failed with the message. Runs as postgres from the one-shot pg_cron job dr_enqueue_freeze schedules, inline where pg_cron is absent, and from the seed. Idempotent per tag.';
 
 REVOKE ALL ON FUNCTION public.dr_freeze_job(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.dr_freeze_job(text) TO service_role;
@@ -13493,7 +13681,7 @@ BEGIN
   DELETE FROM dr_spectra          WHERE tag = p_tag; GET DIAGNOSTICS n_spectra = ROW_COUNT;
   DELETE FROM dr_targets          WHERE tag = p_tag; GET DIAGNOSTICS n_targets = ROW_COUNT;
   DELETE FROM dr_objects          WHERE tag = p_tag; GET DIAGNOSTICS n_objects = ROW_COUNT;
-  DELETE FROM dr_nircam_images    WHERE tag = p_tag; GET DIAGNOSTICS n_nircam = ROW_COUNT;
+  DELETE FROM dr_mosaics    WHERE tag = p_tag; GET DIAGNOSTICS n_nircam = ROW_COUNT;
   DELETE FROM dr_fields           WHERE tag = p_tag; GET DIAGNOSTICS n_fields = ROW_COUNT;
   DELETE FROM dr_filter_options   WHERE tag = p_tag;
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
@@ -13504,13 +13692,13 @@ BEGIN
                              'rows', jsonb_build_object('spectra', n_spectra, 'objects', n_objects,
                                'line_fits', n_lines, 'photometry', n_phot, 'manifest', n_members,
                                'targets', n_targets, 'spectrum_lines', n_slines, 'photometry_bands', n_bands,
-                               'nircam_images', n_nircam, 'fields', n_fields,
+                               'mosaics', n_nircam, 'fields', n_fields,
                                'exports', n_exports)));
   RETURN jsonb_build_object('tag', p_tag, 'state_before', r.state,
                             'deleted', jsonb_build_object('spectra', n_spectra, 'objects', n_objects,
                               'line_fits', n_lines, 'photometry', n_phot, 'manifest', n_members,
                               'targets', n_targets, 'spectrum_lines', n_slines, 'photometry_bands', n_bands,
-                              'nircam_images', n_nircam, 'fields', n_fields,
+                              'mosaics', n_nircam, 'fields', n_fields,
                               'exports', n_exports));
 END;
 $$;
@@ -15381,8 +15569,8 @@ REVOKE ALL ON FUNCTION public.get_adjacent_objects(p_current_object_id text, p_p
 REVOKE ALL ON FUNCTION public.get_admin_deploy_events(p_action text, p_observation text, p_field text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_deployments(p_status text, p_instrument text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_exposure_facets() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_admin_exposure_neighbors(p_current_id integer, p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_window integer, p_search text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_admin_exposures(p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_admin_exposure_neighbors(p_current_id integer, p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_window integer, p_search text, p_instrument text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_admin_exposures(p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text, p_instrument text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_storage_facets() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_storage_objects(p_product_type text, p_status text, p_field text, p_observation text, p_backend text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_csv_export_objects(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_search text, p_inspected_only boolean, p_needs_review boolean, p_list_ids integer[], p_list_ids_mode text, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_has_photometry boolean, p_photo_z_min double precision, p_photo_z_max double precision, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_object_ids integer[], p_after_object_id text, p_page_size integer) FROM PUBLIC, anon;

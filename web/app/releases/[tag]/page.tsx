@@ -177,26 +177,27 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             href={`/nirspec?dr=${encodeURIComponent(r.tag)}`}
           />
         )}
-        {s.nircam && (
+        {s.imaging.map((im) => (
           <InstrumentCard
+            key={im.instrument}
             icon={Camera}
-            title="NIRCam"
+            title={im.label}
             stats={[
-              { value: n(s.nircam.fields.length), label: plural(s.nircam.fields.length, 'field', 'fields') },
-              { value: formatArea(s.nircam.area_arcmin2), label: 'sky area' },
-              { value: n(s.nircam.mosaics), label: plural(s.nircam.mosaics, 'mosaic', 'mosaics') },
-              { value: formatBytes(s.nircam.bytes), label: 'data volume' },
+              { value: n(im.fields.length), label: plural(im.fields.length, 'field', 'fields') },
+              { value: formatArea(im.area_arcmin2), label: 'sky area' },
+              { value: n(im.mosaics), label: plural(im.mosaics, 'mosaic', 'mosaics') },
+              { value: formatBytes(im.bytes), label: 'data volume' },
             ]}
-            foot={s.nircam.fields.map((f) => (
-              <Link key={f.field} href={browse(`/nircam/${encodeURIComponent(f.field)}`)} className="hover:underline">
+            foot={im.fields.map((f) => (
+              <Link key={f.field} href={browse(`/imaging/${encodeURIComponent(f.field)}`)} className="hover:underline">
                 {f.field}
               </Link>
             ))}
-            href={s.nircam.fields.length === 1
-              ? browse(`/nircam/${encodeURIComponent(s.nircam.fields[0].field)}`)
-              : browse('/nircam')}
+            href={im.fields.length === 1
+              ? browse(`/imaging/${encodeURIComponent(im.fields[0].field)}`)
+              : browse('/imaging')}
           />
-        )}
+        ))}
       </div>
 
       <Section title="Download">

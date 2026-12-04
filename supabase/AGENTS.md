@@ -34,6 +34,14 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `seed.sql` (`scripts/generate_seed.py`, then `scripts/check_seed_privacy.py`).
   `seed_admin_fixtures.sql` is hand-maintained and builds on the rows `seed.sql` inserts.
 
+- **Imaging tables carry an instrument.** `exposures` (the per-exposure review
+  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`, source view
+  `cat_mosaics`) hold every imaging instrument, with `instrument` in the row
+  identity; a field deployment has `deployments.instrument`. A query for one
+  instrument's rows of a field filters on it. A new instrument's token goes
+  into the instrument CHECKs and its product types into the `storage_objects`
+  CHECK together with its layout.
+
 ## Tests
 
 - `supabase/tests/check_*.sql` are self-contained guards (`BEGIN … ROLLBACK`)
