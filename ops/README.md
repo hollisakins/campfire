@@ -617,6 +617,7 @@ Caddy serves it (`dev.` → `web-dev`, `dev-api.` → `kong-dev`) over the share
 `campfire-edge` network. The retired `staging.campfire-jwst.org` and
 `campfire-staging.hollisakins.com` redirect to `dev.`. On the VM itself, staging
 also answers on loopback (`127.0.0.1:3100`, database `127.0.0.1:5433`).
+A merge into `dev` deploys here; a release (`dev` → `main`) deploys production.
 
 | Path | What |
 |---|---|

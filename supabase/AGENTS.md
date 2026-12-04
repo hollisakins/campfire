@@ -11,8 +11,9 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   current definition of anything.
 - **Migrations are the deployment mechanism.** Generate them from the schema
   files with pg-delta (`supabase db schema declarative sync -f <name> --no-apply`)
-  and commit both together. `ops/scripts/deploy.sh` applies them to production
-  when the PR merges to `main`.
+  and commit both together. `ops/scripts/deploy-dev.sh` applies them to staging
+  (a nightly copy of production's database) when the PR merges to `dev`, and
+  `ops/scripts/deploy.sh` to production when the release reaches `main`.
 - Every new migration starts with exactly these two lines (CI checks the first two
   non-comment lines):
   ```sql

@@ -51,7 +51,7 @@ Programs carry access control: proprietary programs are visible only to their me
 | database | `supabase db reset`, then the `supabase/tests/check_*.sql` guards (see `supabase/AGENTS.md`) | `database` |
 | etc | `pytest etc -q` | `etc-server.yml` workflow |
 
-`python`, `web` and `database` are required status checks on `main`; each path-filters internally.
+`python`, `web` and `database` are required status checks on `dev` and `main`; each path-filters internally. `main` also requires `main-source` (see below).
 
 ## Rules that apply everywhere
 
@@ -78,10 +78,12 @@ Never edit an applied migration, a published ETC model file, or a generated mirr
 
 ## Git and deployment
 
-- Branch off `main`; open a PR. Commit or push only when asked.
-- Merging to `main` deploys production: `.github/workflows/deploy.yml` builds the web image, and `ops/scripts/deploy.sh` on the VM applies pending migrations, swaps the image, and rolls back if `/api/health` fails. There are no preview deployments or preview databases.
+- Branch off `dev` and open the PR against `dev` (`gh pr create --base dev`; `main` is still the default branch, so the base must be given). Commit or push only when asked.
+- Merging to `dev` deploys staging, dev.campfire-jwst.org: `.github/workflows/deploy-staging.yml` builds a staging image, and `ops/scripts/deploy-dev.sh` applies `dev`'s pending migrations to staging's database, a nightly copy of production's (`ops/README.md`, "Staging"). There are no per-PR preview deployments.
+- A release is a PR from `dev` into `main`, merged with a merge commit (never squash or rebase). Merging to `main` deploys production: `.github/workflows/deploy.yml` builds the web image, and `ops/scripts/deploy.sh` on the VM applies pending migrations, swaps the image, and rolls back if `/api/health` fails.
+- A hotfix is a branch `hotfix/<name>` off `main` with its PR into `main`; once it merges, a PR from `main` into `dev` brings the fix back. The required `main-source` check fails any PR into `main` from another branch: retarget it to `dev`.
 - Production runs on one Jetstream2 VM (`ops/`): Next.js container, self-hosted Supabase (Postgres 17, PostgREST, GoTrue, Kong), Caddy behind Cloudflare. The API host is `campfire-api.hollisakins.com`; `campfire.hollisakins.com` is an alias of the portal (see `web/AGENTS.md`).
-- Pipeline tags (`pipeline-vX.Y.Z`) are cut separately after merge with `/pipeline-release` or `scripts/release-pipeline.sh`.
+- Pipeline tags (`pipeline-vX.Y.Z`) are cut on `main`, separately, after a release with `/pipeline-release` or `scripts/release-pipeline.sh`.
 
 ## Documentation
 
