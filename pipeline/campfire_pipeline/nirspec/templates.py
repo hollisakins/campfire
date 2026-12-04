@@ -1,14 +1,18 @@
 """
-Template grid generation for redshift fitting.
+Template grids for redshift fitting.
 
-Includes continuum templates (via bagpipes), emission line templates,
-broadline templates, blackbody templates, and modified blackbody templates.
+The continuum SEDs (bagpipes) are precomputed per redshift bin into an "sfhz"
+grid file under ``$CAMPFIRE_ROOT/cache/templates/``. Emission line, broadline,
+blackbody and modified-blackbody templates are cheap and built at fit time
+(``assemble_sfhz_template_grid``).
+
+Each grid file carries a fingerprint of the code and config that built it, and
+``load_template_grid`` rebuilds a missing or stale grid before zfit uses it.
 """
 
 import os
 import pickle
 import numpy as np
-import tqdm
 
 from campfire_pipeline.common.spectral import air_to_vac, planck, MBB
 
@@ -44,258 +48,6 @@ BROADLINE_SPECIES = {
     'Halpha': air_to_vac(6562.819),
 }
 BROADLINE_VELOCITIES = [1500, 3000]
-
-
-def make_template_grid(z_min=0, z_max=20, dv=500, output_file='templates/continuum_templates.pickle'):
-    """
-    Generate continuum template grid on a velocity-spaced redshift grid.
-
-    Parameters
-    ----------
-    z_min : float
-        Minimum redshift (default: 0)
-    z_max : float
-        Maximum redshift (default: 20)
-    dv : float
-        Velocity spacing in km/s (default: 500)
-    output_file : str
-        Output pickle file path
-    """
-    c_kms = 299792.458
-    n_steps = int(np.log((1 + z_max) / (1 + z_min)) / (dv / c_kms))
-    zgrid = (1 + z_min) * np.exp(np.arange(n_steps) * dv / c_kms) - 1
-    spec_wavs = np.linspace(5000, 56000, 3000)
-    print(f"Generating template grid: z=[{z_min}, {z_max}], dv={dv} km/s, {len(zgrid)} redshift points")
-
-    import bagpipes as bp
-    templates = {
-        'age0.5_av0.8_steep': {'age': 0.5, 'tau': 2.0, 'zmet': 0.01, 'av': 0.8, 'delta': -1.5},
-        'age1.0_av0.01': {'age': 0.95, 'tau': 0.1, 'zmet': 0.2, 'av': 0.1},
-        'age0_av0.01':   {'age': 0,   'tau': 0.5, 'zmet': 0.2, 'av': 0.0},
-        'age0_av0.25':   {'age': 0,   'tau': 0.3, 'zmet': 0.5, 'av': 0.25},
-        'age0_av0.50':   {'age': 0,   'tau': 0.1, 'zmet': 1.0, 'av': 0.50},
-        'age0_av1.00':   {'age': 0,   'tau': 0.1, 'zmet': 1.0, 'av': 1.00},
-        'age0.2_av0.01': {'age': 0.2, 'tau': 0.5, 'zmet': 0.2, 'av': 0.0},
-        'age0.2_av0.25': {'age': 0.2, 'tau': 0.3, 'zmet': 0.5, 'av': 0.25},
-        'age0.2_av0.50': {'age': 0.2, 'tau': 0.5, 'zmet': 1.0, 'av': 0.50},
-        'age0.2_av1.00': {'age': 0.2, 'tau': 0.1, 'zmet': 1.0, 'av': 1.00},
-        'age0.5_av0.01': {'age': 0.5, 'tau': 0.5, 'zmet': 0.2, 'av': 0.0},
-        'age0.5_av0.50': {'age': 0.5, 'tau': 0.3, 'zmet': 0.5, 'av': 0.50},
-        'age0.5_av1.00': {'age': 0.5, 'tau': 0.1, 'zmet': 1.0, 'av': 1.00},
-        'age0.8_av0.01': {'age': 0.8, 'tau': 0.1, 'zmet': 0.2, 'av': 0.0},
-        'age0.8_av0.25': {'age': 0.8, 'tau': 0.3, 'zmet': 0.5, 'av': 0.25},
-        'age0.8_av0.50': {'age': 0.8, 'tau': 0.1, 'zmet': 1.0, 'av': 0.50},
-    }
-
-    boost_av = 1+3*np.exp(-0.5*(zgrid-2.8)**2/(2)**2)
-    from astropy.cosmology import Planck18 as cosmo
-    age = cosmo.age(zgrid).to('Gyr').value
-
-    template_grid = np.zeros((len(templates),len(zgrid),len(spec_wavs)))
-
-    for j,template in enumerate(templates):
-        print(template)
-        for i in tqdm.tqdm(range(len(zgrid))):
-            z = zgrid[i]
-
-            model_components = {}
-            model_components['redshift'] = z
-
-            model_components['delayed'] = {}
-            model_components['delayed']['massformed'] = 9
-            Z = templates[template]['zmet']
-            model_components['delayed']['metallicity'] = np.interp(z, [0, 10], [Z, Z/2], left=Z, right=Z/2)
-            frac = templates[template]['age']
-            if frac==0:
-                model_components['delayed']['age'] = 0.01
-            else:
-                model_components['delayed']['age'] = age[i] * frac
-            model_components['delayed']['tau'] = templates[template]['tau']
-
-            if 'delta' in templates[template]:
-                model_components['dust_atten'] = {}
-                model_components['dust_atten']['type'] = 'Salim'
-                model_components['dust_atten']['delta'] = templates[template]['delta']
-                model_components['dust_atten']['B'] = 0
-                model_components['dust_atten']['Av'] = templates[template]['av']
-            else:
-                model_components['dust_atten'] = {}
-                model_components['dust_atten']['type'] = 'Calzetti'
-                model_components['dust_atten']['Av'] = templates[template]['av'] * boost_av[i]
-
-            if i==0:
-                mgal = bp.model_galaxy(model_components, spec_wavs=spec_wavs)
-            else:
-                mgal.update(model_components)
-
-            flam = mgal.spectrum[:,1]
-            fnu = flam * spec_wavs**2
-            fnu = fnu / np.nanmedian(fnu)
-
-            template_grid[j,i,:] = fnu
-
-    output = {
-        'templates': list(templates),
-        'redshifts': zgrid,
-        'wavelengths': spec_wavs/1e4,
-        'grid': template_grid
-    }
-    os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
-    with open(output_file, 'wb') as outfile:
-        pickle.dump(output, outfile)
-    print(f"Saved template grid to {output_file} ({template_grid.shape})")
-
-
-def build_emission_line_templates(zgrid, template_wav):
-    """
-    Build narrow emission line templates on the redshift grid.
-
-    Parameters
-    ----------
-    zgrid : ndarray
-        Redshift grid
-    template_wav : ndarray
-        Template wavelength grid in microns
-
-    Returns
-    -------
-    dict with keys 'templates', 'redshifts', 'wavelengths', 'grid'
-    """
-    spec_wavs = template_wav * 1e4
-    emline_templates = np.zeros((len(EMISSION_LINES), len(zgrid), len(spec_wavs)))
-    for j, line in enumerate(EMISSION_LINES):
-        for i in range(len(zgrid)):
-            z = zgrid[i]
-            fnu = np.zeros(len(spec_wavs))
-            rest_wav = EMISSION_LINES[line]
-            if isinstance(rest_wav, list):
-                idx = np.argmin(np.abs(spec_wavs - rest_wav[0]*(1+z)))
-                if idx > 1 and idx < len(fnu)-1:
-                    fnu[idx] = 1
-                extra_wavs = rest_wav[1::2]
-                extra_ratios = rest_wav[2::2]
-                for extra_num in range(len(extra_wavs)):
-                    idx = np.argmin(np.abs(spec_wavs - extra_wavs[extra_num]*(1+z)))
-                    if idx > 1 and idx < len(fnu)-1:
-                        fnu[idx] = extra_ratios[extra_num]
-            else:
-                idx = np.argmin(np.abs(spec_wavs - rest_wav*(1+z)))
-                if idx > 1 and idx < len(fnu)-1:
-                    fnu[idx] = 1
-            emline_templates[j, i, :] = fnu
-
-    return {
-        'templates': list(EMISSION_LINES),
-        'redshifts': zgrid,
-        'wavelengths': spec_wavs / 1e4,
-        'grid': emline_templates,
-    }
-
-
-def build_broadline_templates(zgrid, template_wav):
-    """
-    Build broad emission line templates (Gaussian profiles at given velocities).
-
-    Parameters
-    ----------
-    zgrid : ndarray
-        Redshift grid
-    template_wav : ndarray
-        Template wavelength grid in microns
-
-    Returns
-    -------
-    dict with keys 'templates', 'redshifts', 'wavelengths', 'grid'
-    """
-    spec_wavs = template_wav * 1e4
-    emlines = BROADLINE_SPECIES
-    velocities = BROADLINE_VELOCITIES
-    broadline_templates = np.zeros((len(emlines)*len(velocities), len(zgrid), len(spec_wavs)))
-    for j, broad in enumerate([[line, velo] for line in emlines for velo in velocities]):
-        for i in range(len(zgrid)):
-            z = zgrid[i]
-            rest_wav = emlines[broad[0]]
-            fnu = np.exp(-(rest_wav*(1+z)-spec_wavs)**2/(2*(broad[1]/2.355/3e5*rest_wav*(1+z))**2))
-            fnu[fnu < 1e-3] = 0
-            broadline_templates[j, i, :] = fnu
-    broadline_templates[~np.isfinite(broadline_templates)] = 0
-    return {
-        'templates': list(emlines),
-        'redshifts': zgrid,
-        'wavelengths': spec_wavs / 1e4,
-        'grid': broadline_templates,
-    }
-
-
-def build_blackbody_templates(zgrid, template_wav, temperatures=None):
-    """
-    Build blackbody templates with Lyman-alpha break at z>5.7.
-
-    Parameters
-    ----------
-    zgrid : ndarray
-        Redshift grid
-    template_wav : ndarray
-        Template wavelength grid in microns
-    temperatures : list of float, optional
-        Blackbody temperatures in K (default: [500, 2500, 5000])
-
-    Returns
-    -------
-    dict with keys 'templates', 'redshifts', 'wavelengths', 'grid'
-    """
-    if temperatures is None:
-        temperatures = [500, 2500, 5000]
-    spec_wavs = template_wav * 1e4
-    blackbody_templates = np.zeros((len(temperatures), len(zgrid), len(spec_wavs)))
-    for j, temperature in enumerate(temperatures):
-        for i in range(len(zgrid)):
-            z = zgrid[i]
-            fnu = planck(template_wav/(1+z), temperature)
-            if z > 5.7:
-                fnu[template_wav/(1+z) < 0.121567] = 0
-            fnu = fnu / np.max(fnu)
-            blackbody_templates[j, i, :] = fnu
-    return {
-        'templates': list(temperatures),
-        'redshifts': zgrid,
-        'wavelengths': spec_wavs / 1e4,
-        'grid': blackbody_templates,
-    }
-
-
-def build_modified_blackbody_templates(zgrid, template_wav):
-    """
-    Build modified blackbody templates (single MBB with fixed parameters).
-
-    Uses parameters from https://arxiv.org/pdf/2511.21820
-
-    Parameters
-    ----------
-    zgrid : ndarray
-        Redshift grid
-    template_wav : ndarray
-        Template wavelength grid in microns
-
-    Returns
-    -------
-    dict with keys 'templates', 'redshifts', 'wavelengths', 'grid'
-    """
-    spec_wavs = template_wav * 1e4
-    mod_blackbody_templates = np.zeros((1, len(zgrid), len(spec_wavs)))
-    for i in range(len(zgrid)):
-        z = zgrid[i]
-        fnu = MBB(template_wav/(1+z), T=3973, pivot=0.55, beta=0.6656)
-        fnu = fnu / np.max(fnu)
-        fnu[~np.isfinite(fnu)] = 0
-        fnu[fnu < 1e-3] = 0
-        mod_blackbody_templates[0, i, :] = fnu
-    return {
-        'templates': ['MBB_3973K'],
-        'redshifts': zgrid,
-        'wavelengths': spec_wavs / 1e4,
-        'grid': mod_blackbody_templates,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -386,13 +138,95 @@ def _make_rest_frame_wave_grid(dv, lam_obs_min=0.54, lam_obs_max=5.6, z_max=20):
     return wave_rest, dloglam
 
 
-def make_sfhz_template_grid(z_min=0, z_max=20, dv=500, n_bins=None,
-                             z_bin_edges=None, output_file='templates/sfhz_templates.pickle'):
+# Bump when a change to the code below alters the generated grid in a way the
+# fingerprint's other inputs (the continuum parameters and the grid config) do
+# not capture: the model components, the normalization, the wavelength grid.
+# Grids stamped with another version are stale and get rebuilt.
+SFHZ_GRID_VERSION = 1
+
+
+class TemplateGridError(RuntimeError):
+    """A template grid is missing or stale and could not be (re)built."""
+
+
+def _effective_bin_edges(z_min, z_max, z_bin_edges=None):
+    """The z-bin edges a grid is built on: the given (or default) edges clipped
+    to [z_min, z_max], padded with z_min / z_max if needed."""
+    if z_bin_edges is None:
+        z_bin_edges = DEFAULT_Z_BIN_EDGES
+    z_bin_edges = np.asarray(z_bin_edges, dtype=float)
+    z_bin_edges = z_bin_edges[(z_bin_edges >= z_min) & (z_bin_edges <= z_max)]
+    if z_bin_edges[0] > z_min:
+        z_bin_edges = np.concatenate([[z_min], z_bin_edges])
+    if z_bin_edges[-1] < z_max:
+        z_bin_edges = np.concatenate([z_bin_edges, [z_max]])
+    return z_bin_edges
+
+
+def sfhz_grid_spec(grid_config):
+    """The generator arguments one ``[nirspec.template_grids.<name>]`` entry
+    asks for, normalized so the same config always gives the same spec."""
+    fmt = grid_config.get('format', 'sfhz')
+    if fmt != 'sfhz':
+        raise TemplateGridError(
+            f"template grid format {fmt!r} is not supported; only 'sfhz' is")
+    z_min = float(grid_config.get('z_min', 0))
+    z_max = float(grid_config.get('z_max', 20))
+    return {
+        'z_min': z_min,
+        'z_max': z_max,
+        'dv': float(grid_config['dv']),
+        'z_bin_edges': _effective_bin_edges(
+            z_min, z_max, grid_config.get('z_bin_edges')).tolist(),
+    }
+
+
+def sfhz_fingerprint(spec):
+    """Hash of everything in this package that determines an sfhz grid's
+    contents: the grid version, the continuum parameters and ``spec``.
+
+    Not covered: the bagpipes install and its stellar grids. The grid records
+    the stellar file it was built with, for provenance only.
+    """
+    import hashlib
+    import json
+    payload = {
+        'version': SFHZ_GRID_VERSION,
+        'continuum': _SFHZ_CONTINUUM_PARAMS,
+        'spec': {k: spec[k] for k in ('z_min', 'z_max', 'dv', 'z_bin_edges')},
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def _import_bagpipes():
+    """Import bagpipes, failing with the actual cause instead of the
+    AttributeError bagpipes raises deep inside model building when its stellar
+    grids are absent."""
+    try:
+        import bagpipes as bp
+    except ImportError as e:
+        raise TemplateGridError(
+            f"cannot build template grids: importing bagpipes failed ({e})") from e
+    from bagpipes import config as bp_config
+    if not hasattr(bp_config, 'live_frac'):
+        raise TemplateGridError(
+            "cannot build template grids: bagpipes has no stellar grids; place "
+            f"{getattr(bp_config, 'stellar_file', 'its stellar grid file')} in "
+            f"{getattr(bp_config, 'grid_dir', 'bagpipes/models/grids/')}")
+    return bp, bp_config
+
+
+def make_sfhz_template_grid(z_min=0, z_max=20, dv=500, z_bin_edges=None,
+                            output_file='templates/sfhz_templates.pickle'):
     """Generate rest-frame continuum SEDs on a log-lambda grid for each z-bin.
 
     For each redshift bin, generates the _SFHZ_CONTINUUM_PARAMS bagpipes SEDs
     at redshift=0, with physical parameters (age, metallicity, dust) appropriate for the bin's
     midpoint redshift. This decouples the template grid from the redshift grid.
+
+    The file is written atomically, so a failed run leaves any previous grid
+    untouched, and it carries the fingerprint ``load_template_grid`` checks.
 
     Parameters
     ----------
@@ -402,25 +236,18 @@ def make_sfhz_template_grid(z_min=0, z_max=20, dv=500, n_bins=None,
         Maximum redshift (default: 20)
     dv : float
         Velocity spacing in km/s (default: 500)
-    n_bins : int, optional
-        Number of redshift bins (ignored if z_bin_edges provided)
     z_bin_edges : array-like, optional
         Explicit bin edges (default: DEFAULT_Z_BIN_EDGES clipped to [z_min, z_max])
     output_file : str
         Output pickle file path
     """
-    import bagpipes as bp
     from astropy.cosmology import Planck18 as cosmo
 
-    if z_bin_edges is None:
-        z_bin_edges = DEFAULT_Z_BIN_EDGES
-    z_bin_edges = np.asarray(z_bin_edges, dtype=float)
-    # Clip to requested range
-    z_bin_edges = z_bin_edges[(z_bin_edges >= z_min) & (z_bin_edges <= z_max)]
-    if z_bin_edges[0] > z_min:
-        z_bin_edges = np.concatenate([[z_min], z_bin_edges])
-    if z_bin_edges[-1] < z_max:
-        z_bin_edges = np.concatenate([z_bin_edges, [z_max]])
+    bp, bp_config = _import_bagpipes()
+
+    spec = sfhz_grid_spec({'z_min': z_min, 'z_max': z_max, 'dv': dv,
+                           'z_bin_edges': z_bin_edges})
+    z_bin_edges = np.asarray(spec['z_bin_edges'])
     n_bins = len(z_bin_edges) - 1
 
     wave_rest, dloglam = _make_rest_frame_wave_grid(dv, z_max=z_max)
@@ -471,12 +298,79 @@ def make_sfhz_template_grid(z_min=0, z_max=20, dv=500, n_bins=None,
         'dv': dv,
         'z_min': z_min,
         'z_max': z_max,
+        'fingerprint': sfhz_fingerprint(spec),
+        'bagpipes_stellar_file': getattr(bp_config, 'stellar_file', None),
     }
-    os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
-    with open(output_file, 'wb') as outfile:
-        pickle.dump(output, outfile)
+    _atomic_pickle(output, output_file)
     print(f"Saved sfhz template grid to {output_file} "
           f"(shape={grid.shape}, {grid.nbytes / 1e6:.1f} MB)")
+
+
+def _atomic_pickle(obj, path):
+    """Pickle ``obj`` to a temp file beside ``path``, then rename it into place."""
+    import tempfile
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, suffix='.part')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            pickle.dump(obj, f)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def template_grid_status(path, fingerprint):
+    """``(grid, problem)`` for the grid file at ``path``.
+
+    ``problem`` is None when the file holds a grid with ``fingerprint``, else a
+    short reason ('missing', 'stale', ...) and ``grid`` is None.
+    """
+    if not os.path.exists(path):
+        return None, 'missing'
+    try:
+        with open(path, 'rb') as f:
+            grid = pickle.load(f)
+    except Exception as e:
+        return None, f'unreadable ({type(e).__name__}: {e})'
+    if not isinstance(grid, dict) or grid.get('type') != 'sfhz':
+        return None, 'not an sfhz grid'
+    if grid.get('fingerprint') != fingerprint:
+        return None, 'stale (built by other code or config)'
+    return grid, None
+
+
+def load_template_grid(name, grid_config, *, build=True):
+    """Load the sfhz grid ``grid_config`` describes, rebuilding it first if it
+    is missing or stale.
+
+    The file at ``grid_config['file']`` is used only if its fingerprint matches
+    what the current code and config would build. Otherwise it is rebuilt in
+    place (``build=True``) or a ``TemplateGridError`` is raised. A failed
+    rebuild raises as well: an out-of-date grid is never used.
+    """
+    path = grid_config['file']
+    spec = sfhz_grid_spec(grid_config)
+    fingerprint = sfhz_fingerprint(spec)
+    grid, problem = template_grid_status(path, fingerprint)
+    if problem is None:
+        return grid
+    if not build:
+        raise TemplateGridError(f"template grid '{name}' at {path} is {problem}")
+    print(f"Template grid '{name}' at {path} is {problem}; rebuilding it")
+    try:
+        make_sfhz_template_grid(**spec, output_file=path)
+    except TemplateGridError as e:
+        raise TemplateGridError(f"template grid '{name}' at {path} is {problem}, "
+                                f"and rebuilding it failed: {e}") from e
+    grid, problem = template_grid_status(path, fingerprint)
+    if problem is not None:  # pragma: no cover - make_sfhz_template_grid wrote it
+        raise TemplateGridError(f"rebuilt template grid '{name}' at {path} is {problem}")
+    return grid
 
 
 def build_rest_frame_emission_lines(wave_rest, dloglam):

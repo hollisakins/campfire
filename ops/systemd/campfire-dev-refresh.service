@@ -1,0 +1,16 @@
+[Unit]
+Description=CAMPFIRE staging refresh (production's newest dump into the staging database)
+After=docker.service campfire-backup.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# The login user, like deploy-dev.sh (forced-command key): both share the lock
+# and state files under /srv/campfire/dev, which must stay writable by it.
+User=exouser
+WorkingDirectory=/srv/campfire/repo/ops
+ExecStart=/srv/campfire/repo/ops/scripts/dev-refresh.sh
+TimeoutStartSec=30min
+# Idle I/O: staging's restore shares the data volume with production's WAL.
+Nice=15
+IOSchedulingClass=idle

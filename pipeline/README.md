@@ -24,7 +24,7 @@ Requires Python 3.12+ and the following environment:
 - Raw JWST data downloaded from MAST
 
 Key dependencies: `jwst`, `astropy`, `numpy`, `scipy`, `matplotlib`, `click`
-- For redshift fitting: `numba`, `spectres`, `bagpipes`,
+- For redshift fitting: `numba`, `spectres`, `bagpipes` (building the template grids needs its stellar grid files in `bagpipes/models/grids/`)
 - For NIRCam processing: `jhat`, `snowblind`, `photutils`
 
 ## CLI Usage
@@ -53,7 +53,7 @@ cfpipe nirspec mask apply    --obs <obs>                   # Restore + re-bkgsub
 cfpipe nirspec mask validate --obs <obs>                   # Parse and report pixel counts
 cfpipe nirspec mask clear    --obs <obs> --exposure <basename>  # Remove a mask entry
 
-# Template grid generation (one-time)
+# Build missing or stale redshift-fitting template grids (zfit also does this itself)
 cfpipe nirspec make-templates
 ```
 
@@ -162,6 +162,10 @@ cfpipe download --program 1727 --instrument nircam
 cfpipe download --program 1727 --instrument nircam --filters f444w --filters f150w
 cfpipe download --program 1727 --instrument nircam --obs-id 1 --obs-id 2
 
+# MIRI imaging → $CAMPFIRE_ROOT/raw/miri/{PID}/{filter}/*_uncal.fits
+#           (plus manifest.ecsv per PID directory)
+cfpipe download --program 1207 --instrument miri --filters f770w
+
 # Files are found through MAST's CAOM TAP catalog (one query, seconds). The
 # JWST Search API path is kept as a fallback; --target always uses it.
 cfpipe download --program 1727 --instrument nircam --backend search
@@ -185,7 +189,8 @@ $CAMPFIRE_ROOT/
 │   └── fields.toml          # NIRCam field definitions
 ├── raw/                     # Raw uncalibrated FITS from MAST
 │   ├── {PID}/               #   NIRSpec: flat per-PID
-│   └── nircam/{PID}/{filter}/   #   NIRCam: per-PID + per-filter, plus manifest.ecsv
+│   ├── nircam/{PID}/{filter}/   #   NIRCam: per-PID + per-filter, plus manifest.ecsv
+│   └── miri/{PID}/{filter}/     #   MIRI imaging: same shape as NIRCam
 ├── products/                # Pipeline outputs (per-observation/field)
 └── cache/                   # Cached pipeline data
     ├── crds/                # CRDS cache, set by $CRDS_PATH

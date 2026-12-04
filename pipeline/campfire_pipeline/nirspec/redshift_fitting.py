@@ -5,7 +5,6 @@ Chi-squared redshift fitting: NNLS solvers and per-spectrum fitting functions.
 import os
 import time
 import glob
-import pickle
 import warnings
 import logging
 import numpy as np
@@ -25,7 +24,7 @@ from campfire_pipeline.common.spectral import (
     apply_igm_to_grid,
 )
 from campfire_pipeline.common.igm import load_igm_grid
-from campfire_pipeline.nirspec.templates import assemble_sfhz_template_grid
+from campfire_pipeline.nirspec.templates import assemble_sfhz_template_grid, load_template_grid
 
 
 def calculate_redshift_confidence(z_array, chi2_array, zbest):
@@ -576,12 +575,11 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
 
     # Build grating -> template grid mapping from config
     template_grids_config = resolve_template_grid_paths(config)
-    grating_to_template = {}
-    grating_to_grid_config = {}
+    grating_to_grid_name = {}
     for name, grid_config in template_grids_config.items():
+        grid_config['file'] = os.path.abspath(grid_config['file'])
         for g in grid_config['gratings']:
-            grating_to_template[g] = os.path.abspath(grid_config['file'])
-            grating_to_grid_config[g] = grid_config
+            grating_to_grid_name[g] = name
 
     options = config.get('nirspec', {}).get('redshift_fitting', {})
     ncores = n_processes
@@ -600,39 +598,30 @@ def fit_redshifts(obs_name, config, source_ids=None, overwrite=False,
     logging.getLogger('numba').setLevel(logging.WARNING)
     logger = logging.getLogger('nirspec_fitting')
 
+    # Load (rebuilding if missing or stale) every grid these gratings use
+    # before fitting any of them, so a grid that can't be built fails the run
+    # up front rather than after hours of fitting other gratings.
+    grids = {}
+    for grating in gratings:
+        name = grating_to_grid_name.get(grating.lower())
+        if name is not None and name not in grids:
+            grids[name] = load_template_grid(name, template_grids_config[name])
+
     for grating in gratings:
         logger.info(f"Fitting {grating} spectra...")
         file_paths['r_curve_file'] = get_r_curve_path(grating)
 
-        # Resolve per-grating template file
-        template_file = grating_to_template.get(grating.lower())
-        if not template_file:
+        grid_name = grating_to_grid_name.get(grating.lower())
+        if grid_name is None:
             logger.error(f"No template grid configured for grating '{grating}' in [template_grids]")
             continue
-
-        grid_config = grating_to_grid_config.get(grating.lower(), {})
+        grid_config = template_grids_config[grid_name]
+        continuum_templates = grids[grid_name]
 
         logger.debug(f"  R-curve: {file_paths['r_curve_file']}")
-        logger.debug(f"  Continuum templates: {template_file}")
-
-        for name, path in [("R-curve", file_paths['r_curve_file']),
-                        ("continuum templates", template_file)]:
-            if not os.path.exists(path):
-                logger.warning(f"{name} file not found: {path}")
-
-        try:
-            with open(template_file, 'rb') as f:
-                continuum_templates = pickle.load(f)
-        except (FileNotFoundError, IOError) as e:
-            logger.error(f"Failed to load template files: {e}")
-            return False, f"Template loading failed: {e}"
-
-        if continuum_templates.get('type') != 'sfhz':
-            logger.error(f"Unsupported template format for grating '{grating}'. "
-                         "Only sfhz templates are supported. Regenerate with 'cfpipe nirspec make-templates'.")
-            continue
-
-        logger.info(f"Using sfhz template format for {grating}")
+        logger.debug(f"  Continuum templates: {grid_config['file']}")
+        if not os.path.exists(file_paths['r_curve_file']):
+            logger.warning(f"R-curve file not found: {file_paths['r_curve_file']}")
 
         # Per-grating f_LSF
         grating_f_LSF_key = f'f_LSF_{grating.lower()}'

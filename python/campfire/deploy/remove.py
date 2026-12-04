@@ -3,10 +3,18 @@ Remove (un-deploy) an observation's data from Supabase + R2.
 
 Preserves the ``observations`` row and ``deployments`` history rows.
 Wipes ``targets``, ``spectra``, ``shutters``, ``slit_regions`` for the
-observation and the matching R2 prefixes (``spectra/<obs>/``,
-``rgb/<obs>/``, ``sed/<obs>/``), then reconciles the ``objects`` table
-for the affected field (preserving inspection state via id-reuse) and
-refreshes materialized views.
+observation, the matching R2 prefixes (``spectra/<obs>/``, ``rgb/<obs>/``,
+``sed/<obs>/``), and every live object the storage registry holds for the
+observation (the OSN data products under ``data/products/nirspec/<obs>/``:
+finals, JSON, zfit, intermediates, rate files) together with its registry
+row. Then reconciles the ``objects`` table for the affected field
+(preserving inspection state via id-reuse) and refreshes materialized views.
+
+Registered objects go bytes first, then rows, one DeleteObjects batch at a
+time: a removal stopped part-way leaves rows naming keys that may already be
+gone, and the next run deletes them again (a missing key is a success) and
+drops the rows. Archive rows (``root = 'archive'``) are never touched; a
+data release that still needs the live bytes refuses the removal up front.
 
 Refuses to run if any target has user inspection data
 (``redshift_quality > 0``, ``redshift_inspected`` set, non-zero
@@ -38,6 +46,8 @@ from campfire.deploy.supabase import (
 
 BATCH_SIZE = 500
 PAGE_SIZE = 1000
+#: DeleteObjects takes at most 1000 keys per request.
+DELETE_BATCH = 1000
 
 # (display label, product_type) — the per-observation key prefixes hard-delete
 # removes. The label keeps the report readable; the product_type drives the key.
@@ -101,6 +111,77 @@ def _count_by_obs(sb: Client, table: str, obs_name: str) -> int:
             .eq('observation', obs_name)
             .execute())
     return resp.count or 0
+
+
+def _fetch_live_objects(sb: Client, obs_name: str) -> list[dict]:
+    """The observation's live registry rows (key, backend, bucket), by id."""
+    rows: list[dict] = []
+    offset = 0
+    while True:
+        resp = (sb.table('storage_objects')
+                .select('id, storage_key, backend, bucket')
+                .eq('observation', obs_name)
+                .eq('root', 'live')
+                .order('id')
+                .range(offset, offset + PAGE_SIZE - 1)
+                .execute())
+        rows.extend(resp.data or [])
+        if not resp.data or len(resp.data) < PAGE_SIZE:
+            break
+        offset += PAGE_SIZE
+    return rows
+
+
+def _count_live_objects(sb: Client, obs_name: str) -> int:
+    resp = (sb.table('storage_objects')
+            .select('id', count='exact')
+            .eq('observation', obs_name)
+            .eq('root', 'live')
+            .execute())
+    return resp.count or 0
+
+
+class RemovalStorageError(RuntimeError):
+    """The bucket refused to delete some registered objects; their rows stay."""
+
+
+def _delete_live_objects(sb: Client, config: dict, obs_name: str,
+                         check=lambda step: None) -> int:
+    """Delete the observation's registered live objects, then their rows.
+
+    Per DeleteObjects batch (at most 1000 keys): the lease check, the bytes,
+    then ``remove_observation_storage_rows`` for exactly those keys. Rows are
+    dropped only for keys the bucket did not refuse. Returns how many rows
+    were removed.
+    """
+    from campfire.deploy.backend import make_client_for, resolve_backend
+
+    # the row's backend + logical bucket ('data' | 'tiles') name the storage
+    # purpose; the physical bucket comes from that purpose's config
+    groups: dict[str, list[str]] = {}
+    for r in _fetch_live_objects(sb, obs_name):
+        purpose = 'osn' if r['backend'] == 'osn' else ('tiles' if r['bucket'] == 'tiles' else 'data')
+        groups.setdefault(purpose, []).append(r['storage_key'])
+    removed = 0
+    for purpose, keys in groups.items():
+        client = make_client_for(config, purpose)
+        bucket = resolve_backend(config, purpose).bucket
+        for n, i in enumerate(range(0, len(keys), DELETE_BATCH), start=1):
+            batch = keys[i:i + DELETE_BATCH]
+            check(f'files {bucket} batch {n}')
+            resp = client.delete_objects(
+                Bucket=bucket, Delete={'Objects': [{'Key': k} for k in batch], 'Quiet': True})
+            errors = (resp or {}).get('Errors') or []
+            if errors:
+                first = errors[0]
+                raise RemovalStorageError(
+                    f"{bucket} refused to delete {len(errors)} object(s) (first: {first.get('Key')}: "
+                    f"{first.get('Code')}); their registry rows were kept. Re-run "
+                    f"`campfire deploy remove --obs {obs_name}` to finish")
+            resp = sb.rpc('remove_observation_storage_rows',
+                          {'p_observation': obs_name, 'p_keys': batch}).execute()
+            removed += int(resp.data or 0)
+    return removed
 
 
 def _count_comments(sb: Client, target_db_ids: list[int]) -> int:
@@ -382,6 +463,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     n_shutters = _count_by_obs(sb, 'shutters', obs_name)
     n_slits = _count_by_obs(sb, 'slit_regions', obs_name)
     n_comments = _count_comments(sb, target_db_ids)
+    n_objects = 0 if supabase_only else _count_live_objects(sb, obs_name)
     inspected = [t for t in targets if _is_inspected(t)]
 
     print(f"\n{'='*60}")
@@ -394,6 +476,8 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     print(f"  Shutters:          {n_shutters}")
     print(f"  Slit regions:      {n_slits}")
     print(f"  Comments:          {n_comments}")
+    if not supabase_only:
+        print(f"  Stored files:      {n_objects}")
     print(f"  Inspected targets: {len(inspected)}")
     if obs.get('latest_deployment_id') is None:
         print(f"  Latest deployment: <unset>")
@@ -413,7 +497,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
         # a refusal, not a success: the CLI exits non-zero (Codex on #602)
         raise RemovalRefused(f"{obs_name}: {len(inspected)} target(s) have user inspection data (--force overrides)")
 
-    if not targets and not n_shutters and not n_slits:
+    if not targets and not n_shutters and not n_slits and not n_objects:
         # No rows left, but an earlier removal may have stopped after its rows
         # and before the rest (the bucket prefixes, clearing the latest
         # deployment, the field reconcile): finish those -- harmless no-ops on
@@ -432,7 +516,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     # count -- the latest deployment and every target -- so a same-size
     # redeploy during the prompt is not mistaken for it (Codex on #602)
     plan = {
-        'counts': (len(targets), n_spectra, n_shutters, n_slits, n_comments),
+        'counts': (len(targets), n_spectra, n_shutters, n_slits, n_comments, n_objects),
         'deployment': obs.get('latest_deployment_id'),
         'targets': tuple(sorted(str(t) for t in target_ids)),
     }
@@ -458,6 +542,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
                 f"{key_prefix(pt, scope)}/" for _label, pt in R2_REMOVE_PRODUCTS
             )
             prompt += f"\n  + R2 prefixes: {prefixes}"
+            prompt += f"\n  + {n_objects} stored file(s) and their registry rows"
         prompt += "? [y/N] "
         response = input(prompt)
         if response.lower() != 'y':
@@ -473,10 +558,11 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
         # before EVERY destructive request (Codex on #602): a lease lost
         # mid-way stops the delete at the next batch
         if not still_held():
-            pages = [d for d in done if d.startswith('prefix')]
+            bucket_step = ('prefix', 'files')
+            pages = [d for d in done if d.startswith(bucket_step)]
             if not done:
                 what = 'nothing was deleted'
-            elif not step.startswith('prefix'):
+            elif not step.startswith(bucket_step):
                 what = (f"deleted so far: {', '.join(done)}; stopped before {step}; "
                         f"the bucket prefixes were NOT deleted")
             else:
@@ -493,12 +579,16 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     print(f"  Done.")
 
     n_r2_deleted = 0
+    n_objects_deleted = 0
     if not supabase_only:
         print(f"\nDeleting R2 prefixes...")
         counts = _delete_r2_prefixes(config, obs_name, check=check)
         for prefix, n in counts.items():
             print(f"  {prefix}/{obs_name}/: {n} object(s)")
         n_r2_deleted = sum(counts.values())
+        print(f"\nDeleting stored files...")
+        n_objects_deleted = _delete_live_objects(sb, config, obs_name, check=check)
+        print(f"  {n_objects_deleted} file(s) and registry row(s)")
 
     # Audit the un-deploy (audit B3): a hard delete was previously silent — no
     # deploy_events row, so the ledger drifted from the bucket. Best-effort.
@@ -510,7 +600,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
             supabase_only=supabase_only,
             targets=len(targets), spectra=n_spectra, shutters=n_shutters,
             slit_regions=n_slits, comments=n_comments,
-            r2_objects_deleted=n_r2_deleted))
+            r2_objects_deleted=n_r2_deleted, storage_objects_deleted=n_objects_deleted))
 
     if not skip_rebuild:
         from campfire.deploy.reconcile import reconcile_field_objects

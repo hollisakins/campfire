@@ -28,6 +28,20 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+### Calibration
+- **The per-exposure bkg source mask uses seeded detection by default**
+  (`[nircam.bkg.mask].tier_seed_nsigma = [1.5, 1.5, 1.5, 1.5]`, was `[]`).
+  Each tier still cuts at 0.5 sigma but keeps only regions that hold a
+  1.5-sigma seed. On MACS0647 (16 exposures beside bright stars, all bkg
+  settings otherwise equal), compared with the 0.5-sigma single cut it leaves
+  about a third as many amp-row streaks (rows above 5 sigma: 118 vs 394 SW,
+  21 vs 62 LW) and a flatter large-scale background; compared with the
+  pre-2026-11 1.5-sigma mask it leaves fewer troughs beside diffraction spikes
+  (6% vs 28% of SW star-exposures with a trough deeper than the 0.5-sigma
+  mask's). Troughs remain beside the extended halos of the brightest stars.
+  Changes SCI of every reprocessed exposure; set `tier_seed_nsigma = []` for
+  the previous mask.
+
 ### Algorithm
 - **An epoch mosaic with the full-field mosaic's inputs links to it instead
   of duplicating it.** When `combine --epoch <name>` finds that a tile's epoch
@@ -39,12 +53,12 @@ Release procedure: edit the `## Unreleased` section below, then run
   epoch's inputs differ, the links are removed and the epoch is drizzled as
   before. `campfire deploy` indexes an alias as its own epoch row on the full
   mosaic's stored object, so the epoch stays listed without a second upload.
-- **Opt-in seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
+- **Seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
   `tier_seed_nsigma`, `tier_grow_max_factor`). The 0.5-sigma single cut
   introduced in 2026-11 masks faint amp-row 1/f stripes as sources, so the
   1/f fit never removes them and they reach the mosaic as streaks. With a seed
   threshold, a tier keeps only the low-threshold regions that contain a real
-  source. Off by default (output unchanged); RXCJ2211 uses seed 1.5.
+  source. On by default at 1.5 sigma (see Calibration).
 
 ### Infrastructure
 - **The per-exposure background loop moved to `imaging/bkg_chain.py`.** The
@@ -52,6 +66,26 @@ Release procedure: edit the `## Unreleased` section below, then run
   `run_chain`, so another imaging instrument can run the same loop with its own
   regions and readout terms. NIRCam output is unchanged (checked bit-identical
   on a synthetic exposure for the default, `subtract_2d` and median arms).
+- **`cfpipe download --instrument miri` fetches MIRI imaging.** Uncal files of
+  `MIR_IMAGE` exposures go to `raw/miri/{PID}/{filter}/` with a `manifest.ecsv`
+  per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
+  gains the `miri` instrument and the `raw_miri` product. Download only: there
+  is no MIRI reduction yet.
+- **zfit never uses a missing or out-of-date template grid** (#746). Each grid
+  file now records a fingerprint of the code and config that built it (the
+  continuum SEDs, `dv`, the redshift range and bins, and `SFHZ_GRID_VERSION`).
+  `zfit` checks every grid it needs before fitting anything and rebuilds one
+  that is missing or stale; if the rebuild fails, the run stops with the cause.
+  Before, a missing grid was logged and skipped while the command still
+  succeeded, and a grid built by older code (for example, without the
+  post-starburst template) was used as is. Grids built before this change carry
+  no fingerprint and are rebuilt on first use. `make-templates` now skips
+  current grids (`--overwrite` rebuilds them), writes each grid atomically so a
+  failed build leaves the old file in place, and reports a missing bagpipes or
+  missing bagpipes stellar grids directly rather than as an `AttributeError`.
+  `pyneb`, which the bagpipes fork imports but doesn't declare, is now a
+  pipeline dependency. The unused observed-frame ("legacy") template generator
+  is removed.
 - **Golden-pixel test of the combine path.** A synthetic four-exposure scene
   goes through the per-visit outlier step and the tile drizzle and is compared
   with a stored reference (`tests/test_nircam_mosaic_golden.py`): within
@@ -87,9 +121,14 @@ Release procedure: edit the `## Unreleased` section below, then run
   `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
   keeps line fits in sync with their edited spectra (no refit) and regenerates the
   summary. `cfpipe nircam clean-version-string --field F` does the same for
-  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; refuses to relabel real releases or products
-  newer than the target. For products whose reduction the unreleased changes did
-  not affect.
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; 
+  refuses to relabel real releases or products newer than the target. For products 
+  whose reduction the unreleased changes did not affect.
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`. A
+  product can be relabeled to the release it was built from or a later one
+  (`1.0.5.dev14+g…` is 1.0.4 plus 14 commits, so `--to 1.0.4` or `--to 1.0.5`),
+  never to an older one; real releases are never relabeled. For products whose
+  reduction the unreleased changes did not affect.
 - Stage 2a no longer crashes when the stuck-shutter re-run turns a source into a
   nodata marker (every usable shutter stuck): the final `CFEXPGRP` stamping now
   rediscovers the canonicals after the re-run instead of opening the deleted file.

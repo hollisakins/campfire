@@ -1,0 +1,123 @@
+name: Deploy staging (VM)
+
+# The staging twin of deploy.yml: on every push to `dev` that can change what
+# staging serves, build the web image with STAGING's public settings, push it
+# to GHCR as :dev-<sha> (and :dev), then ask the VM to deploy that sha over a
+# second, staging-only SSH key. That key's forced command is
+# ops/scripts/deploy-dev.sh (in production's checkout), which refuses shas not
+# on origin/dev, applies dev's migrations to the staging database, swaps the
+# staging web container, gates on its /api/health and rolls back on failure.
+# Production's containers, database and checkout are never touched.
+#
+# Secrets (repository): DEV_DEPLOY_SSH_KEY (staging key), and production's
+#   DEPLOY_HOST, DEPLOY_USER, DEPLOY_KNOWN_HOSTS (same VM, same login).
+# Variables (repository), baked into the image (public by definition):
+#   DEV_NEXT_PUBLIC_SUPABASE_URL       https://dev-api.campfire-jwst.org
+#   DEV_NEXT_PUBLIC_SUPABASE_ANON_KEY  staging's anon key (ANON_KEY in /srv/campfire/dev/dev.env)
+#   DEV_NEXT_PUBLIC_APP_URL            https://dev.campfire-jwst.org
+#   (the download Worker URL is production's DEPLOY_NEXT_PUBLIC_WORKER_DOWNLOAD_URL)
+#
+# Never tags :main or a bare sha: those are production's image tags.
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'web/**'
+      - 'supabase/migrations/**'
+      - 'ops/**'
+      - '.github/workflows/deploy-staging.yml'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full 40-hex commit sha on dev to deploy to staging'
+        required: true
+        type: string
+
+concurrency:
+  # One staging deploy at a time; a running one is never cut off, and only the
+  # newest queued push runs.
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/campfire-web
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - id: sha
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          SUPABASE_URL: ${{ vars.DEV_NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.DEV_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          APP_URL: ${{ vars.DEV_NEXT_PUBLIC_APP_URL }}
+          PROD_ANON_KEY: ${{ vars.DEPLOY_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          SHA="${INPUT_SHA:-$GITHUB_SHA}"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full sha: $SHA" >&2; exit 1; }
+          # A staging image built with production's settings would point the
+          # staging site's browser at production: refuse to build one.
+          for v in SUPABASE_URL SUPABASE_ANON_KEY APP_URL; do
+            [[ -n "${!v}" ]] || { echo "repository variable DEV_NEXT_PUBLIC_${v} is not set" >&2; exit 1; }
+          done
+          [[ "$SUPABASE_ANON_KEY" != "$PROD_ANON_KEY" ]] || { echo "DEV_NEXT_PUBLIC_SUPABASE_ANON_KEY is production's key" >&2; exit 1; }
+          [[ "$SUPABASE_URL" == *dev* && "$APP_URL" == *dev* ]] || { echo "staging URLs must be the dev hosts" >&2; exit 1; }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: web
+          file: web/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:dev-${{ steps.sha.outputs.sha }}
+            ${{ env.IMAGE }}:dev
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.DEV_NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.DEV_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+            NEXT_PUBLIC_APP_URL=${{ vars.DEV_NEXT_PUBLIC_APP_URL }}
+            NEXT_PUBLIC_WORKER_DOWNLOAD_URL=${{ vars.DEPLOY_NEXT_PUBLIC_WORKER_DOWNLOAD_URL }}
+            NEXT_PUBLIC_HOST_ALIASES=
+            GIT_SHA=${{ steps.sha.outputs.sha }}
+          # Reads production's cache (shared dependency layers), writes its own.
+          cache-from: |
+            type=gha,scope=staging
+            type=gha
+          cache-to: type=gha,mode=max,scope=staging
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over the staging forced-command key
+        env:
+          SSH_KEY: ${{ secrets.DEV_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          [[ -n "$SSH_KEY" ]] || { echo "secret DEV_DEPLOY_SSH_KEY is not set" >&2; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy; chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server ignores the command text (forced command) and hands it to
+          # deploy-dev.sh as SSH_ORIGINAL_COMMAND = "deploy <sha>".
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+            "$USER@$HOST" "deploy $SHA"
