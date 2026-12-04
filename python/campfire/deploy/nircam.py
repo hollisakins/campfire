@@ -272,7 +272,13 @@ def _resolve_nircam_dirs(field):
 
 def instruments_on_disk(field):
     """The imaging instruments with a products directory for ``field`` here, in
-    display order: what a field deploy or push with no ``--instrument`` covers."""
+    display order: what a field deploy or push with no ``--instrument`` covers.
+
+    Empty when ``$CAMPFIRE_ROOT`` is not set: the caller then proceeds with the
+    default instrument, whose deploy reports the missing root, and a usage error
+    in the same command line is still reported first."""
+    if not os.environ.get('CAMPFIRE_ROOT'):
+        return []
     return [instrument for instrument in imaging_instruments()
             if _resolve_imaging_dirs(instrument, field)['products'].is_dir()]
 
