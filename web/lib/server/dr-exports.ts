@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { parseImagingComponent } from '@/lib/imaging-instruments';
 
 /**
  * Data-release exports (P4b, python/dr-format-v1.md).
@@ -52,9 +53,10 @@ export interface DrReleaseRow {
   page_md?: string | null;
 }
 
-/** A field-level component name (nircam/<field>, photometry/<field>/<catalog>). */
+/** A field-level component name: an imaging component, one instrument of one
+ *  field (`<instrument>/<field>`), or photometry/<field>/<catalog>. */
 export function isComponentScope(scope: string): boolean {
-  return scope.startsWith('nircam/') || scope.startsWith('photometry/');
+  return parseImagingComponent(scope) !== null || scope.startsWith('photometry/');
 }
 
 /**

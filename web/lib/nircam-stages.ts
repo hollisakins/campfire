@@ -34,8 +34,21 @@ const PHASE_BADGE: Record<Phase, string> = {
   done:    'bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300',
 };
 
+// Step names of the other imaging instruments' pipelines that NIRCam does not
+// share (the HST instruments' so far); a name in both takes NIRCam's phase,
+// and one in neither reads as 'pre'.
+const OTHER_STAGE_PHASE: Record<string, Phase> = {
+  calibrate:   'early',
+  wcs_init:    'early',
+  sky:         'mid',
+  trails:      'mid',
+  crreject:    'mid',
+  align:       'late',
+  apply_masks: 'combine',
+};
+
 export function stageBadgeClasses(stage: NircamStage | string): string {
-  const phase = STAGE_PHASE[stage as NircamStage] ?? 'pre';
+  const phase = STAGE_PHASE[stage as NircamStage] ?? OTHER_STAGE_PHASE[stage] ?? 'pre';
   return PHASE_BADGE[phase];
 }
 

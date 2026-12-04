@@ -62,12 +62,12 @@ async function ReleaseList({ principal }: { principal: RequestPrincipal }) {
         if (s.nirspec) {
           parts.push(`NIRSpec · ${s.nirspec.spectra?.toLocaleString() ?? '—'} spectra`);
         }
-        if (s.nircam) {
-          const n = s.nircam.fields.length;
-          parts.push(`NIRCam · ${n} ${n === 1 ? 'field' : 'fields'}`);
+        for (const im of s.imaging) {
+          const n = im.fields.length;
+          parts.push(`${im.label} · ${n} ${n === 1 ? 'field' : 'fields'}`);
         }
         if (s.photometry) parts.push('Photometry');
-        const bytes = (s.nirspec?.bytes ?? 0) + (s.nircam?.bytes ?? 0);
+        const bytes = (s.nirspec?.bytes ?? 0) + s.imaging.reduce((sum, im) => sum + (im.bytes ?? 0), 0);
         return (
           <li key={r.tag}>
             <Link

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react
 import { Check, Download, HardDrive, Loader2, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { SortState } from '@/lib/hooks/useTableUrlState';
+import { EXPOSURE_FILTER_PARAM_KEYS } from '@/lib/nircam-exposure-nav';
 import {
   cancelPngWarm,
   clearPngStore,
@@ -67,7 +68,7 @@ interface PngPrecacheControlProps {
 }
 
 /**
- * "Pre-download all PNGs" control for the /admin/nircam list page (sits
+ * "Pre-download all PNGs" control for the /admin/imaging list page (sits
  * between the filter bar and the table). Starts a warm of the display PNG of
  * every UNCACHED exposure in the CURRENT filtered set — in list order,
  * resumable, cancellable — into the durable IndexedDB store. The warm itself
@@ -109,7 +110,7 @@ export function PngPrecacheControl({ filters, sort }: PngPrecacheControlProps) {
 
   const manifestQuery = useMemo(() => {
     const sp = new URLSearchParams();
-    for (const key of ['field', 'filter', 'detector', 'review', 'stage', 'correction', 'search'] as const) {
+    for (const key of EXPOSURE_FILTER_PARAM_KEYS) {
       if (filters[key]) sp.set(key, filters[key]);
     }
     sp.set('sort', sort.column);

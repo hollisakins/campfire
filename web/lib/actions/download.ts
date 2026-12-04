@@ -22,6 +22,10 @@ import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
 import { releaseDownloadUrls, resolveReleaseMembers } from '@/lib/server/dr-files';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { imagingProductTypes } from '@/lib/imaging-instruments';
+
+// The exposure-map FITS of every imaging instrument (`<instrument>_expmap`).
+const EXPMAP_TYPES: string[] = imagingProductTypes('expmap');
 
 // Live files are not handed out under a release (P6c-1; the archived copies come in P6c-2).
 /**
@@ -855,7 +859,7 @@ export async function generateObjectFitsDownloadUrls(
  * keyed by canonical storage key (file_path).
  *
  * Client-supplied keys are never trusted: the authorized set is re-derived
- * server-side by querying `nircam_images` under the caller's RLS session. Because
+ * server-side by querying `mosaics` under the caller's RLS session. Because
  * the table's RLS returns only published mosaics to non-admins (and all rows to
  * admins), the intersection of the requested paths with what the query returns is
  * exactly the set the caller may download — a draft/revoked or forged key simply
@@ -889,11 +893,11 @@ export async function generateNircamMosaicDownloadUrls(
     // query (see authorizeKeysInChunks).
     const supabase = await createClient();
     const dr = await requestDrTag();
-    // cat_nircam_images: the live table, or the release's frozen mosaics.
+    // cat_mosaics: the live table, or the release's frozen mosaics.
     const { keys: authorized, error: queryError } = await authorizeKeysInChunks(
       filePaths,
       'file_path',
-      (chunk) => supabase.from('cat_nircam_images').select('file_path').in('file_path', chunk),
+      (chunk) => supabase.from('cat_mosaics').select('file_path').in('file_path', chunk),
     );
 
     if (queryError) {
@@ -928,12 +932,12 @@ export async function generateNircamMosaicDownloadUrls(
 }
 
 /**
- * Authorize NIRCam exposure-map downloads and return ready-to-fetch Worker proxy
+ * Authorize exposure-map downloads (any imaging instrument) and return ready-to-fetch Worker proxy
  * URLs, keyed by canonical storage key.
  *
  * Same trust model as `generateNircamMosaicDownloadUrls`: client-supplied keys are
  * never trusted. The authorized set is re-derived server-side from `storage_objects`
- * (product_type `nircam_expmap`, active) under the caller's RLS session, so
+ * (product_type `<instrument>_expmap`, active) under the caller's RLS session, so
  * `select_storage_objects_by_access` returns only published (or, for admins, all)
  * rows — a draft/revoked or forged key is simply never presigned. Each authorized
  * key is presigned against its home backend (dual-read: OSN or R2) and HMAC-signed
@@ -965,7 +969,7 @@ export async function generateNircamExpmapDownloadUrls(
       // Under a release the manifest IS the authorization (RLS: a visible
       // tag's field-level rows), and the bytes are the archived copies.
       const members = await resolveReleaseMembers(supabase, dr, storageKeys);
-      for (const [k, m] of members) if (m && m.productType !== 'nircam_expmap') members.set(k, null);
+      for (const [k, m] of members) if (m && !EXPMAP_TYPES.includes(m.productType)) members.set(k, null);
       const byKey = await releaseDownloadUrls(members, PRESIGN_TTL_SECONDS, { attachment: true });
       authorizedKeys = storageKeys.filter((k) => byKey.get(k));
       signed = authorizedKeys.map((k) => byKey.get(k) as string);
@@ -976,7 +980,7 @@ export async function generateNircamExpmapDownloadUrls(
         (chunk) => supabase
           .from('storage_objects')
           .select('storage_key')
-          .eq('product_type', 'nircam_expmap')
+          .in('product_type', EXPMAP_TYPES)
           .eq('status', 'active')
           .in('storage_key', chunk),
       );

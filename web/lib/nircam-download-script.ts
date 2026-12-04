@@ -132,7 +132,7 @@ fi`;
       : `Check it at $BASE_URL${API_KEYS_PATH}`;
 
   let out = `#!/bin/bash
-# CAMPFIRE NIRCam data download
+# CAMPFIRE imaging data download
 # Generated: ${now.toISOString()}
 # Files: ${rows.length}
 # Total size: ${formatFileSize(totalBytes)}
@@ -293,7 +293,7 @@ fetch() {
 }
 
 echo "============================="
-echo "CAMPFIRE NIRCam Data Download"
+echo "CAMPFIRE Imaging Data Download"
 echo "============================="
 echo ""
 echo "$TOTAL files (${formatFileSize(totalBytes)} total) -> $OUT_DIR/"

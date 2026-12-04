@@ -4,6 +4,9 @@
  * the tests and later client components share them. The reads live in
  * `lib/server/dr-releases.ts`.
  */
+import {
+  imagingInstrumentLabel, parseImagingComponent, sortImagingInstruments, type ImagingInstrument,
+} from '@/lib/imaging-instruments';
 
 export interface ReleaseCitationInput {
   tag: string;
@@ -45,17 +48,22 @@ export function releaseNextStep(state: string, tag: string): string | null {
 }
 
 export interface ReleaseComponent {
-  kind: 'nirspec' | 'nircam' | 'photometry' | 'other';
+  /** 'imaging' is one instrument of one field (`instrument` says which). */
+  kind: 'nirspec' | 'imaging' | 'photometry' | 'other';
   label: string;
   raw: string;
+  instrument?: ImagingInstrument;
 }
 
-/** `dr_releases.components` (["nirspec", "nircam/<field>", "photometry/<field>/<catalog>"]) for display. */
+/** `dr_releases.components` (["nirspec", "<instrument>/<field>", "photometry/<field>/<catalog>"]) for display. */
 export function parseReleaseComponents(components: unknown): ReleaseComponent[] {
   const list = Array.isArray(components) ? components.filter((c): c is string => typeof c === 'string') : [];
   return list.map((raw) => {
     if (raw === 'nirspec') return { kind: 'nirspec', label: 'NIRSpec', raw };
-    if (raw.startsWith('nircam/')) return { kind: 'nircam', label: `NIRCam · ${raw.slice(7)}`, raw };
+    const imaging = parseImagingComponent(raw);
+    if (imaging) {
+      return { kind: 'imaging', label: `${imagingInstrumentLabel(imaging.instrument)} · ${imaging.field}`, raw, instrument: imaging.instrument };
+    }
     if (raw.startsWith('photometry/')) {
       const [, field, ...catalog] = raw.split('/');
       return { kind: 'photometry', label: `Photometry · ${field} · ${catalog.join('/')}`, raw };
@@ -72,7 +80,7 @@ export function releaseCount(counts: Record<string, unknown> | null | undefined,
 
 interface ComponentFacts {
   files: number | null;
-  /** nircam_mosaic members only (P6b-3 adds expmaps, renders and plots to the component's files). */
+  /** `<instrument>_mosaic` members only (P6b-3 adds expmaps, renders and plots to the component's files). */
   mosaics: number | null;
   bytes: number | null;
   area_arcmin2: number | null;
@@ -98,9 +106,20 @@ function sumComplete(values: (number | null)[]): number | null {
   return values.reduce<number>((a, b) => a + (b as number), 0);
 }
 
+/** One imaging instrument's part of a release: its fields, and their totals. */
+export interface ReleaseImagingSummary {
+  instrument: ImagingInstrument;
+  label: string;
+  fields: { field: string; mosaics: number | null; bytes: number | null; area_arcmin2: number | null }[];
+  mosaics: number | null;
+  bytes: number | null;
+  area_arcmin2: number | null;
+}
+
 export interface ReleaseSummary {
   nirspec: { spectra: number | null; objects: number | null; programs: number | null; fields: number | null; bytes: number | null } | null;
-  nircam: { fields: { field: string; mosaics: number | null; bytes: number | null; area_arcmin2: number | null }[]; mosaics: number | null; bytes: number | null; area_arcmin2: number | null } | null;
+  /** One entry per imaging instrument the release holds, in display order. */
+  imaging: ReleaseImagingSummary[];
   photometry: { catalogs: { field: string; catalog: string }[]; rows: number | null } | null;
 }
 
@@ -120,21 +139,24 @@ export function releaseSummary(components: unknown, counts: Record<string, unkno
         bytes: componentFacts(counts, 'nirspec').bytes,
       }
     : null;
-  const nircamFields = parsed
-    .filter((c) => c.kind === 'nircam')
-    .map((c) => {
-      const facts = componentFacts(counts, c.raw);
-      return { field: c.raw.slice(7), mosaics: facts.mosaics, bytes: facts.bytes, area_arcmin2: facts.area_arcmin2 };
-    })
-    .sort((a, b) => a.field.localeCompare(b.field));
-  const nircam = nircamFields.length > 0
-    ? {
-        fields: nircamFields,
-        mosaics: sumComplete(nircamFields.map((f) => f.mosaics)),
-        bytes: sumComplete(nircamFields.map((f) => f.bytes)),
-        area_arcmin2: sumComplete(nircamFields.map((f) => f.area_arcmin2)),
-      }
-    : null;
+  const imaging: ReleaseImagingSummary[] = [];
+  for (const instrument of sortImagingInstruments(parsed.flatMap((c) => (c.instrument ? [c.instrument] : [])))) {
+    const fields = parsed
+      .filter((c) => c.kind === 'imaging' && c.instrument === instrument)
+      .map((c) => {
+        const facts = componentFacts(counts, c.raw);
+        return { field: c.raw.slice(instrument.length + 1), mosaics: facts.mosaics, bytes: facts.bytes, area_arcmin2: facts.area_arcmin2 };
+      })
+      .sort((x, y) => x.field.localeCompare(y.field));
+    imaging.push({
+      instrument,
+      label: imagingInstrumentLabel(instrument),
+      fields,
+      mosaics: sumComplete(fields.map((f) => f.mosaics)),
+      bytes: sumComplete(fields.map((f) => f.bytes)),
+      area_arcmin2: sumComplete(fields.map((f) => f.area_arcmin2)),
+    });
+  }
   const catalogs = parsed
     .filter((c) => c.kind === 'photometry')
     .map((c) => {
@@ -142,7 +164,7 @@ export function releaseSummary(components: unknown, counts: Record<string, unkno
       return { field, catalog: catalog.join('/') };
     });
   const photometry = catalogs.length > 0 ? { catalogs, rows: releaseCount(counts, 'photometry') } : null;
-  return { nirspec, nircam, photometry };
+  return { nirspec, imaging, photometry };
 }
 
 function releaseYear(r: ReleaseCitationInput): string {

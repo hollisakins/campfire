@@ -23,11 +23,9 @@ import {
   type NircamFieldImagesResult,
 } from '@/lib/actions/nircam';
 import { getFitsglDatasets } from '@/lib/actions/map';
-import type {
-  NircamFieldCard,
-  NircamFieldSummary,
-  NircamProductRow,
-} from '@/lib/types';
+import { expmapPlotKey } from '@/lib/nircam-product-keys';
+import type { NircamFieldCard, NircamFieldSummary, NircamProductRow } from '@/lib/types';
+import { imagingInstrumentLabel, imagingTelescope, sortImagingInstruments } from '@/lib/imaging-instruments';
 import { LogIn, Loader2, ImageIcon, ExternalLink, Scissors } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
 
@@ -39,14 +37,19 @@ const formatVolume = (bytes: number): string => {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 };
 
-const formatCoverage = (s: NircamFieldSummary): string => {
-  if (s.coverage_area_deg2 != null && s.coverage_area_deg2 >= 0.05) {
-    return `${s.coverage_area_deg2.toFixed(2)} deg²`;
-  }
-  if (s.coverage_area_arcmin2 != null) {
-    return `${Math.round(s.coverage_area_arcmin2)} arcmin²`;
-  }
-  return '—';
+const formatArea = (arcmin2: number | null | undefined, deg2: number | null | undefined): string | null => {
+  if (deg2 != null && deg2 >= 0.05) return `${deg2.toFixed(2)} deg²`;
+  if (arcmin2 != null) return `${Math.round(arcmin2)} arcmin²`;
+  return null;
+};
+
+// One instrument's sky coverage of the field. NIRCam's is the summary's typed
+// pair (the `coverage` map carries the same numbers); another instrument's is
+// in the map only.
+const coverageOf = (s: NircamFieldSummary, instrument: string): string | null => {
+  const c = s.coverage?.[instrument];
+  if (c) return formatArea(c.area_arcmin2, c.area_deg2);
+  return instrument === 'nircam' ? formatArea(s.coverage_area_arcmin2, s.coverage_area_deg2) : null;
 };
 
 // NIRCam SW/LW split: short-wavelength filters sit below the ~2.4 µm channel
@@ -165,6 +168,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       const mosaicRows: NircamProductRow[] = (imagesRes.error ? [] : imagesRes.images).map(
         (img) => ({
           kind: 'mosaic',
+          instrument: img.instrument ?? 'nircam',
           field: img.field,
           filter: img.filter,
           tile: img.tile,
@@ -179,6 +183,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       const expmapRows: NircamProductRow[] = (expmapsRes.error ? [] : expmapsRes.expmaps).map(
         (e) => ({
           kind: 'expmap',
+          instrument: e.instrument,
           field: e.field,
           filter: e.filter,
           tile: null,
@@ -222,6 +227,8 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   const available = useMemo(() => {
     const mosaics = products.filter((p) => p.kind === 'mosaic');
     return {
+      // in the fixed instrument order (NIRCam first), not alphabetical
+      instruments: sortImagingInstruments(products.map((p) => p.instrument)) as string[],
       tiles: [...new Set(mosaics.map((p) => p.tile as string))].sort(tileSort),
       filters: [...new Set(products.map((p) => p.filter))].sort(),
       // Every product with a scale, not just mosaics — expmaps now carry the
@@ -249,7 +256,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
         <Breadcrumbs
           items={[
             { label: 'CAMPFIRE', href: '/' },
-            { label: 'NIRCam', href: readOnly ? `/nircam?dr=${encodeURIComponent(drTag as string)}` : '/nircam' },
+            { label: 'Imaging', href: readOnly ? `/imaging?dr=${encodeURIComponent(drTag as string)}` : '/imaging' },
             { label: field.toUpperCase() },
           ]}
           className="mb-6"
@@ -259,10 +266,10 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             <LogIn className="w-8 h-8 text-text-secondary" />
           </div>
           <h2 className="text-2xl font-semibold text-text-primary mb-2">
-            Sign in to view NIRCam images
+            Sign in to view images
           </h2>
           <p className="text-text-secondary mb-6 max-w-md">
-            Access to NIRCam imaging data requires authentication. Please sign in with your
+            Access to imaging data requires authentication. Please sign in with your
             CAMPFIRE account to browse and download images.
           </p>
           <SignInLink
@@ -277,15 +284,69 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   }
 
   const displayName = summary?.display_name ?? field.toUpperCase();
-  const channels = summary ? filterChannelSplit(summary.filters) : null;
+  // The instruments with mosaics of the field, in display order (NIRCam
+  // first). With one instrument the page names it and has no instrument axis;
+  // with several, each row that differs by instrument says which.
+  const instruments = sortImagingInstruments(summary?.instruments ?? ['nircam']) as string[];
+  const single = instruments.length === 1 ? instruments[0] : null;
+  const tagOf = (inst: string) => (single ? '' : ` (${imagingInstrumentLabel(inst)})`);
+  // Filters per instrument, from the product rows (the summary's list is the
+  // union, which is the one instrument's when there is one).
+  const filtersOf = (inst: string) =>
+    single && summary
+      ? summary.filters
+      : [...new Set(products.filter((p) => p.instrument === inst).map((p) => p.filter))].sort();
+  // The SW / LW split is NIRCam's.
+  const channels = single === 'nircam' && summary && summary.filters.length > 0
+    ? filterChannelSplit(summary.filters)
+    : null;
+  // The exposure-map panel: one tab per (instrument, filter); with several
+  // instruments, each one's tabs sit under its name.
+  const expmapTabs = instruments.flatMap((inst) =>
+    filtersOf(inst).map((f) => ({
+      key: expmapPlotKey(inst, f),
+      label: f.toUpperCase(),
+      group: single ? undefined : imagingInstrumentLabel(inst),
+    })));
+  // Under a release the panel shows only when the release holds a plot.
+  const showExpmaps = expmapTabs.length > 0
+    && (!readOnly || Object.keys(fieldImages.expmapPlots).length > 0);
+  // Sky coverage per instrument (each has its own exposures and footprint).
+  const coverageRows: [string, React.ReactNode][] = summary
+    ? instruments.map((inst): [string, React.ReactNode] => [
+        `Sky coverage${tagOf(inst)}`, coverageOf(summary, inst) ?? '—',
+      ])
+    : [];
   const namedEpochs = summary ? summary.epochs.filter((e) => e !== '') : [];
+  const provenanceRows: [string, React.ReactNode][] = [];
+  if (summary) {
+    const byInstrument = summary.provenance_by_instrument
+      ?? { nircam: { cfpipe_version: summary.cfpipe_version, jwst_version: summary.jwst_version, crds_context: summary.crds_context } };
+    for (const inst of instruments) {
+      const p = byInstrument[inst];
+      if (!p) continue;
+      const tag = tagOf(inst);
+      if (p.cfpipe_version) {
+        provenanceRows.push([`Pipeline${tag}`,
+          <span key={`cfp-${inst}`} className="font-mono text-xs break-all">cfpipe {p.cfpipe_version}</span>]);
+      }
+      if (p.jwst_version) {
+        provenanceRows.push([imagingTelescope(inst) === 'JWST' ? `jwst${tag}` : `Calibration software${tag}`,
+          <span key={`cal-${inst}`} className="font-mono text-xs">{p.jwst_version}</span>]);
+      }
+      if (p.crds_context) {
+        provenanceRows.push([`CRDS context${tag}`,
+          <span key={`crds-${inst}`} className="font-mono text-xs">{p.crds_context}</span>]);
+      }
+    }
+  }
 
   return (
     <div className="container mx-auto px-4 py-8">
       <Breadcrumbs
         items={[
           { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRCam', href: readOnly ? `/nircam?dr=${encodeURIComponent(drTag as string)}` : '/nircam' },
+          { label: 'Imaging', href: readOnly ? `/imaging?dr=${encodeURIComponent(drTag as string)}` : '/imaging' },
           { label: displayName },
         ]}
         className="mb-6"
@@ -316,10 +377,10 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
         <div className="text-center py-16 bg-card border border-border rounded-lg">
           <ImageIcon className="w-12 h-12 text-text-secondary mx-auto mb-4" />
           <p className="text-text-secondary">
-            No NIRCam data available for “{field}”.
+            No imaging data available for “{field}”.
           </p>
           <DrLink
-            href="/nircam"
+            href="/imaging"
             className="inline-block mt-3 text-sm text-primary hover:text-primary-hover hover:underline"
           >
             ← All fields
@@ -332,34 +393,38 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
           {/* Field header + map bridge */}
           <div className="flex items-start gap-4 flex-wrap mb-6">
             <h1 className="text-2xl font-bold text-text-primary">
-              {displayName} NIRCam Imaging
+              {displayName} {single ? `${imagingInstrumentLabel(single)} Imaging` : 'Imaging'}
             </h1>
             <div className="flex-1" />
             {!readOnly && (
               <div className="flex items-center gap-2">
                 {hasCutouts && (
                   <Link
-                    href={`/nircam/${encodeURIComponent(field)}/cutouts`}
+                    href={`/imaging/${encodeURIComponent(field)}/cutouts`}
                     className="inline-flex items-center gap-2 px-4 py-2 bg-surface-2 border border-border-strong text-text-primary rounded-lg text-sm font-medium hover:bg-card-hover transition-colors"
                   >
                     <Scissors className="w-3.5 h-3.5" />
                     Cutouts
                   </Link>
                 )}
-                <Link
-                  href={`/map?field=${encodeURIComponent(field)}`}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors"
-                >
-                  Open field in Map
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
+                {/* A field with NIRCam always had the link; a field without
+                    it gets one once its bands are in a map dataset. */}
+                {(instruments.includes('nircam') || viewableFilters.size > 0) && (
+                  <Link
+                    href={`/map?field=${encodeURIComponent(field)}`}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors"
+                  >
+                    Open field in Map
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                )}
               </div>
             )}
           </div>
 
           {/* Field overview: metadata + exposure-map browser */}
           <div className="bg-card border border-border rounded-xl p-5 mb-7">
-            <div className={readOnly && Object.keys(fieldImages.expmapPlots).length === 0 ? '' : 'grid gap-6 md:grid-cols-[2fr_3fr]'}>
+            <div className={showExpmaps ? 'grid gap-6 md:grid-cols-[2fr_3fr]' : ''}>
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-text-tertiary mb-3">
                   Field overview
@@ -367,9 +432,19 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                 <div className="text-[13px]">
                   {(
                     [
+                      ...(single
+                        ? []
+                        : [['Instruments', instruments.map(imagingInstrumentLabel).join(' · ')]]),
                       [
                         'Filters',
-                        channels ? (
+                        !single ? (
+                          <>
+                            {instruments.reduce((n, i) => n + filtersOf(i).length, 0)}{' '}
+                            <span className="text-text-tertiary">
+                              ({instruments.map((i) => `${imagingInstrumentLabel(i)} ${filtersOf(i).length}`).join(' · ')})
+                            </span>
+                          </>
+                        ) : channels ? (
                           <>
                             {summary.filters.length}{' '}
                             <span className="text-text-tertiary">
@@ -401,36 +476,13 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                           : 'full field',
                       ],
                       ['Mosaic files', summary.n_files.toLocaleString()],
-                      ['Sky coverage', formatCoverage(summary)],
+                      ...coverageRows,
                       ['Data volume', formatVolume(summary.total_bytes)],
                       // Reduction provenance (latest published deployment)
                       ...(summary.last_updated
                         ? [['Last reduced', summary.last_updated.slice(0, 10)]]
                         : []),
-                      ...(summary.cfpipe_version
-                        ? [[
-                            'Pipeline',
-                            <span key="cfp" className="font-mono text-xs break-all">
-                              cfpipe {summary.cfpipe_version}
-                            </span>,
-                          ]]
-                        : []),
-                      ...(summary.jwst_version
-                        ? [[
-                            'jwst',
-                            <span key="jwst" className="font-mono text-xs">
-                              {summary.jwst_version}
-                            </span>,
-                          ]]
-                        : []),
-                      ...(summary.crds_context
-                        ? [[
-                            'CRDS context',
-                            <span key="crds" className="font-mono text-xs">
-                              {summary.crds_context}
-                            </span>,
-                          ]]
-                        : []),
+                      ...provenanceRows,
                     ] as [string, React.ReactNode][]
                   ).map(([k, v], i, arr) => (
                     <div
@@ -446,9 +498,9 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                 </div>
               </div>
 
-              {(!readOnly || Object.keys(fieldImages.expmapPlots).length > 0) && (
+              {showExpmaps && (
                 <ExpmapBrowser
-                  filters={summary.filters}
+                  tabs={expmapTabs}
                   expmapPlots={fieldImages.expmapPlots}
                 />
               )}
@@ -468,6 +520,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
               filterState={filters}
               onFiltersChange={setFilters}
               hideFieldFacet
+              availableInstruments={available.instruments}
               availableTiles={available.tiles}
               availableFilters={available.filters}
               availablePixelScales={available.pixel_scales}
