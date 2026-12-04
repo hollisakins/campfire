@@ -5,7 +5,9 @@ that serves the portal and API hostnames (`.env`: WEB_HOST, API_HOST) runs from
 here with Docker Compose. If you are on the VM, read `README.md` here first; the
 repo-wide `AGENTS.md` describes the application, not the host. If you are
 editing these files from a laptop checkout, they reach the VM through its git
-checkout, which `scripts/deploy.sh` moves to a commit on `main`.
+checkout, which `scripts/deploy.sh` moves to a commit on `main`. Changes reach
+`main` through a release from `dev`; merging into `dev` deploys staging first
+(`README.md`, "Staging").
 
 ## Layout
 

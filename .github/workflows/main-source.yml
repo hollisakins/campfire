@@ -1,0 +1,33 @@
+name: main-source
+
+# Required check on `main`: a PR into `main` must come from `dev` (a release)
+# or from a `hotfix/*` branch, in this repository. Feature PRs target `dev`.
+# `edited` re-runs the check when a PR's base branch is changed.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  main-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the head branch
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$HEAD_REPO" != "$THIS_REPO" ]]; then
+            echo "::error::PRs into main come only from branches of $THIS_REPO (this one is from $HEAD_REPO). Target dev instead."
+            exit 1
+          fi
+          case "$HEAD_REF" in
+            dev|hotfix/*) echo "ok: $HEAD_REF -> main" ;;
+            *)
+              echo "::error::PRs into main come only from dev (a release) or hotfix/* branches; '$HEAD_REF' should target dev. Change the base branch to dev."
+              exit 1 ;;
+          esac
