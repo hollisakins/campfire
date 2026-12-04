@@ -391,7 +391,7 @@ _PIXEL_STEPS = ('CFP_DET1', 'CFP_JACK', 'CFP_PERS', 'CFP_WISP', 'CFP_IMG2',
                 'CFP_EDGE', 'CFP_BKG')
 # Optional steps that also change the pixels. They enter the fingerprint only
 # when they have run, so exposures without them keep the fingerprint they had.
-_OPTIONAL_PIXEL_STEPS = ('CFP_DIAG',)
+_OPTIONAL_PIXEL_STEPS = ('CFP_DIAG', 'CFP_SBKG')
 
 
 def _detect_fingerprint(header, detect_cfg):

@@ -1,10 +1,11 @@
 # pipeline/ — `campfire-pipeline` (`cfpipe`)
 
-JWST reduction for NIRSpec MSA spectroscopy (`campfire_pipeline/nirspec/`) and NIRCam imaging (`campfire_pipeline/nircam/`), with shared code in `common/`. The pipeline code runs locally and doesn't talk to the cloud: it reads and writes `$CAMPFIRE_ROOT`. Its products are published separately by the `campfire` CLI (`python/`). Usage, the data-directory layout and the package structure are in `README.md`.
+JWST reduction for NIRSpec MSA spectroscopy (`campfire_pipeline/nirspec/`), NIRCam imaging (`campfire_pipeline/nircam/`) and MIRI imaging (`campfire_pipeline/miri/`), with shared code in `common/` and, for the imaging instruments, `imaging/`. The pipeline code runs locally and doesn't talk to the cloud: it reads and writes `$CAMPFIRE_ROOT`. Its products are published separately by the `campfire` CLI (`python/`). Usage, the data-directory layout and the package structure are in `README.md`.
 
 ```bash
 cfpipe nirspec run --obs <obs_name> --all --processes 4
 cfpipe nircam run --field <field_name> --all --processes 4
+cfpipe miri run --field <field_name> --all --processes 8
 cfpipe download --program 6585 --instrument nirspec
 cfpipe config > my_config.toml          # export the defaults
 pytest pipeline/tests -q
@@ -20,6 +21,8 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 - `[environment].CRDS_CONTEXT` in `config_default.toml` is the canonical CRDS context for the release. Changing it is always a **Calibration** change (MINOR).
 
 ## Rules
+
+**MIRI reuses NIRCam's align and combine; change them with both in mind.** `cfpipe miri` runs `nircam.orchestrate.run_align` / `run_combine` on a `MiriField`, one filter at a time with settings scaled to the PSF (`miri/orchestrate.py`). Code under `nircam/` that those phases reach must follow `field.instrument` and the field's keyset (`cfp.MIRI`), not assume NIRCam: detector names, array shape, `[nircam.*]` config. MIRI settings are `[miri.*]`, per field `[<field>.miri.<step>]`.
 
 **Tests use the current model.** When a reference table or model is superseded, update the test to the current one and restate what it checks. Don't pin a failing test to the old table.
 

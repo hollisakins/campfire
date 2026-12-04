@@ -1497,7 +1497,10 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
         'tile'::"text", 'photometry_pz'::"text",
         'nirspec_manual_mask'::"text", 'nirspec_stuck_shutters'::"text",
         'nirspec_bkg_override'::"text", 'nircam_mask'::"text", 'nircam_astrom_cat'::"text",
-        'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text"
+        'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text",
+        'miri_exposure'::"text", 'miri_exposure_preview'::"text", 'miri_exposure_full'::"text",
+        'miri_mosaic'::"text", 'miri_mosaic_thumbnail'::"text", 'miri_mosaic_quicklook'::"text",
+        'miri_mask'::"text", 'miri_superbg'::"text"
     ])))
 );
 

@@ -142,3 +142,27 @@
             f444w = [0.0, 0.4, 0.0]
             f356w = [0.4, 0.2, 0.0]
             f150w = [0.0, 0.4, 1.0]
+
+
+    # MIRI imaging of the same field (cfpipe miri). Filters, files and step
+    # overrides sit under `miri`; the tangent point and tiles above are shared.
+    [example_cosmos.miri]
+        filters = ['f770w', 'f1800w']
+        files = ['jw01727*']
+        # skip = ['jw01727001001_02101_00001*']
+        # Exposures of other fields taken within a few days, used only to
+        # build the super-background (found with `cfpipe miri auxiliary`).
+        # auxiliary = ['jw02732002*']
+
+        # [example_cosmos.miri.edge]
+        #     rows = 16
+
+        # [example_cosmos.miri.align]
+        #     enabled = true
+        #     absolute = "example_cosmos_gaia.ecsv"
+        #     # a reference catalog for one filter only
+        #     [example_cosmos.miri.align.reference_by_filter]
+        #         f1800w = "example_cosmos_f770w.ecsv"
+        #     # a filter that takes another filter's per-visit corrections
+        #     [example_cosmos.miri.align.borrow]
+        #         f2550w = "f770w"

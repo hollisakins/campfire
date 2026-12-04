@@ -170,6 +170,18 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(".fits"):
                 return ParsedKey("nircam_exposure", scope, fname)
 
+    if tree == "products" and len(seg) == 5 and seg[1] == "miri":
+        # the NIRCam filter-directory dispatch, under the MIRI product names
+        fname = seg[4]
+        scope = Scope(field=seg[2], filt=seg[3])
+        ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
+        if ptype:
+            return ParsedKey("miri_" + ptype.removeprefix("nircam_"), scope, fname)
+        if fname.startswith("mosaic"):
+            return ParsedKey("miri_mosaic", scope, _plain_filename("miri_mosaic", fname))
+        if fname.endswith(".fits"):
+            return ParsedKey("miri_exposure", scope, fname)
+
     if tree == "reference" and len(seg) >= 4 and seg[1] == "nirspec":
         obs = seg[2]
         fname = seg[-1]
@@ -197,6 +209,12 @@ def parse_relpath(relpath: str) -> ParsedKey:
                 return ParsedKey("nircam_astrom_cat", Scope(field=field), fname)
             if kind == "bad_pixels":
                 return ParsedKey("nircam_bad_pixel", Scope(field=field), fname)
+
+    if tree == "reference" and len(seg) >= 5 and seg[1] == "miri":
+        if seg[3] == "masks":
+            return ParsedKey("miri_mask", Scope(field=seg[2]), seg[-1])
+        if seg[3] == "superbg":
+            return ParsedKey("miri_superbg", Scope(field=seg[2]), seg[-1])
 
     if tree == "tiles" and len(seg) == 6 and seg[5].endswith(".png"):
         return ParsedKey(

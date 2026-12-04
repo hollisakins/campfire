@@ -55,9 +55,11 @@ def main():
 
 from campfire_pipeline.nirspec.cli import main as nirspec_cli
 from campfire_pipeline.nircam.cli import main as nircam_cli
+from campfire_pipeline.miri.cli import main as miri_cli
 
 main.add_command(nirspec_cli, 'nirspec')
 main.add_command(nircam_cli, 'nircam')
+main.add_command(miri_cli, 'miri')
 
 
 # ---------------------------------------------------------------------------
