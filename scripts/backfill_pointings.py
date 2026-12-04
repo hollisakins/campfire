@@ -139,26 +139,33 @@ def read_remote_headers(s3, bucket: str, key: str) -> tuple[fits.Header, fits.He
         size *= 4
 
 
-def local_headers(obs_dir: Path) -> dict:
-    reps = plan_header_reads(p.name for p in obs_dir.glob('*.fits') if CANONICAL_RE.search(p.name))
+def local_reads(obs_dir: Path) -> dict:
+    if not obs_dir.is_dir():
+        return {}
+    return plan_header_reads(p.name for p in obs_dir.glob('*.fits') if CANONICAL_RE.search(p.name))
+
+
+def local_headers(obs_dir: Path, reps: dict) -> dict:
     return {k: (fits.getheader(obs_dir / n, 0), fits.getheader(obs_dir / n, 1))
             for k, n in reps.items()}
 
 
-def remote_headers(sb, s3, bucket: str, name: str, workers: int) -> dict:
-    keys = fetch_canonical_keys(sb, name)
+def remote_headers(s3, bucket: str, name: str, keys: dict, workers: int) -> dict | None:
+    """Headers of every deployed exposure, or None if any read failed: a
+    rebuild from the rest would drop exposures from the written pointings."""
     reps = plan_header_reads(keys)
 
     def one(item):
         k, fname = item
         try:
             return k, read_remote_headers(s3, bucket, keys[fname])
-        except Exception as e:  # report and rebuild from the rest
+        except Exception as e:
             print(f'  {name}: {fname}: {e}', file=sys.stderr)
             return k, None
 
     with ThreadPoolExecutor(workers) as pool:
-        return {k: h for k, h in pool.map(one, reps.items()) if h is not None}
+        got = dict(pool.map(one, reps.items()))
+    return None if any(h is None for h in got.values()) else got
 
 
 class MetafileCache:
@@ -234,7 +241,7 @@ def main() -> int:
     metafiles = MetafileCache(cache_dir, os.environ.get('MAST_API_TOKEN'), workers=4)
 
     changed: dict[str, tuple] = {}
-    unchanged, undeployed, missing, unfolded = [], [], [], []
+    unchanged, undeployed, missing, unfolded, failed = [], [], [], [], []
     n_geom = 0
     print(f'{"observation":<36} {"source":<6} {"deployed":>8} {"rebuilt":>7}  change')
     for name, old in sorted(deployed.items()):
@@ -243,8 +250,18 @@ def main() -> int:
             continue
         field = (observations.get(name) or {}).get('field', '')
         obs_dir = dir_for('nirspec_spec', Scope(obs=name))
-        local = obs_dir.is_dir() and any(CANONICAL_RE.search(p.name) for p in obs_dir.glob('*.fits'))
-        headers = local_headers(obs_dir) if local else remote_headers(sb, s3, bcfg.bucket, name, args.workers)
+        # Local files only when they cover every deployed exposure; otherwise
+        # a partial download would overwrite the full set with a subset.
+        keys = fetch_canonical_keys(sb, name)
+        local_reps = local_reads(obs_dir)
+        local = bool(local_reps) and set(plan_header_reads(keys)) <= set(local_reps)
+        if local:
+            headers = local_headers(obs_dir, local_reps)
+        else:
+            headers = remote_headers(s3, bcfg.bucket, name, keys, args.workers)
+            if headers is None:
+                failed.append(name)
+                continue
         if not headers:
             missing.append(name)
             continue
@@ -277,6 +294,9 @@ def main() -> int:
               + ', '.join(unfolded))
     if missing:
         print(f'{len(missing)} could not be rebuilt (no canonical files found): ' + ', '.join(missing))
+    if failed:
+        print(f'{len(failed)} skipped, left as deployed (a header read failed; rerun them): '
+              + ', '.join(failed))
     print(f'metafiles cached in {cache_dir}')
 
     if not args.apply:

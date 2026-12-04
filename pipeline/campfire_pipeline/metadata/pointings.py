@@ -173,7 +173,7 @@ def pointings_table_from_headers(obs_name, field, headers, masks):
         msametid = min(e['msametid'] for e in exps)
         ra_center = float(np.mean([e['ra_ref'] for e in exps]))
         dec_center = float(np.mean([e['dec_ref'] for e in exps]))
-        pa_aper = float(np.mean([e['pa_aper'] for e in exps]))
+        pa_aper = _mean_angle([e['pa_aper'] for e in exps])
 
         # Each (visit, exp_spec, exp_num) is one MSA exposure; the two
         # detectors (nrs1, nrs2) record the same exposure simultaneously,
@@ -245,6 +245,19 @@ _SAME_MASK_TOL_ARCSEC = 1.0
 _SAME_MASK_TOL_PA_DEG = 0.5
 
 
+def _mean_angle(angles):
+    """Mean of position angles in degrees, in [0, 360).
+
+    Angles that straddle 0 (359.9 and 0.1, which ``same_mask`` treats as one
+    pointing) average to 0.0, not 180. Angles that don't straddle it get the
+    plain mean, so their values are unchanged.
+    """
+    a = np.asarray(angles, dtype=float) % 360
+    if a.max() - a.min() <= 180:
+        return float(np.mean(a))
+    return float(np.mean(np.where(a > 180, a - 360, a)) % 360)
+
+
 def _group_pointings(exposures, masks):
     """Group exposures into pointings: one list of exposures per pointing.
 
@@ -260,7 +273,7 @@ def _group_pointings(exposures, masks):
         return (masks.get((exps[0]['visit_id'], exps[0]['msametid'])),
                 float(np.mean([e['ra_ref'] for e in exps])),
                 float(np.mean([e['dec_ref'] for e in exps])),
-                float(np.mean([e['pa_aper'] for e in exps])))
+                _mean_angle([e['pa_aper'] for e in exps]))
 
     def same_mask(x, y):
         (mx, rx, dx, px), (my, ry, dy, py) = x, y
