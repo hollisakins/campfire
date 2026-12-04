@@ -474,6 +474,44 @@
       "tree_class": "cloud-backed-product"
     },
     {
+      "product_type": "miri_expmap",
+      "scope": {
+        "field": "goodss",
+        "filt": "f770w"
+      },
+      "filename": "expmap_goodss_f770w.fits",
+      "relpath": "products/miri/goodss/f770w/expmap_goodss_f770w.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/miri/goodss/f770w/expmap_goodss_f770w.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "miri_expmap_plot",
+      "scope": {
+        "field": "goodss",
+        "filt": "f770w"
+      },
+      "filename": "expmap_goodss_f770w.png",
+      "relpath": "products/miri/goodss/f770w/expmap_goodss_f770w.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/miri/goodss/f770w/expmap_goodss_f770w.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "miri_layout",
+      "scope": {
+        "field": "goodss"
+      },
+      "filename": "goodss_layout.png",
+      "relpath": "products/miri/goodss/goodss_layout.png",
+      "key_legacy": null,
+      "key_canonical": "data/products/miri/goodss/goodss_layout.png",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
       "product_type": "miri_mask",
       "scope": {
         "field": "goodss"

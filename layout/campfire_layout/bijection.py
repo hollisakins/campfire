@@ -170,6 +170,10 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(".fits"):
                 return ParsedKey("nircam_exposure", scope, fname)
 
+    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+            and seg[3].endswith("_layout.png")):
+        return ParsedKey("miri_layout", Scope(field=seg[2]), seg[3])
+
     if tree == "products" and len(seg) == 5 and seg[1] == "miri":
         # the NIRCam filter-directory dispatch, under the MIRI product names
         fname = seg[4]
@@ -179,6 +183,10 @@ def parse_relpath(relpath: str) -> ParsedKey:
             return ParsedKey("miri_" + ptype.removeprefix("nircam_"), scope, fname)
         if fname.startswith("mosaic"):
             return ParsedKey("miri_mosaic", scope, _plain_filename("miri_mosaic", fname))
+        if fname.startswith("expmap"):
+            return ParsedKey(
+                "miri_expmap_plot" if fname.endswith(".png") else "miri_expmap",
+                scope, fname)
         if fname.endswith(".fits"):
             return ParsedKey("miri_exposure", scope, fname)
 

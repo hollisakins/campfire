@@ -104,6 +104,7 @@ IMAGING = Modality("imaging", "im", {
     "miri": {
         "mosaics": ProductKind(("miri_mosaic",), final=True),
         "exposures": ProductKind(("miri_exposure",)),
+        "expmaps": ProductKind(("miri_expmap",)),
     },
 })
 

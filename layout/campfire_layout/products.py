@@ -100,6 +100,10 @@ def _nircam_field_dir(s: Scope) -> str:
     return f"nircam/{s.field}"
 
 
+def _miri_field_dir(s: Scope) -> str:
+    return f"miri/{s.field}"
+
+
 def _miri_field_filter_dir(s: Scope) -> str:
     return f"miri/{s.field}/{s.filt}"
 
@@ -293,6 +297,21 @@ _register(ProductSpec(
     name="miri_mosaic_quicklook", instrument=MI, tree="products", bucket="data",
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_miri_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_expmap", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_expmap_plot", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_layout", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",), subdir=_miri_field_dir,
+    suffix="_layout.png", legacy_prefix=None,
 ))
 
 # --- Map tiles (separate 'tiles' bucket, scheme-invariant, stays on R2) ---------

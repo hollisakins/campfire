@@ -47,3 +47,16 @@ describe('imaging instruments', () => {
     }
   });
 });
+
+describe('filter order', () => {
+  it('is by wavelength, not by name', async () => {
+    const { compareFilters, filterWavelengthNm } = await import('./imaging-instruments');
+    expect(['f1000w', 'f1800w', 'f770w', 'f1500w'].sort((a, b) => compareFilters(a, b, 'miri')))
+      .toEqual(['f770w', 'f1000w', 'f1500w', 'f1800w']);
+    expect(['f444w', 'f090w', 'f115w', 'f410m'].sort((a, b) => compareFilters(a, b, 'nircam')))
+      .toEqual(['f090w', 'f115w', 'f410m', 'f444w']);
+    expect(filterWavelengthNm('f814w', 'acswfc')).toBe(814);
+    expect(filterWavelengthNm('f160w', 'wfc3ir')).toBe(1600);
+    expect(['clear', 'f770w'].sort((a, b) => compareFilters(a, b))).toEqual(['f770w', 'clear']);
+  });
+});
