@@ -13,17 +13,22 @@
 #   2. stop staging, empty its data directory (through the db service's own
 #      mount, so no other path can be hit), start a fresh cluster
 #   3. dev_restore (scripts/lib.sh): grants identical to production
-#   4. verify: row counts, the signup trigger, and the schema/ACL fingerprint
+#   4. catch up to production: apply the migrations in the PRODUCTION
+#      checkout (it sits at the deployed sha, so it holds exactly what
+#      production has applied), so a migration deployed after the dump was
+#      taken is on the copy too
+#   5. verify: row counts, the signup trigger, and the schema/ACL fingerprint
 #      equal to production's (read-only query on campfire-db); a mismatch
 #      leaves staging DOWN, because the copy would not behave like production
-#   5. apply dev's pending migrations (a failure here is reported, staging
+#   6. apply dev's pending migrations (a failure here is reported, staging
 #      still starts: this is the early warning before the next release)
-#   6. deactivate every pg_cron job, ANALYZE, start the rest of the stack
+#   7. deactivate every pg_cron job, ANALYZE, start the rest of the stack
 # Pings $HEALTHCHECK_PING_URL_DEV_REFRESH (dev.env) on success, /fail otherwise.
 #
-# The fingerprint compares the 03:40 dump with production at refresh time: a
-# production migration deployed in between shows up as a mismatch (a false
-# alarm; re-run by hand).
+# Step 4 is why the refresh can run at any hour: without it, any production
+# deploy carrying a migration between the 03:40 dump and the refresh made the
+# fingerprint differ (2026-12-04, #751). A production deploy landing DURING a
+# refresh can still do that; re-run.
 set -eEuo pipefail
 
 main() {
@@ -79,7 +84,14 @@ main() {
   dev_restore "$DB" "/backups/${dump}" > "${DEV_ROOT}/last-restore.log" 2>&1
   log "restored in $(( SECONDS - t0 )) s (log: ${DEV_ROOT}/last-restore.log)"
 
-  # 4. Verify.
+  # 4. Catch up to production's applied migrations (from its checkout).
+  local DB_URL="postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:${DEV_POSTGRES_PORT}/postgres?sslmode=disable"
+  ( cd "$PROD_REPO" && npx -y "supabase@${SUPABASE_CLI_VERSION}" db push --db-url "$DB_URL" --yes ) \
+    > "${DEV_ROOT}/last-catchup.log" 2>&1 \
+    || fail "production's migrations did not apply to the copy (${DEV_ROOT}/last-catchup.log)"
+  log "caught up to production's migrations at $(git -C "$PROD_REPO" rev-parse --short HEAD)"
+
+  # 5. Verify.
   local spectra users trigger
   spectra="$(q 'select count(*) from public.spectra')"
   users="$(q 'select count(*) from auth.users')"
@@ -91,15 +103,14 @@ main() {
   fi
   log "fingerprint identical to production; spectra=${spectra} users=${users}"
 
-  # 5. dev's pending migrations, from the deployed staging checkout.
-  local DB_URL="postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:${DEV_POSTGRES_PORT}/postgres?sslmode=disable"
+  # 6. dev's pending migrations, from the deployed staging checkout.
   if ! ( cd "$REPO_DEV" && npx -y "supabase@${SUPABASE_CLI_VERSION}" db push --db-url "$DB_URL" --yes ) \
         > "${DEV_ROOT}/last-migrations.log" 2>&1; then
     MIGRATION_ERROR="dev's migrations failed on production data at $(git -C "$REPO_DEV" rev-parse --short HEAD) (${DEV_ROOT}/last-migrations.log)"
     log "$MIGRATION_ERROR"
   fi
 
-  # 6. No scheduled jobs on staging; statistics; the rest of the stack.
+  # 7. No scheduled jobs on staging; statistics; the rest of the stack.
   q "update cron.job set active = false" >/dev/null
   [[ "$(q 'select count(*) from cron.job where active')" == "0" ]] || fail "pg_cron jobs still active"
   q "analyze" >/dev/null

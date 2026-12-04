@@ -72,7 +72,7 @@ done
 #    the fingerprint.
 for f in "${OPS}/scripts/deploy-dev.sh" "${OPS}/scripts/dev-refresh.sh"; do
   n="$(basename "$f")"
-  if code "$f" | grep -nE '\bgit -C|\bgit (fetch|checkout|reset|clean|pull|switch)' | grep -v 'REPO_DEV'; then bad "${n}: a git command not on \$REPO_DEV"; else ok "${n}: git only on \$REPO_DEV"; fi
+  if code "$f" | grep -nE '\bgit (-C "?[^ ]+"? )?(fetch|checkout|reset|clean|pull|switch|merge|commit|stash)\b' | grep -v 'REPO_DEV'; then bad "${n}: a git command that moves a checkout other than \$REPO_DEV"; else ok "${n}: only \$REPO_DEV is moved"; fi
   if code "$f" | grep -n 'docker compose' | grep -v -- '-p campfire-dev'; then bad "${n}: docker compose without -p campfire-dev"; else ok "${n}: compose only on campfire-dev"; fi
   if code "$f" | grep -nE "$PROD_NAMES" | grep -v 'fingerprint campfire-db'; then
     bad "${n}: names a production container"
