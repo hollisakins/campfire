@@ -28,6 +28,8 @@ Release procedure: edit the `## Unreleased` section below, then run
 
 ## Unreleased
 
+## v1.0.5 — 2026-12-04
+
 ### Calibration
 - **The per-exposure bkg source mask uses seeded detection by default**
   (`[nircam.bkg.mask].tier_seed_nsigma = [1.5, 1.5, 1.5, 1.5]`, was `[]`).
