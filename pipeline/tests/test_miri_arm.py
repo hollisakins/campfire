@@ -329,4 +329,7 @@ def test_superbg_group_recovers_pattern_and_warm_pixels():
     assert np.std(resid[sky]) < 1.15                    # was 3.2 with pattern
     assert out['warm'][:, 500, 700].all()
     assert out['warm'][0].sum() < 0.002 * region.sum()
+    stack, warm, members, coverage = out['stacks'][0]
+    assert len(members) == n and coverage[region].max() <= n
+    assert not out['short'].any()
     assert out['srcmask'][:, region].mean() < 0.2       # noise is not masked

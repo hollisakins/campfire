@@ -13,17 +13,24 @@ For the exposure being corrected:
 
 1. each donor is masked (sources, bad pixels) and set to zero median;
 2. the template is the median of the donors, leaving the exposure itself out
-   so its own sources cannot subtract themselves. Donors are the other
-   exposures of its *epoch* (:func:`epoch_labels`): the pattern drifts over
-   weeks, so exposures taken a month apart do not share one. An epoch with
-   fewer than ``min_pool`` exposures borrows every exposure of the filter;
+   so its own sources cannot subtract themselves. Donors are the exposures
+   nearest in time to its visit (:func:`visit_pools`), because the pattern
+   changes over days: on PRIMER-COSMOS (F770W, F1800W) two visits up to about
+   6 days apart differ no more than two taken the same day, visits 6-10 days
+   apart can differ ten times more beside the imager's notch, and visits
+   months apart differ 10-30 times more over the whole detector, whatever
+   their background levels. A visit with fewer than ``min_pool`` exposures
+   inside the limits takes the nearest ``min_pool`` regardless, and nothing
+   else is done for it: on the two isolated visits of SMILES, adding the
+   two-scale term below to make up for the distant donors left the mosaic
+   3-8% noisier there in every filter tested (F560W to F1800W);
 3. optionally a *two-scale* term is added (:func:`two_scale_term`): the fine
    structure of the exposure's own visit. At F2100W and F2550W the pattern
    already differs between visits hours apart (measured on SMILES: an
    all-visits template leaves 1.7-2.4x the ideal pixel noise, the visit's own
    three other dithers 1.0x), but a template of three dithers alone subtracts
    extended sources. Taking only scales below ``highpass`` pixels from the
-   visit and everything larger from the epoch keeps the noise gain at under
+   visit and everything larger from the pool keeps the noise gain at under
    3% flux loss for a 2.5" source.
 
 The template is additive: it is subtracted as is, and the exposure's own level
@@ -52,20 +59,6 @@ def _nanmedian(a):
         return np.nanmedian(a, axis=0)
 
 
-def epoch_labels(mjd, gap_days):
-    """Group exposures into epochs: a new one starts after a gap in time.
-
-    Returns an integer label per exposure, in the order given (the exposures
-    need not be sorted).
-    """
-    mjd = np.asarray(mjd, float)
-    order = np.argsort(mjd, kind='stable')
-    step = np.concatenate([[0], np.cumsum(np.diff(mjd[order]) > gap_days)])
-    out = np.empty(len(mjd), int)
-    out[order] = step
-    return out
-
-
 def zero_median_stack(sci, usable):
     """``sci`` with unusable pixels set to NaN and each frame's median removed.
 
@@ -82,47 +75,69 @@ def zero_median_stack(sci, usable):
     return z, levels
 
 
-def donor_pools(epoch, min_pool):
-    """For each exposure, the indices of its donors (itself included).
+def visit_pools(mjd, visit, levels, *, max_days=5.0, level_tolerance=None,
+                max_pool=48, min_pool=12):
+    """The donor pool of each visit: the exposures nearest to it in time.
 
-    The pool is the exposure's epoch; an epoch smaller than ``min_pool``
-    borrows every exposure. Returns ``(pools, small)`` where ``small[i]`` says
-    the exposure's own epoch was too small.
+    One pool per visit, so the exposures of a visit share their donors (each
+    leaves only itself out). A visit's own exposures always belong to its
+    pool. The others are the exposures within ``max_days`` of the visit's mean
+    time whose level is within ``level_tolerance`` (a fraction) of the visit's
+    median level, nearest first, up to ``max_pool`` in all. ``level_tolerance``
+    of None, or a visit whose level is not positive or not known (NaN),
+    applies no level limit; an exposure of unknown level passes it. It is off
+    by default: within a field the level adds nothing once time is limited,
+    and at F560W, where the level varies most (35% across SMILES), a 10%
+    tolerance emptied the pool of a visit that had enough exposures in time.
+
+    A pool that comes out smaller than ``min_pool`` is filled with the nearest
+    exposures in time whatever their distance or level, and marked short.
+
+    Returns ``(pools, short)``: ``pools`` maps each visit to the sorted
+    indices of its pool, ``short`` maps it to whether the limits were broken.
     """
-    epoch = np.asarray(epoch)
-    everyone = np.arange(len(epoch))
-    pools, small = [], np.zeros(len(epoch), bool)
-    for i in everyone:
-        pool = np.where(epoch == epoch[i])[0]
-        if len(pool) < min_pool:
-            small[i] = True
-            pool = everyone
-        pools.append(pool)
-    return pools, small
+    mjd = np.asarray(mjd, float)
+    visit = np.asarray(visit)
+    levels = np.asarray(levels, float)
+    pools, short = {}, {}
+    for v in dict.fromkeys(visit.tolist()):
+        own = visit == v
+        dt = np.abs(mjd - mjd[own].mean())
+        near = dt <= max_days
+        lev = np.nanmedian(levels[own]) if np.isfinite(levels[own]).any() \
+            else np.nan
+        if level_tolerance is not None and lev > 0:
+            near &= ~(np.abs(levels - lev) > level_tolerance * lev)
+        # own exposures first, then the others by distance in time
+        order = np.lexsort((dt, ~own))
+        n_own = int(own.sum())
+        take = [i for i in order[n_own:] if near[i]]
+        pool = list(order[:n_own]) + take[:max(0, max_pool - n_own)]
+        short[v] = len(pool) < min(min_pool, len(mjd))
+        if short[v]:
+            pool = list(order[:min(min_pool, len(mjd))])
+        pools[v] = np.sort(np.array(pool, int))
+    return pools, short
 
 
 def leave_one_out_templates(z, pools):
     """Median of each exposure's donors, the exposure itself left out.
 
-    ``z`` is the zero-median masked stack. Returns an ``(n, ny, nx)`` float32
+    ``z`` is the zero-median masked stack, ``pools`` the pool of each exposure
+    (indices, itself included or not). Returns an ``(n, ny, nx)`` float32
     array, NaN where no donor has a usable pixel.
     """
     out = np.full(z.shape, np.nan, np.float32)
-    cache = {}
     for i, pool in enumerate(pools):
         donors = pool[pool != i]
-        if len(donors) == 0:
-            continue
-        key = donors.tobytes()
-        if key not in cache:
-            cache[key] = _nanmedian(z[donors])
-        out[i] = cache[key]
+        if len(donors):
+            out[i] = _nanmedian(z[donors])
     return out
 
 
 def stack_template(z, members):
     """Median of ``members`` with none left out: the template kept on disk as
-    the record of an epoch, and what :func:`warm_pixels` is run on."""
+    the record of a visit's pool, and what :func:`warm_pixels` is run on."""
     return _nanmedian(z[np.asarray(members)])
 
 
@@ -163,12 +178,12 @@ def highpass(img, size):
 def two_scale_term(resid, usable, siblings, size):
     """The fine-scale pattern of a visit, from an exposure's siblings.
 
-    ``resid`` is the stack after the epoch template is subtracted, ``usable``
+    ``resid`` is the stack after the pool template is subtracted, ``usable``
     the background pixels, ``siblings`` the indices of the other exposures of
     the visit. Each sibling has its row and column medians removed, the
     siblings are averaged with clipping, and scales above ``size`` pixels are
     removed. Returns a float32 image, 0 where no sibling has a usable pixel
-    (there the epoch template stands alone).
+    (there the pool template stands alone).
     """
     siblings = np.asarray(siblings)
     if len(siblings) == 0:
@@ -201,47 +216,66 @@ def warm_pixels(template, region, nsigma, size=5):
     return ok & (np.abs(hp) > nsigma * sig)
 
 
-def build_templates(sci, usable, mjd, visit, *, gap_days=10.0, min_pool=12,
-                    two_scale=False, highpass_size=25):
+def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
+                    level_tolerance=None, max_pool=48, min_pool=12,
+                    two_scale=False, highpass_size=25, levels=None):
     """Per-exposure super-background templates for one filter.
 
     ``sci`` is the ``(n, ny, nx)`` stack, ``usable`` the background pixels of
     each frame (good, source-masked, inside the fitted regions), ``mjd`` and
-    ``visit`` one value per exposure. ``two_scale`` adds the visit term for
-    every exposure; an exposure whose epoch is smaller than ``min_pool`` gets
-    it regardless, since its borrowed template is from another epoch.
+    ``visit`` one value per exposure. Pools are chosen by :func:`visit_pools`
+    on ``levels``, the background level of each exposure (NaN where unknown;
+    None: no level limit at all). ``two_scale`` adds the visit term for every
+    exposure.
 
     Returns a dict: ``template`` (float32 stack, 0 where there is none),
-    ``cover`` (True where the epoch template is defined), ``epoch`` (labels),
-    ``small`` (exposure borrowed donors), ``two_scale`` (the visit term was
-    added), ``n_donors``, and ``levels`` (the median removed from each frame).
+    ``cover`` (True where the pool template is defined), ``pools`` (indices
+    per visit), ``short`` (per exposure: the limits were broken to fill the
+    pool), ``two_scale`` (the visit term was added), ``n_donors``,
+    ``span_days`` (largest distance in time of a donor), ``level_span`` (the
+    largest relative level difference of a donor; NaN without a positive
+    level) and ``levels`` (the median removed from each frame).
     """
     visit = np.asarray(visit)
-    z, levels = zero_median_stack(sci, usable)
-    epoch = epoch_labels(mjd, gap_days)
-    pools, small = donor_pools(epoch, min_pool)
-    base = leave_one_out_templates(z, pools)
+    mjd = np.asarray(mjd, float)
+    z, removed = zero_median_stack(sci, usable)
+    lev = (np.full(len(z), np.nan) if levels is None
+           else np.asarray(levels, float))
+    pools, short_v = visit_pools(mjd, visit, lev, max_days=max_days,
+                                 level_tolerance=level_tolerance,
+                                 max_pool=max_pool, min_pool=min_pool)
+    per_exp = [pools[v] for v in visit.tolist()]
+    small = np.array([short_v[v] for v in visit.tolist()])
+    base = leave_one_out_templates(z, per_exp)
     cover = np.isfinite(base)
     template = np.nan_to_num(base)
     used_two = np.zeros(len(z), bool)
-    if two_scale or small.any():
+    if two_scale:
         resid = z - template                       # NaN off the usable pixels
         ok = usable & cover
         for i in range(len(z)):
-            if not (two_scale or small[i]):
-                continue
             sib = np.array([j for j in np.where(visit == visit[i])[0]
                             if j != i], int)
             if len(sib) == 0:
                 continue
             template[i] += two_scale_term(resid, ok, sib, highpass_size)
             used_two[i] = True
+    span = np.zeros(len(z)); lspan = np.full(len(z), np.nan)
+    for i, pool in enumerate(per_exp):
+        donors = pool[pool != i]
+        if len(donors):
+            span[i] = np.abs(mjd[donors] - mjd[i]).max()
+            if lev[i] > 0:
+                lspan[i] = np.abs(lev[donors] - lev[i]).max() / lev[i]
     return {
         'template': template.astype(np.float32),
         'cover': cover,
-        'epoch': epoch,
-        'small': small,
+        'pools': pools,
+        'short': small,
         'two_scale': used_two,
-        'n_donors': np.array([len(p) - 1 for p in pools]),
-        'levels': levels,
+        'n_donors': np.array([int((p != i).sum())
+                              for i, p in enumerate(per_exp)]),
+        'span_days': span,
+        'level_span': lspan,
+        'levels': removed,
     }

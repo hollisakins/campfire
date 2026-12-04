@@ -41,9 +41,12 @@ release them with everything on `dev`. The tag is created when that PR merges.
     rows), `superbg`, `bkg`, `preview`.
   - `superbg` is the step with no NIRCam counterpart: per filter, the median
     of the field's own exposures with sources masked and the exposure itself
-    left out, built per epoch, subtracted from each exposure and stored with
-    it; pixels that stand out of an epoch's stack are flagged. F2100W and
-    F2550W add the fine structure of the exposure's own visit.
+    left out, subtracted from each exposure and stored with it. Each visit's
+    template uses the exposures nearest to it in time (`max_days = 5`, up to
+    `max_pool = 48`), because the detector pattern changes over days; a visit
+    with fewer than `min_pool = 12` takes the nearest 12 anyway and is
+    reported. Pixels that stand out of a visit's stack are flagged. F2100W
+    and F2550W add the fine structure of the exposure's own visit.
   - `bkg` runs the shared background chain with a level per region (imager,
     Lyot), a 2-D mesh and one median per column and per row, and rescales all
     three variance arrays.

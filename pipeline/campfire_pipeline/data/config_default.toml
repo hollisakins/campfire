@@ -1422,11 +1422,26 @@
     # Median of the field's own exposures per filter, sources masked, the
     # exposure itself left out (miri/superbg.py).
     #
-    # A new epoch starts after this many days without an exposure: the
-    # detector pattern drifts over weeks, so epochs do not share a template.
-    epoch_gap_days = 10.0
-    # An epoch with fewer exposures borrows every exposure of the filter and
-    # gets the two-scale term regardless of filter.
+    # Each visit's template is built from the exposures nearest to it in
+    # time (its own included), because the detector pattern changes over
+    # days. Measured on PRIMER-COSMOS: visits up to ~6 days apart differ no
+    # more than visits of the same day; 6-10 days apart the edge of the
+    # imager beside the notch can differ ten times more (F1800W); months
+    # apart the whole pattern differs 10-30 times more, at any level.
+    #
+    # Furthest a donor may be from the visit, in days.
+    max_days = 5.0
+    # Largest difference in background level between a donor and the visit,
+    # as a fraction of the visit's level (0: no limit, the default). Within
+    # one field the level adds nothing once time is limited, and at F560W
+    # (35% level range across SMILES) a 10% tolerance left a visit without a
+    # pool; it is meant for exposures taken elsewhere on the sky.
+    level_tolerance = 0
+    # Most exposures in a pool (the nearest are kept).
+    max_pool = 48
+    # A visit with fewer exposures than this inside the limits takes the
+    # nearest min_pool anyway and is reported: it needs exposures taken
+    # closer in time.
     min_pool = 12
     # Fewer exposures than this in a filter: no template at all.
     min_exposures = 4
@@ -1440,7 +1455,8 @@
     # F1800W the term cost 11-14% in depth for no gain in flatness.
     two_scale_filters = ["f2100w", "f2550w"]
     two_scale_highpass = 25
-    # Pixels this far out of an epoch's stack are flagged in every exposure.
+    # Pixels this far out of a pool's stack are flagged in every exposure
+    # of the visit.
     # Of pixels above 5 sigma on SMILES, 70-93% repeat between halves of the
     # data; at the 3 sigma SMILES used, 46-78%.
     warm_nsigma = 5.0

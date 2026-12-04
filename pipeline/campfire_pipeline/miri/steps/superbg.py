@@ -12,17 +12,23 @@ sharing a subarray:
    step's mask (``[miri.bkg.mask]``). Repeat ``mask_iterations`` times, each
    round's masks feeding the next round's templates;
 3. build the final templates (two-scale for ``two_scale_filters``), subtract
-   them, and flag warm pixels found in each epoch's stack.
+   them, and flag warm pixels found in the stack of each visit's pool.
 
 Each exposure is rewritten with the template subtracted, the template kept as
 the ``SUPERBG`` extension (the record, and what makes the step reversible),
-and ``CFP_SBKG`` naming its epoch and donors. Pixels of the fitted regions
-with no template (masked in every donor) are flagged ``DO_NOT_USE``, as are
-the warm pixels. The stack template and warm-pixel mask of each epoch are
-written to ``reference/miri/<field>/superbg/`` with the list of members.
+and ``CFP_SBKG`` describing its pool. Pixels of the fitted regions with no
+template (masked in every donor) are flagged ``DO_NOT_USE``, as are the warm
+pixels. Per visit, ``reference/miri/<field>/superbg/`` gets the pool's stack
+template, its warm-pixel mask, the number of unmasked donors per pixel
+(``COVERAGE``: where it is low the dithers did not fill in behind the sources)
+and the list of pool members.
 
-Because the template of an exposure depends on every other exposure of its
-epoch, the step re-runs the whole filter when any member is unstamped, and
+The pool is chosen on time and on background level. The level is the median
+of the frame the first time the step sees it, kept in the ``SBKGLEV`` keyword:
+``bkg`` later subtracts it, so a re-run could not measure it again.
+
+Because the template of an exposure depends on the other exposures of its
+pool, the step re-runs the whole filter when any member is unstamped, and
 adding exposures to a field changes the templates of the ones already there.
 
 A filter with fewer than ``min_exposures`` exposures gets no template: the
@@ -57,6 +63,7 @@ def _read(path):
             sci = sci + h['SUPERBG'].data.astype(np.float32)
         mjd = h['SCI'].header.get('MJD-AVG', hdr.get('EXPMID'))
         return dict(sci=sci, err=err, dq=dq, mjd=float(mjd),
+                    level=hdr.get('SBKGLEV'), bkg_done='CFP_BKG' in hdr,
                     subarray=str(hdr.get('SUBARRAY', 'FULL')).upper())
 
 
@@ -70,23 +77,29 @@ def _source_mask(args):
     return mask
 
 
-def _build(sci, usable, mjd, visit, cfg, two_scale):
+def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None):
+    tol = cfg.get('level_tolerance')
     return superbg.build_templates(
         sci, usable, mjd, visit,
-        gap_days=float(cfg.get('epoch_gap_days', 10.0)),
+        max_days=float(cfg.get('max_days', 5.0)),
+        level_tolerance=float(tol) if tol else None,
+        max_pool=int(cfg.get('max_pool', 48)),
         min_pool=int(cfg.get('min_pool', 12)),
         two_scale=two_scale,
-        highpass_size=int(cfg.get('two_scale_highpass', 25)))
+        highpass_size=int(cfg.get('two_scale_highpass', 25)),
+        levels=levels)
 
 
 def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
-                 n_processes=1):
+                 n_processes=1, levels=None):
     """Templates, source masks and warm pixels for one stack of exposures.
 
-    ``good`` is the fit-eligible pixels of each frame. Returns the dict of
-    :func:`superbg.build_templates` plus ``srcmask`` (the final source masks),
-    ``warm`` (bool image per exposure's epoch) and ``stacks``
-    (``{epoch label: (stack template, warm mask, member indices)}``).
+    ``good`` is the fit-eligible pixels of each frame, ``levels`` the
+    background level of each (NaN where unknown; None: no level limit).
+    Returns the dict of :func:`superbg.build_templates` plus ``srcmask`` (the
+    final source masks), ``warm`` (bool image per exposure, its visit's) and
+    ``stacks`` (``{visit: (stack template, warm mask, member indices,
+    coverage)}``, the coverage being the unmasked members per pixel).
     """
     from campfire_pipeline.common.parallel import dispatch
 
@@ -94,7 +107,8 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
                                  cfg.get('two_scale_filters', [])]
     srcmask = np.zeros(sci.shape, bool)
     for it in range(int(cfg.get('mask_iterations', 2))):
-        out = _build(sci, good & ~srcmask, mjd, visit, cfg, two_scale=False)
+        out = _build(sci, good & ~srcmask, mjd, visit, cfg, two_scale=False,
+                     levels=levels)
         resid = sci - out['template'] - out['levels'][:, None, None]
         tasks = []
         for i in range(len(sci)):
@@ -108,47 +122,50 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
             f"{srcmask[good].mean():.1%} of good pixels masked")
 
     usable = good & ~srcmask
-    out = _build(sci, usable, mjd, visit, cfg, two_scale=two_scale)
+    out = _build(sci, usable, mjd, visit, cfg, two_scale=two_scale,
+                 levels=levels)
 
-    # Warm pixels, per epoch stack. An epoch too small to have its own template
-    # takes the mask of the largest epoch.
+    # Warm pixels and the record of each visit's pool, from its stack.
     z, _ = superbg.zero_median_stack(sci, usable)
     region = good.any(axis=0)
     nsig = float(cfg.get('warm_nsigma', 5.0))
-    min_pool = int(cfg.get('min_pool', 12))
-    labels, counts = np.unique(out['epoch'], return_counts=True)
     stacks = {}
-    for lab in labels:
-        members = np.where(out['epoch'] == lab)[0]
-        stack = superbg.stack_template(z, members)
-        stacks[int(lab)] = [stack, superbg.warm_pixels(stack, region, nsig),
-                            members]
-    biggest = int(labels[np.argmax(counts)])
     warm = np.zeros(sci.shape, bool)
-    for lab, n in zip(labels, counts):
-        src = int(lab) if n >= min_pool else biggest
-        warm[out['epoch'] == lab] = stacks[src][1]
+    visit = np.asarray(visit)
+    for v, members in out['pools'].items():
+        stack = superbg.stack_template(z, members)
+        w = superbg.warm_pixels(stack, region, nsig)
+        coverage = np.isfinite(z[members]).sum(axis=0).astype(np.uint16)
+        stacks[v] = [stack, w, members, coverage]
+        warm[visit == v] = w
     out.update(srcmask=srcmask, warm=warm, stacks=stacks)
     return out
 
 
-def _write_reference(field, filt, subarray, lab, stack, warm, names, cfg):
+def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
+                     names, mjd, levels, short, cfg):
     tag = '' if subarray == 'FULL' else f'_{subarray.lower()}'
-    path = os.path.join(field.superbg_dir, f'superbg_{filt}{tag}_e{lab}.fits')
+    path = os.path.join(field.superbg_dir,
+                        f'superbg_{filt}{tag}_{visit}.fits')
     hdr = fits.Header()
     hdr['FILTER'] = filt.upper()
     hdr['SUBARRAY'] = subarray
-    hdr['EPOCH'] = (lab, 'epoch label within the filter')
-    hdr['NEXP'] = (len(names), 'exposures in the stack')
+    hdr['VISIT'] = (str(visit), 'visit this pool was chosen for')
+    hdr['NEXP'] = (len(names), 'exposures in the pool')
+    hdr['SHORT'] = (bool(short), 'pool filled from outside the limits')
     hdr['NWARM'] = (int(warm.sum()), 'warm pixels flagged')
-    members = fits.BinTableHDU.from_columns(
-        [fits.Column(name='rootname', format='40A', array=np.array(names))],
-        name='MEMBERS')
+    members = fits.BinTableHDU.from_columns([
+        fits.Column(name='rootname', format='40A', array=np.array(names)),
+        fits.Column(name='mjd', format='D', array=np.asarray(mjd, float)),
+        fits.Column(name='level', format='E',
+                    array=np.asarray(levels, np.float32)),
+    ], name='MEMBERS')
     hdul = fits.HDUList([
         fits.PrimaryHDU(header=hdr),
         fits.ImageHDU(np.nan_to_num(stack).astype(np.float32),
                       name='TEMPLATE'),
         fits.ImageHDU(warm.astype(np.uint8), name='WARM'),
+        fits.ImageHDU(coverage, name='COVERAGE'),
         members,
     ])
     hdul[0].header['CONFIG'] = (json.dumps(
@@ -193,15 +210,49 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
         log(f"superbg {filt} {subarray}: {len(paths)} exposures, "
             f"{len(set(visit))} visits")
 
-        out = reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_config,
-                           n_processes=n_processes)
+        # The level: kept from the first run, else measured now, unless bkg
+        # has already subtracted it (then it is unknown and sets no limit).
+        measured = superbg.zero_median_stack(sci, good)[1]
+        levels = np.array([
+            float(data[p]['level']) if data[p]['level'] is not None
+            else (np.nan if data[p]['bkg_done'] else float(measured[i]))
+            for i, p in enumerate(paths)])
+        if np.isnan(levels).any():
+            log(f"superbg {filt} {subarray}: the background level of "
+                f"{int(np.isnan(levels).sum())} exposure(s) is not known "
+                f"(bkg ran before SBKGLEV was recorded); no level limit "
+                f"applies to them")
 
-        for lab, (stack, warm, members) in out['stacks'].items():
-            _write_reference(field, filt, subarray, lab, stack, warm,
-                             [names[i] for i in members], cfg)
-        log(f"superbg {filt} {subarray}: epochs "
-            f"{ {k: len(v[2]) for k, v in out['stacks'].items()} }, "
-            f"warm pixels { {k: int(v[1].sum()) for k, v in out['stacks'].items()} }")
+        out = reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_config,
+                           n_processes=n_processes, levels=levels)
+
+        max_days = float(cfg.get('max_days', 5.0))
+        min_pool = int(cfg.get('min_pool', 12))
+        for v, (stack, warm, members, coverage) in out['stacks'].items():
+            is_short = bool(out['short'][visit == v].any())
+            _write_reference(field, filt, subarray, v, stack, warm, coverage,
+                             [names[i] for i in members], mjd[members],
+                             levels[members], is_short, cfg)
+            if is_short:
+                from astropy.time import Time
+                t = mjd[visit == v].mean()
+                log(f"WARNING superbg {filt}: visit {v} has fewer than "
+                    f"min_pool={min_pool} exposures within {max_days:g} d"
+                    f"{' (and the level tolerance)' if cfg.get('level_tolerance') else ''}"
+                    f"; its template uses the "
+                    f"nearest {len(members)}, up to "
+                    f"{np.abs(mjd[members] - t).max():.1f} d away. Other "
+                    f"MIRI {filt.upper()} imaging taken within "
+                    f"{max_days:g} d of "
+                    f"{Time(t, format='mjd').strftime('%Y-%m-%d')} "
+                    f"(auxiliary exposures) would give it a matched one.")
+        sizes = [len(v[2]) for v in out['stacks'].values()]
+        log(f"superbg {filt} {subarray}: {len(sizes)} pools of "
+            f"{min(sizes)}-{max(sizes)} exposures, donors up to "
+            f"{out['span_days'].max():.1f} d away; "
+            f"{int(out['short'].sum())} exposure(s) in short pools; warm "
+            f"pixels {min(int(v[1].sum()) for v in out['stacks'].values())}"
+            f"-{max(int(v[1].sum()) for v in out['stacks'].values())}")
 
         dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
         for i, p in enumerate(paths):
@@ -211,14 +262,20 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                 h['SCI'].data = (sci[i] - template).astype(np.float32)
                 h['DQ'].data = (h['DQ'].data.astype(np.uint32)
                                 | np.where(flag, dnu, np.uint32(0)))
-                stamp = (f"epoch={int(out['epoch'][i])}, "
-                         f"donors={int(out['n_donors'][i])}, "
+                holes = (region & ~out['cover'][i]).sum() / region.sum()
+                stamp = (f"donors={int(out['n_donors'][i])}, "
+                         f"span={out['span_days'][i]:.1f}d, "
                          f"two_scale={bool(out['two_scale'][i])}, "
-                         f"borrowed={bool(out['small'][i])}, "
+                         f"short={bool(out['short'][i])}, "
+                         f"holes={holes:.2%}, "
                          f"warm={int(out['warm'][i].sum())}")
+                updates = cfp.format(keyset=cfp.MIRI, CFP_SBKG=stamp)
+                if np.isfinite(levels[i]):
+                    updates['SBKGLEV'] = (
+                        float(levels[i]),
+                        'campfire: background level before superbg/bkg')
                 atomic_save(
-                    h, p,
-                    header_updates=cfp.format(keyset=cfp.MIRI, CFP_SBKG=stamp),
+                    h, p, header_updates=updates,
                     extra_hdus=[fits.ImageHDU(template, name='SUPERBG')])
             written.append(p)
     return written

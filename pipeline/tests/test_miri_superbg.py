@@ -16,17 +16,54 @@ def _scene(n=24, shape=(96, 112), seed=0, pattern_amp=3.0, drift=None):
     return sci.astype(np.float32), pattern
 
 
-def test_epoch_labels_split_on_gaps_in_any_order():
-    mjd = np.array([10.0, 0.0, 0.1, 40.0, 10.2, 40.5])
-    lab = superbg.epoch_labels(mjd, 5.0)
-    assert lab.tolist() == [1, 0, 0, 2, 1, 2]
+def _pool_case():
+    # visits of 4 exposures at days 0, 1, 4, 9 and 40
+    days = [0.0, 1.0, 4.0, 9.0, 40.0]
+    mjd = np.repeat(days, 4) + np.tile([0.0, 0.01, 0.02, 0.03], len(days))
+    visit = np.repeat(np.arange(len(days)), 4)
+    return mjd, visit
 
 
-def test_donor_pools_small_epoch_borrows_everyone():
-    epoch = np.array([0] * 12 + [1] * 3)
-    pools, small = superbg.donor_pools(epoch, min_pool=12)
-    assert not small[:12].any() and small[12:].all()
-    assert len(pools[0]) == 12 and len(pools[13]) == 15
+def test_visit_pools_take_the_nearest_in_time_within_the_limit():
+    mjd, visit = _pool_case()
+    lev = np.full(len(mjd), 100.0)
+    pools, short = superbg.visit_pools(mjd, visit, lev, max_days=5.1,
+                                       level_tolerance=0.1, max_pool=48,
+                                       min_pool=8)
+    # day 0 reaches days 1 and 4, not day 9; day 9 reaches day 4 only
+    assert set(visit[pools[0]]) == {0, 1, 2}
+    assert set(visit[pools[3]]) == {2, 3}
+    assert not short[0] and not short[3]
+    # the pool is capped at the nearest, own exposures first
+    pools, _ = superbg.visit_pools(mjd, visit, lev, max_days=5.0,
+                                   level_tolerance=0.1, max_pool=8, min_pool=8)
+    assert set(visit[pools[0]]) == {0, 1} and len(pools[0]) == 8
+
+
+def test_visit_pools_short_pool_takes_the_nearest_anyway():
+    mjd, visit = _pool_case()
+    lev = np.full(len(mjd), 100.0)
+    pools, short = superbg.visit_pools(mjd, visit, lev, max_days=5.1,
+                                       level_tolerance=0.1, max_pool=48,
+                                       min_pool=8)
+    # day 40 has nothing within 5 days: its 4 plus the 4 nearest (day 9)
+    assert short[4] and set(visit[pools[4]]) == {3, 4} and len(pools[4]) == 8
+    assert not any(short[v] for v in range(4))
+
+
+def test_visit_pools_level_limit_and_unknown_levels():
+    mjd, visit = _pool_case()
+    lev = np.full(len(mjd), 100.0)
+    lev[visit == 1] = 125.0                       # day 1 is 25% brighter
+    kw = dict(max_days=5.0, max_pool=48, min_pool=4)
+    pools, _ = superbg.visit_pools(mjd, visit, lev, level_tolerance=0.1, **kw)
+    assert set(visit[pools[0]]) == {0, 2}
+    pools, _ = superbg.visit_pools(mjd, visit, lev, level_tolerance=None, **kw)
+    assert set(visit[pools[0]]) == {0, 1, 2}
+    lev[visit == 1] = np.nan                      # unknown: passes the limit
+    pools, _ = superbg.visit_pools(mjd, visit, lev, level_tolerance=0.1, **kw)
+    assert set(visit[pools[0]]) == {0, 1, 2}
+    assert set(visit[pools[1]]) == {0, 1, 2}      # and applies none itself
 
 
 def test_template_removes_fixed_pattern_to_the_noise():
@@ -34,7 +71,7 @@ def test_template_removes_fixed_pattern_to_the_noise():
     usable = np.ones(sci.shape, bool)
     out = superbg.build_templates(sci, usable, mjd=np.arange(len(sci)) * 0.01,
                                   visit=np.arange(len(sci)) // 4)
-    assert out['cover'].all() and not out['small'].any()
+    assert out['cover'].all() and not out['short'].any()
     resid = sci - out['template'] - out['levels'][:, None, None]
     # a median of 23 unit-noise frames adds ~(1.2533/sqrt(23))^2 to the variance
     assert 1.0 < np.std(resid[0]) < 1.08
@@ -62,7 +99,7 @@ def test_masked_pixels_do_not_enter_and_uncovered_pixels_are_reported():
     assert out['cover'][:, 11, 11].all()
 
 
-def test_epochs_do_not_share_a_template():
+def test_visits_far_apart_in_time_do_not_share_a_template():
     rng = np.random.default_rng(3)
     n, shape = 28, (96, 112)
     p0 = 3.0 * rng.normal(0, 1, shape)
@@ -71,12 +108,31 @@ def test_epochs_do_not_share_a_template():
     sci[:14] += p0
     sci[14:] += p1
     mjd = np.r_[np.zeros(14), np.full(14, 30.0)]
+    visit = np.r_[np.arange(14) // 4, 10 + np.arange(14) // 4]
     out = superbg.build_templates(sci.astype(np.float32),
                                   np.ones(sci.shape, bool), mjd=mjd,
-                                  visit=np.arange(n) // 4, min_pool=12)
-    assert set(out['epoch'][:14]) != set(out['epoch'][14:])
+                                  visit=visit, min_pool=12)
+    assert all(p.max() < 14 for v, p in out['pools'].items() if v < 10)
+    assert all(p.min() >= 14 for v, p in out['pools'].items() if v >= 10)
+    assert not out['short'].any() and out['span_days'].max() == 0
     for i in (0, 20):
         assert np.std(sci[i] - out['template'][i]) < 1.12
+
+
+def test_a_short_pool_gets_no_two_scale_term_and_no_level_limit_by_default():
+    """A visit far from the rest takes the nearest ``min_pool`` and nothing
+    more: the visit term stays a per-filter choice, and levels do not limit
+    the pool unless a tolerance is set."""
+    rng = np.random.default_rng(3)
+    visit = np.repeat(np.arange(4), 4)
+    mjd = np.repeat([0.0, 1.0, 2.0, 40.0], 4) + np.tile(np.arange(4) * 0.01, 4)
+    sci = rng.normal(0, 1, (16, 24, 24)).astype('f4')
+    levels = np.repeat([1.0, 1.5, 2.0, 5.0], 4)
+    out = superbg.build_templates(sci, np.ones(sci.shape, bool), mjd, visit,
+                                  min_pool=8, levels=levels)
+    assert out['short'][visit == 3].all() and not out['short'][visit < 3].any()
+    assert not out['two_scale'].any()
+    assert (out['n_donors'][visit < 3] == 11).all()
 
 
 def test_two_scale_recovers_a_visit_pattern():
