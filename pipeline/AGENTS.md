@@ -33,6 +33,8 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 
 Fits at the automatic redshift are opt-in end to end (`--allow-auto`). Line names come from `nirspec/linelist.py`. After editing it, run `python scripts/sync_linelist.py` so the web mirror matches. Why the fitter is a separate post-inspection step: the `linefit_stage.py` docstring.
 
+**zfit's template grids are published, not built per machine.** A change that alters a default grid's fingerprint (`_SFHZ_CONTINUUM_PARAMS`, `SFHZ_GRID_VERSION`, `SFHZ_STELLAR_FILE` or a `[nirspec.template_grids.*]` default in `nirspec/templates.py` / `config_default.toml`) needs `python scripts/publish_template_grids.py` in the same PR, then the rewritten `data/template_grids.json` committed; `test_zfit_templates.py` fails until it is. Building needs the bagpipes fork (branch `custom`) with its BPASS grids; bagpipes is deliberately not a dependency. Bump `SFHZ_GRID_VERSION` when changing the build code in a way the fingerprint doesn't see.
+
 ## Versioning and releases
 
 The version comes from git tags `pipeline-vX.Y.Z` via `setuptools-scm`. Never edit it by hand. Outputs record it in `CMPFRVER`, and `campfire deploy` asks for confirmation before shipping data from a non-release version.

@@ -34,8 +34,6 @@ dependencies = [
     "gwcs",
     "spectres>=2.2",
     "numba>=0.59",
-    "bagpipes @ git+https://github.com/hollisakins/bagpipes.git",
-    "pyneb",  # imported by the bagpipes fork's nebular models, which doesn't declare it
     "jhat",
     # NIRCam cross-exposure persistence flagging. 1.x needs jwst >= 2 and reads
     # saturation from the rate DQ; its measured per-detector times are the default.
@@ -61,7 +59,7 @@ campfire-nircam = "campfire_pipeline.nircam.cli:main"
 include = ["campfire_pipeline*"]
 
 [tool.setuptools.package-data]
-campfire_pipeline = ["data/*.fits", "data/*.toml", "data/*.hdf5"]
+campfire_pipeline = ["data/*.fits", "data/*.toml", "data/*.hdf5", "data/*.json"]
 
 [build-system]
 requires = ["setuptools>=68", "wheel", "setuptools-scm>=8"]

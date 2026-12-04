@@ -856,9 +856,9 @@ def check_node():
 
 def preflight(sel):
     problems = []
-    if "reduction" in sel["profiles"] or sel["fitsgl"] == "git":
+    if sel["fitsgl"] == "git":
         if not shutil.which("git"):
-            problems.append("git is required (bagpipes/fitsgl install from git URLs) "
+            problems.append("git is required (fitsgl installs from a git URL) "
                             "but is not on PATH.")
     for rel in ("layout", "pipeline", "python"):
         if not (REPO_ROOT / rel / "pyproject.toml").exists():

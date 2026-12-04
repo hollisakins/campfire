@@ -86,6 +86,16 @@ release them with everything on `dev`. The tag is created when that PR merges.
 - **`scripts/release-pr.sh` takes `--pipeline X.Y.Z`** (and `--client A.B.C`
   for the Python client) instead of a bare version; the release branch is
   `release/<date>`.
+- **zfit downloads its template grids instead of building them.** The
+  default grids are published as GitHub Release assets and fetched on first
+  use, checked against SHA-256 sums shipped in the package
+  (`data/template_grids.json`); a machine builds a grid only when none with
+  its fingerprint is published. bagpipes and pyneb are no longer
+  dependencies: building needs the hollisakins/bagpipes fork with its BPASS
+  stellar grids, and refuses a bagpipes configured with other stellar models,
+  which before silently built different templates. The stellar grid file is
+  now part of the fingerprint, so existing grids are replaced once, by
+  identical ones (checked: the published grids equal those built before).
 
 ## v1.0.5 — 2026-12-04
 
