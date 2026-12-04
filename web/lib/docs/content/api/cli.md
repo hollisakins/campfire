@@ -137,6 +137,27 @@ campfire pull spec
 
 ---
 
+## Tags
+
+### `campfire tag`
+
+Add objects to, or remove them from, a tag you created:
+
+```bash
+campfire tag add yourname/high-z CAMPFIRE-J095850.12+021234.5 CAMPFIRE-J100012.34+022345.6
+campfire tag add yourname/high-z --from-file ids.txt      # one object ID per line
+campfire tag remove yourname/high-z CAMPFIRE-J095850.12+021234.5
+```
+
+| Option | Description |
+|--------|-------------|
+| `--from-file FILE` | Read object IDs from a file, one per line (`-` for stdin, `#` starts a comment) |
+| `--json` | Print the IDs changed, unchanged and not found as JSON |
+
+Tags are created in the [web portal](/nirspec/tags). Shared and community tags are edited there too.
+
+---
+
 ## Status
 
 ### `campfire status`

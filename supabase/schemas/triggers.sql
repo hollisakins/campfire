@@ -529,6 +529,10 @@ $$;
 
 -- 6. log_list_membership_change
 --    Logs additions and removals from object lists into list_audit_log.
+--    The acting user is auth.uid() for a session. list_members_edit (the API
+--    path) runs as the service role, where auth.uid() is NULL, and names the
+--    user in campfire.list_actor for its transaction instead. A session's own
+--    identity always wins, so the setting cannot reattribute a portal edit.
 DROP FUNCTION IF EXISTS public.log_list_membership_change CASCADE;
 
 CREATE OR REPLACE FUNCTION public.log_list_membership_change() RETURNS trigger
@@ -536,15 +540,18 @@ LANGUAGE plpgsql SECURITY DEFINER
 AS $$
 DECLARE
     v_object_id integer;
+    v_user_id uuid := COALESCE(
+        auth.uid(),
+        NULLIF(current_setting('campfire.list_actor', true), '')::uuid);
 BEGIN
     IF TG_OP = 'INSERT' THEN
         v_object_id := NEW.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (NEW.list_id, NEW.object_id, auth.uid(), 'add', NEW.ra, NEW.dec);
+        VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
     ELSIF TG_OP = 'DELETE' THEN
         v_object_id := OLD.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (OLD.list_id, OLD.object_id, auth.uid(), 'remove', OLD.ra, OLD.dec);
+        VALUES (OLD.list_id, OLD.object_id, v_user_id, 'remove', OLD.ra, OLD.dec);
     END IF;
 
     -- Bump objects.updated_at so incremental sync picks up tag changes
