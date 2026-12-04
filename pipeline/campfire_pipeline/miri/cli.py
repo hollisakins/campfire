@@ -231,7 +231,7 @@ def reset(config, field, filters, from_step, uncal, yes):
     ``--from <step>`` clears the step's stamp and every later one; the data is
     not touched. It is refused for detector1, image2 and bkg, whose effect
     would compound on a re-run (use ``--uncal``). ``--from superbg`` is
-    allowed: the step restores its stored template before it rebuilds.
+    allowed: the step undoes its stored template and flags before it rebuilds.
     """
     if bool(uncal) == bool(from_step):
         raise click.UsageError("Specify exactly one of --uncal, --from <step>.")

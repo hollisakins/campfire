@@ -144,6 +144,35 @@ def test_auxiliary_exposures_are_a_view_outside_the_field(fields_file,
         MiriField.load('goodss', str(p))
 
 
+def test_superbg_read_undoes_the_step_without_its_stamp(tmp_path):
+    """`reset --from superbg` clears CFP_SBKG and leaves the data: the next
+    run must still start from the frame before the template and the step's
+    own flags."""
+    from astropy.io import fits
+    from campfire_pipeline.miri.steps.superbg import _read
+    sci = np.full((8, 8), 5.0, np.float32)
+    template = np.full((8, 8), 2.0, np.float32)
+    dq = np.zeros((8, 8), np.uint32)
+    dq[0, 0] = 1                       # bad before the step
+    dq[1, 1] = 1                       # flagged by the step
+    dq[2, 2] = 4                       # another flag, untouched
+    added = np.zeros((8, 8), np.uint8)
+    added[1, 1] = 1
+    hdr = fits.Header({'SUBARRAY': 'FULL', 'EXPMID': 60000.0})
+    p = str(tmp_path / 'e.fits')
+    fits.HDUList([
+        fits.PrimaryHDU(header=hdr),
+        fits.ImageHDU(sci - template, name='SCI'),
+        fits.ImageHDU(np.ones((8, 8), np.float32), name='ERR'),
+        fits.ImageHDU(dq, name='DQ'),
+        fits.ImageHDU(template, name='SUPERBG'),
+        fits.ImageHDU(added, name='SBKGDQ'),
+    ]).writeto(p)
+    d = _read(p)                       # no CFP_SBKG in the header
+    assert np.allclose(d['sci'], 5.0)
+    assert d['dq'][0, 0] == 1 and d['dq'][1, 1] == 0 and d['dq'][2, 2] == 4
+
+
 def test_step_config_follows_the_field_instrument(fields_file):
     config = load_config(None)
     m = MiriField.load('goodss', fields_file)

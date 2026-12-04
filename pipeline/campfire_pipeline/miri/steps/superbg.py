@@ -52,15 +52,27 @@ def _visit_of(rootname):
 
 
 def _read(path):
-    """SCI (super-background restored), ERR, DQ and the header facts of one
-    exposure."""
+    """SCI, ERR, DQ and the header facts of one exposure, as they were before
+    this step last ran on it.
+
+    The step stores what it did (``SUPERBG``: the template it subtracted,
+    ``SBKGDQ``: the pixels it flagged), and both are undone here whenever they
+    are present, whatever the ``CFP_SBKG`` stamp says: ``reset --from superbg``
+    clears the stamp and leaves the data, and a re-run must start from the
+    same frame as the first run.
+    """
+    from jwst.datamodels import dqflags
+
     with fits.open(path, memmap=False) as h:
         hdr = h[0].header
         sci = h['SCI'].data.astype(np.float32)
         err = h['ERR'].data.astype(np.float32)
         dq = h['DQ'].data.astype(np.uint32)
-        if 'CFP_SBKG' in hdr and 'SUPERBG' in h:
+        if 'SUPERBG' in h:
             sci = sci + h['SUPERBG'].data.astype(np.float32)
+        if 'SBKGDQ' in h:
+            dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
+            dq = np.where(h['SBKGDQ'].data > 0, dq & ~dnu, dq)
         mjd = h['SCI'].header.get('MJD-AVG', hdr.get('EXPMID'))
         return dict(sci=sci, err=err, dq=dq, mjd=float(mjd),
                     level=hdr.get('SBKGLEV'), bkg_done='CFP_BKG' in hdr,
@@ -283,9 +295,13 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
             flag = (region & ~out['cover'][i]) | out['warm'][i]
             with fits.open(p, memmap=False) as h:
                 h['SCI'].data = (sci[i] - template).astype(np.float32)
-                h['DQ'].data = (h['DQ'].data.astype(np.uint32)
-                                | np.where(flag, dnu, np.uint32(0)))
-                holes = (region & ~out['cover'][i]).sum() / region.sum()
+                # only the pixels this step newly flags, so a re-run can
+                # clear exactly those (see _read)
+                added = flag & ((dqs[i] & dnu) == 0)
+                h['DQ'].data = dqs[i] | np.where(added, dnu, np.uint32(0))
+                # pixels no donor covers, among those that were usable
+                holes = ((good[i] & ~out['cover'][i]).sum()
+                         / max(1, int(good[i].sum())))
                 pool = out['pools'][visit[i]]
                 stamp = (f"donors={int(out['n_donors'][i])}, "
                          f"aux={int(is_aux[pool[pool != i]].sum())}, "
@@ -301,6 +317,8 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                         'campfire: background level before superbg/bkg')
                 atomic_save(
                     h, p, header_updates=updates,
-                    extra_hdus=[fits.ImageHDU(template, name='SUPERBG')])
+                    extra_hdus=[fits.ImageHDU(template, name='SUPERBG'),
+                                fits.ImageHDU(added.astype(np.uint8),
+                                              name='SBKGDQ')])
             written.append(p)
     return written
