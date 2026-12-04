@@ -1,6 +1,7 @@
 """The golden releases (tests/golden.py): the checked-in trees are what the
 builder makes today, and they hold together as a reader would use them."""
 import hashlib
+import math
 
 import pytest
 
@@ -44,8 +45,9 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
         for row in pz:
             zs, ps = [float(v) for v in row['z_grid'].split(',')], [float(v) for v in row['pz'].split(',')]
             assert len(zs) == len(ps) <= 256 and zs == sorted(zs) and zs[0] <= row['z_best'] <= zs[-1]
-            ws = [float(v) for v in row['template_wav'].split(',')]
-            assert len(ws) == len(row['template_flux'].split(',')) <= 400 and 0.05 <= ws[0] < ws[-1] <= 30
+            n = len(row['template_flux'].split(','))
+            rest = row['template_wav_min'] / (1 + row['z_best'])
+            assert row['template_resolution'] == 300 and rest >= 0.09 and rest * math.exp((n - 1) / 300) <= 10
         # shutters are the release's targets' only
         assert set(read['shutters']['target_name']) == set(read['spectra']['target_name'])
         # every program and observation a spectrum names has its row

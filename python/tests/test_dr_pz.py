@@ -28,15 +28,42 @@ def test_the_curve_keeps_its_peak_and_its_weight_in_a_few_hundred_points():
     assert dr_pz.compact_curve([0, 1, 2], [0, float('nan'), 0]) == (None, None)
 
 
-def test_the_template_covers_the_plotted_wavelengths_evenly_in_the_logarithm():
+def test_the_template_is_at_a_fixed_resolution_over_the_rest_range():
     side = _sidecar()
-    w, f = dr_pz.compact_template(side['template_wav'], side['template_flux_ujy'])
-    assert len(w) == len(f) == dr_pz.TEMPLATE_POINTS
-    assert w[0] == 0.05 and abs(w[-1] - 30.0) < 1e-9
-    ratios = np.diff(np.log(w))
-    assert np.allclose(ratios, ratios[0], rtol=5e-3)            # even, up to the rounding of each wavelength
-    assert np.allclose(f, np.sqrt(w), rtol=1e-3)                # the same curve, resampled
+    R, (lo, hi) = dr_pz.TEMPLATE_RESOLUTION, dr_pz.TEMPLATE_REST_RANGE_UM
+    first, f = dr_pz.compact_template(side['template_wav'], side['template_flux_ujy'], 3.0)
+    w = dr_pz.template_wavelengths(first, len(f))
+    # rest 0.09 to 10 microns at z = 3, whatever the catalog's template reaches
+    assert len(f) == int(np.log(hi / lo) * R)
+    assert lo * 4 < w[0] < lo * 4 * np.exp(1 / R) and hi * 4 * np.exp(-1 / R) < w[-1] < hi * 4
+    assert np.allclose(np.diff(np.log(w)), 1 / R)
+    assert np.allclose(f, np.sqrt(w), rtol=1e-3)                # the same curve
+    # no redshift: the observed frame
+    first0, f0 = dr_pz.compact_template(side['template_wav'], side['template_flux_ujy'])
+    assert len(f0) == len(f) and abs(first0 * 4 - first) < 1e-5
     assert dr_pz.compact_template([1, 2], [1]) == (None, None)
+
+
+def test_a_template_shorter_than_the_range_is_kept_as_far_as_it_goes():
+    wav = np.geomspace(0.2, 6.0, 2450)
+    first, f = dr_pz.compact_template(wav, np.ones_like(wav), 1.0)
+    w = dr_pz.template_wavelengths(first, len(f))
+    assert 0.2 < w[0] and w[-1] < 6.0 and len(f) == int(np.log(30) * dr_pz.TEMPLATE_RESOLUTION)
+    assert f == [1.0] * len(f)
+    # nothing of it in the range: no template
+    assert dr_pz.compact_template([30.0, 40.0], [1, 1], 0.0) == (None, None)
+
+
+def test_a_line_narrower_than_a_bin_keeps_its_flux():
+    wav = np.geomspace(0.5, 5.0, 40000)
+    flux = 1.0 + 500.0 * np.exp(-0.5 * ((wav - 2.0) / 2e-4) ** 2)
+    first, f = dr_pz.compact_template(wav, flux, 0.0)
+    # the integral over ln(wavelength) is the same before and after
+    before = np.trapezoid(flux, np.log(wav))
+    after = np.sum(f) / dr_pz.TEMPLATE_RESOLUTION
+    edge = np.log(5.0 / 0.5) - len(f) / dr_pz.TEMPLATE_RESOLUTION      # the part of a bin left at the red end
+    assert abs(after + edge - before) / before < 1e-3
+    assert max(f) > 5                                           # still a line
 
 
 class _S3:
@@ -59,7 +86,9 @@ def test_rows_are_the_matches_with_a_file_in_match_order():
     rows = dr_pz.pz_rows(s3, 'b', photometry, objects)
     assert [r['match_id'] for r in rows] == [10]
     assert rows[0]['object_name'] == 'J1' and rows[0]['catalog_name'] == 'CAT v1' and rows[0]['z_best'] == 2.0
-    assert len(rows[0]['z_grid']) == len(rows[0]['pz']) and len(rows[0]['template_wav']) == len(rows[0]['template_flux'])
+    assert len(rows[0]['z_grid']) == len(rows[0]['pz'])
+    assert rows[0]['template_resolution'] == dr_pz.TEMPLATE_RESOLUTION
+    assert abs(rows[0]['template_wav_min'] / 3.0 - 0.09) < 1e-3 and len(rows[0]['template_flux']) > 1000
 
 
 def test_a_store_that_answers_404_without_a_code_is_a_missing_file_and_any_other_error_is_raised():

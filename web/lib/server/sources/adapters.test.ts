@@ -29,7 +29,7 @@ vi.mock('@/lib/layout', () => ({
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { fakeReader, goldenTables, type Joins } from './fake-reader';
 import { filterOptionsOf, observationsOf, overviewOf, programsOf } from './adapter';
-import { spectroscopy1 } from './spectroscopy1';
+import { spectroscopy1, templateOf } from './spectroscopy1';
 import { workspace1 } from './workspace1';
 import { QueryRejection, type Row } from './reader';
 
@@ -350,7 +350,13 @@ describe('the P(z) curve of a release object', () => {
     expect(curve!.z_grid).toHaveLength((row.z_grid as string[]).length);
     expect(curve!.z_grid!.every((v) => typeof v === 'number')).toBe(true);
     expect(curve!.pz).toHaveLength(curve!.z_grid!.length);
-    expect(curve!.template_flux_ujy).toHaveLength(curve!.template_wav!.length);
+    // the template's wavelengths are rebuilt from its first one and its resolution
+    const w = curve!.template_wav!;
+    expect(curve!.template_flux_ujy).toHaveLength(w.length);
+    expect(w.length).toBe((row.template_flux as string[]).length);
+    expect(w[0]).toBe(row.template_wav_min);
+    expect(w[1] / w[0]).toBeCloseTo(Math.exp(1 / Number(row.template_resolution)), 12);
+    expect(templateOf(null, 300, [1, 2])).toEqual({});
     expect(await spectroscopy1(fakeReader('release', tables)).pz('no-such-object')).toBeNull();
   });
 });

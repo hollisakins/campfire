@@ -132,9 +132,9 @@
     {
       "file": "tables/photometry_pz.ecsv",
       "fits": "tables/photometry_pz.fits",
-      "fits_sha256": "sha256:8b0ac2b6ab82ea344e610fe68b34f2cb4454e9e066079288172247d8f402d32d",
+      "fits_sha256": "sha256:7bf45bf25c931e01a4dbc93eea5d65f311f877425188a0bc673faa3588dc3346",
       "rows": 2,
-      "sha256": "sha256:c50a4f4b1ce983bd45734d092b887a9f00a0841e507abe8f58924e90c9f9472c"
+      "sha256": "sha256:574ac0a34d44cdda04fc298df22c2d94fc4a284f85eeb75bf4691f3ee3f86afc"
     }
   ],
   "tag": "nirspec-v0.1",

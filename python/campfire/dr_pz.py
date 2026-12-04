@@ -4,10 +4,10 @@ The portal's P(z) panel reads a per-object file (``<object>_pz.json``: the
 catalog's P(z) on its redshift grid and its best-fit template). A release
 does not carry those files; it carries one table with a row per match that
 has one, compact enough to sit beside the other tables: the curve over the
-redshifts where it has any weight, the template over the wavelengths an SED
-is plotted at, both resampled to a few hundred points (measured on
-production, December 2026: 1,751 to 2,001 grid points and 2,417 to 11,237
-template points per file, far more than a plot shows).
+redshifts where it has any weight, on a few hundred points, and the template
+at a fixed resolution over the rest wavelengths a fit is about (measured on
+production, December 2026: 1,751 to 2,001 grid points per file, and
+templates of 2,417 to 11,237 points, one of them reaching 10,900 microns).
 
 Rows are read when the bundle is built, from the live files of the release's
 public matches (``pz_rows``), like the programs, observations and shutters
@@ -23,8 +23,10 @@ import numpy as np
 from campfire_layout import KeyScheme, Scope, storage_key
 
 PZ_POINTS = 256
-TEMPLATE_POINTS = 400
-TEMPLATE_RANGE_UM = (0.05, 30.0)
+#: the template's resolution (wavelength over the spacing of its values)
+TEMPLATE_RESOLUTION = 300
+#: the rest wavelengths kept: the Lyman limit to the mid-infrared
+TEMPLATE_REST_RANGE_UM = (0.09, 10.0)
 #: the probability left outside the kept redshift range, on each side
 PZ_TAIL = 1e-4
 
@@ -57,10 +59,18 @@ def compact_curve(z, p) -> tuple[list[float], list[float]] | tuple[None, None]:
     return _round(grid, 5), _round(np.interp(grid, z, p))
 
 
-def compact_template(wav, flux) -> tuple[list[float], list[float]] | tuple[None, None]:
-    """The best-fit template between ``TEMPLATE_RANGE_UM`` (observed
-    wavelength, microns) on at most ``TEMPLATE_POINTS`` wavelengths evenly
-    spaced in the logarithm."""
+def compact_template(wav, flux, z=None) -> tuple[float, list[float]] | tuple[None, None]:
+    """The best-fit template at resolution ``TEMPLATE_RESOLUTION`` over the
+    rest wavelengths ``TEMPLATE_REST_RANGE_UM`` (at redshift *z*; the
+    observed frame when there is none), clipped to what the catalog's
+    template covers.
+
+    Returns the observed wavelength of the first value and the values: value
+    ``i`` is at ``first * exp(i / TEMPLATE_RESOLUTION)``, so no wavelength
+    array is kept. Each value is the mean of the template over its bin (in
+    the logarithm of wavelength), so a line narrower than a bin keeps its
+    flux; where the catalog's template is coarser than the grid this is its
+    linear interpolation."""
     wav, flux = np.asarray(wav, dtype=float), np.asarray(flux, dtype=float)
     if wav.size < 2 or wav.size != flux.size:
         return None, None
@@ -68,21 +78,43 @@ def compact_template(wav, flux) -> tuple[list[float], list[float]] | tuple[None,
     wav, flux = wav[ok], flux[ok]
     order = np.argsort(wav)
     wav, flux = wav[order], flux[order]
-    lo, hi = max(wav[0], TEMPLATE_RANGE_UM[0]), min(wav[-1], TEMPLATE_RANGE_UM[1])
+    keep = np.concatenate(([True], np.diff(wav) > 0))
+    wav, flux = wav[keep], flux[keep]
+    if wav.size < 2:
+        return None, None
+    shift = 1.0 + z if z is not None and np.isfinite(z) and z > -1 else 1.0
+    lo = max(wav[0], TEMPLATE_REST_RANGE_UM[0] * shift)
+    hi = min(wav[-1], TEMPLATE_REST_RANGE_UM[1] * shift)
     if not hi > lo:
         return None, None
-    n = min(TEMPLATE_POINTS, int(((wav >= lo) & (wav <= hi)).sum()) or 2)
-    grid = np.geomspace(lo, hi, max(n, 2))
-    return _round(grid, 5), _round(np.interp(np.log(grid), np.log(wav), flux))
+    n = max(int(np.floor(np.log(hi / lo) * TEMPLATE_RESOLUTION)), 1)
+    edges = np.log(lo) + np.arange(n + 1) / TEMPLATE_RESOLUTION
+    # the integral of the piecewise-linear template up to each bin edge
+    x = np.log(wav)
+    nodes = np.union1d(x, edges)
+    nodes = nodes[(nodes >= x[0]) & (nodes <= x[-1])]
+    f = np.interp(nodes, x, flux)
+    area = np.concatenate(([0.0], np.cumsum(0.5 * (f[1:] + f[:-1]) * np.diff(nodes))))
+    at = np.interp(np.clip(edges, x[0], x[-1]), nodes, area)
+    first = float(np.exp(edges[0] + 0.5 / TEMPLATE_RESOLUTION))
+    return float(f"{first:.7g}"), _round(np.diff(at) * TEMPLATE_RESOLUTION)
+
+
+def template_wavelengths(first: float, n: int) -> np.ndarray:
+    """The observed wavelengths (microns) of a row's ``template_flux``."""
+    return first * np.exp(np.arange(n) / TEMPLATE_RESOLUTION)
 
 
 def pz_row(match: dict, object_name: str, sidecar: dict) -> dict:
     """One ``photometry_pz`` row from a match's export row and its P(z) file."""
     z, p = compact_curve(sidecar.get('z_grid') or [], sidecar.get('pz') or [])
-    w, f = compact_template(sidecar.get('template_wav') or [], sidecar.get('template_flux_ujy') or [])
+    z_best = sidecar.get('z_best')
+    first, f = compact_template(sidecar.get('template_wav') or [], sidecar.get('template_flux_ujy') or [],
+                                z_best if isinstance(z_best, (int, float)) else None)
     return {'match_id': match['id'], 'object_id': match.get('object_id'), 'object_name': object_name,
-            'catalog_name': match.get('catalog_name'), 'z_best': sidecar.get('z_best'), 'chi2': sidecar.get('chi2'),
-            'z_grid': z, 'pz': p, 'template_wav': w, 'template_flux': f}
+            'catalog_name': match.get('catalog_name'), 'z_best': z_best, 'chi2': sidecar.get('chi2'),
+            'z_grid': z, 'pz': p, 'template_wav_min': first,
+            'template_resolution': TEMPLATE_RESOLUTION if f is not None else None, 'template_flux': f}
 
 
 def _missing(err: Exception) -> bool:

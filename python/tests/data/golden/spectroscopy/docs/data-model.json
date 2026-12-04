@@ -933,7 +933,7 @@
   },
   "photometry_pz": {
    "name": "photometry_pz",
-   "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template, resampled for plotting. Joins to photometry on match_id. The four list columns hold numbers, comma-separated.",
+   "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The three list columns hold numbers, comma-separated.",
    "key": [
     "match_id"
    ],
@@ -987,16 +987,22 @@
      "description": "P(z) at each redshift of z_grid, on the scale of the catalog (not renormalized after resampling)."
     },
     {
-     "name": "template_wav",
-     "type": "list",
+     "name": "template_wav_min",
+     "type": "float64",
      "unit": "um",
-     "description": "Observed wavelengths of the best-fit template, evenly spaced in the logarithm between 0.05 and 30 microns, at most 400 values."
+     "description": "Observed wavelength of the first value of template_flux. Value i (from 0) is at template_wav_min * exp(i / template_resolution)."
+    },
+    {
+     "name": "template_resolution",
+     "type": "float64",
+     "unit": null,
+     "description": "Resolution of the template: wavelength over the spacing of its values."
     },
     {
      "name": "template_flux",
      "type": "list",
      "unit": "uJy",
-     "description": "Flux density of the best-fit template at each wavelength of template_wav."
+     "description": "Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog's template has them."
     }
    ]
   },

@@ -103,6 +103,17 @@ function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
   };
 }
 
+/**
+ * A row's template as the plot takes it. The table keeps the flux only: value
+ * i is at `first * exp(i / resolution)` (observed microns).
+ */
+export function templateOf(first: unknown, resolution: unknown, flux: number[] | undefined): { template_wav?: number[]; template_flux_ujy?: number[] } {
+  const w0 = Number(first);
+  const r = Number(resolution);
+  if (!flux || flux.length === 0 || !(w0 > 0) || !(r > 0)) return {};
+  return { template_wav: flux.map((_, i) => w0 * Math.exp(i / r)), template_flux_ujy: flux };
+}
+
 function and(...nodes: (TreeNode | null)[]): TreeNode | null {
   const kept = nodes.filter((n): n is TreeNode => n !== null);
   return kept.length === 0 ? null : kept.length === 1 ? kept[0] : { and: kept };
@@ -469,8 +480,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         chi2: Number(r.chi2),
         z_grid: numbers(r.z_grid),
         pz: numbers(r.pz),
-        template_wav: numbers(r.template_wav),
-        template_flux_ujy: numbers(r.template_flux),
+        ...templateOf(r.template_wav_min, r.template_resolution, numbers(r.template_flux)),
       };
     },
     async adjacent(name, args) {
