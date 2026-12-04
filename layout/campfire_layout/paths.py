@@ -100,8 +100,17 @@ def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
     ``products/nircam/…``, not this sibling ``nircam_work``), and is never
     reverse-dispatched (:func:`~campfire_layout.bijection.parse_relpath`).
     """
+    return imaging_work_dir(Instrument.NIRCAM, scope, root=root)
+
+
+def imaging_work_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> Path:
+    """Combine work dir of an imaging instrument:
+    ``products/<inst>_work/<field>/<filt>/`` (see :func:`nircam_work_dir`)."""
+    inst = _instrument_value(instrument)
+    if inst not in (Instrument.NIRCAM.value, Instrument.MIRI.value):
+        raise LayoutError(f"no imaging work tree for instrument '{inst}'")
     scope.require("field", "filt")
-    return roots(root).campfire_root / "products" / "nircam_work" / scope.field / scope.filt
+    return roots(root).campfire_root / "products" / f"{inst}_work" / scope.field / scope.filt
 
 
 # ---------------------------------------------------------------------------
@@ -114,9 +123,9 @@ def reference_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> P
     if inst == Instrument.NIRSPEC.value:
         scope.require("obs")
         rel = f"reference/nirspec/{scope.obs}"
-    elif inst == Instrument.NIRCAM.value:
+    elif inst in (Instrument.NIRCAM.value, Instrument.MIRI.value):
         scope.require("field")
-        rel = f"reference/nircam/{scope.field}"
+        rel = f"reference/{inst}/{scope.field}"
     else:
         raise LayoutError(f"unknown instrument '{inst}'")
     return roots(root).campfire_root / PurePosixPath(rel)

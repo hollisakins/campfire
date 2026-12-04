@@ -1412,7 +1412,7 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
     CONSTRAINT "storage_objects_root_status_check" CHECK (
         ("root" = 'live'::"text" AND "status" <> ALL (ARRAY['archived'::"text", 'collected'::"text"]))
         OR ("root" = 'archive'::"text" AND "status" = ANY (ARRAY['archived'::"text", 'collecting'::"text", 'collected'::"text"]) AND "storage_key" LIKE 'archive/%')),
-    CONSTRAINT "storage_objects_instrument_check" CHECK (("instrument" IS NULL OR "instrument" = ANY (ARRAY['nirspec'::"text", 'nircam'::"text"]))),
+    CONSTRAINT "storage_objects_instrument_check" CHECK (("instrument" IS NULL OR "instrument" = ANY (ARRAY['nirspec'::"text", 'nircam'::"text", 'miri'::"text"]))),
     -- content_hash is scheme-prefixed: 'sha256:<hex>' is authoritative (deploy hashes
     -- the local file; spectra backfill reuses spectra.file_hash); 'etag:<hex>' is
     -- provisional from an S3 LIST/HEAD (no GET) for backfilled objects with no stored
@@ -1439,7 +1439,10 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
         'tile'::"text", 'photometry_pz'::"text",
         'nirspec_manual_mask'::"text", 'nirspec_stuck_shutters'::"text",
         'nirspec_bkg_override'::"text", 'nircam_mask'::"text", 'nircam_astrom_cat'::"text",
-        'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text"
+        'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text",
+        'miri_exposure'::"text", 'miri_exposure_preview'::"text", 'miri_exposure_full'::"text",
+        'miri_mosaic'::"text", 'miri_mosaic_thumbnail'::"text", 'miri_mosaic_quicklook'::"text",
+        'miri_mask'::"text", 'miri_superbg'::"text"
     ])))
 );
 

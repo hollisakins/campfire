@@ -373,13 +373,20 @@ def get_nircam_step_config(step_name, config, field):
 
     Reads from the flat ``[nircam.<step>]`` layout in
     ``config_default.toml`` and the matching flat ``[<field>.<step>]``
-    layout in ``fields.toml``.
+    layout in ``fields.toml``. A field of another imaging instrument
+    (``field.instrument``, e.g. ``miri``) reads ``[<instrument>.<step>]``
+    and its own overrides the same way.
 
     Merges (highest priority wins):
         1. Field-specific step overrides  (fields.toml [<field>.<step>])
         2. Config defaults + user overrides (already merged in load_config)
     """
-    base = config.get('nircam', {}).get(step_name, {})
+    instrument = getattr(field, 'instrument', 'nircam')
+    base = config.get(instrument, {}).get(step_name, {})
+    if instrument != 'nircam' and step_name == 'align':
+        # The align phase is NIRCam's; another instrument's table only names
+        # what differs.
+        base = deep_merge(config.get('nircam', {}).get('align', {}), base)
     return deep_merge(base, field.step_overrides.get(step_name, {}))
 
 

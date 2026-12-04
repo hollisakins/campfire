@@ -30,12 +30,59 @@ release them with everything on `dev`. The tag is created when that PR merges.
 ## Unreleased
 
 ### Algorithm
+- **MIRI imaging reduction: `cfpipe miri`.** A new arm for full-frame MIRI
+  imaging, with the same three phases and the same per-exposure files as
+  NIRCam. A field's MIRI filters live in `[<field>.miri]` of `fields.toml`
+  (tangent point and tiles are the field's, shared with NIRCam) and its
+  settings in `[miri.*]`.
+  - *process*: `detector1` and `image2` (stock, with cosmic-ray showers
+    corrected at F560W to F1000W), `edge` (flags everything outside the imager
+    and Lyot fields, the LRS slit included, and a configurable margin of
+    rows), `superbg`, `bkg`, `preview`.
+  - `superbg` is the step with no NIRCam counterpart: per filter, the median
+    of the field's own exposures with sources masked and the exposure itself
+    left out, subtracted from each exposure and stored with it. Each visit's
+    template uses the exposures nearest to it in time (`max_days = 5`, up to
+    `max_pool = 48`), because the detector pattern changes over days; a visit
+    with fewer than `min_pool = 12` takes the nearest 12 anyway and is
+    reported. Pixels that stand out of a visit's stack are flagged. F2100W
+    and F2550W add the fine structure of the exposure's own visit.
+  - A field with too few exposures of its own can borrow from others:
+    `auxiliary = [...]` in `[<field>.miri]` lists exposures taken elsewhere
+    within a few days, which are reduced through `superbg` only (under
+    `products/miri_work/`) and join the pools inside the time limit only.
+    `cfpipe miri auxiliary` lists the candidates in the archive. Experimental:
+    it helped slightly in one test (SMILES F770W with PRIMER-COSMOS) and hurt
+    with extended targets or mismatched background levels.
+  - `bkg` runs the shared background chain with a level per region (imager,
+    Lyot), a 2-D mesh and one median per column and per row, and rescales all
+    three variance arrays.
+  - *align* and *combine* are NIRCam's, run one filter at a time so that
+    matching radii and the mosaic background settings scale with the PSF.
+    `[<field>.miri.align.reference_by_filter]` gives a filter a reference
+    catalog of its own, and `[<field>.miri.align.borrow]` lets a filter with
+    too few sources (F2550W) take the per-visit corrections of another filter
+    (`nircam/align/borrow.py`).
+  - Mosaics are `mosaic_miri_<filter>_<field>_60mas_<tile>`; `campfire-layout`
+    gains the MIRI exposure, mosaic, mask and super-background products.
+  - Checked on SMILES (PID 1207, eight filters) against the SMILES DR1
+    mosaics on the same pixel grid: 5-sigma depth 0.87 to 0.99 of SMILES',
+    5-arcsec sky scatter 0.63 to 0.79 of SMILES', bright-source fluxes within
+    3%. Not yet handled: persistence, subarrays beyond their own level and
+    template, publishing (`campfire deploy` does not read `[<field>.miri]`).
+  - NIRCam output is unchanged. Shared code that became instrument-aware:
+    `Field` (an `instrument` and its table of `fields.toml`), the step-config
+    getter, `StepStatus` (a keyset), the exposure association (`MIR_IMAGE`,
+    `mirimage`) and the tile-overlap test (array shape from the header).
 - **A pointing folded from visits either side of PA 0 gets the right angle.**
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **A mosaic's pixel-scale label is rounded, not truncated.** A numeric
+  `pixel_scale` such as 0.0599894 was labelled `59mas` in file names and tile
+  keys; it is now `60mas`. Scales that are whole numbers of mas are unchanged.
 - **`scripts/release-pr.sh` takes `--pipeline X.Y.Z`** (and `--client A.B.C`
   for the Python client) instead of a bare version; the release branch is
   `release/<date>`.

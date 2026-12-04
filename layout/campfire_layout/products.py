@@ -100,6 +100,10 @@ def _nircam_field_dir(s: Scope) -> str:
     return f"nircam/{s.field}"
 
 
+def _miri_field_filter_dir(s: Scope) -> str:
+    return f"miri/{s.field}/{s.filt}"
+
+
 # --- NIRSpec products/ (the spectrum family shares products/nirspec/<obs>/) -------
 
 _register(ProductSpec(
@@ -255,6 +259,42 @@ _register(ProductSpec(
     suffix="_layout.png", legacy_prefix=None,
 ))
 
+# --- MIRI imaging products/ -----------------------------------------------------
+#
+# Same shape as the NIRCam products of the same name, under
+# products/miri/<field>/<filter>/, and dispatched the same way.
+_register(ProductSpec(
+    name="miri_exposure", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=".fits", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_exposure_preview", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix="_preview.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_exposure_full", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix="_full.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_mosaic", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+    compressed_suffixes=(".fits",),
+))
+_register(ProductSpec(
+    name="miri_mosaic_thumbnail", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix="_thumb.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_mosaic_quicklook", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
+))
+
 # --- Map tiles (separate 'tiles' bucket, scheme-invariant, stays on R2) ---------
 
 _register(ProductSpec(
@@ -332,6 +372,19 @@ _register(ProductSpec(
     name="nircam_bad_pixel", instrument=NC, tree="reference", bucket="data",
     lifecycle=LC.USER_STATE, scope_keys=("field",),
     subdir=lambda s: f"nircam/{s.field}/bad_pixels", legacy_prefix=None,
+))
+
+_register(ProductSpec(
+    name="miri_mask", instrument=MI, tree="reference", bucket="data",
+    lifecycle=LC.USER_STATE, scope_keys=("field",),
+    subdir=lambda s: f"miri/{s.field}/masks", legacy_prefix=None,
+))
+# Super-background templates and warm-pixel masks, one file per filter and
+# epoch, with the manifest of the exposures each was built from.
+_register(ProductSpec(
+    name="miri_superbg", instrument=MI, tree="reference", bucket="data",
+    lifecycle=LC.USER_STATE, scope_keys=("field",),
+    subdir=lambda s: f"miri/{s.field}/superbg", legacy_prefix=None,
 ))
 
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----

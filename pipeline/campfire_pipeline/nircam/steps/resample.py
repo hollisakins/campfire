@@ -40,9 +40,10 @@ def _resolve_pixel_scale(value):
     if isinstance(value, str):
         assert value.endswith('mas')
         return float(value[:-3]) / 1000, str(value)
+    # The label is the scale to the nearest mas: 0.0599894" is "60mas".
     if value > 1:
-        return float(value) / 1000, f'{int(value)}mas'
-    return float(value), f'{int(value * 1000)}mas'
+        return float(value) / 1000, f'{int(round(value))}mas'
+    return float(value), f'{int(round(value * 1000))}mas'
 
 
 # An epoch tile whose inputs are exactly the full-field mosaic's would drizzle

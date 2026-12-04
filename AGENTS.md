@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository. This file
 
 CAMPFIRE (COSMOS Archive of MultiPle-Field Internal Reductions & Extractions) is an end-to-end framework for reducing and distributing JWST survey data, built for imaging and spectroscopy in extragalactic deep fields (originally COSMOS) by a small team of astronomers. It has three parts:
 
-1. **Reduction.** The `cfpipe` CLI (`pipeline/`) downloads raw data from MAST and runs custom reductions of NIRCam imaging and NIRSpec MSA spectroscopy on a local machine. Outputs land in a structured data directory outside the repo, `$CAMPFIRE_ROOT`. It needs no cloud connection: anyone can install and run `cfpipe` on their own data.
+1. **Reduction.** The `cfpipe` CLI (`pipeline/`) downloads raw data from MAST and runs custom reductions of NIRCam and MIRI imaging and NIRSpec MSA spectroscopy on a local machine. Outputs land in a structured data directory outside the repo, `$CAMPFIRE_ROOT`. It needs no cloud connection: anyone can install and run `cfpipe` on their own data.
 2. **The archive.** Reductions are published to the cloud by the `campfire` CLI (`campfire push` / `campfire deploy`, in `python/`): bulk files go to object storage (OSN for data products, Cloudflare R2 for `fitsgl` map tiles), and catalog info (targets, spectra, objects, line fits, photometry, etc.) goes to a Postgres database (self-hosted Supabase, `supabase/`). The database is the record of every published reduction, and frozen **data releases** are snapshots of it.
 3. **Access.** The archive is read three ways:
    - the web portal (`web/`, Next.js) at campfire-jwst.org, where collaborators browse, filter, inspect and visually classify spectra and imaging;
