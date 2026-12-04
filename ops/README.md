@@ -103,7 +103,7 @@ other `.env` change.
 |---|---|
 | Flavor | m3.medium (8 vCPU / 30 GB), ~5,800 SU per month; m3.quad is the fallback size |
 | Root disk | 60 GB: OS, Docker images, logs |
-| Volume | 200 GB at `/srv/campfire`: Postgres (2.2 GB today), dumps, certs, templates. Volumes grow online; shrinking means a new volume |
+| Volume | 98 GB at `/srv/campfire`: Postgres (3.8 GB on disk, 2.0 GB freshly restored, 2026-12-03), dumps, certs, templates, the staging database. Volumes grow online; shrinking means a new volume |
 | Postgres | `PG_*` in `.env`; defaults sized for 30 GB RAM |
 
 ## Migration order
@@ -605,6 +605,65 @@ and the alias origins in the Worker's `ALLOWED_ORIGINS` and in GoTrue's
 Auth emails still link to `SITE_URL` (the primary name). Moving the mail From
 to `team@campfire-jwst.org` is a separate, optional Resend domain
 verification.
+
+## Staging (dev.campfire-jwst.org)
+
+A capped second stack on this VM that follows the `dev` branch:
+`docker-compose.dev.yml`, compose project `campfire-dev`, containers
+`campfire-dev-{db,auth,rest,kong,web}`. Its database is rebuilt every night
+from production's newest dump, with `dev`'s pending migrations on top, so a
+migration meets production's data before it reaches production. Production's
+Caddy serves it (`dev.` → `web-dev`, `dev-api.` → `kong-dev`) over the shared
+`campfire-edge` network; until that Caddy change lands, staging answers only on
+loopback (`127.0.0.1:3100`, database `127.0.0.1:5433`).
+
+| Path | What |
+|---|---|
+| `/srv/campfire/repo-dev` | second checkout; `deploy-dev.sh` moves it between commits on `origin/dev` |
+| `/srv/campfire/dev/dev.env`, `web-dev.env` | staging's secrets (mode 600), outside both checkouts; templates `dev.env.example`, `web-dev.env.example` |
+| `/srv/campfire/dev/db/data` | the staging cluster (emptied by every refresh) |
+| `/srv/campfire/dev/web-tag`, `deploys-dev.log` | deployed staging image, one line per staging deploy |
+| `/srv/campfire/dev/last-dev-refresh`, `last-*.log`, `last-fingerprint.diff` | the newest refresh and its logs |
+
+**The scripts live in the production checkout** (`/srv/campfire/repo/ops/scripts`,
+following `main`) and only reach the staging checkout and project: a commit on
+`dev` can change what staging runs, never how it is deployed. Both run
+`check_dev_env` (`scripts/lib.sh`) first, which refuses to start staging when
+`web-dev.env` holds a key outside its allow-list (the OSN read-write, R2 and
+Resend keys are refused by name), or when any staging secret equals any of
+production's. It prints key names only.
+
+- `scripts/deploy-dev.sh <sha>`: forced command of the staging deploy key
+  (`.github/workflows/deploy-staging.yml`). Refuses shas not on `origin/dev`;
+  migrations into `campfire-dev-db`, then `web-dev`, health gate, rollback.
+- `scripts/dev-refresh.sh [--any-age]`: `campfire-dev-refresh.timer`, 04:00 UTC,
+  as `exouser` at idle I/O priority. Fresh cluster, `dev_restore` (grants
+  identical to production: `campfire_reader` first, the image's default
+  privileges cleared, owners kept), fingerprint compared with production
+  (mismatch leaves staging down), `dev`'s migrations, pg_cron jobs deactivated.
+  Pings `HEALTHCHECK_PING_URL_DEV_REFRESH`. About 2–3 minutes.
+
+What staging must never have: production's secrets, the OSN read-write key
+(the snapshot prune would delete production's objects by key), R2 keys, the
+Resend key, or a host timer pointed at it. It has the OSN read-only key, real
+auth mail marked "[staging]", sign-ups off, and the production Worker's
+`WORKER_JWT_SECRET` (downloads are a read-only proxy).
+
+### Operating
+
+```bash
+DC="docker compose -p campfire-dev -f /srv/campfire/repo-dev/ops/docker-compose.dev.yml --env-file /srv/campfire/dev/dev.env"
+$DC ps; $DC logs --tail 100 web-dev
+curl -s http://127.0.0.1:3100/api/health
+cat /srv/campfire/dev/last-dev-refresh
+docker exec -it campfire-dev-db psql -U supabase_admin -d postgres
+$DC down                                   # stop staging; production is unaffected
+```
+
+Staging can be stopped, wiped (`$DC down`, then the next refresh rebuilds it)
+or left broken without consequence for production. The one shared piece is
+the `campfire-edge` network: removing it stops production's Caddy from
+starting.
 
 ## Rollback
 

@@ -1,0 +1,45 @@
+name: Ops
+
+# Checks for ops/ (the production VM's compose files and scripts). Not a
+# required check; it runs only on PRs that touch ops/.
+#
+#   1. syntax       bash -n on every ops script and test
+#   2. shellcheck   on the staging scripts and tests (errors only)
+#   3. tests        ops/tests/*.sh: the staging env guard (check_dev_env) and
+#                   the static isolation checks for docker-compose.dev.yml
+#   4. compose      `docker compose config` parses the staging compose file
+
+on:
+  pull_request:
+    paths:
+      - 'ops/**'
+      - '.github/workflows/ops.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax
+        run: for f in ops/scripts/*.sh ops/tests/*.sh; do bash -n "$f" || exit 1; done
+
+      - name: Shellcheck (staging scripts)
+        run: shellcheck -S error -x ops/scripts/deploy-dev.sh ops/scripts/dev-refresh.sh ops/scripts/lib.sh ops/tests/*.sh
+
+      - name: Tests
+        run: for t in ops/tests/*.sh; do echo "== $t"; bash "$t" || exit 1; done
+
+      - name: Staging compose parses
+        run: |
+          cp ops/dev.env.example /tmp/dev.env
+          touch /tmp/web-dev.env
+          DEV_ROOT=/tmp docker compose -p campfire-dev -f ops/docker-compose.dev.yml \
+            --env-file /tmp/dev.env config -q
