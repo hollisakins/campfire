@@ -93,7 +93,15 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must
-keep working against the deployed server, or move the floor deliberately.
+keep working against the deployed server, or move the floor deliberately: the PR
+sets `minimum` to the version that will carry the change, and the release must
+then pass that version to `release-pr.sh --client` (the script refuses a floor
+above the released version).
+
+**Versions are set at release, not in PRs.** A PR that changes the client adds an
+entry under `## Unreleased` in `CHANGELOG.md` and leaves `pyproject.toml`,
+`campfire/_version.py` and `latest` in `/api/v1/version` alone;
+`scripts/release-pr.sh --client X.Y.Z` writes all three.
 
 ## Pointers
 

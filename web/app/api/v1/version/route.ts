@@ -6,8 +6,11 @@ import { NextResponse } from 'next/server';
  * Returns the minimum recommended Python client version.
  * No authentication required. Heavily cached.
  *
- * Bump `latest` when a new client release is tagged.
- * Bump `minimum` when older clients will break (e.g., API changes).
+ * `latest` is written by `scripts/release-pr.sh --client X.Y.Z` (with
+ * python/campfire/_version.py); don't bump it in a PR. Client history is in
+ * python/CHANGELOG.md.
+ * Bump `minimum` in the PR that breaks older clients (e.g., API changes), to
+ * the version the release will give that change.
  *
  * 0.5.0 (perf T2-F, #511): the /api/v1/sync/* endpoints refuse offset
  * pagination, so every client that predates the keyset sync walk (#103) is

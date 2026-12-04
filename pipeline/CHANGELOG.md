@@ -24,7 +24,7 @@ pip install \
 ```
 
 Release procedure: entries accumulate under `## Unreleased` below; run
-`scripts/release-pr.sh X.Y.Z` (or the `/pipeline-release` slash command) to
+`scripts/release-pr.sh --pipeline X.Y.Z` (or the `/release` slash command) to
 release them with everything on `dev`. The tag is created when that PR merges.
 
 ## Unreleased
@@ -34,6 +34,11 @@ release them with everything on `dev`. The tag is created when that PR merges.
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
   angles that don't straddle 0 keep their previous values.
+
+### Infrastructure
+- **`scripts/release-pr.sh` takes `--pipeline X.Y.Z`** (and `--client A.B.C`
+  for the Python client) instead of a bare version; the release branch is
+  `release/<date>`.
 
 ## v1.0.5 — 2026-12-04
 

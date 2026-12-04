@@ -1,20 +1,20 @@
 name: release-tag
 
-# After a release merges into main: if pipeline/CHANGELOG.md's newest version
-# heading has no tag yet, tag the commit that added the heading
-# pipeline-vX.Y.Z, create the GitHub Release from that changelog section, and
-# fast-forward dev to the tagged commit so dev contains the tag too.
+# After a release merges into main, tag what it released: pipeline-vX.Y.Z
+# and/or campfire-vX.Y.Z on the release commit, with GitHub Releases, then
+# fast-forward dev to that commit. The logic is in scripts/release-tag.sh;
+# the release commit comes from scripts/release-pr.sh.
 #
-# The release commit comes from scripts/release-pr.sh X.Y.Z (branch
-# release/vX.Y.Z off dev). Pushes with GITHUB_TOKEN start no other workflow,
-# so the dev fast-forward doesn't trigger a staging deploy (and only the
-# changelog changes anyway). Re-running is safe: an existing tag is a no-op
-# for the tag, and a dev that already contains the commit is left alone.
+# Pushes made with GITHUB_TOKEN start no other workflow, so the dev
+# fast-forward doesn't trigger a staging deploy. Re-running is safe.
 
 on:
   push:
     branches: [main]
-    paths: [pipeline/CHANGELOG.md]
+    paths:
+      - pipeline/CHANGELOG.md
+      - python/CHANGELOG.md
+      - python/campfire/_version.py
   workflow_dispatch:
 
 concurrency:
@@ -33,79 +33,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Find the newest version heading
-        id: version
-        run: |
-          VERSION=$(awk '/^## v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]/ { sub(/^## v/, ""); print $1; exit }' pipeline/CHANGELOG.md)
-          [[ -n "$VERSION" ]] || { echo "no version heading in pipeline/CHANGELOG.md"; exit 1; }
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=pipeline-v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "newest heading: v$VERSION"
-
-      - name: Find the release commit
-        id: commit
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            SHA=$(git rev-list -n 1 "$TAG")
-            echo "$TAG already exists at $SHA"
-          else
-            # The oldest non-merge commit whose changelog has the heading and
-            # whose parent's doesn't.
-            has() { git show "$1:pipeline/CHANGELOG.md" 2>/dev/null | grep -F "## v$VERSION " >/dev/null; }
-            SHA=""
-            for c in $(git log --reverse --no-merges --format=%H -S "## v$VERSION " -- pipeline/CHANGELOG.md); do
-              if has "$c" && ! has "$c^1"; then SHA="$c"; break; fi
-            done
-            [[ -n "$SHA" ]] || { echo "::error::no commit adds the heading v$VERSION"; exit 1; }
-            LAST=$(git tag -l 'pipeline-v*' | sed 's/^pipeline-v//' | sort -V | tail -1)
-            if [[ -n "$LAST" && "$(printf '%s\n%s\n' "$LAST" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]]; then
-              echo "::error::v$VERSION is not newer than the latest tag, pipeline-v$LAST"; exit 1
-            fi
-            echo "release commit: $SHA"
-          fi
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-
-      - name: Tag and create the GitHub Release
+      - name: Tag, create Releases, fast-forward dev
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
-          SHA: ${{ steps.commit.outputs.sha }}
         run: |
-          NOTES=$(mktemp)
-          git show "$SHA:pipeline/CHANGELOG.md" \
-            | awk -v h="## v$VERSION " 'index($0, h) == 1 { f = 1; next } /^## / && f { exit } f' > "$NOTES"
-          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            # --cleanup=verbatim keeps the `### Calibration` headings.
-            { printf 'pipeline v%s\n\n' "$VERSION"; cat "$NOTES"; } > "$NOTES.tag"
-            git tag -a "$TAG" "$SHA" --cleanup=verbatim -F "$NOTES.tag"
-            git push origin "refs/tags/$TAG"
-            echo "pushed $TAG at $SHA"
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists"
-          else
-            gh release create "$TAG" --verify-tag --title "pipeline v$VERSION" --notes-file "$NOTES"
-          fi
-
-      - name: Fast-forward dev to the release commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          SHA: ${{ steps.commit.outputs.sha }}
-        run: |
-          git fetch --quiet origin dev
-          if git merge-base --is-ancestor "$SHA" origin/dev; then
-            echo "dev already contains $TAG"
-          elif git merge-base --is-ancestor origin/dev "$SHA"; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/dev" -F force=false -f sha="$SHA" >/dev/null
-            echo "dev fast-forwarded to $SHA ($TAG)"
-          else
-            echo "::error::dev moved while the release was open, so it can't be fast-forwarded to $TAG. Open a PR from main into dev (merge commit) to bring the tag and changelog back."
-            exit 1
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/release-tag.sh
