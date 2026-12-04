@@ -47,6 +47,11 @@ client_versions() {  # the three client version strings at REF, one per line
   git show "$1:web/app/api/v1/version/route.ts" | sed -n "s/^ *latest: '\(.*\)',$/\1/p"
 }
 
+section() {  # section REF FILE VERSION: the body under `## vVERSION ...`
+  git show "$1:$2" \
+    | awk -v h="## v$3 " 'index($0, h) == 1 { f = 1; next } /^## / { f = 0 } f'
+}
+
 TAGGED=""  # commits holding this run's tags, for the dev fast-forward
 
 release() {  # release CHANGELOG TAG_PREFIX TITLE_NAME
@@ -76,8 +81,7 @@ release() {  # release CHANGELOG TAG_PREFIX TITLE_NAME
         || err "client version strings at ${sha:0:8} don't all equal $ver: $(client_versions "$sha" | tr '\n' ' ')"
     fi
     notes=$(mktemp)
-    git show "$sha:$changelog" \
-      | awk -v h="## v$ver " 'index($0, h) == 1 { f = 1; next } /^## / && f { exit } f' > "$notes"
+    section "$sha" "$changelog" "$ver" > "$notes"
     # --cleanup=verbatim keeps `### ...` headings in the tag message.
     { printf '%s v%s\n\n' "$title" "$ver"; cat "$notes"; } > "$notes.tag"
     run git tag -a "$tag" "$sha" --cleanup=verbatim -F "$notes.tag"
@@ -88,8 +92,7 @@ release() {  # release CHANGELOG TAG_PREFIX TITLE_NAME
     echo "release $tag already exists"
   else
     [[ -n "${notes:-}" ]] || { notes=$(mktemp)
-      git show "$sha:$changelog" \
-        | awk -v h="## v$ver " 'index($0, h) == 1 { f = 1; next } /^## / && f { exit } f' > "$notes"; }
+      section "$sha" "$changelog" "$ver" > "$notes"; }
     run gh release create "$tag" --verify-tag --title "$title v$ver" --notes-file "$notes"
   fi
   TAGGED+="$sha "

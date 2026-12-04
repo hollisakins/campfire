@@ -78,8 +78,8 @@ check_unreleased() {  # check_unreleased CHANGELOG
   local text
   text=$(git show "$DEV:$1" 2>/dev/null) || err "$1 not found on dev"
   grep -q '^## Unreleased[[:space:]]*$' <<<"$text" || err "no '## Unreleased' heading in $1 on dev"
-  awk '/^## Unreleased[[:space:]]*$/ {f=1; next} /^## / && f {exit} f' <<<"$text" \
-    | grep -qE '^[[:space:]]*-[[:space:]]+[^[:space:]]' || err "the Unreleased section of $1 on dev has no entries"
+  awk '/^## Unreleased[[:space:]]*$/ {f=1; next} /^## / {f=0} f' <<<"$text" \
+    | grep -E '^[[:space:]]*-[[:space:]]+[^[:space:]]' >/dev/null || err "the Unreleased section of $1 on dev has no entries"
 }
 
 VERSIONS=""
@@ -90,7 +90,7 @@ if [[ -n "$PIPELINE_VER" ]]; then
   check_unreleased pipeline/CHANGELOG.md
   TITLE+=" · pipeline v${PIPELINE_VER}"
   COMMIT_MSG+="pipeline v${PIPELINE_VER}, "
-  VERSIONS+="- pipeline v${PIPELINE_VER} (previous: v${last:-none}) → tag \`pipeline-v${PIPELINE_VER}\`"$'\n'
+  VERSIONS+="- pipeline v${PIPELINE_VER} (previous: ${last:+v}${last:-none}) → tag \`pipeline-v${PIPELINE_VER}\`"$'\n'
 fi
 if [[ -n "$CLIENT_VER" ]]; then
   last=$(check_tag campfire-v "$CLIENT_VER")
@@ -100,7 +100,7 @@ if [[ -n "$CLIENT_VER" ]]; then
   check_unreleased python/CHANGELOG.md
   TITLE+=" · client v${CLIENT_VER}"
   COMMIT_MSG+="client v${CLIENT_VER}, "
-  VERSIONS+="- client (\`campfire\`) v${CLIENT_VER} (on dev: v${current}; latest tag: v${last:-none}) → tag \`campfire-v${CLIENT_VER}\`"$'\n'
+  VERSIONS+="- client (\`campfire\`) v${CLIENT_VER} (on dev: v${current}; latest tag: ${last:+v}${last:-none}) → tag \`campfire-v${CLIENT_VER}\`"$'\n'
 fi
 # A PR that raised the floor set `minimum` to the version that carries its
 # change; production must not floor clients above the version it ships.
