@@ -649,23 +649,6 @@ Resend key, or a host timer pointed at it. It has the OSN read-only key, real
 auth mail marked "[staging]", sign-ups off, and the production Worker's
 `WORKER_JWT_SECRET` (downloads are a read-only proxy).
 
-### Setup (once)
-
-As `exouser` unless noted; outside 03:15–06:30 UTC.
-
-```bash
-sudo install -d -o exouser -g exouser -m 750 /srv/campfire/dev /srv/campfire/dev/db
-git clone https://github.com/hollisakins/campfire /srv/campfire/repo-dev
-git -C /srv/campfire/repo-dev checkout --detach origin/dev
-install -m 600 /srv/campfire/repo/ops/dev.env.example /srv/campfire/dev/dev.env       # then fill in, fresh secrets
-install -m 600 /srv/campfire/repo/ops/web-dev.env.example /srv/campfire/dev/web-dev.env
-docker network create campfire-edge     # before production's Caddy is attached to it; never prune it
-/srv/campfire/repo/ops/scripts/dev-refresh.sh --any-age
-```
-
-Timer (after the first manual refresh succeeds):
-`sudo cp /srv/campfire/repo/ops/systemd/campfire-dev-refresh.* /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now campfire-dev-refresh.timer`.
-
 ### Operating
 
 ```bash
