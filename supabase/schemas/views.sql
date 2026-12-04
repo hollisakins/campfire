@@ -102,6 +102,8 @@ LEFT JOIN (
     WHERE d.source_ids_filter IS NULL
     GROUP BY o.program_slug
 ) last_red ON p.slug = last_red.program_slug
+-- Retired programs (renamed or removed) are not listed.
+WHERE p.retired_at IS NULL
 WITH DATA;
 
 CREATE UNIQUE INDEX mv_programs_overview_slug ON public.mv_programs_overview (slug);

@@ -12272,6 +12272,39 @@ $$;
 REVOKE ALL ON FUNCTION public.migrate_renamed_observation(text, text, boolean, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.migrate_renamed_observation(text, text, boolean, boolean) TO authenticated, service_role;
 
+-- =============================================================================
+-- remove_observation_storage_rows (deploy remove: drop registry rows of
+-- live objects whose bytes it just deleted)
+-- =============================================================================
+-- storage_objects has no write policy for authenticated, so a login-mode
+-- `campfire deploy remove` (an admin) drops the rows through this function.
+-- It deletes only live rows of the named observation whose key it is given:
+-- the caller passes exactly the keys of a DeleteObjects batch the bucket
+-- accepted, so a row never outlives its check and never goes before its
+-- bytes. Archive rows (root = 'archive') are out of reach. Returns the count.
+
+CREATE OR REPLACE FUNCTION public.remove_observation_storage_rows(
+  p_observation text, p_keys text[]
+) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_n integer;
+BEGIN
+  IF auth.uid() IS NOT NULL AND NOT is_admin() THEN
+    RAISE EXCEPTION 'remove_observation_storage_rows: admin only' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM storage_objects
+  WHERE observation = p_observation AND root = 'live' AND storage_key = ANY(p_keys);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RETURN v_n;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.remove_observation_storage_rows(text, text[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.remove_observation_storage_rows(text, text[]) TO authenticated, service_role;
+
 
 -- =============================================================================
 -- Recompute target aggregate columns from spectra
