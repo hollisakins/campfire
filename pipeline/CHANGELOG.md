@@ -24,10 +24,15 @@ pip install \
 ```
 
 Release procedure: entries accumulate under `## Unreleased` below; run
-`scripts/release-pr.sh X.Y.Z` (or the `/pipeline-release` slash command) to
+`scripts/release-pr.sh --pipeline X.Y.Z` (or the `/release` slash command) to
 release them with everything on `dev`. The tag is created when that PR merges.
 
 ## Unreleased
+
+### Infrastructure
+- **`scripts/release-pr.sh` takes `--pipeline X.Y.Z`** (and `--client A.B.C`
+  for the Python client) instead of a bare version; the release branch is
+  `release/<date>`.
 
 ## v1.0.5 — 2026-12-04
 

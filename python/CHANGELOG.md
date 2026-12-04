@@ -1,0 +1,36 @@
+# CAMPFIRE client changelog
+
+Changes to the `campfire` Python client and CLI (`python/`) that users notice:
+new commands and options, changed behavior, fixes, and when an upgrade is
+required.
+
+Versions are git tags of the form `campfire-vX.Y.Z`. A PR that changes the
+client adds an entry under `## Unreleased` and leaves the version alone;
+`scripts/release-pr.sh --client X.Y.Z` writes the version and renames the
+section when the release goes to `main`, and the tag is created when that PR
+merges. Install a specific release:
+
+```
+pip install \
+  "campfire-layout @ git+https://github.com/hollisakins/campfire.git@campfire-vX.Y.Z#subdirectory=layout" \
+  "campfire @ git+https://github.com/hollisakins/campfire.git@campfire-vX.Y.Z#subdirectory=python"
+```
+
+## Unreleased
+
+## Before tags (0.5.0 – 0.8.0)
+
+These versions were bumped in feature PRs and have no `campfire-v*` tag.
+
+- **0.8.0** (2026-11-17): `campfire pull` / `push` take a modality first
+  (`spec` / `im`) with `--products`, `--instrument` and `--tile`; the old flag
+  syntax is answered with the new command.
+- **0.7.0** (2026-10-29): data releases on the client: `campfire pull --dr`,
+  `Campfire(dr=)`, `identify`, `cite`, `provenance`, and the sync tail's
+  release and access notices.
+- **0.6.1** (2026-09-24): `/sync/lines` is read in pages of 250 rows; upgrade
+  if `sync --full` fails on line fits.
+- **0.6.0** (2026-09-24): a first-time sync bootstraps from the nightly catalog
+  snapshot instead of walking every stream.
+- **0.5.0** (2026-09-05): keyset pagination for every list and sync walk.
+  Required: older clients are refused by the sync endpoints.

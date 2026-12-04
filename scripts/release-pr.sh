@@ -1,42 +1,51 @@
 #!/usr/bin/env bash
 # release-pr.sh — open the release PR into main: everything on dev now,
-# optionally released as pipeline vX.Y.Z.
+# optionally releasing new pipeline and/or client versions.
 #
 # Usage:
-#   scripts/release-pr.sh                    # PR main <- dev
-#   scripts/release-pr.sh X.Y.Z              # PR main <- release/vX.Y.Z
-#   scripts/release-pr.sh [X.Y.Z] --dry-run  # print the PR, change nothing
+#   scripts/release-pr.sh [--pipeline X.Y.Z] [--client A.B.C] [--dry-run]
 #
-# With a version, the script branches release/vX.Y.Z from the tip of
-# origin/dev, adds one commit renaming `## Unreleased` in
-# pipeline/CHANGELOG.md to `## vX.Y.Z — <today>` (with a fresh empty
-# Unreleased above), pushes the branch and opens the PR. When that PR merges,
-# .github/workflows/release-tag.yml tags the release commit pipeline-vX.Y.Z,
-# creates the GitHub Release and fast-forwards dev to it. The version is the
-# caller's choice; the script only refuses a tag that exists or is not newer
-# than the latest pipeline tag.
+# With no version the PR is main <- dev. With a version, the script branches
+# release/<date> from the tip of origin/dev and adds one release commit:
+#   --pipeline X.Y.Z  renames `## Unreleased` in pipeline/CHANGELOG.md to
+#                     `## vX.Y.Z — <today>` (a fresh empty Unreleased above);
+#   --client A.B.C    does the same in python/CHANGELOG.md and writes A.B.C
+#                     into python/pyproject.toml, python/campfire/_version.py
+#                     and `latest` in web/app/api/v1/version/route.ts.
+# When the PR merges, .github/workflows/release-tag.yml (scripts/release-tag.sh)
+# tags that commit pipeline-vX.Y.Z / campfire-vA.B.C, creates the GitHub
+# Releases from the changelog sections and fast-forwards dev to it.
+#
+# The versions are the caller's choice. The script refuses only mechanical
+# problems: a tag that exists or isn't newer than the latest of its kind, a
+# client version older than the one on dev, an empty Unreleased section.
 #
 # The body is filled in from git: the PRs merged into dev since main, the
-# migrations that will run on production, the pipeline version and what
-# staging runs. Edit "Manual steps" and tick the staging boxes on GitHub
-# before merging. Merge with a merge commit, never squash or rebase.
+# migrations that will run on production, the versions and what staging runs.
+# Edit "Manual steps" and tick the staging boxes on GitHub before merging.
+# Merge with a merge commit, never squash or rebase. `--dry-run` prints the
+# PR and the release commit's diff and changes nothing.
 #
 # Your checkout is never touched: the release commit is made in a temporary
-# worktree. The outward actions are pushing release/vX.Y.Z and `gh pr create`.
+# worktree. The outward actions are pushing release/<date> and `gh pr create`.
 
 set -euo pipefail
 
 err() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-usage() { echo "Usage: $0 [X.Y.Z] [--dry-run]" >&2; exit 1; }
+usage() { echo "Usage: $0 [--pipeline X.Y.Z] [--client A.B.C] [--dry-run]" >&2; exit 1; }
+is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+newer() {  # newer A B: B > A
+  [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$2" ]]
+}
 
 DRY_RUN=false
-VERSION=""
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) DRY_RUN=true ;;
-    [0-9]*.[0-9]*.[0-9]*)
-      [[ -z "$VERSION" && "$arg" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
-      VERSION="$arg" ;;
+PIPELINE_VER=""
+CLIENT_VER=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=true; shift ;;
+    --pipeline) [[ $# -ge 2 ]] && is_version "$2" || usage; PIPELINE_VER="$2"; shift 2 ;;
+    --client) [[ $# -ge 2 ]] && is_version "$2" || usage; CLIENT_VER="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -49,7 +58,6 @@ BASE=origin/main
 DEV=origin/dev
 DEV_SHA=$(git rev-parse "$DEV")
 TODAY=$(date -u +%Y-%m-%d)
-CHANGELOG=pipeline/CHANGELOG.md
 
 [[ -n "$(git rev-list "$BASE..$DEV")" ]] || err "dev has nothing that main lacks"
 
@@ -57,33 +65,61 @@ OPEN=$(gh pr list --base main --state open --json headRefName,url \
   -q '.[] | select(.headRefName == "dev" or (.headRefName | startswith("release/"))) | .url')
 [[ -z "$OPEN" ]] || err "a release PR is already open: $OPEN"
 
-# --- pipeline version: checks and the renamed changelog ---------------------
+# --- version checks ------------------------------------------------------------
 
-if [[ -n "$VERSION" ]]; then
-  TAG="pipeline-v${VERSION}"
-  BRANCH="release/v${VERSION}"
-  git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && err "$TAG already exists"
-  [[ -z "$(git ls-remote --heads origin "$BRANCH")" ]] || err "branch $BRANCH already exists on origin"
-  LAST_TAG=$(git tag -l 'pipeline-v*' | sed 's/^pipeline-v//' | sort -V | tail -1)
-  if [[ -n "$LAST_TAG" ]]; then
-    [[ "$(printf '%s\n%s\n' "$LAST_TAG" "$VERSION" | sort -V | tail -1)" == "$VERSION" ]] \
-      || err "$VERSION is not newer than the latest tag, pipeline-v${LAST_TAG}"
-  fi
-  CURRENT=$(git show "$DEV:$CHANGELOG")
-  grep -q '^## Unreleased[[:space:]]*$' <<<"$CURRENT" || err "no '## Unreleased' heading in $CHANGELOG on dev"
-  UNRELEASED=$(awk '/^## Unreleased[[:space:]]*$/ {f=1; next} /^## / && f {exit} f' <<<"$CURRENT")
-  grep -qE '^[[:space:]]*-[[:space:]]+[^[:space:]]' <<<"$UNRELEASED" \
-    || err "the Unreleased section of $CHANGELOG on dev has no entries"
-  RENAMED=$(awk -v ver="$VERSION" -v date="$TODAY" '
-    /^## Unreleased[[:space:]]*$/ && !done { print "## Unreleased"; print ""; print "## v" ver " — " date; done = 1; next }
-    { print }' <<<"$CURRENT")
+check_tag() {  # check_tag PREFIX VERSION -> prints the latest existing version
+  local prefix="$1" ver="$2" last
+  git rev-parse -q --verify "refs/tags/${prefix}${ver}" >/dev/null && err "${prefix}${ver} already exists"
+  last=$(git tag -l "${prefix}*" | sed "s/^${prefix}//" | sort -V | tail -1)
+  [[ -z "$last" ]] || newer "$last" "$ver" || err "$ver is not newer than the latest tag, ${prefix}${last}"
+  echo "$last"
+}
+check_unreleased() {  # check_unreleased CHANGELOG
+  local text
+  text=$(git show "$DEV:$1" 2>/dev/null) || err "$1 not found on dev"
+  grep -q '^## Unreleased[[:space:]]*$' <<<"$text" || err "no '## Unreleased' heading in $1 on dev"
+  awk '/^## Unreleased[[:space:]]*$/ {f=1; next} /^## / && f {exit} f' <<<"$text" \
+    | grep -qE '^[[:space:]]*-[[:space:]]+[^[:space:]]' || err "the Unreleased section of $1 on dev has no entries"
+}
+
+VERSIONS=""
+TITLE="Release ${TODAY}"
+COMMIT_MSG=""
+if [[ -n "$PIPELINE_VER" ]]; then
+  last=$(check_tag pipeline-v "$PIPELINE_VER")
+  check_unreleased pipeline/CHANGELOG.md
+  TITLE+=" · pipeline v${PIPELINE_VER}"
+  COMMIT_MSG+="pipeline v${PIPELINE_VER}, "
+  VERSIONS+="- pipeline v${PIPELINE_VER} (previous: v${last:-none}) → tag \`pipeline-v${PIPELINE_VER}\`"$'\n'
+fi
+if [[ -n "$CLIENT_VER" ]]; then
+  last=$(check_tag campfire-v "$CLIENT_VER")
+  current=$(git show "$DEV:python/campfire/_version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')
+  [[ "$current" == "$CLIENT_VER" ]] || newer "$current" "$CLIENT_VER" \
+    || err "client $CLIENT_VER is older than the version on dev, $current"
+  check_unreleased python/CHANGELOG.md
+  TITLE+=" · client v${CLIENT_VER}"
+  COMMIT_MSG+="client v${CLIENT_VER}, "
+  VERSIONS+="- client (\`campfire\`) v${CLIENT_VER} (on dev: v${current}; latest tag: v${last:-none}) → tag \`campfire-v${CLIENT_VER}\`"$'\n'
+fi
+# A PR that raised the floor set `minimum` to the version that carries its
+# change; production must not floor clients above the version it ships.
+FLOOR=$(git show "$DEV:web/app/api/v1/version/route.ts" | sed -n "s/^ *minimum: '\(.*\)',$/\1/p")
+SHIPPED="${CLIENT_VER:-$(git show "$DEV:python/campfire/_version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')}"
+if [[ -n "$FLOOR" ]] && newer "$SHIPPED" "$FLOOR"; then
+  err "minimum on dev is $FLOOR but this release ships client $SHIPPED; pass --client $FLOOR or higher"
+fi
+
+if [[ -n "$VERSIONS" ]]; then
+  COMMIT_MSG="release: ${COMMIT_MSG%, }"
+  BRANCH="release/${TODAY}"
+  n=2
+  while [[ -n "$(git ls-remote --heads origin "$BRANCH")" ]]; do BRANCH="release/${TODAY}-${n}"; n=$((n + 1)); done
   HEAD_REF="$BRANCH"
-  TITLE="Release ${TODAY} · pipeline v${VERSION}"
-  PIPELINE="v${VERSION} (previous: v${LAST_TAG:-none}), from the last commit of \`${BRANCH}\`, which renames \`## Unreleased\`. When this merges, \`release-tag.yml\` tags that commit \`${TAG}\`, creates the GitHub Release from its changelog section, and fast-forwards \`dev\` to it."
+  VERSIONS+=$'\n'"Set by the last commit of \`${BRANCH}\` (\`${COMMIT_MSG}\`). When this merges, \`release-tag.yml\` tags that commit, creates the GitHub Releases from the changelog sections, and fast-forwards \`dev\` to it."
 else
   HEAD_REF=dev
-  TITLE="Release ${TODAY}"
-  PIPELINE="No new version."
+  VERSIONS="No new versions."
 fi
 
 # --- included PRs: dev's first-parent history since main --------------------
@@ -100,7 +136,7 @@ while IFS=$'\t' read -r sha subject; do
   fi
   INCLUDED+="${line}"$'\n'
 done < <(git log --first-parent --reverse --format=$'%H\t%s' "$BASE..$DEV")
-[[ -z "$VERSION" ]] || INCLUDED+="- the release commit: \`release(pipeline): v${VERSION}\`"$'\n'
+[[ -z "$COMMIT_MSG" ]] || INCLUDED+="- the release commit: \`${COMMIT_MSG}\`"$'\n'
 
 # --- migrations: files dev added or changed since it branched from main ----
 
@@ -134,9 +170,9 @@ ${INCLUDED}
 
 ${MIGRATIONS}
 
-## Pipeline
+## Versions
 
-${PIPELINE}
+${VERSIONS}
 
 ## Manual steps
 
@@ -148,23 +184,52 @@ None.
 - [ ] last night's refresh green (\`cat /srv/campfire/dev/last-dev-refresh\`, healthchecks.io)
 - [ ] changed pages clicked through on dev.campfire-jwst.org"
 
+# --- release commit ------------------------------------------------------------
+
+rename_unreleased() {  # rename_unreleased FILE VERSION
+  local tmp
+  tmp=$(mktemp)
+  awk -v ver="$2" -v date="$TODAY" '
+    /^## Unreleased[[:space:]]*$/ && !done { print "## Unreleased"; print ""; print "## v" ver " — " date; done = 1; next }
+    { print }' "$1" > "$tmp"
+  mv "$tmp" "$1"
+}
+set_version() {  # set_version FILE SED_EXPR: must change exactly one line
+  local before
+  before=$(cat "$1")
+  sed -i.bak "$2" "$1" && rm -f "$1.bak"
+  [[ "$(diff <(printf '%s\n' "$before") "$1" | grep -c '^>')" == 1 ]] || err "expected one version line to change in $1"
+}
+
+if [[ -n "$COMMIT_MSG" ]]; then
+  WT=$(mktemp -d)
+  trap 'git worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$WT"' EXIT
+  git worktree add --quiet --detach "$WT" "$DEV_SHA"
+  if [[ -n "$PIPELINE_VER" ]]; then
+    rename_unreleased "$WT/pipeline/CHANGELOG.md" "$PIPELINE_VER"
+  fi
+  if [[ -n "$CLIENT_VER" && "$CLIENT_VER" != "$current" ]]; then
+    set_version "$WT/python/campfire/_version.py" "s/^__version__ = \".*\"$/__version__ = \"${CLIENT_VER}\"/"
+    set_version "$WT/python/pyproject.toml" "/^\[project\]/,/^\[/s/^version = \".*\"$/version = \"${CLIENT_VER}\"/"
+    set_version "$WT/web/app/api/v1/version/route.ts" "s/^\( *latest: '\).*\(',\)$/\1${CLIENT_VER}\2/"
+  fi
+  if [[ -n "$CLIENT_VER" ]]; then
+    rename_unreleased "$WT/python/CHANGELOG.md" "$CLIENT_VER"
+  fi
+fi
+
 if $DRY_RUN; then
   printf '%s\n\n%s\n' "$TITLE" "$BODY"
-  if [[ -n "$VERSION" ]]; then
-    printf '\n--- %s on %s would become:\n' "$CHANGELOG" "$BRANCH"
-    diff <(printf '%s\n' "$CURRENT") <(printf '%s\n' "$RENAMED") || true
+  if [[ -n "$COMMIT_MSG" ]]; then
+    printf '\n--- release commit on %s (%s):\n' "$BRANCH" "$COMMIT_MSG"
+    git -C "$WT" --no-pager diff --stat
+    git -C "$WT" --no-pager diff -U1
   fi
   exit 0
 fi
 
-# --- release branch ------------------------------------------------------------
-
-if [[ -n "$VERSION" ]]; then
-  WT=$(mktemp -d)
-  trap 'git worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$WT"' EXIT
-  git worktree add --quiet --detach "$WT" "$DEV_SHA"
-  printf '%s\n' "$RENAMED" > "$WT/$CHANGELOG"
-  git -C "$WT" commit --quiet -m "release(pipeline): v${VERSION}" -- "$CHANGELOG"
+if [[ -n "$COMMIT_MSG" ]]; then
+  git -C "$WT" commit --quiet -a -m "$COMMIT_MSG"
   git -C "$WT" push --quiet origin "HEAD:refs/heads/${BRANCH}"
   echo "pushed ${BRANCH} ($(git -C "$WT" rev-parse --short HEAD))"
 fi
