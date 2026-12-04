@@ -641,6 +641,24 @@
       "mirrored": true,
       "scheme_invariant": false,
       "compressed_suffixes": []
+    },
+    {
+      "name": "raw_miri",
+      "instrument": "miri",
+      "tree": "raw",
+      "lifecycle": "external-MAST",
+      "bucket": null,
+      "scope_keys": [
+        "pid",
+        "filt"
+      ],
+      "subdir": "miri/{pid}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
     }
   ],
   "dispatch": {

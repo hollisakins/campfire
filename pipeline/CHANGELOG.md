@@ -61,6 +61,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   source. On by default at 1.5 sigma (see Calibration).
 
 ### Infrastructure
+- **`cfpipe download --instrument miri` fetches MIRI imaging.** Uncal files of
+  `MIR_IMAGE` exposures go to `raw/miri/{PID}/{filter}/` with a `manifest.ecsv`
+  per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
+  gains the `miri` instrument and the `raw_miri` product. Download only: there
+  is no MIRI reduction yet.
 - **zfit never uses a missing or out-of-date template grid** (#746). Each grid
   file now records a fingerprint of the code and config that built it (the
   continuum SEDs, `dv`, the redshift range and bins, and `SFHZ_GRID_VERSION`).
@@ -111,6 +116,9 @@ Release procedure: edit the `## Unreleased` section below, then run
   `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
   keeps line fits in sync with their edited spectra (no refit) and regenerates the
   summary. `cfpipe nircam clean-version-string --field F` does the same for
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; 
+  refuses to relabel real releases or products newer than the target. For products 
+  whose reduction the unreleased changes did not affect.
   exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`. A
   product can be relabeled to the release it was built from or a later one
   (`1.0.5.dev14+g…` is 1.0.4 plus 14 commits, so `--to 1.0.4` or `--to 1.0.5`),

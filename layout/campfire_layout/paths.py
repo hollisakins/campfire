@@ -136,7 +136,7 @@ def raw_dir(instrument=None, scope: Optional[Scope] = None, *,
 
     With no instrument: the ``raw/`` root. With an instrument + scope: the
     instrument-partitioned raw dir the pipeline globs and the downloader writes
-    (NIRSpec by ``data_subdir``, NIRCam by ``(pid, filt)``).
+    (NIRSpec by ``data_subdir``, NIRCam and MIRI by ``(pid, filt)``).
     """
     base = roots(root).campfire_root / "raw"
     if instrument is None:
@@ -147,11 +147,11 @@ def raw_dir(instrument=None, scope: Optional[Scope] = None, *,
         if scope.data_subdir is None:
             return base / "nirspec"
         return base / "nirspec" / scope.data_subdir
-    if inst == Instrument.NIRCAM.value:
+    if inst in (Instrument.NIRCAM.value, Instrument.MIRI.value):
         scope = scope or Scope()
         if scope.pid is None:
-            return base / "nircam"
-        sub = base / "nircam" / scope.pid
+            return base / inst
+        sub = base / inst / scope.pid
         return sub / scope.filt if scope.filt is not None else sub
     raise LayoutError(f"unknown instrument '{inst}'")
 

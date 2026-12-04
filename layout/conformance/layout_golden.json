@@ -396,6 +396,19 @@
       "tree_class": "external-MAST"
     },
     {
+      "product_type": "raw_miri",
+      "scope": {
+        "pid": "1207",
+        "filt": "f770w"
+      },
+      "filename": "jw01207001001_02101_00001_mirimage_uncal.fits",
+      "relpath": "raw/miri/1207/f770w/jw01207001001_02101_00001_mirimage_uncal.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "external-MAST"
+    },
+    {
       "product_type": "summary",
       "scope": {
         "obs": "ember_egs_p1"
