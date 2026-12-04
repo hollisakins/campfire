@@ -29,6 +29,12 @@ release them with everything on `dev`. The tag is created when that PR merges.
 
 ## Unreleased
 
+### Algorithm
+- **A pointing folded from visits either side of PA 0 gets the right angle.**
+  Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
+  got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
+  angles that don't straddle 0 keep their previous values.
+
 ## v1.0.5 — 2026-12-04
 
 ### Calibration
