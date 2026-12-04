@@ -90,7 +90,7 @@ def confirm_non_release_line_fits(lines_paths, *, dry_run: bool, auto_approve: b
     for v in versions:
         print(f"    - {v}")
     print("  These will be preserved verbatim in line_fits.cfpipe_version.")
-    print("  Prefer fitting with a tagged release (see /pipeline-release).")
+    print("  Prefer fitting with a tagged release (see /release).")
     if not dry_run and not auto_approve:
         resp = input("  Continue? [y/N]: ")
         if resp.lower() != 'y':
