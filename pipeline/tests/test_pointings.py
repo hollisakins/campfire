@@ -98,3 +98,19 @@ def test_missing_metafile_never_folds(tmp_path):
         _exposures(tmp_path, '08018001001', expspec, mid, 189.14, 62.28)
     t = P.generate_pointings_table('o', tmp_path, 'goods-n')
     assert list(t['msametid']) == [1, 131]
+
+
+def test_same_mask_either_side_of_pa_zero_folds_to_pa_zero(tmp_path):
+    _metafile(tmp_path, '09645001001', {1: MASK_A})
+    _metafile(tmp_path, '09645001002', {1: MASK_A})
+    _exposures(tmp_path, '09645001001', '03101', 1, 3.576, -30.38, pa=359.9)
+    _exposures(tmp_path, '09645001002', '03101', 1, 3.576, -30.38, pa=0.1)
+    t = P.generate_pointings_table('o', tmp_path, 'a2744')
+    assert len(t) == 1
+    assert min(t['pa_aper'][0], 360 - t['pa_aper'][0]) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_mean_angle():
+    assert P._mean_angle([10.0, 20.0]) == 15.0
+    assert P._mean_angle([359.0, 3.0]) == pytest.approx(1.0)
+    assert P._mean_angle([358.0, 0.0]) == pytest.approx(359.0)
