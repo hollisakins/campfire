@@ -61,6 +61,11 @@ Release procedure: edit the `## Unreleased` section below, then run
   source. On by default at 1.5 sigma (see Calibration).
 
 ### Infrastructure
+- **The per-exposure background loop moved to `imaging/bkg_chain.py`.** The
+  NIRCam `bkg` step now hands its pedestal and 1/f estimators to a shared
+  `run_chain`, so another imaging instrument can run the same loop with its own
+  regions and readout terms. NIRCam output is unchanged (checked bit-identical
+  on a synthetic exposure for the default, `subtract_2d` and median arms).
 - **`cfpipe download --instrument miri` fetches MIRI imaging.** Uncal files of
   `MIR_IMAGE` exposures go to `raw/miri/{PID}/{filter}/` with a `manifest.ecsv`
   per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
