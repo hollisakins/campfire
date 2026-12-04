@@ -77,7 +77,8 @@ def _source_mask(args):
     return mask
 
 
-def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None):
+def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None,
+           auxiliary=None):
     tol = cfg.get('level_tolerance')
     return superbg.build_templates(
         sci, usable, mjd, visit,
@@ -87,11 +88,11 @@ def _build(sci, usable, mjd, visit, cfg, two_scale, levels=None):
         min_pool=int(cfg.get('min_pool', 12)),
         two_scale=two_scale,
         highpass_size=int(cfg.get('two_scale_highpass', 25)),
-        levels=levels)
+        levels=levels, auxiliary=auxiliary)
 
 
 def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
-                 n_processes=1, levels=None):
+                 n_processes=1, levels=None, auxiliary=None):
     """Templates, source masks and warm pixels for one stack of exposures.
 
     ``good`` is the fit-eligible pixels of each frame, ``levels`` the
@@ -108,7 +109,7 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
     srcmask = np.zeros(sci.shape, bool)
     for it in range(int(cfg.get('mask_iterations', 2))):
         out = _build(sci, good & ~srcmask, mjd, visit, cfg, two_scale=False,
-                     levels=levels)
+                     levels=levels, auxiliary=auxiliary)
         resid = sci - out['template'] - out['levels'][:, None, None]
         tasks = []
         for i in range(len(sci)):
@@ -123,7 +124,7 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
 
     usable = good & ~srcmask
     out = _build(sci, usable, mjd, visit, cfg, two_scale=two_scale,
-                 levels=levels)
+                 levels=levels, auxiliary=auxiliary)
 
     # Warm pixels and the record of each visit's pool, from its stack.
     z, _ = superbg.zero_median_stack(sci, usable)
@@ -143,7 +144,7 @@ def reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_cfg,
 
 
 def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
-                     names, mjd, levels, short, cfg):
+                     names, mjd, levels, short, cfg, auxiliary=None):
     tag = '' if subarray == 'FULL' else f'_{subarray.lower()}'
     path = os.path.join(field.superbg_dir,
                         f'superbg_{filt}{tag}_{visit}.fits')
@@ -152,6 +153,9 @@ def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
     hdr['SUBARRAY'] = subarray
     hdr['VISIT'] = (str(visit), 'visit this pool was chosen for')
     hdr['NEXP'] = (len(names), 'exposures in the pool')
+    if auxiliary is None:
+        auxiliary = np.zeros(len(names), bool)
+    hdr['NAUX'] = (int(np.sum(auxiliary)), 'of them auxiliary exposures')
     hdr['SHORT'] = (bool(short), 'pool filled from outside the limits')
     hdr['NWARM'] = (int(warm.sum()), 'warm pixels flagged')
     members = fits.BinTableHDU.from_columns([
@@ -159,6 +163,8 @@ def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
         fits.Column(name='mjd', format='D', array=np.asarray(mjd, float)),
         fits.Column(name='level', format='E',
                     array=np.asarray(levels, np.float32)),
+        fits.Column(name='auxiliary', format='L',
+                    array=np.asarray(auxiliary, bool)),
     ], name='MEMBERS')
     hdul = fits.HDUList([
         fits.PrimaryHDU(header=hdr),
@@ -176,14 +182,21 @@ def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
 
 
 def run_superbg(exposure_files, field, filt, step_config, mask_config,
-                n_processes=1):
+                n_processes=1, auxiliary=()):
     """Run the step on every exposure of one filter. Returns the paths
-    written."""
+    written.
+
+    ``auxiliary`` names the members of ``exposure_files`` that are not the
+    field's own. They are treated like any other exposure (masked, given a
+    template, written), since a donor must have its sources masked; only the
+    reference files and the short-pool warning are kept to the field's visits.
+    """
     from jwst.datamodels import dqflags
 
     cfg = step_config
     min_exposures = int(cfg.get('min_exposures', 4))
     data = {p: _read(p) for p in exposure_files}
+    auxiliary = set(auxiliary)
     written = []
     for subarray in sorted({d['subarray'] for d in data.values()}):
         paths = [p for p in exposure_files if data[p]['subarray'] == subarray]
@@ -207,8 +220,11 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                          for s, d in zip(sci, dqs)])
         mjd = np.array([data[p]['mjd'] for p in paths])
         visit = np.array([_visit_of(n) for n in names])
+        is_aux = np.array([p in auxiliary for p in paths])
         log(f"superbg {filt} {subarray}: {len(paths)} exposures, "
-            f"{len(set(visit))} visits")
+            f"{len(set(visit))} visits"
+            + (f" ({int(is_aux.sum())} auxiliary exposures in "
+               f"{len(set(visit[is_aux]))} visits)" if is_aux.any() else ''))
 
         # The level: kept from the first run, else measured now, unless bkg
         # has already subtracted it (then it is unknown and sets no limit).
@@ -224,15 +240,19 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                 f"applies to them")
 
         out = reduce_group(sci, err, good, mjd, visit, filt, cfg, mask_config,
-                           n_processes=n_processes, levels=levels)
+                           n_processes=n_processes, levels=levels,
+                           auxiliary=is_aux)
 
         max_days = float(cfg.get('max_days', 5.0))
         min_pool = int(cfg.get('min_pool', 12))
-        for v, (stack, warm, members, coverage) in out['stacks'].items():
+        own_stacks = {v: s for v, s in out['stacks'].items()
+                      if not is_aux[visit == v].all()}
+        for v, (stack, warm, members, coverage) in own_stacks.items():
             is_short = bool(out['short'][visit == v].any())
             _write_reference(field, filt, subarray, v, stack, warm, coverage,
                              [names[i] for i in members], mjd[members],
-                             levels[members], is_short, cfg)
+                             levels[members], is_short, cfg,
+                             auxiliary=is_aux[members])
             if is_short:
                 from astropy.time import Time
                 t = mjd[visit == v].mean()
@@ -246,13 +266,16 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                     f"{max_days:g} d of "
                     f"{Time(t, format='mjd').strftime('%Y-%m-%d')} "
                     f"(auxiliary exposures) would give it a matched one.")
-        sizes = [len(v[2]) for v in out['stacks'].values()]
+        sizes = [len(v[2]) for v in own_stacks.values()]
+        n_aux = [int(is_aux[v[2]].sum()) for v in own_stacks.values()]
         log(f"superbg {filt} {subarray}: {len(sizes)} pools of "
-            f"{min(sizes)}-{max(sizes)} exposures, donors up to "
-            f"{out['span_days'].max():.1f} d away; "
-            f"{int(out['short'].sum())} exposure(s) in short pools; warm "
-            f"pixels {min(int(v[1].sum()) for v in out['stacks'].values())}"
-            f"-{max(int(v[1].sum()) for v in out['stacks'].values())}")
+            f"{min(sizes)}-{max(sizes)} exposures"
+            + (f" ({min(n_aux)}-{max(n_aux)} of them auxiliary)"
+               if is_aux.any() else '')
+            + f", donors up to {out['span_days'][~is_aux].max():.1f} d away; "
+            f"{int(out['short'][~is_aux].sum())} exposure(s) in short pools; "
+            f"warm pixels {min(int(v[1].sum()) for v in own_stacks.values())}"
+            f"-{max(int(v[1].sum()) for v in own_stacks.values())}")
 
         dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
         for i, p in enumerate(paths):
@@ -263,7 +286,9 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
                 h['DQ'].data = (h['DQ'].data.astype(np.uint32)
                                 | np.where(flag, dnu, np.uint32(0)))
                 holes = (region & ~out['cover'][i]).sum() / region.sum()
+                pool = out['pools'][visit[i]]
                 stamp = (f"donors={int(out['n_donors'][i])}, "
+                         f"aux={int(is_aux[pool[pool != i]].sum())}, "
                          f"span={out['span_days'][i]:.1f}d, "
                          f"two_scale={bool(out['two_scale'][i])}, "
                          f"short={bool(out['short'][i])}, "

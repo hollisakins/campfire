@@ -1,6 +1,8 @@
 """The MIRI imaging arm: field table, config routing, stamps, and the step
 numerics on synthetic frames (no jwst pipeline calls)."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -99,6 +101,47 @@ def test_workspace_directories(fields_file, tmp_path):
     assert n.filter_dir('f444w', work=True) == (
         f'{root}/products/nircam_work/goodss/f444w')
     assert n.refcat_dir == f.refcat_dir
+
+
+def test_auxiliary_exposures_are_a_view_outside_the_field(fields_file,
+                                                         tmp_path):
+    """`auxiliary` globs select exposures that live in the work tree, so the
+    steps that read the field (bkg, align, combine) cannot pick them up."""
+    assert MiriField.load('goodss', fields_file).auxiliary == []
+    p = tmp_path / 'aux.toml'
+    p.write_text(FIELDS_TOML.replace(
+        'skip = ["jw01207001001_05101_00001*"]',
+        'skip = ["jw01207001001_05101_00001*"]\n'
+        'auxiliary = ["jw02732{001,002}*"]'))
+    f = MiriField.load('goodss', str(p))
+    assert f.auxiliary == ['jw02732001*', 'jw02732002*']
+    f.setup_workspace(str(tmp_path))
+    aux = f.auxiliary_field()
+    assert aux.files == f.auxiliary and aux.skip == [] and aux.is_auxiliary
+    assert aux.auxiliary_field() is None
+    aux_dir = f'{tmp_path}/products/miri_work/goodss/f770w/auxiliary'
+    assert aux.filter_dir('f770w') == aux_dir
+    assert f.filter_dir('f770w') == f'{tmp_path}/products/miri/goodss/f770w'
+    # an exposure of each kind: each view finds only its own
+    for d, name in ((f.filter_dir('f770w'), 'jw01207002001_02101_00001_mirimage'),
+                    (aux_dir, 'jw02732001001_02101_00001_mirimage')):
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, name + '.fits'), 'w').close()
+    own = [os.path.basename(x) for x in f.get_exposure_files('f770w')]
+    other = [os.path.basename(x) for x in aux.get_exposure_files('f770w')]
+    assert own == ['jw01207002001_02101_00001_mirimage.fits']
+    assert other == ['jw02732001001_02101_00001_mirimage.fits']
+    assert aux.get_exposure_path('jw02732001001_02101_00001_mirimage',
+                                 'f770w').startswith(aux_dir)
+    # the same glob cannot be both
+    p.write_text(FIELDS_TOML.replace(
+        'skip = ["jw01207001001_05101_00001*"]', 'auxiliary = ["jw01207*"]'))
+    with pytest.raises(ValueError, match='both'):
+        MiriField.load('goodss', str(p))
+    p.write_text(FIELDS_TOML.replace(
+        'skip = ["jw01207001001_05101_00001*"]', 'auxiliary = ["smacs*"]'))
+    with pytest.raises(ValueError, match='jwNNNNN'):
+        MiriField.load('goodss', str(p))
 
 
 def test_step_config_follows_the_field_instrument(fields_file):

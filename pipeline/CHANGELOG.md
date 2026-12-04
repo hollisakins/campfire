@@ -47,6 +47,13 @@ release them with everything on `dev`. The tag is created when that PR merges.
     with fewer than `min_pool = 12` takes the nearest 12 anyway and is
     reported. Pixels that stand out of a visit's stack are flagged. F2100W
     and F2550W add the fine structure of the exposure's own visit.
+  - A field with too few exposures of its own can borrow from others:
+    `auxiliary = [...]` in `[<field>.miri]` lists exposures taken elsewhere
+    within a few days, which are reduced through `superbg` only (under
+    `products/miri_work/`) and join the pools inside the time limit only.
+    `cfpipe miri auxiliary` lists the candidates in the archive. Experimental:
+    it helped slightly in one test (SMILES F770W with PRIMER-COSMOS) and hurt
+    with extended targets or mismatched background levels.
   - `bkg` runs the shared background chain with a level per region (imager,
     Lyot), a 2-D mesh and one median per column and per row, and rescales all
     three variance arrays.

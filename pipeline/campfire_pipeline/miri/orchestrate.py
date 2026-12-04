@@ -218,8 +218,11 @@ def _scan_status(field, filters, overwrite=False):
     if overwrite:
         return StepStatus(keys=cfp.MIRI.keys)
     paths = []
+    aux = field.auxiliary_field()
     for filt in filters:
         paths.extend(field.get_exposure_files(filt))
+        if aux is not None:
+            paths.extend(aux.get_exposure_files(filt))
     log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
     return StepStatus.scan(paths, keys=cfp.MIRI.keys)
 
@@ -271,14 +274,33 @@ def _run_per_exposure(step_name, field, config, filtname, n_processes,
     status.mark_all(pending, key)
 
 
+def _with_auxiliary(runner):
+    """Run a per-exposure step on the field, then on its auxiliary exposures
+    (all of them: they point elsewhere, so ``tiles`` does not select them)."""
+    @functools.wraps(runner)
+    def run(field, config, filtname, n_processes, overwrite, status,
+            tiles=None):
+        runner(field, config, filtname, n_processes, overwrite, status,
+               tiles=tiles)
+        aux = field.auxiliary_field()
+        if aux is not None:
+            log(f"auxiliary exposures for {filtname}:")
+            runner(aux, config, filtname, n_processes, overwrite, status)
+    return run
+
+
 def _run_superbg(field, config, filtname, n_processes, overwrite, status,
                  tiles=None):
     """Ensemble over the whole filter. ``tiles`` is ignored: an exposure's
-    template depends on every exposure of its epoch, wherever they point."""
-    exposures = field.get_exposure_files(filtname)
-    if not exposures:
+    template depends on the exposures nearest in time, wherever they point.
+    The field's auxiliary exposures join the pools and stop here."""
+    own = field.get_exposure_files(filtname)
+    if not own:
         log(f"superbg: no exposures for {filtname}")
         return
+    aux = field.auxiliary_field()
+    auxiliary = aux.get_exposure_files(filtname) if aux is not None else []
+    exposures = own + auxiliary
     not_ready = [f for f in exposures if not status.has(f, 'CFP_EDGE')]
     if not_ready:
         log(f"superbg: {len(not_ready)}/{len(exposures)} exposures of "
@@ -293,14 +315,16 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
     cfg = get_step_config('superbg', config, field)
     mask_cfg = dict(get_step_config('bkg', config, field).get('mask', {}))
     written = run_superbg(exposures, field, filtname, cfg, mask_cfg,
-                          n_processes=n_processes)
+                          n_processes=n_processes, auxiliary=auxiliary)
     status.mark_all(written, 'CFP_SBKG')
 
 
 _RUNNERS = {
-    'detector1': _run_detector1,
-    'image2':    functools.partial(_run_per_exposure, 'image2'),
-    'edge':      functools.partial(_run_per_exposure, 'edge'),
+    'detector1': _with_auxiliary(_run_detector1),
+    'image2':    _with_auxiliary(
+        functools.partial(_run_per_exposure, 'image2')),
+    'edge':      _with_auxiliary(
+        functools.partial(_run_per_exposure, 'edge')),
     'superbg':   _run_superbg,
     'bkg':       functools.partial(_run_per_exposure, 'bkg'),
     'preview':   functools.partial(_run_per_exposure, 'preview'),
@@ -317,6 +341,9 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
     prefetch_process_references(field, filters, status=status,
                                 overwrite=overwrite)
+    if field.auxiliary_field() is not None:
+        prefetch_process_references(field.auxiliary_field(), filters,
+                                    status=status, overwrite=overwrite)
     for filt in filters:
         log(f"--- Process: {filt} ---")
         for step_name, _ in PROCESS_STEPS:
@@ -347,6 +374,9 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
             prefetch_process_references)
         prefetch_process_references(field, filters, status=status,
                                     overwrite=overwrite)
+        if field.auxiliary_field() is not None:
+            prefetch_process_references(field.auxiliary_field(), filters,
+                                        status=status, overwrite=overwrite)
     for filt in filters:
         _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
                             status, tiles=tiles)

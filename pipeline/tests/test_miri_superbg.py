@@ -135,6 +135,27 @@ def test_a_short_pool_gets_no_two_scale_term_and_no_level_limit_by_default():
     assert (out['n_donors'][visit < 3] == 11).all()
 
 
+def test_auxiliary_exposures_never_fill_a_short_pool():
+    """Inside the limits an auxiliary exposure is a donor like any other;
+    outside them the pool is filled from the field's own exposures only."""
+    visit = np.repeat(np.arange(5), 4)
+    #        own    own    aux    aux    own (isolated)
+    mjd = np.repeat([0.0, 1.0, 2.0, 30.0, 40.0], 4)
+    aux = np.repeat([False, False, True, True, False], 4)
+    lev = np.full(20, np.nan)
+    pools, short = superbg.visit_pools(mjd, visit, lev, max_days=5.0,
+                                       min_pool=12, auxiliary=aux)
+    # visits 0-1 take the auxiliary visit 2, which is within 5 d
+    assert set(visit[pools[0]]) == {0, 1, 2} and not short[0]
+    # visit 4 has only itself in 5 d: the nearest are auxiliary (10 d away),
+    # but it is filled from its own field, 39-40 d away
+    assert short[4] and set(visit[pools[4]]) == {0, 1, 4}
+    assert len(pools[4]) == 12
+    # without the flag the nearest would have been taken
+    pools, _ = superbg.visit_pools(mjd, visit, lev, max_days=5.0, min_pool=12)
+    assert set(visit[pools[4]]) == {2, 3, 4}
+
+
 def test_two_scale_recovers_a_visit_pattern():
     rng = np.random.default_rng(4)
     n, shape = 24, (96, 112)

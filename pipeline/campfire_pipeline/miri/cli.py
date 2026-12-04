@@ -270,3 +270,28 @@ def reset(config, field, filters, from_step, uncal, yes):
 
 if __name__ == '__main__':
     main()
+
+
+@main.command()
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to search (default: all from field).')
+@click.option('--max-days', type=float, default=None,
+              help='Search window in days (default: [miri.superbg].max_days).')
+def auxiliary(config, field, filters, max_days):
+    """List archive exposures that could fill the field's super-background.
+
+    For each filter: the visits with fewer than ``min_pool`` of the field's
+    own exposures within ``max_days``, and the other full-frame MIRI imaging
+    taken inside that window, by observation. Queries MAST; the field's raw
+    data must be downloaded. Write the chosen globs into
+    ``[<field>.miri].auxiliary`` and download them with ``cfpipe download``.
+    """
+    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.miri.auxiliary import report
+
+    cfg, field_obj = _setup(config, field)
+    sb = get_nircam_step_config('superbg', cfg, field_obj)
+    report(field_obj, _filters(filters, field_obj),
+           float(max_days if max_days is not None else sb.get('max_days', 5.0)),
+           int(sb.get('min_pool', 12)), echo=click.echo)

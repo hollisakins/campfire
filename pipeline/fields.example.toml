@@ -150,6 +150,9 @@
         filters = ['f770w', 'f1800w']
         files = ['jw01727*']
         # skip = ['jw01727001001_02101_00001*']
+        # Exposures of other fields taken within a few days, used only to
+        # build the super-background (found with `cfpipe miri auxiliary`).
+        # auxiliary = ['jw02732002*']
 
         # [example_cosmos.miri.edge]
         #     rows = 16

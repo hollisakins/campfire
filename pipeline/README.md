@@ -168,6 +168,25 @@ cfpipe miri status  --field <field>
 every exposure of the filter has reached it, and adding exposures to a field
 re-runs it for the whole filter.
 
+Each visit's template needs about a dozen dithered exposures taken within a
+few days. A field with a single pointing does not have them; `superbg` warns,
+and other MIRI imaging from the same days can fill in:
+
+```bash
+cfpipe miri auxiliary --field <field>     # list what the archive has
+cfpipe download --program 2732 --instrument miri --obs-id 2 --filters f770w
+```
+
+List the chosen exposures as `auxiliary = ["jw02732002*"]` in
+`[<field>.miri]`. They are reduced through `superbg` only, under
+`products/miri_work/`, and never reach the mosaics.
+
+This is experimental: reduce the field with and without them and compare.
+Exposures of a blank field with large dithers helped slightly at F770W;
+exposures of bright extended targets, or with a background level 10% away at
+F1800W, made the mosaic worse. The `spread` column of the search (how far an
+observation's pointings move) is the first thing to look at.
+
 ### General Commands
 
 ```bash

@@ -76,7 +76,7 @@ def zero_median_stack(sci, usable):
 
 
 def visit_pools(mjd, visit, levels, *, max_days=5.0, level_tolerance=None,
-                max_pool=48, min_pool=12):
+                max_pool=48, min_pool=12, auxiliary=None):
     """The donor pool of each visit: the exposures nearest to it in time.
 
     One pool per visit, so the exposures of a visit share their donors (each
@@ -92,6 +92,11 @@ def visit_pools(mjd, visit, levels, *, max_days=5.0, level_tolerance=None,
 
     A pool that comes out smaller than ``min_pool`` is filled with the nearest
     exposures in time whatever their distance or level, and marked short.
+    Exposures flagged in ``auxiliary`` (another field's, see
+    ``miri/field.py``) never fill it: they are used inside the limits only.
+    On SMILES, PRIMER-COSMOS exposures 22-25 days from a visit made a worse
+    F1800W template (5-16% more noise in the mosaic) than the field's own
+    27-45 days away.
 
     Returns ``(pools, short)``: ``pools`` maps each visit to the sorted
     indices of its pool, ``short`` maps it to whether the limits were broken.
@@ -99,6 +104,8 @@ def visit_pools(mjd, visit, levels, *, max_days=5.0, level_tolerance=None,
     mjd = np.asarray(mjd, float)
     visit = np.asarray(visit)
     levels = np.asarray(levels, float)
+    aux = (np.zeros(len(mjd), bool) if auxiliary is None
+           else np.asarray(auxiliary, bool))
     pools, short = {}, {}
     for v in dict.fromkeys(visit.tolist()):
         own = visit == v
@@ -113,9 +120,13 @@ def visit_pools(mjd, visit, levels, *, max_days=5.0, level_tolerance=None,
         n_own = int(own.sum())
         take = [i for i in order[n_own:] if near[i]]
         pool = list(order[:n_own]) + take[:max(0, max_pool - n_own)]
-        short[v] = len(pool) < min(min_pool, len(mjd))
+        # short even when the filter has no more exposures to give: that is
+        # the field that needs auxiliary ones
+        short[v] = len(pool) < min_pool
         if short[v]:
-            pool = list(order[:min(min_pool, len(mjd))])
+            have = set(pool)
+            fill = [i for i in order if i not in have and not aux[i]]
+            pool = pool + fill[:min_pool - len(pool)]
         pools[v] = np.sort(np.array(pool, int))
     return pools, short
 
@@ -218,7 +229,8 @@ def warm_pixels(template, region, nsigma, size=5):
 
 def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
                     level_tolerance=None, max_pool=48, min_pool=12,
-                    two_scale=False, highpass_size=25, levels=None):
+                    two_scale=False, highpass_size=25, levels=None,
+                    auxiliary=None):
     """Per-exposure super-background templates for one filter.
 
     ``sci`` is the ``(n, ny, nx)`` stack, ``usable`` the background pixels of
@@ -226,7 +238,7 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
     ``visit`` one value per exposure. Pools are chosen by :func:`visit_pools`
     on ``levels``, the background level of each exposure (NaN where unknown;
     None: no level limit at all). ``two_scale`` adds the visit term for every
-    exposure.
+    exposure. ``auxiliary`` flags the exposures that are not the field's own.
 
     Returns a dict: ``template`` (float32 stack, 0 where there is none),
     ``cover`` (True where the pool template is defined), ``pools`` (indices
@@ -243,7 +255,8 @@ def build_templates(sci, usable, mjd, visit, *, max_days=5.0,
            else np.asarray(levels, float))
     pools, short_v = visit_pools(mjd, visit, lev, max_days=max_days,
                                  level_tolerance=level_tolerance,
-                                 max_pool=max_pool, min_pool=min_pool)
+                                 max_pool=max_pool, min_pool=min_pool,
+                                 auxiliary=auxiliary)
     per_exp = [pools[v] for v in visit.tolist()]
     small = np.array([short_v[v] for v in visit.tolist()])
     base = leave_one_out_templates(z, per_exp)
