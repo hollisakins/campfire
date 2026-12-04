@@ -5,10 +5,11 @@ A "pointing" is one MSA design at one nominal sky position. MSAMETID alone
 does not identify one: each visit's MSA metafile numbers its configurations
 from 1, so a multi-visit observation repeats MSAMETID=1 for masks at different
 positions, and one mask observed again (a repeat within a visit, or the same
-design in another visit) gets a new MSAMETID or a new visit. Exposures are
-therefore grouped by (VISIT_ID, MSAMETID) and the groups that are the same
-mask (mostly the same sources at the same pointing) are folded into one row,
-which lists its visits. Sub-arcsec dithers are collapsed; distinct MSA designs
+design in another visit, e.g. one per grating) gets a new MSAMETID or a new
+visit. Exposures are therefore grouped by (VISIT_ID, MSAMETID), and groups
+whose metafile configurations open the same shutters at the same pointing are
+folded into one row, which lists its visits. Groups whose metafile is missing
+are never folded. Sub-arcsec dithers are collapsed; distinct MSA designs
 (e.g. ceers1, uncover1) yield separate rows.
 
 Each row carries pointing geometry, exposure aggregates, and a 4-quadrant
@@ -32,7 +33,8 @@ def generate_pointings_table(obs_name, obs_dir, field):
     Reads canonical-file headers in obs_dir, deduplicates exposures across
     per-source copies via (visit, exp_spec, exp_num, detector), groups
     unique exposures by (VISIT_ID, MSAMETID), folds the groups that are one
-    mask observed again, and aggregates per-pointing metadata plus a 4-quadrant
+    mask observed again (per the original MSA metafiles in obs_dir), and
+    aggregates per-pointing metadata plus a 4-quadrant
     footprint per pointing.
 
     Parameters
@@ -56,7 +58,7 @@ def generate_pointings_table(obs_name, obs_dir, field):
         log(f"No canonical files found in {obs_dir}; skipping pointings")
         return Table()
 
-    reps, sources = plan_header_reads(p.name for p in cal_files)
+    reps = plan_header_reads(p.name for p in cal_files)
     headers = {}
     for key, name in reps.items():
         try:
@@ -64,7 +66,14 @@ def generate_pointings_table(obs_name, obs_dir, field):
                             fits.getheader(obs_dir / name, ext=1))
         except Exception as e:
             log(f"Warning: failed to read headers from {name}: {e}")
-    return pointings_table_from_headers(obs_name, field, headers, sources)
+    masks = read_mask_shutters(p for p in obs_dir.glob('*_msa.fits')
+                               if METAFILE_RE.match(p.name))
+    visits = {h0.get('VISIT_ID', '') for h0, _ in headers.values()}
+    missing = sorted(v for v in visits - {v for v, _ in masks} if v)
+    if missing:
+        log(f"Warning: no MSA metafile in {obs_dir} for visit(s) {', '.join(missing)}; "
+            f"their configurations won't be folded")
+    return pointings_table_from_headers(obs_name, field, headers, masks)
 
 
 # Issue #212: the per-(exposure,detector,source) products are bare canonical
@@ -77,28 +86,55 @@ def plan_header_reads(names):
     """Pick the files whose headers describe an observation's exposures.
 
     ``names`` are canonical file names (per exposure, detector and source).
-    Returns ``(reps, sources)``: one file name per unique exposure on one
-    detector chip, keyed ``{visit}_{expspec}_{expnum}_{detector}``, and the
-    source ids seen in each ``{visit}_{expspec}_{expnum}`` exposure (which
-    tell repeats of one mask apart from different masks).
+    Returns one file name per unique exposure on one detector chip, keyed
+    ``{visit}_{expspec}_{expnum}_{detector}``.
     """
     reps = {}
-    sources = defaultdict(set)
     for name in sorted(names):
         parts = Path(name).stem.split('_')
-        if len(parts) < 5:
-            continue
-        sources['_'.join(parts[:3])].add(parts[4])
-        reps.setdefault('_'.join(parts[:4]), Path(name).name)
-    return reps, sources
+        if len(parts) >= 5:
+            reps.setdefault('_'.join(parts[:4]), Path(name).name)
+    return reps
 
 
-def pointings_table_from_headers(obs_name, field, headers, sources):
+# An original MSA metafile as MAST distributes it (the pipeline's per-exposure
+# copies, named in the cal headers' MSAMETFL, are ``..._nrs1_msa_<src>.fits``).
+METAFILE_RE = re.compile(r'^jw\d{11}_\d{2}_msa\.fits$')
+
+
+def read_mask_shutters(metafiles):
+    """Open shutters of each MSA configuration in a set of metafiles.
+
+    Returns ``{(visit_id, msa_metadata_id): frozenset of (quadrant, row,
+    column)}``. SHUTTER_INFO lists only open shutters, once per dither point.
+    Configurations are keyed by visit because MSAMETID is unique only within
+    a visit; one claimed by two metafiles of a visit with different shutters
+    is dropped (left unfolded) rather than guessed.
+    """
+    shutters, conflicts = {}, set()
+    for metafile in metafiles:
+        visit = str(fits.getheader(metafile, 0).get('VISIT_ID', ''))
+        info = fits.getdata(metafile, 'SHUTTER_INFO')
+        this = defaultdict(set)
+        for mid, q, r, c in zip(info['msa_metadata_id'], info['shutter_quadrant'],
+                                info['shutter_row'], info['shutter_column']):
+            this[(visit, int(mid))].add((int(q), int(r), int(c)))
+        for key, opened in this.items():
+            if key in shutters and shutters[key] != opened:
+                conflicts.add(key)
+            shutters[key] = frozenset(opened)
+    for key in conflicts:
+        del shutters[key]
+    return shutters
+
+
+def pointings_table_from_headers(obs_name, field, headers, masks):
     """Build the pointings table from per-exposure headers.
 
     ``headers`` maps each ``plan_header_reads`` key to its file's
-    ``(primary header, SCI header)``; ``sources`` is from the same call.
-    Returns an empty table when no header carries an MSAMETID.
+    ``(primary header, SCI header)``; ``masks`` is ``read_mask_shutters``
+    output for the observation's visits (configurations missing from it are
+    not folded). Returns an empty table when no header carries an MSAMETID.
     """
     exposures = []
     for key, (h0, h1) in sorted(headers.items()):
@@ -129,7 +165,7 @@ def pointings_table_from_headers(obs_name, field, headers, sources):
         log(f"No exposure headers with MSAMETID for {obs_name}; skipping pointings")
         return Table()
 
-    groups = _group_pointings(exposures, sources)
+    groups = _group_pointings(exposures, masks)
 
     rows = []
     skipped = []
@@ -203,41 +239,32 @@ def pointings_table_from_headers(obs_name, field, headers, sources):
     return table
 
 
-# One mask observed more than once (repeats within a visit, or the same
-# design in several visits, e.g. one per grating) keeps its pointing and its
-# sources. Source sets come from the extracted files, and extraction can drop a
-# source from one repeat, so they need only mostly agree; two masks at the same
-# position (CAPERS visits 25 and 27 share 52 of ~190 sources) stay apart. The
-# position and PA tolerances only absorb acquisition scatter.
-_SAME_MASK_SOURCE_FRACTION = 0.9
-_SAME_MASK_TOL_ARCSEC = 2.0
+# One mask observed again keeps its pointing; the tolerances only absorb
+# target-acquisition scatter between visits.
+_SAME_MASK_TOL_ARCSEC = 1.0
 _SAME_MASK_TOL_PA_DEG = 0.5
 
 
-def _group_pointings(exposures, sources):
+def _group_pointings(exposures, masks):
     """Group exposures into pointings: one list of exposures per pointing.
 
-    Groups by (visit_id, msametid), then folds groups that are the same mask:
-    at least ``_SAME_MASK_SOURCE_FRACTION`` of the smaller source set shared,
-    and the same pointing within tolerance. Pointings are returned in order of
-    their first (visit_id, msametid).
+    Groups by (visit_id, msametid), then folds groups whose configurations
+    open the same shutters (``masks``) at the same pointing. Pointings are
+    returned in order of their first (visit_id, msametid).
     """
     by_id = defaultdict(list)
     for exp in exposures:
         by_id[(exp['visit_id'], exp['msametid'])].append(exp)
 
     def summary(exps):
-        srcs = set()
-        for e in exps:
-            srcs |= sources.get('_'.join(e['key'].split('_')[:3]), set())
-        return (srcs,
+        return (masks.get((exps[0]['visit_id'], exps[0]['msametid'])),
                 float(np.mean([e['ra_ref'] for e in exps])),
                 float(np.mean([e['dec_ref'] for e in exps])),
                 float(np.mean([e['pa_aper'] for e in exps])))
 
     def same_mask(x, y):
-        (sx, rx, dx, px), (sy, ry, dy, py) = x, y
-        if not sx or not sy or len(sx & sy) < _SAME_MASK_SOURCE_FRACTION * min(len(sx), len(sy)):
+        (mx, rx, dx, px), (my, ry, dy, py) = x, y
+        if mx is None or mx != my:
             return False
         sep = np.hypot((rx - ry) * np.cos(np.radians(dx)), dx - dy) * 3600
         dpa = abs((px - py + 180) % 360 - 180)

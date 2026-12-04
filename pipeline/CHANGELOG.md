@@ -50,8 +50,9 @@ Release procedure: edit the `## Unreleased` section below, then run
   were the average of positions never observed (program 8018 obs 001: two masks
   6' apart became one row between them), while one mask observed again (a
   repeat, or another grating) appeared as several rows. Exposures are now
-  grouped by (VISIT_ID, MSAMETID), and groups that are the same mask (at least
-  90% of sources shared, same pointing) fold into one row, across visits too.
+  grouped by (VISIT_ID, MSAMETID), and groups that are the same mask (the same
+  open shutters in the original MSA metafiles, at the same pointing) fold into
+  one row, across visits too; without a visit's metafile nothing is folded.
   Rows gain a `visit_ids` column; `msametid` is the smallest of a folded group.
   Spectra and shutters are unchanged. `scripts/backfill_pointings.py` rebuilds
   deployed observations' pointings.

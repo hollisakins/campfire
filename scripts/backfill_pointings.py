@@ -2,38 +2,46 @@
 """
 One-time backfill: rebuild ``observations.pointings`` with one row per MSA mask.
 
-Pointings tables built before this fix grouped exposures by MSAMETID
-alone. Every visit's MSA metafile numbers its configurations from 1, so a
-multi-visit observation had masks at different positions merged into one row
-whose center (and footprint) is the average of positions never observed, and
-repeats of one mask were listed as separate rows.
+Pointings tables built before this fix grouped exposures by MSAMETID alone.
+Every visit's MSA metafile numbers its configurations from 1, so a multi-visit
+observation had masks at different positions merged into one row whose center
+(and footprint) is the average of positions never observed, and one mask
+observed again was listed as several rows.
 
 For each deployed observation with pointings, this rebuilds the table from
-the per-exposure canonical files' headers: read locally when the products are
-on this machine (``$CAMPFIRE_ROOT/products/nirspec/<obs>/``), otherwise from
-the deployed copies on OSN with ranged GETs of the first few header blocks
-(no full downloads). It reports how each observation changes; with
-``--apply`` it writes the ``pointings`` JSONB (and, for local observations,
-``<obs>_pointings.ecsv`` so the next deploy agrees), then refreshes the
-observations overview cache.
+
+- the per-exposure canonical files' headers (pointing, MSAMETID, exposure
+  time): read locally when the products are on this machine
+  (``$CAMPFIRE_ROOT/products/nirspec/<obs>/``), otherwise from the deployed
+  copies on OSN with ranged GETs of the first few header blocks;
+- the original MSA metafiles of its visits (which configurations open the
+  same shutters): from the local products directory, otherwise downloaded
+  from MAST into ``--metafile-dir`` (a throwaway cache; proprietary programs
+  need ``$MAST_API_TOKEN``).
+
+It reports how each observation changes; with ``--apply`` it writes the
+``pointings`` JSONB (and, for local observations, ``<obs>_pointings.ecsv`` so
+the next deploy agrees), then refreshes the observations overview cache.
 
 Every rebuilt row gains ``visit_ids``, so ``--apply`` rewrites every
 observation it can rebuild, including those whose geometry was already right.
-Observations with no deployed pointings (not deployed yet) are left alone.
+Observations with no deployed pointings (not deployed yet) are left alone, and
+those without canonical files anywhere are listed: they need a redeploy.
 
 Usage:
     python scripts/backfill_pointings.py [--obs NAME ...]                 # report only
     python scripts/backfill_pointings.py [--obs NAME ...] --apply
-    python scripts/backfill_pointings.py --source local                    # skip OSN
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tempfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from astropy.io import fits
 
@@ -46,11 +54,13 @@ from campfire.deploy.supabase import (
     update_observation_pointings,
 )
 from campfire_layout import Scope, dir_for
+from campfire_pipeline.common.query import download_files, search_products_tap
 from campfire_pipeline.metadata.pointings import (
     CANONICAL_RE,
-    generate_pointings_table,
+    METAFILE_RE,
     plan_header_reads,
     pointings_table_from_headers,
+    read_mask_shutters,
     write_pointings_ecsv,
 )
 
@@ -105,11 +115,10 @@ def _header_end(buf: bytes, start: int) -> int | None:
 def _data_size(h: fits.Header) -> int:
     if h.get('NAXIS', 0) == 0:
         return 0
-    n = abs(h['BITPIX']) // 8 * h.get('GCOUNT', 1)
     count = 1
     for i in range(1, h['NAXIS'] + 1):
         count *= h[f'NAXIS{i}']
-    n *= count + h.get('PCOUNT', 0)
+    n = abs(h['BITPIX']) // 8 * h.get('GCOUNT', 1) * (count + h.get('PCOUNT', 0))
     return -(-n // BLOCK) * BLOCK
 
 
@@ -130,11 +139,15 @@ def read_remote_headers(s3, bucket: str, key: str) -> tuple[fits.Header, fits.He
         size *= 4
 
 
-def rebuild_remote(sb, s3, bucket: str, name: str, field: str, workers: int):
+def local_headers(obs_dir: Path) -> dict:
+    reps = plan_header_reads(p.name for p in obs_dir.glob('*.fits') if CANONICAL_RE.search(p.name))
+    return {k: (fits.getheader(obs_dir / n, 0), fits.getheader(obs_dir / n, 1))
+            for k, n in reps.items()}
+
+
+def remote_headers(sb, s3, bucket: str, name: str, workers: int) -> dict:
     keys = fetch_canonical_keys(sb, name)
-    if not keys:
-        return None
-    reps, sources = plan_header_reads(keys)
+    reps = plan_header_reads(keys)
 
     def one(item):
         k, fname = item
@@ -145,8 +158,51 @@ def rebuild_remote(sb, s3, bucket: str, name: str, field: str, workers: int):
             return k, None
 
     with ThreadPoolExecutor(workers) as pool:
-        headers = {k: h for k, h in pool.map(one, reps.items()) if h is not None}
-    return pointings_table_from_headers(name, field, headers, sources)
+        return {k: h for k, h in pool.map(one, reps.items()) if h is not None}
+
+
+class MetafileCache:
+    """Original MSA metafiles per visit: local products first, then MAST."""
+
+    def __init__(self, cache_dir: Path, token: str | None, workers: int):
+        self.dir, self.token, self.workers = cache_dir, token, workers
+        self.listed: set[tuple[int, int]] = set()   # (program, obs) queried on MAST
+        self.on_mast: dict[str, list[dict]] = defaultdict(list)  # visit -> products
+
+    def paths(self, visits: set[str], local_dir: Path | None) -> list[Path]:
+        found, need = [], set()
+        for v in visits:
+            mine = sorted(local_dir.glob(f'jw{v}_*_msa.fits')) if local_dir else []
+            mine = [p for p in mine if METAFILE_RE.match(p.name)]
+            found += mine
+            if not mine:
+                need.add(v)
+        by_prog = defaultdict(set)
+        for v in need:
+            if (int(v[:5]), int(v[5:8])) not in self.listed:
+                by_prog[int(v[:5])].add(int(v[5:8]))
+        for prog, obs_ids in by_prog.items():
+            try:
+                _, aux = search_products_tap(prog, obs_ids=sorted(obs_ids))
+            except Exception as e:
+                print(f'  MAST query for program {prog} failed: {e}', file=sys.stderr)
+                continue
+            self.listed |= {(prog, o) for o in obs_ids}
+            for f in aux:
+                if METAFILE_RE.match(f['filename']):
+                    self.on_mast[f['filename'][2:13]].append(f)
+        todo = []
+        for v in need:
+            for f in self.on_mast.get(v, []):
+                path = self.dir / f['filename']
+                if not path.exists():
+                    todo.append({**f, '_path': path})
+                found.append(path)
+        if todo:
+            errors = download_files(todo, token=self.token, workers=self.workers, desc='metafiles')
+            for e in errors or ():
+                print(f'  metafile download failed: {e}', file=sys.stderr)
+        return [p for p in found if p.exists()]
 
 
 def _geometry(pointings: list[dict]) -> list[tuple]:
@@ -157,8 +213,7 @@ def _geometry(pointings: list[dict]) -> list[tuple]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--obs', action='append', help='observation name (repeatable); default: all deployed')
-    ap.add_argument('--source', choices=('auto', 'local'), default='auto',
-                    help='auto: local products, else OSN headers (default); local: skip OSN')
+    ap.add_argument('--metafile-dir', type=Path, help='cache for metafiles from MAST (default: a temp dir)')
     ap.add_argument('--workers', type=int, default=16, help='parallel OSN header reads')
     ap.add_argument('--apply', action='store_true', help='write the database (and local ECSVs)')
     args = ap.parse_args()
@@ -172,13 +227,14 @@ def main() -> int:
         observations = load_observations()
     except Exception:
         observations = {}
-    s3 = bucket = None
-    if args.source == 'auto':
-        bcfg = resolve_backend(config, 'osn')
-        s3, bucket = make_s3_client(bcfg, max_pool_connections=args.workers), bcfg.bucket
+    bcfg = resolve_backend(config, 'osn')
+    s3 = make_s3_client(bcfg, max_pool_connections=args.workers)
+    cache_dir = args.metafile_dir or Path(tempfile.mkdtemp(prefix='msa_metafiles_'))
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    metafiles = MetafileCache(cache_dir, os.environ.get('MAST_API_TOKEN'), workers=4)
 
     changed: dict[str, tuple] = {}
-    unchanged, undeployed, missing = [], [], []
+    unchanged, undeployed, missing, unfolded = [], [], [], []
     n_geom = 0
     print(f'{"observation":<36} {"source":<6} {"deployed":>8} {"rebuilt":>7}  change')
     for name, old in sorted(deployed.items()):
@@ -188,13 +244,16 @@ def main() -> int:
         field = (observations.get(name) or {}).get('field', '')
         obs_dir = dir_for('nirspec_spec', Scope(obs=name))
         local = obs_dir.is_dir() and any(CANONICAL_RE.search(p.name) for p in obs_dir.glob('*.fits'))
-        if local:
-            source, table = 'local', generate_pointings_table(name, obs_dir, field)
-        elif s3 is not None:
-            source, table = 'osn', rebuild_remote(sb, s3, bucket, name, field, args.workers)
-        else:
-            source, table = '', None
-        if table is None or len(table) == 0:
+        headers = local_headers(obs_dir) if local else remote_headers(sb, s3, bcfg.bucket, name, args.workers)
+        if not headers:
+            missing.append(name)
+            continue
+        visits = {str(h0.get('VISIT_ID', '')) for h0, _ in headers.values()} - {''}
+        masks = read_mask_shutters(metafiles.paths(visits, obs_dir if obs_dir.is_dir() else None))
+        if visits - {v for v, _ in masks}:
+            unfolded.append(name)
+        table = pointings_table_from_headers(name, field, headers, masks)
+        if len(table) == 0:
             missing.append(name)
             continue
         with tempfile.TemporaryDirectory() as tmp:
@@ -207,13 +266,18 @@ def main() -> int:
         else:
             unchanged.append(name)
             continue
+        source = 'local' if local else 'osn'
         print(f'{name:<36} {source:<6} {len(old):>8} {len(new):>7}  {what}', flush=True)
         changed[name] = (obs_dir if local else None, table, new)
 
     print(f'\n{len(changed)} to rewrite ({n_geom} with wrong geometry), '
           f'{len(unchanged)} already current, {len(undeployed)} with no deployed pointings')
+    if unfolded:
+        print(f'{len(unfolded)} missing a visit metafile (those configurations left unfolded): '
+              + ', '.join(unfolded))
     if missing:
         print(f'{len(missing)} could not be rebuilt (no canonical files found): ' + ', '.join(missing))
+    print(f'metafiles cached in {cache_dir}')
 
     if not args.apply:
         print('\nReport only; rerun with --apply to write.')
