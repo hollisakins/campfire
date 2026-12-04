@@ -190,8 +190,7 @@ IMAGING_PROFILES = {
         instrument='nircam', label='NIRCam', exposure_glob='jw*.fits',
         cfp_to_stage=tuple(_CFP_TO_STAGE), first_stage='detector1',
         combine_stamps=('CFP_BPIX', 'CFP_OUT')),
-    # MIRI aligns to the field's NIRCam catalogs, and makes no exposure maps or
-    # layout plot (its vocabulary has no `expmaps`).
+    # MIRI aligns to the field's NIRCam catalogs.
     'miri': ImagingProfile(
         instrument='miri', label='MIRI', exposure_glob='jw*_mirimage.fits',
         cfp_to_stage=tuple(_MIRI_CFP_TO_STAGE), first_stage='detector1',

@@ -20,7 +20,8 @@ from campfire_layout.products import PRODUCTS
 from tests.fakes import FakePostgrest
 
 # The layout kinds a profile's deploy builds keys for (ImagingProfile.kind):
-# those of every instrument, and those of one whose vocabulary has `expmaps`.
+# those of every instrument, and those of one whose vocabulary has `expmaps`
+# (every instrument registered today; the split is for one that has none).
 _PROFILE_PRODUCTS = ('exposure', 'exposure_preview', 'exposure_full', 'mosaic',
                      'mosaic_thumbnail', 'mosaic_quicklook')
 _EXPMAP_PRODUCTS = ('expmap', 'expmap_plot', 'layout')
@@ -188,8 +189,23 @@ def test_miri_exposures_are_discovered_with_their_stage(tmp_path):
         'jw02736002001_02101_00001_mirimage': 'superbg',
         'jw02736002001_02101_00002_mirimage': 'align'}
     assert miri.png_glob('preview') == 'jw*_mirimage_preview.png'
-    # no exposure maps or layout plot: the vocabulary offers none to deploy
-    assert list(IMAGING.instruments['miri']) == ['mosaics', 'exposures']
+    assert list(IMAGING.instruments['miri']) == ['mosaics', 'exposures', 'expmaps']
+
+
+def test_miri_exposure_maps_and_layout_plot_are_deployed(tmp_path):
+    miri = nc.imaging_profile('miri')
+    filter_dir = tmp_path / 'f770w'
+    filter_dir.mkdir()
+    for name in ('expmap_goodss_f770w.fits', 'expmap_goodss_f770w.png',
+                 'expmap_goodss_f770w.pdf', 'expmap_goodss_f770w_uncal.fits'):
+        (filter_dir / name).write_bytes(b'x')
+    (tmp_path / 'goodss_layout.png').write_bytes(b'x')
+    dirs = {'products': tmp_path}
+    assert [t.r2_key for t in nc.discover_expmap_tasks(dirs, 'goodss', ['f770w'], miri)] == [
+        'data/products/miri/goodss/f770w/expmap_goodss_f770w.fits',
+        'data/products/miri/goodss/f770w/expmap_goodss_f770w.png']
+    assert [t.r2_key for t in nc.discover_layout_tasks(dirs, 'goodss', miri)] == [
+        'data/products/miri/goodss/goodss_layout.png']
 
 
 def test_miri_is_held_to_the_fields_nircam_catalogs(monkeypatch, tmp_path):

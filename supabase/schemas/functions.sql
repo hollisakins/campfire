@@ -1370,17 +1370,17 @@ AS $$
     -- until the freeze lists field products, P6b-3), never the live key
     CASE WHEN public.dr_browse_tag() IS NULL THEN
       (SELECT so.storage_key FROM storage_objects so
-         WHERE so.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
+         WHERE so.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
-         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
          LIMIT 1)
     ELSE
       (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
          WHERE m.tag = public.dr_browse_tag()
-           AND m.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
+           AND m.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
-         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
                   m.storage_key
          LIMIT 1)
     END                                 AS layout_key,
@@ -1439,17 +1439,17 @@ AS $$
     MAX(ni.created_at)                     AS last_updated,
     CASE WHEN public.dr_browse_tag() IS NULL THEN
       (SELECT so.storage_key FROM storage_objects so
-         WHERE so.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
+         WHERE so.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
-         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
          LIMIT 1)
     ELSE
       (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
          WHERE m.tag = public.dr_browse_tag()
-           AND m.product_type IN ('nircam_layout', 'acswfc_layout', 'wfc3ir_layout')
+           AND m.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
-         ORDER BY array_position(ARRAY['nircam_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
                   m.storage_key
          LIMIT 1)
     END                                    AS layout_key,
@@ -12967,6 +12967,7 @@ AS $$
   SELECT ARRAY[
     'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
     'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+    'miri_expmap', 'miri_expmap_plot', 'miri_layout',
     'miri_mosaic_thumbnail', 'miri_mosaic_quicklook',
     'acswfc_expmap', 'acswfc_expmap_plot', 'acswfc_layout',
     'acswfc_mosaic_thumbnail', 'acswfc_mosaic_quicklook',
