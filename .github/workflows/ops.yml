@@ -7,7 +7,9 @@ name: Ops
 #   2. shellcheck   on the staging scripts and tests (errors only)
 #   3. tests        ops/tests/*.sh: the staging env guard (check_dev_env) and
 #                   the static isolation checks for docker-compose.dev.yml
-#   4. compose      `docker compose config` parses the staging compose file
+#   4. compose      `docker compose config` parses both compose files
+#   5. caddy        `caddy adapt` parses the Caddyfile (the image production
+#                   runs; certificates are not loaded by adapt)
 
 on:
   pull_request:
@@ -43,3 +45,23 @@ jobs:
           touch /tmp/web-dev.env
           DEV_ROOT=/tmp docker compose -p campfire-dev -f ops/docker-compose.dev.yml \
             --env-file /tmp/dev.env config -q
+
+      - name: Production compose parses
+        run: |
+          touch ops/web.env
+          docker compose -f ops/docker-compose.yml --env-file ops/.env.example config -q
+
+      - name: Caddyfile parses
+        run: |
+          img=$(sed -n '/^  caddy:/,/^  [a-z]/s/^    image: *//p' ops/docker-compose.yml)
+          docker run --rm -v "$PWD/ops/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -e WEB_HOST=campfire-jwst.org -e API_HOST=api.campfire-jwst.org \
+            -e DEV_WEB_HOST=dev.campfire-jwst.org -e DEV_API_HOST=dev-api.campfire-jwst.org \
+            -e WEB_STAGING_HOST=staging.campfire-jwst.org \
+            -e ALT_WEB_HOST=alt-web.invalid -e ALT_WEB_STAGING_HOST=alt-staging.invalid -e ALT_API_HOST=alt-api.invalid \
+            "$img" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > /tmp/caddy.json
+          # every site the Caddyfile should serve is in the adapted config
+          for h in campfire-jwst.org api.campfire-jwst.org dev.campfire-jwst.org dev-api.campfire-jwst.org staging.campfire-jwst.org; do
+            grep -q "\"$h\"" /tmp/caddy.json || { echo "missing site $h"; exit 1; }
+          done
+          grep -q '"web-dev:3000"' /tmp/caddy.json && grep -q '"kong-dev:8000"' /tmp/caddy.json && grep -q '"kong:8000"' /tmp/caddy.json

@@ -614,8 +614,9 @@ A capped second stack on this VM that follows the `dev` branch:
 from production's newest dump, with `dev`'s pending migrations on top, so a
 migration meets production's data before it reaches production. Production's
 Caddy serves it (`dev.` → `web-dev`, `dev-api.` → `kong-dev`) over the shared
-`campfire-edge` network; until that Caddy change lands, staging answers only on
-loopback (`127.0.0.1:3100`, database `127.0.0.1:5433`).
+`campfire-edge` network. The retired `staging.campfire-jwst.org` and
+`campfire-staging.hollisakins.com` redirect to `dev.`. On the VM itself, staging
+also answers on loopback (`127.0.0.1:3100`, database `127.0.0.1:5433`).
 
 | Path | What |
 |---|---|
