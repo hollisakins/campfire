@@ -1597,11 +1597,12 @@ class LocalStore:
         ).fetchall()
 
         tile_set = set(tiles) if tiles else None
+        from ..modality import mosaic_tile, mosaic_types
+        tiled = set(mosaic_types())
         result: Dict[str, List[dict]] = {}
         for row in rows:
             d = dict(row)
-            if tile_set is not None and d["product_type"] == "nircam_mosaic":
-                from ..modality import mosaic_tile
+            if tile_set is not None and d["product_type"] in tiled:
                 if mosaic_tile(d.get("field") or "", d["storage_key"].rsplit("/", 1)[-1]) not in tile_set:
                     continue
             d["status"] = "new" if d["local_file_hash"] is None else "updated"

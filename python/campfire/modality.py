@@ -101,6 +101,10 @@ IMAGING = Modality("imaging", "im", {
         "exposures": ProductKind(("nircam_exposure",)),
         "expmaps": ProductKind(("nircam_expmap",)),
     },
+    "miri": {
+        "mosaics": ProductKind(("miri_mosaic",), final=True),
+        "exposures": ProductKind(("miri_exposure",)),
+    },
 })
 
 MODALITIES = {m.name: m for m in (SPECTROSCOPY, IMAGING)}
@@ -116,6 +120,12 @@ def client_product_types(*, final: bool) -> tuple[str, ...]:
                 if kind.pullable and kind.final == final:
                     types += [t for t in kind.types if t not in types]
     return tuple(types)
+
+
+def mosaic_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """The mosaic product types of a modality's instruments: what ``--tile``
+    narrows."""
+    return tuple(modality.pull_types(["mosaics"]))
 
 
 def exposure_types(modality: Modality = IMAGING) -> tuple[str, ...]:

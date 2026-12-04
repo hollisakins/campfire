@@ -35,9 +35,10 @@ const PHASE_BADGE: Record<Phase, string> = {
 };
 
 // Step names of the other imaging instruments' pipelines that NIRCam does not
-// share (the HST instruments' so far); a name in both takes NIRCam's phase,
-// and one in neither reads as 'pre'.
+// share (MIRI's and the HST instruments'); a name in both takes NIRCam's
+// phase, and one in neither reads as 'pre'.
 const OTHER_STAGE_PHASE: Record<string, Phase> = {
+  superbg:     'mid',
   calibrate:   'early',
   wcs_init:    'early',
   sky:         'mid',

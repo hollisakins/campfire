@@ -89,6 +89,21 @@ _CFP_TO_STAGE = [
     ('CFP_OUT',  'outlier'),
 ]
 
+# MIRI's chain (campfire_pipeline.common.cfp.MIRI). A step it shares with
+# NIRCam reports NIRCam's stage name.
+_MIRI_CFP_TO_STAGE = [
+    ('CFP_DET1', 'detector1'),
+    ('CFP_IMG2', 'image2'),
+    ('CFP_EDGE', 'edge'),
+    ('CFP_SBKG', 'superbg'),
+    ('CFP_BKG',  'bkg'),
+    ('CFP_PREV', 'preview'),
+    ('CFP_ALGN', 'align'),
+    ('CFP_MASK', 'apply_mask'),
+    ('CFP_BPIX', 'bad_pixel'),
+    ('CFP_OUT',  'outlier'),
+]
+
 
 def _jwst_name_parts(stem):
     """``(visit, detector)`` from a JWST exposure name:
@@ -138,6 +153,9 @@ class ImagingProfile:
     #: Nanometers per unit of the number in a filter name (F150W = 150 x 10 nm):
     #: orders the bands of a map dataset across instruments.
     filter_unit_nm: int = 10
+    #: The instrument whose ``reference/<instrument>/<field>/astrom_cats`` holds
+    #: the catalogs this one aligns to; None for its own.
+    catalog_instrument: object = None
 
     def kind(self, product):
         """Layout product kind: ``kind('exposure_preview')`` -> ``nircam_exposure_preview``."""
@@ -172,6 +190,13 @@ IMAGING_PROFILES = {
         instrument='nircam', label='NIRCam', exposure_glob='jw*.fits',
         cfp_to_stage=tuple(_CFP_TO_STAGE), first_stage='detector1',
         combine_stamps=('CFP_BPIX', 'CFP_OUT')),
+    # MIRI aligns to the field's NIRCam catalogs, and makes no exposure maps or
+    # layout plot (its vocabulary has no `expmaps`).
+    'miri': ImagingProfile(
+        instrument='miri', label='MIRI', exposure_glob='jw*_mirimage.fits',
+        cfp_to_stage=tuple(_MIRI_CFP_TO_STAGE), first_stage='detector1',
+        combine_stamps=('CFP_BPIX', 'CFP_OUT'), config_table='miri',
+        catalog_instrument='nircam'),
 }
 
 
@@ -475,9 +500,14 @@ def check_alignment(field, exposures, profile=None):
 
     The config is the instrument's (``profile``, NIRCam when omitted): the
     ``align`` table of its settings of the field (``profile.field_config``), the
-    catalog in its ``reference/<instrument>/<field>/astrom_cats``, the
-    exclusions in its ``exposures.json``. An instrument with no ``align`` table
-    is not checked.
+    catalog in ``reference/<instrument>/<field>/astrom_cats`` (the instrument's
+    own, or ``profile.catalog_instrument``'s), the exclusions in its
+    ``exposures.json``. An instrument with no ``align`` table is not checked.
+
+    A filter named in ``[...align.reference_by_filter]`` is checked against its
+    own catalog. An exposure whose solution was borrowed from another filter
+    (``CFP_ALGN = borrowed=<filter> ...``) is let through: it was aligned, and
+    the catalog is the lending filter's.
 
     For such a field (``[<field>.align].enabled = true`` in fields.toml) the
     pipeline's process phase no longer aligns; the align phase does, after it.
@@ -514,12 +544,24 @@ def check_alignment(field, exposures, profile=None):
             f"Refusing to deploy exposures of '{field}': align is enabled but "
             f"[{field}.align] names no catalog (absolute / reference).")
     reference_dir = _resolve_imaging_dirs(profile.instrument, field)['reference']
-    catalog = reference_dir / 'astrom_cats' / name
-    if not catalog.exists():
-        raise RuntimeError(
-            f"Refusing to deploy exposures of '{field}': the catalog "
-            f"[{field}.align] names does not exist: {catalog}")
-    want = _refcat_hash(catalog)
+    catalog_dir = _resolve_imaging_dirs(
+        profile.catalog_instrument or profile.instrument, field)['reference'] / 'astrom_cats'
+    by_filter = {str(k).lower(): v for k, v in
+                 (align.get('reference_by_filter') or {}).items()}
+    hashes = {}
+
+    def want_of(filtname):
+        catalog_name = by_filter.get(str(filtname).lower(), name)
+        if catalog_name not in hashes:
+            catalog = catalog_dir / catalog_name
+            if not catalog.exists():
+                raise RuntimeError(
+                    f"Refusing to deploy exposures of '{field}': the catalog "
+                    f"[{field}.align] names does not exist: {catalog}")
+            hashes[catalog_name] = _refcat_hash(catalog)
+        return hashes[catalog_name]
+
+    want_of(None)             # the field's catalog exists, whatever is deployed
     from campfire.deploy.nircam_review import read_exposures_json
     review = read_exposures_json(reference_dir / 'exposures.json') or {}
     excluded = {key for key, status in review.items() if status == 'excluded'}
@@ -537,7 +579,9 @@ def check_alignment(field, exposures, profile=None):
             continue
         if value is None:
             unaligned.append(f'{filtname}/{basename}')
-        elif value != _NOT_ALIGNED and rc_of(value) != want:
+        elif value == _NOT_ALIGNED or str(value).startswith('borrowed='):
+            continue
+        elif rc_of(value) != want_of(filtname):
             stale.append(f'{filtname}/{basename}')
     if not unaligned and not stale:
         return
@@ -547,7 +591,7 @@ def check_alignment(field, exposures, profile=None):
         return "\n  " + "\n  ".join(names[:10]) + more
 
     parts = [f"Refusing to deploy exposures of '{field}' that are not aligned "
-             f"to the catalog its config names ({name}). Run `cfpipe "
+             f"to the catalog its config names ({', '.join(sorted(hashes)) or name}). Run `cfpipe "
              f"{profile.instrument} align --field {field}`, then redeploy."]
     if unaligned:
         parts.append(f"{len(unaligned)} not aligned (no CFP_ALGN):"

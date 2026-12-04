@@ -159,6 +159,22 @@ def test_get_pending_filters_narrows_nircam(store):
     assert got == ["f277w", "f444w"]  # f356w excluded
 
 
+def test_get_pending_tiles_narrow_every_instruments_mosaics(store):
+    def mosaic(instrument, tile):
+        name = f"mosaic_{instrument}_f770w_egs_60mas_{tile}_sci.fits"
+        return _so(f"data/products/{instrument}/egs/f770w/{name}.gz", f"{instrument}_mosaic",
+                   CONTENT_SHA, observation=None, field="egs", filter="f770w",
+                   instrument=instrument)
+
+    store.upsert_storage_objects([mosaic("nircam", "A1"), mosaic("nircam", "A2"),
+                                  mosaic("miri", "A1"), mosaic("miri", "A2")])
+    pending = store.get_pending_objects(
+        product_types=["nircam_mosaic", "miri_mosaic"], fields=["egs"], tiles=["A1"])
+    keys = sorted(r["storage_key"].rsplit("/", 1)[-1] for rows in pending.values() for r in rows)
+    assert keys == ["mosaic_miri_f770w_egs_60mas_A1_sci.fits.gz",
+                    "mosaic_nircam_f770w_egs_60mas_A1_sci.fits.gz"]
+
+
 def test_get_pending_filters_case_insensitive(store):
     store.upsert_storage_objects([_nircam_mosaic("f444w")])
     pending = store.get_pending_objects(
@@ -244,3 +260,25 @@ def test_skips_already_local(store, tmp_path):
 
     assert stats["to_download"] == 0
     assert stats["downloaded"] == 0
+
+
+def test_pull_tile_check_reads_the_selected_instruments_mosaics(store, capsys):
+    """`pull im --instrument miri --tile A1` on a field whose only mosaics are
+    MIRI's: the tile is found, and one the field lacks is refused."""
+    from types import SimpleNamespace
+    from campfire.cli import _check_narrowers
+    from campfire.modality import IMAGING
+
+    name = "mosaic_miri_f770w_egs_60mas_A1_sci.fits"
+    store.upsert_storage_objects([
+        _so(f"data/products/miri/egs/f770w/{name}.gz", "miri_mosaic", CONTENT_SHA,
+            observation=None, field="egs", filter="f770w", instrument="miri")])
+
+    def sel(tiles):
+        return SimpleNamespace(modality=IMAGING, product_types=["miri_mosaic"],
+                               products=["mosaics"], filters=[], tiles=tiles, gratings=[])
+
+    _check_narrowers(sel(["A1"]), store, [], ["egs"])
+    with pytest.raises(SystemExit):
+        _check_narrowers(sel(["B2"]), store, [], ["egs"])
+    assert "No mosaics for tile(s) B2 here; available: A1" in capsys.readouterr().err

@@ -212,23 +212,23 @@ def test_field_mosaic_tiles_are_every_instruments(monkeypatch, tmp_path, second_
 # ---------------------------------------------------------------------------
 
 def test_the_product_type_lists_are_what_they_were():
-    assert FINAL_PRODUCT_TYPES == ('nirspec_spec', 'nircam_mosaic')
+    assert FINAL_PRODUCT_TYPES == ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic')
     assert INTERMEDIATE_PRODUCT_TYPES == (
-        'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap')
-    assert IDENTITY_SCI_DQ_TYPES == {'nircam_exposure'}
+        'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap', 'miri_exposure')
+    assert IDENTITY_SCI_DQ_TYPES == {'nircam_exposure', 'miri_exposure'}
     assert reg._EXPOSURE_REF_TYPES == {
-        'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_exposure'}
+        'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_exposure', 'miri_exposure'}
 
 
 def test_a_vocabulary_entry_joins_every_list(second_instrument):
     """The lists are read from ``modality.IMAGING``: an instrument's entry there
     is the only place its products are spelled out."""
     assert client_product_types(final=True) == (
-        'nirspec_spec', 'nircam_mosaic', 'testcam_mosaic')
+        'nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'testcam_mosaic')
     assert client_product_types(final=False) == (
         'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap',
-        'testcam_exposure', 'testcam_expmap')
-    assert exposure_types() == ('nircam_exposure', 'testcam_exposure')
+        'miri_exposure', 'testcam_exposure', 'testcam_expmap')
+    assert exposure_types() == ('nircam_exposure', 'miri_exposure', 'testcam_exposure')
 
 
 # ---------------------------------------------------------------------------
@@ -277,16 +277,16 @@ def _no_export(monkeypatch):
     monkeypatch.setattr('campfire.db.export.export_catalogs', lambda store, meta_dir: (0, 0))
 
 
-def test_an_index_synced_before_the_set_was_recorded_has_nothing_new_today():
+def test_an_index_synced_before_the_set_was_recorded_has_the_miri_mosaics_to_walk():
     store, _held = _store()
-    assert _newly_mirrored_types(store) == []
+    assert _newly_mirrored_types(store) == ['miri_mosaic']
 
 
 def test_an_existing_index_walks_a_newly_mirrored_kind_once(_no_export, monkeypatch):
     """An index synced before another instrument's mosaics were mirrored has a
     storage cursor newer than their registry rows. Its next sync fetches that
     kind whole; the one after does not."""
-    mirrored = FINAL_PRODUCT_TYPES + ('testcam_mosaic',)
+    mirrored = ('nirspec_spec', 'nircam_mosaic', 'testcam_mosaic')
     monkeypatch.setattr(sync_mod, 'MIRRORED_PRODUCT_TYPES', mirrored)
     store, held = _store()                       # no record of what was mirrored: the old pair
     assert _newly_mirrored_types(store) == ['testcam_mosaic']

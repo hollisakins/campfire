@@ -33,16 +33,19 @@ def test_pull_defaults_to_the_finals_push_to_everything():
 def test_products_accept_commas_and_spaces_and_map_to_layout_types():
     names = resolve_products(IMAGING, ['nircam'], ('exposures,expmaps', 'EXPOSURES'), verb='pull')
     assert names == ['exposures', 'expmaps']
-    assert IMAGING.pull_types(names) == ['nircam_exposure', 'nircam_expmap']
+    assert IMAGING.pull_types(names, ['nircam']) == ['nircam_exposure', 'nircam_expmap']
+    assert IMAGING.pull_types(names) == ['nircam_exposure', 'nircam_expmap', 'miri_exposure']
     assert SPECTROSCOPY.pull_types(['spectra', 'exposures']) == ['nirspec_spec', 'nirspec_spectrum_exposure']
 
 
 def test_an_unknown_product_or_instrument_is_a_usage_error():
     with pytest.raises(click.UsageError, match='no product mosaics'):
         resolve_products(SPECTROSCOPY, ['nirspec'], ('mosaics',), verb='pull')
-    with pytest.raises(click.UsageError, match='no instrument miri'):
-        resolve_instruments(IMAGING, ('miri',))
-    assert resolve_instruments(IMAGING, ()) == ['nircam']
+    with pytest.raises(click.UsageError, match='no instrument niriss'):
+        resolve_instruments(IMAGING, ('niriss',))
+    with pytest.raises(click.UsageError, match='no product expmaps'):
+        resolve_products(IMAGING, ['miri'], ('expmaps',), verb='push')
+    assert resolve_instruments(IMAGING, ()) == ['nircam', 'miri']
 
 
 def test_rates_are_pushed_but_not_pulled():
