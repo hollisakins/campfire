@@ -12,7 +12,7 @@ The NIRSpec rate masks are local-first (``local_first``): a pull creates what is
 missing and never overwrites or deletes a local file; a local file that
 disagrees with the DB is kept and reported.
 
-The NIRSpec stuck-shutter and background-override lists and the NIRCam masks and
+The NIRSpec stuck-shutter and background-override lists and the imaging masks and
 triage status are different: they are two-way config, reconciled entry by entry
 by the config plane (``nirspec_flags`` / ``nircam_review``; ``campfire config
 push / pull / diff``). The pull here runs that same reconciliation in its
@@ -52,10 +52,12 @@ def pull_observation_annotations(obs_name: str, config: dict, *, dry_run: bool =
 
 
 def pull_field_annotations(field: str, config: dict, *, dry_run: bool = False) -> None:
-    """Bring a NIRCam field's review state into reference/nircam/<field>/.
+    """Bring an imaging field's review state into reference/<instrument>/<field>/,
+    for every imaging instrument that has review state of the field (cloud rows,
+    review files here, or a recorded base).
 
     Masks (``masks/<filter>/*.reg``) and triage status (``exposures.json``, whose
-    exclusions ``cfpipe nircam combine`` honors), through the config plane's
+    exclusions ``cfpipe <instrument> combine`` honors), through the config plane's
     three-way rule (``nircam_review.pull_on_pull``): what needs a decision (a
     conflict, a removal) is reported for ``campfire config pull --masks``.
     """

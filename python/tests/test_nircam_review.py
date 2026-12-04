@@ -40,9 +40,12 @@ def _apply_handler(client):
         applied = unchanged = 0
         refused, missing = [], []
         for c in params["p_changes"]:
+            inst = c.get("instrument", "nircam")
             row = next((r for r in client.rows(nr.TABLE) if r["field"] == field
+                        and r.get("instrument", "nircam") == inst
                         and r["filter"] == c["filter"] and r["filename"] == c["filename"]), None)
-            ident = {"channel": c["channel"], "filter": c["filter"], "filename": c["filename"]}
+            ident = {"channel": c["channel"], "instrument": inst, "filter": c["filter"],
+                     "filename": c["filename"]}
             if row is None:
                 missing.append(ident)
                 continue
@@ -61,8 +64,9 @@ def _apply_handler(client):
     return handler
 
 
-def _exp(i, name, mask=None, status="pending", filt=F, field=FIELD):
-    return {"id": i, "field": field, "filter": filt, "filename": name, "detector": "nrcalong",
+def _exp(i, name, mask=None, status="pending", filt=F, field=FIELD, instrument="nircam"):
+    return {"id": i, "instrument": instrument, "field": field, "filter": filt,
+            "filename": name, "detector": "nrcalong",
             "mask_regions": mask, "review_status": status}
 
 
@@ -393,3 +397,106 @@ def test_config_cli_masks_flag_pushes_and_pulls(tree, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "masks: pulling" in res.output and "fields:" not in res.output
     assert _local(tree).status == {(F, A): "excluded"}
+
+
+# ---------------------------------------------------------------------------
+# Every imaging instrument: rows told apart by `instrument`, files under
+# reference/<instrument>/<field>/, base state keyed per instrument
+# ---------------------------------------------------------------------------
+
+OTHER = "testcam"
+T1 = "tc01a_cal"
+
+
+def test_review_files_live_under_the_instruments_reference_tree(tree):
+    assert nr.ref_dir(FIELD, tree) == tree / "reference" / "nircam" / FIELD
+    assert nr.masks_dir(FIELD, tree, OTHER) == tree / "reference" / OTHER / FIELD / "masks"
+    assert nr.scope_label(FIELD) == FIELD and nr.scope_label(FIELD, OTHER) == f"{OTHER}/{FIELD}"
+
+
+def test_pull_writes_each_instruments_rows_under_its_own_tree(tree, second_instrument):
+    """Two instruments hold an exposure of the same field, filter and file name:
+    each is pulled to its own files and its own base."""
+    client = _cloud([
+        _exp(1, A, mask=_payload(TRI), status="excluded"),
+        _exp(2, A, mask=_payload(SQUARE), status="approved", instrument=OTHER),
+        _exp(3, T1, status="excluded", instrument=OTHER),
+    ])
+    state = {}
+    counts, text = _pull(client, state, tree)
+    assert counts["fields"] == 2 and counts["errors"] == 0
+    assert f"{OTHER}/{FIELD}" in text
+
+    nircam, other = nr.read_local(FIELD, tree), nr.read_local(FIELD, tree, OTHER)
+    assert nircam.status == {(F, A): "excluded"}
+    assert other.status == {(F, A): "approved", (F, T1): "excluded"}
+    assert nircam.mask[(F, A)] != other.mask[(F, A)]
+    assert (tree / "reference" / OTHER / FIELD / "masks" / F / f"{A}.reg").exists()
+    doc = json.loads((tree / "reference" / OTHER / FIELD / nr.EXPOSURES_FILE).read_text())
+    assert doc["instrument"] == OTHER
+    # NIRCam's base keeps the key it always had; the other instrument's is prefixed
+    assert set(state[nr.STATE_KEY]) == {FIELD, f"{OTHER}/{FIELD}"}
+
+
+def test_push_addresses_one_instruments_exposure(tree, second_instrument):
+    """A mask written under one instrument's tree changes that instrument's row
+    only, and the change says which."""
+    client = _cloud([_exp(1, A), _exp(2, A, instrument=OTHER)])
+    state = {}
+    _pull(client, state, tree)
+    path = nr.masks_dir(FIELD, tree, OTHER) / F / f"{A}.reg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# Region file format: DS9 version 4.1\nimage\n"
+                    "polygon(10,10,50,10,50,40)\n")
+    counts, _ = _push(client, state, tree)
+    assert counts["pushed"] == 1
+
+    changes = [c for r in client.rpcs if r.name == "nircam_review_apply"
+               for c in r.params["p_changes"]]
+    assert [(c["instrument"], c["channel"], c["filename"]) for c in changes] == [
+        (OTHER, "mask", A)]
+    rows = {r["instrument"]: r for r in client.rows(nr.TABLE)}
+    assert rows[OTHER]["mask_regions"] and rows["nircam"]["mask_regions"] is None
+
+
+def test_naming_an_instrument_narrows_the_sync(tree, second_instrument):
+    client = _cloud([_exp(1, A, status="excluded"),
+                     _exp(2, T1, status="excluded", instrument=OTHER)])
+    state = {}
+    counts, _ = _pull(client, state, tree, instruments=[OTHER])
+    assert counts["fields"] == 1
+    assert nr.read_local(FIELD, tree, OTHER).status == {(F, T1): "excluded"}
+    assert not nr.has_local_files(FIELD, tree)
+    lines = nr.sync_diff(client, [FIELD], state, root=tree, instruments=["nircam"])
+    assert any(f"{FIELD} status {F}/{A}" in line for line in lines)
+    assert not any(OTHER in line for line in lines)
+
+
+def test_a_field_without_another_instrument_is_not_reported_for_it(tree, second_instrument):
+    """Naming a NIRCam-only field does not write files, a base, or a report line
+    for an instrument the field does not have."""
+    client = _cloud([_exp(1, A, status="excluded")])
+    state = {}
+    counts, text = _pull(client, state, tree)
+    assert counts["fields"] == 1 and OTHER not in text
+    assert set(state[nr.STATE_KEY]) == {FIELD}
+    assert not (tree / "reference" / OTHER).exists()
+
+
+def test_a_base_written_before_the_instruments_is_still_nircams(tree, second_instrument):
+    """A sync state from before the other instruments keys NIRCam's base by the
+    bare field name. It is still read as such: a portal edit since that sync is
+    an incoming change, not a conflict, and nothing is re-keyed."""
+    client = _cloud([_exp(1, A, status="excluded")])
+    legacy = {}
+    _pull(client, legacy, tree)
+    old_state = copy.deepcopy(legacy)
+    assert list(old_state[nr.STATE_KEY]) == [FIELD]                 # the old shape
+    assert nr._state_fields(old_state, "nircam") == {FIELD}
+    assert nr._state_fields(old_state, OTHER) == set()
+
+    _row(client, A)["review_status"] = "approved"                  # a portal edit
+    counts, _ = _pull(client, old_state, tree)
+    assert counts == {"applied": 1, "kept": 0, "fields": 1, "errors": 0}
+    assert _local(tree).status == {(F, A): "approved"}
+    assert list(old_state[nr.STATE_KEY]) == [FIELD]

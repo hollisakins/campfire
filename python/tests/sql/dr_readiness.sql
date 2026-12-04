@@ -26,12 +26,12 @@ INSERT INTO observations (name, program_slug, jwst_program_id, field)
 
 -- a field that was published and now has one mosaic back in draft
 INSERT INTO deployments (field, status, published_at) VALUES ('zzz_dr_field', 'published', now());
-INSERT INTO nircam_images (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
+INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_dr_field', 'main', 'f444w', '30mas', 'sci', '', '/tmp/zzz_dr_f444w.fits', 'published'),
   ('zzz_dr_field', 'main', 'f277w', '30mas', 'sci', '', '/tmp/zzz_dr_f277w.fits', 'draft');
 -- a field that has only ever been draft (must NOT be listed)
 INSERT INTO deployments (field, status) VALUES ('zzz_dr_draftonly', 'draft');
-INSERT INTO nircam_images (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
+INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_dr_draftonly', 'main', 'f444w', '30mas', 'sci', '', '/tmp/zzz_dr_draftonly.fits', 'draft');
 
 -- a registry row for a spectrum that no longer exists + a legacy etag: preview
@@ -99,8 +99,12 @@ BEGIN
   END IF;
 
   -- drafts: the fixture's draft mosaic rows and draft deployment are counted
-  IF (r->'drafts'->>'nircam_images')::int < 2 OR (r->'drafts'->>'deployments')::int < 1 THEN
+  IF (r->'drafts'->>'mosaics')::int < 2 OR (r->'drafts'->>'deployments')::int < 1 THEN
     RAISE EXCEPTION 'DRAFTS: expected >= 2 draft mosaics and >= 1 draft deployment, got %', r->'drafts';
+  END IF;
+  -- the key until 2026-11, answered for one release beside the new one
+  IF (r->'drafts'->>'nircam_images') IS DISTINCT FROM (r->'drafts'->>'mosaics') THEN
+    RAISE EXCEPTION 'DRAFTS: the nircam_images alias should repeat mosaics, got %', r->'drafts';
   END IF;
 
   -- re-drafted field detected, draft-only field not listed

@@ -40,7 +40,7 @@ whatever `CAMPFIRE_ROOT` resolves to (another reason to run them against a scrat
 freeze refuses while any lease is live, and a lease refuses while a freeze runs,
 so a freeze never snapshots a half-written multi-request catalog write. A command
 that writes, over several requests, anything the freeze reads (spectra, objects,
-line fits, photometry, registry rows of release members, `nircam_images`) goes
+line fits, photometry, registry rows of release members, `mosaics`) goes
 through `_under_scope_lease` (`deploy/cli.py`). `tests/test_deploy_freeze_contract.py`
 classifies every deploy command, so a new command fails it until you classify it.
 
@@ -59,6 +59,13 @@ resend after a lost answer would be refused as another run's.
   live registry rows itself. Never make it depend on the local mirror being complete:
   the mirror holds finals only.
 - New instruments are vocabulary entries in `modality.py`, not new CLI flags.
+  An imaging instrument is two entries and nothing else: its vocabulary in
+  `modality.IMAGING` and an `ImagingProfile` in `deploy/nircam.py`
+  (`IMAGING_PROFILES`), plus its layout kinds in `campfire_layout`. Field
+  deploys, `push im`, the review loop (`deploy/nircam_review.py`) and the
+  product-type lists all loop over those registries; don't name an instrument
+  anywhere else. Rows of `exposures`, `mosaics` and field `deployments` carry
+  the instrument, and it is part of their identity.
 
 **The local mirror schema is versioned.** Bumping `SCHEMA_VERSION` in
 `db/store.py` forces every user into a full resync, so batch shape changes into one bump.
