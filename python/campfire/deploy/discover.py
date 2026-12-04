@@ -175,7 +175,7 @@ def load_pointings_ecsv(ecsv_path: Path) -> list[dict]:
         filters_s = str(row['filters']) if row['filters'] else ''
         obs_ids_s = str(row['jwst_obs_ids']) if row['jwst_obs_ids'] else ''
         footprint = row['footprint']
-        records.append({
+        record = {
             'msametid': int(row['msametid']),
             'msametfl': str(row['msametfl']),
             'ra_center': float(row['ra_center']),
@@ -195,5 +195,9 @@ def load_pointings_ecsv(ecsv_path: Path) -> list[dict]:
                  for j in range(footprint.shape[1])]
                 for i in range(footprint.shape[0])
             ],
-        })
+        }
+        # Older ECSVs (grouped by MSAMETID alone) have no visit_ids column.
+        if 'visit_ids' in table.colnames:
+            record['visit_ids'] = [v for v in str(row['visit_ids']).split(';') if v]
+        records.append(record)
     return records

@@ -559,8 +559,9 @@ export interface NirspecSourceReview {
 
 // One entry in observations.pointings — a NIRSpec MSA pointing.
 export interface Pointing {
-  msametid: number;
+  msametid: number; // smallest of the mask's MSAMETIDs; unique only with visit_ids[0]
   msametfl: string;
+  visit_ids?: string[]; // absent on pointings grouped by MSAMETID alone
   ra_center: number;
   dec_center: number;
   pa_aper: number;
