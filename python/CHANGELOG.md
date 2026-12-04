@@ -25,8 +25,9 @@ pip install \
   Reviewer masks and triage status sync per instrument, under
   `reference/<instrument>/<field>/`. NIRCam is the only instrument registered,
   so nothing changes for existing fields. Requires the portal release that
-  renames the imaging tables (`exposures`, `mosaics`): upgrade before the next
-  field deploy or `config pull/push --masks`.
+  renames the imaging tables (`exposures`, `mosaics`), and that release raises
+  the minimum client to 1.0.0: an older client cannot deploy a field or sync
+  review state.
 
 ## Before tags (0.5.0 – 0.8.0)
 
