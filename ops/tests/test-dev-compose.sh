@@ -50,6 +50,10 @@ for s in $edge_services; do
 done
 grep -q 'name: campfire-edge' "$DEV" && ok "edge network is campfire-edge" || bad "edge network name"
 
+# 4b. In production's compose, only Caddy joins the edge network.
+prod_edge="$(awk '/^  [a-z][a-z0-9-]*:$/ {s=$1; sub(":","",s)} /^    networks:.*edge/ {print s}' "$PROD")"
+[[ "$prod_edge" == "caddy" ]] && ok "only production's caddy joins campfire-edge" || bad "production services on campfire-edge: ${prod_edge:-none} (want: caddy)"
+
 # 5. Backups mounted read-only.
 code "$DEV" | grep -qE 'BACKUPS_DIR.*:/backups:ro' && ok "backups mounted read-only" || bad "backups not mounted :ro"
 

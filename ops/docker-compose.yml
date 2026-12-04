@@ -425,10 +425,12 @@ services:
       - "443:443/udp"
     environment:
       WEB_HOST: ${WEB_HOST}
-      WEB_STAGING_HOST: ${WEB_STAGING_HOST}
-      # docker-compose.staging.yml overrides this with web-staging:3000.
-      WEB_STAGING_UPSTREAM: ${WEB_STAGING_UPSTREAM:-web:3000}
       API_HOST: ${API_HOST}
+      # Staging (docker-compose.dev.yml), reached over campfire-edge.
+      DEV_WEB_HOST: ${DEV_WEB_HOST:-dev.campfire-jwst.org}
+      DEV_API_HOST: ${DEV_API_HOST:-dev-api.campfire-jwst.org}
+      # Retired staging name: redirects to DEV_WEB_HOST.
+      WEB_STAGING_HOST: ${WEB_STAGING_HOST:-staging.invalid}
       # The same three roles in the alternate zone (README, "Domain move"):
       # redirects for the portals, a live alias for the API. The *.invalid
       # defaults keep the Caddyfile blocks inert (and the certificate at
@@ -445,6 +447,16 @@ services:
       - ${CAMPFIRE_DATA_ROOT:-/srv/campfire}/logs/caddy:/var/log/caddy
       - caddy-data:/data
       - caddy-config:/config
+    # campfire-edge: the staging stack's web-dev and kong-dev join it too. Only
+    # -dev names live there, so `web` and `kong` still resolve to production's
+    # containers on the default network. The network must exist before Caddy
+    # is (re)created (`docker network create campfire-edge`, README "Staging").
+    networks: [default, edge]
+
+networks:
+  edge:
+    external: true
+    name: campfire-edge
 
 volumes:
   db-config:
