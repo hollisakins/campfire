@@ -1,0 +1,108 @@
+"""`deploy remove` deletes the observation's registered live objects: bytes
+first, then exactly those registry rows, one DeleteObjects batch at a time.
+The SQL side is supabase/tests/check_remove_storage_rows.sql."""
+import pytest
+
+from campfire.deploy import remove as rm
+
+
+class FakeQuery:
+    def __init__(self, rows):
+        self.rows = rows
+        self.lo, self.hi = 0, len(rows)
+
+    def select(self, *a, **k): return self
+    def eq(self, *a, **k): return self
+    def order(self, *a, **k): return self
+
+    def range(self, lo, hi):
+        self.lo, self.hi = lo, hi + 1
+        return self
+
+    def execute(self):
+        return type('R', (), {'data': self.rows[self.lo:self.hi]})()
+
+
+class FakeSB:
+    def __init__(self, rows):
+        self.rows = rows
+        self.rpcs = []
+
+    def table(self, name):
+        assert name == 'storage_objects'
+        return FakeQuery(self.rows)
+
+    def rpc(self, name, params):
+        self.rpcs.append((name, list(params['p_keys'])))
+        n = len(params['p_keys'])
+        return type('Q', (), {'execute': lambda self: type('R', (), {'data': n})()})()
+
+
+class FakeS3:
+    def __init__(self, purpose, log, refuse=()):
+        self.purpose, self.log, self.refuse = purpose, log, set(refuse)
+
+    def delete_objects(self, Bucket, Delete):
+        keys = [o['Key'] for o in Delete['Objects']]
+        self.log.append((self.purpose, Bucket, keys))
+        return {'Errors': [{'Key': k, 'Code': 'AccessDenied'} for k in keys if k in self.refuse]}
+
+
+def _env(monkeypatch, refuse=()):
+    import campfire.deploy.backend as backend
+    log = []
+    monkeypatch.setattr(backend, 'make_client_for', lambda cfg, purpose: FakeS3(purpose, log, refuse))
+    monkeypatch.setattr(backend, 'resolve_backend',
+                        lambda cfg, purpose: type('B', (), {'bucket': f'phys-{purpose}'})())
+    return log
+
+
+def _rows(n, backend='osn', bucket='data'):
+    return [{'id': i, 'storage_key': f'data/products/nirspec/obs1/k{i}', 'backend': backend, 'bucket': bucket}
+            for i in range(n)]
+
+
+def test_deletes_bytes_then_rows_per_batch(monkeypatch):
+    log = _env(monkeypatch)
+    monkeypatch.setattr(rm, 'DELETE_BATCH', 2)
+    sb = FakeSB(_rows(3))
+    steps = []
+    assert rm._delete_live_objects(sb, {}, 'obs1', check=steps.append) == 3
+    # OSN rows go to the osn purpose's physical bucket, two batches
+    assert [(p, b, len(k)) for p, b, k in log] == [('osn', 'phys-osn', 2), ('osn', 'phys-osn', 1)]
+    # each batch's rows dropped with exactly that batch's keys
+    assert [keys for _n, keys in sb.rpcs] == [k for _p, _b, k in log]
+    assert all(n == 'remove_observation_storage_rows' for n, _k in sb.rpcs)
+    # the lease is checked before every batch
+    assert steps == ['files phys-osn batch 1', 'files phys-osn batch 2']
+
+
+def test_r2_rows_use_their_logical_bucket(monkeypatch):
+    log = _env(monkeypatch)
+    sb = FakeSB(_rows(1, backend='r2', bucket='data') + _rows(1, backend='r2', bucket='tiles'))
+    rm._delete_live_objects(sb, {}, 'obs1')
+    assert sorted(p for p, _b, _k in log) == ['data', 'tiles']
+
+
+def test_refused_keys_keep_their_rows(monkeypatch):
+    rows = _rows(2)
+    _env(monkeypatch, refuse={rows[1]['storage_key']})
+    sb = FakeSB(rows)
+    with pytest.raises(rm.RemovalStorageError, match='registry rows were kept'):
+        rm._delete_live_objects(sb, {}, 'obs1')
+    assert sb.rpcs == []
+
+
+def test_lease_lost_stops_before_the_next_batch(monkeypatch):
+    log = _env(monkeypatch)
+    monkeypatch.setattr(rm, 'DELETE_BATCH', 1)
+    sb = FakeSB(_rows(2))
+    calls = iter([None, RuntimeError('lease lost')])
+
+    def check(step):
+        e = next(calls)
+        if e:
+            raise e
+    with pytest.raises(RuntimeError, match='lease lost'):
+        rm._delete_live_objects(sb, {}, 'obs1', check=check)
+    assert len(log) == 1 and len(sb.rpcs) == 1

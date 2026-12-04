@@ -131,6 +131,8 @@ def _remove_env(monkeypatch, client):
     monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: 3)
     monkeypatch.setattr(rm, '_count_by_obs', lambda sb, t, o: 0)
     monkeypatch.setattr(rm, '_count_comments', lambda sb, ids: 0)
+    monkeypatch.setattr(rm, '_count_live_objects', lambda sb, o: 0)
+    monkeypatch.setattr(rm, '_delete_live_objects', lambda sb, cfg, o, check=lambda step: None: 0)
     monkeypatch.setattr(rm, '_is_inspected', lambda t: False)
     def fake_delete(sb, obs, ids, check=lambda step: None):
         # two batches, each guarded like the real helper
