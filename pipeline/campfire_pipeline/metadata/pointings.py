@@ -1,10 +1,16 @@
 """
 Generate pointings ECSV with one row per NIRSpec MSA pointing.
 
-A "pointing" is one MSA design at one nominal sky position, identified by
-MSAMETID (a stable integer in the cal-file primary header). Sub-arcsec
-dithers within an MSAMETID are collapsed; truly distinct MSA designs in a
-single observation (e.g. ceers1, uncover1) yield separate rows.
+A "pointing" is one MSA design at one nominal sky position. MSAMETID alone
+does not identify one: each visit's MSA metafile numbers its configurations
+from 1, so a multi-visit observation repeats MSAMETID=1 for masks at different
+positions, and one mask observed again (a repeat within a visit, or the same
+design in another visit, e.g. one per grating) gets a new MSAMETID or a new
+visit. Exposures are therefore grouped by (VISIT_ID, MSAMETID), and groups
+whose metafile configurations open the same shutters at the same pointing are
+folded into one row, which lists its visits. Groups whose metafile is missing
+are never folded. Sub-arcsec dithers are collapsed; distinct MSA designs
+(e.g. ceers1, uncover1) yield separate rows.
 
 Each row carries pointing geometry, exposure aggregates, and a 4-quadrant
 sky footprint computed via JWST_FOV_plotter.
@@ -24,10 +30,12 @@ from campfire_pipeline.common.io import log
 def generate_pointings_table(obs_name, obs_dir, field):
     """Generate a pointings table for an observation.
 
-    Reads cal-file headers in obs_dir, deduplicates exposures across
+    Reads canonical-file headers in obs_dir, deduplicates exposures across
     per-source copies via (visit, exp_spec, exp_num, detector), groups
-    unique exposures by MSAMETID, and aggregates per-pointing metadata
-    plus a 4-quadrant footprint per pointing.
+    unique exposures by (VISIT_ID, MSAMETID), folds the groups that are one
+    mask observed again (per the original MSA metafiles in obs_dir), and
+    aggregates per-pointing metadata plus a 4-quadrant
+    footprint per pointing.
 
     Parameters
     ----------
@@ -38,48 +46,98 @@ def generate_pointings_table(obs_name, obs_dir, field):
     Returns
     -------
     astropy.table.Table
-        Columns: msametid, msametfl, ra_center, dec_center, pa_aper,
+        Columns: msametid, msametfl, visit_ids, ra_center, dec_center, pa_aper,
         gratings, filters, jwst_program, jwst_obs_ids, n_exposures,
         n_dithers, exptime_total, date_obs_start, date_obs_end,
         footprint (4 x 4 x 2 array of [RA, Dec] corners).
     """
     obs_dir = Path(obs_dir)
-    # Issue #212: the per-(exposure,detector,source) products are now bare
-    # canonical files ``{root}_{detector}_{srcid}.fits`` (no ``_cal`` suffix),
-    # matching Observation.discover_files(ext='canonical').
-    canon_re = re.compile(r'_nrs[12]_\d+\.fits$')
     cal_files = sorted(p for p in obs_dir.glob('*.fits')
-                       if canon_re.search(p.name))
+                       if CANONICAL_RE.search(p.name))
     if not cal_files:
         log(f"No canonical files found in {obs_dir}; skipping pointings")
         return Table()
 
-    # Dedup exposures across per-source copies.
-    # Canonical naming: jw{visit}_{expspec}_{expnum}_{detector}_{srcid}.fits
-    # The first four parts identify a unique exposure on a unique detector chip.
-    seen = {}
-    for cal_file in cal_files:
-        parts = cal_file.stem.split('_')
-        if len(parts) < 5:
-            continue
-        key = '_'.join(parts[:4])
-        if key not in seen:
-            seen[key] = cal_file
-
-    if not seen:
-        log(f"No valid cal files to read in {obs_dir}")
-        return Table()
-
-    # Read headers from one cal file per unique exposure
-    exposures = []
-    for key, cal_file in sorted(seen.items()):
+    reps = plan_header_reads(p.name for p in cal_files)
+    headers = {}
+    for key, name in reps.items():
         try:
-            h0 = fits.getheader(cal_file, ext=0)
-            h1 = fits.getheader(cal_file, ext=1)
+            headers[key] = (fits.getheader(obs_dir / name, ext=0),
+                            fits.getheader(obs_dir / name, ext=1))
         except Exception as e:
-            log(f"Warning: failed to read headers from {cal_file.name}: {e}")
-            continue
+            log(f"Warning: failed to read headers from {name}: {e}")
+    masks = read_mask_shutters(p for p in obs_dir.glob('*_msa.fits')
+                               if METAFILE_RE.match(p.name))
+    visits = {h0.get('VISIT_ID', '') for h0, _ in headers.values()}
+    missing = sorted(v for v in visits - {v for v, _ in masks} if v)
+    if missing:
+        log(f"Warning: no MSA metafile in {obs_dir} for visit(s) {', '.join(missing)}; "
+            f"their configurations won't be folded")
+    return pointings_table_from_headers(obs_name, field, headers, masks)
 
+
+# Issue #212: the per-(exposure,detector,source) products are bare canonical
+# files ``jw{visit}_{expspec}_{expnum}_{detector}_{srcid}.fits``, matching
+# Observation.discover_files(ext='canonical').
+CANONICAL_RE = re.compile(r'_nrs[12]_\d+\.fits$')
+
+
+def plan_header_reads(names):
+    """Pick the files whose headers describe an observation's exposures.
+
+    ``names`` are canonical file names (per exposure, detector and source).
+    Returns one file name per unique exposure on one detector chip, keyed
+    ``{visit}_{expspec}_{expnum}_{detector}``.
+    """
+    reps = {}
+    for name in sorted(names):
+        parts = Path(name).stem.split('_')
+        if len(parts) >= 5:
+            reps.setdefault('_'.join(parts[:4]), Path(name).name)
+    return reps
+
+
+# An original MSA metafile as MAST distributes it (the pipeline's per-exposure
+# copies, named in the cal headers' MSAMETFL, are ``..._nrs1_msa_<src>.fits``).
+METAFILE_RE = re.compile(r'^jw\d{11}_\d{2}_msa\.fits$')
+
+
+def read_mask_shutters(metafiles):
+    """Open shutters of each MSA configuration in a set of metafiles.
+
+    Returns ``{(visit_id, msa_metadata_id): frozenset of (quadrant, row,
+    column)}``. SHUTTER_INFO lists only open shutters, once per dither point.
+    Configurations are keyed by visit because MSAMETID is unique only within
+    a visit; one claimed by two metafiles of a visit with different shutters
+    is dropped (left unfolded) rather than guessed.
+    """
+    shutters, conflicts = {}, set()
+    for metafile in metafiles:
+        visit = str(fits.getheader(metafile, 0).get('VISIT_ID', ''))
+        info = fits.getdata(metafile, 'SHUTTER_INFO')
+        this = defaultdict(set)
+        for mid, q, r, c in zip(info['msa_metadata_id'], info['shutter_quadrant'],
+                                info['shutter_row'], info['shutter_column']):
+            this[(visit, int(mid))].add((int(q), int(r), int(c)))
+        for key, opened in this.items():
+            if key in shutters and shutters[key] != opened:
+                conflicts.add(key)
+            shutters[key] = frozenset(opened)
+    for key in conflicts:
+        del shutters[key]
+    return shutters
+
+
+def pointings_table_from_headers(obs_name, field, headers, masks):
+    """Build the pointings table from per-exposure headers.
+
+    ``headers`` maps each ``plan_header_reads`` key to its file's
+    ``(primary header, SCI header)``; ``masks`` is ``read_mask_shutters``
+    output for the observation's visits (configurations missing from it are
+    not folded). Returns an empty table when no header carries an MSAMETID.
+    """
+    exposures = []
+    for key, (h0, h1) in sorted(headers.items()):
         msametid = h0.get('MSAMETID')
         if msametid is None:
             continue
@@ -104,16 +162,15 @@ def generate_pointings_table(obs_name, obs_dir, field):
         })
 
     if not exposures:
+        log(f"No exposure headers with MSAMETID for {obs_name}; skipping pointings")
         return Table()
 
-    # Group by MSAMETID. Each group is one pointing.
-    groups = defaultdict(list)
-    for exp in exposures:
-        groups[exp['msametid']].append(exp)
+    groups = _group_pointings(exposures, masks)
 
     rows = []
     skipped = []
-    for msametid, exps in sorted(groups.items()):
+    for exps in groups:
+        msametid = min(e['msametid'] for e in exps)
         ra_center = float(np.mean([e['ra_ref'] for e in exps]))
         dec_center = float(np.mean([e['dec_ref'] for e in exps]))
         pa_aper = float(np.mean([e['pa_aper'] for e in exps]))
@@ -147,6 +204,7 @@ def generate_pointings_table(obs_name, obs_dir, field):
         rows.append({
             'msametid': msametid,
             'msametfl': msametfls[0] if msametfls else '',
+            'visit_ids': ';'.join(sorted({e['visit_id'] for e in exps if e['visit_id']})),
             'ra_center': ra_center,
             'dec_center': dec_center,
             'pa_aper': pa_aper,
@@ -179,6 +237,49 @@ def generate_pointings_table(obs_name, obs_dir, field):
 
     log(f"Generated pointings table: {len(table)} pointings for {obs_name}")
     return table
+
+
+# One mask observed again keeps its pointing; the tolerances only absorb
+# target-acquisition scatter between visits.
+_SAME_MASK_TOL_ARCSEC = 1.0
+_SAME_MASK_TOL_PA_DEG = 0.5
+
+
+def _group_pointings(exposures, masks):
+    """Group exposures into pointings: one list of exposures per pointing.
+
+    Groups by (visit_id, msametid), then folds groups whose configurations
+    open the same shutters (``masks``) at the same pointing. Pointings are
+    returned in order of their first (visit_id, msametid).
+    """
+    by_id = defaultdict(list)
+    for exp in exposures:
+        by_id[(exp['visit_id'], exp['msametid'])].append(exp)
+
+    def summary(exps):
+        return (masks.get((exps[0]['visit_id'], exps[0]['msametid'])),
+                float(np.mean([e['ra_ref'] for e in exps])),
+                float(np.mean([e['dec_ref'] for e in exps])),
+                float(np.mean([e['pa_aper'] for e in exps])))
+
+    def same_mask(x, y):
+        (mx, rx, dx, px), (my, ry, dy, py) = x, y
+        if mx is None or mx != my:
+            return False
+        sep = np.hypot((rx - ry) * np.cos(np.radians(dx)), dx - dy) * 3600
+        dpa = abs((px - py + 180) % 360 - 180)
+        return sep <= _SAME_MASK_TOL_ARCSEC and dpa <= _SAME_MASK_TOL_PA_DEG
+
+    merged = []  # [(summary of the first group, exps)]
+    for _, exps in sorted(by_id.items()):
+        this = summary(exps)
+        for first, m_exps in merged:
+            if same_mask(first, this):
+                m_exps.extend(exps)
+                break
+        else:
+            merged.append((this, list(exps)))
+    return [exps for _, exps in merged]
 
 
 def write_pointings_ecsv(table, obs_dir, obs_name):

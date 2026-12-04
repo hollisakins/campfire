@@ -23,10 +23,13 @@ pip install \
   "campfire-pipeline @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=pipeline"
 ```
 
-Release procedure: edit the `## Unreleased` section below, then run
-`scripts/release-pipeline.sh X.Y.Z` (or the `/pipeline-release` slash command).
+Release procedure: entries accumulate under `## Unreleased` below; run
+`scripts/release-pr.sh X.Y.Z` (or the `/pipeline-release` slash command) to
+release them with everything on `dev`. The tag is created when that PR merges.
 
 ## Unreleased
+
+## v1.0.5 — 2026-12-04
 
 ### Calibration
 - **The per-exposure bkg source mask uses seeded detection by default**
@@ -43,6 +46,19 @@ Release procedure: edit the `## Unreleased` section below, then run
   the previous mask.
 
 ### Algorithm
+- **The NIRSpec pointings table has one row per MSA mask.**
+  `{obs}_pointings.ecsv` grouped exposures by MSAMETID alone, but each visit's
+  MSA metafile numbers its configurations from 1, so a multi-visit observation
+  merged masks at different positions into one row whose center and footprint
+  were the average of positions never observed (program 8018 obs 001: two masks
+  6' apart became one row between them), while one mask observed again (a
+  repeat, or another grating) appeared as several rows. Exposures are now
+  grouped by (VISIT_ID, MSAMETID), and groups that are the same mask (the same
+  open shutters in the original MSA metafiles, at the same pointing) fold into
+  one row, across visits too; without a visit's metafile nothing is folded.
+  Rows gain a `visit_ids` column; `msametid` is the smallest of a folded group.
+  Spectra and shutters are unchanged. `scripts/backfill_pointings.py` rebuilds
+  deployed observations' pointings.
 - **An epoch mosaic with the full-field mosaic's inputs links to it instead
   of duplicating it.** When `combine --epoch <name>` finds that a tile's epoch
   exposures are exactly those of the current full-field mosaic (for example a
@@ -61,6 +77,10 @@ Release procedure: edit the `## Unreleased` section below, then run
   source. On by default at 1.5 sigma (see Calibration).
 
 ### Infrastructure
+- **Releases are cut with `scripts/release-pr.sh X.Y.Z`.** It opens one PR
+  into `main` with everything on `dev` and the renamed changelog; when it merges,
+  `release-tag.yml` creates the `pipeline-vX.Y.Z` tag and GitHub Release.
+  `scripts/release-pipeline.sh` is removed.
 - **The per-exposure background loop moved to `imaging/bkg_chain.py`.** The
   NIRCam `bkg` step now hands its pedestal and 1/f estimators to a shared
   `run_chain`, so another imaging instrument can run the same loop with its own
