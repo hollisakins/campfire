@@ -1056,14 +1056,16 @@ def _list_spectroscopy(store, *, tag: Optional[str] = None) -> None:
 
 
 def _list_imaging(store, *, tag: Optional[str] = None) -> None:
+    from .modality import mosaic_types
     from .sync import format_size
     rows = store._conn.execute(
         """SELECT field, COUNT(DISTINCT LOWER(filter)) AS n_filters,
                   COUNT(*) AS n, SUM(size_bytes) AS bytes,
                   SUM(local_file_hash IS NOT NULL) AS local
            FROM storage_objects
-           WHERE product_type = 'nircam_mosaic' AND status = 'active' AND field IS NOT NULL
-           GROUP BY field ORDER BY field""").fetchall()
+           WHERE product_type IN (%s) AND status = 'active' AND field IS NOT NULL
+           GROUP BY field ORDER BY field""" % ",".join("?" * len(mosaic_types())),
+        list(mosaic_types())).fetchall()
     head = f"Release {tag}: imaging" if tag else "Available imaging (mosaics):"
     lines = ["", head, "", f"  {'FIELD':<14} {'FILTERS':>7} {'MOSAIC FILES':>13} {'SIZE':>10}   LOCAL"]
     for r in rows:
@@ -1147,11 +1149,14 @@ def _check_narrowers(sel, store, target_obs, target_fields) -> None:
                            f"available: {', '.join(sorted(have)) or 'none'}.", err=True)
                 sys.exit(1)
         if sel.tiles:
-            from .modality import mosaic_tile
+            from .modality import mosaic_tile, mosaic_types
+            tiled = [t for t in types if t in mosaic_types()]
+            tph = ",".join("?" * len(tiled)) or "NULL"
             have = set()
             for r in store._conn.execute(
                     f"SELECT field, storage_key FROM storage_objects WHERE field IN ({fph}) "
-                    f"AND product_type = 'nircam_mosaic' AND status = 'active'", list(target_fields)):
+                    f"AND product_type IN ({tph}) AND status = 'active'",
+                    [*target_fields, *tiled]):
                 t = mosaic_tile(r["field"], r["storage_key"].rsplit("/", 1)[-1])
                 if t:
                     have.add(t)

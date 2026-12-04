@@ -122,6 +122,12 @@ def client_product_types(*, final: bool) -> tuple[str, ...]:
     return tuple(types)
 
 
+def mosaic_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """The mosaic product types of a modality's instruments: what ``--tile``
+    narrows."""
+    return tuple(modality.pull_types(["mosaics"]))
+
+
 def exposure_types(modality: Modality = IMAGING) -> tuple[str, ...]:
     """The canonical-exposure product types of a modality's instruments."""
     return tuple(modality.pull_types(["exposures"]))
