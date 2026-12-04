@@ -101,6 +101,10 @@ IMAGING = Modality("imaging", "im", {
         "exposures": ProductKind(("nircam_exposure",)),
         "expmaps": ProductKind(("nircam_expmap",)),
     },
+    "miri": {
+        "mosaics": ProductKind(("miri_mosaic",), final=True),
+        "exposures": ProductKind(("miri_exposure",)),
+    },
 })
 
 MODALITIES = {m.name: m for m in (SPECTROSCOPY, IMAGING)}

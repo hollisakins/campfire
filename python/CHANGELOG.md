@@ -23,11 +23,18 @@ pip install \
   / `deploy revoke --field` cover every instrument's deployments; `--instrument`
   narrows each. `push im --instrument` now narrows the push (it was ignored).
   Reviewer masks and triage status sync per instrument, under
-  `reference/<instrument>/<field>/`. NIRCam is the only instrument registered,
-  so nothing changes for existing fields. Requires the portal release that
+  `reference/<instrument>/<field>/`. Nothing changes for an existing NIRCam
+  field. Requires the portal release that
   renames the imaging tables (`exposures`, `mosaics`), and that release raises
   the minimum client to 1.0.0: an older client cannot deploy a field or sync
   review state.
+- MIRI imaging is deployed and reviewed like NIRCam. `campfire deploy --field`
+  covers a field's MIRI exposures, previews and mosaics (`--instrument miri` for
+  those alone), `push im` / `pull im` take `--instrument miri`, and
+  `config pull|push|diff --masks` syncs MIRI masks and triage status under
+  `reference/miri/<field>/`, where `cfpipe miri` reads them. The alignment check
+  before a deploy uses `[<field>.miri.align]` and the field's NIRCam catalogs.
+  A local catalog picks up the MIRI mosaics on its next `campfire sync`.
 
 ## Before tags (0.5.0 – 0.8.0)
 

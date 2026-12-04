@@ -19,10 +19,11 @@ from campfire.modality import IMAGING
 from campfire_layout.products import PRODUCTS
 from tests.fakes import FakePostgrest
 
-# The layout kinds a profile's deploy builds keys for (ImagingProfile.kind).
-_PROFILE_PRODUCTS = ('exposure', 'exposure_preview', 'exposure_full', 'expmap',
-                     'expmap_plot', 'layout', 'mosaic', 'mosaic_thumbnail',
-                     'mosaic_quicklook')
+# The layout kinds a profile's deploy builds keys for (ImagingProfile.kind):
+# those of every instrument, and those of one whose vocabulary has `expmaps`.
+_PROFILE_PRODUCTS = ('exposure', 'exposure_preview', 'exposure_full', 'mosaic',
+                     'mosaic_thumbnail', 'mosaic_quicklook')
+_EXPMAP_PRODUCTS = ('expmap', 'expmap_plot', 'layout')
 
 
 def _record(filename, filt='f770w', instrument=None):
@@ -56,14 +57,16 @@ def test_every_profile_has_a_vocabulary_entry_and_its_layout_kinds():
     assert nc.IMAGING_INSTRUMENTS == tuple(nc.IMAGING_PROFILES)
     for name, profile in nc.IMAGING_PROFILES.items():
         assert profile.instrument == name
-        for product in _PROFILE_PRODUCTS:
+        products = _PROFILE_PRODUCTS + (
+            _EXPMAP_PRODUCTS if 'expmaps' in IMAGING.instruments[name] else ())
+        for product in products:
             assert profile.kind(product) in PRODUCTS, profile.kind(product)
         for kind in IMAGING.instruments[name].values():
             assert all(t.startswith(f'{name}_') and t in PRODUCTS for t in kind.types)
 
 
 def test_a_registered_profile_is_all_an_instrument_needs(second_instrument):
-    assert nc.imaging_instruments() == ('nircam', second_instrument)
+    assert nc.imaging_instruments() == ('nircam', 'miri', second_instrument)
     profile = nc.imaging_profile(second_instrument)
     assert profile.kind('exposure_preview') == 'testcam_exposure_preview'
     assert profile.png_glob('full') == 'tc*_cal_full.png'
@@ -165,6 +168,62 @@ def test_the_alignment_guard_reads_the_instruments_own_config(monkeypatch, tmp_p
     (cats / 'ref.ecsv').write_text('catalog')
     with pytest.raises(RuntimeError, match=r'cfpipe testcam align --field cosmos'):
         nc.check_alignment('cosmos', exposures, profile)
+
+
+# ---------------------------------------------------------------------------
+# MIRI
+# ---------------------------------------------------------------------------
+
+def test_miri_exposures_are_discovered_with_their_stage(tmp_path):
+    miri = nc.imaging_profile('miri')
+    filter_dir = tmp_path / 'f770w'
+    _exposure(filter_dir / 'jw02736002001_02101_00001_mirimage.fits',
+          CFP_DET1=1, CFP_IMG2=1, CFP_EDGE=1, CFP_SBKG=1)
+    _exposure(filter_dir / 'jw02736002001_02101_00002_mirimage.fits',
+          CFP_DET1=1, CFP_IMG2=1, CFP_EDGE=1, CFP_SBKG=1, CFP_BKG=1, CFP_PREV=1,
+          CFP_ALGN='rc=abc', DETECTOR='MIRIMAGE')
+    _exposure(filter_dir / 'mosaic_miri_f770w_smacs0723_60mas_t1_sci.fits')
+    found = nc.discover_exposures({'products': tmp_path}, ['f770w'], miri)
+    assert {name: info['stage'] for (_filt, name), info in found.items()} == {
+        'jw02736002001_02101_00001_mirimage': 'superbg',
+        'jw02736002001_02101_00002_mirimage': 'align'}
+    assert miri.png_glob('preview') == 'jw*_mirimage_preview.png'
+    # no exposure maps or layout plot: the vocabulary offers none to deploy
+    assert list(IMAGING.instruments['miri']) == ['mosaics', 'exposures']
+
+
+def test_miri_is_held_to_the_fields_nircam_catalogs(monkeypatch, tmp_path):
+    """MIRI's ``align`` table is ``[<field>.miri.align]`` and its catalogs are
+    the field's NIRCam ones. A filter with its own catalog is checked against
+    that one; a borrowed solution is let through."""
+    import campfire.deploy.fields as fields
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    miri = nc.imaging_profile('miri')
+    section = {'miri': {'align': {'enabled': True, 'reference': 'ref.ecsv',
+                                  'reference_by_filter': {'F1800W': 'red.ecsv'}}}}
+    monkeypatch.setattr(fields, 'load_fields_toml', lambda: {'cosmos': section})
+    with pytest.raises(RuntimeError, match='does not exist'):
+        nc.check_alignment('cosmos', {}, miri)
+
+    cats = tmp_path / 'reference' / 'nircam' / 'cosmos' / 'astrom_cats'
+    cats.mkdir(parents=True)
+    (cats / 'ref.ecsv').write_text('catalog')
+    (cats / 'red.ecsv').write_text('another catalog')
+    ref, red = nc._refcat_hash(cats / 'ref.ecsv'), nc._refcat_hash(cats / 'red.ecsv')
+    nc.check_alignment('cosmos', {
+        ('f770w', 'a'): {'cfp_algn': f'n=40 rc={ref}'},
+        ('f1800w', 'b'): {'cfp_algn': f'n=12 rc={red}'},
+        ('f2100w', 'c'): {'cfp_algn': 'borrowed=f1800w m=1f2e'},
+        ('f2100w', 'd'): {'cfp_algn': 'NOT_ALIGNED'},
+    }, miri)
+    with pytest.raises(RuntimeError, match=r'cfpipe miri align --field cosmos') as err:
+        nc.check_alignment('cosmos', {
+            ('f770w', 'a'): {'cfp_algn': f'n=40 rc={red}'},
+            ('f1800w', 'b'): {'cfp_algn': f'n=12 rc={ref}'},
+            ('f1000w', 'e'): {'cfp_algn': None},
+        }, miri)
+    assert '2 aligned to a different catalog' in str(err.value)
+    assert '1 not aligned' in str(err.value)
 
 
 # ---------------------------------------------------------------------------
