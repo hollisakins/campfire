@@ -10,7 +10,7 @@ import math
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from campfire.modality import client_product_types
 
@@ -2030,6 +2030,39 @@ class LocalStore:
             "SELECT * FROM object_lists ORDER BY is_system DESC, name"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def apply_tag_edit(self, slug: str, action: str, object_ids: Iterable[str],
+                       n_changed: int = 0) -> None:
+        """Mirror a tag edit the server just accepted (``cf.tag_objects`` /
+        ``cf.untag_objects``), so a local query by tag sees it before the next
+        sync. *object_ids* are the ids the server found (changed or not);
+        *n_changed* moves the tag's ``member_count``. Only objects in the
+        mirror get a row. The next sync rewrites these objects' memberships
+        from the server either way (the edit bumps their ``updated_at``).
+        """
+        ids = list(object_ids)
+        if action == "add":
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO object_list_memberships (object_id, list_slug) "
+                "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM objects WHERE object_id = ?)",
+                [(oid, slug, oid) for oid in ids],
+            )
+            delta = n_changed
+        elif action == "remove":
+            self._conn.executemany(
+                "DELETE FROM object_list_memberships WHERE object_id = ? AND list_slug = ?",
+                [(oid, slug) for oid in ids],
+            )
+            delta = -n_changed
+        else:
+            raise ValueError(f"unknown tag action {action!r}")
+        if delta:
+            self._conn.execute(
+                "UPDATE object_lists SET member_count = MAX(0, COALESCE(member_count, 0) + ?) "
+                "WHERE slug = ?",
+                (delta, slug),
+            )
+        self._conn.commit()
 
     # -------------------------------------------------------------------------
     # Photometry

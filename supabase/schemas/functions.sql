@@ -3946,6 +3946,151 @@ GRANT EXECUTE ON FUNCTION public.get_lists_for_sync(UUID, BOOLEAN) TO service_ro
 
 
 -- =============================================================================
+-- list_members_edit
+-- (tag / untag objects from the API: POST /api/v1/lists/members)
+-- =============================================================================
+--
+-- The bearer route runs as the service role (RLS bypassed, no auth.uid()), so
+-- every check is made here, on the explicit user:
+--   * the user may comment (user_profiles.can_comment, what can_comment()
+--     reads for a session);
+--   * the list is the user's own: created_by, and not a system list. This is
+--     deliberately narrower than the portal, where public_edit lists and
+--     editor shares are member-editable too (member_editable_list_ids()). A
+--     script edits in bulk, and a mistake in a community tag or in someone
+--     else's is not the caller's to undo;
+--   * only objects inside the caller's scope are touched (p_program_slugs /
+--     p_include_unpublished, as the other bearer RPCs take them; soft-deleted
+--     objects never). An id outside it answers like an unknown id.
+-- A list the user cannot see answers like an unknown slug ('list_not_found');
+-- one they can see but do not own is 'not_owner'.
+--
+-- Returns facts, the client phrases them: {error} on a refusal, otherwise
+-- {list, action, changed, unchanged, not_found} with the three arrays
+-- partitioning the distinct requested object_ids. `unchanged` is "already a
+-- member" for add and "was not a member" for remove, so a repeated call is a
+-- no-op.
+--
+-- The audit trigger (log_list_membership_change) reads the acting user from
+-- auth.uid(), which is NULL here; campfire.list_actor hands it the user for
+-- the rest of this transaction.
+CREATE OR REPLACE FUNCTION public.list_members_edit(
+  p_user_id UUID,
+  p_list_slug TEXT,
+  p_action TEXT,
+  p_object_ids TEXT[],
+  p_program_slugs TEXT[],
+  p_include_unpublished BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_list     object_lists%ROWTYPE;
+  v_wanted   TEXT[];
+  v_found    TEXT[];
+  v_changed  TEXT[];
+BEGIN
+  IF p_action IS NULL OR p_action NOT IN ('add', 'remove') THEN
+    RETURN jsonb_build_object('error', 'bad_action');
+  END IF;
+
+  IF NOT COALESCE((SELECT can_comment FROM user_profiles WHERE user_id = p_user_id), false) THEN
+    RETURN jsonb_build_object('error', 'cannot_comment');
+  END IF;
+
+  -- The lists this user can see, as get_lists_for_sync names them.
+  SELECT ol.* INTO v_list
+  FROM object_lists ol
+  WHERE ol.slug = p_list_slug
+    AND (ol.created_by = p_user_id
+         OR ol.visibility IN ('public_read', 'public_edit')
+         OR ol.id IN (SELECT list_id FROM object_list_shares WHERE user_id = p_user_id));
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('error', 'list_not_found');
+  END IF;
+  IF v_list.created_by IS DISTINCT FROM p_user_id OR v_list.is_system THEN
+    RETURN jsonb_build_object('error', 'not_owner');
+  END IF;
+
+  PERFORM set_config('campfire.list_actor', p_user_id::text, true);
+
+  v_wanted := ARRAY(SELECT DISTINCT x FROM unnest(COALESCE(p_object_ids, '{}')) AS x
+                    WHERE x IS NOT NULL ORDER BY 1);
+
+  IF p_action = 'add' THEN
+    WITH visible AS (
+      SELECT o.id, o.object_id, o.ra, o.dec
+      FROM objects o
+      WHERE o.object_id = ANY(v_wanted)
+        AND o.programs && p_program_slugs
+        AND (p_include_unpublished OR o.has_published_spectrum)
+        AND o.is_active
+    ),
+    ins AS (
+      -- Members are keyed on (list_id, ra, dec). A coordinate-only row left by
+      -- an objects rebuild (object_id NULL) is re-linked, as the portal's
+      -- upsert does; a row already linked to another object is left alone.
+      -- DISTINCT ON: two objects at one position can hold only one member row
+      -- between them, and proposing both would abort the whole statement.
+      INSERT INTO object_list_members (list_id, object_id, ra, dec, added_by)
+      SELECT DISTINCT ON (v.ra, v.dec) v_list.id, v.id, v.ra, v.dec, p_user_id
+      FROM visible v
+      WHERE NOT EXISTS (SELECT 1 FROM object_list_members m
+                        WHERE m.list_id = v_list.id AND m.object_id = v.id)
+      ORDER BY v.ra, v.dec, v.id
+      ON CONFLICT (list_id, ra, dec) DO UPDATE
+        SET object_id = EXCLUDED.object_id
+        WHERE object_list_members.object_id IS NULL
+      RETURNING object_id
+    )
+    SELECT COALESCE(array_agg(v.object_id ORDER BY v.object_id), '{}'),
+           COALESCE(array_agg(v.object_id ORDER BY v.object_id)
+                      FILTER (WHERE v.id IN (SELECT object_id FROM ins)), '{}')
+    INTO v_found, v_changed
+    FROM visible v;
+  ELSE
+    WITH visible AS (
+      SELECT o.id, o.object_id
+      FROM objects o
+      WHERE o.object_id = ANY(v_wanted)
+        AND o.programs && p_program_slugs
+        AND (p_include_unpublished OR o.has_published_spectrum)
+        AND o.is_active
+    ),
+    del AS (
+      DELETE FROM object_list_members m
+      USING visible v
+      WHERE m.list_id = v_list.id AND m.object_id = v.id
+      RETURNING m.object_id
+    )
+    SELECT COALESCE(array_agg(v.object_id ORDER BY v.object_id), '{}'),
+           COALESCE(array_agg(v.object_id ORDER BY v.object_id)
+                      FILTER (WHERE v.id IN (SELECT object_id FROM del)), '{}')
+    INTO v_found, v_changed
+    FROM visible v;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'list', jsonb_build_object('id', v_list.id, 'slug', v_list.slug, 'name', v_list.name),
+    'action', p_action,
+    'changed', to_jsonb(v_changed),
+    'unchanged', to_jsonb(ARRAY(SELECT x FROM unnest(v_found) AS x
+                                WHERE x <> ALL(v_changed) ORDER BY 1)),
+    'not_found', to_jsonb(ARRAY(SELECT x FROM unnest(v_wanted) AS x
+                                WHERE x <> ALL(v_found) ORDER BY 1))
+  );
+END;
+$$;
+
+COMMENT ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) IS 'Add or remove objects (by objects.object_id) on one of the user''s own lists, for POST /api/v1/lists/members. Service role only: checks can_comment, ownership and the caller''s program scope on the explicit user, and names that user to the audit trigger. Returns {error} or {list, action, changed, unchanged, not_found}.';
+
+REVOKE ALL ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) TO service_role;
+
+
+-- =============================================================================
 -- get_filtered_spectra_paginated
 -- (final version: per-spectrum S/N and exposure_time filtering)
 -- =============================================================================

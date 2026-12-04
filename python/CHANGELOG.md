@@ -18,6 +18,13 @@ pip install \
 
 ## Unreleased
 
+- Tag objects from Python and the command line: `cf.tag_objects(tag, objects)`,
+  `cf.untag_objects(tag, objects)` and `campfire tag add|remove SLUG ID...`
+  (`--from-file` for a list of ids). Only tags you created can be edited this
+  way; shared and community tags are still edited in the portal, where tags
+  are also created. The local catalog follows the edit at once. Requires the
+  portal release that adds `POST /api/v1/lists/members`; against an older
+  server the call says so.
 - Imaging commands are no longer NIRCam-only. `campfire deploy --field` runs
   one deploy per imaging instrument with products on disk, and `deploy publish`
   / `deploy revoke --field` cover every instrument's deployments; `--instrument`
