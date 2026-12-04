@@ -41,4 +41,4 @@ The version comes from git tags `pipeline-vX.Y.Z` via `setuptools-scm`. Never ed
 | PATCH | No change to scientific output: CLI, plots, performance, refactors, tests | Infrastructure |
 
 - A PR touching `pipeline/**` carries one categorized entry under `## Unreleased` in `pipeline/CHANGELOG.md`, covering that PR's pipeline changes (pure refactors included). Write it when the PR is about to open, not after every task; several commits can share one entry. If unsure of the category, pick the closest one and say so in the entry.
-- PRs don't bump versions. Tags are cut on `main` after a release (`dev` → `main`) with `/pipeline-release` or `scripts/release-pipeline.sh X.Y.Z`, which require `main`, a clean up-to-date tree, a non-empty Unreleased section and an unused tag.
+- PRs don't bump versions. A version is cut with a release to `main`: `scripts/release-pr.sh X.Y.Z` (or `/pipeline-release`) renames the Unreleased section on a `release/vX.Y.Z` branch and opens the PR; when it merges, `release-tag.yml` creates the tag and the GitHub Release. It refuses an empty Unreleased section and a tag that exists or isn't newer than the latest.
