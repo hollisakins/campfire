@@ -755,11 +755,13 @@ def run(config, obs, source_ids, processes, overwrite,
 @click.option('--config', default=None, help='Path to configuration file.')
 @click.option('--overwrite', is_flag=True, help='Rebuild grids that are already current.')
 def make_templates(config, overwrite):
-    """Build the redshift fitter's template grids.
+    """Build the redshift fitter's template grids locally.
 
     Grids that are missing or stale (built by other code or config) are
-    rebuilt; current ones are kept unless --overwrite is given. zfit runs the
-    same check and rebuilds what it needs on its own.
+    rebuilt; current ones are kept unless --overwrite is given. Building needs
+    the bagpipes fork with its BPASS stellar grids. zfit doesn't need this:
+    it downloads the published grids it lacks, and builds only those that
+    aren't published.
     """
     import os
     from campfire_pipeline.nirspec.templates import (
