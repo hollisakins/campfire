@@ -1,0 +1,36 @@
+name: testpypi
+
+# A trial upload of campfire-layout and campfire-jwst to TestPyPI
+# (test.pypi.org), built from the chosen branch at its current versions. The
+# real upload is the `pypi` job of release-tag.yml. Trusted publishing:
+# TestPyPI trusts this workflow file and the `testpypi` environment.
+#
+#   gh workflow run testpypi.yml --ref <branch>
+#
+# Install what it uploaded (dependencies from the real PyPI):
+#   pip install --index-url https://test.pypi.org/simple/ \
+#     --extra-index-url https://pypi.org/simple/ campfire-jwst
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build campfire-layout and campfire-jwst
+        run: bash scripts/build-client-dists.sh dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true

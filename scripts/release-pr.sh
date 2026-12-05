@@ -10,8 +10,10 @@
 #   --pipeline X.Y.Z  renames `## Unreleased` in pipeline/CHANGELOG.md to
 #                     `## vX.Y.Z — <today>` (a fresh empty Unreleased above);
 #   --client A.B.C    does the same in python/CHANGELOG.md and writes A.B.C
-#                     into python/pyproject.toml, python/campfire/_version.py
-#                     and `latest` in web/app/api/v1/version/route.ts.
+#                     into python/pyproject.toml (version and the
+#                     campfire-layout pin), layout/pyproject.toml,
+#                     python/campfire/_version.py and `latest` in
+#                     web/app/api/v1/version/route.ts.
 # When the PR merges, .github/workflows/release-tag.yml (scripts/release-tag.sh)
 # tags that commit pipeline-vX.Y.Z / campfire-vA.B.C, creates the GitHub
 # Releases from the changelog sections and fast-forwards dev to it.
@@ -211,6 +213,8 @@ if [[ -n "$COMMIT_MSG" ]]; then
   if [[ -n "$CLIENT_VER" && "$CLIENT_VER" != "$current" ]]; then
     set_version "$WT/python/campfire/_version.py" "s/^__version__ = \".*\"$/__version__ = \"${CLIENT_VER}\"/"
     set_version "$WT/python/pyproject.toml" "/^\[project\]/,/^\[/s/^version = \".*\"$/version = \"${CLIENT_VER}\"/"
+    set_version "$WT/python/pyproject.toml" "s/^\( *\"campfire-layout==\).*\(\",\)$/\1${CLIENT_VER}\2/"
+    set_version "$WT/layout/pyproject.toml" "/^\[project\]/,/^\[/s/^version = \".*\"$/version = \"${CLIENT_VER}\"/"
     set_version "$WT/web/app/api/v1/version/route.ts" "s/^\( *latest: '\).*\(',\)$/\1${CLIENT_VER}\2/"
   fi
   if [[ -n "$CLIENT_VER" ]]; then

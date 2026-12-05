@@ -13,17 +13,13 @@ The CLI and Python client are siblings — same install, same credentials, same 
 ## Install
 
 ```bash
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" \
-  "campfire @ git+https://github.com/hollisakins/campfire.git#subdirectory=python/"
+pip install campfire-jwst
 ```
 
-The base install covers the CLI, the Python client, NIRCam cutouts, calibration, and stacking. Optional extras add to the `campfire` requirement:
+The base install covers the CLI, the Python client, NIRCam cutouts, calibration, and stacking. Optional extras:
 
 ```bash
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" \
-  "campfire[all] @ git+https://github.com/hollisakins/campfire.git#subdirectory=python/"
+pip install "campfire-jwst[all]"
 ```
 
 - `[plotting]` — interactive Plotly figures

@@ -23,7 +23,7 @@ Programs carry access control: proprietary programs are visible only to their me
 |---|---|---|
 | `layout/` | `campfire-layout`: the single authority for directory and storage-key layout (local paths ↔ keys). Zero-dependency Python; mirrored in TS at `web/lib/layout.ts`. | `layout/AGENTS.md` |
 | `pipeline/` | `campfire-pipeline` (`cfpipe`): JWST reduction. Runs locally, doesn't interface with the cloud. | `pipeline/AGENTS.md` |
-| `python/` | `campfire`: API client, CLI, sync/storage engine, deployment and data-release tooling. | `python/AGENTS.md` |
+| `python/` | `campfire` (`campfire-jwst` on PyPI): API client, CLI, sync/storage engine, deployment and data-release tooling. | `python/AGENTS.md` |
 | `web/` | Next.js portal + `/api/v1` REST API. | `web/AGENTS.md` |
 | `supabase/` | Declarative database schema, migrations, seed, SQL guard tests. | `supabase/AGENTS.md` |
 | `etc/` | `campfire-etc`: numpy-only ETC, simulator and MCP server. | `etc/AGENTS.md` |
@@ -37,7 +37,7 @@ Programs carry access control: proprietary programs are visible only to their me
 - Preferred installation via the `install.py` script, which installs each package in the correct order, and editable. 
 - Installation prefers a clean mamba/conda environment (default: `campfire`). Use `conda run -n campfire python ...`.
 - **Git worktrees:** the editable installs point at the main checkout; if running code from a worktree, make sure to set  `PYTHONPATH=<worktree>/layout:<worktree>/pipeline:<worktree>/python` (only the packages you changed are needed).
-- [FitsGL](https://github.com/hollisakins/fitsgl) (`campfire[fitsgl]` extra) is installed as a sibling checkout before `./python`, if needed; details in `python/README.md`.
+- [FitsGL](https://github.com/hollisakins/fitsgl) (the client's `[fitsgl]` extra, `fitsgl` on PyPI) is installed as a sibling checkout before `./python` when co-developing it; details in `python/README.md`.
 - The web app needs `web/.env.local` (see `web/README.md`). A local database runs without Docker: `supabase start --runtime native` (see `supabase/AGENTS.md`).
 
 ## Build and test
@@ -83,7 +83,7 @@ Never edit an applied migration, a published ETC model file, or a generated mirr
 - A release is a PR into `main` of everything on `dev`, opened with `scripts/release-pr.sh [--pipeline X.Y.Z] [--client A.B.C]` (it fills in the included PRs, migrations and staging state) and merged with a merge commit (never squash or rebase). Merging to `main` deploys production: `.github/workflows/deploy.yml` builds the web image, and `ops/scripts/deploy.sh` on the VM applies pending migrations, swaps the image, and rolls back if `/api/health` fails.
 - A hotfix is a branch `hotfix/<name>` off `main` with its PR into `main`; once it merges, a PR from `main` into `dev` brings the fix back. The required `main-source` check fails any PR into `main` except from `dev`, `release/*` or `hotfix/*`: retarget it to `dev`.
 - Production runs on one Jetstream2 VM (`ops/`): Next.js container, self-hosted Supabase (Postgres 17, PostgREST, GoTrue, Kong), Caddy behind Cloudflare. The API host is `campfire-api.hollisakins.com`; `campfire.hollisakins.com` is an alias of the portal (see `web/AGENTS.md`).
-- Versions ride on a release, never on a PR. With `--pipeline` / `--client`, `scripts/release-pr.sh` opens the PR from `release/<date>`: `dev`'s tip plus one commit that renames `## Unreleased` in `pipeline/CHANGELOG.md` / `python/CHANGELOG.md` to `## vX.Y.Z — YYYY-MM-DD` and, for the client, writes the version into `python/pyproject.toml`, `python/campfire/_version.py` and `latest` in `/api/v1/version`. When it merges, `.github/workflows/release-tag.yml` tags that commit `pipeline-vX.Y.Z` / `campfire-vA.B.C`, creates the GitHub Releases and fast-forwards `dev` to it. Tags exist only on what reached `main`; never tag by hand.
+- Versions ride on a release, never on a PR. With `--pipeline` / `--client`, `scripts/release-pr.sh` opens the PR from `release/<date>`: `dev`'s tip plus one commit that renames `## Unreleased` in `pipeline/CHANGELOG.md` / `python/CHANGELOG.md` to `## vX.Y.Z — YYYY-MM-DD` and, for the client, writes the version into `python/pyproject.toml`, `python/campfire/_version.py` and `latest` in `/api/v1/version`. When it merges, `.github/workflows/release-tag.yml` tags that commit `pipeline-vX.Y.Z` / `campfire-vA.B.C`, creates the GitHub Releases and fast-forwards `dev` to it; a client release is then published to PyPI as `campfire-jwst` and `campfire-layout` (same version; `--client` writes both). Tags exist only on what reached `main`; never tag by hand.
 
 ## Documentation
 

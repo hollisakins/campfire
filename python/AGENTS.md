@@ -106,9 +106,18 @@ then pass that version to `release-pr.sh --client` (the script refuses a floor
 above the released version).
 
 **Versions are set at release, not in PRs.** A PR that changes the client adds an
-entry under `## Unreleased` in `CHANGELOG.md` and leaves `pyproject.toml`,
-`campfire/_version.py` and `latest` in `/api/v1/version` alone;
-`scripts/release-pr.sh --client X.Y.Z` writes all three.
+entry under `## Unreleased` in `CHANGELOG.md` and leaves the version strings
+alone: `pyproject.toml` (version and the `campfire-layout==` pin),
+`layout/pyproject.toml`, `campfire/_version.py` and `latest` in
+`/api/v1/version`. `scripts/release-pr.sh --client X.Y.Z` writes them all, and
+the merged release is published to PyPI (`campfire-jwst`, `campfire-layout`).
+
+**Nothing the client's metadata names may be missing from PyPI.** The package
+is published as `campfire-jwst`, so every dependency and extra must resolve
+there: no git URLs (PyPI refuses them) and no unpublished names such as
+`campfire-pipeline` (anyone could register one). A self-reference is
+`campfire-jwst[...]`, never `campfire[...]`, which on PyPI is an unrelated
+2013 package.
 
 ## Pointers
 

@@ -6,12 +6,12 @@ but with several custom stages for improved background subtraction, 1/f noise su
 
 ## Installation
 
-`campfire-pipeline` depends on `campfire-layout` — a zero-dependency sibling
-package in the same repository that isn't on PyPI. From the repo root, install
-it first, then the pipeline (editable):
+`campfire-pipeline` depends on `campfire-layout`, a zero-dependency sibling
+package in the same repository. From the repo root, install it first, then the
+pipeline (editable):
 
 ```bash
-pip install -e ./layout      # campfire-layout — not on PyPI, must come first
+pip install -e ./layout      # campfire-layout first, so the editable copy is used
 cd pipeline
 pip install -e .
 ```

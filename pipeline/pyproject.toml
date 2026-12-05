@@ -4,7 +4,7 @@ description = "JWST data reduction pipeline"
 requires-python = ">=3.12"
 dynamic = ["version"]
 dependencies = [
-    "campfire-layout",  # shared directory/key contract (#213); install from ./layout (not on PyPI)
+    "campfire-layout",  # shared directory/key contract (#213); install from ./layout first
     # Pinned exactly: any jwst change is a calibration change (MINOR release).
     "jwst==3.0.0",
     # jwst 3.0.0 accepts any stcal 1.19.1+, and stcal carries the ramp fit, jump

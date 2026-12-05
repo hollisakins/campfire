@@ -9,8 +9,10 @@
 #   python/CHANGELOG.md    ->  campfire-vX.Y.Z   (GitHub Release "campfire vX.Y.Z")
 # If that tag doesn't exist, the commit that added the heading (the release
 # commit made by scripts/release-pr.sh) is tagged and the Release created,
-# with that changelog section as notes. For the client, the commit's three
-# version strings must equal the heading. Then dev is fast-forwarded to the
+# with that changelog section as notes. For the client, the commit's version
+# strings (client, campfire-layout and its pin, /api/v1/version's latest) must
+# all equal the heading; the workflow then publishes both packages to PyPI
+# from the tag. Then dev is fast-forwarded to the
 # newest tagged commit, so dev contains the tags too; if dev moved on in the
 # meantime it can't be, and the run fails with what to do.
 #
@@ -40,10 +42,15 @@ has_heading() {  # has_heading REF FILE VERSION
 newer() {  # newer A B: B > A
   [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$2" ]]
 }
-client_versions() {  # the three client version strings at REF, one per line
-  git show "$1:python/campfire/_version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p'
-  git show "$1:python/pyproject.toml" \
+project_version() {  # project_version REF PYPROJECT: [project] version
+  git show "$1:$2" \
     | awk '/^\[project\]/ { f = 1; next } /^\[/ { f = 0 } f && /^version *= *"/ { sub(/^version *= *"/, ""); sub(/".*/, ""); print }'
+}
+client_versions() {  # the client's version strings at REF, one per line
+  git show "$1:python/campfire/_version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p'
+  project_version "$1" python/pyproject.toml
+  git show "$1:python/pyproject.toml" | sed -n 's/^ *"campfire-layout==\(.*\)",$/\1/p'
+  project_version "$1" layout/pyproject.toml
   git show "$1:web/app/api/v1/version/route.ts" | sed -n "s/^ *latest: '\(.*\)',$/\1/p"
 }
 
@@ -96,6 +103,10 @@ release() {  # release CHANGELOG TAG_PREFIX TITLE_NAME
     run gh release create "$tag" --verify-tag --title "$title v$ver" --notes-file "$notes"
   fi
   TAGGED+="$sha "
+  # The release-tag workflow publishes this client version to PyPI.
+  if [[ "$prefix" == campfire-v && -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo "client_version=$ver" >> "$GITHUB_OUTPUT"
+  fi
 }
 
 release pipeline/CHANGELOG.md pipeline-v pipeline
