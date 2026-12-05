@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
 import { useSpectrumJson, useSpectrum1d, useRedshiftFit, useLineFit, useSpectrumSidecarUrls, fullPayloadIsSeparate } from '@/lib/hooks/useSpectrumJson';
@@ -15,7 +15,6 @@ import {
   getFluxLabel,
   getHoverLabel,
   computeYRange,
-  parseXRangeFromRelayout,
   buildRestFrameAxis,
   buildRestFrameAxisActivationTrace,
   buildEmissionLineTraces,
@@ -29,6 +28,17 @@ import {
   ControlDivider,
 } from './PlottingControls';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
+import { usePlotView } from '@/components/plot/usePlotView';
+
+// Module constants: a new config identity makes react-plotly re-run Plotly.react.
+const SPECTRUM_PLOT_CONFIG = {
+  responsive: true,
+  displayModeBar: true,
+  modeBarButtonsToRemove: ['lasso2d' as const, 'select2d' as const],
+  displaylogo: false,
+  toImageButtonOptions: { format: 'png' as const, width: 1920, height: 1080, scale: 2 },
+};
+const CHI2_PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false };
 
 // Custom colorscale definitions for scales not built into Plotly.js
 // Plasma, Inferno, and Magma are matplotlib colormaps not available in Plotly.js
@@ -200,12 +210,15 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   // inspection mode (issue #245).
   const [autoStretch, setAutoStretch] = useState(true);
 
-  // Track observed wavelength range for rest-frame axis tick computation
-  // null = full range (autorange), [min, max] = user-zoomed range in μm
-  const [obsRange, setObsRange] = useState<[number, number] | null>(null);
-
-  // Reset zoom state when switching spectra
-  useEffect(() => { setObsRange(null); }, [fitsPath]);
+  // The user's zoom (components/plot/usePlotView). The layout below always
+  // describes the home view; a zoom survives every re-render until the axis
+  // changes meaning: a y-range is dropped when the flux unit switches (fν μJy
+  // vs fλ erg/s/cm²/Å differ by ~19 orders of magnitude) or Auto-y toggles,
+  // and everything is dropped with the spectrum.
+  const view = usePlotView({ '*': fitsPath, yaxis: `${fluxUnit}-${autoStretch ? 'auto' : 'full'}` });
+  // Observed range in view (μm), for the rest-frame axis ticks; null = home.
+  const xView = view.axes.xaxis;
+  const obsRange = Array.isArray(xView) ? xView : null;
 
   // Update state when preferences change
   useEffect(() => {
@@ -396,6 +409,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         fillcolor: accentColorHex + '26', // Add 15% opacity (hex 26 ≈ 15%)
         line: { color: 'transparent', shape: 'hvh' },
         name: '1σ error',
+        uid: 'error',
         hoverinfo: 'skip' as const,
         showlegend: true,
         xaxis: 'x',
@@ -408,6 +422,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         type: 'scatter' as const,
         mode: 'lines' as const,
         name: 'Flux',
+        uid: 'flux',
         line: {
           color: accentColorHex,
           width: 1.5,
@@ -479,6 +494,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         type: 'scatter' as const,
         mode: 'lines' as const,
         name: 'Model',
+        uid: 'model',
         line: {
           color: '#f97316',
           width: 2,
@@ -514,6 +530,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         type: 'scatter' as const,
         mode: 'lines' as const,
         name: lineFitStale ? 'Continuum (stale)' : 'Continuum',
+        uid: 'line-continuum',
         line: { color, width: 1, dash: 'dot' },
         hovertemplate: `λ: %{x:.3f} μm<br>continuum ${hoverLabel}: %{y:.3e}<extra></extra>`,
         xaxis: 'x',
@@ -525,6 +542,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         type: 'scatter' as const,
         mode: 'lines' as const,
         name: `Line model${caption ? ` (${caption})` : ''}`,
+        uid: 'line-model',
         line: { color, width: 2, dash: lineFitStale ? 'dash' : 'solid' },
         hovertemplate: `λ: %{x:.3f} μm<br>line model${lineFitStale ? ' (stale)' : ''} ${hoverLabel}: %{y:.3e}<extra></extra>`,
         xaxis: 'x',
@@ -553,9 +571,8 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     // overlay, is added by the redshift-dependent memo below)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const layout: any = {
-      // Per-axis uirevision instead of top-level: each axis's revision key
-      // encodes exactly the state that should invalidate it (see the y-axis
-      // and buildRestFrameAxis comments).
+      // Home view only, and no axis uirevision: the user's zoom is overlaid
+      // by ResizablePlot from `view`.
       font: { family: 'Inter, system-ui, sans-serif', color: plotColors.text },
       title: {
         text: `${grating} Spectrum`,
@@ -568,7 +585,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         zerolinecolor: plotColors.grid,
         domain: [0, 0.90],
         range: [waveMin, waveMax],
-        uirevision: 'constant', // Preserve user zoom across re-renders
       },
       // X-axis for profile panel (top-right, narrow)
       xaxis2: {
@@ -579,7 +595,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         showticklabels: false,
         range: [-0.3, 1.2],
         fixedrange: true,
-        uirevision: 'constant',
       },
       // Y-axis for 1D spectrum (bottom)
       yaxis: {
@@ -589,13 +604,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         exponentformat: 'e' as const,
         domain: [0, 0.7],
         anchor: 'x' as const,
-        // The y-axis uirevision must change whenever the meaning of the y
-        // coordinate changes, or Plotly preserves a user-zoomed range that no
-        // longer makes sense: toggling autoStretch must re-apply the
-        // range/autorange below, and switching flux units must drop a zoom
-        // set in the other unit system (fν μJy vs fλ erg/s/cm²/Å differ by
-        // ~19 orders of magnitude — a preserved range renders as a blank plot).
-        uirevision: `${fluxUnit}-${autoStretch ? 'auto' : 'full'}`,
         ...(autoStretch && yAxisRange
           ? { range: yAxisRange, autorange: false as const }
           : { autorange: true as const }),
@@ -607,7 +615,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         domain: [0.78, 1],
         anchor: 'x' as const,
         range: [-10, 10],
-        uirevision: 'constant',
       },
       // Y-axis for profile panel (top-right, matches yaxis2)
       yaxis3: {
@@ -616,7 +623,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
         anchor: 'x2' as const,
         matches: 'y2' as const, // Link range to yaxis2
         showticklabels: false,
-        uirevision: 'constant',
       },
       // Y-axis for emission lines — hidden overlay on yaxis, fixed [0,1] range
       // so emission line traces never affect auto-scaling or double-click reset
@@ -750,16 +756,6 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       },
     };
   }, [showModel, fitData, plotColors]);
-
-  // Capture observed wavelength range from user zoom/pan/reset events.
-  // Purely updates React state — no imperative Plotly calls. The next render
-  // cycle recomputes xaxis3 ticks and range declaratively via the layout prop.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handleRelayout = useCallback((event: any) => {
-    const parsed = parseXRangeFromRelayout(event);
-    if (parsed === 'reset') setObsRange(null);
-    else if (parsed) setObsRange(parsed);
-  }, []);
 
   if (loading) {
     return (
@@ -947,20 +943,9 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
       <Plot
         data={plotData.traces}
         layout={plotData.layout}
-        config={{
-          responsive: true,
-          displayModeBar: true,
-          modeBarButtonsToRemove: ['lasso2d', 'select2d'],
-          displaylogo: false,
-          toImageButtonOptions: {
-            format: 'png',
-            width: 1920,
-            height: 1080,
-            scale: 2,
-          },
-        }}
+        config={SPECTRUM_PLOT_CONFIG}
         className={fullscreen ? 'min-h-[300px] flex-1' : 'h-[700px]'}
-        onRelayout={handleRelayout}
+        view={view}
       />
 
       {/* χ²(z) panel — appears below the spectrum when Model is on. */}
@@ -969,11 +954,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           <Plot
             data={chi2PlotData.traces}
             layout={chi2PlotData.layout}
-            config={{
-              responsive: true,
-              displayModeBar: false,
-              displaylogo: false,
-            }}
+            config={CHI2_PLOT_CONFIG}
             className="h-[220px]"
           />
         </div>

@@ -92,6 +92,13 @@ ids, the scope and searches (`selectionParams`) and the display knobs
 column). Measurement columns (`p_line_columns` / `p_band_columns`) are derived
 from the tree with `columnKeys`, never stored separately.
 
+**Plot layouts describe the home view.** Plotly writes user edits into the
+objects it is given and only remembers the ranges of its first draw, so the
+spectrum plots keep the zoom in React (`components/plot/usePlotView.ts`, applied
+by `ResizablePlot`). Don't put `uirevision` on an axis or handle zoom in
+`onRelayout`. After changing plot interaction, run `npm run plot-check`
+(`prototypes/plot-harness/`: the real components in headless Chrome, synthetic data).
+
 **API pagination is keyset.** `/api/v1/objects` and `/api/v1/spectra/list` return
 an opaque cursor (`lib/api-cursor.ts`, fingerprinted against the filter + sort). The
 `/api/v1/sync/*` routes reject `offset>0`. Don't add offset paging. Keep RPC

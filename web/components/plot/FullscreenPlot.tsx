@@ -1,9 +1,10 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import type { PlotParams } from 'react-plotly.js';
 import { LazyPlot } from './LazyPlot';
+import { applyPlotView, type PlotView } from './usePlotView';
 
 /** A non-modal inline dialog promoted to the browser's top layer on demand.
  * Keeping the same DOM tree preserves Plotly's zoom and the controls' state.
@@ -78,11 +79,64 @@ export function FullscreenPlot({
   );
 }
 
+// Plotly's own "home" icon, for the reset button that replaces its built-in one.
+const HOME_ICON = {
+  width: 928.6,
+  height: 1000,
+  path: 'm786 296v-267q0-15-11-26t-25-10h-214v214h-143v-214h-214q-15 0-25 10t-11 26v267q0 1 0 2t0 2l321 264 321-264q1-1 1-4z m124 39l-34-41q-5-5-12-6h-2q-7 0-12 3l-386 322-386-322q-7-4-13-4-7 2-12 7l-35 41q-4 5-3 13t6 12l401 334q18 15 42 15t43-15l136-114v109q0 8 5 13t13 5h107q8 0 13-5t5-13v-227l122-102q5-5 6-12t-4-13z',
+  transform: 'matrix(1 0 0 -1 0 850)',
+};
+
+// react-plotly.js swallows a failed Plotly.react unless given a handler; the
+// plot is then left half-updated and dead to the mouse, with nothing logged.
+const logPlotError = (error: unknown) => console.error('Plotly update failed', error);
+
 /** Plotly's window resize handler doesn't notice an element changing size.
- * Observe the plot slot, including changes from wrapped controls/model panels. */
-export function ResizablePlot({ className, ...props }: PlotParams & { className?: string }) {
+ * Observe the plot slot, including changes from wrapped controls/model panels.
+ *
+ * Plotly always gets fresh copies of the layout and traces: it writes user
+ * edits into the objects it is handed, which must never be memoized ones. With a `view`
+ * (usePlotView) the zoom is React-owned: the layout prop is the home view,
+ * the user's ranges are overlaid on it, and double-click / "Reset axes"
+ * return to it. Plotly's built-in reset and autoscale are replaced because
+ * they target the ranges of the first draw. */
+export function ResizablePlot({
+  className, view, data, layout, config, onRelayout, onDoubleClick, ...props
+}: PlotParams & { className?: string; view?: PlotView }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>();
+  const reset = view?.reset;
+  const capture = view?.capture;
+
+  // Shallow trace copies for the same reason as the layout: a legend click
+  // writes `visible` into the trace object. A trace with a `uid` keeps that
+  // choice (Plotly's uirevision, matched by uid) when the traces are rebuilt.
+  const plotData = useMemo(
+    () => data.map(trace => ('uid' in trace ? { uirevision: 'constant', ...trace } : { ...trace })),
+    [data],
+  );
+  const plotLayout = useMemo(
+    () => ({ ...applyPlotView(layout, view), ...size }),
+    [layout, view, size],
+  );
+  const plotConfig = useMemo(() => (reset ? {
+    ...config,
+    doubleClick: false as const,
+    modeBarButtonsToRemove: [...(config?.modeBarButtonsToRemove ?? []), 'resetScale2d' as const, 'autoScale2d' as const],
+    modeBarButtonsToAdd: [
+      ...(config?.modeBarButtonsToAdd ?? []),
+      { name: 'resetView', title: 'Reset axes', icon: HOME_ICON, click: reset },
+    ],
+  } : config), [config, reset]);
+  const handleRelayout = useCallback((event: Plotly.PlotRelayoutEvent) => {
+    const gd = containerRef.current?.querySelector('.js-plotly-plot') as { layout?: Record<string, unknown> } | null;
+    capture?.(event as Record<string, unknown>, gd?.layout);
+    onRelayout?.(event);
+  }, [capture, onRelayout]);
+  const handleDoubleClick = useCallback(() => {
+    reset?.();
+    onDoubleClick?.();
+  }, [reset, onDoubleClick]);
 
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -98,7 +152,16 @@ export function ResizablePlot({ className, ...props }: PlotParams & { className?
 
   return (
     <div ref={containerRef} className={className}>
-      <LazyPlot {...props} layout={{ ...props.layout, ...size }} style={{ width: '100%', height: '100%' }} />
+      <LazyPlot
+        {...props}
+        data={plotData}
+        layout={plotLayout}
+        config={plotConfig}
+        onRelayout={handleRelayout}
+        onDoubleClick={handleDoubleClick}
+        onError={props.onError ?? logPlotError}
+        style={{ width: '100%', height: '100%' }}
+      />
     </div>
   );
 }
