@@ -67,8 +67,8 @@ Classify the object type and flag any data quality issues. See [Flags](/docs/ins
 
 The spectrum plots support standard Plotly interactions. 
 
-- **Scroll** to zoom in/out
-- **Click and drag** to pan
+- **Click and drag** to zoom in; drag horizontally or vertically to zoom one axis only
+- **Drag an axis** to pan along it, or pick the pan tool in the plot toolbar
 - **Double-click** to reset the view
 
 ## Next Steps

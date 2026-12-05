@@ -13,7 +13,6 @@ import {
   convertToFlambda,
   computeYRange,
   getFluxLabel,
-  parseXRangeFromRelayout,
   buildRestFrameAxis,
   buildRestFrameAxisActivationTrace,
   buildEmissionLineTraces,
@@ -22,6 +21,14 @@ import {
 import type { FluxUnit } from './plotting-utils';
 import { FluxUnitToggle, EmissionLinesControl, RedshiftSliderControl, ControlDivider } from './PlottingControls';
 import { FullscreenPlot, ResizablePlot as Plot } from '@/components/plot/FullscreenPlot';
+import { usePlotView } from '@/components/plot/usePlotView';
+
+const PLOT_CONFIG = {
+  responsive: true,
+  displayModeBar: true,
+  displaylogo: false,
+  modeBarButtonsToRemove: ['select2d' as const, 'lasso2d' as const],
+};
 
 export interface SpectrumSource {
   fitsPath: string;
@@ -88,7 +95,12 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
   const [fluxUnit, setFluxUnit] = useState<FluxUnit>(spectrumPreferences.fluxUnit);
   const [showEmissionLines, setShowEmissionLines] = useState(true);
   const [redshift, setRedshift] = useState(initialRedshift ?? 0);
-  const [observedRange, setObservedRange] = useState<[number, number] | null>(null);
+  // The user's zoom (components/plot/usePlotView); the layout below is the
+  // home view. A y-zoom set in fν must not survive a switch to fλ (the units
+  // differ by ~19 orders of magnitude).
+  const view = usePlotView({ yaxis: fluxUnit });
+  const xView = view.axes.xaxis;
+  const observedRange = Array.isArray(xView) ? xView : null;
 
   // Sync redshift when initialRedshift changes
   useEffect(() => {
@@ -249,7 +261,6 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
         tickcolor: plotColors.text,
         tickfont: { color: plotColors.text },
         ...(xRange && { range: xRange }),
-        uirevision: 'constant',
       },
       yaxis: {
         title: { text: getFluxLabel(fluxUnit), standoff: 5 },
@@ -258,10 +269,6 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
         tickcolor: plotColors.text,
         tickfont: { color: plotColors.text },
         range: yRange,
-        // Keyed on the flux unit: a y-zoom set in fν must not be preserved
-        // when switching to fλ (the units differ by ~19 orders of magnitude,
-        // so a preserved range renders as a blank plot).
-        uirevision: fluxUnit,
       },
       // Emission line overlay axis (hidden, fixed 0-1)
       yaxis2: buildEmissionLineOverlayAxis('y'),
@@ -287,14 +294,6 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
     // that change with the theme class on <html>.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, fluxUnit, showEmissionLines, redshift, grating, observedRange, resolvedTheme]);
-
-  // Track zoom range for rest-frame axis (null = full data range)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handleRelayout = useCallback((event: any) => {
-    const parsed = parseXRangeFromRelayout(event);
-    if (parsed === 'reset') setObservedRange(null);
-    else if (parsed) setObservedRange(parsed);
-  }, []);
 
   const visibleCount = sources.filter(s => s.visible).length;
 
@@ -340,13 +339,8 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
         <Plot
           data={traces}
           layout={layout}
-          config={{
-            responsive: true,
-            displayModeBar: true,
-            displaylogo: false,
-            modeBarButtonsToRemove: ['select2d', 'lasso2d', 'autoScale2d'],
-          }}
-          onRelayout={handleRelayout}
+          config={PLOT_CONFIG}
+          view={view}
           className="absolute inset-0"
         />
       </div>
