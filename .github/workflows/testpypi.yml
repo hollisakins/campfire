@@ -5,6 +5,8 @@ name: testpypi
 # real upload is the `pypi` job of release-tag.yml. Trusted publishing:
 # TestPyPI trusts this workflow file and the `testpypi` environment.
 #
+# Run it by pushing a branch named testpypi/<anything>, or, once this file is
+# on main (workflow_dispatch needs it on the default branch):
 #   gh workflow run testpypi.yml --ref <branch>
 #
 # Install what it uploaded (dependencies from the real PyPI):
@@ -12,6 +14,8 @@ name: testpypi
 #     --extra-index-url https://pypi.org/simple/ campfire-jwst
 
 on:
+  push:
+    branches: ['testpypi/**']
   workflow_dispatch:
 
 permissions: {}
