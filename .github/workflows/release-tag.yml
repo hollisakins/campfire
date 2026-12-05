@@ -3,10 +3,11 @@ name: release-tag
 # After a release merges into main, tag what it released: pipeline-vX.Y.Z
 # and/or campfire-vX.Y.Z on the release commit, with GitHub Releases, then
 # fast-forward dev to that commit. The logic is in scripts/release-tag.sh;
-# the release commit comes from scripts/release-pr.sh. A client release is
-# then published to PyPI from its tag: campfire-jwst and campfire-layout, by
-# trusted publishing (PyPI trusts this workflow file and the `pypi`
-# environment; no token is stored).
+# the release commit comes from scripts/release-pr.sh. Each released version
+# is then published to PyPI from its tag (scripts/build-dists.sh): a client
+# release as campfire-jwst and campfire-layout, a pipeline release as
+# campfire-pipeline. Trusted publishing: PyPI trusts this workflow file and
+# the `pypi` environment; no token is stored.
 #
 # Pushes made with GITHUB_TOKEN start no other workflow, so the dev
 # fast-forward doesn't trigger a staging deploy. Re-running is safe.
@@ -32,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       client_version: ${{ steps.tag.outputs.client_version }}
+      pipeline_version: ${{ steps.tag.outputs.pipeline_version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,9 +49,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           bash scripts/release-tag.sh
 
-  pypi:
-    # Every run with a client version in python/CHANGELOG.md publishes it;
-    # versions already on PyPI are skipped, so re-running is safe.
+  # Every run publishes the newest version in each changelog; versions already
+  # on PyPI are skipped, so re-running is safe.
+  pypi-client:
     needs: tag
     if: needs.tag.outputs.client_version != ''
     runs-on: ubuntu-latest
@@ -65,7 +67,31 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build campfire-layout and campfire-jwst
-        run: bash scripts/build-client-dists.sh dist
+        run: bash scripts/build-dists.sh client dist "${{ needs.tag.outputs.client_version }}"
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  pypi-pipeline:
+    needs: tag
+    if: needs.tag.outputs.pipeline_version != ''
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pipeline-v${{ needs.tag.outputs.pipeline_version }}
+          # setuptools-scm reads the version from the tag.
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build campfire-pipeline
+        run: bash scripts/build-dists.sh pipeline dist "${{ needs.tag.outputs.pipeline_version }}"
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true

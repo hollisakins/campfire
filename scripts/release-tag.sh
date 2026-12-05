@@ -11,8 +11,8 @@
 # commit made by scripts/release-pr.sh) is tagged and the Release created,
 # with that changelog section as notes. For the client, the commit's version
 # strings (client, campfire-layout and its pin, /api/v1/version's latest) must
-# all equal the heading; the workflow then publishes both packages to PyPI
-# from the tag. Then dev is fast-forwarded to the
+# all equal the heading. The workflow then publishes each released version to
+# PyPI from its tag (campfire-jwst and campfire-layout; campfire-pipeline). Then dev is fast-forwarded to the
 # newest tagged commit, so dev contains the tags too; if dev moved on in the
 # meantime it can't be, and the run fails with what to do.
 #
@@ -103,9 +103,12 @@ release() {  # release CHANGELOG TAG_PREFIX TITLE_NAME
     run gh release create "$tag" --verify-tag --title "$title v$ver" --notes-file "$notes"
   fi
   TAGGED+="$sha "
-  # The release-tag workflow publishes this client version to PyPI.
-  if [[ "$prefix" == campfire-v && -n "${GITHUB_OUTPUT:-}" ]]; then
-    echo "client_version=$ver" >> "$GITHUB_OUTPUT"
+  # The release-tag workflow publishes these versions to PyPI.
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    case "$prefix" in
+      campfire-v) echo "client_version=$ver" >> "$GITHUB_OUTPUT" ;;
+      pipeline-v) echo "pipeline_version=$ver" >> "$GITHUB_OUTPUT" ;;
+    esac
   fi
 }
 

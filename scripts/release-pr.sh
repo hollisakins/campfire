@@ -8,7 +8,9 @@
 # With no version the PR is main <- dev. With a version, the script branches
 # release/<date> from the tip of origin/dev and adds one release commit:
 #   --pipeline X.Y.Z  renames `## Unreleased` in pipeline/CHANGELOG.md to
-#                     `## vX.Y.Z — <today>` (a fresh empty Unreleased above);
+#                     `## vX.Y.Z — <today>` (a fresh empty Unreleased above)
+#                     and sets the pipeline's campfire-layout floor to the
+#                     layout version the release leaves on main;
 #   --client A.B.C    does the same in python/CHANGELOG.md and writes A.B.C
 #                     into python/pyproject.toml (version and the
 #                     campfire-layout pin), layout/pyproject.toml,
@@ -20,7 +22,8 @@
 #
 # The versions are the caller's choice. The script refuses only mechanical
 # problems: a tag that exists or isn't newer than the latest of its kind, a
-# client version older than the one on dev, an empty Unreleased section.
+# client version older than the one on dev, an empty Unreleased section, a
+# pipeline release that needs a campfire-layout no release has published.
 #
 # The body is filled in from git: the PRs merged into dev since main, the
 # migrations that will run on production, the versions and what staging runs.
@@ -110,6 +113,18 @@ FLOOR=$(git show "$DEV:web/app/api/v1/version/route.ts" | sed -n "s/^ *minimum: 
 SHIPPED="${CLIENT_VER:-$(git show "$DEV:python/campfire/_version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')}"
 if [[ -n "$FLOOR" ]] && newer "$SHIPPED" "$FLOOR"; then
   err "minimum on dev is $FLOOR but this release ships client $SHIPPED; pass --client $FLOOR or higher"
+fi
+# campfire-layout reaches PyPI only with client releases, and the published
+# pipeline requires the layout version this release leaves on main. So a
+# pipeline release whose layout no client release has published needs --client.
+LAYOUT_VER="${CLIENT_VER:-$(git show "$DEV:layout/pyproject.toml" \
+  | awk '/^\[project\]/ { f = 1; next } /^\[/ { f = 0 } f && /^version *= *"/ { sub(/^version *= *"/, ""); sub(/".*/, ""); print }')}"
+if [[ -n "$PIPELINE_VER" && -z "$CLIENT_VER" ]]; then
+  last_client=$(git tag -l 'campfire-v*' | sed 's/^campfire-v//' | sort -V | tail -1)
+  [[ -n "$last_client" ]] \
+    || err "campfire-layout has never been published, and the pipeline needs it; add --client"
+  git diff --quiet "campfire-v$last_client" "$DEV" -- layout/campfire_layout \
+    || err "layout/ changed since campfire-v$last_client, so the pipeline would need an unpublished campfire-layout; add --client"
 fi
 
 if [[ -n "$VERSIONS" ]]; then
@@ -209,6 +224,9 @@ if [[ -n "$COMMIT_MSG" ]]; then
   git worktree add --quiet --detach "$WT" "$DEV_SHA"
   if [[ -n "$PIPELINE_VER" ]]; then
     rename_unreleased "$WT/pipeline/CHANGELOG.md" "$PIPELINE_VER"
+    if ! grep -F "\"campfire-layout>=${LAYOUT_VER}\"," "$WT/pipeline/pyproject.toml" >/dev/null; then
+      set_version "$WT/pipeline/pyproject.toml" "s/^\( *\"campfire-layout>=\).*\(\",\)$/\1${LAYOUT_VER}\2/"
+    fi
   fi
   if [[ -n "$CLIENT_VER" && "$CLIENT_VER" != "$current" ]]; then
     set_version "$WT/python/campfire/_version.py" "s/^__version__ = \".*\"$/__version__ = \"${CLIENT_VER}\"/"

@@ -1,10 +1,23 @@
 [project]
 name = "campfire-pipeline"
-description = "JWST data reduction pipeline"
+description = "cfpipe: JWST NIRSpec MSA and NIRCam/MIRI imaging reduction, from the CAMPFIRE archive"
+readme = "README.md"
 requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "CAMPFIRE Team" }]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
 dynamic = ["version"]
 dependencies = [
-    "campfire-layout",  # shared directory/key contract (#213); install from ./layout first
+    # Shared directory/key contract (#213); in a checkout, install ./layout
+    # first. The floor is the campfire-layout version the release leaves on
+    # main; scripts/release-pr.sh --pipeline writes it.
+    "campfire-layout>=0.8.0",
     # Pinned exactly: any jwst change is a calibration change (MINOR release).
     "jwst==3.0.0",
     # jwst 3.0.0 accepts any stcal 1.19.1+, and stcal carries the ramp fit, jump
@@ -49,6 +62,11 @@ dependencies = [
     "pyvo>=1.5",
     "tweakwcs>=0.8",  # NIRCam align: JWSTWCSCorrector/align_wcs/XYXYMatch (also transitive via jwst)
 ]
+
+[project.urls]
+Homepage = "https://campfire-jwst.org"
+Repository = "https://github.com/hollisakins/campfire"
+Changelog = "https://github.com/hollisakins/campfire/blob/main/pipeline/CHANGELOG.md"
 
 [project.scripts]
 cfpipe = "campfire_pipeline.cli:main"

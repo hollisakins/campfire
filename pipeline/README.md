@@ -6,18 +6,20 @@ but with several custom stages for improved background subtraction, 1/f noise su
 
 ## Installation
 
-`campfire-pipeline` depends on `campfire-layout`, a zero-dependency sibling
-package in the same repository. From the repo root, install it first, then the
-pipeline (editable):
-
 ```bash
-pip install -e ./layout      # campfire-layout first, so the editable copy is used
-cd pipeline
-pip install -e .
+pip install campfire-pipeline            # the latest release
+pip install campfire-pipeline==X.Y.Z     # a specific one (see CHANGELOG.md)
 ```
 
-To install a tagged release straight from GitHub without cloning, see the
-install snippet at the top of [`CHANGELOG.md`](./CHANGELOG.md).
+This installs the `cfpipe` command. Each release pins its `jwst` stack exactly
+(another version is another calibration), so give it its own environment.
+
+From a checkout, install `campfire-layout` (a zero-dependency sibling package)
+first, then the pipeline, both editable; or use the repo-root `install.py`:
+
+```bash
+pip install -e ./layout -e ./pipeline
+```
 
 Requires Python 3.12+ and the following environment:
 - A [CRDS](https://jwst-crds.stsci.edu/) cache (`CRDS_PATH` and `CRDS_SERVER_URL` env vars)
