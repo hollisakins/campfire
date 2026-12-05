@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build-client-dists.sh OUTDIR — build the sdists and wheels of campfire-layout
 # and campfire-jwst (the client) into OUTDIR and check their metadata, as the
-# release-tag and testpypi workflows publish them. Run from any checkout.
+# release-tag workflow publishes them. Run from any checkout.
 #
 # The two packages are released together at one version (the client pins
 # campfire-layout exactly), so the build refuses versions that differ.
