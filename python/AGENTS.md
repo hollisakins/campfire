@@ -178,6 +178,8 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   tables, index schema) may read it.
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes.
+- To run a release end to end locally with files behind it (byte pass to a
+  verified download of the seed releases): `scripts/dr_rehearsal/` (local stack only).
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must
