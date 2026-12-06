@@ -16,16 +16,17 @@ def _sidecar(z=3.0):
 
 def test_the_curve_keeps_its_peak_and_its_weight_in_a_few_hundred_points():
     side = _sidecar()
-    z, p = dr_pz.compact_curve(side['z_grid'], side['pz'])
-    assert 2 <= len(z) == len(p) <= dr_pz.PZ_POINTS
+    first, step, p = dr_pz.compact_curve(side['z_grid'], side['pz'])
+    z = dr_pz.redshifts(first, step, len(p))
+    assert 2 <= len(p) <= dr_pz.PZ_POINTS and step > 0
     assert 2.0 < z[0] < 3.0 < z[-1] < 4.0                      # the range with weight, not the whole grid
     assert abs(z[int(np.argmax(p))] - 3.0) < 0.02 and max(p) > 0.99
     # all but the tails is inside
     full = np.trapezoid(side['pz'], side['z_grid'])
     assert abs(np.trapezoid(p, z) - full) / full < 5e-3
-    assert dr_pz.compact_curve([], []) == (None, None)
-    assert dr_pz.compact_curve([0, 1, 2], [0, 0, 0]) == (None, None)
-    assert dr_pz.compact_curve([0, 1, 2], [0, float('nan'), 0]) == (None, None)
+    assert dr_pz.compact_curve([], []) == (None, None, None)
+    assert dr_pz.compact_curve([0, 1, 2], [0, 0, 0]) == (None, None, None)
+    assert dr_pz.compact_curve([0, 1, 2], [0, float('nan'), 0]) == (None, None, None)
 
 
 def test_the_template_is_at_a_fixed_resolution_over_the_rest_range():
@@ -86,7 +87,7 @@ def test_rows_are_the_matches_with_a_file_in_match_order():
     rows = dr_pz.pz_rows(s3, 'b', photometry, objects)
     assert [r['match_id'] for r in rows] == [10]
     assert rows[0]['object_name'] == 'J1' and rows[0]['catalog_name'] == 'CAT v1' and rows[0]['z_best'] == 2.0
-    assert len(rows[0]['z_grid']) == len(rows[0]['pz'])
+    assert rows[0]['z_grid_min'] < 2.0 < rows[0]['z_grid_min'] + rows[0]['z_grid_step'] * (len(rows[0]['pz']) - 1)
     assert rows[0]['template_resolution'] == dr_pz.TEMPLATE_RESOLUTION
     assert abs(rows[0]['template_wav_min'] / 3.0 - 0.09) < 1e-3 and len(rows[0]['template_flux']) > 1000
 

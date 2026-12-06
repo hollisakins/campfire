@@ -114,6 +114,14 @@ export function templateOf(first: unknown, resolution: unknown, flux: number[] |
   return { template_wav: flux.map((_, i) => w0 * Math.exp(i / r)), template_flux_ujy: flux };
 }
 
+/** A row's P(z) as the plot takes it: value i is at `first + i * step`. */
+export function curveOf(first: unknown, step: unknown, pz: number[] | undefined): { z_grid?: number[]; pz?: number[] } {
+  const z0 = Number(first);
+  const dz = Number(step);
+  if (!pz || pz.length === 0 || first == null || !Number.isFinite(z0) || !(dz > 0)) return {};
+  return { z_grid: pz.map((_, i) => z0 + i * dz), pz };
+}
+
 function and(...nodes: (TreeNode | null)[]): TreeNode | null {
   const kept = nodes.filter((n): n is TreeNode => n !== null);
   return kept.length === 0 ? null : kept.length === 1 ? kept[0] : { and: kept };
@@ -478,8 +486,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         color: '#f59e0b',
         z_best: Number(r.z_best),
         chi2: Number(r.chi2),
-        z_grid: numbers(r.z_grid),
-        pz: numbers(r.pz),
+        ...curveOf(r.z_grid_min, r.z_grid_step, numbers(r.pz)),
         ...templateOf(r.template_wav_min, r.template_resolution, numbers(r.template_flux)),
       };
     },

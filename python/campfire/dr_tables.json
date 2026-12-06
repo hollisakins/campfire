@@ -957,7 +957,7 @@
  },
  "photometry_pz": {
   "name": "photometry_pz",
-  "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The three list columns hold numbers, comma-separated.",
+  "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The two list columns hold numbers, comma-separated.",
   "key": [
    "match_id"
   ],
@@ -999,16 +999,22 @@
     "description": "Chi-squared of the best fit."
    },
    {
-    "name": "z_grid",
-    "type": "list",
+    "name": "z_grid_min",
+    "type": "float64",
     "unit": null,
-    "description": "Redshifts the curve is given at: evenly spaced over the range holding all but 0.0001 of the probability on each side, at most 256 values."
+    "description": "Redshift of the first value of pz. Value i (from 0) is at z_grid_min + i * z_grid_step."
+   },
+   {
+    "name": "z_grid_step",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift step between the values of pz."
    },
    {
     "name": "pz",
     "type": "list",
     "unit": null,
-    "description": "P(z) at each redshift of z_grid, on the scale of the catalog (not renormalized after resampling)."
+    "description": "P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling)."
    },
    {
     "name": "template_wav_min",

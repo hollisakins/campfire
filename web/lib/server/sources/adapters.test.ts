@@ -29,7 +29,7 @@ vi.mock('@/lib/layout', () => ({
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { fakeReader, goldenTables, type Joins } from './fake-reader';
 import { filterOptionsOf, observationsOf, overviewOf, programsOf } from './adapter';
-import { spectroscopy1, templateOf } from './spectroscopy1';
+import { curveOf, spectroscopy1, templateOf } from './spectroscopy1';
 import { workspace1 } from './workspace1';
 import { QueryRejection, type Row } from './reader';
 
@@ -347,9 +347,14 @@ describe('the P(z) curve of a release object', () => {
     const row = tables.photometry_pz[0];
     const curve = await spectroscopy1(fakeReader('release', tables)).pz(String(row.object_name));
     expect(curve).toMatchObject({ label: row.catalog_name, z_best: row.z_best, chi2: row.chi2 });
-    expect(curve!.z_grid).toHaveLength((row.z_grid as string[]).length);
-    expect(curve!.z_grid!.every((v) => typeof v === 'number')).toBe(true);
-    expect(curve!.pz).toHaveLength(curve!.z_grid!.length);
+    // the redshifts are rebuilt from the first one and the step
+    const z = curve!.z_grid!;
+    expect(z).toHaveLength((row.pz as string[]).length);
+    expect(curve!.pz).toHaveLength(z.length);
+    expect(z[0]).toBe(row.z_grid_min);
+    expect(z[1] - z[0]).toBeCloseTo(Number(row.z_grid_step), 12);
+    expect(curveOf(0, 0, [1, 2])).toEqual({});
+    expect(curveOf(0, 0.01, [1, 2]).z_grid).toEqual([0, 0.01]);
     // the template's wavelengths are rebuilt from its first one and its resolution
     const w = curve!.template_wav!;
     expect(curve!.template_flux_ujy).toHaveLength(w.length);

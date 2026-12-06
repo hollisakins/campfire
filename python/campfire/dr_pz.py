@@ -39,24 +39,34 @@ def _round(values, digits: int = 4) -> list[float]:
     return out
 
 
-def compact_curve(z, p) -> tuple[list[float], list[float]] | tuple[None, None]:
+def compact_curve(z, p) -> tuple[float, float, list[float]] | tuple[None, None, None]:
     """P(z) over the range that holds all but ``PZ_TAIL`` of it on each side,
     on at most ``PZ_POINTS`` evenly spaced redshifts. Its values keep the
-    catalog's scale. ``(None, None)`` for an empty or flat-zero curve."""
+    catalog's scale.
+
+    Returns the first redshift, the step and the values: value ``i`` is at
+    ``first + i * step``, so no redshift array is kept. ``(None, None,
+    None)`` for an empty or flat-zero curve."""
     z, p = np.asarray(z, dtype=float), np.asarray(p, dtype=float)
     if z.size < 2 or z.size != p.size:
-        return None, None
+        return None, None, None
     p = np.where(np.isfinite(p) & (p > 0), p, 0.0)
     total = p.sum()
     if total <= 0:
-        return None, None
+        return None, None, None
     c = np.cumsum(p) / total
     lo = max(int(np.searchsorted(c, PZ_TAIL)) - 1, 0)
     hi = min(int(np.searchsorted(c, 1 - PZ_TAIL)) + 1, z.size - 1)
     if hi <= lo:
         lo, hi = max(lo - 1, 0), min(hi + 1, z.size - 1)
-    grid = np.linspace(z[lo], z[hi], min(PZ_POINTS, max(hi - lo + 1, 2)))
-    return _round(grid, 5), _round(np.interp(grid, z, p))
+    n = min(PZ_POINTS, max(hi - lo + 1, 2))
+    first, step = float(f"{z[lo]:.7g}"), float(f"{(z[hi] - z[lo]) / (n - 1):.7g}")
+    return first, step, _round(np.interp(redshifts(first, step, n), z, p))
+
+
+def redshifts(first: float, step: float, n: int) -> np.ndarray:
+    """The redshifts of a row's ``pz``."""
+    return first + step * np.arange(n)
 
 
 def compact_template(wav, flux, z=None) -> tuple[float, list[float]] | tuple[None, None]:
@@ -107,13 +117,13 @@ def template_wavelengths(first: float, n: int) -> np.ndarray:
 
 def pz_row(match: dict, object_name: str, sidecar: dict) -> dict:
     """One ``photometry_pz`` row from a match's export row and its P(z) file."""
-    z, p = compact_curve(sidecar.get('z_grid') or [], sidecar.get('pz') or [])
+    z0, dz, p = compact_curve(sidecar.get('z_grid') or [], sidecar.get('pz') or [])
     z_best = sidecar.get('z_best')
     first, f = compact_template(sidecar.get('template_wav') or [], sidecar.get('template_flux_ujy') or [],
                                 z_best if isinstance(z_best, (int, float)) else None)
     return {'match_id': match['id'], 'object_id': match.get('object_id'), 'object_name': object_name,
             'catalog_name': match.get('catalog_name'), 'z_best': z_best, 'chi2': sidecar.get('chi2'),
-            'z_grid': z, 'pz': p, 'template_wav_min': first,
+            'z_grid_min': z0, 'z_grid_step': dz, 'pz': p, 'template_wav_min': first,
             'template_resolution': TEMPLATE_RESOLUTION if f is not None else None, 'template_flux': f}
 
 

@@ -219,7 +219,7 @@ Key: `catalog_name`, `band`.
 
 ## photometry_pz
 
-One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The three list columns hold numbers, comma-separated.
+One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The two list columns hold numbers, comma-separated.
 
 Key: `match_id`.
 
@@ -231,8 +231,9 @@ Key: `match_id`.
 | `catalog_name` | string |  | Photometric catalog the fit comes from, with its version. |
 | `z_best` | float64 |  | Best-fit photometric redshift of the catalog. |
 | `chi2` | float64 |  | Chi-squared of the best fit. |
-| `z_grid` | string (list) |  | Redshifts the curve is given at: evenly spaced over the range holding all but 0.0001 of the probability on each side, at most 256 values. |
-| `pz` | string (list) |  | P(z) at each redshift of z_grid, on the scale of the catalog (not renormalized after resampling). |
+| `z_grid_min` | float64 |  | Redshift of the first value of pz. Value i (from 0) is at z_grid_min + i * z_grid_step. |
+| `z_grid_step` | float64 |  | Redshift step between the values of pz. |
+| `pz` | string (list) |  | P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling). |
 | `template_wav_min` | float64 | um | Observed wavelength of the first value of template_flux. Value i (from 0) is at template_wav_min * exp(i / template_resolution). |
 | `template_resolution` | float64 |  | Resolution of the template: wavelength over the spacing of its values. |
 | `template_flux` | string (list) | uJy | Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog's template has them. |

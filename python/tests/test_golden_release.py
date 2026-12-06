@@ -43,8 +43,9 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
         pz = read['photometry_pz']
         assert set(pz['match_id']) == {m for m, has in zip(read['photometry']['match_id'], read['photometry']['has_pz']) if has}
         for row in pz:
-            zs, ps = [float(v) for v in row['z_grid'].split(',')], [float(v) for v in row['pz'].split(',')]
-            assert len(zs) == len(ps) <= 256 and zs == sorted(zs) and zs[0] <= row['z_best'] <= zs[-1]
+            n = len(row['pz'].split(','))
+            assert n <= 256 and row['z_grid_step'] > 0
+            assert row['z_grid_min'] <= row['z_best'] <= row['z_grid_min'] + row['z_grid_step'] * (n - 1)
             n = len(row['template_flux'].split(','))
             rest = row['template_wav_min'] / (1 + row['z_best'])
             assert row['template_resolution'] == 300 and rest >= 0.09 and rest * math.exp((n - 1) / 300) <= 10

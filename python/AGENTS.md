@@ -128,7 +128,8 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   when the bundle is built, from the records and P(z) files of the release's
   public rows (`dr_draft.program_tables`, `dr_draft.shutter_rows`,
   `dr_pz.py`). P(z) files themselves are not release members: the table
-  carries the curve, resampled, and the template at a fixed resolution.
+  carries the curve, resampled, and the template at a fixed resolution, each
+  as values on an even grid given by two numbers.
 - `tests/data/golden/<model>/` is a tiny release of each data model as files,
   built by the real builder (`tests/golden.py`). A test fails when the builder
   no longer makes those bytes: after a deliberate change to what a release's
