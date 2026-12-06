@@ -560,6 +560,47 @@ END;
 $$;
 
 
+-- 7. log_list_member_relink
+--    A coordinate-only member (object_id NULL, left by an objects rebuild that
+--    lost the match) keeps its position on the list. Tagging the object at
+--    that position re-links the row. That is an UPDATE, which the INSERT /
+--    DELETE triggers above never see, but for the user it is an 'add' like
+--    any other: it gets the same audit row and the same objects.updated_at
+--    bump (without the bump no mirror learns of the membership on an
+--    incremental sync).
+--
+--    Only a session's own re-link is a user action:
+--      * relink_list_members_for_field (the objects rebuild) re-links in bulk
+--        by cross-match. Nobody tagged anything, so it is not audited. It runs
+--        in the deploying admin's session by default, so auth.uid() cannot
+--        tell it apart: it sets campfire.system_relink around its UPDATE.
+--        Any other bulk re-link must do the same.
+--      * with no session (service role) there is no user to name; a
+--        service-role writer acting for a user keeps its own audit.
+DROP FUNCTION IF EXISTS public.log_list_member_relink CASCADE;
+
+CREATE OR REPLACE FUNCTION public.log_list_member_relink() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_user_id uuid := auth.uid();
+BEGIN
+    IF v_user_id IS NULL
+       OR current_setting('campfire.system_relink', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+
+    INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
+    VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
+
+    UPDATE objects SET updated_at = NOW() WHERE id = NEW.object_id;
+
+    RETURN NULL;
+END;
+$$;
+
+
 -- ============================================================
 -- TRIGGERS
 -- ============================================================
@@ -953,6 +994,16 @@ CREATE TRIGGER track_list_member_delete
   AFTER DELETE ON public.object_list_members
   FOR EACH ROW EXECUTE FUNCTION public.log_list_membership_change();
 
+-- A coordinate-only member re-linked to an object (see log_list_member_relink).
+-- A row moved from one object to another (a merge) or unlinked (ON DELETE SET
+-- NULL) is not an 'add' and does not fire it.
+DROP TRIGGER IF EXISTS track_list_member_relink ON public.object_list_members;
+CREATE TRIGGER track_list_member_relink
+  AFTER UPDATE OF object_id ON public.object_list_members
+  FOR EACH ROW
+  WHEN (OLD.object_id IS NULL AND NEW.object_id IS NOT NULL)
+  EXECUTE FUNCTION public.log_list_member_relink();
+
 
 -- Open self-registration: provision a default-role profile on auth.users
 -- insert. Gated to self_signup signups inside the function so the admin-invite
@@ -1060,6 +1111,7 @@ REVOKE ALL ON FUNCTION public.enforce_profile_role_update_scope() FROM PUBLIC, a
 REVOKE ALL ON FUNCTION public.enforce_spectra_dq_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_membership_change() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_object_inspection_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_spectrum_dq_changes() FROM PUBLIC, anon;
