@@ -17,6 +17,12 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- `campfire deploy --obs ... --dry-run` no longer builds the spectrum JSON and
+  redshift-fit sidecars only to delete them: it lists how many the deploy will
+  build, without sizes, and compares only the files on disk with the cloud. A
+  dry run of a few hundred spectra takes seconds instead of minutes. The
+  deploy itself is unchanged.
+
 - **Published on PyPI as `campfire-jwst`:** `pip install campfire-jwst`
   (`pip install -U campfire-jwst` to upgrade). The command and the Python
   package are still `campfire`; `campfire-layout` comes along at the same

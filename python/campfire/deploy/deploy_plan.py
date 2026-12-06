@@ -47,6 +47,7 @@ class FileGroup:
 
     label: str
     tasks: list  # list[UploadTask]
+    pending: int = 0  # files the deploy builds that a dry run does not (no size yet)
 
     @property
     def nbytes(self) -> int:
@@ -93,18 +94,25 @@ def _group_split(group: FileGroup, push) -> tuple[int, int]:
 def _render_files(groups: list[FileGroup], push, notes: list[str] = ()) -> list[str]:
     """The ``Files → OSN`` table: one row per non-empty group, a total, and
     (with a push plan) the upload / already-in-cloud split."""
-    groups = [g for g in groups if g.tasks]
+    groups = [g for g in groups if g.tasks or g.pending]
     out = ['', "Files → OSN"]
     width = max([len(g.label) for g in groups] + [len('Total')]) + 2
     head = f"  {'':<{width}}{'files':>7}{'size':>11}"
     if push is not None:
         head += f"{'upload':>9}{'in cloud':>10}"
     out.append(head)
-    tot_n = tot_b = tot_up = tot_skip = 0
+    tot_n = tot_b = tot_up = tot_skip = n_pending = 0
     for g in groups:
+        n_pending += g.pending
+        tot_n += len(g.tasks) + g.pending
+        if g.pending and not g.tasks:
+            row = f"  {g.label:<{width}}{g.pending:>7,}{'-':>11}"
+            if push is not None:
+                row += f"{'-':>9}{'-':>10}"
+            out.append(row)
+            continue
         nbytes = g.nbytes
-        row = f"  {g.label:<{width}}{len(g.tasks):>7,}{format_bytes(nbytes):>11}"
-        tot_n += len(g.tasks)
+        row = f"  {g.label:<{width}}{len(g.tasks) + g.pending:>7,}{format_bytes(nbytes):>11}"
         tot_b += nbytes
         if push is not None:
             up, skip = _group_split(g, push)
@@ -124,6 +132,9 @@ def _render_files(groups: list[FileGroup], push, notes: list[str] = ()) -> list[
             out.append(f"  ! {len(push.missing):,} file(s) missing locally, not uploaded")
     else:
         out.append("  (not compared with the cloud registry)")
+    if n_pending:
+        out.append(f"  {n_pending:,} sidecar file(s) built at deploy, not in the sizes "
+                   "or the upload count")
     out.extend(f"  {n}" for n in notes)
     return out
 
