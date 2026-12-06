@@ -19,7 +19,7 @@ Credentials, per Supabase auth mode:
 
 Split like ``build.py``: a **pure** layer (prefix / DeployConfig-kwargs / dataset-row /
 source-hash assembly — no fitsgl, no network, unit-testable) and an **orchestration**
-layer (``run_deploy``) that defers the ``import fitsgl`` behind the ``campfire[fitsgl]``
+layer (``run_deploy``) that defers the ``import fitsgl`` behind the ``campfire-jwst[fitsgl]``
 extra.
 """
 
@@ -426,7 +426,7 @@ def run_deploy(field, *, config, client, tile=None, pixel_scale='30mas',
     try:
         from fitsgl.deploy import CloudflarePurge, DeployConfig, R2Target, deploy_dataset
     except ImportError:
-        click.echo("FitsGL producer not installed. Run: pip install campfire[fitsgl]")
+        click.echo("FitsGL producer not installed. Run: pip install 'campfire-jwst[fitsgl]'")
         sys.exit(1)
 
     deploy_cfg = DeployConfig(**dc_kwargs)

@@ -8,6 +8,7 @@ MIRI imaging CLI.
     cfpipe miri run --all  # whole pipeline
     cfpipe miri status     # per-exposure CFP_* completion table
     cfpipe miri reset      # clear CFP_* keys / wipe canonical files
+    cfpipe miri expmap     # exposure maps + field layout
 """
 
 from campfire_pipeline import _thread_caps  # noqa: F401  (must precede numpy/matplotlib)
@@ -295,3 +296,46 @@ def auxiliary(config, field, filters, max_days):
     report(field_obj, _filters(filters, field_obj),
            float(max_days if max_days is not None else sb.get('max_days', 5.0)),
            int(sb.get('min_pool', 12)), echo=click.echo)
+
+
+@main.command()
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to process (default: all from field).')
+@click.option('--stage', type=click.Choice(['uncal', 'canonical']),
+              default='canonical', show_default=True,
+              help='Source files: uncal (raw quick-look) or canonical '
+                   '(processed exposures).')
+@click.option('--pixel-scale', type=float, default=0.5, show_default=True,
+              help='Output pixel scale in arcsec/pix.')
+@click.option('--padding', type=float, default=30.0, show_default=True,
+              help='Sky padding around the union footprint, arcsec.')
+@click.option('--out-dir', default=None,
+              help='Base products dir; per-filter FITS/PDF/PNG land in '
+                   '<out-dir>/<filter>/, the field layout + footprints at its '
+                   'root (default: {products}/miri/<field>/).')
+@click.option('--processes', '-p', default=1, type=int, show_default=True,
+              help='Per-filter parallelism (one filter per worker).')
+@click.option('--overwrite', is_flag=True,
+              help='Rebuild even if the expmap FITS already exists '
+                   '(plots + layout are always re-rendered).')
+def expmap(config, field, filters, stage, pixel_scale, padding,
+           out_dir, processes, overwrite):
+    """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
+    layout plot + coverage JSON, and footprint regions.
+
+    NIRCam's command and code (``nircam/expmap.py``), with MIRI's footprint:
+    the science pixels of each calibrated exposure (``miri/footprint.py``).
+    """
+    _, field_obj = _setup(config, field)
+    from campfire_pipeline.nircam.expmap import run_expmap
+    run_expmap(
+        field_obj,
+        filters=_filters(filters, field_obj),
+        stage=stage,
+        pixel_scale=pixel_scale,
+        padding=padding,
+        out_dir=out_dir,
+        n_processes=processes,
+        overwrite=overwrite,
+    )

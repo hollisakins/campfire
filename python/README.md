@@ -4,38 +4,37 @@ Python package for querying, downloading, and analyzing NIRSpec spectroscopic da
 
 ## Installation
 
-The easiest path is the repo-root installer, which handles ordering, extras,
-and the conda environment for you: `python3 install.py` (see the top-level
-README). Manually:
-
-`campfire` depends on `campfire-layout` — a zero-dependency sibling package in
-the same repository that isn't on PyPI. From the repo root, install it first,
-then the client (editable):
-
 ```bash
-pip install -e ./layout      # campfire-layout — not on PyPI, must come first
-cd python
-pip install -e .             # base: client, CLI, cutouts, calibration, stacking
-
-# With interactive Plotly figures
-pip install -e ".[plotting]"
-
-# Everything (Plotly + specutils)
-pip install -e ".[all]"
+pip install campfire-jwst               # client, CLI, cutouts, calibration, stacking
+pip install "campfire-jwst[plotting]"   # with interactive Plotly figures
+pip install "campfire-jwst[all]"        # Plotly + specutils
 ```
 
-To install straight from GitHub without cloning the repo, see
+The package is `campfire-jwst` on PyPI; it installs the `campfire` command and
+the `campfire` Python package. It depends on `campfire-layout`, a
+zero-dependency package from the same repository, released with it. See
 [Getting Started](https://campfire-jwst.org/docs/api/getting-started).
 
-### Deploy machines (`campfire[deploy]`)
+### From a checkout
+
+The repo-root installer handles ordering, extras and the conda environment:
+`python3 install.py` (see the top-level README). Manually, install
+`campfire-layout` first so the editable copy satisfies the client's pin:
+
+```bash
+pip install -e ./layout
+pip install -e ./python            # or "./python[all]"
+```
+
+### Deploy machines (`[deploy]`)
 
 The `deploy` extra covers publication workflows (`campfire deploy`, the
-annotation round-trips in `campfire pull`). It depends on `campfire-pipeline` —
-deploy machines always carry the pipeline, since several deploy paths reuse
-pipeline code directly (the stuck-shutter TOML reader and writer that
-`campfire config push / pull` sync the lists with, the `Field` skip-glob
-loader, jwst-based WCS for mask imports). Like `campfire-layout`, the pipeline
-isn't on PyPI, so install it editable first:
+annotation round-trips in `campfire pull`). Deploy machines also need
+`campfire-pipeline`, since several deploy paths reuse pipeline code directly
+(the stuck-shutter TOML reader and writer that `campfire config push / pull`
+sync the lists with, the `Field` skip-glob loader, jwst-based WCS for mask
+imports). The pipeline isn't on PyPI, so the extra doesn't list it; install it
+editable from a checkout:
 
 ```bash
 pip install -e ./layout -e ./pipeline -e "./python[deploy]"
@@ -43,22 +42,20 @@ pip install -e ./layout -e ./pipeline -e "./python[deploy]"
 
 (`install.py --profiles deploy` does exactly this, in this order.)
 
-### FitsGL producer (`campfire[fitsgl]`)
+### FitsGL producer (`[fitsgl]`)
 
 The `fitsgl` extra pulls in [FitsGL](https://github.com/hollisakins/fitsgl)'s
-`fitsgl-py` producer, used by the map/cutout tile-pyramid deploy path (epic #337).
-FitsGL isn't on PyPI and lives in the repo's `fitsgl-py/` subdirectory, so the
-extra pins a git dependency as the reproducible fallback:
+`fitsgl-py` producer (`fitsgl` on PyPI), used by the map/cutout tile-pyramid
+deploy path (epic #337):
 
 ```bash
-# Reproducible / standalone (pulls fitsgl-py from git):
-pip install -e ".[fitsgl]"
+pip install -e "./python[fitsgl]"
 ```
 
 **Local co-development (recommended when editing FitsGL too):** check both repos
 out side by side and install `fitsgl-py` editable *first*, then the base client —
 pip then treats the `fitsgl` requirement as already satisfied and never fetches
-from git, so your local edits stay live:
+it from PyPI, so your local edits stay live:
 
 ```
 parent/

@@ -7,13 +7,12 @@ required.
 Versions are git tags of the form `campfire-vX.Y.Z`. A PR that changes the
 client adds an entry under `## Unreleased` and leaves the version alone;
 `scripts/release-pr.sh --client X.Y.Z` writes the version and renames the
-section when the release goes to `main`, and the tag is created when that PR
-merges. Install a specific release:
+section when the release goes to `main`. When that PR merges, the tag is
+created and the release is published to PyPI as `campfire-jwst` (with
+`campfire-layout` at the same version). Install a specific release:
 
 ```
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git@campfire-vX.Y.Z#subdirectory=layout" \
-  "campfire @ git+https://github.com/hollisakins/campfire.git@campfire-vX.Y.Z#subdirectory=python"
+pip install campfire-jwst==X.Y.Z
 ```
 
 ## Unreleased
@@ -25,6 +24,19 @@ pip install \
   are also created. The local catalog follows the edit at once. Requires the
   portal release that adds `POST /api/v1/lists/members`; against an older
   server the call says so.
+- `campfire deploy --obs ... --dry-run` no longer builds the spectrum JSON and
+  redshift-fit sidecars only to delete them: it lists how many the deploy will
+  build, without sizes, and compares only the files on disk with the cloud. A
+  dry run of a few hundred spectra takes seconds instead of minutes. The
+  deploy itself is unchanged.
+
+- **Published on PyPI as `campfire-jwst`:** `pip install campfire-jwst`
+  (`pip install -U campfire-jwst` to upgrade). The command and the Python
+  package are still `campfire`; `campfire-layout` comes along at the same
+  version. The `[fitsgl]` extra installs `fitsgl` from PyPI, and `[deploy]` no
+  longer lists `campfire-pipeline` (deploy machines install it from a
+  checkout, as `install.py` does).
+
 - Imaging commands are no longer NIRCam-only. `campfire deploy --field` runs
   one deploy per imaging instrument with products on disk, and `deploy publish`
   / `deploy revoke --field` cover every instrument's deployments; `--instrument`
@@ -42,6 +54,9 @@ pip install \
   `reference/miri/<field>/`, where `cfpipe miri` reads them. The alignment check
   before a deploy uses `[<field>.miri.align]` and the field's NIRCam catalogs.
   A local catalog picks up the MIRI mosaics on its next `campfire sync`.
+- MIRI exposure maps and the field layout plot (`cfpipe miri expmap`) deploy
+  with the field: `expmaps` is a MIRI product of `campfire deploy --field`,
+  `push im` and `pull im`, and the deploy records MIRI's sky coverage.
 
 ## Before tags (0.5.0 – 0.8.0)
 

@@ -47,7 +47,7 @@ export interface Scope {
   y?: number;
 }
 
-export type Instrument = 'nirspec' | 'nircam' | 'miri';
+export type Instrument = 'nirspec' | 'nircam' | 'miri' | 'romanwfi';
 export type LifecycleClass =
   | 'cloud-backed-product'
   | 'user-state'
@@ -321,14 +321,19 @@ export function parseRelpath(relpath: string): ParsedKey {
       if (fname.endsWith('.fits')) return live({ productType: 'nircam_exposure', scope: { field, filt }, filename: fname });
     }
   }
-  if (tree === 'products' && seg.length === 5 && seg[1] === 'miri') {
-    // the NIRCam filter-directory dispatch, under the MIRI product names
+  if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].endsWith('_layout.png')) {
+    return live({ productType: 'miri_layout', scope: { field: seg[2] }, filename: seg[3] });
+  }
+  if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')) {
+    // the NIRCam filter-directory dispatch, under the instrument's product names
+    const inst = seg[1];
     const scope = { field: seg[2], filt: seg[3] };
     const fname = seg[4];
     const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
-    if (pt) return live({ productType: 'miri_' + pt.slice('nircam_'.length), scope, filename: fname });
-    if (fname.startsWith('mosaic')) return live({ productType: 'miri_mosaic', scope, filename: plainFilename('miri_mosaic', fname) });
-    if (fname.endsWith('.fits')) return live({ productType: 'miri_exposure', scope, filename: fname });
+    if (pt) return live({ productType: `${inst}_` + pt.slice('nircam_'.length), scope, filename: fname });
+    if (fname.startsWith('mosaic')) return live({ productType: `${inst}_mosaic`, scope, filename: plainFilename(`${inst}_mosaic`, fname) });
+    if (inst === 'miri' && fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'miri_expmap_plot' : 'miri_expmap', scope, filename: fname });
+    if (fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
   }
   if (tree === 'reference' && seg.length >= 4 && seg[1] === 'nirspec') {
     const obs = seg[2];
@@ -361,6 +366,8 @@ export function parseRelpath(relpath: string): ParsedKey {
   }
   if (tree === 'raw' && seg.length >= 5 && seg[1] === 'nircam') return live({ productType: 'raw_nircam', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
   if (tree === 'raw' && seg.length >= 5 && seg[1] === 'miri') return live({ productType: 'raw_miri', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
+  if (tree === 'reference' && seg.length >= 5 && seg[1] === 'romanwfi' && seg[3] === 'masks') return live({ productType: 'romanwfi_mask', scope: { field: seg[2] }, filename: seg[seg.length - 1] });
+  if (tree === 'raw' && seg.length >= 5 && seg[1] === 'romanwfi') return live({ productType: 'raw_romanwfi', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
 
   throw new LayoutError(`unrecognized relpath '${relpath}'`);
 }

@@ -1,10 +1,23 @@
 [project]
 name = "campfire-pipeline"
-description = "JWST data reduction pipeline"
+description = "cfpipe: JWST NIRSpec MSA and NIRCam/MIRI imaging reduction, from the CAMPFIRE archive"
+readme = "README.md"
 requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "CAMPFIRE Team" }]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
 dynamic = ["version"]
 dependencies = [
-    "campfire-layout",  # shared directory/key contract (#213); install from ./layout (not on PyPI)
+    # Shared directory/key contract (#213); in a checkout, install ./layout
+    # first. The floor is the campfire-layout version the release leaves on
+    # main; scripts/release-pr.sh --pipeline writes it.
+    "campfire-layout>=0.8.0",
     # Pinned exactly: any jwst change is a calibration change (MINOR release).
     "jwst==3.0.0",
     # jwst 3.0.0 accepts any stcal 1.19.1+, and stcal carries the ramp fit, jump
@@ -34,8 +47,6 @@ dependencies = [
     "gwcs",
     "spectres>=2.2",
     "numba>=0.59",
-    "bagpipes @ git+https://github.com/hollisakins/bagpipes.git",
-    "pyneb",  # imported by the bagpipes fork's nebular models, which doesn't declare it
     "jhat",
     # NIRCam cross-exposure persistence flagging. 1.x needs jwst >= 2 and reads
     # saturation from the rate DQ; its measured per-detector times are the default.
@@ -52,6 +63,11 @@ dependencies = [
     "tweakwcs>=0.8",  # NIRCam align: JWSTWCSCorrector/align_wcs/XYXYMatch (also transitive via jwst)
 ]
 
+[project.urls]
+Homepage = "https://campfire-jwst.org"
+Repository = "https://github.com/hollisakins/campfire"
+Changelog = "https://github.com/hollisakins/campfire/blob/main/pipeline/CHANGELOG.md"
+
 [project.scripts]
 cfpipe = "campfire_pipeline.cli:main"
 campfire-nirspec = "campfire_pipeline.nirspec.cli:main"
@@ -61,7 +77,7 @@ campfire-nircam = "campfire_pipeline.nircam.cli:main"
 include = ["campfire_pipeline*"]
 
 [tool.setuptools.package-data]
-campfire_pipeline = ["data/*.fits", "data/*.toml", "data/*.hdf5"]
+campfire_pipeline = ["data/*.fits", "data/*.toml", "data/*.hdf5", "data/*.json"]
 
 [build-system]
 requires = ["setuptools>=68", "wheel", "setuptools-scm>=8"]

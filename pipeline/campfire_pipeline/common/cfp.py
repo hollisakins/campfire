@@ -7,9 +7,10 @@ keyword in the primary FITS header of the canonical file. The keyword's
 or a short parameter summary, depending on which is more useful for provenance
 and debugging.
 
-The instruments keep **separate key sets** (``NIRCAM``, ``MIRI`` and
-``NIRSPEC``) that share these mechanics. They are deliberately distinct namespaces: the same
-physical FITS keyword (e.g. ``CFP_BKG``, ``CFP_MASK``) carries different
+The instruments keep **separate key sets** (``NIRCAM``, ``MIRI``,
+``ROMANWFI`` and ``NIRSPEC``) that share these mechanics. They are
+deliberately distinct namespaces: the same physical FITS keyword (e.g.
+``CFP_BKG``, ``CFP_MASK``) carries different
 semantics per instrument, which is safe only because a NIRCam canonical file
 and a NIRSpec canonical file are never the same file. Every function takes a
 keyword-only ``keyset`` argument that defaults to :data:`NIRCAM`, so existing
@@ -150,6 +151,29 @@ MIRI = Keyset(
             'CFP_MASK', 'CFP_BPIX', 'CFP_OUT')},
         'CFP_SBKG': 'campfire: super-background subtracted',
         'CFP_BKG':  'campfire: background (pedestal, rows/cols, variance)',
+    },
+)
+
+
+# --- Roman WFI imaging canonical-exposure chain ------------------------------
+# Starts from a Level 2 exposure (``ingest``), then the same shape: background
+# per exposure, preview, align, and the combine stamps the shared steps write.
+ROMANWFI = Keyset(
+    name='romanwfi',
+    keys=[
+        'CFP_ING',   # Level 2 ASDF -> canonical FITS
+        'CFP_BKG',   # per-exposure background: readout pattern, sky, variance
+        'CFP_PREV',  # per-exposure preview PNG
+        'CFP_ALGN',  # astrometric align (optional per field)
+        'CFP_MASK',  # user region masks
+        'CFP_BPIX',  # bad pixel mask (unused; shared flag-file slot)
+        'CFP_OUT',   # outlier detection (per-visit ensemble)
+    ],
+    comments={
+        **{k: NIRCAM.comments[k] for k in (
+            'CFP_PREV', 'CFP_ALGN', 'CFP_MASK', 'CFP_BPIX', 'CFP_OUT')},
+        'CFP_ING':  'campfire: Level 2 ingest',
+        'CFP_BKG':  'campfire: background (readout pattern, sky, variance)',
     },
 )
 

@@ -36,7 +36,7 @@ export function rejectLegacyOffset(searchParams: URLSearchParams): NextResponse 
       details:
         `Page with after=<last row's cursor> instead. The campfire Python client does this ` +
         `automatically from v${SYNC_CLIENT_FLOOR}: upgrade with "git pull && python3 install.py" ` +
-        `(repo checkout) or "pip install -U campfire-layout@git+https://github.com/hollisakins/campfire.git#subdirectory=layout campfire@git+https://github.com/hollisakins/campfire.git#subdirectory=python".`,
+        `(repo checkout) or "pip install -U campfire-jwst".`,
       minimum_client_version: SYNC_CLIENT_FLOOR,
     },
     { status: 400, headers: { 'X-Campfire-Minimum-Client': SYNC_CLIENT_FLOOR } },

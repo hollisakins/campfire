@@ -45,7 +45,7 @@ _CANONICAL_DETECTORS = (
     'nrca1', 'nrca2', 'nrca3', 'nrca4', 'nrcalong',
     'nrcb1', 'nrcb2', 'nrcb3', 'nrcb4', 'nrcblong',
     'mirimage',
-)
+) + tuple(f'wfi{n:02d}' for n in range(1, 19))     # Roman WFI
 
 
 def exposure_key(path) -> str:
@@ -210,7 +210,7 @@ def _make_member(field, path, filter_name) -> ExposureMember:
 # Observing mode the align phase supports: full-frame direct imaging. Subarray,
 # coronagraphic, TSO, and grism/WFSS exposures need separately-validated paths
 # and must not fall through the generic per-detector imaging solve.
-_SUPPORTED_EXP_TYPES = ('NRC_IMAGE', 'MIR_IMAGE')
+_SUPPORTED_EXP_TYPES = ('NRC_IMAGE', 'MIR_IMAGE', 'WFI_IMAGE')
 
 
 def unsupported_mode_reason(path):
@@ -220,7 +220,7 @@ def unsupported_mode_reason(path):
     place the association layer opens a FITS, called by the align step
     (``orchestrate._run_align``) to gate a physical exposure, not on the
     filename-only grouping path. Align supports
-    full-frame ``NRC_IMAGE`` and ``MIR_IMAGE``; a coronagraph / TSO / WFSS ``EXP_TYPE`` or a
+    full-frame ``NRC_IMAGE``, ``MIR_IMAGE`` and ``WFI_IMAGE``; a coronagraph / TSO / WFSS ``EXP_TYPE`` or a
     non-``FULL`` ``SUBARRAY`` is rejected. Missing metadata is treated leniently
     (returns None) — a header that doesn't declare a mode is not assumed bad.
     """

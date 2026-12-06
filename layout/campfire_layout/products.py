@@ -76,6 +76,7 @@ class ProductSpec:
 NS = Instrument.NIRSPEC
 NC = Instrument.NIRCAM
 MI = Instrument.MIRI
+RW = Instrument.ROMANWFI
 LC = LifecycleClass
 
 PRODUCTS: dict[str, ProductSpec] = {}
@@ -100,8 +101,16 @@ def _nircam_field_dir(s: Scope) -> str:
     return f"nircam/{s.field}"
 
 
+def _miri_field_dir(s: Scope) -> str:
+    return f"miri/{s.field}"
+
+
 def _miri_field_filter_dir(s: Scope) -> str:
     return f"miri/{s.field}/{s.filt}"
+
+
+def _romanwfi_field_filter_dir(s: Scope) -> str:
+    return f"romanwfi/{s.field}/{s.filt}"
 
 
 # --- NIRSpec products/ (the spectrum family shares products/nirspec/<obs>/) -------
@@ -294,6 +303,59 @@ _register(ProductSpec(
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_miri_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
 ))
+_register(ProductSpec(
+    name="miri_expmap", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_expmap_plot", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_layout", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",), subdir=_miri_field_dir,
+    suffix="_layout.png", legacy_prefix=None,
+))
+
+# --- Roman WFI imaging products/ -------------------------------------------------
+#
+# The same again under products/romanwfi/<field>/<filter>/. Local only for now
+# (``bucket=None``): nothing publishes Roman products yet. Giving one a bucket
+# also means listing it in the ``storage_objects`` product-type CHECK
+# (``python/tests/test_registry.py``).
+_register(ProductSpec(
+    name="romanwfi_exposure", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix=".fits", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_exposure_preview", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix="_preview.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_exposure_full", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix="_full.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_mosaic", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix=None, legacy_prefix=None,
+    compressed_suffixes=(".fits",),
+))
+_register(ProductSpec(
+    name="romanwfi_mosaic_thumbnail", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix="_thumb.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_mosaic_quicklook", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
+))
 
 # --- Map tiles (separate 'tiles' bucket, scheme-invariant, stays on R2) ---------
 
@@ -387,6 +449,12 @@ _register(ProductSpec(
     subdir=lambda s: f"miri/{s.field}/superbg", legacy_prefix=None,
 ))
 
+_register(ProductSpec(
+    name="romanwfi_mask", instrument=RW, tree="reference", bucket=None,
+    lifecycle=LC.USER_STATE, scope_keys=("field",),
+    subdir=lambda s: f"romanwfi/{s.field}/masks", legacy_prefix=None,
+))
+
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----
 
 _register(ProductSpec(
@@ -416,6 +484,12 @@ _register(ProductSpec(
     name="raw_miri", instrument=MI, tree="raw", bucket=None,
     lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
     subdir=lambda s: f"miri/{s.pid}/{s.filt}",
+))
+# Level 2 exposures (``*_cal.asdf``) of the Roman archive, by program and filter.
+_register(ProductSpec(
+    name="raw_romanwfi", instrument=RW, tree="raw", bucket=None,
+    lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
+    subdir=lambda s: f"romanwfi/{s.pid}/{s.filt}",
 ))
 
 
