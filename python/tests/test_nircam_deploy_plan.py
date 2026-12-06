@@ -350,8 +350,13 @@ def test_live_run_is_one_upload_pass(fake_field, remote_stubs, monkeypatch, caps
 # Mosaic manifests: sent after their mosaics, on what actually landed
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('fails', [None, 'mosaic', 'manifest'])
+@pytest.mark.parametrize('fails', [None, 'mosaic', 'manifest', 'partial-tree'])
 def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
+    # 'partial-tree': everything lands, but the cloud holds a filter this
+    # machine does not (a checkout with some of the field's filter directories)
+    cloud_only = {'f770w'} if fails == 'partial-tree' else set()
+    if fails == 'partial-tree':
+        fails = None
     import json
 
     import campfire.deploy.fields as fields
@@ -425,6 +430,8 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
     monkeypatch.setattr(nc, '_upsert_mosaics', lambda client, rows: len(rows))
     monkeypatch.setattr(reg, 'set_active_deployment', lambda client, keys, dep: repointed.extend(keys))
     kept_catalogs, catalog_types = [], []
+    monkeypatch.setattr(reg, 'cloud_mosaic_filters',
+                        lambda client, field, instrument: {m['path'].parent.name for m in fake_field.mosaics} | cloud_only)
     monkeypatch.setattr(reg, 'supersede_unused_align_catalogs',
                         lambda client, field, keep, product_type: (
                             catalog_types.append(product_type), kept_catalogs.append(sorted(keep)), 0)[-1])
@@ -462,7 +469,9 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
     assert manifest('f115w') in repointed
     # catalog copies the field stopped using are dropped only by a whole-field
     # deploy in which everything landed
-    if fails:
+    if fails or cloud_only:
+        # ... and that carried every filter the cloud holds: a mosaic of a
+        # filter this machine lacks may still name the old copy
         assert kept_catalogs == []
     else:
         assert len(kept_catalogs) == 1 and len(kept_catalogs[0]) == 1

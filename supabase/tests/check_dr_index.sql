@@ -208,13 +208,38 @@ BEGIN
   IF pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM public.releases WHERE tag = 'DR-zzz-ix'$q$) <> '0' THEN
     RAISE EXCEPTION 'a withdrawn release is listed';
   END IF;
+  -- the schema itself follows the release: closed to the public roles (the
+  -- public SQL login reads it directly) while the release is not readable
+  PERFORM dr_index_reader_grants('DR-zzz-ix');
+  FOREACH got IN ARRAY ARRAY['anon', 'authenticated', 'campfire_reader'] LOOP
+    IF pg_temp.zzz_as(got, NULL, 'SELECT count(*)::text FROM rel_dr_zzz_ix.objects') NOT LIKE 'ERR:%' THEN
+      RAISE EXCEPTION '% reads the index of a withdrawn release', got;
+    END IF;
+  END LOOP;
+  IF pg_temp.zzz_as('service_role', NULL, 'SELECT count(*)::text FROM rel_dr_zzz_ix.objects') <> '2' THEN
+    RAISE EXCEPTION 'the service role lost the index of a withdrawn release';
+  END IF;
   UPDATE dr_releases SET state = 'published' WHERE tag = 'DR-zzz-ix';
+  PERFORM dr_index_reader_grants('DR-zzz-ix');
+  FOREACH got IN ARRAY ARRAY['anon', 'authenticated', 'campfire_reader'] LOOP
+    IF pg_temp.zzz_as(got, NULL, 'SELECT count(*)::text FROM rel_dr_zzz_ix.objects') <> '2' THEN
+      RAISE EXCEPTION '% cannot read the index of a published release again', got;
+    END IF;
+  END LOOP;
+  -- publish and withdraw move the grants; the sealer takes a release index only
+  IF pg_get_functiondef('public.dr_publish(text,text,text)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%'
+     OR pg_get_functiondef('public.dr_withdraw(text,text)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%'
+     OR pg_get_functiondef('public.dr_index_seal(text,text)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%' THEN
+    RAISE EXCEPTION 'publish, withdraw or seal no longer sets who reads the index schema';
+  END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_index_seal('DR-zzz-ix', 'snapshot')::text$q$);
+  IF got NOT LIKE 'ERR:%seals a release index%' THEN RAISE EXCEPTION 'the release sealer took a snapshot: %', got; END IF;
   IF pg_temp.zzz_as('anon', NULL, 'SELECT count(*)::text FROM dr_index_schemas') NOT LIKE 'ERR:%'
      OR pg_temp.zzz_as('campfire_reader', NULL, 'SELECT count(*)::text FROM dr_index_schemas') NOT LIKE 'ERR:%'
      OR pg_temp.zzz_as('authenticated', usr, 'SELECT count(*)::text FROM dr_index_schemas') <> '0' THEN
     RAISE EXCEPTION 'dr_index_schemas is readable by a non-admin';
   END IF;
-  RAISE NOTICE 'OK 5: public.releases lists readable releases with their schema; dr_index_schemas is admin-only';
+  RAISE NOTICE 'OK 5: public.releases lists readable releases with their schema; the schema is closed to the public roles while its release is not readable; dr_index_schemas is admin-only';
 
   -- 6. drop and rebuild; a purge drops the index
   got := pg_temp.zzz_try($q$SELECT dr_index_drop('DR-zzz-ix', 'release')::text$q$);

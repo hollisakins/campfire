@@ -14650,6 +14650,8 @@ BEGIN
          doi = COALESCE(p_doi, doi), known_issues = COALESCE(p_known_issues, known_issues),
          withdrawn_at = NULL, withdrawn_by = NULL, updated_at = now()
    WHERE tag = p_tag;
+  -- an index built before publication opens to the public roles now
+  PERFORM dr_index_reader_grants(p_tag);
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'publish_dr', COALESCE((r.counts->>'spectra')::int, 0),
           jsonb_build_object('dr_tag', p_tag, 'doi', COALESCE(p_doi, r.doi), 'state_before', r.state));
@@ -14686,6 +14688,8 @@ BEGIN
                                   'Withdrawn ' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') || ': ' || btrim(p_reason)),
          updated_at = now()
    WHERE tag = p_tag;
+  -- the public roles lose the release's index schema with the release
+  PERFORM dr_index_reader_grants(p_tag);
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'withdraw_dr', 0, jsonb_build_object('dr_tag', p_tag, 'reason', btrim(p_reason)));
   RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
@@ -15441,6 +15445,38 @@ REVOKE ALL ON FUNCTION public.dr_index_load(text, text, text, jsonb) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION public.dr_index_load(text, text, text, jsonb) TO authenticated, service_role;
 
 
+-- Who may read a release's index schema directly (the public SQL login does;
+-- the portal goes through release_query, which checks the release itself):
+-- anon, authenticated and campfire_reader while the release is published or
+-- retired, nobody otherwise. Called when the index is sealed and whenever the
+-- release's state changes (dr_publish, dr_withdraw), so an index built before
+-- publication, or one of a withdrawn release, is closed to them.
+CREATE OR REPLACE FUNCTION public.dr_index_reader_grants(p_tag text)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_schema text;
+  v_open boolean;
+BEGIN
+  SELECT x.schema_name INTO v_schema FROM dr_index_schemas x
+   WHERE x.tag = p_tag AND x.kind = 'release' AND x.state = 'sealed';
+  IF v_schema IS NULL THEN RETURN; END IF;
+  SELECT r.state IN ('published', 'retired') INTO v_open FROM dr_releases r WHERE r.tag = p_tag;
+  EXECUTE format('REVOKE ALL ON SCHEMA %I FROM anon, authenticated, campfire_reader', v_schema);
+  EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon, authenticated, campfire_reader', v_schema);
+  IF COALESCE(v_open, false) THEN
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO anon, authenticated, campfire_reader', v_schema);
+    EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO anon, authenticated, campfire_reader', v_schema);
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_index_reader_grants(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_index_reader_grants(text) TO service_role;
+
+
 -- dr_index_seal(tag, kind): finish a load. Every table must hold the number
 -- of rows its file declared. Adds each table's key and an index on every
 -- column that is another table's key (the joins a reader makes), analyzes,
@@ -15463,6 +15499,9 @@ DECLARE
   v_counts jsonb := '{}'::jsonb;
 BEGIN
   PERFORM dr_require_admin();
+  -- a snapshot is sealed by its own function, with row rules; sealed here it
+  -- would be the whole frozen catalog with none
+  IF p_kind IS DISTINCT FROM 'release' THEN RAISE EXCEPTION 'dr_index_seal seals a release index, not a %', p_kind; END IF;
   SELECT * INTO i FROM dr_index_schemas WHERE tag = p_tag AND kind = p_kind FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'release % has no index being loaded', p_tag; END IF;
   IF i.state <> 'loading' THEN RAISE EXCEPTION 'the index of % is already %', p_tag, i.state; END IF;
@@ -15497,11 +15536,13 @@ BEGIN
     EXECUTE format('CREATE TRIGGER sealed_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
   END LOOP;
 
-  -- reading roles: SELECT and nothing else, whatever the default privileges gave
+  -- reading roles: SELECT and nothing else, whatever the default privileges
+  -- gave. The service role always; the public roles only while the release is
+  -- readable (dr_index_reader_grants, below, after the row is sealed).
   EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
-  EXECUTE format('GRANT USAGE ON SCHEMA %I TO anon, authenticated, service_role, campfire_reader', i.schema_name);
-  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO anon, authenticated, service_role, campfire_reader', i.schema_name);
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO service_role', i.schema_name);
+  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO service_role', i.schema_name);
   -- the owner: a role nobody logs in as
   EXECUTE format('ALTER SCHEMA %I OWNER TO campfire_release_owner', i.schema_name);
   FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
@@ -15509,11 +15550,12 @@ BEGIN
   END LOOP;
 
   UPDATE dr_index_schemas SET state = 'sealed', sealed_at = now() WHERE tag = p_tag AND kind = p_kind;
+  PERFORM dr_index_reader_grants(p_tag);
   RETURN jsonb_build_object('tag', p_tag, 'schema', i.schema_name, 'data_model', i.data_model, 'rows', v_counts);
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_index_seal(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger, the schema owned by campfire_release_owner, SELECT granted to anon, authenticated, service_role and campfire_reader. Admin only.';
+COMMENT ON FUNCTION public.dr_index_seal(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger, the schema owned by campfire_release_owner, SELECT granted to service_role, and to anon, authenticated and campfire_reader while the release is published or retired (dr_index_reader_grants). Refuses any kind but release. Admin only.';
 
 REVOKE ALL ON FUNCTION public.dr_index_seal(text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_index_seal(text, text) TO authenticated, service_role;

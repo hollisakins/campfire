@@ -61,6 +61,28 @@ function positionOf(params: URLSearchParams): { field: string; ra: number; dec: 
   return { field, ra, dec };
 }
 
+/** Half a store-key step (1e-7 deg): the same patch of sky as the key names. */
+const SAME_POSITION_DEG = 5e-7;
+
+/** Whether a public, active catalog object of the field sits at the position (read with the service client, so the public rule is spelled here). */
+async function publicObjectAt(
+  supabase: ReturnType<typeof createServiceClient>,
+  at: { field: string; ra: number; dec: number },
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('objects')
+    .select('id')
+    .eq('field', at.field)
+    .eq('is_public', true)
+    .eq('is_active', true)
+    .gte('ra', at.ra - SAME_POSITION_DEG)
+    .lte('ra', at.ra + SAME_POSITION_DEG)
+    .gte('dec', at.dec - SAME_POSITION_DEG)
+    .lte('dec', at.dec + SAME_POSITION_DEG)
+    .limit(1);
+  return !error && (data?.length ?? 0) > 0;
+}
+
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const targetId = params.get('target_id');
@@ -156,6 +178,11 @@ export async function GET(request: NextRequest) {
     if (store && (await cutoutStoreHas(store.key))) {
       return NextResponse.redirect(localizeUrl(store.url, request.headers.get('host')), { status: 302, headers: { 'Cache-Control': STORE_REDIRECT_CACHE } });
     }
+    // A position needs no account, so its render is stored only where a
+    // public catalog object sits: otherwise anyone could fill the store with
+    // one object per made-up coordinate. The key space stays the catalog's
+    // (#509); any other position is rendered and not kept.
+    const keep = store !== null && (!at || (await publicObjectAt(supabase, at)));
 
     // Only round the render up to the store's ladder when the store is in
     // play; otherwise the request renders at exactly the size it asked for.
@@ -174,7 +201,7 @@ export async function GET(request: NextRequest) {
           fovArcsec: fov,
           outputSize,
         });
-        if (store && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
+        if (store && keep && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
         return new Response(new Uint8Array(png), {
           status: 200,
           headers: {
@@ -218,7 +245,7 @@ export async function GET(request: NextRequest) {
       outputSize,
       fovArcsec: fov,
     });
-    if (store && !fitsglFailed) storeCutoutInBackground(store.key, png);
+    if (store && keep && !fitsglFailed) storeCutoutInBackground(store.key, png);
 
     return new Response(new Uint8Array(png), {
       status: 200,

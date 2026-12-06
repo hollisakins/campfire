@@ -180,9 +180,7 @@ export async function listReleaseMembers(
     .in('byte_state', [...ARCHIVED_STATES])
     .order('storage_key');
   if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
-  const { data, error } = await q;
-  if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
-  return ((data ?? []) as ManifestRow[]).map(toMember).filter((m): m is ReleaseMember => m !== null);
+  return (await everyRow<ManifestRow>(q)).map(toMember).filter((m): m is ReleaseMember => m !== null);
 }
 
 /** A file a release lists, whether or not it can still be fetched. */
@@ -192,6 +190,27 @@ export interface ReleaseListing {
   sizeBytes: number | null;
   /** False for a file a retired release gave up: listed, not downloadable. */
   available: boolean;
+}
+
+const LISTING_PAGE = 1000;
+
+/**
+ * Every row of an ordered manifest listing, a page at a time: the Data API
+ * caps a response (`db-max-rows`), and a field's file list of every
+ * instrument is longer than one page, so a single read would drop its tail
+ * without an error.
+ */
+async function everyRow<T>(
+  query: { range(from: number, to: number): PromiseLike<{ data: unknown; error: { message: string } | null }> },
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += LISTING_PAGE) {
+    const { data, error } = await query.range(from, from + LISTING_PAGE - 1);
+    if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
+    const rows = (data ?? []) as T[];
+    out.push(...rows);
+    if (rows.length < LISTING_PAGE) return out;
+  }
 }
 
 /**
@@ -213,10 +232,9 @@ export async function listReleaseInventory(
     .in('byte_state', [...ARCHIVED_STATES, 'retired'])
     .order('storage_key');
   if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
-  const { data, error } = await q;
-  if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
   type Row = { storage_key: string; product_type: string; size_bytes: number | null; byte_state: string };
-  return ((data ?? []) as Row[]).map((r) => ({
+  const data = await everyRow<Row>(q);
+  return data.map((r) => ({
     storageKey: r.storage_key,
     productType: r.product_type,
     sizeBytes: r.size_bytes,
@@ -242,9 +260,7 @@ export async function listReleaseMembersIn(
     .in('byte_state', [...ARCHIVED_STATES])
     .order('storage_key');
   if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
-  const { data, error } = await q;
-  if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
-  return ((data ?? []) as ManifestRow[]).map(toMember).filter((m): m is ReleaseMember => m !== null);
+  return (await everyRow<ManifestRow>(q)).map(toMember).filter((m): m is ReleaseMember => m !== null);
 }
 
 /**

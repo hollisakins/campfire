@@ -107,7 +107,9 @@ as published in its files: `objects`, `spectra`, `line_fits`, `lines`,
 `photometry` and `files`, with the columns, units and descriptions of the
 release's data model (`\d+ rel_nirspec_v1_0.objects` shows them). The tables
 are read-only, the same for every reader, and never change: a query against a
-release schema returns the same rows for as long as the release exists.
+release schema returns the same rows for as long as the release exists. The
+schema can be read while the release is published or retired; a release that
+is withdrawn, or not yet published, has none this login can open.
 
 An imaging release has no schema. Its mosaics are in `dr_mosaics` (one row per
 instrument, tile, filter, pixel scale, extension and epoch), its

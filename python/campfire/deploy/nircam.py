@@ -1071,7 +1071,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     *changelog* is recorded on the deployment row."""
     from campfire.deploy.push import plan_remote_push, registration_flusher
     from campfire.deploy.registry import (
-        set_active_deployment, supersede_unused_align_catalogs)
+        cloud_mosaic_filters, set_active_deployment, supersede_unused_align_catalogs)
 
     field, draft, instrument = plan.field, plan.draft, plan.instrument
     user_id = get_user_id_from_token(config)
@@ -1266,7 +1266,12 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
         # otherwise a mosaic it did not send may still name the old copy.
         catalog_keys = {t.r2_key for g in plan.file_groups
                         if g.label == 'Alignment catalogs' for t in g.tasks}
-        if plan.whole_field and catalog_keys and not n_failed:
+        # "Every mosaic" is the field's in the cloud, not this machine's: a
+        # checkout holding some of the filters must not retire the catalog
+        # the others' published mosaics name.
+        local_filters = {m['path'].parent.name for m in plan.mosaics}
+        if (plan.whole_field and catalog_keys and not n_failed
+                and cloud_mosaic_filters(client, field, instrument) <= local_filters):
             n_dropped = supersede_unused_align_catalogs(
                 client, field, catalog_keys,
                 product_type=imaging_profile(instrument).kind('align_catalog'))

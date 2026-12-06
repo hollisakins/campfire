@@ -23,6 +23,8 @@ function fakeTable(rows: Row[]) {
       return narrow((r) => r.program_slug == null || slugs.includes(String(r.program_slug)));
     },
     order: () => chain,
+    // one page of the listing (a page shorter than asked for ends it)
+    range: (from: number, to: number) => Promise.resolve({ data: state.rows.slice(from, to + 1), error: null }),
     then: (res: (v: { data: Row[]; error: null }) => unknown) => Promise.resolve({ data: state.rows, error: null }).then(res),
   });
   return chain;
@@ -221,6 +223,15 @@ describe('listReleaseMembersIn', () => {
     const out = await listReleaseMembersIn(viewer, 'DR-t', { components: ['nircam/a2744', 'nircam/cosmos'], productTypes: ['nircam_layout'] });
     expect(out.map((m) => m.component)).toEqual(['nircam/a2744']);
     expect(await listReleaseMembersIn(viewer, 'DR-t', { components: [] })).toEqual([]);
+  });
+
+  it('reads a list longer than one page of the Data API to its end', async () => {
+    manifest = Array.from({ length: 2300 }, (_, i) => member(`data/products/nircam/a2744/f444w/m${String(i).padStart(4, '0')}_thumb.png`, {
+      product_type: 'nircam_mosaic_thumbnail', component: 'nircam/a2744', program_slug: null, byte_state: 'copied',
+      archive_key: `archive/${'e'.repeat(64)}/products/nircam/a2744/f444w/m${i}_thumb.png`,
+    }));
+    expect(await listReleaseMembersIn(viewer, 'DR-t', { components: ['nircam/a2744'] })).toHaveLength(2300);
+    expect(await listReleaseInventory(viewer, 'DR-t', { component: 'nircam/a2744' })).toHaveLength(2300);
   });
 });
 

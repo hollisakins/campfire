@@ -10,7 +10,7 @@ SET statement_timeout = '60s';
 --  * deployments.changelog (get_admin_deployments returns it beside the
 --    instrument).
 --  * objects.last_inspected_by is the inspector's name (the account id moved
---    to last_inspected_by_uuid in the migration before this one). Names are
+--    to last_inspected_by_uuid at the top of this migration). Names are
 --    filled by scripts/backfill_inspector_names.py after the deploy, not here.
 --  * storage_objects accepts each instrument's mosaic manifest and alignment
 --    catalog, and archive rows under public/ (the archive's public pool);
@@ -33,10 +33,16 @@ SET statement_timeout = '60s';
 -- widened CHECKs on large tables (dr_manifest, storage_objects) are dropped
 -- and added back NOT VALID next to each other, so their tables are locked for
 -- a few quick statements and not for the whole migration; the next migration
--- validates them, in its own transaction. Also hand-written: the backfill at
--- the end (DML is not declarative).
+-- validates them, in its own transaction. Also hand-written: the column
+-- rename at the top and the backfill at the end (neither is declarative).
 
 SET local check_function_bodies = off;
+
+-- Hand-written (a rename is not declarative: pg-delta would drop and re-create
+-- the column): objects.last_inspected_by becomes the inspector's name, added
+-- below; the account id it held moves to last_inspected_by_uuid.
+ALTER TABLE public.objects RENAME COLUMN last_inspected_by TO last_inspected_by_uuid;
+ALTER TABLE public.dr_objects RENAME COLUMN last_inspected_by TO last_inspected_by_uuid;
 
 REVOKE ALL ON TABLE "public"."dr_catalog_matches" FROM "campfire_reader";
 
@@ -3090,6 +3096,33 @@ $function$;
 
 REVOKE ALL ON FUNCTION "public"."dr_index_load"(text, text, text, jsonb) FROM PUBLIC, "anon";
 
+CREATE OR REPLACE FUNCTION public.dr_index_reader_grants (
+  p_tag text
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'public', 'pg_temp'
+  AS $function$
+DECLARE
+  v_schema text;
+  v_open boolean;
+BEGIN
+  SELECT x.schema_name INTO v_schema FROM dr_index_schemas x
+   WHERE x.tag = p_tag AND x.kind = 'release' AND x.state = 'sealed';
+  IF v_schema IS NULL THEN RETURN; END IF;
+  SELECT r.state IN ('published', 'retired') INTO v_open FROM dr_releases r WHERE r.tag = p_tag;
+  EXECUTE format('REVOKE ALL ON SCHEMA %I FROM anon, authenticated, campfire_reader', v_schema);
+  EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon, authenticated, campfire_reader', v_schema);
+  IF COALESCE(v_open, false) THEN
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO anon, authenticated, campfire_reader', v_schema);
+    EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO anon, authenticated, campfire_reader', v_schema);
+  END IF;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."dr_index_reader_grants"(text) FROM PUBLIC, "anon", "authenticated";
+
 CREATE OR REPLACE FUNCTION public.dr_index_reject_write()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -3139,6 +3172,9 @@ DECLARE
   v_counts jsonb := '{}'::jsonb;
 BEGIN
   PERFORM dr_require_admin();
+  -- a snapshot is sealed by its own function, with row rules; sealed here it
+  -- would be the whole frozen catalog with none
+  IF p_kind IS DISTINCT FROM 'release' THEN RAISE EXCEPTION 'dr_index_seal seals a release index, not a %', p_kind; END IF;
   SELECT * INTO i FROM dr_index_schemas WHERE tag = p_tag AND kind = p_kind FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'release % has no index being loaded', p_tag; END IF;
   IF i.state <> 'loading' THEN RAISE EXCEPTION 'the index of % is already %', p_tag, i.state; END IF;
@@ -3173,11 +3209,13 @@ BEGIN
     EXECUTE format('CREATE TRIGGER sealed_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
   END LOOP;
 
-  -- reading roles: SELECT and nothing else, whatever the default privileges gave
+  -- reading roles: SELECT and nothing else, whatever the default privileges
+  -- gave. The service role always; the public roles only while the release is
+  -- readable (dr_index_reader_grants, below, after the row is sealed).
   EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
-  EXECUTE format('GRANT USAGE ON SCHEMA %I TO anon, authenticated, service_role, campfire_reader', i.schema_name);
-  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO anon, authenticated, service_role, campfire_reader', i.schema_name);
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO service_role', i.schema_name);
+  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO service_role', i.schema_name);
   -- the owner: a role nobody logs in as
   EXECUTE format('ALTER SCHEMA %I OWNER TO campfire_release_owner', i.schema_name);
   FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
@@ -3185,6 +3223,7 @@ BEGIN
   END LOOP;
 
   UPDATE dr_index_schemas SET state = 'sealed', sealed_at = now() WHERE tag = p_tag AND kind = p_kind;
+  PERFORM dr_index_reader_grants(p_tag);
   RETURN jsonb_build_object('tag', p_tag, 'schema', i.schema_name, 'data_model', i.data_model, 'rows', v_counts);
 END;
 $function$;
@@ -3560,6 +3599,8 @@ BEGIN
          doi = COALESCE(p_doi, doi), known_issues = COALESCE(p_known_issues, known_issues),
          withdrawn_at = NULL, withdrawn_by = NULL, updated_at = now()
    WHERE tag = p_tag;
+  -- an index built before publication opens to the public roles now
+  PERFORM dr_index_reader_grants(p_tag);
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'publish_dr', COALESCE((r.counts->>'spectra')::int, 0),
           jsonb_build_object('dr_tag', p_tag, 'doi', COALESCE(p_doi, r.doi), 'state_before', r.state));
@@ -4776,6 +4817,41 @@ CREATE OR REPLACE FUNCTION public.dr_visible_tags()
   SELECT COALESCE(array_agg(r.tag), '{}'::text[])
   FROM dr_releases r
   WHERE r.state IN ('published', 'retired') OR (SELECT public.is_admin());
+$function$;
+
+CREATE OR REPLACE FUNCTION public.dr_withdraw (
+  p_tag    text,
+  p_reason text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'public', 'pg_temp'
+  AS $function$
+DECLARE
+  r dr_releases%ROWTYPE;
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_reason IS NULL OR length(btrim(p_reason)) = 0 THEN
+    RAISE EXCEPTION 'a withdrawal needs a reason (it is recorded in known_issues)';
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state <> 'published' THEN
+    RAISE EXCEPTION 'release % is % (only a published release is withdrawn; dr purge removes an unpublished one)', p_tag, r.state;
+  END IF;
+  UPDATE dr_releases
+     SET state = 'withdrawn', withdrawn_at = now(), withdrawn_by = auth.uid(),
+         known_issues = concat_ws(E'\n', known_issues,
+                                  'Withdrawn ' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') || ': ' || btrim(p_reason)),
+         updated_at = now()
+   WHERE tag = p_tag;
+  -- the public roles lose the release's index schema with the release
+  PERFORM dr_index_reader_grants(p_tag);
+  INSERT INTO deploy_events (actor, action, affected_count, metadata)
+  VALUES (auth.uid(), 'withdraw_dr', 0, jsonb_build_object('dr_tag', p_tag, 'reason', btrim(p_reason)));
+  RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
+END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.enforce_object_user_update_scope()
@@ -10210,7 +10286,7 @@ COMMENT ON FUNCTION "public"."dr_index_drop"(text, text) IS 'Drop the index sche
 
 COMMENT ON FUNCTION "public"."dr_index_load"(text, text, text, jsonb) IS 'Insert a batch of rows (a JSON array of objects keyed by column name) into a table of a release index being loaded. Admin only.';
 
-COMMENT ON FUNCTION "public"."dr_index_seal"(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger, the schema owned by campfire_release_owner, SELECT granted to anon, authenticated, service_role and campfire_reader. Admin only.';
+COMMENT ON FUNCTION "public"."dr_index_seal"(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger, the schema owned by campfire_release_owner, SELECT granted to service_role, and to anon, authenticated and campfire_reader while the release is published or retired (dr_index_reader_grants). Refuses any kind but release. Admin only.';
 
 COMMENT ON FUNCTION "public"."dr_member_pool"(text, text[]) IS 'The archive pool (public / archive) of a release member, from its program and the programs public at the freeze. The byte pass writes there and dr_bytes_mark enforces it.';
 
@@ -10331,6 +10407,12 @@ REVOKE ALL ON FUNCTION "public"."dr_index_load"(text, text, text, jsonb) FROM "p
 GRANT EXECUTE ON FUNCTION "public"."dr_index_load"(text, text, text, jsonb) TO "postgres";
 
 GRANT EXECUTE ON FUNCTION "public"."dr_index_load"(text, text, text, jsonb) TO "service_role";
+
+REVOKE ALL ON FUNCTION "public"."dr_index_reader_grants"(text) FROM "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."dr_index_reader_grants"(text) TO "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."dr_index_reader_grants"(text) TO "service_role";
 
 GRANT EXECUTE ON FUNCTION "public"."dr_index_reject_write"() TO "authenticated";
 

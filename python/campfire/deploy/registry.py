@@ -357,6 +357,21 @@ def set_active_deployment(client, keys: list[str], deployment_id: int) -> int:
     return len(keys)
 
 
+def cloud_mosaic_filters(client, field: str, instrument: str) -> set[str]:
+    """The filters of the field's mosaics the cloud holds for *instrument*
+    (every deploy status: a draft mosaic names its catalog too)."""
+    out: set[str] = set()
+    page = 1000
+    for start in range(0, 1_000_000, page):
+        rows = (client.table('mosaics').select('filter')
+                .eq('field', field).eq('instrument', instrument)
+                .order('id').range(start, start + page - 1).execute().data) or []
+        out.update(r['filter'] for r in rows if r.get('filter'))
+        if len(rows) < page:
+            break
+    return out
+
+
 def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str], *,
                                     product_type: str = 'nircam_align_catalog') -> int:
     """Mark a field's live alignment catalog copies outside *keep_keys* as
