@@ -41,6 +41,9 @@ pip install campfire-jwst==X.Y.Z
   `reference/miri/<field>/`, where `cfpipe miri` reads them. The alignment check
   before a deploy uses `[<field>.miri.align]` and the field's NIRCam catalogs.
   A local catalog picks up the MIRI mosaics on its next `campfire sync`.
+- MIRI exposure maps and the field layout plot (`cfpipe miri expmap`) deploy
+  with the field: `expmaps` is a MIRI product of `campfire deploy --field`,
+  `push im` and `pull im`, and the deploy records MIRI's sky coverage.
 
 ## Before tags (0.5.0 – 0.8.0)
 

@@ -12,7 +12,7 @@ import type {
   ImagingProvenance, NircamImage, NircamExpmap, NircamFieldCard, NircamFieldSummary,
 } from '@/lib/types';
 import {
-  IMAGING_INSTRUMENTS, imagingInstrumentRank as instrumentRank, imagingProductTypes,
+  IMAGING_INSTRUMENTS, compareFilters, imagingInstrumentRank as instrumentRank, imagingProductTypes,
   instrumentOfProductType as instrumentOfType, parseImagingComponent,
 } from '@/lib/imaging-instruments';
 
@@ -254,7 +254,7 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
       }
       expmaps.sort((a, b) =>
         instrumentRank(a.instrument) - instrumentRank(b.instrument)
-        || a.filter.localeCompare(b.filter));
+        || compareFilters(a.filter, b.filter, a.instrument));
       return { expmaps, isAuthenticated: true };
     }
 
@@ -310,7 +310,7 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
       .sort((a, b) =>
         a.field.localeCompare(b.field)
         || instrumentRank(a.instrument) - instrumentRank(b.instrument)
-        || a.filter.localeCompare(b.filter));
+        || compareFilters(a.filter, b.filter, a.instrument));
 
     return { expmaps, isAuthenticated: true };
   } catch (err) {

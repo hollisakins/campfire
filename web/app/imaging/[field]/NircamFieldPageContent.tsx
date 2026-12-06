@@ -25,7 +25,7 @@ import {
 import { getFitsglDatasets } from '@/lib/actions/map';
 import { expmapPlotKey } from '@/lib/nircam-product-keys';
 import type { NircamFieldCard, NircamFieldSummary, NircamProductRow } from '@/lib/types';
-import { imagingInstrumentLabel, imagingTelescope, sortImagingInstruments } from '@/lib/imaging-instruments';
+import { compareFilters, imagingInstrumentLabel, imagingTelescope, sortImagingInstruments } from '@/lib/imaging-instruments';
 import { LogIn, Loader2, ImageIcon, ExternalLink, Scissors } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
 
@@ -230,7 +230,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       // in the fixed instrument order (NIRCam first), not alphabetical
       instruments: sortImagingInstruments(products.map((p) => p.instrument)) as string[],
       tiles: [...new Set(mosaics.map((p) => p.tile as string))].sort(tileSort),
-      filters: [...new Set(products.map((p) => p.filter))].sort(),
+      filters: [...new Set(products.map((p) => p.filter))].sort((a, b) => compareFilters(a, b)),
       // Every product with a scale, not just mosaics — expmaps now carry the
       // field's grid scale, so the facet has to offer it or the Scale filter
       // could never match a row the Scale column visibly labels.
@@ -293,9 +293,10 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   // Filters per instrument, from the product rows (the summary's list is the
   // union, which is the one instrument's when there is one).
   const filtersOf = (inst: string) =>
-    single && summary
-      ? summary.filters
-      : [...new Set(products.filter((p) => p.instrument === inst).map((p) => p.filter))].sort();
+    (single && summary
+      ? [...summary.filters]
+      : [...new Set(products.filter((p) => p.instrument === inst).map((p) => p.filter))]
+    ).sort((a, b) => compareFilters(a, b, inst));
   // The SW / LW split is NIRCam's.
   const channels = single === 'nircam' && summary && summary.filters.length > 0
     ? filterChannelSplit(summary.filters)

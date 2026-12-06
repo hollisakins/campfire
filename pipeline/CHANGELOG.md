@@ -78,6 +78,16 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **`cfpipe miri expmap`.** Per-filter exposure maps, the field layout plot and
+  its coverage summary for a MIRI field, under `products/miri/<field>/`. It is
+  NIRCam's command and code, with one difference: the footprint of a
+  calibrated exposure is its science pixels (not flagged `NON_SCIENCE`,
+  `NO_FLAT_FIELD` or `REFERENCE_PIXEL`, inside the imager and Lyot fields less
+  the `edge` margin), placed through the exposure's WCS (`miri/footprint.py`).
+  The `S_REGION` outline of the whole array overstated exposure time × area by
+  about 50% on SMACS 0723; the pixel footprint agrees with the mosaics'
+  exposure-time planes to under 0.3% there. Maps carry a `FOOTPRNT` card
+  (`sregion` or `pixels`); NIRCam maps are unchanged apart from that card.
 - **A mosaic's pixel-scale label is rounded, not truncated.** A numeric
   `pixel_scale` such as 0.0599894 was labelled `59mas` in file names and tile
   keys; it is now `60mas`. Scales that are whole numbers of mas are unchanged.

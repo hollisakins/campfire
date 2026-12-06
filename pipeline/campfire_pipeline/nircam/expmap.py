@@ -18,8 +18,12 @@ whole-pixel offset, which their ``CRPIX`` gives exactly, and maps built from
 the same set of exposures on disk are the same array shape and can be stacked
 directly.
 
-A map already on disk is reused only when its grid, its number of exposures
-and their summed time are the current ones; otherwise it is rebuilt. No tile
+A field may give its own footprint in place of ``S_REGION``
+(``_coverage_hook``): MIRI's is the science pixels of the array, since its
+``S_REGION`` takes in the coronagraph fields.
+
+A map already on disk is reused only when its grid, its kind of footprint, its
+number of exposures and their summed time are the current ones; otherwise it is rebuilt. No tile
 dependency — works on fields without a ``[tiles]`` block, suitable for
 full-field diagnostics. The reducer-only ``uncal`` quick-look keeps the older
 rule: a grid centered on the footprints of the filters of that one run.
@@ -237,10 +241,30 @@ def _same_grid(header, wcs, shape):
         return False
 
 
-def _accumulate_expmap(metas, wcs, shape, *, desc=''):
-    """Sum polygon-masks × XPOSURE across all exposures into one map."""
+def _coverage_hook(field, stage):
+    """The field's own per-exposure footprint, if its instrument has one.
+
+    ``field.expmap_coverage(path, wcs, shape)`` returns the map pixels one
+    calibrated exposure covers (an image of 0 and 1), or ``None`` to use the
+    ``S_REGION`` polygon. MIRI has one: its ``S_REGION`` outlines the whole
+    array, coronagraph fields included (``miri/footprint.py``). The ``uncal``
+    quick-look has no solved WCS and always uses ``S_REGION``.
+    """
+    if stage != 'canonical':
+        return None
+    return getattr(field, 'expmap_coverage', None)
+
+
+def _accumulate_expmap(metas, wcs, shape, *, desc='', coverage=None):
+    """Sum footprint masks × XPOSURE across all exposures into one map. A
+    footprint is ``coverage(path, wcs, shape)`` where that gives one, else
+    the ``S_REGION`` polygon."""
     expmap = np.zeros(shape, dtype=np.float32)
     for m in tqdm.tqdm(metas, desc=desc):
+        own = coverage(m.path, wcs, shape) if coverage is not None else None
+        if own is not None:
+            expmap += np.asarray(own, dtype=np.float32) * m.xposure
+            continue
         vertices = SkyCoord(ra=m.ra, dec=m.dec, unit='deg', frame='icrs')
         sky_reg = PolygonSkyRegion(vertices=vertices)
         pix_reg = sky_reg.to_pixel(wcs)
@@ -251,13 +275,15 @@ def _accumulate_expmap(metas, wcs, shape, *, desc=''):
     return expmap
 
 
-def _write_fits(path, expmap, wcs, *, field_name, filter_name, stage, metas):
+def _write_fits(path, expmap, wcs, *, field_name, filter_name, stage, metas,
+                footprint='sregion'):
     hdr = wcs.to_header()
     hdr['BUNIT'] = ('s', 'Pixel value is exposure time in seconds')
     hdr['EXTNAME'] = 'EXPMAP'
     hdr['FIELD'] = (field_name, 'Campfire field name')
     hdr['FILTER'] = (filter_name.upper(), 'Filter')
     hdr['STAGE'] = (stage, "Source stage: 'uncal' or 'canonical'")
+    hdr['FOOTPRNT'] = (footprint, "Footprints: 'sregion' or 'pixels'")
     hdr['NEXP'] = (len(metas), 'Number of contributing exposures')
     hdr['TEXPTOT'] = (float(sum(m.xposure for m in metas)),
                       'Sum of XPOSURE across all exposures [s]')
@@ -580,6 +606,9 @@ def _accumulate_filter(args):
         log(f'[{filter_name}] no {stage} files found; skipping')
         return filter_name, [], None, None, None
 
+    coverage = _coverage_hook(field, stage)
+    footprint = 'pixels' if coverage is not None else 'sregion'
+
     if not overwrite and os.path.exists(fits_path):
         # Reused only when it is the map this run would build: on the current
         # grid, of the current exposures. A map on another grid would be drawn
@@ -590,6 +619,8 @@ def _accumulate_filter(args):
             hdr = hdul['EXPMAP'].header
             if not _same_grid(hdr, wcs, shape):
                 stale = 'it is on another grid'
+            elif hdr.get('FOOTPRNT', 'sregion') != footprint:
+                stale = 'its footprints are of another kind'
             elif hdr.get('NEXP') != len(metas):
                 stale = (f"it holds {hdr.get('NEXP')} exposure(s), "
                          f'{len(metas)} are selected now')
@@ -605,11 +636,12 @@ def _accumulate_filter(args):
         log(f'[{filter_name}] rebuilding {os.path.basename(fits_path)}: {stale}')
 
     expmap = _accumulate_expmap(metas, wcs, shape,
-                                desc=f'[{filter_name}] stacking')
+                                desc=f'[{filter_name}] stacking',
+                                coverage=coverage)
     os.makedirs(os.path.dirname(fits_path), exist_ok=True)
     _write_fits(fits_path, expmap, wcs,
                 field_name=field.name, filter_name=filter_name,
-                stage=stage, metas=metas)
+                stage=stage, metas=metas, footprint=footprint)
     log(f'[{filter_name}] wrote {os.path.basename(fits_path)}')
     nz_min, nz_max = _nz_range(expmap)
     return filter_name, metas, fits_path, nz_min, nz_max

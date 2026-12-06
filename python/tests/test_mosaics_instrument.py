@@ -214,7 +214,8 @@ def test_field_mosaic_tiles_are_every_instruments(monkeypatch, tmp_path, second_
 def test_the_product_type_lists_are_what_they_were():
     assert FINAL_PRODUCT_TYPES == ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic')
     assert INTERMEDIATE_PRODUCT_TYPES == (
-        'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap', 'miri_exposure')
+        'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap',
+        'miri_exposure', 'miri_expmap')
     assert IDENTITY_SCI_DQ_TYPES == {'nircam_exposure', 'miri_exposure'}
     assert reg._EXPOSURE_REF_TYPES == {
         'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_exposure', 'miri_exposure'}
@@ -227,7 +228,7 @@ def test_a_vocabulary_entry_joins_every_list(second_instrument):
         'nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'testcam_mosaic')
     assert client_product_types(final=False) == (
         'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap',
-        'miri_exposure', 'testcam_exposure', 'testcam_expmap')
+        'miri_exposure', 'miri_expmap', 'testcam_exposure', 'testcam_expmap')
     assert exposure_types() == ('nircam_exposure', 'miri_exposure', 'testcam_exposure')
 
 
