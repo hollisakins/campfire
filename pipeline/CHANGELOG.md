@@ -72,6 +72,60 @@ published to PyPI when that PR merges.
     `Field` (an `instrument` and its table of `fields.toml`), the step-config
     getter, `StepStatus` (a keyset), the exposure association (`MIR_IMAGE`,
     `mirimage`) and the tile-overlap test (array shape from the header).
+- **Roman WFI imaging reduction: `cfpipe romanwfi`.** A new arm that starts
+  from the Level 2 exposures (`*_cal.asdf`) and runs the same three phases as
+  NIRCam and MIRI. A field's Roman filters live in `[<field>.romanwfi]` of
+  `fields.toml` (tangent point and tiles are the field's) and its settings in
+  `[romanwfi.*]`. `romancal` and `roman_datamodels` are not needed.
+  - `cfpipe romanwfi fetch` downloads, from a public S3 bucket, the Level 2
+    files the field's globs name whose footprint overlaps one of its tiles
+    (read from the `_wcs.asdf` sidecars) into `raw/romanwfi/<pid>/<filter>/`.
+  - *process*: `ingest`, `bkg`, `preview`. `ingest` writes one FITS file per
+    detector, `<exposure>_wfiNN.fits`, in MJy/sr, with the data quality flags
+    remapped to the JWST bit convention, the Level 2 gwcs (and a TAN-SIP
+    approximation of it) and, where the Level 2 file has none, a read-noise
+    variance derived from `err**2 - var_poisson`. The ASDF file is only read.
+  - `bkg` runs the shared background chain with the WFI's readout terms: a
+    level per amplifier (32), a 2-D mesh, a level per column and a level per
+    row common to the detector, which is where the 1/f noise of an H4RG read
+    through 32 amplifiers at once sits. `striping.per_amp` adds each
+    amplifier's own slow drift (off: it also takes real sky structure). The
+    variances then take the form the combine reads: `VAR_RNOISE` becomes the
+    background-limited variance (read noise plus the Poisson noise of the
+    subtracted background, from the smooth model, scaled to the measured sky
+    scatter) and `VAR_POISSON` what is above it.
+  - *align* is NIRCam's and off by default: a Level 2 WCS is already tied to
+    Gaia and is used as delivered. `[<field>.romanwfi.align]` turns it on and
+    names the catalog; each exposure is then fitted on its own
+    (`pool = "exposure"`). Borrowing another filter's solution is not
+    supported.
+  - *combine* is NIRCam's. Roman files reach the drizzle and the outlier pass
+    as chips through an adapter seam (`imaging/exposure.py`, ported from the
+    HST work with `imaging/grid.py`, `mosaic_io.py` and `outlier.py`): a
+    canonical file names its instrument in `CFINSTR`, and files without it
+    take the JWST datamodel path as before. The outlier pass flags a visit's
+    chips in groups that lie on top of each other, against whatever overlaps
+    them. Mosaics are `mosaic_romanwfi_<filter>_<field>_55mas_<tile>`;
+    `campfire-layout` gains the Roman exposure, mosaic, mask and raw
+    products.
+  - Checked on the simulated High Latitude survey exposures (program 342,
+    F087, four detectors of one visit): the reduction runs from fetch to
+    mosaic. With a readout pattern measured on thermal-vacuum darks added to
+    one detector, `bkg` leaves row medians at 1.15x and column medians at
+    1.15x the white-noise floor (from 11.8x and 4.6x) and 4.4-arcsec means at
+    1.5x (from 6.5x); in the mosaic the pattern's 4.4-arcsec scatter drops to
+    a third of what it is without the row and column terms. With each
+    exposure's WCS moved by 0.3 to 0.6 arcsec (a shift and a roll of up to 80
+    arcsec), `align` returns it to within 2 mas of where aligning the unmoved
+    exposures to the same catalog puts them.
+    Not yet handled: real 1/f in Level 2 data (the simulations have none, and
+    the pattern added is the raw one, before any reference-pixel correction),
+    persistence and saturation flags beyond the Level 2 ones, the web side
+    and publishing.
+  - NIRCam and MIRI output is unchanged. Shared code that became
+    instrument-aware: `Field` (how a file glob names its program, the raw
+    suffix), the exposure association (`WFI_IMAGE`, `wfi01`-`wfi18`), and the
+    places align, masks and previews open an exposure (`model_io`).
 - **A pointing folded from visits either side of PA 0 gets the right angle.**
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);

@@ -1,0 +1,795 @@
+"""The Roman WFI imaging arm: names, flags, the field table and config
+routing, the canonical file and its adapter, and the step numerics on
+synthetic frames and small synthetic chips (no Level 2 data, no romancal)."""
+
+import os
+
+import astropy.units as u
+import numpy as np
+import pytest
+from astropy import coordinates as coord
+from astropy.io import fits
+from astropy.modeling import models
+from astropy.time import Time
+
+from campfire_pipeline.common import cfp
+from campfire_pipeline.config import get_nircam_step_config, load_config
+from campfire_pipeline.imaging import exposure as seam
+from campfire_pipeline.nircam import association
+from campfire_pipeline.nircam.field import Field
+from campfire_pipeline.roman import constants, fetch, readout
+from campfire_pipeline.roman import exposure as rx
+from campfire_pipeline.roman.field import RomanField
+from campfire_pipeline.roman.steps import bkg, ingest
+
+VISIT = 'r0034201001001001001'
+
+
+# --- helpers ----------------------------------------------------------------
+
+def tan_gwcs(ra=10.0, dec=-45.0, crpix=(48.0, 48.0), shape=(96, 96),
+             scale=constants.PIXEL_SCALE_ARCSEC / 3600.0):
+    """A north-up tangent-plane gwcs, detector -> world."""
+    import gwcs
+    from gwcs import coordinate_frames as cf
+    det = cf.Frame2D(name='detector', axes_order=(0, 1), unit=(u.pix, u.pix))
+    world = cf.CelestialFrame(reference_frame=coord.ICRS(), name='world',
+                              unit=(u.deg, u.deg))
+    transform = ((models.Shift(-crpix[0]) & models.Shift(-crpix[1]))
+                 | (models.Scale(-scale) & models.Scale(scale))
+                 | models.Pix2Sky_TAN()
+                 | models.RotateNative2Celestial(ra, dec, 180.0))
+    wcs = gwcs.WCS([(det, transform), (world, None)])
+    wcs.bounding_box = ((-0.5, shape[1] - 0.5), (-0.5, shape[0] - 0.5))
+    return wcs
+
+
+PIXAR_SR = float((constants.PIXEL_SCALE_ARCSEC * u.arcsec).to(u.rad).value ** 2)
+
+
+def write_exposure(directory, exposure, detector, sci, *, wcs=None, sigma=0.02,
+                   dq=None, filt='F087'):
+    """A canonical file with the cards the adapter and the chip read."""
+    path = os.path.join(str(directory), f'{VISIT}_{exposure:04d}_{detector}.fits')
+    sci = np.asarray(sci, dtype=np.float32)
+    var = np.full(sci.shape, sigma ** 2, dtype=np.float32)
+    rx.write_canonical(
+        path, sci=sci, err=np.sqrt(var), var_rnoise=var,
+        var_poisson=np.zeros_like(var),
+        dq=np.zeros(sci.shape, np.uint32) if dq is None else dq,
+        wcs=wcs if wcs is not None else tan_gwcs(shape=sci.shape),
+        primary_cards=[('TELESCOP', 'ROMAN', ''), ('INSTRUME', 'WFI', ''),
+                       ('DETECTOR', detector.upper(), ''), ('FILTER', filt, ''),
+                       ('EXP_TYPE', 'WFI_IMAGE', ''), ('PROGRAM', '00342', ''),
+                       ('XPOSURE', 294.0, ''), ('EFFEXPTM', 294.0, ''),
+                       ('EXPSTART', 61000.0, ''), ('EXPMID', 61000.002, ''),
+                       ('EXPEND', 61000.004, '')],
+        sci_cards=[('BUNIT', 'MJy/sr', ''), ('PHOTMJSR', 0.82, ''),
+                   ('PIXAR_SR', PIXAR_SR, ''), ('V2_REF', 0.0, ''),
+                   ('V3_REF', 0.0, ''), ('ROLL_REF', 0.0, '')])
+    return path
+
+
+# --- names -------------------------------------------------------------------
+
+def test_level2_name_and_canonical_name():
+    name = f'{VISIT}_0002_wfi11_f087_cal.asdf'
+    assert rx.parse_l2_name('/some/dir/' + name) == {
+        'exposure': f'{VISIT}_0002', 'program': '00342', 'detector': 'wfi11',
+        'filter': 'f087'}
+    assert rx.canonical_name(name) == f'{VISIT}_0002_wfi11.fits'
+    assert rx.parse_l2_name('jw01727001001_02101_00001_nrca1_rate.fits') is None
+    with pytest.raises(ValueError, match='not a Roman WFI Level 2'):
+        rx.canonical_name(f'{VISIT}_0002_wfi11_f087_wcs.asdf')
+
+
+def test_shared_code_reads_exposure_visit_and_program_from_the_name():
+    from campfire_pipeline.nircam.steps.outlier import _program_id
+
+    path = f'/x/{VISIT}_0002_wfi11.fits'
+    assert association.exposure_key(path) == f'{VISIT}_0002'
+    assert association.detector_of(path) == 'wfi11'
+    assert _program_id(path) == '00342'
+    assert _program_id('/x/jw01727001001_02101_00001_nrca1.fits') == '01727'
+
+
+# --- detector geometry and flags ----------------------------------------------
+
+def test_amplifier_columns_of_the_trimmed_image():
+    cols = constants.amp_columns()
+    widths = [c.stop - c.start for c in cols]
+    assert len(cols) == 32 and cols[0].start == 0 and cols[-1].stop == 4088
+    assert widths[0] == widths[-1] == 124 and set(widths[1:-1]) == {128}
+    assert all(a.stop == b.start for a, b in zip(cols[:-1], cols[1:]))
+    index = constants.amp_index()
+    assert index[0] == 0 and index[123] == 0 and index[124] == 1
+    assert index[-1] == 31
+    # a test array is cut into 32 equal strips
+    assert [c.stop - c.start for c in constants.amp_columns(64)] == [2] * 32
+
+
+def test_jwst_bit_values_match_the_package():
+    from jwst.datamodels import dqflags
+
+    for name, value in constants.JWST_DQ.items():
+        assert dqflags.pixel[name] == value, name
+
+
+def test_dq_remap_to_the_jwst_convention():
+    j = constants.JWST_DQ
+    roman = {name: np.uint32(1 << bit) for bit, name in constants.ROMAN_DQ.items()}
+    dq = np.array([0,
+                   roman['DO_NOT_USE'] | roman['SATURATED'],
+                   roman['GW_AFFECTED_DATA'],     # bit 4: JWST's OUTLIER
+                   roman['OUTLIER'],              # bit 7: JWST's CHARGELOSS
+                   roman['UNRELIABLE_ERROR'],     # no JWST counterpart
+                   roman['UNRELIABLE_RESET'],
+                   roman['REFERENCE_PIXEL'] | roman['HOT']], dtype=np.uint32)
+    out = constants.to_jwst_dq(dq)
+    assert out.dtype == np.uint32
+    assert list(out) == [0, j['DO_NOT_USE'] | j['SATURATED'], j['JUMP_DET'],
+                         j['OUTLIER'], j['OTHER_BAD_PIXEL'],
+                         j['OTHER_BAD_PIXEL'],
+                         j['REFERENCE_PIXEL'] | j['HOT']]
+    # every flag the two conventions share keeps its bit
+    for bit, name in constants.ROMAN_DQ.items():
+        if name in j and name not in ('OUTLIER',):
+            assert constants.to_jwst_dq(np.uint32(1 << bit)) == 1 << bit, name
+
+
+# --- field table and config ----------------------------------------------------
+
+FIELDS_TOML = """
+[deep]
+tangent_point = [10.01, -45.28]
+filters = ["f444w"]
+files = ["jw01180*"]
+
+[deep.romanwfi]
+filters = ["f087", "f158"]
+files = ["r0034201001001001001*"]
+skip = ["r0034201001001001001_0003_wfi13*"]
+
+[deep.romanwfi.bkg.striping]
+per_amp = true
+
+[deep.romanwfi.align]
+enabled = true
+absolute = "deep_gaia.ecsv"
+
+[deep.t1.55mas]
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
+
+[roman_only]
+tangent_point = [10.0, 2.0]
+
+[roman_only.romanwfi]
+filters = "f087"
+files = "r00342*"
+"""
+
+
+@pytest.fixture
+def fields_file(tmp_path):
+    p = tmp_path / 'fields.toml'
+    p.write_text(FIELDS_TOML)
+    return str(p)
+
+
+def test_roman_field_reads_its_sub_table(fields_file):
+    f = RomanField.load('deep', fields_file)
+    assert f.instrument == 'romanwfi'
+    assert f.filters == ['f087', 'f158']
+    assert f.files == ['r0034201001001001001*']
+    assert f.skip == ['r0034201001001001001_0003_wfi13*']
+    assert f.step_overrides['bkg'] == {'striping': {'per_amp': True}}
+    assert f.tangent_point == (10.01, -45.28)
+    assert list(f.tiles) == ['t1']
+
+
+def test_nircam_field_ignores_the_roman_table(fields_file):
+    f = Field.load('deep', fields_file)
+    assert f.instrument == 'nircam' and f.filters == ['f444w']
+    assert list(f.tiles) == ['t1']          # `romanwfi` is not a tile
+    assert f.step_overrides == {}
+
+
+def test_roman_only_field_and_missing_table(fields_file, tmp_path):
+    f = RomanField.load('roman_only', fields_file)
+    assert f.filters == ['f087'] and f.files == ['r00342*']
+    with pytest.raises(KeyError):
+        Field.load('roman_only', fields_file)
+    p = tmp_path / 'other.toml'
+    p.write_text('[x]\ntangent_point = [1, 2]\nfilters = ["f444w"]\n'
+                 'files = ["jw01180*"]\n')
+    with pytest.raises(ValueError, match=r'\[x\.romanwfi\]'):
+        RomanField.load('x', str(p))
+
+
+def test_a_jwst_glob_is_refused(tmp_path):
+    p = tmp_path / 'bad.toml'
+    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
+                 'filters = ["f087"]\nfiles = ["jw01180*"]\n')
+    with pytest.raises(ValueError):
+        RomanField.load('x', str(p))
+
+
+def test_workspace_and_raw_files(fields_file, tmp_path):
+    f = RomanField.load('deep', fields_file)
+    root = str(tmp_path / 'root')
+    f.setup_workspace(root)
+    assert f.raw_root == f'{root}/raw/romanwfi'
+    assert f.filter_dir('f087') == f'{root}/products/romanwfi/deep/f087'
+    assert f.filter_dir('f087', work=True) == (
+        f'{root}/products/romanwfi_work/deep/f087')
+    assert f.mask_dir == f'{root}/reference/romanwfi/deep/masks'
+    # one reference catalog per field, shared with NIRCam and MIRI
+    assert f.refcat_dir == f'{root}/reference/nircam/deep/astrom_cats'
+
+    raw = os.path.join(root, 'raw', 'romanwfi', '342', 'f087')
+    os.makedirs(raw)
+    names = [f'{VISIT}_0001_wfi12_f087_cal.asdf',
+             f'{VISIT}_0003_wfi13_f087_cal.asdf',      # on the skip list
+             f'{VISIT}_0001_wfi12_f087_wcs.asdf',      # not a Level 2 image
+             'r0034201001001001002_0001_wfi12_f087_cal.asdf']   # another visit
+    for name in names:
+        open(os.path.join(raw, name), 'w').close()
+    assert [os.path.basename(p) for p in f.get_l2_files('f087')] == names[:1]
+
+
+def test_step_config_routing(fields_file):
+    f = RomanField.load('deep', fields_file)
+    cfg = load_config()
+    b = get_nircam_step_config('bkg', cfg, f)
+    assert b['n_iterations'] == 2
+    assert b['striping']['per_amp'] is True          # the field's override
+    assert b['striping']['rows'] is True             # the Roman default
+    a = get_nircam_step_config('align', cfg, f)
+    assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
+    assert a['dva_repivot'] is False                 # [romanwfi.align]
+    assert a['psf_fwhm_by_filter']['f158'] == 1.6
+    assert 'tie_visits' in a                         # inherited from NIRCam's
+    r = get_nircam_step_config('resample', cfg, f)
+    assert r['pixel_scale'] == '55mas'
+    assert 'romanwfi' in r['mosaic_name']
+
+
+def test_align_is_off_unless_the_field_enables_it(fields_file):
+    from campfire_pipeline.roman import orchestrate
+
+    cfg = load_config()
+    assert orchestrate.align_enabled(RomanField.load('deep', fields_file), cfg)
+    assert not orchestrate.align_enabled(
+        RomanField.load('roman_only', fields_file), cfg)
+
+
+def test_keyset_order_and_stamp(tmp_path):
+    keys = cfp.ROMANWFI.keys
+    assert keys[:3] == ['CFP_ING', 'CFP_BKG', 'CFP_PREV']
+    assert keys.index('CFP_ALGN') < keys.index('CFP_OUT')
+    assert set(keys) <= set(cfp.ROMANWFI.comments)
+    card = cfp.format(keyset=cfp.ROMANWFI, CFP_ING='photmjsr=0.82')['CFP_ING']
+    assert card[0] == 'photmjsr=0.82'
+    # the whole card fits in 80 characters: astropy would truncate the comment
+    assert len(str(fits.Card('CFP_ING', 'photmjsr=0.82039 var_rnoise=derived',
+                             card[1]))) == 80
+    with pytest.raises(Exception):
+        cfp.format(CFP_ING='x')                      # not a NIRCam key
+
+
+# --- the canonical file and the adapter seam ----------------------------------
+
+def test_canonical_round_trip(tmp_path):
+    rng = np.random.default_rng(0)
+    sci = rng.normal(0.2, 0.02, (96, 96)).astype(np.float32)
+    path = write_exposure(tmp_path, 1, 'wfi12', sci)
+
+    with fits.open(path) as hdul:
+        assert [h.name for h in hdul] == ['PRIMARY', 'SCI', 'ERR', 'DQ',
+                                          'VAR_POISSON', 'VAR_RNOISE', 'GWCS']
+        assert hdul[0].header['CFINSTR'] == 'romanwfi'
+        assert hdul['SCI'].header['CTYPE1'].startswith('RA---TAN')
+        assert hdul['SCI'].header['S_REGION'].startswith('POLYGON ICRS ')
+        assert hdul['DQ'].data.dtype.kind == 'u'
+
+    with rx.Model(path) as model:
+        assert model.shape == (96, 96)
+        assert model.data.dtype.isnative and model.dq.dtype.isnative
+        np.testing.assert_array_equal(model.data, sci)
+        assert model.meta.instrument.filter == 'F087'
+        assert model.meta.photometry.conversion_megajanskys == 0.82
+        ra, dec = model.meta.wcs(48.0, 48.0)
+        assert (ra, dec) == pytest.approx((10.0, -45.0), abs=1e-9)
+        # the FITS approximation agrees with the gwcs
+        from astropy.wcs import WCS
+        fra, fdec = WCS(model.sci_header).all_pix2world(10.0, 80.0, 0)
+        gra, gdec = model.meta.wcs(10.0, 80.0)
+        assert (float(fra), float(fdec)) == pytest.approx((gra, gdec), abs=1e-7)
+        np.testing.assert_array_equal(model.var_flat, 0)   # absent: zeros
+
+
+def test_model_save_keeps_extensions_and_writes_a_new_wcs(tmp_path):
+    from campfire_pipeline.common.io import atomic_save
+
+    path = write_exposure(tmp_path, 1, 'wfi12', np.ones((96, 96)))
+    with rx.Model(path) as model:
+        model.data = model.data * 2
+        model.dq = model.dq | np.uint32(1)
+        atomic_save(model, path,
+                    header_updates=cfp.format(keyset=cfp.ROMANWFI,
+                                              CFP_BKG='level=1'),
+                    extra_hdus=[fits.ImageHDU(np.ones((96, 96), 'uint8'),
+                                              name='SRCMASK')])
+    assert cfp.has_step(path, 'CFP_BKG', keyset=cfp.ROMANWFI)
+
+    shifted = tan_gwcs(ra=10.001, shape=(96, 96))
+    with rx.Model(path) as model:
+        assert model.data[0, 0] == 2 and model.dq[0, 0] == 1
+        old_region = model.sci_header['S_REGION']
+        model.meta.wcs = shifted
+        rx.update_fits_wcsinfo(model)
+        assert model.meta.wcsinfo.s_region != old_region
+        atomic_save(model, path)
+    with fits.open(path) as hdul:
+        assert 'SRCMASK' in hdul                       # carried through
+        assert hdul[0].header['CFP_BKG'] == 'level=1'
+        from astropy.wcs import WCS
+        ra, _ = WCS(hdul['SCI'].header).all_pix2world(48.0, 48.0, 0)
+        assert float(ra) == pytest.approx(10.001, abs=1e-7)
+    assert rx.read_wcs(path)(48.0, 48.0)[0] == pytest.approx(10.001, abs=1e-9)
+
+
+def test_adapter_dispatch_leaves_jwst_files_alone(tmp_path):
+    roman = write_exposure(tmp_path, 1, 'wfi12', np.ones((96, 96)))
+    jwst_like = str(tmp_path / 'jw01727001001_02101_00001_nrca1.fits')
+    fits.PrimaryHDU().writeto(jwst_like)
+
+    assert seam.adapter_for(roman) is rx
+    assert seam.adapter_for(jwst_like) is None
+    assert seam.open_chips([jwst_like]) is None
+    assert seam.open_chips([]) is None
+
+    Model, update = seam.model_io(roman)
+    assert Model is rx.Model and update is rx.update_fits_wcsinfo
+    from jwst.assign_wcs.util import update_fits_wcsinfo
+    from jwst.datamodels import ImageModel
+    assert seam.model_io(jwst_like) == (ImageModel, update_fits_wcsinfo)
+
+    chip, = seam.open_chips([roman])
+    assert seam.is_chip(chip) and not seam.is_chip(object())
+    assert (chip.key, chip.exposure_id, chip.visit, chip.detector) == (
+        f'{VISIT}_0001_wfi12', f'{VISIT}_0001', VISIT, 'wfi12')
+    assert chip.filter == 'f087' and chip.shape == (96, 96)
+    assert chip.pixel_area_arcsec2 == pytest.approx(0.0121, rel=1e-6)
+
+
+def test_chip_good_pixels_follow_good_bits(tmp_path):
+    j = constants.JWST_DQ
+    dq = np.zeros((96, 96), np.uint32)
+    dq[0, 0] = j['DO_NOT_USE']
+    dq[0, 1] = j['SATURATED']
+    dq[0, 2] = j['JUMP_DET']
+    path = write_exposure(tmp_path, 1, 'wfi12', np.ones((96, 96)), dq=dq)
+    good = seam.open_chips([path])[0].load().good
+    assert not good[0, 0] and good[0, 1] and good[0, 2] and good[5, 5]
+    strict = seam.open_chips([path], good_bits='JUMP_DET')[0].load().good
+    assert not strict[0, 0] and not strict[0, 1] and strict[0, 2]
+
+
+# --- drizzle and the outlier pass on chips ------------------------------------
+
+def _dithered_chips(directory, n=3, sigma=0.02, seed=3):
+    """*n* exposures of one detector, dithered by a few pixels, of a flat sky
+    with one star; returns their paths."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[:96, :96]
+    paths = []
+    for i in range(n):
+        crpix = (48.0 + 2.3 * i, 48.0 - 1.7 * i)
+        star = 5.0 * np.exp(-0.5 * ((xx - crpix[0] - 10) ** 2
+                                    + (yy - crpix[1] + 6) ** 2) / 1.2 ** 2)
+        sci = 1.0 + star + rng.normal(0, sigma, (96, 96))
+        paths.append(write_exposure(directory, i + 1, 'wfi12', sci, sigma=sigma,
+                                    wcs=tan_gwcs(crpix=crpix, shape=(96, 96))))
+    return paths
+
+
+def test_chips_drizzle_onto_a_tile(tmp_path):
+    from campfire_pipeline.nircam.drizzle import drizzle_tile
+
+    paths = _dithered_chips(tmp_path)
+    out = str(tmp_path / 'mosaic_i2d.fits')
+    drizzle_tile(paths, out, crpix=(99.5, 99.5), crval=(10.0, -45.0),
+                 shape=(200, 200), rotation=0.0, pixel_scale=0.055)
+    with fits.open(out) as hdul:
+        names = {h.name for h in hdul}
+        assert {'SCI', 'ERR', 'WHT'} <= names
+        sci, err, wht = (hdul[n].data for n in ('SCI', 'ERR', 'WHT'))
+        header = hdul['SCI'].header
+        assert hdul[0].header['TELESCOP'] == 'ROMAN'
+    inner = np.zeros(sci.shape, bool)
+    inner[30:170, 30:170] = True
+    # surface brightness is conserved; the star sits at its sky position
+    star = np.hypot(*(np.indices(sci.shape) - np.array([87.5, 119.5])[:, None, None])) < 12
+    assert np.median(sci[inner & ~star]) == pytest.approx(1.0, abs=0.01)
+    peak = np.unravel_index(np.argmax(np.where(inner, sci, 0)), sci.shape)
+    assert peak == pytest.approx((87.5, 119.5), abs=1.5)
+    assert header['CRVAL1'] == pytest.approx(10.0)
+    # three inputs of sigma 0.02 at half the pixel scale: correlated, so the
+    # per-pixel error lies between the uncorrelated mean and a single input's
+    assert 0.02 / np.sqrt(3) * 0.9 < np.median(err[inner]) < 0.02 * 2.1
+    assert np.all(wht[inner] > 0)
+
+
+def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging.outlier import flag_visit_chips
+
+    paths = _dithered_chips(tmp_path, n=4)
+    with fits.open(paths[1], mode='update') as hdul:
+        hdul['SCI'].data[40:42, 60:63] += 3.0             # 150 sigma
+    flags_dir = str(tmp_path / 'work')
+    for p in paths:
+        flags.ensure(flags_dir, p)
+    chips = seam.open_chips(paths, flags_dir=flags_dir)
+    counts = flag_visit_chips(chips, paths, flags_dir, snr=(5.0, 4.0),
+                              scale=(1.2, 0.7))
+    assert set(counts) == set(paths)
+    hit = flags.read_plane(flags_dir, paths[1], 'OUT') != 0
+    assert hit[40:42, 60:63].all()
+    assert hit.sum() < 40                                  # the hit and its rim
+    for p in (paths[0], paths[2], paths[3]):
+        assert (flags.read_plane(flags_dir, p, 'OUT') != 0).mean() < 2e-3
+    assert flags.has_step(flags_dir, paths[1], 'CFP_OUT')
+    # the flags reach the next read of the chip
+    again = seam.open_chips(paths, flags_dir=flags_dir)[1].load().good
+    assert not again[40, 61] and again[10, 10]
+
+
+# --- readout pattern and the bkg step -----------------------------------------
+
+def _pattern_frame(n=512, seed=5):
+    """Sky + a row pattern common to the amplifiers + column levels +
+    amplifier offsets + white noise + compact sources; returns
+    ``(frame, row, column, pedestal, sources)``."""
+    rng = np.random.default_rng(seed)
+    row = np.cumsum(rng.normal(0, 0.002, n))
+    row -= np.median(row)
+    column = rng.normal(0, 0.003, n)
+    pedestal = np.zeros(n)
+    for cols in constants.amp_columns(n):
+        column[cols] -= np.median(column[cols])
+        pedestal[cols] = rng.normal(0, 0.005)
+    sources = np.zeros((n, n), bool)
+    for _ in range(n // 16):
+        cy, cx = rng.integers(8, n - 8, 2)
+        sources[cy - 2:cy + 3, cx - 2:cx + 3] = True
+    frame = (0.2 + row[:, None] + column[None, :] + pedestal[None, :]
+             + rng.normal(0, 0.02, (n, n)) + 2.0 * sources)
+    return frame, row, column, pedestal, sources
+
+
+def test_striping_separates_rows_and_columns():
+    frame, row, column, pedestal, sources = _pattern_frame()
+    data = frame - 0.2 - pedestal[None, :]
+    vcol, h = readout.striping(data, sources)
+    white = 1.2533 * 0.02 / np.sqrt(512)                 # error of a median
+    assert np.std(vcol[0] - column) < 1.5 * white
+    assert np.std(h[:, 0] - row) < 1.5 * white
+    assert np.median(h[:, 0]) == pytest.approx(0, abs=1e-12)
+    # each amplifier's columns have zero median: its level is the pedestal's
+    for cols in constants.amp_columns(512):
+        assert np.median(vcol[0, cols]) == pytest.approx(0, abs=1e-12)
+    # terms can be switched off
+    vcol0, h0 = readout.striping(data, sources, columns=False, rows=False)
+    assert not vcol0.any() and not h0.any()
+
+
+def test_rows_and_columns_with_too_few_pixels():
+    frame, row, column, pedestal, sources = _pattern_frame()
+    data = frame - 0.2 - pedestal[None, :] - column[None, :]
+    mask = sources.copy()
+    mask[100:103, 60:] = True          # three rows nearly all masked
+    mask[40:, 200] = True              # one column nearly all masked
+    h = readout.row_term(data, mask, min_pixels=400)[:, 0]
+    assert np.all(np.isfinite(h))
+    # interpolated from the neighbouring rows, not measured on 60 pixels
+    assert h[101] == pytest.approx(np.interp(101, [99, 103], [h[99], h[103]]))
+    vcol = readout.column_term(data + column[None, :], mask, min_pixels=200)
+    assert vcol[0, 200] == 0
+
+
+def test_per_amplifier_row_term():
+    rng = np.random.default_rng(2)
+    n = 1024
+    cols = constants.amp_columns(n)
+    drift = np.zeros((n, n))
+    t = np.linspace(0, 4 * np.pi, n)
+    for i, c in enumerate(cols):
+        drift[:, c] = (0.004 * np.sin(t + i))[:, None]
+    data = drift + rng.normal(0, 0.02, (n, n))
+    term = readout.amp_row_term(data, np.zeros((n, n), bool), smooth=33)
+    assert np.std(term - drift) < 0.3 * np.std(drift)
+    _, h = readout.striping(data, np.zeros((n, n), bool), per_amp=True,
+                            amp_smooth=33)
+    # with the common row term on top, whose noise is a row median's
+    assert np.std(h - drift) < 0.5 * np.std(drift)
+
+
+def _bkg_config(**over):
+    cfg = dict(load_config()['romanwfi']['bkg'])
+    cfg.update(over)
+    return cfg
+
+
+def test_reduce_frame_recovers_sky_and_pattern():
+    frame, row, column, pedestal, sources = _pattern_frame(n=512)
+    truth = 0.2 + row[:, None] + column[None, :] + pedestal[None, :]
+    err = np.full(frame.shape, 0.02, np.float32)
+    dq = np.zeros(frame.shape, np.uint32)
+    dq[:3] = constants.JWST_DQ['DO_NOT_USE']
+    comp = {}
+    correction, srcmask, good, resid, level = bkg.reduce_frame(
+        frame.astype(np.float32), err, dq, _bkg_config(), components_out=comp)
+    assert not good[:3].any() and good[3:].all()
+    assert srcmask[sources & good].mean() > 0.95
+    assert level == pytest.approx(0.2, abs=0.005)
+    d = (correction - truth)[good]
+    assert abs(np.median(d)) < 0.002
+    # what is left of the pattern is at the level white noise allows
+    left = np.where(good, correction - truth, np.nan)
+    white = 1.2533 * 0.02 / np.sqrt(512)
+    assert np.nanstd(np.nanmedian(left, axis=1)) < 2.5 * white
+    assert np.nanstd(np.nanmedian(left, axis=0)) < 2.5 * white
+    assert {'ped', 'vcol', 'h', 'b2d'} <= set(comp)
+    assert np.std(resid[good & ~srcmask]) == pytest.approx(0.02, rel=0.1)
+
+    # without the readout terms the pattern stays in the frame
+    off = _bkg_config(striping={'rows': False, 'columns': False})
+    c2 = bkg.reduce_frame(frame.astype(np.float32), err, dq, off)[0]
+    left2 = np.where(good, c2 - truth, np.nan)
+    assert np.nanstd(np.nanmedian(left2, axis=1)) > 5 * white
+
+
+def test_background_variance_comes_from_the_smooth_model():
+    rng = np.random.default_rng(9)
+    k, sky_level, read = 1.5e-3, 0.17, 3e-5
+    noise = rng.normal(0, 0.017, 20000)
+    sci = sky_level + noise
+    sci[:100] += 5.0                                  # sources
+    var_poisson = k * np.clip(sci, 0, None)           # as the Level 2 has it
+    sky = np.ones(sci.shape, bool)
+    sky[:100] = False
+    coefficient = bkg.poisson_coefficient(sci, var_poisson, sky)
+    assert coefficient == pytest.approx(k, rel=1e-3)
+    correction = np.full(sci.shape, sky_level)
+    var_bg, var_src = bkg.split_background_variance(
+        correction, np.full(sci.shape, read), var_poisson, coefficient)
+    # one value on blank sky: a weight that does not follow the pixel's noise
+    np.testing.assert_allclose(var_bg, read + k * sky_level, rtol=1e-3)
+    # the source's Poisson noise stays in the other term
+    np.testing.assert_allclose(var_src[:100], k * (sci[:100] - sky_level),
+                               rtol=1e-2)
+    assert np.all(var_src >= 0)
+    # nothing to measure it on
+    assert bkg.poisson_coefficient(sci, np.zeros_like(sci), sky) == 0.0
+    vb, vs = bkg.split_background_variance(correction, read, var_poisson, 0.0)
+    np.testing.assert_allclose(vb, read)
+    np.testing.assert_allclose(vs, var_poisson)
+
+
+def test_bkg_step_writes_the_background_limited_variance(tmp_path):
+    n = 1024
+    frame, row, column, pedestal, sources = _pattern_frame(n=n)
+    path = write_exposure(tmp_path, 1, 'wfi12', frame, sigma=0.02,
+                          wcs=tan_gwcs(shape=(n, n)))
+    # a Level 2 split: read noise a tenth of the sky's variance, the rest
+    # Poisson and proportional to the pixel's signal
+    k = 0.9 * 0.02 ** 2 / 0.2
+    with fits.open(path, mode='update') as hdul:
+        hdul['VAR_RNOISE'].data[:] = 0.1 * 0.02 ** 2
+        hdul['VAR_POISSON'].data[:] = k * np.clip(hdul['SCI'].data, 0, None)
+        hdul['ERR'].data[:] = np.sqrt(hdul['VAR_RNOISE'].data
+                                      + hdul['VAR_POISSON'].data)
+    f = type('F', (), {'name': 'deep'})()
+    bkg.bkg_step(path, f, _bkg_config())
+    assert cfp.has_step(path, 'CFP_BKG', keyset=cfp.ROMANWFI)
+    with fits.open(path) as hdul:
+        assert 'SRCMASK' in hdul
+        sci = hdul['SCI'].data
+        src = hdul['SRCMASK'].data.astype(bool)
+        vr, vp, err = (hdul[k].data for k in ('VAR_RNOISE', 'VAR_POISSON', 'ERR'))
+        assert hdul[0].header['VARRSRC'] == 'background'
+        assert hdul['SCI'].header['BKGLEVEL'] == pytest.approx(0.2, abs=0.005)
+    sky = ~src
+    assert np.median(sci[sky]) == pytest.approx(0, abs=0.002)
+    # on blank sky VAR_RNOISE is the whole variance, matches the scatter, and
+    # does not follow the pixel's own noise
+    assert np.median(vr[sky]) == pytest.approx(np.var(sci[sky]), rel=0.2)
+    assert abs(np.corrcoef(vr[sky], sci[sky])[0, 1]) < 0.05
+    assert np.median(vp[sky]) < 0.1 * np.median(vr[sky])
+    # on a source the source's Poisson noise is in VAR_POISSON
+    core = sources & (sci > 1.0)
+    assert np.median(vp[core]) > 5 * np.median(vr[core])
+    np.testing.assert_allclose(err ** 2, vr + vp, rtol=1e-4)
+    # a second call is a no-op
+    before = os.path.getmtime(path)
+    bkg.bkg_step(path, f, _bkg_config())
+    assert os.path.getmtime(path) == before
+
+
+# --- ingest -------------------------------------------------------------------
+
+def test_split_variance():
+    rng = np.random.default_rng(4)
+    vp = rng.uniform(1.0, 2.0, (50, 50)).astype(np.float16)
+    vr_true = 0.25
+    err = np.sqrt(vp.astype(np.float32) + vr_true).astype(np.float16)
+    err[0, 0] = np.sqrt(vp[0, 0]) * 0.9          # err^2 < var_poisson
+    err[0, 1] = np.nan
+    vr, level = ingest.split_variance(err, vp)
+    assert level == pytest.approx(vr_true, rel=0.02)
+    assert vr[0, 0] == pytest.approx(level) and vr[0, 1] == pytest.approx(level)
+    assert vr.min() >= 0.5 * level
+    assert np.median(vr) == pytest.approx(vr_true, rel=0.02)
+    with pytest.raises(ValueError):
+        ingest.split_variance(np.zeros((4, 4), np.float16),
+                              np.ones((4, 4), np.float16))
+
+
+def _write_level2(path, *, with_rnoise=False):
+    """A Level 2 file as a plain ASDF tree (what ``asdf`` hands back without
+    ``roman_datamodels``)."""
+    import asdf
+
+    rng = np.random.default_rng(6)
+    n = 64
+    data = rng.normal(0.25, 0.02, (n, n)).astype(np.float32)
+    data[3, 4] = np.nan
+    vp = np.full((n, n), 3e-4, np.float16)
+    err = np.sqrt(vp.astype(np.float32) + 1e-4).astype(np.float16)
+    dq = np.zeros((n, n), np.uint32)
+    dq[0, 0] = 1 << 4                  # Roman GW_AFFECTED_DATA
+    t0 = Time('2027-01-01T00:00:00', scale='utc')
+    tree = {'roman': {
+        'data': data, 'err': err, 'var_poisson': vp, 'dq': dq,
+        'meta': {
+            'calibration_software_version': '0.22.0',
+            'photometry': {'conversion_megajanskys': 0.8, 'pixel_area': PIXAR_SR},
+            'wcs': tan_gwcs(shape=(n, n), crpix=(32.0, 32.0)),
+            'wcsinfo': {'v2_ref': 100.0, 'v3_ref': -200.0, 'roll_ref': 30.0,
+                        'ra_ref': 10.0, 'dec_ref': -45.0, 'v3yangle': -60.0,
+                        'vparity': -1},
+            'exposure': {'start_time': t0, 'mid_time': t0 + 147 * u.s,
+                         'end_time': t0 + 294 * u.s, 'exposure_time': 294.0,
+                         'effective_exposure_time': 290.0, 'nresultants': 8,
+                         'ma_table_number': 1005, 'type': 'WFI_IMAGE'},
+            'observation': {'program': 342, 'visit_id': VISIT[1:],
+                            'exposure': 2},
+            'instrument': {'detector': 'WFI11', 'optical_element': 'F087'},
+            'cal_step': {'tweakreg': 'COMPLETE'},
+            'ref_file': {'crds': {'context': 'roman_0061.pmap'}},
+            'velocity_aberration': {'scale_factor': 1.00002},
+        }}}
+    if with_rnoise:
+        tree['roman']['var_rnoise'] = np.full((n, n), 2e-4, np.float16)
+    asdf.AsdfFile(tree).write_to(path)
+    return data, err, vp
+
+
+def test_ingest_converts_a_level2_file(tmp_path):
+    l2 = str(tmp_path / f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    data, err, vp = _write_level2(l2)
+    out = str(tmp_path / rx.canonical_name(l2))
+    summary = ingest.convert(l2, out, reduction_version='abc1234')
+    assert summary == 'photmjsr=0.8 var_rnoise=derived'
+
+    assert seam.adapter_for(out) is rx
+    with fits.open(out) as hdul:
+        p, s = hdul[0].header, hdul['SCI'].header
+        assert (p['TELESCOP'], p['DETECTOR'], p['FILTER']) == ('ROMAN', 'WFI11',
+                                                               'F087')
+        assert p['L2FILE'] == os.path.basename(l2)
+        assert p['EXPOSURE'] == 2 and p['TWEAKREG'] == 'COMPLETE'
+        assert p['XPOSURE'] == 290.0 and p['EFFEXPTM'] == 294.0
+        assert p['DATE-OBS'] == '2027-01-01'
+        assert p['EXPEND'] - p['EXPSTART'] == pytest.approx(294 / 86400, rel=1e-6)
+        assert p['VARRSRC'] == 'derived' and p['CMPFRVER'] == 'abc1234'
+        assert s['BUNIT'] == 'MJy/sr' and s['PHOTMJSR'] == 0.8
+        assert s['PIXAR_A2'] == pytest.approx(0.0121, rel=1e-6)
+        assert (s['V2_REF'], s['V3_REF'], s['ROLL_REF']) == (100.0, -200.0, 30.0)
+        sci, dq = hdul['SCI'].data, hdul['DQ'].data
+        ok = np.isfinite(data)
+        np.testing.assert_allclose(sci[ok], 0.8 * data[ok], rtol=1e-6)
+        # a non-finite pixel is zeroed and flagged
+        assert sci[3, 4] == 0 and dq[3, 4] & 1
+        assert dq[0, 0] == constants.JWST_DQ['JUMP_DET']
+        np.testing.assert_allclose(hdul['VAR_POISSON'].data,
+                                   0.64 * vp.astype(np.float32), rtol=1e-6)
+        np.testing.assert_allclose(hdul['VAR_RNOISE'].data, 0.64 * 1e-4,
+                                   rtol=0.05)
+        np.testing.assert_allclose(hdul['ERR'].data[ok],
+                                   0.8 * err.astype(np.float32)[ok], rtol=1e-6)
+    assert rx.read_wcs(out)(32.0, 32.0) == pytest.approx((10.0, -45.0), abs=1e-9)
+
+
+def test_ingest_uses_the_level2_read_noise_when_present(tmp_path):
+    l2 = str(tmp_path / f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    _write_level2(l2, with_rnoise=True)
+    out = str(tmp_path / rx.canonical_name(l2))
+    assert ingest.convert(l2, out).endswith('var_rnoise=l2')
+    np.testing.assert_allclose(fits.getdata(out, 'VAR_RNOISE'), 0.64 * 2e-4,
+                               rtol=1e-3)
+
+
+def test_ingest_refuses_a_file_without_photometry(tmp_path):
+    import asdf
+
+    l2 = str(tmp_path / f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    _write_level2(l2)
+    with asdf.open(l2) as af:
+        tree = {'roman': dict(af['roman'])}
+        tree['roman']['meta'] = dict(tree['roman']['meta'])
+        tree['roman']['meta']['photometry'] = {'conversion_megajanskys': None,
+                                               'pixel_area': None}
+        other = str(tmp_path / f'{VISIT}_0003_wfi11_f087_cal.asdf')
+        asdf.AsdfFile(tree).write_to(other)
+    with pytest.raises(ValueError, match='photometric conversion'):
+        ingest.convert(other, str(tmp_path / 'x.fits'))
+
+
+# --- fetch --------------------------------------------------------------------
+
+SIDECAR = b"""#ASDF 1.0.0
+%YAML 1.1
+--- !core/asdf-1.1.0
+roman:
+  meta:
+    wcsinfo:
+      s_region: POLYGON ICRS  10.000000 -45.300000 10.130000 -45.300000 10.130000
+        -45.180000 10.000000 -45.180000
+      v2_ref: 1.0
+"""
+
+
+def test_sidecar_footprint_reads_a_folded_yaml_string():
+    assert fetch.sidecar_footprint(SIDECAR) == [
+        (10.0, -45.3), (10.13, -45.3), (10.13, -45.18), (10.0, -45.18)]
+    quoted = SIDECAR.replace(b'POLYGON ICRS  10.000000', b"'POLYGON ICRS 10.0")
+    assert fetch.sidecar_footprint(quoted)[0] == (10.0, -45.3)
+    assert fetch.sidecar_footprint(b'no footprint here') is None
+    assert fetch.sidecar_footprint(b's_region: POLYGON ICRS 1 2 3') is None
+
+
+def test_select_by_glob_filter_and_footprint(fields_file):
+    f = RomanField.load('deep', fields_file)      # tile t1 at (10.01, -45.28)
+    base = 'roman/sims/r00342/l2/'
+    far = SIDECAR.replace(b'10.', b'20.')
+    keys = [(base + f'{VISIT}_0001_wfi12_f087_cal.asdf', 100),
+            (base + f'{VISIT}_0001_wfi12_f087_wcs.asdf', 1),
+            (base + f'{VISIT}_0001_wfi01_f087_cal.asdf', 100),    # off the tile
+            (base + f'{VISIT}_0001_wfi01_f087_wcs.asdf', 1),
+            (base + f'{VISIT}_0001_wfi05_f087_cal.asdf', 100),    # no sidecar
+            (base + f'{VISIT}_0003_wfi13_f087_cal.asdf', 100),    # skip list
+            (base + f'{VISIT}_0001_wfi12_f213_cal.asdf', 100),    # other filter
+            (base + 'r0034201001001001002_0001_wfi12_f087_cal.asdf', 100)]
+    asked = []
+
+    def read_head(bucket, key):
+        asked.append(key)
+        if 'wfi01' in key:
+            return far
+        if 'wfi05' in key:
+            return b'unreadable'
+        return SIDECAR
+
+    got = fetch.select(keys, f, bucket='b', n_threads=1, read_head=read_head)
+    assert [(os.path.basename(k), filt, pid) for k, _, filt, pid in got] == [
+        (f'{VISIT}_0001_wfi12_f087_cal.asdf', 'f087', '342'),
+        # a footprint that cannot be read keeps the file
+        (f'{VISIT}_0001_wfi05_f087_cal.asdf', 'f087', '342')]
+    # the sidecar is read where there is one, else the head of the file
+    assert base + f'{VISIT}_0001_wfi12_f087_wcs.asdf' in asked
+    assert base + f'{VISIT}_0001_wfi05_f087_cal.asdf' in asked
+    assert len(asked) == 3
