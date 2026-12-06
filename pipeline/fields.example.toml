@@ -166,3 +166,20 @@
         #     # a filter that takes another filter's per-visit corrections
         #     [example_cosmos.miri.align.borrow]
         #         f2550w = "f770w"
+
+
+    # Roman WFI imaging of the same field (cfpipe romanwfi), from Level 2
+    # exposures. Filters, files and step overrides sit under `romanwfi`; the
+    # tangent point and tiles above are shared (add a 55mas tile for it).
+    [example_cosmos.romanwfi]
+        filters = ['f087', 'f158']
+        files = ['r0034201001001001001*']
+        # skip = ['r0034201001001001001_0003_wfi13*']
+
+        # The Level 2 WCS is used as delivered unless align is enabled.
+        # [example_cosmos.romanwfi.align]
+        #     enabled = true
+        #     absolute = "example_cosmos_gaia.ecsv"
+
+        # [example_cosmos.romanwfi.bkg.striping]
+        #     per_amp = true

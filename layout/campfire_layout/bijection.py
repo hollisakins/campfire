@@ -170,17 +170,19 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(".fits"):
                 return ParsedKey("nircam_exposure", scope, fname)
 
-    if tree == "products" and len(seg) == 5 and seg[1] == "miri":
-        # the NIRCam filter-directory dispatch, under the MIRI product names
+    if tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi"):
+        # the NIRCam filter-directory dispatch, under the instrument's product names
+        inst = seg[1]
         fname = seg[4]
         scope = Scope(field=seg[2], filt=seg[3])
         ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
         if ptype:
-            return ParsedKey("miri_" + ptype.removeprefix("nircam_"), scope, fname)
+            return ParsedKey(f"{inst}_" + ptype.removeprefix("nircam_"), scope, fname)
         if fname.startswith("mosaic"):
-            return ParsedKey("miri_mosaic", scope, _plain_filename("miri_mosaic", fname))
+            return ParsedKey(f"{inst}_mosaic", scope,
+                             _plain_filename(f"{inst}_mosaic", fname))
         if fname.endswith(".fits"):
-            return ParsedKey("miri_exposure", scope, fname)
+            return ParsedKey(f"{inst}_exposure", scope, fname)
 
     if tree == "reference" and len(seg) >= 4 and seg[1] == "nirspec":
         obs = seg[2]
@@ -216,6 +218,10 @@ def parse_relpath(relpath: str) -> ParsedKey:
         if seg[3] == "superbg":
             return ParsedKey("miri_superbg", Scope(field=seg[2]), seg[-1])
 
+    if tree == "reference" and len(seg) >= 5 and seg[1] == "romanwfi":
+        if seg[3] == "masks":
+            return ParsedKey("romanwfi_mask", Scope(field=seg[2]), seg[-1])
+
     if tree == "tiles" and len(seg) == 6 and seg[5].endswith(".png"):
         return ParsedKey(
             "tile",
@@ -230,6 +236,8 @@ def parse_relpath(relpath: str) -> ParsedKey:
         return ParsedKey("raw_nircam", Scope(pid=seg[2], filt=seg[3]), seg[-1])
     if tree == "raw" and len(seg) >= 5 and seg[1] == "miri":
         return ParsedKey("raw_miri", Scope(pid=seg[2], filt=seg[3]), seg[-1])
+    if tree == "raw" and len(seg) >= 5 and seg[1] == "romanwfi":
+        return ParsedKey("raw_romanwfi", Scope(pid=seg[2], filt=seg[3]), seg[-1])
 
     raise LayoutError(f"unrecognized relpath '{relpath}'")
 

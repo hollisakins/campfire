@@ -578,6 +578,77 @@ def _prepare_drizzle_input(crf_file, output_wcs, out_shape, *,
     }
 
 
+def _prepare_chip_input(chip, grid, out_shape, *, weight_type):
+    """``_prepare_drizzle_input`` for a :class:`~campfire_pipeline.imaging.exposure.Chip`
+    on a :class:`~campfire_pipeline.imaging.grid.TileGrid`.
+
+    Returns the same dict as the JWST route (or ``None`` when the chip does
+    not overlap the tile), so everything downstream (the accumulators, the
+    variance pass, the exposure maps) is shared code.
+
+    Differences from the JWST route, all on the instrument side of the seam:
+    the pixel map goes through ``chip.pixel_to_world`` and the grid's FITS WCS;
+    the weight comes from :func:`exposure.chip_weight` (zero, not one, where the
+    variance is unusable); the whole frame is drizzled (no gwcs bounding box
+    to trim to); and the combine flags (``flags_dir``) were applied when the
+    chip was opened (:func:`exposure.open_chips`).
+    """
+    from campfire_pipeline.imaging.exposure import chip_weight
+
+    # The chip's outline first: a chip that misses the tile costs neither a
+    # read nor a full pixel map.
+    ny_c, nx_c = chip.shape
+    t = np.linspace(0.0, 1.0, 17)
+    ex = np.concatenate([t * (nx_c - 1), np.full(17, nx_c - 1.0),
+                         t * (nx_c - 1), np.zeros(17)])
+    ey = np.concatenate([np.zeros(17), t * (ny_c - 1),
+                         np.full(17, ny_c - 1.0), t * (ny_c - 1)])
+    ox, oy = grid.world_to_pixel(*chip.pixel_to_world(ex, ey))
+    if not (np.isfinite(ox).all() and np.isfinite(oy).all()):
+        return None
+    if (ox.max() < -1 or oy.max() < -1
+            or ox.min() > out_shape[1] or oy.min() > out_shape[0]):
+        return None
+
+    arrays = chip.load()
+    data = np.asarray(arrays.sci, dtype=np.float32)
+    in_ny, in_nx = in_shape = data.shape
+
+    iy, ix = np.indices(in_shape, dtype=np.float64)
+    ra, dec = chip.pixel_to_world(ix, iy)
+    out_x, out_y = grid.world_to_pixel(ra, dec)
+    pixmap = np.empty((in_ny, in_nx, 2), dtype=np.float64)
+    pixmap[..., 0] = out_x
+    pixmap[..., 1] = out_y
+
+    bbox = _output_bbox_in_tile(pixmap, out_shape)
+    if bbox is None:
+        return None
+    sly, slx = bbox
+
+    exptime = float(chip.exptime)
+    weight = chip_weight(arrays, weight_type, exptime=exptime)
+    var_total, var_weight = _sanitize_variance(
+        np.asarray(arrays.var_rnoise, dtype=np.float32),
+        np.asarray(arrays.var_poisson, dtype=np.float32),
+        np.asarray(arrays.var_flat, dtype=np.float32),
+        weight,
+    )
+    with np.errstate(invalid='ignore'):
+        err = np.sqrt(var_total).astype(np.float32)
+
+    return {
+        'data': data, 'err': err,
+        'var_total': var_total, 'weight': weight, 'var_weight': var_weight,
+        'pixmap': pixmap, 'exptime': exptime, 'xposure': float(chip.xposure),
+        'xmin': 0, 'xmax': in_nx - 1, 'ymin': 0, 'ymax': in_ny - 1,
+        'in_shape': in_shape, 'input_gwcs': None,
+        'input_pixelarea_a2': float(chip.pixel_area_arcsec2),
+        'sly': sly, 'slx': slx,
+        'bbox_shape': (sly.stop - sly.start, slx.stop - slx.start),
+    }
+
+
 def _add_image_kwargs(prep, pixfrac):
     """Common kwargs for `Drizzle.add_image` from a `_prepare_drizzle_input` dict."""
     return dict(
@@ -641,12 +712,24 @@ def drizzle_tile(
 
     log(f"  campfire drizzle: {n_inputs} inputs into {nx}x{ny} tile")
 
-    output_wcs = _build_output_wcs(
-        crf_files, crpix, crval, shape, rotation, pixel_scale,
-    )
+    # Two kinds of input share everything below except how an input is read
+    # and how the result is written: JWST datamodel files (NIRCam, MIRI;
+    # ``chips`` is None) and files of an instrument with an exposure adapter
+    # (``imaging/exposure.py``), read as Chip objects onto a plain FITS grid.
+    from campfire_pipeline.imaging.exposure import open_chips
+    chips = open_chips(crf_files, flags_dir=flags_dir, good_bits=good_bits)
+    if chips is not None:
+        from campfire_pipeline.imaging.grid import TileGrid
+        output_wcs = TileGrid(crval=tuple(crval), crpix=tuple(crpix),
+                              shape=(nx, ny), rotation=rotation,
+                              pixel_scale=pixel_scale)
+    else:
+        output_wcs = _build_output_wcs(
+            crf_files, crpix, crval, shape, rotation, pixel_scale,
+        )
 
     blender = None
-    if blendheaders:
+    if blendheaders and chips is None:
         from jwst.model_blender.blender import ModelBlender
         # Pixel area and WCS are recomputed for the output grid in
         # _apply_output_metadata / update_fits_wcsinfo, so they must not be
@@ -708,17 +791,24 @@ def drizzle_tile(
 
     skipped = 0
     input_pixelarea_a2 = None
+    used_chips = []
     for i, crf_file in enumerate(crf_files, start=1):
         basename = os.path.basename(crf_file)
-        prep = _prepare_drizzle_input(
-            crf_file, output_wcs, out_shape,
-            weight_type=weight_type, good_bits=good_bits, blender=blender,
-            flags_dir=flags_dir,
-        )
+        if chips is not None:
+            prep = _prepare_chip_input(chips[i - 1], output_wcs, out_shape,
+                                       weight_type=weight_type)
+        else:
+            prep = _prepare_drizzle_input(
+                crf_file, output_wcs, out_shape,
+                weight_type=weight_type, good_bits=good_bits, blender=blender,
+                flags_dir=flags_dir,
+            )
         if prep is None:
             skipped += 1
             log(f"  [{i}/{n_inputs}] {basename}: no tile overlap, skipping")
             continue
+        if chips is not None:
+            used_chips.append(chips[i - 1])
 
         if input_pixelarea_a2 is None:
             input_pixelarea_a2 = prep['input_pixelarea_a2']
@@ -768,6 +858,25 @@ def drizzle_tile(
     pixel_scale_ratio = None
     if input_pixelarea_a2:
         pixel_scale_ratio = float(pixel_scale) / float(np.sqrt(input_pixelarea_a2))
+
+    if chips is not None:
+        from campfire_pipeline.imaging.mosaic_io import write_mosaic_fits
+        write_mosaic_fits(
+            output_path,
+            sci=outsci, err=outerr, wht=outwht, ctx=outctx,
+            grid=output_wcs, chips=used_chips,
+            reduction_version=reduction_version,
+            exptime=total_exptime,
+            pixfrac=pixfrac, kernel=kernel, weight_type=weight_type,
+            n_pointings=contributing if contributing > 0 else None,
+            pixel_scale_ratio=pixel_scale_ratio,
+            compress_context=compress_context,
+            exp_planes=(outexpt, outnexp), exp_inputs=contributing,
+            exp_used=exp_used,
+        )
+        log(f"  wrote {os.path.basename(output_path)} "
+            f"({contributing} contributing chips)")
+        return
 
     _write_i2d_fits(
         output_path,
@@ -842,13 +951,20 @@ def drizzle_tile_singles(
     """
     from drizzle.resample import Drizzle
 
+    from campfire_pipeline.imaging.exposure import is_chip
+
     skipped = 0
     for crf_file in crf_files:
-        prep = _prepare_drizzle_input(
-            crf_file, output_wcs, out_shape,
-            weight_type=weight_type, good_bits=good_bits,
-            flags_dir=flags_dir,
-        )
+        if is_chip(crf_file):
+            # ``output_wcs`` is then a TileGrid (``imaging/outlier.py``)
+            prep = _prepare_chip_input(crf_file, output_wcs, out_shape,
+                                       weight_type=weight_type)
+        else:
+            prep = _prepare_drizzle_input(
+                crf_file, output_wcs, out_shape,
+                weight_type=weight_type, good_bits=good_bits,
+                flags_dir=flags_dir,
+            )
         if prep is None:
             skipped += 1
             continue
