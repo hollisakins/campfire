@@ -14,6 +14,12 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   and commit both together. `ops/scripts/deploy-dev.sh` applies them to staging
   (a nightly copy of production's database) when the PR merges to `dev`, and
   `ops/scripts/deploy.sh` to production when the release reaches `main`.
+- **Generate a branch's migrations last**, just before the PR merges: merge
+  `dev`, delete the branch's generated migrations and regenerate them from the
+  merged schema files (re-stamp hand-written ones). Each must sort after the
+  newest migration on `dev` (CI checks; `db push` refuses an older one), and a
+  regenerated function body then carries every merged change instead of
+  reverting another branch's.
 - Every new migration starts with exactly these two lines (CI checks the first two
   non-comment lines):
   ```sql
