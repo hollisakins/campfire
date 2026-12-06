@@ -59,6 +59,13 @@ from the release store. Moves the client version and possibly the API floor, whi
 **Stage 10 (docs and cleanup)** and **stage 11 (readiness rehearsal, then the first real
 release)** are as in section 3. Stage 10 deletes these three documents.
 
+**Review still owed, before the first real release.** The PR was too large for the GitHub
+reviewers; it had two local rounds instead. Those read everything that takes effect on merge,
+but not, closely, the release-only SQL: the bodies of `dr_freeze_job`, `dr_export_rows` and
+`dr_enqueue_freeze`, and the pool and retirement decisions (`dr_member_pool`, `dr_bytes_mark`,
+`dr_retire_archive_plan`, the archive collection functions). Review them at the start of
+stage 8, which reworks freeze and publish anyway.
+
 **Small leftovers, none blocking:**
 
 - A field release that drops an instrument its previous release had: printed by the CLI, not
