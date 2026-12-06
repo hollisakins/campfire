@@ -636,9 +636,6 @@ def resolve_selections(args, state):
             sel["fitsgl"] = args.fitsgl
         elif "fitsgl" in state:
             sel["fitsgl"] = state["fitsgl"]
-        # 'git' was the mode's name while fitsgl came from a git URL.
-        if sel.get("fitsgl") == "git":
-            sel["fitsgl"] = "pypi"
         elif interactive():
             default = "sibling" if sibling else "skip"
             Ui.say("\nFitsGL producer (map/cutout tile deploys):")
@@ -653,6 +650,9 @@ def resolve_selections(args, state):
                     break
         else:
             sel["fitsgl"] = "sibling" if sibling else "skip"
+        # 'git' was the mode's name while fitsgl came from a git URL.
+        if sel["fitsgl"] == "git":
+            sel["fitsgl"] = "pypi"
         if sel["fitsgl"] == "sibling" and not sibling:
             raise InstallError("fitsgl mode 'sibling' but ../fitsgl/fitsgl-py not "
                                "found — clone https://github.com/hollisakins/fitsgl "
