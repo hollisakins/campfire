@@ -3,6 +3,7 @@ import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { authenticateApiRequest } from '@/lib/api-auth';
+import { drPagesMode } from '@/lib/dr-pages';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 import {
@@ -15,14 +16,16 @@ import {
 } from '@/lib/server/dr-exports';
 
 /**
- * GET /api/v1/dr/<tag>/files   (bearer; `campfire pull spec --dr`)
+ * GET /api/v1/dr/<tag>/files   (`campfire pull spec --dr`)
  *
- * The export files of a data release this caller may read, with presigned
- * urls: per-program files within the caller's accessible programs, and the
- * field-level manifest files (nircam/<field>, photometry/<field>/<catalog>)
- * for every account. A client merges the files of one stream into one table
- * (P5). A release is visible once published, or in any state to admins
- * (the shadow run). Link accounts are refused by authenticateApiRequest.
+ * The export files of a data release, with presigned urls: the `public` file
+ * of each table and the field-level file lists (`fileVisible`). They are the
+ * same for every caller, so where the release pages are public
+ * (NEXT_PUBLIC_DR_PAGES=public) a request with no Authorization header is
+ * answered too, as a reader. A credential that is sent must be valid: a bad
+ * key or a link account (refused by authenticateApiRequest) is 401, never
+ * quietly anonymous. A release is visible once published, or in any state to
+ * admins (the shadow run).
  *
  * Response:
  * {
@@ -31,7 +34,10 @@ import {
  *   complete: boolean,            // every ledger file is ready
  *   programs: { slug: { is_public, spectra, cfpipe_versions, crds_contexts } },  // the roster this
  *                                 // caller may see: public programs + their own (P5-3, `campfire cite`)
- *   files: [{ stream, scope, sha256, size, rows, url }]   // scope: program slug or component
+ *   files: [{ stream, scope, sha256, size, rows, url, covered_by_public? }]
+ *                                 // scope: program slug, component, or `public` (the programs public at
+ *                                 // the freeze, one file per table); covered_by_public marks a program
+ *                                 // file whose rows the public file already holds
  * }
  */
 
@@ -42,10 +48,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
   // Live-only by contract (P6c-2): a `dr` parameter is refused, not ignored.
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
-  const principal = await authenticateApiRequest(request);
-  if (!principal) {
+  const anonymous = !request.headers.get('authorization') && drPagesMode() === 'public';
+  const principal = anonymous ? null : await authenticateApiRequest(request);
+  if (!anonymous && !principal) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });
   }
+  const isAdmin = principal?.access.isAdmin ?? false;
   const { tag } = await context.params;
   if (!TAG_RE.test(tag)) {
     return NextResponse.json({ error: 'invalid_tag' }, { status: 400 });
@@ -56,19 +64,18 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
     const supabase = createServiceClient();
     const release = await fetchRelease(supabase, tag);
     // Unknown and not-yet-visible look the same to a reader.
-    if (!release || !releaseVisible(release, principal.access.isAdmin)) {
+    if (!release || !releaseVisible(release, isAdmin)) {
       return NextResponse.json({ error: 'not_found' }, { status: 404, headers: noStore });
     }
 
-    const accessible = new Set(principal.access.accessibleSlugs);
     const open = openComponentScopes(release.components);
     const [ledger, programs] = await Promise.all([
       fetchLedger(supabase, tag),
-      fetchProgramRoster(supabase, tag, principal.access.accessibleSlugs),
+      fetchProgramRoster(supabase, tag),
     ]);
     const complete = ledger.length > 0 && ledger.every((r) => r.state === 'ready');
     const held = ledger.filter(
-      (r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, accessible, open),
+      (r) => r.state === 'ready' && r.storage_key && fileVisible(r.stream, r.partition, open),
     );
 
     const client = getS3ClientForBackend('osn');
@@ -91,6 +98,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
     return NextResponse.json(
       {
         tag: release.tag,
+        scope: release.scope ?? null,
+        field: release.field ?? null,
+        version_label: release.version_label ?? null,
         state: release.state,
         format_version: release.dr_format_version,
         components: release.components,
@@ -98,6 +108,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
         frozen_at: release.frozen_at,
         published_at: release.published_at,
         doi: release.doi,
+        // who the release is cited as, in order (`campfire cite`)
+        authors: release.authors ?? null,
         notes: release.notes,
         known_issues: release.known_issues,
         complete,

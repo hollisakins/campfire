@@ -114,7 +114,12 @@ def test_plan_lists_every_product_including_mosaics(fake_field):
         'Layout plots': 1,
         'Mosaics (FITS)': 4,
         'Mosaic thumbnails (PNG)': 2,
+        'Alignment catalogs': 0,
     }
+    # manifests are planned apart from the file groups (sent with their mosaics)
+    manifest_keys = {t.r2_key for t, _ in plan.manifest_pairs}
+    assert not manifest_keys & {t.r2_key for t in plan.upload_tasks}
+    assert all(keys <= plan.mosaic_keys for _, keys in plan.manifest_pairs)
     assert len(plan.records) == 4
     assert all(r['png_path'] and r['full_png_path'] for r in plan.records)
     assert plan.cfpipe_version == '1.0.0'
@@ -339,3 +344,292 @@ def test_live_run_is_one_upload_pass(fake_field, remote_stubs, monkeypatch, caps
     assert 'Deployment #700 opened' in out
     assert 'files:    17 uploaded' in out and '3 already in the cloud' in out
     assert f"{len(images)} mosaic index rows" in out
+
+
+# ---------------------------------------------------------------------------
+# Mosaic manifests: sent after their mosaics, on what actually landed
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('fails', [None, 'mosaic', 'manifest', 'partial-tree'])
+def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
+    # 'partial-tree': everything lands, but the cloud holds a mosaic this
+    # machine does not (a checkout with every filter and some of the tiles)
+    cloud_only = ({'data/products/nircam/demo/f444w/mosaic_nircam_f444w_demo_30mas_t9_sci.fits.gz'}
+                  if fails == 'partial-tree' else set())
+    if fails == 'partial-tree':
+        fails = None
+    import json
+
+    import campfire.deploy.fields as fields
+    import campfire.deploy.push as push
+    import campfire.deploy.registry as reg
+    mosaic_fails = fails == 'mosaic'
+
+    # each mosaic base has a manifest on disk, naming the catalog copy in use
+    prod = fake_field.mosaics[0]['path'].parent.parent
+    _touch(prod / 'astrom_cat_aaaaaaaaaaaa_gaia.fits')
+    for m in fake_field.mosaics:
+        m['manifest_path'] = m['path'].parent / f"{m['mosaic_name']}_manifest.json"
+        m['manifest_path'].write_text(json.dumps({'alignment': {'catalogs': [
+            {'name': 'gaia.fits', 'copy': 'astrom_cat_aaaaaaaaaaaa_gaia.fits'}]}}))
+    T0, T1 = '2026-11-01T00:00:00+00:00', '2026-11-02T00:00:00+00:00'
+
+    def fake_plan_remote_push(client, store, tasks, **kw):
+        # f115w mosaics are unchanged in the cloud, f444w's were rebuilt; every
+        # manifest differs from its cloud copy (the rebuild timestamp) and was
+        # registered after the mosaics the cloud holds
+        p, rows = PushPlan(), {}
+        for t in tasks:
+            is_manifest = t.r2_key.endswith('_manifest.json')
+            if not is_manifest and 'f115w' in t.r2_key and t.r2_key.endswith('.gz'):
+                p.unchanged.append(t)
+            else:
+                p.to_upload.append(t)
+            p.stats[t.r2_key] = (0.0, 999)
+            if is_manifest or t.r2_key.endswith('.gz'):
+                rows[t.r2_key] = {'updated_at': T1 if is_manifest else T0}
+        return p, rows
+
+    passes, repointed, calls = [], [], []
+
+    def upload(config, tasks, *, succeeded_out, on_success, **k):
+        passes.append([t.r2_key for t in tasks])
+        failed = 0
+        for t in tasks:
+            if (mosaic_fails and t.r2_key.endswith('mosaic_f444w_sci.fits.gz')) or (
+                    fails == 'manifest' and t.r2_key.endswith('_manifest.json')):
+                failed += 1
+                continue
+            succeeded_out.add(t.r2_key)
+            on_success(t)
+        return len(tasks) - failed, failed, ['boom'] * failed
+
+    class Lease:
+        def __init__(self, *a, **k):
+            pass
+
+        def begin(self):
+            pass
+
+        def heartbeat(self):
+            pass
+
+        def claim(self):
+            return {}
+
+    monkeypatch.setattr(push, 'plan_remote_push', fake_plan_remote_push)
+    monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    monkeypatch.setattr(push, 'registration_flusher',
+                        lambda *a, **k: SimpleNamespace(add=lambda t: None, flush=lambda: None))
+    monkeypatch.setattr(nc, '_existing_exposure_keys', lambda client, recs: set())
+    monkeypatch.setattr(nc, 'get_supabase_client', lambda c: object())
+    monkeypatch.setattr(nc, 'get_user_id_from_token', lambda c: 'u1')
+    monkeypatch.setattr(nc, 'ScopeLease', Lease)
+    monkeypatch.setattr(nc, 'insert_deployment', lambda *a, **k: 700)
+    monkeypatch.setattr(nc, 'upload_files_parallel', upload)
+    monkeypatch.setattr(nc, '_upsert_exposures', lambda *a, **k: 0)
+    monkeypatch.setattr(nc, '_upsert_mosaics', lambda client, rows: len(rows))
+    monkeypatch.setattr(reg, 'set_active_deployment', lambda client, keys, dep: repointed.extend(keys))
+    kept_catalogs, catalog_types = [], []
+    monkeypatch.setattr(reg, 'cloud_mosaic_keys',
+                        lambda client, field, instrument: {m['storage_key'] for m in fake_field.mosaics} | cloud_only)
+    monkeypatch.setattr(reg, 'supersede_unused_align_catalogs',
+                        lambda client, field, keep, product_type: (
+                            catalog_types.append(product_type), kept_catalogs.append(sorted(keep)), 0)[-1])
+    monkeypatch.setattr(fields, 'upsert_field_on_deploy', lambda *a: True)
+    monkeypatch.setattr(nc, 'log_deploy_event', lambda *a, **k: None)
+    monkeypatch.setattr(nc, 'mark_deployment_completed', lambda *a: calls.append('complete'))
+
+    nc.deploy_nircam(fake_field.field, {}, products=['mosaics'], auto_approve=True,
+                     no_changelog=True)
+
+    out = capsys.readouterr().out
+    assert 'Mosaic manifests: 1 to upload of 2' in out          # the plan says so up front
+    manifest = lambda filt: next(  # noqa: E731
+        k for k in (t.r2_key for t, _ in nc.discover_mosaic_manifest_tasks(fake_field.mosaics, 'demo'))
+        if filt in k)
+    # the main pass never carries a manifest
+    assert not any(k.endswith('_manifest.json') for k in passes[0])
+    if mosaic_fails:
+        # the rebuilt mosaic did not fully land: its manifest stays as it is in
+        # the cloud and is not moved to the new deployment; the deploy is not complete
+        assert len(passes) == 1
+        assert manifest('f444w') not in repointed
+        assert calls == []
+    elif fails == 'manifest':
+        # the mosaic landed and its manifest did not: the cloud's manifest
+        # describes the mosaic that was replaced, so it is not moved either
+        assert passes[1] == [manifest('f444w')]
+        assert manifest('f444w') not in repointed
+        assert calls == []
+    else:
+        assert passes[1] == [manifest('f444w')]
+        assert manifest('f444w') not in repointed
+        assert calls == ['complete']
+    # the unchanged mosaic's manifest is held back and follows it to the new deployment
+    assert manifest('f115w') in repointed
+    # catalog copies the field stopped using are dropped only by a whole-field
+    # deploy in which everything landed
+    if fails or cloud_only:
+        # ... and that carried every mosaic the cloud holds: one this
+        # machine lacks (another tile, epoch or filter) may still name the old copy
+        assert kept_catalogs == []
+    else:
+        assert len(kept_catalogs) == 1 and len(kept_catalogs[0]) == 1
+        assert kept_catalogs[0][0].endswith('/astrom_cat_aaaaaaaaaaaa_gaia.fits')
+        assert catalog_types == ['nircam_align_catalog']          # this instrument's copies only
+
+
+def test_an_epoch_alias_manifest_travels_with_the_full_mosaic(tmp_path):
+    """An epoch alias (#732) has a manifest of its own and no stored file: its
+    mosaic keys are the full-field mosaic's, so its manifest is sent when that
+    mosaic is, and held when that mosaic is unchanged."""
+    import json
+    filt_dir = tmp_path / 'f444w'
+    filt_dir.mkdir()
+    full, alias = 'mosaic_nircam_f444w_demo_30mas_t1', 'mosaic_nircam_f444w_demo_30mas_t1_ep1'
+    for base, extra in ((full, {}), (alias, {'epoch': 'ep1', 'alias_of': full})):
+        _touch(filt_dir / f'{base}_sci.fits')
+        (filt_dir / f'{base}_manifest.json').write_text(json.dumps({
+            'mosaic_name': base, 'tile': 't1', 'pixel_scale': '30mas', 'filter': 'f444w',
+            'field': 'demo', **extra}))
+    mosaics = nc.discover_mosaics({'products': tmp_path}, 'demo', ['f444w'])
+    sci = {m['epoch']: m for m in mosaics if m['extension'] == 'sci'}
+    assert sci['ep1']['storage_key'] == sci['']['storage_key']       # one stored object
+    assert len(nc.mosaic_upload_tasks(mosaics)) == len({m['storage_key'] for m in mosaics})
+
+    pairs = nc.discover_mosaic_manifest_tasks(mosaics, 'demo')
+    by_name = {t.r2_key.rsplit('/', 1)[-1]: (t, keys) for t, keys in pairs}
+    assert set(by_name) == {f'{full}_manifest.json', f'{alias}_manifest.json'}
+    # two manifests, two keys, the same mosaic files behind both
+    assert by_name[f'{alias}_manifest.json'][1] == by_name[f'{full}_manifest.json'][1] == {sci['']['storage_key']}
+
+    changed = {t.r2_key for t, _ in pairs}
+    T0, T1 = '2026-11-01T00:00:00+00:00', '2026-11-02T00:00:00+00:00'
+    manifest_rows = {k: {'updated_at': T1} for k in changed}
+    mosaic_rows = {sci['']['storage_key']: {'updated_at': T0}}
+    # the full mosaic is uploaded: both manifests go with it
+    sent = nc._manifests_to_send(pairs, changed, manifest_rows, mosaic_rows, {sci['']['storage_key']})
+    assert {t.r2_key for t in sent} == changed
+    # nothing of the mosaic moved: neither manifest is sent on its own timestamp
+    assert nc._manifests_to_send(pairs, changed, manifest_rows, mosaic_rows, set()) == []
+    # the full mosaic failed to land: neither manifest gets ahead of it
+    assert nc._manifests_to_send(pairs, changed, manifest_rows, mosaic_rows, set(),
+                                 {sci['']['storage_key']}) == []
+    # an alias added later, over a mosaic the cloud already holds: its manifest
+    # was never uploaded, so it is sent
+    del manifest_rows[by_name[f'{alias}_manifest.json'][0].r2_key]
+    sent = nc._manifests_to_send(pairs, changed, manifest_rows, mosaic_rows, set())
+    assert [t.r2_key.rsplit('/', 1)[-1] for t in sent] == [f'{alias}_manifest.json']
+
+
+def test_manifests_and_catalogs_are_keyed_under_their_instrument(tmp_path):
+    import json
+    filt_dir = tmp_path / 'f770w'
+    filt_dir.mkdir()
+    base = 'mosaic_miri_f770w_demo_60mas_t1'
+    _touch(filt_dir / f'{base}_sci.fits')
+    _touch(tmp_path / 'astrom_cat_aaaaaaaaaaaa_ref.fits')
+    (filt_dir / f'{base}_manifest.json').write_text(json.dumps({
+        'mosaic_name': base, 'tile': 't1', 'pixel_scale': '60mas', 'filter': 'f770w', 'field': 'demo',
+        'alignment': {'catalogs': [{'name': 'ref.fits', 'copy': 'astrom_cat_aaaaaaaaaaaa_ref.fits'}]}}))
+    miri = nc.imaging_profile('miri')
+    mosaics = nc.discover_mosaics({'products': tmp_path}, 'demo', ['f770w'], miri)
+    (task, _keys), = nc.discover_mosaic_manifest_tasks(mosaics, 'demo', miri)
+    catalog, = nc.discover_align_catalog_tasks({'products': tmp_path}, mosaics, 'demo', miri)
+    from campfire_layout import parse_key
+    assert parse_key(task.r2_key).product_type == 'miri_mosaic_manifest'
+    assert parse_key(catalog.r2_key).product_type == 'miri_align_catalog'
+
+
+def test_one_changelog_over_several_instruments_goes_where_something_changed(fake_field, monkeypatch):
+    recorded = []
+    monkeypatch.setattr(nc, 'get_supabase_client', lambda c: object())
+    monkeypatch.setattr(nc, '_execute_nircam_plan',
+                        lambda plan, client, store, config, **k: recorded.append(k['changelog']))
+
+    def remote(nothing_changes):
+        def check(client, plan, store, **k):
+            plan.push = PushPlan()
+            if not nothing_changes:
+                plan.push.to_upload.append(plan.upload_tasks[0])
+            plan.manifests_to_send = 0
+        return check
+
+    import campfire.deploy.push as push
+    monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    for nothing_changes, several, expect in [(True, True, None), (False, True, 'new F444W'),
+                                             (True, False, 'new F444W')]:
+        monkeypatch.setattr(nc, '_check_nircam_plan_remote', remote(nothing_changes))
+        nc.deploy_nircam(fake_field.field, {}, auto_approve=True, changelog='new F444W',
+                         changelog_if_changed=several)
+        assert recorded.pop() == expect
+
+
+def test_a_narrowed_deploy_is_not_the_whole_field(fake_field):
+    assert nc._build_nircam_plan('demo', None, draft=False).whole_field
+    assert not nc._build_nircam_plan('demo', ['f444w'], draft=False).whole_field
+    assert not nc._build_nircam_plan('demo', None, draft=False, tiles=['t1']).whole_field
+    assert not nc._build_nircam_plan('demo', None, draft=False, products=['exposures']).whole_field
+
+
+def test_unused_alignment_catalog_copies_are_superseded():
+    from campfire.deploy.registry import supersede_unused_align_catalogs
+    from .fakes import FakePostgrest
+
+    def row(i, key, **kw):
+        return {'id': i, 'storage_key': key, 'field': 'demo', 'root': 'live',
+                'product_type': 'nircam_align_catalog', 'status': 'active', **kw}
+
+    rows = [row(1, 'nircam/demo/astrom_cat_aaaaaaaaaaaa_gaia.fits'),
+            row(2, 'nircam/demo/astrom_cat_bbbbbbbbbbbb_gaia.fits'),
+            row(3, 'nircam/other/astrom_cat_cccccccccccc_gaia.fits', field='other'),
+            row(4, 'nircam/demo/demo_layout.png', product_type='nircam_layout'),
+            # another instrument's copy of the same field is not this deploy's to drop
+            row(5, 'miri/demo/astrom_cat_dddddddddddd_ref.fits', product_type='miri_align_catalog')]
+    client = FakePostgrest({'storage_objects': rows})
+    n = supersede_unused_align_catalogs(client, 'demo', {rows[1]['storage_key']})
+    assert n == 1
+    assert [r['status'] for r in rows] == ['superseded', 'active', 'active', 'active', 'active']
+    assert supersede_unused_align_catalogs(client, 'demo', {rows[1]['storage_key']}) == 0
+    assert supersede_unused_align_catalogs(client, 'demo', set(), product_type='miri_align_catalog') == 1
+    assert rows[4]['status'] == 'superseded'
+
+
+def test_a_catalog_copy_an_unarchived_release_froze_stays_active():
+    """The byte pass reads a member from its live row; a superseded row is
+    no source, so a copy a frozen release has not archived yet is left alone
+    (and nothing is superseded when the server cannot say)."""
+    from campfire.deploy.registry import supersede_unused_align_catalogs
+    from .fakes import FakePostgrest
+
+    def rows():
+        return [{'id': i, 'storage_key': f'nircam/demo/astrom_cat_{c * 12}_gaia.fits', 'field': 'demo', 'root': 'live',
+                 'product_type': 'nircam_align_catalog', 'status': 'active', 'content_hash': f'sha256:{c * 64}'}
+                for i, c in enumerate('abc', start=1)]
+
+    held = rows()
+    client = FakePostgrest({'storage_objects': held},
+                           rpc_handlers={'retain_required_hashes': lambda p: [h for h in p['p_hashes'] if h == 'sha256:' + 'a' * 64]})
+    assert supersede_unused_align_catalogs(client, 'demo', {held[2]['storage_key']}) == 1
+    assert [r['status'] for r in held] == ['active', 'superseded', 'active']      # a: frozen, unarchived; c: in use
+
+    held = rows()
+    client = FakePostgrest({'storage_objects': held})
+    client.inject_error(RuntimeError('admin only'), rpc='retain_required_hashes')
+    assert supersede_unused_align_catalogs(client, 'demo', set()) == 0
+    assert {r['status'] for r in held} == {'active'}
+
+
+def test_the_clouds_mosaics_are_listed_by_key_without_the_revoked_ones():
+    from campfire.deploy.registry import cloud_mosaic_keys
+    from .fakes import FakePostgrest
+
+    def m(i, key, **kw):
+        return {'id': i, 'instrument': 'nircam', 'field': 'demo', 'file_path': key, 'deploy_status': 'published', **kw}
+
+    client = FakePostgrest({'mosaics': [
+        m(1, 'k/t1_sci'), m(2, 'k/t2_sci', deploy_status='draft'), m(3, 'k/t3_sci', deploy_status='revoked'),
+        m(4, 'k/t1_sci', epoch='ep01'),                       # an epoch alias: the same stored object
+        m(5, 'k/miri', instrument='miri'), m(6, 'k/other', field='other')]})
+    assert cloud_mosaic_keys(client, 'demo', 'nircam') == {'k/t1_sci', 'k/t2_sci'}

@@ -1,0 +1,58 @@
+{
+  "authors": [
+    {
+      "name": "CAMPFIRE Collaboration"
+    }
+  ],
+  "contents": {
+    "miri/a2744": {
+      "mosaics": 1
+    },
+    "nircam/a2744": {
+      "mosaics": 2
+    }
+  },
+  "data_model": "imaging-field/1",
+  "doi": null,
+  "field": "a2744",
+  "files": {
+    "count": 19,
+    "download_base": "https://download.campfire-jwst.org",
+    "size_bytes": 103568
+  },
+  "format_version": 1,
+  "frozen_at": "2026-12-01T00:00:00Z",
+  "install": "pip install campfire-jwst==1.0.0",
+  "jwst_program_ids": [],
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "name": "A2744 imaging: Release v0.1",
+  "programs": [],
+  "published_at": "2026-12-02T00:00:00Z",
+  "scope": "imaging",
+  "tables": [
+    {
+      "file": "tables/files.ecsv",
+      "fits": "tables/files.fits",
+      "fits_sha256": "sha256:eacad16ae36be7616d8501ea5509d61105c872ff8f268371d6b312ace4928891",
+      "rows": 19,
+      "sha256": "sha256:51a68eae8ff27f61abf20293269c057b12c68e2cef5d5f96250976d77d433ad4"
+    },
+    {
+      "file": "tables/mosaics.ecsv",
+      "fits": "tables/mosaics.fits",
+      "fits_sha256": "sha256:7ed9ab50592f055ef8303777bffd09bdb833826c1c8b16d0e5e97a443cf4c62a",
+      "rows": 4,
+      "sha256": "sha256:2e81518dc9dbf1173f434fc76d70697bbfca5aa853080c9105b36a14b8abe5c5"
+    },
+    {
+      "file": "tables/mosaic_inputs.ecsv",
+      "fits": "tables/mosaic_inputs.fits",
+      "fits_sha256": "sha256:d00230c5ab11d5501d43870ed836cf09f2efda2a4da70b8d1a8313e7f6753cde",
+      "rows": 17,
+      "sha256": "sha256:7ee4b9d4e4a41306d7cf801e31d2a484a237515f9b0952c4df7002461ded855c"
+    }
+  ],
+  "tag": "a2744-v0.1",
+  "version": "v0.1"
+}

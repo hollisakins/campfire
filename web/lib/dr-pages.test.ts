@@ -32,6 +32,12 @@ describe('drPagesAccess', () => {
     expect(drPagesAccess('all', admin)).toBe('show');
     expect(drPagesAccess('all', anon)).toBe('sign-in');
   });
+  it('shows everyone, signed in or not, in public mode', () => {
+    expect(parseDrPagesMode(' Public ')).toBe('public');
+    for (const v of [anon, user, admin]) expect(drPagesAccess('public', v)).toBe('show');
+    expect(drPagesInNav('public', anon)).toBe(true);
+    expect(drPagesAccess('public', link)).toBe('not-found');
+  });
   it('never shows share-link accounts', () => {
     expect(drPagesAccess('all', link)).toBe('not-found');
     expect(drPagesInNav('all', link)).toBe(false);

@@ -36,11 +36,13 @@ SCHEMA_VERSION = 13  # 13: spectra.filter (#683); 12: line_fits / catalog_matche
 #
 # Both are read from the product vocabulary (campfire.modality), so an
 # instrument added there is mirrored and fetchable with no edit here: today
-# ("nirspec_spec", "nircam_mosaic") and ("nirspec_spectrum_exposure",
-# "nircam_exposure", "nircam_expmap"). The mosaics of every imaging instrument
-# are finals. When a kind joins the finals, an existing local index walks it
-# once in full on its next sync (sync._newly_mirrored_types); the server's
-# snapshot builder keeps the same list (web/app/api/cron/sync-snapshot/route.ts).
+# ("nirspec_spec", "nircam_mosaic", "miri_mosaic") are the finals. The mosaics
+# of every imaging instrument are finals; what a mosaic was built from (its
+# manifest, the alignment catalog) is pulled with it but is an intermediate,
+# so the catalog sync never mirrors it. When a kind joins the finals, an
+# existing local index walks it once in full on its next sync
+# (sync._newly_mirrored_types); the server's snapshot builder keeps the same
+# list (web/app/api/cron/sync-snapshot/route.ts).
 FINAL_PRODUCT_TYPES = client_product_types(final=True)
 INTERMEDIATE_PRODUCT_TYPES = client_product_types(final=False)
 DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
@@ -1597,14 +1599,16 @@ class LocalStore:
         ).fetchall()
 
         tile_set = set(tiles) if tiles else None
-        from ..modality import mosaic_tile, mosaic_types
-        tiled = set(mosaic_types())
+        from ..modality import tile_keeps
         result: Dict[str, List[dict]] = {}
         for row in rows:
             d = dict(row)
-            if tile_set is not None and d["product_type"] in tiled:
-                if mosaic_tile(d.get("field") or "", d["storage_key"].rsplit("/", 1)[-1]) not in tile_set:
-                    continue
+            # a mosaic's manifest carries the mosaic's name, so the same tile;
+            # a field's alignment catalog names none and is always kept
+            if tile_set is not None and not tile_keeps(
+                    d["product_type"], d.get("field") or "",
+                    d["storage_key"].rsplit("/", 1)[-1], tile_set):
+                continue
             d["status"] = "new" if d["local_file_hash"] is None else "updated"
             # NIRSpec rows key on observation; field-scoped NIRCam rows
             # (observation NULL) key on field.

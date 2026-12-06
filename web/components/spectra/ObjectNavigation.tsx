@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { lookupInCache, isAtCacheBoundary, type NavLookupResult } from '@/lib/navigation-cache';
 import { useAdjacentObjectsQuery } from '@/lib/hooks/useAdjacentObjectsQuery';
 import type { SortColumn, SortDirection } from '@/lib/actions/spectra-types';
+import { useCatalogSource } from '@/lib/sources/client';
 
 interface ObjectNavigationProps {
   /** IAU object_id of the current object. */
@@ -37,17 +38,18 @@ export function ObjectNavigation({
   filterStr,
   className = '',
 }: ObjectNavigationProps) {
-  const basePath = '/nirspec/objects';
+  const source = useCatalogSource();
+  const basePath = `${source.base}/objects`;
   const sortKey = `${sortColumn}_${sortDirection}`;
 
   // sessionStorage is client-only: read it in an effect so the server render
   // and the first client render agree (both "loading").
   const [cache, setCache] = useState<CacheLookup | null>(null);
   useEffect(() => {
-    const hit = lookupInCache(targetId, filterStr, sortKey);
-    const boundary = hit ? isAtCacheBoundary(targetId) : { atStart: false, atEnd: false };
+    const hit = lookupInCache(targetId, filterStr, sortKey, source.key);
+    const boundary = hit ? isAtCacheBoundary(targetId, source.key) : { atStart: false, atEnd: false };
     setCache({ hit, ...boundary });
-  }, [targetId, filterStr, sortKey]);
+  }, [targetId, filterStr, sortKey, source.key]);
 
   // Server fallback only on a cache miss or at a boundary (a direction the
   // cached page cannot answer). A GET route, not a server action (#506): it

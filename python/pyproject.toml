@@ -105,6 +105,9 @@ Changelog = "https://github.com/hollisakins/campfire/blob/main/python/CHANGELOG.
 [tool.setuptools.packages.find]
 include = ["campfire*"]
 
+[tool.setuptools.package-data]
+campfire = ["*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

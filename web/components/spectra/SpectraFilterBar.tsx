@@ -14,6 +14,7 @@ import { X, Search, ChevronDown, SlidersHorizontal, Map } from 'lucide-react';
 import type { FilterOption } from '@/components/ui/FilterChip';
 import { useAvailableListsQuery } from '@/lib/hooks/useAvailableListsQuery';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogSource } from '@/lib/sources/client';
 import { FiltersModal } from '@/components/filters/FiltersModal';
 import { ItemChip, PropertyChip, type CardsContext, type Level } from '@/components/filters/FilterCards';
 import { buildChoices, valueLabelFor } from '@/components/filters/filter-choices';
@@ -121,7 +122,9 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const searchScopeOptions = getSearchScopeOptions(viewMode);
+  // comments, lists and the map are the live catalog's
+  const liveFilters = useCatalogSource().capabilities.liveFilters;
+  const searchScopeOptions = getSearchScopeOptions(viewMode).filter((o) => liveFilters || o.value === 'target_id');
   const currentScope = searchScopeOptions.find(s => s.value === filters.search_scope) || searchScopeOptions[0];
   const handleScopeChange = (scope: SearchScope) => {
     onFiltersChange({ ...filters, search_scope: scope });
@@ -229,7 +232,7 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
       </div>
         <span className="flex-1" />
         {/* View on map: a link out, not a filter */}
-        <button
+        {liveFilters && <button
           onClick={() => {
             // the map queries objects: conditions written against spectra move over
             const mapFilters = isSpectra
@@ -250,7 +253,7 @@ export const SpectraFilterBar: React.FC<SpectraFilterBarProps> = ({
         >
           <Map className="w-4 h-4" />
           <span className="hidden sm:inline">Map</span>
-        </button>
+        </button>}
       </div>
 
       {/* The chips */}

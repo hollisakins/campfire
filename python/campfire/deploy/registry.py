@@ -357,6 +357,65 @@ def set_active_deployment(client, keys: list[str], deployment_id: int) -> int:
     return len(keys)
 
 
+def cloud_mosaic_keys(client, field: str, instrument: str) -> set[str]:
+    """The storage keys of the field's mosaics the cloud holds for
+    *instrument*: every tile, filter, pixel scale and epoch, draft or
+    published (a draft mosaic names its catalog too; a revoked one is in no
+    release). An epoch that is another mosaic under a second name shares its
+    key."""
+    out: set[str] = set()
+    page = 1000
+    for start in range(0, 1_000_000, page):
+        rows = (client.table('mosaics').select('file_path')
+                .eq('field', field).eq('instrument', instrument)
+                .neq('deploy_status', 'revoked')
+                .order('id').range(start, start + page - 1).execute().data) or []
+        out.update(r['file_path'] for r in rows if r.get('file_path'))
+        if len(rows) < page:
+            break
+    return out
+
+
+def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str], *,
+                                    product_type: str = 'nircam_align_catalog') -> int:
+    """Mark a field's live alignment catalog copies outside *keep_keys* as
+    superseded; returns how many. *product_type* is one instrument's
+    ``<instrument>_align_catalog``: another instrument's copies are not touched.
+
+    A copy is named by its content (``astrom_cat_<sha12>_<name>``), so a field
+    re-aligned to another catalog registers a new key and the old row would
+    stay active for good; a release freeze takes every active field row. The
+    bytes stay in the bucket, and releases that already froze the old copy keep
+    their archived one. A key that comes back is registered active again.
+
+    A copy a release has frozen and not archived yet is left active: the byte
+    pass reads a member from its live row, and a superseded row is no source
+    (the same reason a deploy copies such an object before overwriting it,
+    ``deploy/retain.py``; nothing is overwritten here, so nothing is copied).
+    The next whole-field deploy after that release is archived retires it. If
+    the server cannot say what releases still need, nothing is superseded.
+    """
+    resp = (client.table('storage_objects')
+            .select('id, storage_key, content_hash')
+            .eq('field', field).eq('product_type', product_type)
+            .eq('root', 'live').eq('status', 'active')
+            .execute())
+    stale = [r for r in (resp.data or []) if r['storage_key'] not in keep_keys]
+    if not stale:
+        return 0
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(client, [r['content_hash'] for r in stale if r.get('content_hash')])
+    except Exception:  # noqa: BLE001 - superseding is tidying; never worth stranding a release
+        return 0
+    ids = [r['id'] for r in stale if r.get('content_hash') not in needed]
+    if ids:
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', ids).eq('status', 'active').execute())
+    return len(ids)
+
+
 def backfill_wcs_hashes(client, pairs: list[tuple[str, str]]) -> int:
     """Record ``wcs_hash`` on legacy rows the push planner proved unchanged.
 

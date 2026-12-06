@@ -174,8 +174,10 @@ def test_verify_scopes_the_local_scan_by_modality(tmp_path, monkeypatch):
     assert runner.invoke(_cli(), ['verify']).exit_code == 0
     im, spec, whole = calls
     assert im['fields'] == ['nep'] and im['observations'] is None
-    assert set(im['product_types']) == {'nircam_mosaic', 'nircam_exposure', 'nircam_expmap',
-                                        'miri_mosaic', 'miri_exposure', 'miri_expmap'}
+    assert set(im['product_types']) == {'nircam_mosaic', 'nircam_mosaic_manifest', 'nircam_align_catalog',
+                                        'nircam_exposure', 'nircam_expmap',
+                                        'miri_mosaic', 'miri_mosaic_manifest', 'miri_align_catalog',
+                                        'miri_exposure', 'miri_expmap'}
     assert spec['observations'] == ['o1'] and spec['deep'] is True
     assert set(spec['product_types']) == {'nirspec_spec', 'nirspec_spectrum_exposure'}
     assert whole['product_types'] is None and whole['observations'] is None and whole['fields'] is None
@@ -246,6 +248,29 @@ def test_no_mosaics_threads_through_to_deploy_nircam(monkeypatch):
     assert seen['products'] == ['exposures', 'expmaps']
     assert seen['explicit_products'] is False
     assert seen['filters'] == ['f070w']
+
+
+def test_changelog_threads_through_to_deploy_nircam(monkeypatch):
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--changelog', '  F444W re-reduced ')
+    assert res.exit_code == 0, res.output
+    assert seen['changelog'] == 'F444W re-reduced' and seen['no_changelog'] is False
+
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--no-changelog')
+    assert res.exit_code == 0, res.output
+    assert seen['changelog'] is None and seen['no_changelog'] is True
+
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs')
+    assert seen['changelog'] is None and seen['no_changelog'] is False
+
+
+def test_changelog_flags_are_checked_before_anything_runs(monkeypatch):
+    for args in (['--obs', 'ember_uds_p4', '--changelog', 'x'],
+                 ['--obs', 'ember_uds_p4', '--no-changelog'],
+                 ['--field', 'egs', '--changelog', 'x', '--no-changelog'],
+                 ['--field', 'egs', '--changelog', '   '],
+                 ['--field', 'egs', '--changelog', 'x' * 2001]):
+        res, seen = _field_deploy(monkeypatch, *args)
+        assert res.exit_code != 0 and seen == {}, args
 
 
 def test_mosaics_deployed_by_default(monkeypatch):

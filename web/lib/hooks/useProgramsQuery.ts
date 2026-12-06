@@ -1,8 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { fetchJson } from '@/lib/fetch-json';
-import { useDrTag } from '@/lib/dr/client';
+import { useSourceReads } from '@/lib/sources/client';
 import type { ProgramsOverviewResponse } from '@/app/api/metadata/programs/route';
 import type { ProgramDetailResponse } from '@/app/api/metadata/programs/[slug]/route';
 import type { ObservationsOverviewResponse } from '@/app/api/metadata/observations/route';
@@ -14,41 +13,41 @@ import type { DatabaseOverviewResponse } from '@/app/api/metadata/overview/route
 // Keys carry no viewer identity — the QueryClient is cleared on sign-out.
 
 export function useProgramsOverviewQuery(enabled: boolean = true) {
-  const dr = useDrTag();
+  const { key: dr, get } = useSourceReads();
   return useQuery<ProgramsOverviewResponse>({
-    queryKey: ['programsOverview', dr ?? 'live'],
-    queryFn: ({ signal }) => fetchJson<ProgramsOverviewResponse>('/api/metadata/programs', { signal, dr }),
+    queryKey: ['programsOverview', dr],
+    queryFn: ({ signal }) => get<ProgramsOverviewResponse>('/api/metadata/programs', { signal }),
     staleTime: 10 * 60 * 1000, // 10 minutes - program stats rarely change
     enabled,
   });
 }
 
 export function useProgramDetailQuery(programSlug: string, enabled: boolean = true) {
-  const dr = useDrTag();
+  const { key: dr, get } = useSourceReads();
   return useQuery<ProgramDetailResponse>({
-    queryKey: ['programDetail', programSlug, dr ?? 'live'],
+    queryKey: ['programDetail', programSlug, dr],
     queryFn: ({ signal }) =>
-      fetchJson<ProgramDetailResponse>(`/api/metadata/programs/${encodeURIComponent(programSlug)}`, { signal, dr }),
+      get<ProgramDetailResponse>(`/api/metadata/programs/${encodeURIComponent(programSlug)}`, { signal }),
     staleTime: 10 * 60 * 1000,
     enabled: enabled && !!programSlug,
   });
 }
 
 export function useObservationsOverviewQuery(enabled: boolean = true) {
-  const dr = useDrTag();
+  const { key: dr, get } = useSourceReads();
   return useQuery<ObservationsOverviewResponse>({
-    queryKey: ['observationsOverview', dr ?? 'live'],
-    queryFn: ({ signal }) => fetchJson<ObservationsOverviewResponse>('/api/metadata/observations', { signal, dr }),
+    queryKey: ['observationsOverview', dr],
+    queryFn: ({ signal }) => get<ObservationsOverviewResponse>('/api/metadata/observations', { signal }),
     staleTime: 10 * 60 * 1000,
     enabled,
   });
 }
 
 export function useDatabaseOverviewQuery(enabled: boolean = true) {
-  const dr = useDrTag();
+  const { key: dr, get } = useSourceReads();
   return useQuery<DatabaseOverviewResponse>({
-    queryKey: ['databaseOverview', dr ?? 'live'],
-    queryFn: ({ signal }) => fetchJson<DatabaseOverviewResponse>('/api/metadata/overview', { signal, dr }),
+    queryKey: ['databaseOverview', dr],
+    queryFn: ({ signal }) => get<DatabaseOverviewResponse>('/api/metadata/overview', { signal }),
     staleTime: 10 * 60 * 1000,
     enabled,
   });

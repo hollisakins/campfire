@@ -4,12 +4,11 @@ import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { usePathname, useRouter } from 'next/navigation';
-import { LogOut, User, Shield, Sun, Moon, Monitor, ChevronDown, Github, Menu, X } from 'lucide-react';
+import { LogOut, User, Shield, Sun, Moon, Monitor, ChevronDown, Menu, X } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import { drPagesInNav, drPagesMode } from '@/lib/dr-pages';
-import { withDr } from '@/lib/dr/tag';
 
 type NavLink = { href: string; label: string; children?: { href: string; label: string }[] };
 
@@ -26,7 +25,9 @@ function NavDropdown({ link, isActive }: { link: NavLink; isActive: boolean }) {
   }, []);
 
   return (
-    <div ref={ref} className="relative">
+    // The chevron sits in the gap to the next item (negative margin), so the
+    // labels of all items, with a menu or without, are evenly spaced.
+    <div ref={ref} className="relative -mr-4">
       <button
         onClick={() => setOpen(!open)}
         className={`
@@ -124,11 +125,7 @@ const SharedViewNav: React.FC<{
   </nav>
 );
 
-/**
- * `drTag`: the release being browsed (P6c-1), as the server decided it
- * (root layout), so the catalog links carry it from the first render.
- */
-export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }) => {
+export const Navigation: React.FC = () => {
   const pathname = usePathname();
   const router = useRouter();
   const { user, userProfile, signOut, isLinkAccount } = useAuth();
@@ -154,27 +151,35 @@ export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }
     return pathname.startsWith(path);
   };
 
-  // Release browsing (P6c-1): the catalog entries keep `?dr=`; Home, Map,
-  // Tags, Releases and Docs are live-only and drop it.
+  // Data releases (P6): behind NEXT_PUBLIC_DR_PAGES until the first real DR
+  const releases = drPagesInNav(drPagesMode(), {
+    signedIn: !!user,
+    isAdmin: !!userProfile?.is_admin,
+    isLinkAccount,
+  });
+
+  // Imaging, spectroscopy, the map, the docs. A release has one scope, so each
+  // menu holds its own releases; the page of every release, like
+  // everything else that is not a primary destination, is in the footer. The
+  // wordmark is the home link.
   const navLinks: NavLink[] = [
-    { href: '/', label: 'Home' },
-    { href: withDr('/imaging', drTag), label: 'Imaging' },
+    releases
+      ? {
+          href: '/imaging', label: 'Imaging', children: [
+            { href: '/imaging', label: 'Fields' },
+            { href: '/releases?scope=imaging', label: 'Releases' },
+          ],
+        }
+      : { href: '/imaging', label: 'Imaging' },
     {
-      href: withDr('/nirspec', drTag), label: 'NIRSpec', children: [
-        { href: withDr('/nirspec', drTag), label: 'Catalog' },
+      href: '/nirspec', label: 'NIRSpec', children: [
+        { href: '/nirspec', label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
-        { href: withDr('/nirspec/metadata', drTag), label: 'Metadata' },
+        { href: '/nirspec/metadata', label: 'Metadata' },
+        ...(releases ? [{ href: '/releases?scope=nirspec', label: 'Releases' }] : []),
       ],
     },
     { href: '/map', label: 'Map' },
-    // Data releases (P6): behind NEXT_PUBLIC_DR_PAGES until the first real DR
-    ...(drPagesInNav(drPagesMode(), {
-      signedIn: !!user,
-      isAdmin: !!userProfile?.is_admin,
-      isLinkAccount,
-    })
-      ? [{ href: '/releases', label: 'Releases' }]
-      : []),
     { href: '/docs', label: 'Docs' },
   ];
 
@@ -224,7 +229,7 @@ export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }
           <div className="hidden md:flex items-center space-x-8">
             {navLinks.map((link) =>
               link.children ? (
-                <NavDropdown key={link.href} link={link} isActive={isActive(link.href)} />
+                <NavDropdown key={link.label} link={link} isActive={isActive(link.href.split('?')[0])} />
               ) : (
                 <Link
                   key={link.href}
@@ -251,18 +256,6 @@ export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }
             >
               <ThemeIcon className="w-4 h-4" />
             </button>
-
-            {/* GitHub */}
-            <a
-              href="https://github.com/hollisakins/campfire"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center text-sm text-header-muted hover:text-header-foreground transition-colors"
-              aria-label="View on GitHub"
-              title="View on GitHub"
-            >
-              <Github className="w-4 h-4" />
-            </a>
 
             {/* User Menu */}
             {user ? (
@@ -326,7 +319,7 @@ export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }
           <div className="md:hidden mt-4 pt-4 border-t border-header-border space-y-1">
             {navLinks.map((link) =>
               link.children ? (
-                <div key={link.href}>
+                <div key={link.label}>
                   {link.children.map((child, i) => (
                     <Link
                       key={child.href}
@@ -364,14 +357,6 @@ export const Navigation: React.FC<{ drTag?: string | null }> = ({ drTag = null }
               ) : (
                 <SignInLink className={mobileLinkClass(false)}>Sign In</SignInLink>
               )}
-              <a
-                href="https://github.com/hollisakins/campfire"
-                target="_blank"
-                rel="noopener noreferrer"
-                className={mobileLinkClass(false)}
-              >
-                <span className="flex items-center gap-2"><Github className="w-4 h-4" /> GitHub</span>
-              </a>
             </div>
           </div>
         )}

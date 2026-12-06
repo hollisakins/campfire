@@ -50,16 +50,19 @@ def persistence_time_for(detector, value='packaged'):
 
 
 def _run_one_detector(detector, det_files, ImageModel, ModelContainer,
-                      snowblind, time=None):
+                      snowblind, time=None, hold=()):
     """Run snowblind on one detector's exposures and save back.
 
     *time* is the flagging window in seconds; None lets snowblind use the time
     it measured for the detector (recorded per exposure in ``PERSTIME``).
 
-    Returns the list of canonical paths that were processed (same as
-    ``det_files`` on success). Closes both the input models and any copies
-    snowblind made, then lets the caller gc before the next detector.
+    Returns the list of canonical paths that were written: ``det_files``
+    without the members of *hold*, which take part in the flagging (an
+    exposure's saturation flags the ones after it) and are left as they are
+    on disk. Closes both the input models and any copies snowblind made, then
+    lets the caller gc before the next detector.
     """
+    hold = set(hold)
     images = ModelContainer()
     for f in det_files:
         images.append(ImageModel(f))
@@ -74,10 +77,11 @@ def _run_one_detector(detector, det_files, ImageModel, ModelContainer,
     try:
         # snowblind returns the exposures in the order it was given them
         for model, canonical in zip(output, det_files):
-            atomic_save(
-                model, canonical,
-                header_updates=cfp.format(CFP_PERS=None),
-            )
+            if canonical not in hold:
+                atomic_save(
+                    model, canonical,
+                    header_updates=cfp.format(CFP_PERS=None),
+                )
             model.close()
     finally:
         for m in images:
@@ -86,11 +90,11 @@ def _run_one_detector(detector, det_files, ImageModel, ModelContainer,
             except Exception:
                 pass
 
-    return det_files
+    return [f for f in det_files if f not in hold]
 
 
 def persistence_step(exposure_files, field, step_config, overwrite=False,
-                     status=None):
+                     status=None, hold=()):
     """Flag persistence across a per-filter set of canonical exposure files.
 
     Snowblind groups by detector internally (``persist.py``), so we hand it
@@ -113,9 +117,15 @@ def persistence_step(exposure_files, field, step_config, overwrite=False,
         If True, re-run even when every exposure already has ``CFP_PERS``.
     status : StepStatus, optional
         Pre-scanned CFP_* status cache.
+    hold : iterable of str, optional
+        Members of ``exposure_files`` that take part in the flagging and are
+        not written (exposures left under another config; see
+        ``orchestrate._held_exposures``).
+
+    Returns the paths written.
     """
     if not exposure_files:
-        return
+        return []
 
     if not overwrite:
         if status is not None:
@@ -124,7 +134,7 @@ def persistence_step(exposure_files, field, step_config, overwrite=False,
             all_done = all(cfp.has_step(f, 'CFP_PERS') for f in exposure_files)
         if all_done:
             log("Skipping persistence; CFP_PERS already set on all exposures")
-            return
+            return []
 
     # Group by detector before loading any datamodels — only the primary
     # header is read here, no SCI/ERR/DQ.
@@ -149,7 +159,7 @@ def persistence_step(exposure_files, field, step_config, overwrite=False,
             saved.extend(
                 _run_one_detector(detector, det_files,
                                   ImageModel, ModelContainer, snowblind,
-                                  time=time)
+                                  time=time, hold=hold)
             )
         finally:
             gc.collect()
@@ -196,3 +206,4 @@ def persistence_step(exposure_files, field, step_config, overwrite=False,
     log(f"Persistence flagged {len(saved)} exposures; removed {removed} "
         f"_jump.fits sidecars"
         + (f", retained {retained} pending jackknife" if retained else ""))
+    return saved

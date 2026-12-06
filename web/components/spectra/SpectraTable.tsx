@@ -12,7 +12,7 @@ import {
   ColumnDef,
   VisibilityState,
 } from '@tanstack/react-table';
-import { ArrowUpDown, ArrowUp, ArrowDown, ScanEye, HelpCircle } from 'lucide-react';
+import { ArrowUpDown, ArrowUp, ArrowDown, Download, ScanEye, HelpCircle } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { SpectrumTarget, QUALITY_LABELS } from '@/lib/types';
 import { TileThumbnail } from './TileThumbnail';
@@ -28,7 +28,10 @@ import { Card } from '@/components/ui/Card';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { formatDistance } from '@/lib/utils/coordinate-parser';
 import { setNavCache } from '@/lib/navigation-cache';
-import { useDrTag } from '@/lib/dr/client';
+import { useCatalogLinks, useCatalogSource, useReadOnly } from '@/lib/sources/client';
+import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
+import { fetchJson } from '@/lib/fetch-json';
+import { downloadFilesAsZip, type ProxyFile } from '@/lib/utils/zip-download';
 import {
   ColumnVisibilityDropdown,
   useColumnVisibility,
@@ -252,6 +255,43 @@ const ViewModeTooltip: React.FC = () => {
   );
 };
 
+/** The FITS of the filtered list of a release or snapshot, zipped in the browser. */
+function SourceFitsButton({ source, params, viewMode }: { source: CatalogSource; params?: URLSearchParams; viewMode: ViewMode }) {
+  const [state, setState] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  const run = async () => {
+    if (state.busy) return;
+    setState({ busy: true, note: null });
+    try {
+      const p = new URLSearchParams(params?.toString() ?? '');
+      p.set('view', viewMode);
+      p.delete('page');
+      p.delete('pageSize');
+      const r = await fetchJson<{ files: ProxyFile[] | null; zipFilename: string | null; error?: string }>(
+        sourceUrl(source, `/api/download/list?${p.toString()}`));
+      if (r.error || !r.files) {
+        setState({ busy: false, note: r.error ?? 'Download failed' });
+        return;
+      }
+      const out = await downloadFilesAsZip(r.files, r.zipFilename ?? 'campfire_spectra.zip', (done, n) => setState({ busy: true, note: `${done}/${n}` }));
+      setState({ busy: false, note: out.ok ? (out.failed.length ? `${out.failed.length} failed` : null) : out.error ?? 'Download failed' });
+    } catch (err) {
+      setState({ busy: false, note: err instanceof Error ? err.message : 'Download failed' });
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={run}
+      disabled={state.busy}
+      title={state.note ?? undefined}
+      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border text-text-secondary hover:text-text-primary hover:bg-card-hover disabled:opacity-60 transition-colors"
+    >
+      <Download className="w-3.5 h-3.5" />
+      {state.busy ? `FITS ${state.note ?? '…'}` : state.note ? `FITS · ${state.note}` : 'FITS'}
+    </button>
+  );
+}
+
 export const SpectraTable: React.FC<SpectraTableProps> = ({
   spectra,
   total,
@@ -276,8 +316,9 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
 }) => {
   const { user, userProfile } = useAuth();
   // Release browsing (P6c-1): pins, inspection and bulk downloads are live-only.
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const readOnly = useReadOnly();
+  const links = useCatalogLinks();
+  const source = useCatalogSource();
   const canInspect = !!(user && userProfile?.can_inspect) && !readOnly;
   const isSpectraMode = viewMode === 'spectra';
   const isObjectsMode = viewMode === 'objects';
@@ -435,6 +476,8 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
             targetId={row.original.target_id}
             kind={isObjectsMode ? 'object' : 'target'}
             field={row.original.field}
+            ra={row.original.ra}
+            dec={row.original.dec}
             size={48}
           />
         ),
@@ -452,7 +495,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
           const filterStr = currentFilterParams?.toString() || '';
           return (
             <Link
-              href={`/nirspec/objects/${encodeURIComponent(row.original.target_id)}${filterStr ? `?${filterStr}` : ''}`}
+              href={links.object(row.original.target_id, filterStr)}
               className="text-sm font-mono text-primary hover:underline"
               onClick={() => {
                 const rows = table.getRowModel().rows;
@@ -465,7 +508,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   sort: `${sortColumn}_${sortDirection}`,
                   pageStart: pageIndex * ps,
                   total,
-                });
+                }, source.key);
               }}
             >
               {row.original.target_id}
@@ -495,7 +538,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
             .filter(Boolean)
             .join('&');
           const href = parentObjectId
-            ? `/nirspec/objects/${encodeURIComponent(parentObjectId)}${linkParams ? `?${linkParams}` : ''}`
+            ? links.object(parentObjectId, linkParams)
             : `/nirspec/targets/${encodeURIComponent(row.original.target_id)}${linkParams ? `?${linkParams}` : ''}`;
 
           return (
@@ -507,7 +550,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                 sort: `${sortColumn}_${sortDirection}`,
                 pageStart: pageIndex * ps,
                 total,
-              })}
+              }, source.key)}
               className="text-sm font-mono text-primary hover:underline"
               title={fitsPath}
             >
@@ -972,7 +1015,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
     ],
     // readOnly (P6c-1) toggles the pin column; the rest were already omitted upstream
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly]
+    [hasCoordinateSearch, currentFilterParams, isSpectraMode, isObjectsMode, activeLines, activeBands, readOnly, links]
   );
 
   // Convert column visibility state to TanStack Table format.
@@ -1084,7 +1127,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   sort: `${sortColumn}_${sortDirection}`,
                   pageStart: pageIndex * ps,
                   total,
-                });
+                }, source.key);
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-primary hover:bg-primary-hover text-on-primary transition-colors"
               title="Streamlined fullscreen view for rapid quality inspection. Auto-filters to uninspected objects and supports keyboard shortcuts for efficient review."
@@ -1103,6 +1146,24 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
               loading={loading}
             />
           )}
+          {/* a release or snapshot: the filtered list as CSV (a snapshot's is the reader's own rows) */}
+          {source.api && total > 0 && (
+            <a
+              href={sourceUrl(source, `/api/export?${(() => {
+                const p = new URLSearchParams(currentFilterParams?.toString() ?? '');
+                p.set('view', viewMode);
+                p.delete('page');
+                p.delete('pageSize');
+                return p.toString();
+              })()}`)}
+              download
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border text-text-secondary hover:text-text-primary hover:bg-card-hover transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </a>
+          )}
+          {source.api && total > 0 && <SourceFitsButton source={source} params={currentFilterParams} viewMode={viewMode} />}
           <ColumnVisibilityDropdown
             columns={availableColumnsForDropdown}
             visibility={columnVisibility}

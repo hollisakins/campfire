@@ -14,7 +14,7 @@ export default defineConfig({
     alias: [
       { find: '@/lib/hooks/useSpectrumJson', replacement: here('./mocks/useSpectrumJson.ts') },
       {
-        find: /^@\/lib\/(contexts\/PreferencesContext|contexts\/ThemeContext|hooks\/useObjectLinesQuery|dr\/client)$/,
+        find: /^@\/lib\/(contexts\/PreferencesContext|contexts\/ThemeContext|hooks\/useObjectLinesQuery)$/,
         replacement: here('./mocks/misc.tsx'),
       },
       { find: 'next/dynamic', replacement: here('./mocks/misc.tsx') },

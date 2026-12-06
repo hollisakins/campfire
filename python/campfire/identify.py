@@ -181,6 +181,9 @@ def describe(server: Optional[dict], local: Iterable[dict] = ()) -> str:
             when = next((r.get('live_deployed_at') for r in newest if r.get('live_deployed_at')), None)
             tail = f", superseded in live on {_day(when)}"
         archived = any(r.get('byte_state') in ('copied', 'stamped') for r in newest)
+        if not archived and any(r.get('byte_state') == 'retired' for r in newest):
+            # a retired field release keeps the record of the file, not the file
+            return head + tail + " (retired: the release no longer holds this file)"
         return head + tail + ("" if archived else " (archive copy not yet made)")
     if live:
         when = next((r.get('deployed_at') for r in live if r.get('deployed_at')), None)

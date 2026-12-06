@@ -1848,7 +1848,9 @@ ALTER TABLE dr_photometry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_mosaics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_fields ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_docs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_exports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_index_schemas ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "select_dr_releases" ON dr_releases;
 CREATE POLICY "select_dr_releases"
@@ -1858,46 +1860,53 @@ CREATE POLICY "select_dr_releases"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
   );
 
--- Frozen catalog tables (P6b): each policy is the LIVE table's SELECT
--- predicate verbatim (so a release reads through the cat_* views exactly as
--- live does, and the RPCs scope aggregates per viewer the same way), plus
--- "no link accounts" and "the tag is visible" (published to everyone,
--- every state to admins; dr_visible_tags). Parent lookups stay within the
--- same tag.
-
--- spectra: select_spectra_by_access
+-- Frozen spectroscopy tables: staging for a release's exports, its index
+-- schema (rel_<tag>) and its snapshot (snap_<tag>), which are what readers
+-- query. Admins only; the functions that build from them run as their owner.
 DROP POLICY IF EXISTS "select_dr_spectra" ON dr_spectra;
 CREATE POLICY "select_dr_spectra"
   ON dr_spectra FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    AND (deploy_status = 'published' OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- targets: select_targets_by_access
 DROP POLICY IF EXISTS "select_dr_targets" ON dr_targets;
 CREATE POLICY "select_dr_targets"
   ON dr_targets FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    AND (has_published_spectrum OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- objects: select_objects_by_access (array overlap: a reader holding any of
--- the object's programs sees the row; the RPCs scope the aggregates)
 DROP POLICY IF EXISTS "select_dr_objects" ON dr_objects;
 CREATE POLICY "select_dr_objects"
   ON dr_objects FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND programs && (SELECT public.accessible_program_slugs())
-    AND (has_published_spectrum OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_line_fits" ON dr_line_fits;
+CREATE POLICY "select_dr_line_fits"
+  ON dr_line_fits FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
+CREATE POLICY "select_dr_lines"
+  ON dr_lines FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_catalog_matches" ON dr_catalog_matches;
+CREATE POLICY "select_dr_catalog_matches"
+  ON dr_catalog_matches FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_photometry" ON dr_photometry;
+CREATE POLICY "select_dr_photometry"
+  ON dr_photometry FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
+CREATE POLICY "select_dr_filter_options"
+  ON dr_filter_options FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- The frozen rows a release page reads directly: its file list, an imaging
+-- field's mosaics and fields, and its docs. Each is the live table's SELECT
+-- predicate plus "no link accounts" and "the tag is visible" (published to
+-- everyone, every state to admins; dr_visible_tags).
 
 -- Program-scoped rows (NIRSpec finals and sidecars) by program_slug;
 -- field-level rows (mosaics; program_slug IS NULL) are visible to every
@@ -1910,54 +1919,6 @@ CREATE POLICY "select_dr_manifest"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     AND (program_slug IS NULL
          OR program_slug = ANY((SELECT public.accessible_program_slugs())::text[]))
-  );
-
--- line_fits: select_line_fits_by_spectrum (the frozen parent)
-DROP POLICY IF EXISTS "select_dr_line_fits" ON dr_line_fits;
-CREATE POLICY "select_dr_line_fits"
-  ON dr_line_fits FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_spectra s
-      WHERE s.tag = dr_line_fits.tag AND s.id = dr_line_fits.spectrum_id
-    )
-  );
-
--- lines: select_lines_by_spectrum
-DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
-CREATE POLICY "select_dr_lines"
-  ON dr_lines FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_spectra s
-      WHERE s.tag = dr_lines.tag AND s.id = dr_lines.spectrum_id
-    )
-  );
-
--- catalog_matches: select_catalog_matches_by_access (through the frozen object)
-DROP POLICY IF EXISTS "select_dr_catalog_matches" ON dr_catalog_matches;
-CREATE POLICY "select_dr_catalog_matches"
-  ON dr_catalog_matches FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND object_id IS NOT NULL AND EXISTS (
-      SELECT 1 FROM public.dr_objects o
-      WHERE o.tag = dr_catalog_matches.tag AND o.id = dr_catalog_matches.object_id
-        AND o.programs && (SELECT public.accessible_program_slugs())
-        AND (o.has_published_spectrum OR (SELECT public.is_admin()))
-    )
-  );
-
--- photometry: select_photometry_by_parent
-DROP POLICY IF EXISTS "select_dr_photometry" ON dr_photometry;
-CREATE POLICY "select_dr_photometry"
-  ON dr_photometry FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_catalog_matches p
-      WHERE p.tag = dr_photometry.tag AND p.id = dr_photometry.match_id
-    )
   );
 
 -- mosaics: authenticated_select_mosaics (no link accounts here, so the
@@ -1987,10 +1948,10 @@ CREATE POLICY "select_dr_fields"
          OR (SELECT public.is_admin()))
   );
 
--- the dropdown options of a visible release
-DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
-CREATE POLICY "select_dr_filter_options"
-  ON dr_filter_options FOR SELECT TO authenticated
+-- A release's docs read wherever the release row does.
+DROP POLICY IF EXISTS "select_dr_docs" ON dr_docs;
+CREATE POLICY "select_dr_docs"
+  ON dr_docs FOR SELECT TO authenticated
   USING (
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
@@ -2003,6 +1964,12 @@ CREATE POLICY "admin_select_dr_exports"
   ON dr_exports FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
+-- Index schemas are operational state; readers find them through public.releases.
+DROP POLICY IF EXISTS "admin_select_dr_index_schemas" ON dr_index_schemas;
+CREATE POLICY "admin_select_dr_index_schemas"
+  ON dr_index_schemas FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
 -- ============================================================================
 -- campfire_reader (Catalog Read Model phase 4, supabase/reader-role.md)
 -- ============================================================================
@@ -2010,14 +1977,10 @@ CREATE POLICY "admin_select_dr_exports"
 -- portal could see, as SQL. Every predicate is a stored column, never a
 -- helper function: the role has no JWT, no auth.uid() and no EXECUTE on
 -- anything, so the policies have to be self-contained. The child tables
--- (lines, line_fits, photometry, catalog_matches and their dr_* twins) gate
--- through the parent they reference; the parent's reader policy applies
--- inside the EXISTS, so a child row is visible exactly when its parent is.
--- The frozen twins use the frozen is_public / published / active columns, so
--- a release reads as it was frozen. dr_filter_options is not granted: its
--- arrays (observations, fields) are built over every frozen member, private
--- programs included, and a row-level predicate cannot scope an array.
--- check_reader_role.sql is the guard.
+-- (lines, line_fits, photometry, catalog_matches) gate through the parent
+-- they reference; the parent's reader policy applies inside the EXISTS, so a
+-- child row is visible exactly when its parent is. check_reader_role.sql is
+-- the guard.
 
 CREATE POLICY "reader_select_programs"
   ON programs FOR SELECT TO campfire_reader
@@ -2063,62 +2026,33 @@ CREATE POLICY "reader_select_photometry"
   ON photometry FOR SELECT TO campfire_reader
   USING (EXISTS (SELECT 1 FROM public.catalog_matches p WHERE p.id = photometry.match_id));
 
+-- Releases. The reader and anon (a signed-out visitor of /releases) read the
+-- same rows of a published or retired release: its row, its docs, its mosaic
+-- index and field rows, and the manifest rows no program owns (page figures,
+-- field products). A spectroscopy release's catalog is not read here: it has
+-- a schema of its own (rel_<tag>, public.releases names it), built from the
+-- release's files and granted whole, with no policy.
 CREATE POLICY "reader_select_dr_releases"
-  ON dr_releases FOR SELECT TO campfire_reader
-  USING (state = 'published');
+  ON dr_releases FOR SELECT TO campfire_reader, anon
+  USING (state IN ('published', 'retired'));
 
-CREATE POLICY "reader_select_dr_objects"
-  ON dr_objects FOR SELECT TO campfire_reader
-  USING (is_public AND is_active AND has_published_spectrum
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_objects.tag AND r.state = 'published'));
+CREATE POLICY "reader_select_dr_docs"
+  ON dr_docs FOR SELECT TO campfire_reader, anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_docs.tag AND r.state IN ('published', 'retired')));
 
-CREATE POLICY "reader_select_dr_targets"
-  ON dr_targets FOR SELECT TO campfire_reader
-  USING (is_public AND has_published_spectrum
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_targets.tag AND r.state = 'published'));
-
-CREATE POLICY "reader_select_dr_spectra"
-  ON dr_spectra FOR SELECT TO campfire_reader
-  USING (is_public AND deploy_status = 'published'
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_spectra.tag AND r.state = 'published'));
-
-CREATE POLICY "reader_select_dr_line_fits"
-  ON dr_line_fits FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = dr_line_fits.tag AND s.id = dr_line_fits.spectrum_id));
-
-CREATE POLICY "reader_select_dr_lines"
-  ON dr_lines FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = dr_lines.tag AND s.id = dr_lines.spectrum_id));
-
-CREATE POLICY "reader_select_dr_catalog_matches"
-  ON dr_catalog_matches FOR SELECT TO campfire_reader
-  USING (object_id IS NOT NULL
-         AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = dr_catalog_matches.tag AND o.id = dr_catalog_matches.object_id));
-
-CREATE POLICY "reader_select_dr_photometry"
-  ON dr_photometry FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_catalog_matches p WHERE p.tag = dr_photometry.tag AND p.id = dr_photometry.match_id));
+CREATE POLICY "reader_select_dr_manifest"
+  ON dr_manifest FOR SELECT TO campfire_reader, anon
+  USING (spectrum_id IS NULL AND program_slug IS NULL
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_mosaics"
-  ON dr_mosaics FOR SELECT TO campfire_reader
+  ON dr_mosaics FOR SELECT TO campfire_reader, anon
   USING (deploy_status = 'published'
-         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_mosaics.tag AND r.state = 'published'));
+         AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_mosaics.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_fields"
-  ON dr_fields FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state = 'published')
+  ON dr_fields FOR SELECT TO campfire_reader, anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
          AND EXISTS (SELECT 1 FROM public.dr_mosaics ni
                      WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'));
 
--- a NIRSpec member is visible exactly when its frozen spectrum is (the frozen
--- is_public, not the live program flag, so the manifest and dr_spectra agree
--- however a program's visibility moves after the freeze); a field product
--- (no program) is open; a program-scoped row without a spectrum is not shown
-CREATE POLICY "reader_select_dr_manifest"
-  ON dr_manifest FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_manifest.tag AND r.state = 'published')
-         AND ((spectrum_id IS NOT NULL
-               AND EXISTS (SELECT 1 FROM public.dr_spectra s
-                           WHERE s.tag = dr_manifest.tag AND s.spectrum_id = dr_manifest.spectrum_id
-                             AND s.is_public AND s.deploy_status = 'published'))
-              OR (spectrum_id IS NULL AND program_slug IS NULL)));

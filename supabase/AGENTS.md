@@ -34,6 +34,11 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   operators, text-search objects, DML, and **renames**. pg-delta turns a rename
   into DROP + CREATE, so rename with a hand-written `ALTER … RENAME` migration,
   then generate a second migration for the function bodies and comments that change with it.
+- A CHECK widened on a large table (`storage_objects`, `dr_manifest`) is
+  hand-edited in the generated migration to `NOT VALID`, with its
+  `VALIDATE CONSTRAINT` in a second migration file. A migration is one
+  transaction, so a VALIDATE in the same file scans while the table is still
+  locked.
 - Read generated migrations before committing: pg-delta may emit `GRANT` / `REVOKE`
   lines from default privileges that you did not write.
 - If a migration adds, removes or renames a seeded column or table, regenerate
@@ -41,12 +46,63 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `seed_admin_fixtures.sql` is hand-maintained and builds on the rows `seed.sql` inserts.
 
 - **Imaging tables carry an instrument.** `exposures` (the per-exposure review
-  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`, source view
-  `cat_mosaics`) hold every imaging instrument, with `instrument` in the row
+  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`) hold every imaging instrument, with `instrument` in the row
   identity; a field deployment has `deployments.instrument`. A query for one
   instrument's rows of a field filters on it. A new instrument's token goes
   into the instrument CHECKs and its product types into the `storage_objects`
   CHECK together with its layout.
+## Release schemas
+
+The live catalog queries read the live tables only. There is no request
+header, pre-request hook or view that swaps them for a release's rows: a
+release is read from its own schema, as below. The frozen spectroscopy tables
+(`dr_spectra`, `dr_objects`, ...) are the source of a release's exports, index
+schema and snapshot, and are admin-only; the frozen rows a release page reads
+directly (`dr_releases`, `dr_docs`, `dr_manifest`, `dr_mosaics`, `dr_fields`)
+keep their reader policies. Guard: `check_no_release_read_path.sql`.
+
+A published spectroscopy release has a schema of its own, `rel_<tag>`, created
+by the `dr_index_*` functions from the release's files (`campfire dr index`).
+These schemas are not in `supabase/schemas/` and never get a migration: each
+keeps the columns of its day. They are sealed (a trigger rejects writes, the
+owner is `campfire_release_owner`, a role without login) and granted SELECT to
+`anon`, `authenticated`, `service_role` and `campfire_reader`, with no
+row-level rules: a release is public. Never join a live table from a query
+over one, never alter one in place (drop and rebuild it with
+`campfire dr index TAG --rebuild`), and never expose one through PostgREST
+(`config.toml` `schemas`). Guard: `check_dr_index.sql`.
+
+A release's snapshot, `snap_<tag>`, is the other kind: the whole frozen catalog,
+proprietary programs included, copied from the frozen rows by
+`dr_snapshot_build`. It is sealed the same way but granted to `authenticated`
+and `service_role` only, and every table carries one policy, the live table's
+read rule (`dr_snapshot_seal_internal`), with one difference: an object is
+read by the programs of its frozen spectra (`evidence_programs`), not by every
+program its live row named. When a live read policy on `spectra`,
+`targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
+`programs` or `observations` changes, change the snapshot's rule with it; the
+guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
+with the frozen tables' policies. Never grant a snapshot schema to `anon` or
+`campfire_reader`.
+
+The portal reads a release schema through `release_query(tag, table, tree,
+sort, …)`, `release_neighbors` (previous / next of a row in that order) and
+`release_summary(tag)` only: the live catalog's predicate tree
+compiled against the release's own columns (the whitelist is read from the
+schema), keyset- or offset-paged, and the counts its menus and program pages
+show. They are the catalog functions `anon` may execute, and they are
+SECURITY DEFINER: keep them reading nothing but the sealed schema of a
+release `public.releases` lists. How a data model's tables join is
+`release_query_correlations`; a new data-model version adds its entry there.
+Guard: `check_release_query.sql`.
+
+A snapshot is read through `snapshot_query` / `snapshot_neighbors` /
+`snapshot_summary`: the same queries (`dr_schema_query`,
+`dr_schema_neighbors`, shared by both entry points) run SECURITY INVOKER,
+so the snapshot's row rules apply to the caller. Never make them SECURITY
+DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
+cut to its columns, so the deploy-time aggregates on `objects` are neither
+filterable nor sortable there either. Guard: `check_dr_snapshot.sql` (4b).
 
 ## Tests
 

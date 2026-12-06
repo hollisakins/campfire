@@ -212,11 +212,15 @@ def glob_pattern(product_type: str, scope: Scope, suffix: str, *,
 # ---------------------------------------------------------------------------
 
 DR_ROOT = "dr"
-_DR_TAG = re.compile(r"^DR\d{4}\.\d+$")
+# The release tag as the database accepts it (dr_enqueue_freeze): 2-64
+# characters of letters, digits, ``.``, ``_`` and ``-``, starting with a letter
+# or digit. A release is named by its scope and version (``cosmos-v1.3``,
+# ``nirspec-v1.0``); the older ``DR<year>.<n>`` form matches too.
+_DR_TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
 
 
 def is_dr_tag(tag: str) -> bool:
-    """``DR<year>.<n>`` (design §4.3)."""
+    """A valid data-release tag (the same pattern the database enforces)."""
     return bool(_DR_TAG.match(tag))
 
 

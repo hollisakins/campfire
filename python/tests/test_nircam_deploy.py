@@ -198,6 +198,28 @@ def test_exposure_identity_matches_pipeline_recipe(tmp_path):
     )
 
 
+def test_sci_dq_hash_matches_pipeline_exposure_identity(tmp_path):
+    # The mosaic manifest (schema 2) records each input's canonical exposure
+    # identity with the pipeline's own copy of this recipe; the deploy
+    # registers the client's. They must be the same string, masks included.
+    pipeline_manifest = pytest.importorskip(
+        "campfire_pipeline.nircam.manifest",
+        reason="campfire-pipeline not installed")
+    from astropy.io import fits
+    from campfire.storage.hashing import sci_dq_hash
+    mask = np.zeros((4, 4), dtype="uint8")
+    mask[1, 2] = 1
+    p = tmp_path / "masked.fits"
+    fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.ImageHDU(np.arange(16, dtype="float32").reshape(4, 4), name="SCI"),
+        fits.ImageHDU(np.zeros((4, 4), dtype="int32"), name="DQ"),
+        fits.ImageHDU(mask, name="CFMASK"),
+        fits.ImageHDU(mask.T.copy(), name="CFSPIKE"),
+    ]).writeto(p)
+    assert sci_dq_hash(str(p)) == pipeline_manifest.compute_exposure_identity(str(p))
+
+
 # --- upload-task builders ---------------------------------------------------
 
 def test_build_fits_upload_tasks_uses_canonical_keys(tmp_path):
@@ -635,3 +657,160 @@ def test_provenance_skips_mosaic_when_not_deploying_it(tmp_path, monkeypatch):
     prov = nc._read_field_provenance({}, 'egs', ['f070w'], prefer_mosaic=False)
     assert calls == [], "discover_mosaics consulted with prefer_mosaic=False"
     assert prov[0] == '1.1.1', "provenance came from the stale mosaic, not the exposures"
+
+
+# ---------------------------------------------------------------------------
+# Deploy changelog: asked only when mosaics change, never required
+# ---------------------------------------------------------------------------
+
+def test_ask_changelog_only_when_mosaics_change_on_a_terminal(capsys):
+    from campfire.deploy.nircam import _ask_changelog
+
+    def never(prompt):
+        raise AssertionError('asked')
+
+    # nothing changes: no question, no note
+    assert _ask_changelog('cosmos', 0, ask=never, interactive=True) is None
+    assert capsys.readouterr().out == ''
+    # not a terminal: a note names the flags, nothing is asked
+    assert _ask_changelog('cosmos', 3, ask=never, interactive=False) is None
+    assert '--changelog' in capsys.readouterr().out
+    # a terminal: the answer is the entry, Enter (or a closed stdin) skips
+    assert _ask_changelog('cosmos', 3, ask=lambda p: '  F444W re-reduced\n', interactive=True) == 'F444W re-reduced'
+    assert _ask_changelog('cosmos', 3, ask=lambda p: '', interactive=True) is None
+
+    def closed(prompt):
+        raise EOFError
+    assert _ask_changelog('cosmos', 3, ask=closed, interactive=True) is None
+    # an over-long answer is asked again
+    answers = iter(['x' * 2001, 'short'])
+    assert _ask_changelog('cosmos', 3, ask=lambda p: next(answers), interactive=True) == 'short'
+
+
+def test_insert_deployment_sends_the_changelog_only_when_there_is_one():
+    from campfire.deploy.supabase import insert_deployment, set_deployment_changelog
+
+    sent = []
+
+    class Table:
+        def insert(self, data):
+            sent.append(('insert', data))
+            return self
+
+        def update(self, data):
+            sent.append(('update', data))
+            return self
+
+        def eq(self, col, val):
+            sent.append(('eq', col, val))
+            return self
+
+        def execute(self):
+            import types
+            return types.SimpleNamespace(data=[{'id': 5}])
+
+    client = type('C', (), {'table': lambda self, name: Table()})()
+    insert_deployment(client, field='cosmos')
+    assert 'changelog' not in sent[-1][1]
+    insert_deployment(client, field='cosmos', changelog='F444W re-reduced')
+    assert sent[-1][1]['changelog'] == 'F444W re-reduced'
+    set_deployment_changelog(client, 5, 'later')
+    assert sent[-2:] == [('update', {'changelog': 'later'}), ('eq', 'id', 5)]
+
+
+# ---------------------------------------------------------------------------
+# Manifests and alignment catalog copies ride the mosaic deploy
+# ---------------------------------------------------------------------------
+
+def _mosaic_tree(tmp_path, *, copy="astrom_cat_gaia_cosmos.fits"):
+    import json
+    root = tmp_path / "products" / "nircam" / "cosmos"
+    fdir = root / "f444w"
+    fdir.mkdir(parents=True)
+    base = "mosaic_nircam_f444w_cosmos_30mas_A1"
+    _write_manifest(fdir, base, field="cosmos", filt="f444w", tile="A1", scale="30mas")
+    mpath = fdir / f"{base}_manifest.json"
+    if copy:
+        doc = json.loads(mpath.read_text())
+        doc["alignment"] = {"method": "align", "catalogs": [
+            {"name": "gaia_cosmos.fits", "sha256": "ab", "copy": copy}]}
+        mpath.write_text(json.dumps(doc))
+    for suffix in ("_i2d.fits", "_sci.fits", "_wht.fits"):
+        (fdir / f"{base}{suffix}").write_bytes(b"\x00")
+    # the outlier step's manifest shares the directory and is not a product
+    (fdir / "outlier_jw01234001001_manifest.json").write_text("{}")
+    dirs = {"products": root}
+    mosaics = nc.deployable_mosaics(nc.discover_mosaics(dirs, "cosmos", ["f444w"]))
+    return dirs, mosaics, base
+
+
+def test_one_manifest_task_per_mosaic_under_its_own_kind(tmp_path):
+    dirs, mosaics, base = _mosaic_tree(tmp_path)
+    pairs = nc.discover_mosaic_manifest_tasks(mosaics, "cosmos")
+    assert len(pairs) == 1
+    task, mosaic_keys = pairs[0]
+    assert task.r2_key == f"data/products/nircam/cosmos/f444w/{base}_manifest.json"
+    assert task.content_type == "application/json"
+    assert mosaic_keys == {m["storage_key"] for m in mosaics} and len(mosaic_keys) == 2
+    row = reg.row_for_key(task.r2_key, backend="osn", content_hash="sha256:" + "a" * 64,
+                          size_bytes=1, content_type="application/json")
+    assert row["product_type"] == "nircam_mosaic_manifest"
+    assert row["field"] == "cosmos" and row["filter"] == "f444w"
+
+
+def test_a_manifest_is_sent_only_with_its_mosaic_or_the_first_time(tmp_path):
+    dirs, mosaics, _ = _mosaic_tree(tmp_path)
+    pairs = nc.discover_mosaic_manifest_tasks(mosaics, "cosmos")
+    key = pairs[0][0].r2_key
+    sci = next(m["storage_key"] for m in mosaics if m["extension"] == "sci")
+    T0, T1 = "2026-11-01T00:00:00+00:00", "2026-11-02T00:00:00+00:00"
+
+    def send(changed, manifest_at, uploaded, mosaic_at=T0, failed=frozenset()):
+        manifest_rows = {} if manifest_at is None else {key: {"updated_at": manifest_at}}
+        mosaic_rows = {m["storage_key"]: {"updated_at": mosaic_at} for m in mosaics}
+        return [t.r2_key for t in nc._manifests_to_send(
+            pairs, changed, manifest_rows, mosaic_rows, uploaded, failed)]
+
+    # rebuilt mosaic: its manifest goes with it
+    assert send({key}, T1, {sci}) == [key]
+    # only the manifest's timestamp moved: the cloud copy stays
+    assert send({key}, T1, set()) == []
+    # never uploaded (the mosaic was deployed before manifests were): sent once
+    assert send({key}, None, set()) == [key]
+    # byte-identical: nothing to send, whatever the mosaic does
+    assert send(set(), T1, {sci}) == []
+    # the mosaic went up with `campfire push im` (or an earlier deploy's
+    # manifest upload failed): it was registered after the cloud manifest
+    assert send({key}, T0, set(), mosaic_at=T1) == [key]
+    # a mosaic file failed to upload: the cloud keeps the previous mosaic and
+    # its manifest, even when another extension of it did go up
+    assert send({key}, T1, set(), failed={sci}) == []
+    assert send({key}, None, set(), failed={sci}) == []
+    other = next(m["storage_key"] for m in mosaics if m["extension"] != "sci")
+    assert send({key}, T1, {other}, failed={sci}) == []
+
+
+def test_alignment_catalog_copies_named_by_the_manifests_are_deployed(tmp_path):
+    dirs, mosaics, _ = _mosaic_tree(tmp_path)
+    (dirs["products"] / "astrom_cat_gaia_cosmos.fits").write_bytes(b"cat")
+    # a leftover copy no deployed manifest names stays local
+    (dirs["products"] / "astrom_cat_old.fits").write_bytes(b"old")
+    tasks = nc.discover_align_catalog_tasks(dirs, mosaics, "cosmos")
+    assert [t.r2_key for t in tasks] == ["data/products/nircam/cosmos/astrom_cat_gaia_cosmos.fits"]
+    row = reg.row_for_key(tasks[0].r2_key, backend="osn", content_hash="sha256:" + "a" * 64,
+                          size_bytes=3, content_type="application/fits")
+    assert row["product_type"] == "nircam_align_catalog" and row["field"] == "cosmos"
+
+
+def test_alignment_catalog_discovery_tolerates_old_and_odd_manifests(tmp_path, capsys):
+    # a manifest that predates the copy names none
+    dirs, mosaics, _ = _mosaic_tree(tmp_path / "a", copy=None)
+    assert nc.discover_align_catalog_tasks(dirs, mosaics, "cosmos") == []
+    # a named copy that is not on disk is reported, not uploaded
+    dirs, mosaics, _ = _mosaic_tree(tmp_path / "b")
+    assert nc.discover_align_catalog_tasks(dirs, mosaics, "cosmos") == []
+    assert "astrom_cat_gaia_cosmos.fits" in capsys.readouterr().out
+    # a name that is not a catalog copy (or reaches outside the field root) is ignored
+    for bad in ("../secrets.fits", "gaia_cosmos.fits", "astrom_cat_x/../../y"):
+        dirs, mosaics, _ = _mosaic_tree(tmp_path / ("c" + str(abs(hash(bad)))), copy=bad)
+        assert nc.discover_align_catalog_tasks(dirs, mosaics, "cosmos") == []

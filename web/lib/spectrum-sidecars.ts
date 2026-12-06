@@ -42,9 +42,9 @@ export const NO_FRONT: SpectrumSidecarUrls = {
 };
 
 // TanStack keys, keyed on the FITS path — what is fetched, never the viewer
-// (the QueryClient is cleared on sign-out). Under a data release (P6c-2) the
-// release tag is part of the key: the same path resolves to the release's
-// archived copy, not the live file, so the two must never share an entry.
+// (the QueryClient is cleared on sign-out). A release or snapshot source adds
+// its key: the same path resolves to the release's copy, not the live file,
+// so the two must never share an entry.
 type SidecarKey<P extends string> = readonly [P, string] | readonly [P, string, string];
 function keyed<P extends string>(prefix: P, fitsPath: string, dr?: string | null): SidecarKey<P> {
   return dr ? ([prefix, fitsPath, dr] as const) : ([prefix, fitsPath] as const);
@@ -55,12 +55,20 @@ export const spectrum1dKey = (fitsPath: string, dr?: string | null) => keyed('sp
 export const redshiftFitKey = (fitsPath: string, dr?: string | null) => keyed('redshift-fit', fitsPath, dr);
 export const lineFitKey = (fitsPath: string, dr?: string | null) => keyed('line-fit', fitsPath, dr);
 
-/** `url` with `dr=<tag>` appended (no-op without a tag). Same rule as
- * lib/fetch-json's withDrParam; duplicated here so this module stays free
- * of client-only imports for the server render. */
-export function sidecarRouteUrl(url: string, dr?: string | null): string {
-  if (!dr) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}dr=${encodeURIComponent(dr)}`;
+/**
+ * Where a spectrum's files are read from: the suffix its cache keys carry
+ * (none for the live catalog), and the app route a live route path maps to.
+ * A release or snapshot source (lib/sources) serves them under its own prefix.
+ */
+export interface SidecarAddress {
+  key: string | null;
+  route: (livePath: string) => string;
+}
+
+const LIVE_ADDRESS: SidecarAddress = { key: null, route: (livePath) => livePath };
+
+export function sidecarAddress(address?: SidecarAddress | null): SidecarAddress {
+  return address ?? LIVE_ADDRESS;
 }
 
 /**
@@ -76,11 +84,11 @@ export function sidecarRouteUrl(url: string, dr?: string | null): string {
 export function spectrum1dSources(
   urls: SpectrumSidecarUrls | null | undefined,
   fitsPath: string,
-  dr?: string | null,
+  dr?: SidecarAddress | null,
 ): { front: string | null; route: string } {
   const u = urls ?? NO_FRONT;
   return {
     front: u.front ? (u.spectrum_1d ?? u.spectrum) : null,
-    route: sidecarRouteUrl(`/api/spectrum?path=${encodeURIComponent(fitsPath)}&include=1d`, dr),
+    route: sidecarAddress(dr).route(`/api/spectrum?path=${encodeURIComponent(fitsPath)}&include=1d`),
   };
 }

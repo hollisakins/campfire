@@ -125,6 +125,33 @@ def epoch_option(f):
                              'adds a filename segment). Default: full field.')(f)
 
 
+def config_check_options(f):
+    """``--allow-unhashed`` / ``--allow-config-mismatch``: the overrides for
+    the combine config check.
+
+    Combine refuses input exposures whose step config hashes (the ``CFH_*``
+    header cards) differ from the current config, and exposures that carry
+    none because they were processed before the hashes existed.
+    """
+    f = click.option('--allow-unhashed', is_flag=True,
+                     help='Combine exposures that carry no config hashes '
+                          '(processed before they existed).')(f)
+    f = click.option('--allow-config-mismatch', is_flag=True,
+                     help='Combine exposures processed under a different '
+                          'config (default: refuse; `process` reprocesses '
+                          'them).')(f)
+    return f
+
+
+def _run_checked(fn, *args, **kwargs):
+    """Run a combine entry point, turning its config refusal into a CLI error."""
+    from campfire_pipeline.nircam.orchestrate import ConfigMismatchError
+    try:
+        return fn(*args, **kwargs)
+    except ConfigMismatchError as e:
+        raise click.ClickException(str(e))
+
+
 def _setup(config_path, field_name):
     """Load config + environment + field; set up the workspace."""
     config = load_config(config_path)
@@ -241,20 +268,23 @@ def align(config, field, filters, processes, overwrite):
 @click.option('--include-unaligned', is_flag=True,
               help='Include exposures the align phase left NOT_ALIGNED in the '
                    'combine (default: quarantine them for align-enabled fields).')
+@config_check_options
 def combine(config, field, filters, processes, overwrite, tiles, epoch,
-            include_unaligned):
+            include_unaligned, allow_unhashed, allow_config_mismatch):
     """Run the ensemble combine phase (apply_mask → resample).
 
     ``--epoch`` scopes the whole phase to one named epoch's exposure subset and
     labels the mosaics with the epoch name.
     """
     cfg, field_obj = _setup(config, field)
-    run_combine(field_obj, cfg,
-                filters=_resolve_filters(filters, field_obj),
-                n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None,
-                epoch=epoch,
-                include_unaligned=include_unaligned)
+    _run_checked(run_combine, field_obj, cfg,
+                 filters=_resolve_filters(filters, field_obj),
+                 n_processes=processes, overwrite=overwrite,
+                 tiles=list(tiles) if tiles else None,
+                 epoch=epoch,
+                 include_unaligned=include_unaligned,
+                 allow_unhashed=allow_unhashed,
+                 allow_config_mismatch=allow_config_mismatch)
 
 
 @main.command()
@@ -275,8 +305,10 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
 @click.option('--include-unaligned', is_flag=True,
               help='Include NOT_ALIGNED exposures in the combine (default: '
                    'quarantine them for align-enabled fields).')
+@config_check_options
 def run(config, field, filters, processes, overwrite, tiles, epoch,
-        do_process, do_align, do_combine, do_all, include_unaligned):
+        do_process, do_align, do_combine, do_all, include_unaligned,
+        allow_unhashed, allow_config_mismatch):
     """Run process, align, and/or combine in one invocation.
 
     Three phases, in that order: process (per-exposure calibration), align
@@ -309,10 +341,12 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
         run_align(field_obj, cfg, filters=filter_list,
                   n_processes=processes, overwrite=overwrite)
     if do_combine:
-        run_combine(field_obj, cfg, filters=filter_list,
-                    n_processes=processes, overwrite=overwrite,
-                    tiles=tile_list, epoch=epoch,
-                    include_unaligned=include_unaligned)
+        _run_checked(run_combine, field_obj, cfg, filters=filter_list,
+                     n_processes=processes, overwrite=overwrite,
+                     tiles=tile_list, epoch=epoch,
+                     include_unaligned=include_unaligned,
+                     allow_unhashed=allow_unhashed,
+                     allow_config_mismatch=allow_config_mismatch)
 
 
 # ---------------------------------------------------------------------------
@@ -347,18 +381,22 @@ for _step_name in STEP_NAMES:
 @processing_options
 @tile_option
 @epoch_option
-def resample(config, field, filters, processes, overwrite, tiles, epoch):
+@config_check_options
+def resample(config, field, filters, processes, overwrite, tiles, epoch,
+             allow_unhashed, allow_config_mismatch):
     """Run the resample step.
 
     ``--epoch`` restricts the drizzle inputs to the named epoch's exposure
     subset and labels the mosaics with the epoch name.
     """
     cfg, field_obj = _setup(config, field)
-    run_step('resample', field_obj, cfg,
-             filters=_resolve_filters(filters, field_obj),
-             n_processes=processes, overwrite=overwrite,
-             tiles=list(tiles) if tiles else None,
-             epoch=epoch)
+    _run_checked(run_step, 'resample', field_obj, cfg,
+                 filters=_resolve_filters(filters, field_obj),
+                 n_processes=processes, overwrite=overwrite,
+                 tiles=list(tiles) if tiles else None,
+                 epoch=epoch,
+                 allow_unhashed=allow_unhashed,
+                 allow_config_mismatch=allow_config_mismatch)
 
 
 # Refcat utilities: `cfpipe nircam refcat {query,extract,merge,compare}`
@@ -489,6 +527,8 @@ def check(config, field, filters, tiles, epoch):
     filter_list = _resolve_filters(filters, field_obj)
     tile_list = list(tiles) if tiles else None
 
+    _report_config_state(cfg, field_obj, filter_list, tile_list, epoch)
+
     any_stale = False
     for filtname in filter_list:
         # ``get_stale_tiles`` expects a stage_config-shaped dict with a
@@ -521,6 +561,45 @@ def check(config, field, filters, tiles, epoch):
 
     if not any_stale:
         log('All tiles are up to date.')
+
+
+def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
+    """Log, per filter, the exposures whose config hashes differ from the
+    current config (``process`` would reprocess them) or that carry none."""
+    from campfire_pipeline.common import cfp as _cfp
+    from campfire_pipeline.config import hashed_steps, step_config_hashes
+    from campfire_pipeline.nircam.orchestrate import _config_state
+    from campfire_pipeline.nircam.status import StepStatus
+
+    table = hashed_steps(field_obj)
+    chain = _cfp.keyset_for(field_obj).keys
+    expected = step_config_hashes(cfg, field_obj)
+    keys = list(table.process.values())
+    by_key = {v: k for k, v in table.process.items()}
+    for filtname in filter_list:
+        exposures = field_obj.get_exposure_files(filtname, tiles=tile_list,
+                                                 epoch=epoch)
+        if not exposures:
+            continue
+        scanned = StepStatus.scan(exposures, keys=chain)
+        n_unhashed, steps, n_mismatched = 0, set(), 0
+        for path in exposures:
+            bad, none = _config_state(scanned, path, expected, keys, table)
+            if bad:
+                n_mismatched += 1
+                steps.update(by_key[k] for k in bad)
+            elif none:
+                n_unhashed += 1
+        if n_mismatched:
+            log(f'{filtname}: {n_mismatched}/{len(exposures)} exposure(s) '
+                f'processed under a different config '
+                f'({", ".join(sorted(steps))}); `process` reprocesses them')
+        if n_unhashed:
+            log(f'{filtname}: {n_unhashed}/{len(exposures)} exposure(s) carry '
+                f'no config hashes')
+        if not (n_mismatched or n_unhashed):
+            log(f'{filtname}: {len(exposures)} exposure(s) match the current '
+                f'config')
 
 
 @main.command()

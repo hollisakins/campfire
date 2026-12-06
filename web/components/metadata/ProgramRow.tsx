@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { useRouter } from 'next/navigation';
+import { useCatalogLinks } from '@/lib/sources/client';
 import {
   Telescope,
   Users,
@@ -48,6 +49,7 @@ interface ProgramRowProps {
 
 export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
   const router = useRouter();
+  const links = useCatalogLinks();
   const stsciHref = program.jwst_pids?.[0]
     ? `https://www.stsci.edu/jwst-program-info/program/?program=${program.jwst_pids[0]}`
     : null;
@@ -55,7 +57,7 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
   return (
     <div
       className="group grid grid-cols-[auto,1fr,auto,auto] gap-4 px-4 py-3 border-b border-border hover:bg-card-hover dark:hover:bg-card-hover/40 cursor-pointer transition-colors"
-      onClick={() => router.push(`/nirspec/metadata/programs/${program.slug}`)}
+      onClick={() => router.push(links.program(program.slug))}
     >
       {/* Identity column */}
       <div className="flex items-start gap-3 min-w-0">

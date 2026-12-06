@@ -54,7 +54,7 @@ BEGIN
   c := dr_archive_claim(p_tag);          -- as one archive run
   PERFORM dr_bytes_mark(p_tag, (
     SELECT jsonb_agg(jsonb_build_object('storage_key', m.storage_key, 'content_hash', m.content_hash, 'state', 'copied',
-                                        'archive_key', 'archive/' || md5(m.storage_key) || md5(m.storage_key) || '/' || substr(m.storage_key, 6),
+                                        'archive_key', dr_member_pool(m.program_slug, dr_public_programs(m.tag)) || '/' || md5(m.storage_key) || md5(m.storage_key) || '/' || substr(m.storage_key, 6),
                                         'registry', jsonb_build_object('content_type', 'application/octet-stream')))
     FROM dr_manifest m WHERE m.tag = p_tag AND m.byte_state NOT IN ('copied', 'stamped')), c);
   PERFORM dr_archive_release(p_tag, c);
@@ -100,7 +100,9 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_publish('DR-seed')::text$q$);
   IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'non-admin published: %', got; END IF;
   -- readers see nothing before publish
-  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-seed'$q$);
+  -- (the file list: the frozen rows a reader's own queries reach; the frozen
+  -- spectroscopy tables are admin-only in every state)
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed'$q$);
   IF got <> '0' THEN RAISE EXCEPTION 'reader saw % unpublished rows', got; END IF;
 
   -- a live deploy / removal lease on one of the release's observations blocks
@@ -142,10 +144,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM deploy_events WHERE action = 'publish_dr' AND metadata->>'dr_tag' = 'DR-seed' AND actor = adm) THEN
     RAISE EXCEPTION 'no publish_dr event';
   END IF;
-  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-seed'$q$);
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed'$q$);
   n := got::int;
-  SELECT count(*) INTO n_admin FROM dr_spectra WHERE tag = 'DR-seed';
+  SELECT count(*) INTO n_admin FROM dr_manifest WHERE tag = 'DR-seed';
   IF n = 0 OR n > n_admin THEN RAISE EXCEPTION 'reader should see some published rows within their programs: % of %', n, n_admin; END IF;
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-seed'$q$);
+  IF got <> '0' THEN RAISE EXCEPTION 'a reader reads % frozen spectra rows of a published release (admins only)', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_publish('DR-seed')$q$);
   IF got NOT LIKE 'ERR: release DR-seed is already published%' THEN RAISE EXCEPTION 'double publish: %', got; END IF;
   -- a published release blocks a removal
@@ -168,9 +172,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM deploy_events WHERE action = 'withdraw_dr' AND metadata->>'dr_tag' = 'DR-seed') THEN
     RAISE EXCEPTION 'no withdraw_dr event';
   END IF;
-  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-seed'$q$);
+  got := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed'$q$);
   IF got <> '0' THEN RAISE EXCEPTION 'reader still sees % withdrawn rows', got; END IF;
-  got := pg_temp.zzz_as('authenticated', adm, $q$SELECT count(*)::text FROM dr_spectra WHERE tag = 'DR-seed'$q$);
+  got := pg_temp.zzz_as('authenticated', adm, $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-seed'$q$);
   IF got::int <> n_admin THEN RAISE EXCEPTION 'admin lost rows of the withdrawn release: %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_purge_release('DR-seed')$q$);
   IF got NOT LIKE 'ERR: release DR-seed is withdrawn%' THEN RAISE EXCEPTION 'withdrawn release purged: %', got; END IF;

@@ -12,7 +12,7 @@ BEGIN;
 WITH referenced AS (
   SELECT user_id AS id FROM public.user_profiles
   UNION SELECT user_id FROM public.user_program_access
-  UNION SELECT last_inspected_by FROM public.objects WHERE last_inspected_by IS NOT NULL
+  UNION SELECT last_inspected_by_uuid FROM public.objects WHERE last_inspected_by_uuid IS NOT NULL
   UNION SELECT last_inspected_by FROM public.targets WHERE last_inspected_by IS NOT NULL
   UNION SELECT user_id FROM public.flag_audit_log WHERE user_id IS NOT NULL
   UNION SELECT user_id FROM public.comments WHERE user_id IS NOT NULL
@@ -33,6 +33,10 @@ ON CONFLICT (id) DO NOTHING;
 UPDATE public.user_profiles
 SET username  = 'user-' || left(user_id::text, 8),
     full_name = 'Scale DB user ' || left(user_id::text, 8);
+-- the inspector's name on an object follows the scrubbed profile
+UPDATE public.objects
+SET last_inspected_by = 'Scale DB user ' || left(last_inspected_by_uuid::text, 8)
+WHERE last_inspected_by IS NOT NULL OR last_inspected_by_uuid IS NOT NULL;
 
 -- 3. Free text: every user-authored text column in a dumped table
 --    (the invite / access-request / share-link tables are never dumped).

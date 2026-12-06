@@ -97,6 +97,91 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - Never store per-program rosters on `dr_releases`: every account and the public
   SQL login read that table whole.
 - Import the pipeline's `science_hash` (`campfire_pipeline.metadata`); never copy it.
+- A release has one scope: the NIRSpec catalog (`nirspec`), or one imaging
+  field with every instrument that has published mosaics of it (`imaging`).
+  Its stored tag is `<field>-<version>` / `nirspec-<version>`, with no
+  instrument in it; name it from `scope` / `field` / `version_label`
+  (`dr.release_label`), never by parsing the tag. The client sends
+  `imaging/<field>` and the server expands it to one `<instrument>/<field>`
+  component per instrument; never freeze, compare or bundle one instrument of
+  a field alone. What is per instrument (the comparison with the previous
+  release, the notes seeded from the deploy changelog, the software lines,
+  the reduction doc copied) loops over the release's components; the
+  instruments a release can name are `dr.IMAGING_INSTRUMENTS`.
+- A field release is compared with the field's previous one per component, on
+  content hashes, mosaic manifests left out (`dr.compare_components`): what
+  changed per instrument is stored on the release (`dr_set_changes`), and an
+  unchanged instrument's files resolve to the copies the archive already
+  holds. A release in which nothing changed is refused.
+- The archive has two pools, `public/<sha256>/…` and `archive/<sha256>/…`.
+  `public/` is served signed out: only the byte pass writes there, only a file
+  public at the freeze (`dr_member_pool`; `dr_bytes_mark` refuses anything
+  else), and a public file's copy is nowhere else. Never write under `public/`
+  from another path, and never move a file out of it. A member that is not
+  public at its freeze never points into `public/`, even when an earlier
+  release left the same bytes there: the byte pass makes it a private copy.
+- A mosaic manifest is never uploaded on its own hash (its timestamp changes on
+  every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule. For
+  the same reason it never decides whether a release changed. A field is
+  released only when every published mosaic of every instrument has a manifest
+  of schema 2 or later (`dr.mosaics_without_manifest`, checked by `dr release`
+  before the freeze): `mosaic_inputs` is read from the manifests.
+- `dr retire` collects archive objects with no tag. Passing the tag would leave
+  the release `purging`.
+- A release freezes data, not words. Its written page, its own copy of the docs
+  and its author list stay editable after publication (`dr page push`,
+  `dr authors`); never add a check that refuses them for a published release.
+  What a release contains is said in its page (drafted by `dr release`,
+  `dr_draft.py`), not in new fields on the release row.
+- A release is published and cited as its **public** data: the programs public
+  at the freeze (`dr_public_programs`). Everything prebuilt or cited (the
+  `public` export files, the bundle of `dr_bundle.py`, the counts on the
+  release page, the citation) holds those and nothing of a proprietary
+  program. A proprietary program frozen with a release is read by its members
+  only, named "<program> <version>", and added by the client or the page on
+  request; never put its rows in a prebuilt artifact.
+- A reader's tables are ECSV and FITS (`dr_ecsv.py`, `dr_fits.py`, columns in
+  `dr_tables.json`); the JSON Lines export files are for the client and the
+  API. These are the only writers: the web app redirects to the tables built
+  here. `download.sh` reads the first four columns of `files.ecsv`
+  (`path`, `url`, `size_bytes`, `sha256`): keep them first.
+- `dr_tables.json` is the release's data model. Every column needs a
+  description and an explicit `unit` (`null` when dimensionless); a test and
+  the bundle build fail otherwise. Once a release of a data model is
+  published, changing what a column means, a key, or a table's row grain is a
+  new data-model version, not an edit. The imaging tables name nothing after
+  one telescope (`program_id`, `calibration_context`): keep it so.
+- The bundle's install line names a fixed client version per data model
+  (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
+  the client building the bundle, so a bundle's bytes do not change with a
+  client release.
+- Six tables of a spectroscopy release have no export stream: `programs`,
+  `observations`, `pointings`, `shutters`, `photometry_bands` and `photometry_pz` are built
+  when the bundle is built, from the records and P(z) files of the release's
+  public rows (`dr_draft.program_tables`, `dr_draft.shutter_rows`,
+  `dr_pz.py`). P(z) files themselves are not release members: the table
+  carries the curve, resampled, and the template at a fixed resolution, each
+  as values on an even grid given by two numbers.
+- `tests/data/golden/<model>/` is a tiny release of each data model as files,
+  built by the real builder (`tests/golden.py`). A test fails when the builder
+  no longer makes those bytes: after a deliberate change to what a release's
+  files hold, run `python -m tests.golden --write` from `python/` and commit
+  the trees. Never edit them by hand.
+- A spectroscopy release's database schema (`rel_<tag>`) is loaded by
+  `dr_index.py` from the release bundle and nothing else: the columns come
+  from each ECSV's header, keys and list columns from the bundle's
+  `docs/data-model.json`. Never fill it from live or frozen rows, and never
+  read today's `dr_tables.json` there: an old release must load with the
+  columns of its day, and the schema must rebuild from the files alone.
+- A release's snapshot (`snap_<tag>`, `dr_snapshot.py`) is the frozen catalog
+  of every program, for signed-in members. It is the one release artifact
+  that holds proprietary rows: its dump lives under `dr/<tag>/snapshot/`,
+  never under `public/`, and nothing built for the public release (bundle,
+  tables, index schema) may read it.
+- The bundle carries the page, the docs and the citation: rebuild it
+  (`dr bundle`) whenever one of them changes.
+- To run a release end to end locally with files behind it (byte pass to a
+  verified download of the seed releases): `scripts/dr_rehearsal/` (local stack only).
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must

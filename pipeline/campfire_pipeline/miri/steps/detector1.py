@@ -53,7 +53,7 @@ def detector1_step(uncal_file, field, step_config, overwrite=False,
     if result is None:
         return
 
-    header_updates = cfp.format(CFP_DET1=None)
+    header_updates = cfp.format(keyset=cfp.MIRI, CFP_DET1=None)
     if reduction_version:
         header_updates['CMPFRVER'] = (
             reduction_version, 'CAMPFIRE git commit (or pinned version)')

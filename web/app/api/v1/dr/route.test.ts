@@ -21,10 +21,10 @@ vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: (req: NextRequest) =>
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({}) }));
 
 const fetchVisibleReleases = vi.fn<(sb: unknown, isAdmin: boolean) => Promise<unknown[]>>();
-const fetchProgramRoster = vi.fn<(sb: unknown, tag: string, slugs: readonly string[]) => Promise<unknown>>();
+const fetchProgramRoster = vi.fn<(sb: unknown, tag: string) => Promise<unknown>>();
 vi.mock('@/lib/server/dr-exports', () => ({
   fetchVisibleReleases: (sb: unknown, isAdmin: boolean) => fetchVisibleReleases(sb, isAdmin),
-  fetchProgramRoster: (sb: unknown, tag: string, slugs: readonly string[]) => fetchProgramRoster(sb, tag, slugs),
+  fetchProgramRoster: (sb: unknown, tag: string) => fetchProgramRoster(sb, tag),
 }));
 
 import { GET } from './route';
@@ -46,7 +46,7 @@ beforeEach(() => {
   fetchVisibleReleases.mockReset();
   fetchVisibleReleases.mockResolvedValue([ROW]);
   fetchProgramRoster.mockReset();
-  fetchProgramRoster.mockResolvedValue({ pa: { is_public: false, spectra: 3, cfpipe_versions: ['0.7.0'], crds_contexts: [] } });
+  fetchProgramRoster.mockResolvedValue({ pa: { is_public: true, spectra: 3, cfpipe_versions: ['0.7.0'], crds_contexts: [] } });
   admin = false;
 });
 
@@ -70,13 +70,14 @@ describe('GET /api/v1/dr', () => {
     expect(fetchVisibleReleases).toHaveBeenCalledWith(expect.anything(), false);
     const body = await res.json();
     expect(body.releases).toEqual([{
-      tag: 'DR2026.1', state: 'published', format_version: 1, components: ['nirspec'],
+      tag: 'DR2026.1', scope: null, field: null, version_label: null,
+      state: 'published', format_version: 1, components: ['nirspec'],
       counts: { spectra: 81420 }, frozen_at: '2026-10-01T00:00:00Z', published_at: '2026-10-05T00:00:00Z',
-      withdrawn_at: null, doi: '10.1/x', notes: null, known_issues: null,
-      programs: { pa: { is_public: false, spectra: 3, cfpipe_versions: ['0.7.0'], crds_contexts: [] } },
+      withdrawn_at: null, retired_at: null, doi: '10.1/x', notes: null, known_issues: null,
+      programs: { pa: { is_public: true, spectra: 3, cfpipe_versions: ['0.7.0'], crds_contexts: [] } },
     }]);
-    // the roster is asked under the caller's own program set, per release
-    expect(fetchProgramRoster).toHaveBeenCalledWith(expect.anything(), 'DR2026.1', ['pa']);
+    // the roster is the release's own, per release
+    expect(fetchProgramRoster).toHaveBeenCalledWith(expect.anything(), 'DR2026.1');
   });
 
   it('asks for every state when the caller is an admin', async () => {

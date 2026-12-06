@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { PageVersionSelector } from '@/components/dr/PageVersionSelector';
 
 interface BreadcrumbItem {
   label: string;
@@ -22,8 +23,11 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, className = '' 
   const { isLinkAccount } = useAuth();
   if (isLinkAccount) return null;
 
+  // The row also carries the version control (live or a release) on the pages
+  // that can be browsed under a release: one place for it across the site.
   return (
-    <nav className={`flex items-center space-x-2 text-sm ${className}`}>
+    <div className={`flex min-h-[34px] items-center justify-between gap-4 ${className}`}>
+    <nav className="flex items-center space-x-2 text-sm">
       {items.map((item, index) => {
         const isLast = index === items.length - 1;
 
@@ -48,5 +52,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, className = '' 
         );
       })}
     </nav>
+    <PageVersionSelector />
+    </div>
   );
 };

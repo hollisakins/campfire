@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 
 /**
@@ -13,6 +13,9 @@ import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
  * Returns observation name, program info, object/spectrum counts, and total file size.
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
 
@@ -30,11 +33,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ observations: [] });
     }
 
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Unpublished spectra only count toward observation stats for admins who
     // explicitly opt in. Fail-closed otherwise; no-op in B1.

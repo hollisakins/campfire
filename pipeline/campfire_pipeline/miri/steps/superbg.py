@@ -194,9 +194,14 @@ def _write_reference(field, filt, subarray, visit, stack, warm, coverage,
 
 
 def run_superbg(exposure_files, field, filt, step_config, mask_config,
-                n_processes=1, auxiliary=()):
+                n_processes=1, auxiliary=(), hold=()):
     """Run the step on every exposure of one filter. Returns the paths
     written.
+
+    ``hold`` names members of ``exposure_files`` that are donors like any
+    other (read as they were before the step first ran on them) and are not
+    written: exposures left under another config, whose later steps already
+    ran on the frame this step made (``nircam.orchestrate._held_exposures``).
 
     ``auxiliary`` names the members of ``exposure_files`` that are not the
     field's own. They are treated like any other exposure (masked, given a
@@ -209,6 +214,7 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
     min_exposures = int(cfg.get('min_exposures', 4))
     data = {p: _read(p) for p in exposure_files}
     auxiliary = set(auxiliary)
+    hold = set(hold)
     written = []
     for subarray in sorted({d['subarray'] for d in data.values()}):
         paths = [p for p in exposure_files if data[p]['subarray'] == subarray]
@@ -217,6 +223,8 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
             log(f"superbg {filt} {subarray}: {len(paths)} exposure(s), fewer "
                 f"than min_exposures={min_exposures}; no template")
             for p in paths:
+                if p in hold:
+                    continue
                 with fits.open(p, memmap=False) as h:
                     atomic_save(h, p, header_updates=cfp.format(
                         keyset=cfp.MIRI,
@@ -291,6 +299,8 @@ def run_superbg(exposure_files, field, filt, step_config, mask_config,
 
         dnu = np.uint32(dqflags.pixel['DO_NOT_USE'])
         for i, p in enumerate(paths):
+            if p in hold:
+                continue
             template = out['template'][i]
             flag = (region & ~out['cover'][i]) | out['warm'][i]
             with fits.open(p, memmap=False) as h:

@@ -272,3 +272,31 @@ def test_pull_imaging_all_discovers_fields_without_mosaics(tmp_path, monkeypatch
     assert isinstance(res.exception, _Stop), res.output
     assert refreshed == [None]
     assert verified == [['cosmos', 'nep']]
+
+
+def test_mosaics_are_pulled_with_what_they_were_built_from():
+    from campfire.db.store import DOWNLOADABLE_PRODUCT_TYPES, FINAL_PRODUCT_TYPES
+    from campfire.modality import (IMAGING, mosaic_companion_types, mosaic_tile, mosaic_types,
+                                   tile_keeps)
+
+    assert IMAGING.pull_types(['mosaics'], ['nircam']) == [
+        'nircam_mosaic', 'nircam_mosaic_manifest', 'nircam_align_catalog']
+    assert IMAGING.pull_types(['mosaics'], ['miri']) == [
+        'miri_mosaic', 'miri_mosaic_manifest', 'miri_align_catalog']
+    types = IMAGING.pull_types(['mosaics'])
+    # downloadable, but indexed on demand: the catalog sync mirrors the FITS only
+    assert set(types) <= set(DOWNLOADABLE_PRODUCT_TYPES)
+    assert set(types) & set(FINAL_PRODUCT_TYPES) == {'nircam_mosaic', 'miri_mosaic'}
+    assert mosaic_types() == ('nircam_mosaic', 'miri_mosaic')
+    assert set(mosaic_companion_types()) == set(types) - set(mosaic_types())
+    # a manifest narrows by tile like its mosaic; a field's alignment catalog
+    # names no tile and is never dropped; other products are not narrowed
+    assert mosaic_tile('cosmos', 'mosaic_nircam_f444w_cosmos_30mas_A1_manifest.json') == 'A1'
+    for inst in ('nircam', 'miri'):
+        f = 'f444w' if inst == 'nircam' else 'f770w'
+        assert tile_keeps(f'{inst}_mosaic', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A1_sci.fits.gz', {'A1'})
+        assert not tile_keeps(f'{inst}_mosaic', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A2_sci.fits.gz', {'A1'})
+        assert tile_keeps(f'{inst}_mosaic_manifest', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A1_manifest.json', {'A1'})
+        assert not tile_keeps(f'{inst}_mosaic_manifest', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A2_manifest.json', {'A1'})
+        assert tile_keeps(f'{inst}_align_catalog', 'cosmos', 'astrom_cat_0123456789ab_ref.fits', {'A1'})
+        assert tile_keeps(f'{inst}_expmap', 'cosmos', 'expmap.fits', {'A1'})

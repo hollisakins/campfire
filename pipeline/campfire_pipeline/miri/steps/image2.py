@@ -39,6 +39,6 @@ def image2_step(exposure_file, field, step_config, overwrite=False,
         result = result[0]
 
     atomic_save(result, exposure_file,
-                header_updates=cfp.format(CFP_IMG2=None))
+                header_updates=cfp.format(keyset=cfp.MIRI, CFP_IMG2=None))
     result.close()
     log(f"image2 done: {rootname}")

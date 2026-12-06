@@ -4,8 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQueries, type UseQueryResult, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import type { SpectrumData1D } from '@/app/api/spectrum/route';
-import { spectrum1dQueryOptions, useSpectrumCacheTrim } from '@/lib/hooks/useSpectrumJson';
-import { useDrTag } from '@/lib/dr/client';
+import { spectrum1dQueryOptions, useSidecarAddress, useSpectrumCacheTrim } from '@/lib/hooks/useSpectrumJson';
 import { usePreferences } from '@/lib/contexts/PreferencesContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import {
@@ -84,7 +83,7 @@ export const MultiSpectrumViewer: React.FC<MultiSpectrumViewerProps> = ({
   // The 1-D sidecar only (perf T2-D2, #508): this viewer never draws the 2-D
   // S/N array, so it does not wait for it.
   const queryClient = useQueryClient();
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   const { loadedData, loading, loadingProgress } = useQueries({
     queries: sources.map(s => ({ ...spectrum1dQueryOptions(queryClient, s.fitsPath, dr), enabled: s.visible })),
     combine: combineSpectrumQueries,

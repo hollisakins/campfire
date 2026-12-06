@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
+import { createServiceClient } from '@/lib/supabase/service';
 import {
   compositeTileThumbnail,
   TRANSPARENT_GIF,
@@ -9,6 +10,7 @@ import { resolveFieldCutoutSourceResult, sourceMatchesDatasetVersion } from '@/l
 import { renderDisplayCutoutPng } from '@/lib/cutout/display';
 import { getAssetVersions } from '@/lib/asset-version';
 import { localizeUrl } from '@/lib/host-aliases';
+import { drPagesMode } from '@/lib/dr-pages';
 import { cutoutStoreFor, cutoutStoreHas, snapFov, storeCutoutInBackground, storeSizeFor } from '@/lib/cutout/store';
 import { catalogIsPublic, publicProgramSlugs } from '@/lib/server/public-programs';
 
@@ -50,19 +52,58 @@ type Kind = 'object' | 'target';
  * store's ladder (64 / 300 / 600) so the list, bucket and object page share
  * renders; the `<img>` scales down.
  */
+/** `field`, `ra`, `dec` of a position request, or null when they are not all valid. */
+function positionOf(params: URLSearchParams): { field: string; ra: number; dec: number } | null {
+  const field = params.get('field');
+  const ra = Number(params.get('ra'));
+  const dec = Number(params.get('dec'));
+  if (!field || !/^[a-z0-9_-]{1,40}$/i.test(field) || params.get('ra') === null || params.get('dec') === null) return null;
+  if (!Number.isFinite(ra) || ra < 0 || ra > 360 || !Number.isFinite(dec) || dec < -90 || dec > 90) return null;
+  return { field, ra, dec };
+}
+
+/** Half a store-key step (1e-7 deg): the same patch of sky as the key names. */
+const SAME_POSITION_DEG = 5e-7;
+
+/** Whether a public, active catalog object of the field sits at the position (read with the service client, so the public rule is spelled here). */
+async function publicObjectAt(
+  supabase: ReturnType<typeof createServiceClient>,
+  at: { field: string; ra: number; dec: number },
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('objects')
+    .select('id')
+    .eq('field', at.field)
+    .eq('is_public', true)
+    .eq('is_active', true)
+    .gte('ra', at.ra - SAME_POSITION_DEG)
+    .lte('ra', at.ra + SAME_POSITION_DEG)
+    .gte('dec', at.dec - SAME_POSITION_DEG)
+    .lte('dec', at.dec + SAME_POSITION_DEG)
+    .limit(1);
+  return !error && (data?.length ?? 0) > 0;
+}
+
 export async function GET(request: NextRequest) {
-  const { user, supabase } = await getRequestIdentity();
-  if (!user) {
+  const params = request.nextUrl.searchParams;
+  const targetId = params.get('target_id');
+
+  // A cutout at a position (`field`, `ra`, `dec`): what a release or
+  // snapshot page asks for. It names no catalog row, and only a field's
+  // public imagery is rendered this way, so it needs no account once the
+  // release pages are public (NEXT_PUBLIC_DR_PAGES); until then, as for any
+  // other cutout, the visitor signs in.
+  const at = targetId ? null : positionOf(params);
+  const identity = await getRequestIdentity();
+  if (!identity.user && (!at || drPagesMode() !== 'public')) {
     return new Response(TRANSPARENT_GIF, {
       status: 401,
       headers: { 'Content-Type': 'image/gif' },
     });
   }
+  const supabase = at ? createServiceClient() : identity.supabase;
 
-  // Parse params
-  const params = request.nextUrl.searchParams;
-  const targetId = params.get('target_id');
-  if (!targetId) {
+  if (!targetId && !at) {
     return new Response(TRANSPARENT_GIF, {
       status: 400,
       headers: { 'Content-Type': 'image/gif' },
@@ -85,9 +126,9 @@ export async function GET(request: NextRequest) {
 
   try {
     // Look up coordinates in the table the caller named (legacy: targets, then objects)
-    let obj: { ra: number; dec: number; field: string; programs: string[] } | null = null;
+    let obj: { ra: number; dec: number; field: string; programs: string[] } | null = at ? { ...at, programs: [] } : null;
 
-    if (kind !== 'object') {
+    if (!obj && targetId && kind !== 'object') {
       const { data: target } = await supabase
         .from('targets')
         .select('ra, dec, field, program_slug')
@@ -95,7 +136,7 @@ export async function GET(request: NextRequest) {
         .maybeSingle();
       if (target) obj = { ra: target.ra, dec: target.dec, field: target.field, programs: [target.program_slug] };
     }
-    if (!obj && kind !== 'target') {
+    if (!obj && targetId && kind !== 'target') {
       const { data: object } = await supabase
         .from('objects')
         .select('ra, dec, field, programs')
@@ -114,11 +155,18 @@ export async function GET(request: NextRequest) {
     // FitsGL path: render from the field's FITS pyramid when one is deployed
     // (RLS scopes draft-backed datasets to admins). Falls through to the
     // legacy PNG tiles on any render failure while both stacks coexist.
-    const [{ source: fitsglSrc, failed: fitsglUnresolved }, versions, publicSlugs] = await Promise.all([
-      resolveFieldCutoutSourceResult(supabase, obj.field),
+    const [{ source: fitsglSrc, failed: fitsglUnresolved, withheld }, versions, publicSlugs] = await Promise.all([
+      resolveFieldCutoutSourceResult(supabase, obj.field, at ? { requirePublic: true } : {}),
       getAssetVersions(),
       publicProgramSlugs(),
     ]);
+
+    // A position shows public imagery only. A field whose pyramid is held
+    // back (it is backed by unpublished mosaics) has no cutout here: the
+    // legacy tiles below are not a stand-in for it.
+    if (at && withheld) {
+      return new Response(TRANSPARENT_GIF, { status: 404, headers: { 'Content-Type': 'image/gif' } });
+    }
 
     // Store lookup: only renders from public imagery OF A PUBLIC TARGET are
     // stored or served from the store. A draft-backed dataset stays a
@@ -128,7 +176,8 @@ export async function GET(request: NextRequest) {
     // caller's authorization (#509).
     const storeSize = storeSizeFor(size);
     const publicImagery = fitsglSrc ? fitsglSrc.isPublic : true;
-    const publicTarget = catalogIsPublic(obj.programs, publicSlugs);
+    // a position is no one's target: the image shows only what the public map shows
+    const publicTarget = at ? true : catalogIsPublic(obj.programs, publicSlugs);
     const fieldVersion = versions.byField[obj.field];
     const sourceMatchesVersion = sourceMatchesDatasetVersion(
       fitsglSrc, versions.fitsglDatasetVersions[obj.field],
@@ -139,6 +188,11 @@ export async function GET(request: NextRequest) {
     if (store && (await cutoutStoreHas(store.key))) {
       return NextResponse.redirect(localizeUrl(store.url, request.headers.get('host')), { status: 302, headers: { 'Cache-Control': STORE_REDIRECT_CACHE } });
     }
+    // A position needs no account, so its render is stored only where a
+    // public catalog object sits: otherwise anyone could fill the store with
+    // one object per made-up coordinate. The key space stays the catalog's
+    // (#509); any other position is rendered and not kept.
+    const keep = store !== null && (!at || (await publicObjectAt(supabase, at)));
 
     // Only round the render up to the store's ladder when the store is in
     // play; otherwise the request renders at exactly the size it asked for.
@@ -157,7 +211,7 @@ export async function GET(request: NextRequest) {
           fovArcsec: fov,
           outputSize,
         });
-        if (store && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
+        if (store && keep && sourceMatchesVersion) storeCutoutInBackground(store.key, png);
         return new Response(new Uint8Array(png), {
           status: 200,
           headers: {
@@ -201,7 +255,7 @@ export async function GET(request: NextRequest) {
       outputSize,
       fovArcsec: fov,
     });
-    if (store && !fitsglFailed) storeCutoutInBackground(store.key, png);
+    if (store && keep && !fitsglFailed) storeCutoutInBackground(store.key, png);
 
     return new Response(new Uint8Array(png), {
       status: 200,
