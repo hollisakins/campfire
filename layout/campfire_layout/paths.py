@@ -103,11 +103,17 @@ def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
     return imaging_work_dir(Instrument.NIRCAM, scope, root=root)
 
 
+# The imaging instruments: one tree shape (``<inst>/<field>/<filter>/``), one
+# combine work tree, raw files by ``(pid, filter)``.
+_IMAGING = (Instrument.NIRCAM.value, Instrument.MIRI.value,
+            Instrument.ROMANWFI.value)
+
+
 def imaging_work_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> Path:
     """Combine work dir of an imaging instrument:
     ``products/<inst>_work/<field>/<filt>/`` (see :func:`nircam_work_dir`)."""
     inst = _instrument_value(instrument)
-    if inst not in (Instrument.NIRCAM.value, Instrument.MIRI.value):
+    if inst not in _IMAGING:
         raise LayoutError(f"no imaging work tree for instrument '{inst}'")
     scope.require("field", "filt")
     return roots(root).campfire_root / "products" / f"{inst}_work" / scope.field / scope.filt
@@ -123,7 +129,7 @@ def reference_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> P
     if inst == Instrument.NIRSPEC.value:
         scope.require("obs")
         rel = f"reference/nirspec/{scope.obs}"
-    elif inst in (Instrument.NIRCAM.value, Instrument.MIRI.value):
+    elif inst in _IMAGING:
         scope.require("field")
         rel = f"reference/{inst}/{scope.field}"
     else:
@@ -156,7 +162,7 @@ def raw_dir(instrument=None, scope: Optional[Scope] = None, *,
         if scope.data_subdir is None:
             return base / "nirspec"
         return base / "nirspec" / scope.data_subdir
-    if inst in (Instrument.NIRCAM.value, Instrument.MIRI.value):
+    if inst in _IMAGING:
         scope = scope or Scope()
         if scope.pid is None:
             return base / inst

@@ -16,6 +16,7 @@ from ..exceptions import (
     AuthenticationError,
     DownloadError,
     NotFoundError,
+    ValidationError,
 )
 from ..flags import (
     DQFlags,
@@ -86,6 +87,12 @@ def _snapshot_params(snapshot: Optional[int]) -> Optional[dict]:
 #: pages walk the catalog faster (42k objects: 15.5 s at 1000, 10.3 s at 5000,
 #: 7.5 s at the 10000 route maximum). 5000 keeps a page under ~5 MB.
 DEFAULT_ITER_PAGE_SIZE = 5000
+
+#: Object ids per ``POST /lists/members`` request. The route takes up to 1000;
+#: each member row also bumps its object's ``updated_at`` through a row
+#: trigger, so half that keeps one request well inside the database's
+#: statement timeout.
+TAG_EDIT_BATCH = 500
 
 
 def _resolve_page_size(env_var: str, default: int) -> int:
@@ -493,6 +500,48 @@ class APIClient:
             _handle_response_error(response, "identifying files")
             results.extend(response.json().get("results", []))
         return results
+
+    def edit_tag_members(self, tag: str, action: str, object_ids: List[str]) -> dict:
+        """Add objects to, or remove them from, one of the caller's own tags
+        (``POST /api/v1/lists/members``). ``action`` is ``"add"`` or
+        ``"remove"``; one request holds at most :data:`TAG_EDIT_BATCH` ids.
+
+        Returns ``{"list": {"slug", "name"}, "action", "changed", "unchanged",
+        "conflict", "not_found"}``; the four lists partition the ids sent
+        (``conflict``: not tagged, another object at the same position holds
+        the tag). The server refuses a tag the caller does not own, and names
+        one the caller cannot see like an unknown one.
+        """
+        response = self._session.post(
+            "/lists/members",
+            json={"list": tag, "action": action, "object_ids": list(object_ids)},
+            timeout=60,
+        )
+        if response.status_code == 200:
+            return dict(response.json())
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        code = body.get("code") if isinstance(body, dict) else None
+        if code == "list_not_found":
+            raise NotFoundError(
+                f"No tag {tag!r} that you can see (cf.get_tags() lists them)"
+            )
+        if code == "not_owner":
+            raise ValidationError(
+                f"Tag {tag!r} is not yours: the API edits only tags you own. "
+                f"Edit it in the portal."
+            )
+        if code == "cannot_comment":
+            raise AuthenticationError("This account cannot edit tags")
+        if code == "bad_request":
+            raise ValidationError(body.get("error") or "Invalid tag edit")
+        if response.status_code == 404:
+            # no JSON code: the route itself is missing
+            raise APIError("This server does not support editing tags yet")
+        _handle_response_error(response, f"editing tag {tag}")
+        return {}
 
     def get_storage_budget(self) -> Optional[dict]:
         """Fetch the global storage budget (admin-only). Returns None if forbidden."""

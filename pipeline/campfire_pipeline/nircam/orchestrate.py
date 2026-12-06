@@ -174,15 +174,26 @@ def _config_state(status, path, expected, keys, table=None):
     return mismatched, unhashed
 
 
-def _reprocess_mismatched(field, filters, status, expected, tiles=None):
+def _uncal_roots(field, filt, tiles=None):
+    """Root names of the exposures of *filt* whose uncal file is on disk."""
+    return {os.path.basename(u).removesuffix('_uncal.fits')
+            for u in field.get_uncal_files(filt, tiles=tiles)}
+
+
+def _reprocess_mismatched(field, filters, status, expected, tiles=None,
+                          source_roots=_uncal_roots, source='uncal files'):
     """Queue exposures whose process-step config hashes no longer match.
 
-    A mismatched exposure is forgotten in the status cache, so detector1
-    regenerates its canonical from the uncal and every later step runs again
-    under the current config. Nothing on disk is touched here, and an exposure
-    whose uncal is not on disk is left as it is (later steps must not run a
-    second time on already-processed pixels). Exposures without any hashes
-    predate them and are left alone.
+    A mismatched exposure is forgotten in the status cache, so the first
+    process step regenerates its canonical from its source file and every
+    later step runs again under the current config. Nothing on disk is
+    touched here, and an exposure whose source is not on disk is left as it
+    is (later steps must not run a second time on already-processed pixels).
+    Exposures without any hashes predate them and are left alone.
+
+    *source_roots* ``(field, filt, tiles=)`` gives the root names of the
+    canonical exposures that can be regenerated (by default those with an
+    uncal file); *source* names those files in the log.
     """
     table = hashed_steps(field)
     keys = list(table.process.values())
@@ -192,28 +203,26 @@ def _reprocess_mismatched(field, filters, status, expected, tiles=None):
             exposures = field.get_exposure_files(filt, tiles=tiles)
         except RuntimeError:
             continue
-        uncal_roots = None
+        roots = None
         for path in exposures:
             mismatched, unhashed = _config_state(status, path, expected,
                                                  keys, table)
             if not mismatched:
                 n_unhashed += bool(unhashed)
                 continue
-            if uncal_roots is None:
-                uncal_roots = {
-                    os.path.basename(u).removesuffix('_uncal.fits')
-                    for u in field.get_uncal_files(filt, tiles=tiles)}
-            if os.path.basename(path).removesuffix('.fits') in uncal_roots:
+            if roots is None:
+                roots = source_roots(field, filt, tiles=tiles)
+            if os.path.basename(path).removesuffix('.fits') in roots:
                 status.forget(path)
                 n_reprocess += 1
             else:
                 n_no_uncal += 1
     if n_reprocess:
         log(f"process: {n_reprocess} exposure(s) were processed under a "
-            f"different config; reprocessing them from their uncal files")
+            f"different config; reprocessing them from their {source}")
     if n_no_uncal:
         log(f"process: WARNING — {n_no_uncal} exposure(s) were processed under "
-            f"a different config but their uncal files are not on disk; left "
+            f"a different config but their {source} are not on disk; left "
             f"as they are (combine will refuse them)")
     if n_unhashed:
         log(f"process: {n_unhashed} exposure(s) carry no config hashes "

@@ -1582,6 +1582,92 @@ def identify(files, offline, as_json, base_url):
         click.echo(f"{r.path.name:<{width}}  {r.sentence}" + (f"  [{what}]" if what else ""))
 
 
+@cli.group(name="tag")
+def tag_group():
+    """Add objects to, or remove them from, your own tags."""
+
+
+def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base_url) -> None:
+    import json as _json
+    import warnings
+
+    from .client import Campfire
+    from .exceptions import CampfireError
+
+    ids = list(object_ids)
+    if from_file is not None:
+        for line in from_file:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                ids.append(line)
+    if not ids:
+        click.echo("✗ No object ids: give them as arguments or with --from-file.", err=True)
+        sys.exit(2)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # "no local catalog" is not news here
+            cf = Campfire(base_url=base_url)
+        result = cf.tag_objects(slug, ids) if action == "add" else cf.untag_objects(slug, ids)
+    except CampfireError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    if as_json:
+        click.echo(_json.dumps(result, indent=2))
+        return
+
+    def n_objects(n: int) -> str:
+        return f"{n} object" + ("" if n == 1 else "s")
+
+    changed, unchanged, missing = (result[k] for k in ("changed", "unchanged", "not_found"))
+    if action == "add":
+        line = f"✓ Tagged {n_objects(len(changed))} with {slug}"
+        if unchanged:
+            line += f" ({len(unchanged)} already tagged)"
+    else:
+        line = f"✓ Removed {slug} from {n_objects(len(changed))}"
+        if unchanged:
+            line += f" ({len(unchanged)} did not carry it)"
+    click.echo(line)
+    def shown(ids) -> str:
+        return ", ".join(ids[:10]) + (", ..." if len(ids) > 10 else "")
+
+    conflict = result.get("conflict") or []
+    if conflict:
+        click.echo(f"  {len(conflict)} not tagged (another object at the same position "
+                   f"carries the tag): {shown(conflict)}")
+    if missing:
+        click.echo(f"  {len(missing)} not found (unknown, or outside your access): {shown(missing)}")
+
+
+def _tag_edit_options(f):
+    f = click.option("--base-url", default=None, help="API base URL")(f)
+    f = click.option("--json", "as_json", is_flag=True,
+                     help="Machine-readable: the ids changed, unchanged, in conflict and not found")(f)
+    f = click.option("--from-file", type=click.File("r"), default=None, metavar="FILE",
+                     help="Read object ids from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
+    f = click.argument("object_ids", nargs=-1)(f)
+    f = click.argument("slug")(f)
+    return f
+
+
+@tag_group.command(name="add")
+@_tag_edit_options
+def tag_add(slug, object_ids, from_file, as_json, base_url):
+    """Tag OBJECT_IDS with your tag SLUG.
+
+    Only tags you created can be edited from here; shared and community tags
+    are edited in the portal. Tagging an object twice is harmless.
+    """
+    _tag_edit("add", slug, object_ids, from_file, as_json, base_url)
+
+
+@tag_group.command(name="remove")
+@_tag_edit_options
+def tag_remove(slug, object_ids, from_file, as_json, base_url):
+    """Remove your tag SLUG from OBJECT_IDS."""
+    _tag_edit("remove", slug, object_ids, from_file, as_json, base_url)
+
+
 @cli.command(name="cite")
 @click.argument("tag")
 @click.option("--program", "programs", multiple=True, metavar="SLUG",

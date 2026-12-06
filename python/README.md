@@ -213,6 +213,10 @@ spectra = cf.query_spectra(gratings=['PRISM'])
 # Filter by tags (object-level)
 lrds = cf.query_objects(tags=['lrd', 'blagn'])
 
+# Tag objects with one of your own tags (created in the portal)
+cf.tag_objects('yourname/high-z', objects)      # a table, a list of ids, or one id
+cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
+
 # Download FITS files
 cf.download(observations=['ember_uds_p4'], gratings=['PRISM'])
 

@@ -13,6 +13,9 @@ name: Database
 #                   (CAMPFIRE_LOCAL_DB_URL, see python/tests/_localdb.py).
 #   5. headers      every migration added by the PR starts with the
 #                   lock_timeout / statement_timeout header.
+#   6. order        every migration added by the PR sorts after the newest one
+#                   already on the base branch (`supabase db push` refuses to
+#                   apply one older than the last applied).
 #
 # Replaces supabase-mv-indexes.yml. The `database` job is the only name branch
 # protection should require: it is green when `check` was skipped by the path
@@ -163,6 +166,30 @@ jobs:
             stmts=$(grep -vE '^[[:space:]]*(--.*)?$' "$f" | head -n 2 | tr -s '[:space:]' ' ')
             if ! echo "$stmts" | grep -qiE "^SET lock_timeout = '5s'; SET statement_timeout = '60s'; ?$"; then
               echo "::error file=$f::the first two statements must be: SET lock_timeout = '5s'; SET statement_timeout = '60s'; — found: $stmts"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Migration order check (new files sort after the base branch)
+        # CI replays the chain from empty, so an old-stamped migration applies
+        # fine here; staging and production already hold the newer ones, and
+        # `supabase db push` refuses to insert a migration before them.
+        if: github.event_name == 'pull_request'
+        run: |
+          set -e
+          base="${{ github.event.pull_request.base.sha }}"
+          new=$(git diff --name-only --no-renames --diff-filter=A "$base"...HEAD -- supabase/migrations/ || true)
+          [ -z "$new" ] && { echo "no new migrations"; exit 0; }
+          newest=$(git ls-tree --name-only "$base" supabase/migrations/ | grep -E '/[0-9]+_[^/]*\.sql$' | sort | tail -n 1)
+          [ -z "$newest" ] && { echo "base branch has no migrations"; exit 0; }
+          newest_v=$(basename "$newest" | cut -d_ -f1)
+          echo "newest on base: $(basename "$newest")"
+          fail=0
+          for f in $new; do
+            v=$(basename "$f" | cut -d_ -f1)
+            if [ "$v" \< "$newest_v" ] || [ "$v" = "$newest_v" ]; then
+              echo "::error file=$f::migration $v is not newer than $(basename "$newest") on the base branch. Merge the base branch, delete this PR's generated migrations and regenerate them (supabase db schema declarative sync -f <name> --no-apply); re-stamp hand-written ones with a current timestamp."
               fail=1
             fi
           done

@@ -1656,3 +1656,193 @@
     plot_downsample = 4
     thumbnail_max_dim = 500
     quicklook_max_dim = 4096
+
+
+# ===========================================================================
+# Roman WFI imaging
+# ===========================================================================
+#
+# Same shape as [nircam.*] and [miri.*]: one flat table per step, overridden
+# per field by [<field>.romanwfi.<step>] in fields.toml. The reduction starts
+# from Level 2 files (calibrated, one per detector), so there is no detector
+# or image stage. Steps shared with NIRCam (preview, apply_mask, outlier,
+# resample, align) take the same keys.
+
+[romanwfi.ingest]
+    # No parameters: units, variances, data quality and WCS of the Level 2
+    # file, in the canonical file layout (roman/steps/ingest.py).
+
+[romanwfi.bkg]
+    # The chain NIRCam's and MIRI's bkg steps run (imaging/bkg_chain.py), with
+    # a level per amplifier (32), a smooth 2-D model, a level per column and a
+    # level per row common to the detector (roman/readout.py). Two rounds:
+    # a third changed nothing measurable on simulated exposures with a
+    # ground-test readout pattern added, at half again the time.
+    n_iterations = 2
+    subtract_2d = true
+
+    [romanwfi.bkg.mask]
+        # NIRCam's tiered source mask, lengths written at 30 mas and scaled
+        # to the detector pixel (x 30/110). pixel_scale_factor overrides the
+        # scale.
+        ring_radius_in = 80
+        ring_width = 4
+        ring_downsample = 4
+        ring_clip_max_sigma = 5.0
+        ring_clip_box_size = 100
+        ring_clip_filter_size = 3
+        tier_kernel_size = [25, 15, 5, 2]
+        tier_npixels = [15, 10, 3, 1]
+        tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+        tier_dilate_size = [33, 25, 21, 19]
+
+    [romanwfi.bkg.pedestal]
+        sigma = 3.0
+        maxiters = 3
+
+    [romanwfi.bkg.striping]
+        rows = true
+        columns = true
+        # A row or a column with fewer unmasked pixels than this takes its
+        # neighbours' level (rows) or none (columns).
+        row_min_pixels = 400
+        column_min_pixels = 200
+        # Per amplifier and row, what is left after the common row level,
+        # smoothed over amp_smooth rows. On the same test it took the
+        # residual pattern on 4" scales from 1.5 to 1.2 times white noise,
+        # but a term this local (14" x 7") can also follow faint extended
+        # emission; off by default.
+        per_amp = false
+        amp_smooth = 65
+        remask_each_iter = true
+
+    [romanwfi.bkg.bkg2d]
+        # Mesh size in detector pixels (14"), and the size in mesh cells of
+        # the median filter run over the mesh before it is interpolated.
+        box_size = 128
+        filter_size = 3
+        sigma = 3.0
+        exclude_percentile = 90
+        # Source footprints are grown by this (30 mas units, scaled like the
+        # mask) before the fit.
+        extra_dilate = 20
+        reject = false
+        # "first": fit the smooth model before the row and column levels.
+        fit_order = "first"
+
+    [romanwfi.bkg.variance]
+        # VAR_RNOISE leaves the step as the background-limited variance
+        # (read noise plus the sky's Poisson noise). rescale brings it to the
+        # measured sky scatter, over blocks of block_size pixels.
+        rescale = true
+        block_size = 7
+
+[romanwfi.preview]
+    max_dim = 1024
+    cmap = "Greys"
+
+[romanwfi.apply_mask]
+
+[romanwfi.align]
+    # Keys not set here are [nircam.align]'s: the align phase is NIRCam's.
+    #
+    # Off by default. A Level 2 file carries the WCS romancal's tweakreg tied
+    # to Gaia, and the combine uses it as delivered. A field turns the phase
+    # on, and names its catalog, in [<field>.romanwfi.align] (absolute /
+    # reference, files in the field's astrometric-catalog directory, as for
+    # NIRCam).
+    enabled = false
+    # The differential velocity aberration re-pivot rewrites a JWST WCS; the
+    # WFI's WCS applies one aberration scale about the focal plane's centre.
+    dva_repivot = false
+    # Detection. The PSF is undersampled (FWHM 0.6-1.5 detector pixels), so a
+    # star at the limit covers a handful of pixels.
+    minarea = 5
+    # One exposure is up to eighteen detectors read at once; they are fitted
+    # as one body, then each with enough sources on its own.
+    pool_modules = true
+    # Each exposure is fitted to the catalog on its own. An exposure is a
+    # pointing of its own with thousands of sources over its detectors; tying
+    # the exposures of a visit by shifts first ("visit") assumes they differ
+    # by a shift, and left 6 mas on a test with a different roll per exposure.
+    pool = "exposure"
+
+    # Detection FWHM in detector pixels (0.11"): the PSF and the pixel.
+    [romanwfi.align.psf_fwhm_by_filter]
+        f062 = 1.2
+        f087 = 1.2
+        f106 = 1.3
+        f129 = 1.4
+        f146 = 1.4
+        f158 = 1.6
+        f184 = 1.7
+        f213 = 1.9
+
+    [romanwfi.align.tie]
+        # A shift per detector on top of the visit's map is NIRCam's
+        # short-wavelength mode.
+        detector_shift = "none"
+
+[romanwfi.outlier]
+    # The chip pass (imaging/outlier.py), per visit, in groups of chips that
+    # lie on top of each other. snr and scale are the two-pass thresholds of
+    # the stcal test. The ramp fit of the Level 2 file has already removed
+    # most cosmic rays; what is left is what it missed and what moves between
+    # dithers.
+    good_bits = "~DO_NOT_USE"
+    pixfrac = 1.0
+    kernel = "square"
+    scale = "1.2 0.7"
+    snr = "5.0 4.0"
+    cross_program_overlap = false
+    grow_large_regions = false
+    plot = false
+
+[romanwfi.resample]
+    mode = "tile"
+    compress_context = true
+    write_context = true
+    # Half the detector pixel: the scale of the mission's own mosaics.
+    pixel_scale = "55mas"
+    mosaic_name = "mosaic_romanwfi_[filter]_[field_name]_[pixel_scale]_[tile]"
+    pixfrac = 1
+    kernel = "square"
+    # Mosaic background subtraction: NIRCam's recipe and values (lengths in
+    # mosaic pixels).
+    background_subtract = true
+    keep_pre_bkgsub = true
+    crop_to_coverage = true
+    ring_radius_in = 80
+    ring_width = 4
+    ring_downsample = 4
+    ring_clip_max_sigma = 5.0
+    ring_clip_box_size = 100
+    ring_clip_filter_size = 3
+    tier_kernel_size = [25, 15, 5, 2]
+    tier_npixels = [15, 10, 3, 1]
+    tier_nsigma = [1.5, 1.5, 1.5, 1.5]
+    tier_dilate_size = [33, 25, 21, 19]
+    bg_box_size = 10
+    bg_filter_size = 5
+    bg_exclude_percentile = 90
+    bg_sigma = 3
+    bg_interpolator = "zoom"
+    wht_aware = true
+    bg_reject = false
+    bg_reject_sigma_hi = 4.0
+    bg_reject_sigma_lo = 3.0
+    bg_reject_percentile = 60.0
+    bg_reject_dilate = 40.0
+    bg_guard = true
+    guard_ceiling_boxes = [32, 64, 128]
+    guard_ceiling_k = 2.0
+    guard_ceiling_sigma_upper = 1.0
+    guard_trough_sigmas = [5.0, 15.0]
+    guard_trough_t = 2.0
+    guard_trough_npix = 8.0
+    guard_trough_max_iter = 12
+    split_extensions = true
+    plot = true
+    plot_downsample = 4
+    thumbnail_max_dim = 500
+    quicklook_max_dim = 4096

@@ -251,12 +251,13 @@ def _grow_kwargs(step_config):
 
 
 def _program_id(path):
-    """Extract 5-digit JWST program id from a CRF filename.
+    """Program id from the canonical filename.
 
-    JWST filenames follow the convention ``jw<PPPPP><OOO><VVV>_...`` where
-    ``PPPPP`` is the 5-digit program id (chars 2-7 of the basename).
+    JWST: ``jw<PPPPP><OOO><VVV>_...``, the 5-digit program id is chars 2-7 of
+    the basename. Roman: ``r<PPPPP><plan><pass>..._...``, chars 1-6.
     """
-    return os.path.basename(path)[2:7]
+    base = os.path.basename(path)
+    return base[1:6] if base.startswith('r') else base[2:7]
 
 
 def _polygon_overlap(region_a, region_b):

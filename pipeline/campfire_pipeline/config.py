@@ -467,6 +467,19 @@ HASHED_STEPS = {
             'outlier': 'CFP_OUT',
         },
     ),
+    # Roman WFI's process chain (roman/orchestrate.py). ``ingest`` has no
+    # parameters today (a fixed conversion of the Level 2 file); it is listed
+    # so its card is paired like the others and a parameter added later is
+    # covered. Its combine is NIRCam's with spike_mask and bad_pixel off.
+    'romanwfi': HashedSteps(
+        process={
+            'ingest': 'CFP_ING',
+            'bkg': 'CFP_BKG',
+        },
+        combine={
+            'outlier': 'CFP_OUT',
+        },
+    ),
 }
 
 # Config of another step that a hashed step also runs with:

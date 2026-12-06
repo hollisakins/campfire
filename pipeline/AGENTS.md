@@ -1,11 +1,12 @@
 # pipeline/ — `campfire-pipeline` (`cfpipe`)
 
-JWST reduction for NIRSpec MSA spectroscopy (`campfire_pipeline/nirspec/`), NIRCam imaging (`campfire_pipeline/nircam/`) and MIRI imaging (`campfire_pipeline/miri/`), with shared code in `common/` and, for the imaging instruments, `imaging/`. The pipeline code runs locally and doesn't talk to the cloud: it reads and writes `$CAMPFIRE_ROOT`. Its products are published separately by the `campfire` CLI (`python/`). Usage, the data-directory layout and the package structure are in `README.md`.
+JWST reduction for NIRSpec MSA spectroscopy (`campfire_pipeline/nirspec/`), NIRCam imaging (`campfire_pipeline/nircam/`) and MIRI imaging (`campfire_pipeline/miri/`), and Roman WFI imaging from Level 2 exposures (`campfire_pipeline/roman/`), with shared code in `common/` and, for the imaging instruments, `imaging/`. The pipeline code runs locally and doesn't talk to the cloud: it reads and writes `$CAMPFIRE_ROOT`. Its products are published separately by the `campfire` CLI (`python/`). Usage, the data-directory layout and the package structure are in `README.md`.
 
 ```bash
 cfpipe nirspec run --obs <obs_name> --all --processes 4
 cfpipe nircam run --field <field_name> --all --processes 4
 cfpipe miri run --field <field_name> --all --processes 8
+cfpipe romanwfi run --field <field_name> --all --processes 3
 cfpipe download --program 6585 --instrument nirspec
 cfpipe config > my_config.toml          # export the defaults
 pytest pipeline/tests -q
@@ -25,6 +26,8 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 **MIRI reuses NIRCam's align and combine; change them with both in mind.** `cfpipe miri` runs `nircam.orchestrate.run_align` / `run_combine` on a `MiriField`, one filter at a time with settings scaled to the PSF (`miri/orchestrate.py`). Code under `nircam/` that those phases reach must follow `field.instrument` and the field's keyset (`cfp.MIRI`), not assume NIRCam: detector names, array shape, `[nircam.*]` config. MIRI settings are `[miri.*]`, per field `[<field>.miri.<step>]`.
 
 **A step that changes pixels is in its instrument's table of hashed steps** (`config.HASHED_STEPS`). Each such step stamps a hash of its config beside its `CFP_*` card; combine refuses exposures made under another config, and the mosaic manifest records the one config that is then true of every input. A new pixel-affecting step, or one that starts reading another step's section, is added to the table (`_HASH_EXTRA` for the borrowed section); the shared code reads the table, config section and key chain of the field it is given and names no instrument.
+
+**Roman WFI reuses them too, on files that are not JWST datamodels.** `cfpipe romanwfi` runs the same `run_align` / `run_combine` on a `RomanField`. Its canonical file is plain FITS with `CFINSTR = 'romanwfi'` in the primary header, and shared code reaches it through `imaging/exposure.py`: `model_io(path)` for a model class and `update_fits_wcsinfo`, `open_chips(paths)` for the drizzle and the outlier pass. In code those phases reach, open an exposure through that seam, not with `ImageModel(path)` directly; both return the JWST objects for a JWST file, so NIRCam and MIRI output does not change. Settings are `[romanwfi.*]`, per field `[<field>.romanwfi.<step>]`. Its hashed steps are `config.HASHED_STEPS['romanwfi']`, and a mismatched exposure is made again by `ingest` from its Level 2 file.
 
 **Tests use the current model.** When a reference table or model is superseded, update the test to the current one and restate what it checks. Don't pin a failing test to the old table.
 

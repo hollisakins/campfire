@@ -17,6 +17,19 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- Tag objects from Python and the command line: `cf.tag_objects(tag, objects)`,
+  `cf.untag_objects(tag, objects)` and `campfire tag add|remove SLUG ID...`
+  (`--from-file` for a list of ids). Only tags you created can be edited this
+  way; shared and community tags are still edited in the portal, where tags
+  are also created. The local catalog follows the edit at once. Requires the
+  portal release that adds `POST /api/v1/lists/members`; against an older
+  server the call says so.
+- `campfire deploy --obs ... --dry-run` no longer builds the spectrum JSON and
+  redshift-fit sidecars only to delete them: it lists how many the deploy will
+  build, without sizes, and compares only the files on disk with the cloud. A
+  dry run of a few hundred spectra takes seconds instead of minutes. The
+  deploy itself is unchanged.
+
 - **Published on PyPI as `campfire-jwst`:** `pip install campfire-jwst`
   (`pip install -U campfire-jwst` to upgrade). The command and the Python
   package are still `campfire`; `campfire-layout` comes along at the same

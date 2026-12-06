@@ -40,14 +40,15 @@ _PIXEL_SCALE_RE = re.compile(r'^(\d+)mas$')
 _BRACE_RE = re.compile(r'\{([^{}]*)\}')
 
 
-def _extract_pid(pattern):
+def _extract_pid(pattern, pid_re=None):
     """Pull the PID out of a JWST file glob (e.g. 'jw01727*' → '1727').
 
     JWST filenames carry the PID zero-padded to 5 digits, but the on-disk raw
     layout under ``$CAMPFIRE_ROOT/raw/nircam/`` uses the unpadded integer form,
-    so leading zeros are stripped.
+    so leading zeros are stripped. ``pid_re`` is another observatory's file
+    prefix (``Field.pid_re``); the default is JWST's.
     """
-    m = _PID_RE.match(pattern)
+    m = (pid_re or _PID_RE).match(pattern)
     return str(int(m.group(1))) if m else None
 
 
@@ -209,7 +210,7 @@ def _parse_wcs_shift_rules(field_name, raw, field_filters):
 _EPOCH_ALLOWED = {'files', 'date_range'}
 
 
-def _parse_epochs(field_name, raw):
+def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID)"):
     """Normalize the ``[<field>.epochs.<name>]`` tables into a dict.
 
     Each epoch names a *subset* of the field's exposures, defined by an optional
@@ -252,11 +253,11 @@ def _parse_epochs(field_name, raw):
                 files = [files]
             files = [p for raw_p in files for p in _expand_braces(raw_p)]
             files = list(np.unique(files))
-            bad = [p for p in files if _extract_pid(p) is None]
+            bad = [p for p in files if _extract_pid(p, pid_re) is None]
             if bad:
                 raise ValueError(
                     f"Field '{field_name}': epoch '{name}' `files` patterns "
-                    f"must start with 'jwNNNNN' (5-digit PID). Offending: {bad}"
+                    f"must start with {pid_hint}. Offending: {bad}"
                 )
 
         date_range = entry.get('date_range')
@@ -306,7 +307,7 @@ KNOWN_STEPS = frozenset({
 # ``files``, ``skip``, ``epochs`` and step overrides), read by its Field class.
 RESERVED_KEYS = frozenset({
     'filters', 'files', 'skip', 'tangent_point', 'rgb', 'epochs',
-    'fiducial_tiles', 'miri',
+    'fiducial_tiles', 'miri', 'romanwfi',
 }) | KNOWN_STEPS
 
 
@@ -317,6 +318,14 @@ class Field:
     # together with ``known_steps`` and :meth:`_instrument_table`.
     instrument: ClassVar[str] = 'nircam'
     known_steps: ClassVar[frozenset] = KNOWN_STEPS
+    # How a file glob names its program: the prefix every ``files`` / ``skip``
+    # entry must start with (the raw tree is organized by program), and how
+    # an error message describes it. JWST's here; Roman's in ``RomanField``.
+    pid_re: ClassVar = _PID_RE
+    pid_hint: ClassVar[str] = "'jwNNNNN' (5-digit PID)"
+    file_prefix: ClassVar[str] = 'jw'
+    # What the process phase starts from, under ``raw/<instrument>/<pid>/``.
+    raw_suffix: ClassVar[str] = '_uncal.fits'
 
     name: str
     filters: List[str]
@@ -407,11 +416,11 @@ class Field:
 
         # Validate: every pattern must start with jwNNNNN so we can locate
         # the PID-organized raw directory.
-        bad = [p for p in file_patterns if _extract_pid(p) is None]
+        bad = [p for p in file_patterns if _extract_pid(p, cls.pid_re) is None]
         if bad:
             raise ValueError(
                 f"Field '{name}': every entry in `files` must start with "
-                f"'jwNNNNN' (5-digit PID). Offending patterns: {bad}"
+                f"{cls.pid_hint}. Offending patterns: {bad}"
             )
 
         # Field-level skip list: applied to every step that resolves files via
@@ -421,11 +430,12 @@ class Field:
             skip_patterns = [skip_patterns]
         skip_patterns = [p for raw in skip_patterns for p in _expand_braces(raw)]
         skip_patterns = list(np.unique(skip_patterns))
-        bad_skip = [p for p in skip_patterns if _extract_pid(p) is None]
+        bad_skip = [p for p in skip_patterns
+                    if _extract_pid(p, cls.pid_re) is None]
         if bad_skip:
             raise ValueError(
                 f"Field '{name}': every entry in `skip` must start with "
-                f"'jwNNNNN' (5-digit PID). Offending patterns: {bad_skip}"
+                f"{cls.pid_hint}. Offending patterns: {bad_skip}"
             )
 
         tangent_point = tuple(fc['tangent_point'])
@@ -467,7 +477,8 @@ class Field:
                                                  filters)
 
         # Parse [<field>.epochs.<name>] tables (combine-time exposure subsets).
-        epochs = _parse_epochs(name, ic.get('epochs'))
+        epochs = _parse_epochs(name, ic.get('epochs'), cls.pid_re,
+                               cls.pid_hint)
 
         # Field-level fiducial tile set (FitsGL field-composite view, epic #337).
         # A list of already-declared tile names; validated against `tiles` so a
@@ -512,7 +523,8 @@ class Field:
     @property
     def pids(self):
         """Unique JWST program IDs referenced by this field's `files` patterns."""
-        return sorted({_extract_pid(p) for p in self.files if _extract_pid(p)})
+        return sorted({_extract_pid(p, self.pid_re) for p in self.files
+                       if _extract_pid(p, self.pid_re)})
 
     def setup_workspace(self, campfire_root=None):
         """Create the directory tree for this field.
@@ -631,7 +643,7 @@ class Field:
                       for p in self.get_exposure_files(filt)}
             for name in os.listdir(link_dir):
                 path = os.path.join(link_dir, name)
-                if (name.startswith('jw') and name.endswith('.fits')
+                if (name.startswith(self.file_prefix) and name.endswith('.fits')
                         and name not in wanted):
                     os.remove(path)      # excluded or gone since the last call
             for name, src in wanted.items():
@@ -725,9 +737,10 @@ class Field:
             raise RuntimeError("setup_workspace() must be called first")
         result = []
         for pattern in self.files:
-            pid = _extract_pid(pattern)
+            pid = _extract_pid(pattern, self.pid_re)
             stage_dir = os.path.join(self.raw_root, pid)
-            full_pattern = os.path.join(stage_dir, filter_name, pattern + '*_uncal.fits')
+            full_pattern = os.path.join(stage_dir, filter_name,
+                                        pattern + '*' + self.raw_suffix)
             result.extend(glob(full_pattern))
 
         effective_skip = (list(self.skip)
@@ -739,11 +752,12 @@ class Field:
         if effective_skip:
             excluded = set()
             for exc_pattern in effective_skip:
-                pid = _extract_pid(exc_pattern)
+                pid = _extract_pid(exc_pattern, self.pid_re)
                 if pid is None:
                     continue
                 stage_dir = os.path.join(self.raw_root, pid)
-                full_exc = os.path.join(stage_dir, filter_name, exc_pattern + '*_uncal.fits')
+                full_exc = os.path.join(stage_dir, filter_name,
+                                        exc_pattern + '*' + self.raw_suffix)
                 excluded.update(glob(full_exc))
             result = [f for f in result if f not in excluded]
 
