@@ -5,7 +5,7 @@ Interactive, idempotent setup for the four ways people use this repo:
 
   client      Basic CLI usage — campfire sync/download/status, Python client
   reduction   JWST data reduction — campfire-pipeline (cfpipe)
-  deploy      Publishing data — campfire[deploy] (implies the pipeline)
+  deploy      Publishing data — the client's [deploy] extra (implies the pipeline)
   web         Web portal development — npm install in web/
 
 Runs on any Python >= 3.8 (stdlib only); it creates or updates the real
@@ -56,7 +56,7 @@ DEFAULT_PYTHON = "3.12"  # pipeline floor; numba caps at <3.14
 PROFILES = {
     "client": "Basic CLI usage (campfire sync/download, Python client)",
     "reduction": "JWST data reduction (campfire-pipeline / cfpipe)",
-    "deploy": "Deployment & publication (campfire[deploy]; implies reduction)",
+    "deploy": "Deployment & publication (client [deploy] extra; implies reduction)",
     "web": "Web portal development (npm install in web/)",
 }
 PY_PROFILES = ("client", "reduction", "deploy")
@@ -593,10 +593,10 @@ def resolve_selections(args, state):
                            "--profiles (e.g. --profiles client,web) with --yes.")
 
     if "deploy" in profiles and "reduction" not in profiles:
-        # campfire[deploy] depends on campfire-pipeline (not on PyPI), so the
-        # pipeline must be installed editable alongside it regardless.
+        # Deploy code reuses the pipeline, which isn't on PyPI (and so isn't
+        # listed in the [deploy] extra): it is installed editable here.
         profiles.append("reduction")
-        Ui.note("deploy implies reduction (campfire[deploy] carries the pipeline).")
+        Ui.note("deploy implies reduction (deploying reuses the pipeline).")
     sel["profiles"] = [p for p in PROFILES if p in profiles]
 
     if sys.platform == "win32" and ("reduction" in profiles or "deploy" in profiles):
@@ -641,19 +641,22 @@ def resolve_selections(args, state):
             Ui.say("\nFitsGL producer (map/cutout tile deploys):")
             Ui.say(f"  sibling — editable from ../fitsgl/fitsgl-py "
                    f"({'detected' if sibling else 'NOT found'})")
-            Ui.say("  git     — pinned git dependency (reproducible fallback)")
+            Ui.say("  pypi    — the released fitsgl from PyPI")
             Ui.say("  skip    — not deploying tiles from this machine")
             while True:
-                ans = text_prompt("fitsgl mode (sibling/git/skip)", default)
-                if ans in ("sibling", "git", "skip"):
+                ans = text_prompt("fitsgl mode (sibling/pypi/skip)", default)
+                if ans in ("sibling", "pypi", "skip"):
                     sel["fitsgl"] = ans
                     break
         else:
             sel["fitsgl"] = "sibling" if sibling else "skip"
+        # 'git' was the mode's name while fitsgl came from a git URL.
+        if sel["fitsgl"] == "git":
+            sel["fitsgl"] = "pypi"
         if sel["fitsgl"] == "sibling" and not sibling:
             raise InstallError("fitsgl mode 'sibling' but ../fitsgl/fitsgl-py not "
                                "found — clone https://github.com/hollisakins/fitsgl "
-                               "next to this repo, or use --fitsgl git|skip.")
+                               "next to this repo, or use --fitsgl pypi|skip.")
     else:
         sel["fitsgl"] = "skip"
 
@@ -812,9 +815,9 @@ def pip_install(env, target, editable):
 
 def build_py_targets(sel):
     """Ordered pip targets. Order is a hard contract: layout first, then the
-    pipeline, then (after any sibling fitsgl) the client, so the plain-name
-    campfire-layout / campfire-pipeline / fitsgl deps resolve locally instead
-    of hitting PyPI/git."""
+    pipeline, then (after any sibling fitsgl) the client, so the client's
+    campfire-layout / fitsgl requirements are met by the editable copies
+    instead of being fetched from PyPI."""
     profiles = sel["profiles"]
     targets = []
     if any(p in profiles for p in PY_PROFILES):
@@ -831,7 +834,7 @@ def build_py_targets(sel):
             extras.append("all")
         if "deploy" in profiles:
             extras.append("deploy")
-        if sel["fitsgl"] == "git":
+        if sel["fitsgl"] == "pypi":
             extras.append("fitsgl")
         if sel["dev"]:
             extras.append("dev")
@@ -856,10 +859,6 @@ def check_node():
 
 def preflight(sel):
     problems = []
-    if sel["fitsgl"] == "git":
-        if not shutil.which("git"):
-            problems.append("git is required (fitsgl installs from a git URL) "
-                            "but is not on PATH.")
     for rel in ("layout", "pipeline", "python"):
         if not (REPO_ROOT / rel / "pyproject.toml").exists():
             problems.append(f"{rel}/pyproject.toml missing — run from a full "
@@ -1047,8 +1046,9 @@ def main(argv=None):
                         help="environment manager (default: auto-detect)")
     parser.add_argument("--venv-path", help="venv location for --manager venv "
                         "(default .venv in the repo)")
-    parser.add_argument("--fitsgl", choices=["sibling", "git", "skip"],
-                        help="FitsGL producer mode for the deploy profile")
+    parser.add_argument("--fitsgl", choices=["sibling", "pypi", "git", "skip"],
+                        help="FitsGL producer mode for the deploy profile "
+                        "('git' is the old name of 'pypi')")
     parser.add_argument("--dev", action="store_true", default=None,
                         help="include dev extras (pytest, black, mypy)")
     parser.add_argument("--extras", choices=["all", "none"],

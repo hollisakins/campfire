@@ -14,18 +14,16 @@ by scientific impact:
   internal refactors, tests). Triggers a **PATCH** bump.
 
 Versions are git tags of the form `pipeline-vX.Y.Z` (resolved by
-`setuptools-scm`). Install a specific release — `campfire-layout` is a sibling
-package in the same repository that isn't on PyPI, so install it alongside:
+`setuptools-scm`), and each is published to PyPI. Install a specific release:
 
 ```
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=layout" \
-  "campfire-pipeline @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=pipeline"
+pip install campfire-pipeline==X.Y.Z
 ```
 
 Release procedure: entries accumulate under `## Unreleased` below; run
 `scripts/release-pr.sh --pipeline X.Y.Z` (or the `/release` slash command) to
-release them with everything on `dev`. The tag is created when that PR merges.
+release them with everything on `dev`. The tag is created and the release
+published to PyPI when that PR merges.
 
 ## Unreleased
 
@@ -96,6 +94,10 @@ release them with everything on `dev`. The tag is created when that PR merges.
   which before silently built different templates. The stellar grid file is
   now part of the fingerprint, so existing grids are replaced once, by
   identical ones (checked: the published grids equal those built before).
+- **Releases are published to PyPI:** `pip install campfire-pipeline==X.Y.Z`
+  installs a tagged release with `cfpipe`, replacing installs from git URLs.
+  The pipeline requires `campfire-layout` at least at the version its release
+  leaves on `main`.
 
 ## v1.0.5 — 2026-12-04
 

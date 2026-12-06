@@ -165,14 +165,10 @@ def _check_client_version(base_url: str) -> None:
         minimum = Version(data.get("minimum", "0.0.0"))
 
         # Two supported install paths, and the CLI can't tell which one it came
-        # from: a repo checkout updates via install.py, while a pip-from-git
-        # install must supply campfire-layout alongside the client (it isn't on
-        # PyPI, so the single-package form can never resolve).
+        # from: a repo checkout updates via install.py, a pip install from PyPI.
         upgrade_lines = (
             "  repo checkout:  git pull && python3 install.py\n"
-            "  pip install:    pip install -U "
-            '"campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" '
-            '"campfire @ git+https://github.com/hollisakins/campfire.git#subdirectory=python"'
+            "  pip install:    pip install -U campfire-jwst"
         )
         if current < minimum:
             click.echo(f"\n⚠ campfire v{__version__} is no longer supported "
@@ -244,20 +240,20 @@ def _register_deploy_group():
     except ImportError:
         @cli.command('deploy', hidden=False)
         def deploy_stub():
-            """Deploy CAMPFIRE pipeline products to Supabase + OSN. (Requires: pip install campfire[deploy])"""
-            click.echo("Deploy dependencies not installed. Run: pip install campfire[deploy]")
+            """Deploy CAMPFIRE pipeline products to Supabase + OSN. (Requires: pip install 'campfire-jwst[deploy]')"""
+            click.echo("Deploy dependencies not installed. Run: pip install 'campfire-jwst[deploy]'")
             sys.exit(1)
 
         @cli.command('push', hidden=False)
         def push_stub():
-            """Push local products to cloud storage. (Requires: pip install campfire[deploy])"""
-            click.echo("Deploy dependencies not installed. Run: pip install campfire[deploy]")
+            """Push local products to cloud storage. (Requires: pip install 'campfire-jwst[deploy]')"""
+            click.echo("Deploy dependencies not installed. Run: pip install 'campfire-jwst[deploy]'")
             sys.exit(1)
 
         @cli.command('config', hidden=False)
         def config_stub():
-            """Sync data-management config with the cloud. (Requires: pip install campfire[deploy])"""
-            click.echo("Deploy dependencies not installed. Run: pip install campfire[deploy]")
+            """Sync data-management config with the cloud. (Requires: pip install 'campfire-jwst[deploy]')"""
+            click.echo("Deploy dependencies not installed. Run: pip install 'campfire-jwst[deploy]'")
             sys.exit(1)
 
 
@@ -271,8 +267,8 @@ def _register_fitsgl_group():
     except ImportError:
         @cli.command('fitsgl', hidden=False)
         def fitsgl_stub():
-            """Build & deploy FitsGL tile-pyramid datasets. (Requires: pip install campfire[fitsgl])"""
-            click.echo("FitsGL dependencies not installed. Run: pip install campfire[fitsgl]")
+            """Build & deploy FitsGL tile-pyramid datasets. (Requires: pip install 'campfire-jwst[fitsgl]')"""
+            click.echo("FitsGL dependencies not installed. Run: pip install 'campfire-jwst[fitsgl]'")
             sys.exit(1)
 
 
@@ -1934,7 +1930,7 @@ def _verify(observations, fields, modality, *, cloud, deep, as_json, local):
             from campfire.deploy.registry import cloud_reconcile_report
             from campfire.deploy.supabase import get_supabase_client
         except ImportError:
-            click.echo("✗ --cloud requires the deploy extra: pip install campfire[deploy]")
+            click.echo("✗ --cloud requires the deploy extra: pip install 'campfire-jwst[deploy]'")
             sys.exit(2)
         config = load_config(None, local=local)
         sb = get_supabase_client(config)
@@ -2080,7 +2076,7 @@ def dr_status(as_json, local):
         from campfire.deploy.config import load_config
         from campfire.deploy.supabase import get_supabase_client
     except ImportError:
-        click.echo("✗ `campfire dr` needs the deploy extra: pip install campfire[deploy]")
+        click.echo("✗ `campfire dr` needs the deploy extra: pip install 'campfire-jwst[deploy]'")
         sys.exit(2)
     try:
         config = load_config(None, local=local)
@@ -2110,7 +2106,7 @@ def _dr_client(local: bool, *, what: str):
         from campfire.deploy.config import load_config
         from campfire.deploy.supabase import get_supabase_client
     except ImportError:
-        click.echo("✗ `campfire dr` needs the deploy extra: pip install campfire[deploy]")
+        click.echo("✗ `campfire dr` needs the deploy extra: pip install 'campfire-jwst[deploy]'")
         sys.exit(2)
     config = load_config(None, local=local)
     _gate_admin(config, what=what)
@@ -2807,7 +2803,7 @@ def archive_gc(dry_run, yes, limit, as_json, local):
         from campfire.deploy.config import load_config
         from campfire.deploy.supabase import get_supabase_client
     except ImportError:
-        click.echo("✗ `campfire archive` needs the deploy extra: pip install campfire[deploy]")
+        click.echo("✗ `campfire archive` needs the deploy extra: pip install 'campfire-jwst[deploy]'")
         sys.exit(2)
     if local and not dry_run:
         click.echo("  --local: listing only (the bucket is the shared one)")

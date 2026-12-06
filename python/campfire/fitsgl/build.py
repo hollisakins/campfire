@@ -528,7 +528,7 @@ def run_build(field, *, pixel_scale='30mas', tile=None, processes=None,
         from fitsgl.build import build_dataset
         from fitsgl.config import load_config
     except ImportError:
-        click.echo("FitsGL producer not installed. Run: pip install campfire[fitsgl]")
+        click.echo("FitsGL producer not installed. Run: pip install 'campfire-jwst[fitsgl]'")
         sys.exit(1)
 
     cfg = load_config(toml_path)

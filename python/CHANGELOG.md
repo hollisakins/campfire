@@ -7,16 +7,22 @@ required.
 Versions are git tags of the form `campfire-vX.Y.Z`. A PR that changes the
 client adds an entry under `## Unreleased` and leaves the version alone;
 `scripts/release-pr.sh --client X.Y.Z` writes the version and renames the
-section when the release goes to `main`, and the tag is created when that PR
-merges. Install a specific release:
+section when the release goes to `main`. When that PR merges, the tag is
+created and the release is published to PyPI as `campfire-jwst` (with
+`campfire-layout` at the same version). Install a specific release:
 
 ```
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git@campfire-vX.Y.Z#subdirectory=layout" \
-  "campfire @ git+https://github.com/hollisakins/campfire.git@campfire-vX.Y.Z#subdirectory=python"
+pip install campfire-jwst==X.Y.Z
 ```
 
 ## Unreleased
+
+- **Published on PyPI as `campfire-jwst`:** `pip install campfire-jwst`
+  (`pip install -U campfire-jwst` to upgrade). The command and the Python
+  package are still `campfire`; `campfire-layout` comes along at the same
+  version. The `[fitsgl]` extra installs `fitsgl` from PyPI, and `[deploy]` no
+  longer lists `campfire-pipeline` (deploy machines install it from a
+  checkout, as `install.py` does).
 
 - Imaging commands are no longer NIRCam-only. `campfire deploy --field` runs
   one deploy per imaging instrument with products on disk, and `deploy publish`
