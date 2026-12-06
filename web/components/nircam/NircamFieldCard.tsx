@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { DrLink } from '@/lib/dr/client';
+import Link from 'next/link';
 import { ImageIcon } from 'lucide-react';
 import type { NircamFieldCard as FieldCard } from '@/lib/types';
 import { IMAGING_INSTRUMENTS } from '@/lib/imaging-instruments';
@@ -58,7 +58,7 @@ export const NircamFieldCard: React.FC<NircamFieldCardProps> = ({ card }) => {
   const showImg = card.layout_url && !imgFailed;
 
   return (
-    <DrLink
+    <Link
       href={`/imaging/${encodeURIComponent(card.field)}`}
       className="group block bg-card border border-border rounded-xl overflow-hidden transition-all hover:border-border-strong hover:-translate-y-0.5"
     >
@@ -113,6 +113,6 @@ export const NircamFieldCard: React.FC<NircamFieldCardProps> = ({ card }) => {
           </span>
         </div>
       </div>
-    </DrLink>
+    </Link>
   );
 };

@@ -1,8 +1,7 @@
 import { NextRequest } from 'next/server';
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { requestDrTag } from '@/lib/dr/server';
 
-/** One catalog line's record in a fit: a cat_lines row, keyed by line name. */
+/** One catalog line's record in a fit: a `lines` row, keyed by line name. */
 export interface ObjectLineRecord {
   label?: string;
   component: 'narrow' | 'broad' | 'doublet';
@@ -80,33 +79,23 @@ export async function GET(request: NextRequest) {
   if (ids.length > MAX_IDS) return Response.json({ error: `At most ${MAX_IDS} spectra per request` }, { status: 400 });
 
   try {
-    // cat_line_fits: the live fits, or the release's frozen fits while one is
-    // browsed. Staleness is the live status view's call for the live catalog,
-    // and the flags the freeze computed in-snapshot (dr_line_fits.stale_*)
-    // for a release (P6c-2).
-    // The per-line measurements are rows of cat_lines since Catalog Read Model
-    // phase 2c (the fit's jsonb blob is gone); the response keeps the
-    // {line: record} map the section renders.
-    const dr = await requestDrTag();
+    // Staleness is the live status view's call. The per-line measurements
+    // are rows of `lines` since Catalog Read Model phase 2c (the fit's jsonb
+    // blob is gone); the response keeps the {line: record} map the section
+    // renders.
     const [fitsRes, linesRes, statusRes] = await Promise.all([
       principal.supabase
-        .from('cat_line_fits')
+        .from('line_fits')
         .select('spectrum_id, target_id, grating, z_used, z_source, z_quality, z_fit, dv, sigma_v, kin_source, n_lines, n_detected, n_broad, fit_version, cfpipe_version, fitted_at')
         .in('spectrum_id', ids),
       principal.supabase
-        .from('cat_lines')
+        .from('lines')
         .select('spectrum_id, line, label, component, wave_rest, wave_obs, flux, flux_err, snr, ew_rest, ew_rest_err, cont, cont_err, dv, dv_err, sigma_v, sigma_v_err, flags, blend_into, tied_to, members')
         .in('spectrum_id', ids),
-      dr
-        ? principal.supabase
-            .from('dr_line_fits')
-            .select('spectrum_id, stale_redshift, stale_spectrum')
-            .eq('tag', dr)
-            .in('spectrum_id', ids)
-        : principal.supabase
-            .from('line_fits_status')
-            .select('spectrum_id, stale_redshift, stale_spectrum')
-            .in('spectrum_id', ids),
+      principal.supabase
+        .from('line_fits_status')
+        .select('spectrum_id, stale_redshift, stale_spectrum')
+        .in('spectrum_id', ids),
     ]);
     if (fitsRes.error) {
       console.error('object lines error:', fitsRes.error);

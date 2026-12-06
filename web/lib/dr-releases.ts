@@ -38,7 +38,7 @@ export function releaseAuthors(authors: unknown): string[] {
  * catalog, or the imaging of one field, every instrument of it) and is named
  * by it and its version, never by a bare version: "COSMOS imaging: Release
  * v1.3" and "NIRSpec data release v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
- * the key (urls, `?dr=`, the CLI) and is shown only for a release that
+ * the key (urls, the CLI) and is shown only for a release that
  * predates the labels. Mirrors `campfire.dr.release_label`.
  */
 export function releaseLabel(r: ReleaseName, form: 'heading' | 'list' = 'heading'): string {

@@ -16,8 +16,7 @@ const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
  * since its latest release. For the field page. RLS decides what exists for
  * the viewer.
  *
- * A live route: it reads the release tables directly, so it takes the release
- * as `tag`, never through the `dr` browsing parameter.
+ * It reads the release tables directly, and takes the release as `tag`.
  */
 export async function GET(request: NextRequest) {
   const principal = await getRequestPrincipal();

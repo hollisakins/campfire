@@ -267,12 +267,19 @@ BEGIN
     RAISE EXCEPTION 'nircam/<field> took an acswfc field product';
   END IF;
 
-  -- browsing the acswfc release: the field's layout plot is the frozen acswfc one
+  -- the acswfc release's own layout plot is in its file list, under its
+  -- component (what the release's field page reads); the live field summary
+  -- keeps answering from the registry, whatever the session carries
+  SELECT storage_key INTO got FROM dr_manifest
+   WHERE tag = 'DR-zzzfc-a' AND product_type = 'acswfc_layout' AND component = 'acswfc/zzz_fc';
+  IF got IS DISTINCT FROM 'data/products/acswfc/zzz_fc/zzz_fc_layout.png' THEN
+    RAISE EXCEPTION 'the acswfc release should list the frozen acswfc layout, got %', got;
+  END IF;
   PERFORM set_config('campfire.dr_tag', 'DR-zzzfc-a', true);
   SELECT layout_key INTO got FROM public.get_nircam_field_summary('zzz_fc');
   PERFORM set_config('campfire.dr_tag', '', true);
-  IF got IS DISTINCT FROM 'data/products/acswfc/zzz_fc/zzz_fc_layout.png' THEN
-    RAISE EXCEPTION 'under the acswfc release the layout should be the frozen acswfc one, got %', got;
+  IF got IS DISTINCT FROM 'data/products/nircam/zzz_fc/zzz_fc_layout.png' THEN
+    RAISE EXCEPTION 'the live field summary should give the registry''s layout (NIRCam first), got %', got;
   END IF;
 END $$;
 

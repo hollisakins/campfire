@@ -11,7 +11,6 @@ const theme = { resolvedTheme: 'light' };
 export const useTheme = () => theme;
 const noLines = { data: undefined };
 export const useObjectLinesQuery = () => noLines;
-export const useDrTag = () => null;
 
 export default function dynamic<P extends object>(
   loader: () => Promise<ComponentType<P>>,

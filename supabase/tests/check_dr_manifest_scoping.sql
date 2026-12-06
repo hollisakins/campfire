@@ -1,4 +1,4 @@
--- Guard: the release manifest must stay CALLER-SCOPED (P6c-2).
+-- Guard: the release manifest must stay CALLER-SCOPED.
 --
 -- Every file served under a data release (spectrum sidecars, downloads,
 -- NIRCam images, page assets, the bearer file routes) is decided on a
@@ -14,9 +14,6 @@
 --   page rows           -> same as field-level rows (component 'page')
 --   link accounts       -> nothing, ever; anon -> no grant at all
 --   unpublished tag     -> admins only
--- and that the pre-request hook's service-role rule (any release past its
--- freeze; never draft / freezing / failed) still holds, since the bearer gate
--- (web/lib/server/bearer-release.ts) is aligned with it.
 --
 -- Run locally:
 --   eval "$(supabase status -o env | grep '^DB_URL=')"
@@ -88,32 +85,6 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 GRANT EXECUTE ON FUNCTION pg_temp.zzz_ms_as(text, uuid, text) TO authenticated, anon;
 
--- the pre-request hook as a principal with a header; the sqlstate or the tag it set
-CREATE FUNCTION pg_temp.zzz_ms_hook(p_role text, p_uid uuid, p_header text) RETURNS text
-LANGUAGE plpgsql AS $$
-DECLARE v text;
-BEGIN
-  PERFORM set_config('campfire.dr_tag', '', true);
-  IF p_uid IS NULL THEN
-    PERFORM set_config('request.jwt.claims', json_build_object('role', p_role)::text, true);
-  ELSE
-    PERFORM set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', p_role)::text, true);
-  END IF;
-  PERFORM set_config('request.headers', json_build_object('x-campfire-dr', p_header)::text, true);
-  EXECUTE format('SET LOCAL ROLE %I', p_role);
-  BEGIN
-    PERFORM public.dr_request_context();
-    v := 'SET:' || coalesce(public.dr_browse_tag(), '');
-  EXCEPTION WHEN OTHERS THEN
-    v := SQLSTATE;
-  END;
-  RESET ROLE;
-  PERFORM set_config('request.jwt.claims', '', true);
-  PERFORM set_config('request.headers', '', true);
-  PERFORM set_config('campfire.dr_tag', '', true);
-  RETURN v;
-END $$;
-
 DO $$
 DECLARE
   admin   uuid := '00000000-0000-0000-0000-0000000000e1';
@@ -169,38 +140,6 @@ BEGIN
   IF got <> 'nircam/zzz_ms_field,nirspec,nirspec,page' THEN RAISE EXCEPTION 'admin lost the withdrawn manifest: %', got; END IF;
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'DR-zzz-ms';
   RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the program-less rows; unpublished and withdrawn admin-only)';
-END $$;
-
--- The bearer gate (web/lib/server/bearer-release.ts) admits admins to any
--- release past its freeze and readers to published ones, exactly what the
--- hook admits the service role / the user to; pin the hook side here.
-DO $$
-DECLARE
-  grantee uuid := '00000000-0000-0000-0000-0000000000e2';
-  link    uuid := '00000000-0000-0000-0000-0000000000e4';
-  got text;
-BEGIN
-  FOR got IN SELECT unnest(ARRAY['DR-zzz-ms-draft', 'DR-zzz-ms-freezing', 'DR-zzz-ms-failed']) LOOP
-    IF pg_temp.zzz_ms_hook('service_role', NULL, got) <> 'PT404' THEN
-      RAISE EXCEPTION 'service role should be refused % (not past its freeze)', got;
-    END IF;
-  END LOOP;
-  IF pg_temp.zzz_ms_hook('service_role', NULL, 'DR-zzz-ms-ready') <> 'SET:DR-zzz-ms-ready' THEN
-    RAISE EXCEPTION 'service role should browse a ready release';
-  END IF;
-  IF pg_temp.zzz_ms_hook('service_role', NULL, 'DR-zzz-ms') <> 'SET:DR-zzz-ms' THEN
-    RAISE EXCEPTION 'service role should browse a published release';
-  END IF;
-  IF pg_temp.zzz_ms_hook('authenticated', grantee, 'DR-zzz-ms') <> 'SET:DR-zzz-ms' THEN
-    RAISE EXCEPTION 'a reader should browse a published release';
-  END IF;
-  IF pg_temp.zzz_ms_hook('authenticated', grantee, 'DR-zzz-ms-ready') <> 'PT404' THEN
-    RAISE EXCEPTION 'a reader should be refused an unpublished (ready) release';
-  END IF;
-  IF pg_temp.zzz_ms_hook('authenticated', link, 'DR-zzz-ms') <> 'PT404' THEN
-    RAISE EXCEPTION 'a link account should be refused a published release';
-  END IF;
-  RAISE NOTICE 'OK 2: pre-request hook states (service role: past the freeze only; reader: published; link: never)';
 END $$;
 
 ROLLBACK;

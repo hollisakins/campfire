@@ -257,9 +257,7 @@ BEGIN
   IF got <> 'EXISTS (SELECT 1 FROM public.lines x0_1 WHERE x0_1.object_id = r.id AND (x0_1.snr > (1)::double precision))' THEN
     RAISE EXCEPTION 'the live compiler changed: %', got;
   END IF;
-  got := public.catalog_query_node_sql('{"exists": "lines"}', 'objects', 'r', 'dr', 0, 1, NULL);
-  IF got <> 'EXISTS (SELECT 1 FROM public.cat_lines x0_1 WHERE x0_1.object_id = r.id)' THEN RAISE EXCEPTION 'the browsed-release compiler changed: %', got; END IF;
-  RAISE NOTICE 'OK 5: the live and browsed-release compilers are unchanged';
+  RAISE NOTICE 'OK 5: the live compiler is unchanged';
 END $$;
 
 ROLLBACK;

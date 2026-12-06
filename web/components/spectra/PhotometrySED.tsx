@@ -64,7 +64,7 @@ export const PhotometrySED: React.FC<PhotometrySEDProps> = ({
   const inView = useInView(containerRef);
   const readOnly = useReadOnly();
   // A release serves the curve from its own table; a snapshot reads the
-  // live file (it holds none); the old ?dr= browsing shows none.
+  // live file (it holds none).
   const source = useCatalogSource();
   const ownPz = source.kind === 'release';
   const pzQuery = useQuery({

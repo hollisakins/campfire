@@ -6,7 +6,7 @@ import { Download, Loader2 } from 'lucide-react';
 import type { Spectrum } from '@/lib/types';
 import { generateObjectFitsDownloadUrls } from '@/lib/actions/download';
 import { downloadFilesAsZip } from '@/lib/utils/zip-download';
-import { fetchJson, withDrParam } from '@/lib/fetch-json';
+import { fetchJson } from '@/lib/fetch-json';
 import { useCatalogSource } from '@/lib/sources/client';
 import { sourceUrl, type CatalogSource } from '@/lib/sources/source';
 
@@ -102,16 +102,14 @@ export const DownloadButtons: React.FC<DownloadButtonsProps> = ({ spectra, targe
 /**
  * Download a single FITS file
  */
-export async function downloadSingleFile(fitsPath: string, dr: string | null = null, source?: CatalogSource): Promise<void> {
+export async function downloadSingleFile(fitsPath: string, source?: CatalogSource): Promise<void> {
   const filename = fitsPath.split('/').pop() || 'spectrum.fits';
   // A release or snapshot answers with a redirect to the file itself.
   if (source?.api) {
     await downloadFile(sourceUrl(source, `/api/download?path=${encodeURIComponent(fitsPath)}`), filename);
     return;
   }
-  // Under a release the route hands out the archived copy; the request must
-  // name the release (P6c-2).
-  const response = await fetch(withDrParam(`/api/download?path=${encodeURIComponent(fitsPath)}`, dr));
+  const response = await fetch(`/api/download?path=${encodeURIComponent(fitsPath)}`);
 
   if (!response.ok) {
     const data = await response.json();

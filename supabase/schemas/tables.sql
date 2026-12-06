@@ -1814,8 +1814,9 @@ COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag
 -- name (`INSERT INTO dr_x (tag, c1, c2, ...) SELECT p_tag, x.c1, x.c2, ...`),
 -- and supabase/tests/check_dr_parity.sql fails CI when a live column is added
 -- without its copy or without its place in that INSERT. Values are copied
--- verbatim ("the catalog as it stood"), so the catalog RPCs can read a
--- release through the cat_* source views (P6b-2) exactly as they read live.
+-- verbatim ("the catalog as it stood"). The spectroscopy tables are the
+-- source of a release's exports, its index schema and its snapshot; readers
+-- query those, not these.
 -- ---------------------------------------------------------------------------
 
 -- dr_spectra: spectra.* of the published members at the freeze.
@@ -2172,8 +2173,7 @@ ALTER TABLE "public"."dr_fields" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_fields" IS 'Frozen copy of fields (every live column, verbatim) for a data release''s NIRCam field components and the fields of its frozen targets.';
 
--- dr_filter_options: the mv_filter_options row computed over the frozen rows
--- (the catalog's dropdowns in browsing mode).
+-- dr_filter_options: the mv_filter_options row computed over the frozen rows.
 CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
     "tag" "text" NOT NULL,
     -- the matview's columns, nullable as there

@@ -1857,6 +1857,8 @@ def generate_sequence_resets(objects: list[dict], spectra: list[dict],
     lines.append('')
     lines.append('REFRESH MATERIALIZED VIEW public.mv_filter_options;')
     lines.append('REFRESH MATERIALIZED VIEW public.mv_programs_overview;')
+    # the observation tables of the program pages read this one (no scheduler runs locally)
+    lines.append('REFRESH MATERIALIZED VIEW public.mv_observations_overview;')
     lines.append('')
     lines.append('-- ============================================')
     lines.append('-- 12. Reset Sequences')

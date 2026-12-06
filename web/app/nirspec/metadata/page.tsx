@@ -20,9 +20,7 @@ import {
   useDatabaseOverviewQuery,
 } from '@/lib/hooks/useProgramsQuery';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
-import { useCatalogLinks, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
-import { useDrTag } from '@/lib/dr/client';
-import { DR_PARAM } from '@/lib/dr/tag';
+import { useCatalogLinks, useReadOnly, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import {
   isWithinRecency,
   metadataFiltersToURLParams,
@@ -131,9 +129,8 @@ function MetadataPageContent() {
   const access = useSourceAccess();
   const crumbs = useSourceCrumbs();
   const enabled = access.enabled;
-  // Under a release both tabs show the release's frozen rows (the overview
-  // RPCs switch on the browsed tag).
-  const drTag = useDrTag();
+  // a release or snapshot is a fixed catalog
+  const readOnly = useReadOnly();
 
   const programsQ = useProgramsOverviewQuery(enabled);
   const observationsQ = useObservationsOverviewQuery(enabled);
@@ -164,19 +161,18 @@ function MetadataPageContent() {
   // Sync filter state to URL.
   useEffect(() => {
     const params = metadataFiltersToURLParams(debouncedFilters);
-    if (drTag) params.set(DR_PARAM, drTag);
     const qs = params.toString();
     const next = qs ? `${pathname}?${qs}` : pathname;
     router.replace(next, { scroll: false });
-  }, [debouncedFilters, pathname, router, drTag]);
+  }, [debouncedFilters, pathname, router]);
 
   const setTab = (tab: MetadataTab) => setFilters((prev) => ({ ...prev, tab }));
 
-  // Recency is relative to now, a live notion; under a release (a fixed
-  // snapshot) it is not offered and a value carried in the URL is ignored.
+  // Recency is relative to now, a live notion; on a release or snapshot it
+  // is not offered and a value carried in the URL is ignored.
   const effectiveFilters = useMemo(
-    () => (drTag && debouncedFilters.recency_days !== null ? { ...debouncedFilters, recency_days: null } : debouncedFilters),
-    [debouncedFilters, drTag]
+    () => (readOnly && debouncedFilters.recency_days !== null ? { ...debouncedFilters, recency_days: null } : debouncedFilters),
+    [debouncedFilters, readOnly]
   );
 
   const filteredPrograms = useMemo(

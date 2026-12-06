@@ -1,7 +1,6 @@
 'use server';
 
 import { getSpectra } from './spectra';
-import { requestDrTag } from '@/lib/dr/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import type { SortColumn, SortDirection, ViewMode } from './spectra-types';
@@ -20,33 +19,10 @@ import { generateDownloadUrls } from '@/lib/r2';
 import { hmacBase64Url } from '@/lib/server/worker-token';
 import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
-import { releaseDownloadUrls, releaseVersionLabel, resolveReleaseMembers } from '@/lib/server/dr-files';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 
 // The exposure-map FITS of every imaging instrument (`<instrument>_expmap`).
 const EXPMAP_TYPES: string[] = imagingProductTypes('expmap');
-
-// Live files are not handed out under a release (P6c-1; the archived copies come in P6c-2).
-/**
- * Presigned urls for `keys` (one per key, aligned): the live keys on their
- * home backends, or — under a release (P6c-2) — the release's archived copies
- * of those members, with keys the release does not hold archived dropped.
- * Returns the kept keys with their urls.
- */
-async function presignForRequest(
-  supabase: SupabaseClient,
-  dr: string | null,
-  keys: string[],
-  opts: { attachment?: boolean } = {},
-): Promise<{ keys: string[]; urls: string[] }> {
-  if (!dr) return { keys, urls: await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS, opts) };
-  // Browser downloads of a release's files are named with its version.
-  const version = opts.attachment ? await releaseVersionLabel(supabase, dr) : null;
-  const byKey = await releaseDownloadUrls(await resolveReleaseMembers(supabase, dr, keys), PRESIGN_TTL_SECONDS, { ...opts, version });
-  const kept = keys.filter((k) => byKey.get(k));
-  return { keys: kept, urls: kept.map((k) => byKey.get(k) as string) };
-}
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_DOWNLOAD_URL || 'http://localhost:8787';
 
@@ -600,7 +576,6 @@ export async function generateFitsDownloadUrl(
 
     // Get user for tracking
     const { user, supabase } = await getRequestIdentity();
-    const dr = await requestDrTag();
 
     let keys: string[];
     let downloadTargetIds: string[];
@@ -640,7 +615,7 @@ export async function generateFitsDownloadUrl(
       const TARGET_CHUNK = 100;
       for (let i = 0; i < memberTargetIds.length; i += TARGET_CHUNK) {
         const { data, error: queryError } = await supabase
-          .from('cat_spectra')
+          .from('spectra')
           .select('fits_path, target_id')
           .eq('deploy_status', 'published')
           .in('target_id', memberTargetIds.slice(i, i + TARGET_CHUNK));
@@ -704,16 +679,10 @@ export async function generateFitsDownloadUrl(
       return { files: null, zipFilename: null, error: 'No FITS files found for selected objects' };
     }
 
-    // Presign each key against its home backend (dual-read) — under a release
-    // the archived copies — then HMAC-sign the presigned URL so the proxy only
-    // fetches URLs we authorized.
-    const signed = await presignForRequest(supabase, dr, keys);
-    keys = signed.keys;
-    const urls = signed.urls;
+    // Presign each key against its home backend (dual-read), then HMAC-sign
+    // the presigned URL so the proxy only fetches URLs we authorized.
+    const urls = await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS);
     const filenames = keys.map(k => k.split('/').pop() || k);
-    if (keys.length === 0) {
-      return { files: null, zipFilename: null, error: 'No FITS files found for selected objects' };
-    }
     const worker = await workerBase();
     const files: DownloadFile[] = await Promise.all(
       urls.map(async (signedUrl, i) => {
@@ -791,7 +760,6 @@ export async function generateObjectFitsDownloadUrls(
     if (!user) {
       return { files: null, zipFilename: null, error: 'Not authenticated' };
     }
-    const dr = await requestDrTag();
 
     // Re-derive the authorized key set under the caller's RLS session. Never
     // presign a client-supplied path the DB won't return for this user. Pull
@@ -805,7 +773,7 @@ export async function generateObjectFitsDownloadUrls(
       'fits_path',
       async (chunk) => {
         const res = await supabase
-          .from('cat_spectra')
+          .from('spectra')
           .select('fits_path, target_id')
           .in('fits_path', chunk);
         if (res.data) rows.push(...res.data);
@@ -818,10 +786,10 @@ export async function generateObjectFitsDownloadUrls(
       return { files: null, zipFilename: null, error: 'Failed to authorize download' };
     }
 
-    // Presign each authorized key against its home backend (dual-read) —
-    // under a release the archived copies — then HMAC-sign the presigned URL
-    // so the proxy only fetches URLs we authorized.
-    const { keys, urls } = await presignForRequest(supabase, dr, authorized);
+    // Presign each authorized key against its home backend (dual-read), then
+    // HMAC-sign the presigned URL so the proxy only fetches URLs we authorized.
+    const keys = authorized;
+    const urls = await generateDownloadUrls(keys, PRESIGN_TTL_SECONDS);
     if (keys.length === 0) {
       return { files: null, zipFilename: null, error: 'No FITS files found or access denied' };
     }
@@ -894,12 +862,10 @@ export async function generateNircamMosaicDownloadUrls(
     // whole-field mosaic selection overflows the gateway's URL limit in one
     // query (see authorizeKeysInChunks).
     const supabase = await createClient();
-    const dr = await requestDrTag();
-    // cat_mosaics: the live table, or the release's frozen mosaics.
     const { keys: authorized, error: queryError } = await authorizeKeysInChunks(
       filePaths,
       'file_path',
-      (chunk) => supabase.from('cat_mosaics').select('file_path').in('file_path', chunk),
+      (chunk) => supabase.from('mosaics').select('file_path').in('file_path', chunk),
     );
 
     if (queryError) {
@@ -913,10 +879,10 @@ export async function generateNircamMosaicDownloadUrls(
 
     // Presign each authorized key against its home backend (dual-read) with an
     // attachment-filename override (these URLs are browser-NAVIGATED, so the
-    // filename must ride Content-Disposition) — under a release the archived
-    // copies — then HMAC-sign the presigned URL so the proxy only fetches
-    // URLs we authorized.
-    const { keys: authorizedKeys, urls: signed } = await presignForRequest(supabase, dr, authorized, { attachment: true });
+    // filename must ride Content-Disposition), then HMAC-sign the presigned
+    // URL so the proxy only fetches URLs we authorized.
+    const authorizedKeys = authorized;
+    const signed = await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true });
     const urls: Record<string, string> = {};
     const worker = await workerBase();
     await Promise.all(
@@ -964,41 +930,25 @@ export async function generateNircamExpmapDownloadUrls(
 
     // Chunked for the same reason as the mosaic path above.
     const supabase = await createClient();
-    const dr = await requestDrTag();
-    let authorizedKeys: string[];
-    let signed: string[];
-    if (dr) {
-      // Under a release the manifest IS the authorization (RLS: a visible
-      // tag's field-level rows), and the bytes are the archived copies.
-      const members = await resolveReleaseMembers(supabase, dr, storageKeys);
-      for (const [k, m] of members) if (m && !EXPMAP_TYPES.includes(m.productType)) members.set(k, null);
-      const byKey = await releaseDownloadUrls(members, PRESIGN_TTL_SECONDS, {
-        attachment: true,
-        version: await releaseVersionLabel(supabase, dr),
-      });
-      authorizedKeys = storageKeys.filter((k) => byKey.get(k));
-      signed = authorizedKeys.map((k) => byKey.get(k) as string);
-    } else {
-      const res = await authorizeKeysInChunks(
-        storageKeys,
-        'storage_key',
-        (chunk) => supabase
-          .from('storage_objects')
-          .select('storage_key')
-          .in('product_type', EXPMAP_TYPES)
-          .eq('status', 'active')
-          .in('storage_key', chunk),
-      );
-      if (res.error) {
-        console.error('Error authorizing NIRCam expmap download:', res.error);
-        return { urls: {}, error: 'Failed to authorize download' };
-      }
-      authorizedKeys = res.keys;
-      // Attachment presign: browser-navigated URLs, filename via Content-Disposition.
-      signed = authorizedKeys.length > 0
-        ? await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true })
-        : [];
+    const res = await authorizeKeysInChunks(
+      storageKeys,
+      'storage_key',
+      (chunk) => supabase
+        .from('storage_objects')
+        .select('storage_key')
+        .in('product_type', EXPMAP_TYPES)
+        .eq('status', 'active')
+        .in('storage_key', chunk),
+    );
+    if (res.error) {
+      console.error('Error authorizing NIRCam expmap download:', res.error);
+      return { urls: {}, error: 'Failed to authorize download' };
     }
+    const authorizedKeys = res.keys;
+    // Attachment presign: browser-navigated URLs, filename via Content-Disposition.
+    const signed = authorizedKeys.length > 0
+      ? await generateDownloadUrls(authorizedKeys, PRESIGN_TTL_SECONDS, { attachment: true })
+      : [];
 
     if (authorizedKeys.length === 0) {
       return { urls: {}, error: null };

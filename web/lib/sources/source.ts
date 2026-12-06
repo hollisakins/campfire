@@ -15,6 +15,8 @@
  * No directive: both sides import this.
  */
 
+import { DR_TAG_RE } from '@/lib/dr/tag';
+
 export type SourceKind = 'live' | 'release' | 'snapshot';
 
 /** What a page may offer on a source. Only the live catalog can be edited. */
@@ -45,9 +47,6 @@ export interface CatalogSource {
 const LIVE_CAPABILITIES: SourceCapabilities = { edit: true, bulkDownload: true, navigation: true, liveFilters: true };
 const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: true, liveFilters: false };
 
-/** Same shape the database accepts for a tag. */
-const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
-
 export const LIVE_SOURCE: CatalogSource = {
   kind: 'live', tag: null, key: 'live', base: '/nirspec', api: null, capabilities: LIVE_CAPABILITIES,
 };
@@ -69,7 +68,7 @@ export function snapshotSource(tag: string): CatalogSource {
 }
 
 export function sourceOf(kind: string, tag: string): CatalogSource | null {
-  if (!TAG_RE.test(tag)) return null;
+  if (!DR_TAG_RE.test(tag)) return null;
   if (kind === 'release') return releaseSource(tag);
   if (kind === 'snapshot') return snapshotSource(tag);
   return null;

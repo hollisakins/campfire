@@ -9,8 +9,6 @@ import { Logo } from '@/components/brand/Logo';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useTheme } from '@/lib/contexts/ThemeContext';
 import { drPagesInNav, drPagesMode } from '@/lib/dr-pages';
-import { withDr } from '@/lib/dr/tag';
-import { useDrRelease, useDrTag } from '@/lib/dr/client';
 
 type NavLink = { href: string; label: string; children?: { href: string; label: string }[] };
 
@@ -127,18 +125,7 @@ const SharedViewNav: React.FC<{
   </nav>
 );
 
-/**
- * The catalog links carry the release being browsed (P6c-1), read from the
- * provider so they follow in-app navigations into and out of a release.
- */
 export const Navigation: React.FC = () => {
-  const drTag = useDrTag();
-  const drScope = useDrRelease()?.scope ?? null;
-  // A release has one scope: the NIRSpec links stay in a NIRSpec release (a
-  // field release holds no spectra). The Imaging link goes to the field list,
-  // which is always live. An unknown scope (a release that predates the rule)
-  // keeps the NIRSpec links in it.
-  const nirspecTag = drScope === 'imaging' ? null : drTag;
   const pathname = usePathname();
   const router = useRouter();
   const { user, userProfile, signOut, isLinkAccount } = useAuth();
@@ -174,8 +161,7 @@ export const Navigation: React.FC = () => {
   // Imaging, spectroscopy, the map, the docs. A release has one scope, so each
   // menu holds its own releases; the page of every release, like
   // everything else that is not a primary destination, is in the footer. The
-  // wordmark is the home link. Release browsing (P6c-1): the NIRSpec catalog
-  // entries keep `?dr=`; everything else is live-only and drops it.
+  // wordmark is the home link.
   const navLinks: NavLink[] = [
     releases
       ? {
@@ -186,10 +172,10 @@ export const Navigation: React.FC = () => {
         }
       : { href: '/imaging', label: 'Imaging' },
     {
-      href: withDr('/nirspec', nirspecTag), label: 'NIRSpec', children: [
-        { href: withDr('/nirspec', nirspecTag), label: 'Catalog' },
+      href: '/nirspec', label: 'NIRSpec', children: [
+        { href: '/nirspec', label: 'Catalog' },
         { href: '/nirspec/tags', label: 'Tags' },
-        { href: withDr('/nirspec/metadata', nirspecTag), label: 'Metadata' },
+        { href: '/nirspec/metadata', label: 'Metadata' },
         ...(releases ? [{ href: '/releases?scope=nirspec', label: 'Releases' }] : []),
       ],
     },

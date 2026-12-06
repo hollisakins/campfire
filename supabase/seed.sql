@@ -5514,6 +5514,7 @@ END $$;
 
 REFRESH MATERIALIZED VIEW public.mv_filter_options;
 REFRESH MATERIALIZED VIEW public.mv_programs_overview;
+REFRESH MATERIALIZED VIEW public.mv_observations_overview;
 
 -- ============================================
 -- 13. Data release fixtures (P4a): DR-seed (NIRSpec) and <field>-v0.1, frozen by the real freeze

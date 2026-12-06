@@ -8,10 +8,11 @@
 --      rows, sealed: owned by campfire_release_owner, every write rejected,
 --      SELECT to authenticated and service_role, nothing to anon or the
 --      public SQL reader;
---   3. each account reads in the snapshot exactly what the frozen tables'
---      policies show it (the live rules): admin and a member everything, an
---      account without the proprietary programs the public rows, a share
---      link nothing;
+--   3. each account reads in the snapshot exactly the frozen rows the live
+--      tables' read rules give it (restated here, counted as the owner of
+--      the frozen tables, which are admin-only): admin and a member
+--      everything, an account without the proprietary programs the public
+--      rows, a share link nothing;
 --   4. access is decided at the request: a member added later sees their
 --      program, a removed one loses it, a program made public is everyone's;
 --   4b. snapshot_query / snapshot_summary (the portal's entry points) answer
@@ -54,17 +55,49 @@ EXCEPTION WHEN OTHERS THEN
   RETURN 'ERR: ' || SQLERRM;
 END $$;
 
--- what an account counts in the seven catalog tables and the file list, in the snapshot or in the frozen tables
+-- What an account counts in the seven catalog tables and the file list: in
+-- the snapshot (p_snapshot), or the reference. The reference is the frozen
+-- rows of the release counted as the table owner under the live tables' read
+-- rules (policies.sql: select_spectra_by_access and its siblings), stated
+-- here on their own and fed with what the account's session answers for
+-- "not a share link", "the programs I may read" and "an admin". The frozen
+-- spectroscopy tables are admin-only, so no account's own read of them can
+-- be the reference; the file list still has its reader policy and is read
+-- as the account.
 CREATE FUNCTION pg_temp.zzz_counts(p_uid uuid, p_snapshot boolean) RETURNS text
 LANGUAGE plpgsql AS $$
-DECLARE t text; out text := ''; q text;
+DECLARE
+  t text; out text := ''; q text; n bigint;
+  v_link boolean; v_admin boolean; v_slugs text[];
+  c_spec text; c_obj text; c_match text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'manifest'] LOOP
-    q := CASE WHEN p_snapshot THEN format('SELECT count(*)::text FROM snap_dr_seed.%I', t)
-              ELSE format($q$SELECT count(*)::text FROM public.%I WHERE tag = 'DR-seed'$q$, 'dr_' || t) END;
-    out := out || ' ' || t || '=' || pg_temp.zzz_as('authenticated', p_uid, q);
+  IF p_snapshot THEN
+    FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'manifest'] LOOP
+      out := out || ' ' || t || '=' || pg_temp.zzz_as('authenticated', p_uid, format('SELECT count(*)::text FROM snap_dr_seed.%I', t));
+    END LOOP;
+    RETURN out;
+  END IF;
+  v_link := pg_temp.zzz_as('authenticated', p_uid, 'SELECT public.is_link_account()::text')::boolean;
+  v_admin := pg_temp.zzz_as('authenticated', p_uid, 'SELECT public.is_admin()::text')::boolean;
+  v_slugs := ARRAY(SELECT jsonb_array_elements_text(
+    pg_temp.zzz_as('authenticated', p_uid, 'SELECT to_jsonb(public.accessible_program_slugs())::text')::jsonb));
+  c_spec := format('(NOT %L::boolean AND s.program_slug = ANY(%L::text[]) AND (s.deploy_status = ''published'' OR %L::boolean))', v_link, v_slugs, v_admin);
+  c_obj := format('(NOT %L::boolean AND o.programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
+  c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.id = m.object_id AND %s))', v_link, c_obj);
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry'] LOOP
+    q := CASE t
+      WHEN 'objects' THEN format('SELECT count(*) FROM public.dr_objects o WHERE o.tag = ''DR-seed'' AND %s', c_obj)
+      WHEN 'targets' THEN format('SELECT count(*) FROM public.dr_targets x WHERE x.tag = ''DR-seed'' AND NOT %L::boolean AND x.program_slug = ANY(%L::text[]) AND (x.has_published_spectrum OR %L::boolean)', v_link, v_slugs, v_admin)
+      WHEN 'spectra' THEN format('SELECT count(*) FROM public.dr_spectra s WHERE s.tag = ''DR-seed'' AND %s', c_spec)
+      WHEN 'line_fits' THEN format('SELECT count(*) FROM public.dr_line_fits f WHERE f.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = f.tag AND s.id = f.spectrum_id AND %s)', c_spec)
+      WHEN 'lines' THEN format('SELECT count(*) FROM public.dr_lines l WHERE l.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = l.tag AND s.id = l.spectrum_id AND %s)', c_spec)
+      WHEN 'catalog_matches' THEN format('SELECT count(*) FROM public.dr_catalog_matches m WHERE m.tag = ''DR-seed'' AND %s', c_match)
+      WHEN 'photometry' THEN format('SELECT count(*) FROM public.dr_photometry b WHERE b.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_catalog_matches m WHERE m.tag = b.tag AND m.id = b.match_id AND %s)', c_match)
+    END;
+    EXECUTE q INTO n;      -- as the owner of the frozen tables
+    out := out || ' ' || t || '=' || n;
   END LOOP;
-  RETURN out;
+  RETURN out || ' manifest=' || pg_temp.zzz_as('authenticated', p_uid, $q$SELECT count(*)::text FROM public.dr_manifest WHERE tag = 'DR-seed'$q$);
 END $$;
 
 -- every table's rows as one hash
@@ -171,7 +204,7 @@ BEGIN
   END IF;
   RAISE NOTICE 'OK 2: ten tables, every program''s rows (% proprietary spectra), sealed, SELECT to authenticated and service_role only', n_priv;
 
-  -- 3. each account reads what the frozen tables' policies show it
+  -- 3. each account reads the frozen rows the live rules give it
   FOREACH t IN ARRAY ARRAY[adm::text, usr::text, vwr::text, lnk::text] LOOP
     IF pg_temp.zzz_counts(t::uuid, true) <> pg_temp.zzz_counts(t::uuid, false) THEN
       RAISE EXCEPTION 'account % reads % in the snapshot and % in the frozen tables', t, pg_temp.zzz_counts(t::uuid, true), pg_temp.zzz_counts(t::uuid, false);

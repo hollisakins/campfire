@@ -840,25 +840,25 @@ DECLARE
     ['ERR', '0', '0', '0', '1'],
     ['ERR', '0', '0', '0', '1']
   ];
-  -- published: what the LIVE policies would show (P6b): public-program rows
-  -- for nogrant; both for grantee; link nothing; admin everything
+  -- published: the release row, the file list, an imaging field's mosaics and
+  -- field record follow the live rules (public-program rows for nogrant, both
+  -- for grantee, link nothing, admin everything). The frozen spectroscopy
+  -- rows are staging for the index schema and the snapshot: admins only
   pub_expected text[][] := ARRAY[
     ['2', '2', '2', '0', '2'],
-    ['ERR', '3', '6', '0', '6'],     -- spectra: pub, mixp, inact are public-program
-    ['ERR', '3', '5', '0', '5'],     -- targets: likewise
-    -- objects by program OVERLAP, as live: nogrant sees PUB and MIX (MIX has a
-    -- public member); the RPCs scope MIX's aggregates per viewer, as live
-    ['ERR', '2', '3', '0', '3'],
+    ['ERR', '0', '0', '0', '6'],     -- spectra
+    ['ERR', '0', '0', '0', '5'],     -- targets
+    ['ERR', '0', '0', '0', '3'],     -- objects
     -- members: 3 public spectra x 5 = 15 + 2 mosaics + 6 field products = 23 ; grantee all 38
     ['8', '23', '38', '0', '38'],
-    ['ERR', '2', '2', '0', '2'],     -- fits: through their (public-program) spectra
-    ['ERR', '1', '1', '0', '1'],     -- MIX photometry: through the (overlap-visible) object
+    ['ERR', '0', '0', '0', '2'],     -- line fits
+    ['ERR', '0', '0', '0', '1'],     -- photometry matches
     ['2', '2', '2', '0', '2'],     -- published mosaics: every non-link account
     -- the field with a visible mosaic, in the release that holds the mosaic;
     -- the catalog release's two field rows (no mosaics there) are admin-only
     -- (signed out too: the field record of a published release, for its public page)
     ['1', '1', '1', '0', '3'],
-    ['ERR', '1', '1', '0', '1'],     -- filter options of a visible release
+    ['ERR', '0', '0', '0', '1'],     -- filter options
     ['ERR', '0', '0', '0', '1']      -- exports: admin only
   ];
   i int; got text; who text; uid uuid; role text; j int;
@@ -898,7 +898,7 @@ BEGIN
   IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'anon could call dr_enqueue_freeze'; END IF;
   got := pg_temp.zzz_dr_as('authenticated', nogrant, $q$SELECT public.dr_freeze_job('DR-zzz')::text$q$);
   IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'authenticated could call dr_freeze_job'; END IF;
-  RAISE NOTICE 'OK 4: RLS matrix (frozen: admin only; published: the live rules per table, link excluded; exports admin-only; no direct writes)';
+  RAISE NOTICE 'OK 4: RLS matrix (frozen: admin only; published: the release row, file list, mosaics and fields by the live rules, link excluded; the frozen spectroscopy rows and exports admin-only; no direct writes)';
 END $$;
 
 -- ---------------------------------------------------------------------------

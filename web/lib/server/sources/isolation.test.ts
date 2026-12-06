@@ -24,8 +24,8 @@ const ENTRIES = [
 ];
 
 /** The live catalog: its tables, the views over them, and the functions that read them. */
-const LIVE_TABLES = ['objects', 'targets', 'spectra', 'line_fits', 'lines', 'photometry', 'catalog_matches', 'programs', 'observations', 'comments', 'object_lists', 'object_list_members'];
-const LIVE_READ = new RegExp(`\\.from\\(\\s*['"\`](?:${LIVE_TABLES.join('|')}|cat_[a-z_]+|mv_[a-z_]+)['"\`]`);
+const LIVE_TABLES = ['objects', 'targets', 'spectra', 'line_fits', 'lines', 'photometry', 'catalog_matches', 'mosaics', 'fields', 'programs', 'observations', 'comments', 'object_lists', 'object_list_members'];
+const LIVE_READ = new RegExp(`\\.from\\(\\s*['"\`](?:${LIVE_TABLES.join('|')}|mv_[a-z_]+)['"\`]`);
 const LIVE_RPC = /\.rpc\(\s*['"`](?:get_filtered_|catalog_query_|catalog_match_ids|catalog_tree_sql|get_programs_overview|get_observation|get_database_overview|get_objects_near|get_nearby_shutters|object_line_values|object_band_values)/;
 /** Modules that are the live catalog's readers, whatever they contain. */
 const LIVE_MODULES = ['lib/server/objects.ts', 'lib/server/programs.ts', 'lib/actions/spectra.ts', 'lib/server/catalog-query.ts'];

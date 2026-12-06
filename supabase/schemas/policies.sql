@@ -1860,46 +1860,53 @@ CREATE POLICY "select_dr_releases"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
   );
 
--- Frozen catalog tables (P6b): each policy is the LIVE table's SELECT
--- predicate verbatim (so a release reads through the cat_* views exactly as
--- live does, and the RPCs scope aggregates per viewer the same way), plus
--- "no link accounts" and "the tag is visible" (published to everyone,
--- every state to admins; dr_visible_tags). Parent lookups stay within the
--- same tag.
-
--- spectra: select_spectra_by_access
+-- Frozen spectroscopy tables: staging for a release's exports, its index
+-- schema (rel_<tag>) and its snapshot (snap_<tag>), which are what readers
+-- query. Admins only; the functions that build from them run as their owner.
 DROP POLICY IF EXISTS "select_dr_spectra" ON dr_spectra;
 CREATE POLICY "select_dr_spectra"
   ON dr_spectra FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    AND (deploy_status = 'published' OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- targets: select_targets_by_access
 DROP POLICY IF EXISTS "select_dr_targets" ON dr_targets;
 CREATE POLICY "select_dr_targets"
   ON dr_targets FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
-    AND (has_published_spectrum OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
 
--- objects: select_objects_by_access (array overlap: a reader holding any of
--- the object's programs sees the row; the RPCs scope the aggregates)
 DROP POLICY IF EXISTS "select_dr_objects" ON dr_objects;
 CREATE POLICY "select_dr_objects"
   ON dr_objects FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND programs && (SELECT public.accessible_program_slugs())
-    AND (has_published_spectrum OR (SELECT public.is_admin()))
-  );
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_line_fits" ON dr_line_fits;
+CREATE POLICY "select_dr_line_fits"
+  ON dr_line_fits FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
+CREATE POLICY "select_dr_lines"
+  ON dr_lines FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_catalog_matches" ON dr_catalog_matches;
+CREATE POLICY "select_dr_catalog_matches"
+  ON dr_catalog_matches FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_photometry" ON dr_photometry;
+CREATE POLICY "select_dr_photometry"
+  ON dr_photometry FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
+CREATE POLICY "select_dr_filter_options"
+  ON dr_filter_options FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- The frozen rows a release page reads directly: its file list, an imaging
+-- field's mosaics and fields, and its docs. Each is the live table's SELECT
+-- predicate plus "no link accounts" and "the tag is visible" (published to
+-- everyone, every state to admins; dr_visible_tags).
 
 -- Program-scoped rows (NIRSpec finals and sidecars) by program_slug;
 -- field-level rows (mosaics; program_slug IS NULL) are visible to every
@@ -1912,54 +1919,6 @@ CREATE POLICY "select_dr_manifest"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     AND (program_slug IS NULL
          OR program_slug = ANY((SELECT public.accessible_program_slugs())::text[]))
-  );
-
--- line_fits: select_line_fits_by_spectrum (the frozen parent)
-DROP POLICY IF EXISTS "select_dr_line_fits" ON dr_line_fits;
-CREATE POLICY "select_dr_line_fits"
-  ON dr_line_fits FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_spectra s
-      WHERE s.tag = dr_line_fits.tag AND s.id = dr_line_fits.spectrum_id
-    )
-  );
-
--- lines: select_lines_by_spectrum
-DROP POLICY IF EXISTS "select_dr_lines" ON dr_lines;
-CREATE POLICY "select_dr_lines"
-  ON dr_lines FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_spectra s
-      WHERE s.tag = dr_lines.tag AND s.id = dr_lines.spectrum_id
-    )
-  );
-
--- catalog_matches: select_catalog_matches_by_access (through the frozen object)
-DROP POLICY IF EXISTS "select_dr_catalog_matches" ON dr_catalog_matches;
-CREATE POLICY "select_dr_catalog_matches"
-  ON dr_catalog_matches FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-    AND object_id IS NOT NULL AND EXISTS (
-      SELECT 1 FROM public.dr_objects o
-      WHERE o.tag = dr_catalog_matches.tag AND o.id = dr_catalog_matches.object_id
-        AND o.programs && (SELECT public.accessible_program_slugs())
-        AND (o.has_published_spectrum OR (SELECT public.is_admin()))
-    )
-  );
-
--- photometry: select_photometry_by_parent
-DROP POLICY IF EXISTS "select_dr_photometry" ON dr_photometry;
-CREATE POLICY "select_dr_photometry"
-  ON dr_photometry FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.dr_catalog_matches p
-      WHERE p.tag = dr_photometry.tag AND p.id = dr_photometry.match_id
-    )
   );
 
 -- mosaics: authenticated_select_mosaics (no link accounts here, so the
@@ -1989,19 +1948,10 @@ CREATE POLICY "select_dr_fields"
          OR (SELECT public.is_admin()))
   );
 
--- the dropdown options of a visible release
 -- A release's docs read wherever the release row does.
 DROP POLICY IF EXISTS "select_dr_docs" ON dr_docs;
 CREATE POLICY "select_dr_docs"
   ON dr_docs FOR SELECT TO authenticated
-  USING (
-    (SELECT NOT public.is_link_account())
-    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
-  );
-
-DROP POLICY IF EXISTS "select_dr_filter_options" ON dr_filter_options;
-CREATE POLICY "select_dr_filter_options"
-  ON dr_filter_options FOR SELECT TO authenticated
   USING (
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])

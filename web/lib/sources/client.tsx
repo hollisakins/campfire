@@ -4,8 +4,6 @@ import React from 'react';
 import { usePathname } from 'next/navigation';
 import { fetchJson } from '@/lib/fetch-json';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag } from '@/lib/dr/client';
-import { withDr } from '@/lib/dr/tag';
 import { LIVE_SOURCE, metadataHref, objectHref, sourceOfPath, sourceUrl, type CatalogSource } from './source';
 
 /**
@@ -27,8 +25,7 @@ export function useCatalogSource(): CatalogSource {
 /**
  * What a read hook needs: the source, the key its cache entries carry, and
  * `get(livePath)`, which fetches the live route for the live catalog and the
- * same path under the source's prefix otherwise. The `?dr=` parameter of the
- * old release browsing still rides on live requests until it is removed.
+ * same path under the source's prefix otherwise.
  */
 export function useSourceReads(): {
   source: CatalogSource;
@@ -36,16 +33,12 @@ export function useSourceReads(): {
   get: <T>(livePath: string, init?: { signal?: AbortSignal }) => Promise<T>;
 } {
   const source = useCatalogSource();
-  const dr = useDrTag();
-  return React.useMemo(() => {
-    const live = source.api === null;
-    return {
-      source,
-      key: live ? (dr ?? 'live') : source.key,
-      get: <T,>(livePath: string, init: { signal?: AbortSignal } = {}) =>
-        fetchJson<T>(sourceUrl(source, livePath), { signal: init.signal, dr: live ? dr : null }),
-    };
-  }, [source, dr]);
+  return React.useMemo(() => ({
+    source,
+    key: source.key,
+    get: <T,>(livePath: string, init: { signal?: AbortSignal } = {}) =>
+      fetchJson<T>(sourceUrl(source, livePath), { signal: init.signal }),
+  }), [source]);
 }
 
 /**
@@ -60,14 +53,12 @@ export function useSourceAccess(): { enabled: boolean; signIn: boolean } {
   return { enabled: !loading && !!user, signIn: !loading && !user };
 }
 
-/** True where nothing can be edited: a release, a snapshot, or the old `?dr=` browsing. */
+/** True where nothing can be edited: a release or a snapshot. */
 export function useReadOnly(): boolean {
-  const source = useCatalogSource();
-  const dr = useDrTag();
-  return !source.capabilities.edit || dr !== null;
+  return !useCatalogSource().capabilities.edit;
 }
 
-/** Links to the source's own pages (the live ones carry `?dr=` while it is in use). */
+/** Links to the source's own pages. */
 export function useCatalogLinks(): {
   list: (query?: string) => string;
   object: (objectName: string, query?: string) => string;
@@ -75,16 +66,12 @@ export function useCatalogLinks(): {
   program: (slug: string, hash?: string) => string;
 } {
   const source = useCatalogSource();
-  const dr = useDrTag();
-  return React.useMemo(() => {
-    const live = (href: string) => (source.api ? href : withDr(href, dr));
-    return {
-      list: (query) => live(`${source.base}${query ? `?${query}` : ''}`),
-      object: (name, query) => live(objectHref(source, name, query)),
-      metadata: () => live(metadataHref(source)),
-      program: (slug, hash) => live(`${metadataHref(source, slug)}${hash ? `#${hash}` : ''}`),
-    };
-  }, [source, dr]);
+  return React.useMemo(() => ({
+    list: (query) => `${source.base}${query ? `?${query}` : ''}`,
+    object: (name, query) => objectHref(source, name, query),
+    metadata: () => metadataHref(source),
+    program: (slug, hash) => `${metadataHref(source, slug)}${hash ? `#${hash}` : ''}`,
+  }), [source]);
 }
 
 /**

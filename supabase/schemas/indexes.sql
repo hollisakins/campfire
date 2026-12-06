@@ -854,7 +854,7 @@ CREATE INDEX IF NOT EXISTS idx_dr_releases_field_published
 -- dr_mosaics
 CREATE INDEX IF NOT EXISTS idx_dr_mosaics_tag_field
     ON public.dr_mosaics USING btree (tag, field);
--- P6b-2: the remaining live twins the catalog RPCs sort or filter on
+-- The remaining live twins the catalog RPCs sort or filter on
 -- (idx_spectra_grating / _snr / _exposure_time / _dq_flags,
 -- idx_objects_redshift_quality, idx_targets_target_id_trgm), plus a tag-less
 -- observation index for dr_observation_references (deploy remove walks every

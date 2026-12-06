@@ -15,10 +15,11 @@ import { versionedFilename } from '@/lib/dr-releases';
  * it. A member that is still `pending` (or `failed`) is simply unavailable —
  * the caller omits the control; nothing here ever falls back to the live key.
  *
- * Reads go through the caller's cookie client, so `select_dr_manifest`
- * decides what exists for the viewer (a visible tag; program rows within
- * their programs; field-level and page rows for everyone). The bearer routes,
- * which run as the service role, use the `*As` variant and scope explicitly.
+ * The listings read through the viewer's client, so `select_dr_manifest`
+ * decides what exists for them (a visible tag; program rows within their
+ * programs; field-level and page rows for everyone). The bearer file routes,
+ * which run as the service role, resolve keys with `resolveReleaseMembersAs`
+ * and scope explicitly.
  *
  * Manifest keys are canonical (`data/products/...`); callers may pass legacy
  * keys (`spectra.fits_path` is `spectra/<obs>/<file>`), so every input is
@@ -139,37 +140,19 @@ function quoteSlug(slug: string): string {
 /**
  * The archived members of `tag` for `keys` (live keys, either scheme),
  * keyed by the input key. A key whose member is pending, failed, unknown
- * to the layout, or not visible to the viewer maps to null.
- */
-export async function resolveReleaseMembers(
-  supabase: SupabaseClient,
-  tag: string,
-  keys: string[],
-): Promise<Map<string, ReleaseMember | null>> {
-  return resolveWithScope(supabase, tag, keys, undefined);
-}
-
-/**
- * Same as resolveReleaseMembers for a service-role client, which bypasses
- * RLS: the caller's program scope is applied here (program rows within
- * `accessible`, field-level / page rows for everyone, everything for admins).
- * Release visibility (published, or any state for admins) is the caller's
- * check before this — see lib/server/bearer-release.ts.
+ * to the layout, or outside the caller's scope maps to null.
+ *
+ * For a service-role client, which bypasses RLS: the caller's program scope
+ * is applied here (program rows within `accessible`, field-level / page rows
+ * for everyone, everything for admins). Release visibility (published, or
+ * any state past the freeze for admins) is the caller's check before this:
+ * see lib/server/bearer-release.ts.
  */
 export async function resolveReleaseMembersAs(
   supabase: SupabaseClient,
   tag: string,
   keys: string[],
   scope: { accessible: readonly string[]; isAdmin: boolean },
-): Promise<Map<string, ReleaseMember | null>> {
-  return resolveWithScope(supabase, tag, keys, scope);
-}
-
-async function resolveWithScope(
-  supabase: SupabaseClient,
-  tag: string,
-  keys: string[],
-  scope: { accessible: readonly string[]; isAdmin: boolean } | undefined,
 ): Promise<Map<string, ReleaseMember | null>> {
   const out = new Map<string, ReleaseMember | null>();
   const canonicalByInput = new Map<string, string | null>();
@@ -182,7 +165,7 @@ async function resolveWithScope(
 
 /**
  * The archived members of one component (field products, page assets),
- * optionally narrowed to product types. Viewer-scoped like resolveReleaseMembers.
+ * optionally narrowed to product types, as the viewer's client may read them.
  */
 export async function listReleaseMembers(
   supabase: SupabaseClient,
@@ -333,16 +316,6 @@ export async function releaseFrontUrls(
   const urls = await frontUrlsForResolved(archiveKeys, archiveKeys.map((k) => resolved.get(k) as ResolvedObject));
   for (const [input, m] of byKey) if (m) out.set(input, urls.get(m.archiveKey) ?? null);
   return out;
-}
-
-/**
- * The version label of a release ("v1.3"), or null: a release that predates
- * the labels, or one the client cannot read. Read under the caller's RLS.
- */
-export async function releaseVersionLabel(supabase: SupabaseClient, tag: string): Promise<string | null> {
-  const { data, error } = await supabase.from('dr_releases').select('version_label').eq('tag', tag).maybeSingle();
-  if (error) return null;
-  return (data as { version_label?: string | null } | null)?.version_label ?? null;
 }
 
 /**

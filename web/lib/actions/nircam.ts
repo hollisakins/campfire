@@ -1,20 +1,16 @@
 'use server';
 
 import { getRequestIdentity } from '@/lib/auth/identity';
-import { requestDrTag } from '@/lib/dr/server';
 import { createClient } from '@/lib/supabase/server';
 import { paginateQuery } from '@/lib/supabase/paginate';
 import { generateDownloadUrls } from '@/lib/r2';
-import { parseKey } from '@/lib/layout';
-import { listReleaseInventory, listReleaseMembersIn, releaseDownloadUrls, type ReleaseMember } from '@/lib/server/dr-files';
 import { alignCatalogName, expmapPlotKey, manifestBase, quicklookBase, thumbnailBase } from '@/lib/nircam-product-keys';
-import { releaseProvenanceByInstrument } from '@/lib/dr-releases';
 import type {
   ImagingProvenance, NircamImage, NircamExpmap, NircamFieldCard, NircamFieldSummary,
 } from '@/lib/types';
 import {
   IMAGING_INSTRUMENTS, compareFilters, imagingInstrumentRank as instrumentRank, imagingProductTypes,
-  instrumentOfProductType as instrumentOfType, parseImagingComponent,
+  instrumentOfProductType as instrumentOfType,
 } from '@/lib/imaging-instruments';
 
 // The product types of every imaging instrument's mosaics and of their PNG
@@ -87,20 +83,6 @@ export interface NircamFieldImagesResult {
   error?: string;
 }
 
-/** The release's archived members of one field's products, by live key: the
- *  field's component of every imaging instrument (`<instrument>/<field>`). */
-async function releaseFieldMembers(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  tag: string,
-  field: string,
-  productTypes: readonly string[],
-): Promise<Map<string, ReleaseMember | null>> {
-  const members = await listReleaseMembersIn(supabase, tag, {
-    components: IMAGING_INSTRUMENTS.map((i) => `${i}/${field}`), productTypes: [...productTypes],
-  });
-  return new Map(members.map((m) => [m.storageKey, m]));
-}
-
 /**
  * Fetch NIRCam images from the database, optionally scoped to one field.
  * Requires authentication but no program-based access control.
@@ -119,10 +101,8 @@ export async function getNircamImages(field?: string): Promise<NircamImagesResul
   try {
     const { data, error } = await paginateQuery<NircamImage>(
       () => {
-        // cat_mosaics: live rows, or the release's frozen mosaics
-        // while one is browsed (P6c-1)
         let q = supabase
-          .from('cat_mosaics')
+          .from('mosaics')
           .select('*');
         if (field) q = q.eq('field', field);
         return q
@@ -213,7 +193,7 @@ function formatPixelScale(arcsec: unknown): string | null {
 }
 
 /** The exposure-map grid scale of each instrument of a field, formatted, from
- *  a `cat_fields` row: NIRCam's is the typed column, another instrument's is in
+ *  a `fields` row: NIRCam's is the typed column, another instrument's is in
  *  `instrument_coverage` (the SQL field_coverage() map, rebuilt here because
  *  this reads the view directly). */
 function expmapScales(row: { expmap_pixel_scale_arcsec?: unknown; instrument_coverage?: unknown } | null | undefined): Map<string, string | null> {
@@ -243,34 +223,6 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
   }
 
   try {
-    // Under a release (P6c-2) the expmaps are the release's members of the
-    // field (the manifest, under RLS, is the authorization); a field is
-    // required because the manifest is per component. The list includes the
-    // ones a retired release gave up: they stay on record, and the table
-    // offers a download only for what getNircamFieldImages reports archived.
-    const dr = await requestDrTag();
-    if (dr) {
-      if (!field) return { expmaps: [], isAuthenticated: true };
-      // every imaging instrument's component of the field
-      const members = (await Promise.all(IMAGING_INSTRUMENTS.map((i) =>
-        listReleaseInventory(supabase, dr, { component: `${i}/${field}`, productTypes: [`${i}_expmap`] })))).flat();
-      const { data: fieldRow } = await supabase.from('cat_fields').select('name, expmap_pixel_scale_arcsec, instrument_coverage').eq('name', field).maybeSingle();
-      const scales = expmapScales(fieldRow);
-      const expmaps: NircamExpmap[] = [];
-      for (const m of members.values()) {
-        if (!m) continue;
-        let filt: string | undefined;
-        try { filt = parseKey(m.storageKey).scope.filt as string | undefined; } catch { filt = undefined; }
-        if (!filt) continue;
-        const instrument = instrumentOfType(m.productType);
-        expmaps.push({ field, instrument, filter: filt, storage_key: m.storageKey, file_size: m.sizeBytes ?? undefined, pixel_scale: scales.get(instrument) ?? null });
-      }
-      expmaps.sort((a, b) =>
-        instrumentRank(a.instrument) - instrumentRank(b.instrument)
-        || compareFilters(a.filter, b.filter, a.instrument));
-      return { expmaps, isAuthenticated: true };
-    }
-
     const { data, error } = await paginateQuery<{
       field: string; filter: string | null; storage_key: string;
       size_bytes: number | null; product_type: string;
@@ -300,7 +252,7 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
     // <field>_layout.json. One value per instrument of a field — expmap builds a
     // single shared WCS across all of an instrument's filters. A failure here is
     // non-fatal: the rows still render, just without a Scale.
-    let scaleQuery = supabase.from('cat_fields').select('name, expmap_pixel_scale_arcsec, instrument_coverage');
+    let scaleQuery = supabase.from('fields').select('name, expmap_pixel_scale_arcsec, instrument_coverage');
     if (field) scaleQuery = scaleQuery.eq('name', field);
     const { data: fieldRows } = await scaleQuery;
     const scalesByField = new Map(
@@ -357,55 +309,20 @@ export async function getNircamFields(): Promise<NircamFieldsResult> {
 
     // Presign the layout plots in one dual-read batch; a failed presign just
     // leaves that card's preview null (the card renders a placeholder).
-    const dr = await requestDrTag();
-    let fields: NircamFieldCard[];
-    if (dr) {
-      // Under a release the card's layout is the release's ARCHIVED layout
-      // member of that field — decided on the manifest row's state, never on
-      // the RPC's layout_key (which is the live key while the member is
-      // pending). No archived layout: no preview (P6c-2: never a live file).
-      // A field's layout is the first instrument's the release holds, NIRCam
-      // first (the live rule, get_nircam_fields).
-      const layoutByField = new Map<string, ReleaseMember>();
+    const keys = rows.map((r) => r.layout_key).filter((k): k is string => !!k);
+    const urlByKey = new Map<string, string>();
+    if (keys.length > 0) {
       try {
-        const members = await listReleaseMembersIn(supabase, dr, {
-          components: rows.flatMap((r) => IMAGING_INSTRUMENTS.map((i) => `${i}/${r.field}`)),
-          productTypes: LAYOUT_TYPES,
-        });
-        for (const m of members) {
-          const fieldName = parseImagingComponent(m.component)?.field;
-          if (!fieldName) continue;
-          const held = layoutByField.get(fieldName);
-          if (!held || instrumentRank(instrumentOfType(m.productType)) < instrumentRank(instrumentOfType(held.productType))) {
-            layoutByField.set(fieldName, m);
-          }
-        }
+        const urls = await generateDownloadUrls(keys, IMG_PRESIGN_TTL_SECONDS);
+        keys.forEach((k, i) => urlByKey.set(k, urls[i]));
       } catch (err) {
-        console.error('Error listing the release layouts:', err);
+        console.error('Error presigning NIRCam layout plots:', err);
       }
-      const byKey = new Map<string, ReleaseMember | null>([...layoutByField.values()].map((m) => [m.storageKey, m]));
-      const urlByKey = await releaseDownloadUrls(byKey, IMG_PRESIGN_TTL_SECONDS);
-      fields = rows.map(({ layout_key: _lk, ...r }) => {
-        void _lk;
-        const m = layoutByField.get(r.field);
-        return { ...r, layout_url: m ? urlByKey.get(m.storageKey) ?? null : null };
-      });
-    } else {
-      const keys = rows.map((r) => r.layout_key).filter((k): k is string => !!k);
-      const urlByKey = new Map<string, string>();
-      if (keys.length > 0) {
-        try {
-          const urls = await generateDownloadUrls(keys, IMG_PRESIGN_TTL_SECONDS);
-          keys.forEach((k, i) => urlByKey.set(k, urls[i]));
-        } catch (err) {
-          console.error('Error presigning NIRCam layout plots:', err);
-        }
-      }
-      fields = rows.map(({ layout_key, ...r }) => ({
-        ...r,
-        layout_url: layout_key ? urlByKey.get(layout_key) ?? null : null,
-      }));
     }
+    const fields: NircamFieldCard[] = rows.map(({ layout_key, ...r }) => ({
+      ...r,
+      layout_url: layout_key ? urlByKey.get(layout_key) ?? null : null,
+    }));
 
     return { fields, isAuthenticated: true };
   } catch (err) {
@@ -447,23 +364,7 @@ export async function getNircamFieldSummary(field: string): Promise<NircamFieldS
     // users; one deploy is one instrument's products of the field). Fail
     // open — a missing row just leaves the provenance rows off the overview.
     let provenance: ImagingProvenance = { cfpipe_version: null, jwst_version: null, crds_context: null };
-    let byInstrument: Record<string, ImagingProvenance> = {};
-    // Under a release the deployments log is live-only: the freeze recorded
-    // each instrument's reduction software on the release
-    // (counts.by_component). A release frozen before that carries none, and
-    // the rows stay off.
-    const drTag = await requestDrTag();
-    if (drTag) {
-      try {
-        const { data: rel } = await supabase.from('dr_releases').select('counts').eq('tag', drTag).maybeSingle();
-        byInstrument = releaseProvenanceByInstrument(rel?.counts as Record<string, unknown> | null, field);
-        const first = IMAGING_INSTRUMENTS.find((i) => i in byInstrument);
-        if (first) provenance = byInstrument[first];
-      } catch (err) {
-        console.error('Error fetching release provenance (continuing):', err);
-      }
-      return { summary: { ...base, ...provenance, provenance_by_instrument: byInstrument }, isAuthenticated: true };
-    }
+    const byInstrument: Record<string, ImagingProvenance> = {};
     try {
       const { data: deps } = await supabase
         .from('deployments')
@@ -518,48 +419,6 @@ export async function getNircamFieldImages(field: string): Promise<NircamFieldIm
   if (!user) return empty;
 
   try {
-    // Under a release (P6c-2): the field's archived members, presigned on
-    // their archive keys; `downloadable` tells the table which FITS rows the
-    // release holds archived.
-    const dr = await requestDrTag();
-    if (dr) {
-      const fitsTypes = [...MOSAIC_TYPES, ...EXPMAP_TYPES];
-      const byKey = await releaseFieldMembers(supabase, dr, field, [
-        ...LAYOUT_TYPES, ...EXPMAP_PLOT_TYPES, ...THUMBNAIL_TYPES, ...QUICKLOOK_TYPES,
-        ...MANIFEST_TYPES, ...ALIGN_CATALOG_TYPES,
-        ...fitsTypes,
-      ]);
-      const images = new Map([...byKey].filter(([, m]) => m && !fitsTypes.includes(m.productType)));
-      const urlByKey = await releaseDownloadUrls(images, IMG_PRESIGN_TTL_SECONDS);
-      const result: NircamFieldImagesResult = {
-        layoutUrl: null, expmapPlots: {}, thumbnails: {}, quicklooks: {}, manifests: {}, alignCatalogs: [],
-        downloadable: [...byKey.values()]
-          .filter((m): m is ReleaseMember => !!m && fitsTypes.includes(m.productType))
-          .map((m) => m.storageKey),
-      };
-      let layoutRank = Infinity;
-      for (const [key, m] of images) {
-        const url = urlByKey.get(key);
-        if (!url || !m) continue;
-        const instrument = instrumentOfType(m.productType);
-        if (LAYOUT_TYPES.includes(m.productType)) {
-          // the first instrument's layout the release holds, NIRCam first
-          if (instrumentRank(instrument) < layoutRank) {
-            layoutRank = instrumentRank(instrument);
-            result.layoutUrl = url;
-          }
-        } else if (EXPMAP_PLOT_TYPES.includes(m.productType)) {
-          let filt: string | undefined;
-          try { filt = parseKey(key).scope.filt as string | undefined; } catch { filt = undefined; }
-          if (filt) result.expmapPlots[expmapPlotKey(instrument, filt)] = url;
-        } else if (THUMBNAIL_TYPES.includes(m.productType)) result.thumbnails[thumbnailBase(key)] = url;
-        else if (QUICKLOOK_TYPES.includes(m.productType)) result.quicklooks[quicklookBase(key)] = url;
-        else if (MANIFEST_TYPES.includes(m.productType)) result.manifests![manifestBase(key)] = url;
-        else if (ALIGN_CATALOG_TYPES.includes(m.productType)) result.alignCatalogs!.push({ name: alignCatalogName(key), url });
-      }
-      return result;
-    }
-
     const { data, error } = await paginateQuery<{
       storage_key: string; product_type: string; filter: string | null;
     }>(

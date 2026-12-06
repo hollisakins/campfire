@@ -40,13 +40,20 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `seed_admin_fixtures.sql` is hand-maintained and builds on the rows `seed.sql` inserts.
 
 - **Imaging tables carry an instrument.** `exposures` (the per-exposure review
-  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`, source view
-  `cat_mosaics`) hold every imaging instrument, with `instrument` in the row
+  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`) hold every imaging instrument, with `instrument` in the row
   identity; a field deployment has `deployments.instrument`. A query for one
   instrument's rows of a field filters on it. A new instrument's token goes
   into the instrument CHECKs and its product types into the `storage_objects`
   CHECK together with its layout.
 ## Release schemas
+
+The live catalog queries read the live tables only. There is no request
+header, pre-request hook or view that swaps them for a release's rows: a
+release is read from its own schema, as below. The frozen spectroscopy tables
+(`dr_spectra`, `dr_objects`, ...) are the source of a release's exports, index
+schema and snapshot, and are admin-only; the frozen rows a release page reads
+directly (`dr_releases`, `dr_docs`, `dr_manifest`, `dr_mosaics`, `dr_fields`)
+keep their reader policies. Guard: `check_no_release_read_path.sql`.
 
 A published spectroscopy release has a schema of its own, `rel_<tag>`, created
 by the `dr_index_*` functions from the release's files (`campfire dr index`).

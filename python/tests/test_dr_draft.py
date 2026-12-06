@@ -89,10 +89,10 @@ def test_the_program_and_observation_tables_hold_the_public_programs_only():
 def test_a_nirspec_draft_lists_programs_observations_and_photometry_in_words():
     text = dr_draft.draft_page(_client(), NIRSPEC)
     assert '3 spectra of 2 objects from **2 programs** and 3 observations.' in text
-    assert '| [GLASS](/nirspec/metadata/programs/glass?dr=nirspec-v1.0) | 1324, 3073 | 2 | 2 |' in text
-    assert '| [JADES](/nirspec/metadata/programs/jades?dr=nirspec-v1.0) | 1210 | 1 | 1 |' in text
+    assert '| [GLASS](/releases/nirspec-v1.0/browse/metadata/programs/glass) | 1324, 3073 | 2 | 2 |' in text
+    assert '| [JADES](/releases/nirspec-v1.0/browse/metadata/programs/jades) | 1210 | 1 | 1 |' in text
     assert '1210, 1324, 3073.' in text and '7076' not in text       # every JWST program ID, to acknowledge; public only
-    assert '[metadata](/nirspec/metadata?dr=nirspec-v1.0)' in text   # the release's view, not the live page
+    assert '[metadata](/releases/nirspec-v1.0/browse/metadata)' in text   # the release's view, not the live page
     assert 'ember' not in text and 'obs4' not in text               # the page is public: no proprietary program
     assert '- COSMOS v1.2 (cosmos)' in text
     assert 'TODO: what changed since the previous release.' in text

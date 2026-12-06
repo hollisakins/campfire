@@ -205,12 +205,12 @@ def _nirspec_sections(client, release: dict) -> list[str]:
     lines = ['## What is in this release', '',
              f"{_n(counts.get('spectra'))} spectra{objects} from "
              f"**{len(programs)} programs** and {sum(p['observations'] for p in programs)} observations.", '']
-    # links open the release's own view of the metadata pages, not the live one
-    rows = [[f"[{p['name']}](/nirspec/metadata/programs/{p['slug']}?dr={tag})",
+    # links open the release's own metadata pages, not the live ones
+    rows = [[f"[{p['name']}](/releases/{tag}/browse/metadata/programs/{p['slug']})",
              ', '.join(str(i) for i in p['jwst_program_ids']) or '—', _n(p['spectra']), _n(p['observations'])]
             for p in programs]
     lines += _table(['Program', 'JWST program ID', 'Spectra', 'Observations'], rows) + ['']
-    lines += [f"Every program and observation of the release: [metadata](/nirspec/metadata?dr={tag}).", '']
+    lines += [f"Every program and observation of the release: [metadata](/releases/{tag}/browse/metadata).", '']
     ids = sorted({i for p in programs for i in p['jwst_program_ids']})
     if ids:
         lines += ['## JWST programs', '',

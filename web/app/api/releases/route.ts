@@ -24,8 +24,6 @@ export interface ReleasesResponse {
  * The releases this viewer can browse, newest first: published ones, and for
  * admins every state past the freeze (RLS decides). For the release selectors
  * and for naming a release the page was navigated into.
- *
- * A live route: it never takes the `dr` browsing parameter.
  */
 export async function GET() {
   const principal = await getRequestPrincipal();

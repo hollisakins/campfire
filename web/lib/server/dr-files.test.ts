@@ -62,9 +62,12 @@ import {
   listReleaseMembersIn,
   releaseDownloadUrls,
   releaseFrontUrls,
-  resolveReleaseMembers,
   resolveReleaseMembersAs,
 } from './dr-files';
+
+// every member, whatever its program: the resolver with no scope to apply
+const resolveReleaseMembers = (sb: never, tag: string, keys: string[]) =>
+  resolveReleaseMembersAs(sb, tag, keys, { accessible: [], isAdmin: true });
 
 const viewer = { from: (table: string) => { if (table !== 'dr_manifest') throw new Error(table); return fakeTable(manifest); } } as never;
 

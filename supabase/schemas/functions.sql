@@ -309,281 +309,6 @@ GRANT EXECUTE ON FUNCTION public.fitsgl_dataset_is_public(text, text[], text[], 
 -- table (LEFT JOIN) supplies display_name / center / coverage_area, and
 -- storage_objects supplies the deployed layout-plot key for the card preview.
 
--- =============================================================================
--- Catalog source views + the data-release browsing context
--- =============================================================================
--- A request may browse a data release instead of the live catalog. The
--- PostgREST pre-request hook (dr_request_context, below) reads the
--- X-Campfire-DR header and sets the transaction-local `campfire.dr_tag`;
--- dr_browse_tag() reads it back. Each cat_* view returns the live table when
--- no release is selected and the selected tag's frozen rows (P6b-1 full-row
--- copies, same column names and types) otherwise. The switch is a qual on
--- an outer subquery over a WHERE-less UNION ALL, not a WHERE on each arm:
--- the planner only flattens UNION ALL arms that carry no quals
--- (is_safe_append_member), and an unflattened arm is a Subquery Scan that a
--- join cannot parameterize, so every RPC join through the view became a
--- hash join over the whole visible table (seconds per request in production,
--- 2026-10-16). With the arms flattened the outer qual is pushed into each arm:
--- a pseudo-constant (One-Time Filter) that keeps the other arm from being
--- scanned, plus the tag index condition on the frozen arm, and joins keep
--- their parameterized index lookups. check_cat_views.sql §5 pins this. The
--- views are security_invoker: the live tables' RLS applies on one side, the frozen
--- tables' (the same predicates plus tag visibility) on the other. The
--- read-only catalog RPCs read these views; writers, sync streams, deploy and
--- auth helpers keep reading the live tables and ignore the setting.
---
--- They live in this file, before the RPCs that read them, because SQL-language
--- functions are validated at CREATE time and views.sql is applied after
--- functions.sql (config.toml schema_paths).
-
-CREATE OR REPLACE FUNCTION public.dr_browse_tag()
-RETURNS text
-LANGUAGE sql STABLE
-AS $$
-  SELECT NULLIF(current_setting('campfire.dr_tag', true), '');
-$$;
-
-COMMENT ON FUNCTION public.dr_browse_tag() IS 'The data release the current request browses (X-Campfire-DR, set by dr_request_context), or NULL for the live catalog. Transaction-local, so pooled connections never carry it over.';
-
-REVOKE ALL ON FUNCTION public.dr_browse_tag() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.dr_browse_tag() TO authenticated, service_role;
-
--- The sync streams (get_*_for_sync, get_sync_deletions,
--- get_storage_objects_for_sync) mirror the LIVE catalog into the clients'
--- local index; some of them call the switched helpers (object_scoped_aggregates),
--- so under a browsed release they would mix live rows with frozen aggregates.
--- They refuse the header instead.
-CREATE OR REPLACE FUNCTION public.dr_assert_live()
-RETURNS void
-LANGUAGE plpgsql STABLE
-AS $$
-BEGIN
-  IF public.dr_browse_tag() IS NOT NULL THEN
-    RAISE EXCEPTION USING ERRCODE = 'PT400', MESSAGE = 'sync streams are live-only (X-Campfire-DR not allowed)';
-  END IF;
-END;
-$$;
-
-COMMENT ON FUNCTION public.dr_assert_live() IS 'Raises PT400 when the request browses a data release (X-Campfire-DR). Called first by every sync stream: they mirror the live catalog only.';
-
-REVOKE ALL ON FUNCTION public.dr_assert_live() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.dr_assert_live() TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_objects;
-CREATE VIEW public.cat_objects
-WITH (security_invoker = true) AS
-  SELECT id,
-         object_id,
-         field,
-         ra,
-         dec,
-         created_at,
-         n_targets,
-         n_spectra,
-         programs,
-         gratings,
-         max_snr,
-         max_exposure_time,
-         updated_at,
-         observations,
-         has_photometry,
-         photo_z,
-         photo_z_err_hi,
-         photo_z_err_lo,
-         redshift_auto,
-         redshift_inspected,
-         redshift_quality,
-         redshift,
-         last_inspected_at,
-         last_inspected_by_uuid,
-         last_data_change_at,
-         staleness_reason,
-         version,
-         is_active,
-         inspected_used_auto,
-         search_text,
-         has_published_spectrum,
-         reviewed_spectrum_ids,
-         needs_review,
-         is_public,
-         last_inspected_by
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           id,
-           object_id,
-           field,
-           ra,
-           dec,
-           created_at,
-           n_targets,
-           n_spectra,
-           programs,
-           gratings,
-           max_snr,
-           max_exposure_time,
-           updated_at,
-           observations,
-           has_photometry,
-           photo_z,
-           photo_z_err_hi,
-           photo_z_err_lo,
-           redshift_auto,
-           redshift_inspected,
-           redshift_quality,
-           redshift,
-           last_inspected_at,
-           last_inspected_by_uuid,
-           last_data_change_at,
-           staleness_reason,
-           version,
-           is_active,
-           inspected_used_auto,
-           search_text,
-           has_published_spectrum,
-           reviewed_spectrum_ids,
-           needs_review,
-           is_public,
-           last_inspected_by
-    FROM public.objects
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           id,
-           object_id,
-           field,
-           ra,
-           dec,
-           created_at,
-           n_targets,
-           n_spectra,
-           programs,
-           gratings,
-           max_snr,
-           max_exposure_time,
-           updated_at,
-           observations,
-           has_photometry,
-           photo_z,
-           photo_z_err_hi,
-           photo_z_err_lo,
-           redshift_auto,
-           redshift_inspected,
-           redshift_quality,
-           redshift,
-           last_inspected_at,
-           last_inspected_by_uuid,
-           last_data_change_at,
-           staleness_reason,
-           version,
-           is_active,
-           inspected_used_auto,
-           search_text,
-           has_published_spectrum,
-           reviewed_spectrum_ids,
-           needs_review,
-           is_public,
-           last_inspected_by
-    FROM public.dr_objects
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_objects IS 'Catalog source view: objects for the live catalog, dr_objects rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_objects FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_objects TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_targets;
-CREATE VIEW public.cat_targets
-WITH (security_invoker = true) AS
-  SELECT id,
-         target_id,
-         field,
-         ra,
-         dec,
-         redshift_auto,
-         redshift_quality,
-         spectral_features,
-         dq_flags,
-         created_at,
-         updated_at,
-         redshift_inspected,
-         last_inspected_at,
-         last_inspected_by,
-         max_snr,
-         redshift,
-         max_exposure_time,
-         program_slug,
-         observation,
-         object_id,
-         has_published_spectrum,
-         is_public
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           id,
-           target_id,
-           field,
-           ra,
-           dec,
-           redshift_auto,
-           redshift_quality,
-           spectral_features,
-           dq_flags,
-           created_at,
-           updated_at,
-           redshift_inspected,
-           last_inspected_at,
-           last_inspected_by,
-           max_snr,
-           redshift,
-           max_exposure_time,
-           program_slug,
-           observation,
-           object_id,
-           has_published_spectrum,
-           is_public
-    FROM public.targets
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           id,
-           target_id,
-           field,
-           ra,
-           dec,
-           redshift_auto,
-           redshift_quality,
-           spectral_features,
-           dq_flags,
-           created_at,
-           updated_at,
-           redshift_inspected,
-           last_inspected_at,
-           last_inspected_by,
-           max_snr,
-           redshift,
-           max_exposure_time,
-           program_slug,
-           observation,
-           object_id,
-           has_published_spectrum,
-           is_public
-    FROM public.dr_targets
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_targets IS 'Catalog source view: targets for the live catalog, dr_targets rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_targets FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_targets TO authenticated, service_role;
-
 -- The NIRSpec filter of a spectrum file, from its name
 -- ({obs}_{grating}_{filter}_{source_id}_spec.fits; the first grating token from
 -- the left that a filter token follows), upper-cased; NULL when the name does not follow the pattern (#683).
@@ -599,672 +324,7 @@ $$;
 
 COMMENT ON FUNCTION public.spectrum_filter_from_path(text) IS 'NIRSpec filter parsed from a spectrum file name ({obs}_{grating}_{filter}_{source_id}_spec.fits), upper-cased; NULL when the name does not match. Fills spectra.filter (set_spectrum_filter) and the backfill (#683).';
 
-DROP VIEW IF EXISTS public.cat_spectra;
-CREATE VIEW public.cat_spectra
-WITH (security_invoker = true) AS
-  SELECT id,
-         grating,
-         fits_path,
-         signal_to_noise,
-         created_at,
-         target_id,
-         thumbnail_svg_fnu,
-         thumbnail_svg_flambda,
-         file_hash,
-         file_size,
-         exposure_time,
-         crds_context,
-         jwst_version,
-         cfpipe_version,
-         date_obs,
-         dq_flags,
-         redshift_auto,
-         spectrum_id,
-         updated_at,
-         search_text,
-         reduced_at,
-         deploy_status,
-         program_slug,
-         observation,
-         chi2_min,
-         confidence,
-         science_hash,
-         is_public,
-         filter
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           id,
-           grating,
-           fits_path,
-           signal_to_noise,
-           created_at,
-           target_id,
-           thumbnail_svg_fnu,
-           thumbnail_svg_flambda,
-           file_hash,
-           file_size,
-           exposure_time,
-           crds_context,
-           jwst_version,
-           cfpipe_version,
-           date_obs,
-           dq_flags,
-           redshift_auto,
-           spectrum_id,
-           updated_at,
-           search_text,
-           reduced_at,
-           deploy_status,
-           program_slug,
-           observation,
-           chi2_min,
-           confidence,
-           science_hash,
-           is_public,
-           filter
-    FROM public.spectra
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           id,
-           grating,
-           fits_path,
-           signal_to_noise,
-           created_at,
-           target_id,
-           thumbnail_svg_fnu,
-           thumbnail_svg_flambda,
-           file_hash,
-           file_size,
-           exposure_time,
-           crds_context,
-           jwst_version,
-           cfpipe_version,
-           date_obs,
-           dq_flags,
-           redshift_auto,
-           spectrum_id,
-           updated_at,
-           search_text,
-           reduced_at,
-           deploy_status,
-           program_slug,
-           observation,
-           chi2_min,
-           confidence,
-           science_hash,
-           is_public,
-           filter
-    FROM public.dr_spectra
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_spectra IS 'Catalog source view: spectra for the live catalog, dr_spectra rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_spectra FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_spectra TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_line_fits;
-CREATE VIEW public.cat_line_fits
-WITH (security_invoker = true) AS
-  SELECT spectrum_id,
-         target_id,
-         grating,
-         program_slug,
-         observation,
-         z_used,
-         z_source,
-         z_quality,
-         object_id,
-         object_version,
-         z_fit,
-         z_fit_err,
-         dv,
-         dv_err,
-         sigma_v,
-         sigma_v_err,
-         kin_source,
-         n_lines,
-         n_detected,
-         n_broad,
-         chi2,
-         dof,
-         fit_version,
-         cfpipe_version,
-         f_lsf,
-         spectrum_hash,
-         fitted_at,
-         created_at,
-         updated_at,
-         spectrum_science_hash,
-         stale_redshift
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           spectrum_id,
-           target_id,
-           grating,
-           program_slug,
-           observation,
-           z_used,
-           z_source,
-           z_quality,
-           object_id,
-           object_version,
-           z_fit,
-           z_fit_err,
-           dv,
-           dv_err,
-           sigma_v,
-           sigma_v_err,
-           kin_source,
-           n_lines,
-           n_detected,
-           n_broad,
-           chi2,
-           dof,
-           fit_version,
-           cfpipe_version,
-           f_lsf,
-           spectrum_hash,
-           fitted_at,
-           created_at,
-           updated_at,
-           spectrum_science_hash,
-           stale_redshift
-    FROM public.line_fits
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           spectrum_id,
-           target_id,
-           grating,
-           program_slug,
-           observation,
-           z_used,
-           z_source,
-           z_quality,
-           object_id,
-           object_version,
-           z_fit,
-           z_fit_err,
-           dv,
-           dv_err,
-           sigma_v,
-           sigma_v_err,
-           kin_source,
-           n_lines,
-           n_detected,
-           n_broad,
-           chi2,
-           dof,
-           fit_version,
-           cfpipe_version,
-           f_lsf,
-           spectrum_hash,
-           fitted_at,
-           created_at,
-           updated_at,
-           spectrum_science_hash,
-           stale_redshift
-    FROM public.dr_line_fits
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_line_fits IS 'Catalog source view: line_fits for the live catalog, dr_line_fits rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_line_fits FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_line_fits TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_lines;
-CREATE VIEW public.cat_lines
-WITH (security_invoker = true) AS
-  SELECT spectrum_id,
-         line,
-         component,
-         wave_rest,
-         flux,
-         flux_err,
-         snr,
-         ew_rest,
-         ew_rest_err,
-         flags,
-         blend_into,
-         object_id,
-         label,
-         wave_obs,
-         cont,
-         cont_err,
-         dv,
-         dv_err,
-         sigma_v,
-         sigma_v_err,
-         sigma_lsf_kms,
-         complex,
-         chi2,
-         dof,
-         npix,
-         tied_to,
-         members
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           spectrum_id,
-           line,
-           component,
-           wave_rest,
-           flux,
-           flux_err,
-           snr,
-           ew_rest,
-           ew_rest_err,
-           flags,
-           blend_into,
-           object_id,
-           label,
-           wave_obs,
-           cont,
-           cont_err,
-           dv,
-           dv_err,
-           sigma_v,
-           sigma_v_err,
-           sigma_lsf_kms,
-           complex,
-           chi2,
-           dof,
-           npix,
-           tied_to,
-           members
-    FROM public.lines
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           spectrum_id,
-           line,
-           component,
-           wave_rest,
-           flux,
-           flux_err,
-           snr,
-           ew_rest,
-           ew_rest_err,
-           flags,
-           blend_into,
-           object_id,
-           label,
-           wave_obs,
-           cont,
-           cont_err,
-           dv,
-           dv_err,
-           sigma_v,
-           sigma_v_err,
-           sigma_lsf_kms,
-           complex,
-           chi2,
-           dof,
-           npix,
-           tied_to,
-           members
-    FROM public.dr_lines
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_lines IS 'Catalog source view: lines for the live catalog, dr_lines rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_lines FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_lines TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_catalog_matches;
-CREATE VIEW public.cat_catalog_matches
-WITH (security_invoker = true) AS
-  SELECT id,
-         object_id,
-         field,
-         ra,
-         dec,
-         catalog_name,
-         catalog_id,
-         match_distance_arcsec,
-         photo_z,
-         photo_z_err_lo,
-         photo_z_err_hi,
-         has_pz,
-         created_at,
-         updated_at
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           id,
-           object_id,
-           field,
-           ra,
-           dec,
-           catalog_name,
-           catalog_id,
-           match_distance_arcsec,
-           photo_z,
-           photo_z_err_lo,
-           photo_z_err_hi,
-           has_pz,
-           created_at,
-           updated_at
-    FROM public.catalog_matches
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           id,
-           object_id,
-           field,
-           ra,
-           dec,
-           catalog_name,
-           catalog_id,
-           match_distance_arcsec,
-           photo_z,
-           photo_z_err_lo,
-           photo_z_err_hi,
-           has_pz,
-           created_at,
-           updated_at
-    FROM public.dr_catalog_matches
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_catalog_matches IS 'Catalog source view: catalog_matches for the live catalog, dr_catalog_matches rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_catalog_matches FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_catalog_matches TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_photometry;
-CREATE VIEW public.cat_photometry
-WITH (security_invoker = true) AS
-  SELECT match_id,
-         band,
-         flux,
-         flux_err,
-         wav,
-         snr,
-         mag,
-         object_id,
-         wav_min,
-         wav_max
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           match_id,
-           band,
-           flux,
-           flux_err,
-           wav,
-           snr,
-           mag,
-           object_id,
-           wav_min,
-           wav_max
-    FROM public.photometry
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           match_id,
-           band,
-           flux,
-           flux_err,
-           wav,
-           snr,
-           mag,
-           object_id,
-           wav_min,
-           wav_max
-    FROM public.dr_photometry
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_photometry IS 'Catalog source view: photometry for the live catalog, dr_photometry rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_photometry FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_photometry TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_mosaics;
-CREATE VIEW public.cat_mosaics
-WITH (security_invoker = true) AS
-  SELECT id,
-         field,
-         tile,
-         filter,
-         pixel_scale,
-         extension,
-         file_path,
-         created_at,
-         file_size,
-         deploy_status,
-         deployment_id,
-         epoch,
-         instrument
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           id,
-           field,
-           tile,
-           filter,
-           pixel_scale,
-           extension,
-           file_path,
-           created_at,
-           file_size,
-           deploy_status,
-           deployment_id,
-           epoch,
-           instrument
-    FROM public.mosaics
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           id,
-           field,
-           tile,
-           filter,
-           pixel_scale,
-           extension,
-           file_path,
-           created_at,
-           file_size,
-           deploy_status,
-           deployment_id,
-           epoch,
-           instrument
-    FROM public.dr_mosaics
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_mosaics IS 'Catalog source view: mosaics for the live catalog, dr_mosaics rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_mosaics FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_mosaics TO authenticated, service_role;
-
-DROP VIEW IF EXISTS public.cat_fields;
-CREATE VIEW public.cat_fields
-WITH (security_invoker = true) AS
-  SELECT name,
-         display_name,
-         filters,
-         tiles,
-         fiducial_tiles,
-         epochs,
-         programs,
-         jwst_program_ids,
-         file_globs,
-         center_ra,
-         center_dec,
-         config,
-         coverage_area_arcmin2,
-         coverage_area_deg2,
-         latest_deployment_id,
-         created_at,
-         expmap_pixel_scale_arcsec,
-         config_hash,
-         config_updated_at,
-         retired_at,
-         instrument_coverage
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           name,
-           display_name,
-           filters,
-           tiles,
-           fiducial_tiles,
-           epochs,
-           programs,
-           jwst_program_ids,
-           file_globs,
-           center_ra,
-           center_dec,
-           config,
-           coverage_area_arcmin2,
-           coverage_area_deg2,
-           latest_deployment_id,
-           created_at,
-           expmap_pixel_scale_arcsec,
-           config_hash,
-           config_updated_at,
-           retired_at,
-           instrument_coverage
-    FROM public.fields
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           name,
-           display_name,
-           filters,
-           tiles,
-           fiducial_tiles,
-           epochs,
-           programs,
-           jwst_program_ids,
-           file_globs,
-           center_ra,
-           center_dec,
-           config,
-           coverage_area_arcmin2,
-           coverage_area_deg2,
-           latest_deployment_id,
-           created_at,
-           expmap_pixel_scale_arcsec,
-           config_hash,
-           config_updated_at,
-           retired_at,
-           instrument_coverage
-    FROM public.dr_fields
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_fields IS 'Catalog source view: fields for the live catalog, dr_fields rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_fields FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_fields TO authenticated, service_role;
-
--- the dropdown options: the live matview or the release's frozen row
-DROP VIEW IF EXISTS public.cat_filter_options;
-CREATE VIEW public.cat_filter_options
-WITH (security_invoker = true) AS
-  SELECT id, fields, observations, gratings, photometry_bands
-  FROM (
-    SELECT 'live'::text AS cat_src,
-           ''::text AS cat_tag,
-           id, fields, observations, gratings, photometry_bands
-    FROM public.mv_filter_options
-    UNION ALL
-    SELECT 'dr'::text AS cat_src,
-           tag AS cat_tag,
-           id, fields, observations, gratings, photometry_bands
-    FROM public.dr_filter_options
-  ) u
-  -- the switch is a qual on the outer subquery, never on an arm (see the
-  -- note above); pushed into each arm, cat_src gates it as a One-Time
-  -- Filter and cat_tag is the frozen arm's index condition
-  WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
-    AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
-
-COMMENT ON VIEW public.cat_filter_options IS 'Catalog source view: mv_filter_options for the live catalog, the browsed release''s dr_filter_options row otherwise.';
-REVOKE ALL ON TABLE public.cat_filter_options FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_filter_options TO authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- dr_request_context: the PostgREST pre-request hook (pgrst.db_pre_request on
--- the authenticator role, registered by a hand-authored migration; plain
--- PostgREST, so a self-hosted stack honours it the same way). Runs once per
--- Data API request as the request role, after the JWT claims and headers are
--- set. Without the X-Campfire-DR header it does nothing. With it, the tag
--- must look like a tag and be visible to the caller (dr_visible_tags:
--- published for readers, every state for admins; the service role may browse
--- any existing tag), otherwise the request fails with PT404; then the tag is
--- set transaction-locally for the cat_* views.
--- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.dr_request_context()
-RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-DECLARE
-  v_tag text;
-  v_ok boolean;
-BEGIN
-  v_tag := NULLIF(current_setting('request.headers', true), '')::json ->> 'x-campfire-dr';
-  IF v_tag IS NULL OR v_tag = '' THEN
-    RETURN;
-  END IF;
-  IF v_tag !~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$' THEN
-    RAISE EXCEPTION USING ERRCODE = 'PT404', MESSAGE = 'unknown data release';
-  END IF;
-  IF COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'role', '') = 'service_role' THEN
-    -- the service role (the /api/v1 routes, scoped by p_program_slugs) may
-    -- browse any release that has frozen rows: not a draft, a running freeze
-    -- or a failed one
-    SELECT EXISTS (SELECT 1 FROM dr_releases r WHERE r.tag = v_tag
-                     AND r.state NOT IN ('draft', 'freezing', 'failed')) INTO v_ok;
-  ELSIF (SELECT public.is_link_account()) THEN
-    -- share links never browse releases (the frozen policies exclude them;
-    -- refusing here beats an empty catalog answered with 200s)
-    v_ok := false;
-  ELSE
-    v_ok := v_tag = ANY (public.dr_visible_tags());
-  END IF;
-  IF NOT v_ok THEN
-    RAISE EXCEPTION USING ERRCODE = 'PT404', MESSAGE = 'unknown data release';
-  END IF;
-  PERFORM set_config('campfire.dr_tag', v_tag, true);
-END;
-$$;
-
-COMMENT ON FUNCTION public.dr_request_context() IS 'PostgREST pre-request hook: X-Campfire-DR selects the data release the request browses, stored transaction-locally in campfire.dr_tag for the cat_* views. No header, no effect. Header name case-insensitive (PostgREST lower-cases request.headers), tag case-sensitive; duplicate headers fail closed (the merged value matches no tag). Readers: published tags only; admins: every state; link accounts: refused; anon: a published tag passes the hook but every grant denies; service role: any release past its freeze (not draft / freezing / failed). Anything else is PT404.';
-
-REVOKE ALL ON FUNCTION public.dr_request_context() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.dr_request_context() TO authenticator, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.spectrum_filter_from_path(text) FROM PUBLIC, anon;
 
 
 -- Sky coverage of a field, one entry per imaging instrument:
@@ -1368,30 +428,18 @@ AS $$
     COUNT(*)::bigint                    AS n_files,
     COALESCE(SUM(ni.file_size), 0)::bigint AS total_bytes,
     MAX(ni.created_at)                  AS last_updated,
-    -- the layout plot: live from the registry; under a browsed release
-    -- (P6b-2) from the release's manifest (archived copy when stamped; NULL
-    -- until the freeze lists field products, P6b-3), never the live key
-    CASE WHEN public.dr_browse_tag() IS NULL THEN
-      (SELECT so.storage_key FROM storage_objects so
+    -- the layout plot, from the registry
+    (SELECT so.storage_key FROM storage_objects so
          WHERE so.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
          ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
-         LIMIT 1)
-    ELSE
-      (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
-         WHERE m.tag = public.dr_browse_tag()
-           AND m.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
-           AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
-         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
-                  m.storage_key
-         LIMIT 1)
-    END                                 AS layout_key,
+         LIMIT 1)                                 AS layout_key,
     array_agg(DISTINCT ni.instrument ORDER BY ni.instrument) AS instruments,
     public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
                           f.coverage_area_deg2, f.expmap_pixel_scale_arcsec) AS coverage
-  FROM public.cat_mosaics ni
-  LEFT JOIN public.cat_fields f ON f.name = ni.field
+  FROM public.mosaics ni
+  LEFT JOIN public.fields f ON f.name = ni.field
   GROUP BY ni.field, f.display_name, f.center_ra, f.center_dec,
            f.coverage_area_arcmin2, f.coverage_area_deg2,
            f.instrument_coverage, f.expmap_pixel_scale_arcsec
@@ -1440,27 +488,17 @@ AS $$
     COUNT(*)::bigint                       AS n_files,
     COALESCE(SUM(ni.file_size), 0)::bigint AS total_bytes,
     MAX(ni.created_at)                     AS last_updated,
-    CASE WHEN public.dr_browse_tag() IS NULL THEN
-      (SELECT so.storage_key FROM storage_objects so
+    (SELECT so.storage_key FROM storage_objects so
          WHERE so.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
          ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
-         LIMIT 1)
-    ELSE
-      (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
-         WHERE m.tag = public.dr_browse_tag()
-           AND m.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
-           AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
-         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
-                  m.storage_key
-         LIMIT 1)
-    END                                    AS layout_key,
+         LIMIT 1)                                    AS layout_key,
     array_agg(DISTINCT ni.instrument ORDER BY ni.instrument)   AS instruments,
     public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
                           f.coverage_area_deg2, f.expmap_pixel_scale_arcsec) AS coverage
-  FROM public.cat_mosaics ni
-  LEFT JOIN public.cat_fields f ON f.name = ni.field
+  FROM public.mosaics ni
+  LEFT JOIN public.fields f ON f.name = ni.field
   WHERE ni.field = p_field
   GROUP BY ni.field, f.display_name, f.center_ra, f.center_dec,
            f.coverage_area_arcmin2, f.coverage_area_deg2,
@@ -1569,27 +607,27 @@ AS $$
   WITH stored AS MATERIALIZED (
     SELECT o.programs, o.gratings, o.observations,
            o.n_targets, o.n_spectra, o.max_snr, o.max_exposure_time
-    FROM public.cat_objects o
+    FROM public.objects o
     WHERE o.id = p_object_id
       AND NOT p_include_unpublished
       AND o.programs <@ p_program_slugs
       AND NOT EXISTS (
         SELECT 1
-        FROM public.cat_targets t
-        JOIN public.cat_spectra s ON s.target_id = t.target_id
+        FROM public.targets t
+        JOIN public.spectra s ON s.target_id = t.target_id
         WHERE t.object_id = p_object_id
           AND s.deploy_status <> 'published'
       )
       AND o.n_spectra = (
         SELECT COUNT(*)::integer
-        FROM public.cat_targets t
-        JOIN public.cat_spectra s ON s.target_id = t.target_id
+        FROM public.targets t
+        JOIN public.spectra s ON s.target_id = t.target_id
         WHERE t.object_id = p_object_id
       )
   ),
   m AS (
     SELECT t.target_id, t.program_slug, t.observation
-    FROM public.cat_targets t
+    FROM public.targets t
     WHERE t.object_id = p_object_id
       AND t.program_slug = ANY(p_program_slugs)
       -- B1: only count targets that contribute a published spectrum so
@@ -1598,7 +636,7 @@ AS $$
   ),
   sp AS (
     SELECT s.grating, s.signal_to_noise, s.exposure_time
-    FROM public.cat_spectra s
+    FROM public.spectra s
     WHERE s.target_id IN (SELECT target_id FROM m)
       AND (p_include_unpublished OR s.deploy_status = 'published')
   )
@@ -1678,8 +716,8 @@ BEGIN
   IF p_gratings_mode = 'all' THEN
     RETURN QUERY
     SELECT t.object_id
-    FROM public.cat_targets t
-    JOIN public.cat_spectra s ON s.target_id = t.target_id
+    FROM public.targets t
+    JOIN public.spectra s ON s.target_id = t.target_id
     WHERE t.object_id IS NOT NULL
       AND t.program_slug = ANY(p_program_slugs)
       AND (p_include_unpublished OR s.deploy_status = 'published')
@@ -1690,8 +728,8 @@ BEGIN
     -- 'any' and 'none' need the same set (callers negate for 'none').
     RETURN QUERY
     SELECT DISTINCT t.object_id
-    FROM public.cat_targets t
-    JOIN public.cat_spectra s ON s.target_id = t.target_id
+    FROM public.targets t
+    JOIN public.spectra s ON s.target_id = t.target_id
     WHERE t.object_id IS NOT NULL
       AND t.program_slug = ANY(p_program_slugs)
       AND (p_include_unpublished OR s.deploy_status = 'published')
@@ -1806,8 +844,8 @@ GRANT EXECUTE ON FUNCTION public.line_fit_stale_spectrum(TEXT, TEXT, TEXT, TEXT)
 --     join: every fit in the viewer's programs against every visible object
 --     (5 165 x 27 618 = 1.4e8 rows removed by join filter) before the line
 --     slice was even consulted.
---   * joins THROUGH the cat_* UNION ALL views carry no column statistics (an
---     Append has no pg_statistic), so the planner estimated lines x fits at
+--   * joins through the UNION ALL views this once read (live and frozen
+--     rows) carried no column statistics, so the planner estimated lines x fits at
 --     87 500 rows (actual 1 052) and 1e9 for the whole chain, and chose merge
 --     joins over full scans of the spectra / targets / objects arms.
 -- So the shape is pinned instead of estimated: the line slice is the driver
@@ -1877,21 +915,21 @@ SET search_path = public
 ROWS 2000
 AS $$
   SELECT l.object_id, max(l.snr)
-  FROM public.cat_lines l
+  FROM public.lines l
   -- unique-key lookups, pinned with LIMIT 1 (see the plan-shape note above)
   CROSS JOIN LATERAL (
     SELECT f.program_slug, f.stale_redshift
-    FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+    FROM public.line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
   ) f
   CROSS JOIN LATERAL (
     SELECT s.program_slug, s.observation, s.deploy_status
-    FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+    FROM public.spectra s WHERE s.id = l.spectrum_id LIMIT 1
   ) s
   -- phase 2a: the line row carries its object; no target hop, and staleness
   -- is a stored column of the fit, not a join clause between fit and object
   CROSS JOIN LATERAL (
     SELECT o.programs, o.has_published_spectrum, o.observations, o.is_active
-    FROM public.cat_objects o WHERE o.id = l.object_id LIMIT 1
+    FROM public.objects o WHERE o.id = l.object_id LIMIT 1
   ) o
   WHERE p_line IS NOT NULL
     AND l.line = p_line
@@ -1925,11 +963,6 @@ AS $$
       AND (o.is_active OR (SELECT public.is_admin()))
       AND ((SELECT NOT public.is_link_account())
            OR o.observations && ARRAY[(SELECT public.link_observation())]::text[])
-      -- (P6b-2) the frozen policies' extra conjuncts when a release is
-      -- browsed: no link accounts, and the tag visible to the caller
-      AND (public.dr_browse_tag() IS NULL
-           OR ((SELECT NOT public.is_link_account())
-               AND public.dr_browse_tag() = ANY ((SELECT public.dr_visible_tags())::text[])))
     ))
   GROUP BY l.object_id
   HAVING (p_snr_min IS NULL OR max(l.snr) >= p_snr_min)
@@ -1980,8 +1013,8 @@ RETURNS SETOF INTEGER
 LANGUAGE sql STABLE
 AS $$
   SELECT l.spectrum_id
-  FROM public.cat_lines l
-  JOIN public.cat_line_fits f ON f.spectrum_id = l.spectrum_id
+  FROM public.lines l
+  JOIN public.line_fits f ON f.spectrum_id = l.spectrum_id
   WHERE l.line = p_line
     AND l.snr IS NOT NULL
     AND (p_snr_min IS NULL OR l.snr >= p_snr_min)
@@ -2110,9 +1143,9 @@ SET search_path = public
 ROWS 20000
 AS $$
   SELECT b.object_id, min(b.mag), max(b.snr)
-  FROM public.cat_photometry b
+  FROM public.photometry b
   -- phase 2a: the band row carries its object; no cross-match hop
-  JOIN public.cat_objects o ON o.id = b.object_id
+  JOIN public.objects o ON o.id = b.object_id
   WHERE p_band IS NOT NULL
     AND b.band = p_band
     AND b.object_id IS NOT NULL
@@ -2131,11 +1164,6 @@ AS $$
       AND (o.is_active OR (SELECT public.is_admin()))
       AND ((SELECT NOT public.is_link_account())
            OR o.observations && ARRAY[(SELECT public.link_observation())]::text[])
-      -- (P6b-2) the frozen policies' extra conjuncts when a release is
-      -- browsed: no link accounts, and the tag visible to the caller
-      AND (public.dr_browse_tag() IS NULL
-           OR ((SELECT NOT public.is_link_account())
-               AND public.dr_browse_tag() = ANY ((SELECT public.dr_visible_tags())::text[])))
     ))
   GROUP BY b.object_id
   HAVING (p_mag_min IS NULL OR min(b.mag) >= p_mag_min)
@@ -2209,18 +1237,18 @@ AS $$
            -- the flux of the best-S/N fit of the line
            (array_agg(l.flux ORDER BY l.snr DESC NULLS LAST))[1] AS flux
     FROM jsonb_each(CASE WHEN jsonb_typeof(p_lines) = 'object' THEN p_lines ELSE '{}'::jsonb END) spec(line, w)
-    JOIN public.cat_lines l ON l.line = spec.line
+    JOIN public.lines l ON l.line = spec.line
     CROSS JOIN LATERAL (
       SELECT f.program_slug, f.stale_redshift
-      FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+      FROM public.line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
     ) f
     CROSS JOIN LATERAL (
       SELECT s.program_slug, s.observation, s.deploy_status
-      FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+      FROM public.spectra s WHERE s.id = l.spectrum_id LIMIT 1
     ) s
     CROSS JOIN LATERAL (
       SELECT o.programs, o.has_published_spectrum, o.observations, o.is_active
-      FROM public.cat_objects o WHERE o.id = l.object_id LIMIT 1
+      FROM public.objects o WHERE o.id = l.object_id LIMIT 1
     ) o
     WHERE l.snr IS NOT NULL
       AND l.object_id IS NOT NULL
@@ -2241,9 +1269,6 @@ AS $$
         AND (o.is_active OR (SELECT public.is_admin()))
         AND ((SELECT NOT public.is_link_account())
              OR o.observations && ARRAY[(SELECT public.link_observation())]::text[])
-        AND (public.dr_browse_tag() IS NULL
-             OR ((SELECT NOT public.is_link_account())
-                 AND public.dr_browse_tag() = ANY ((SELECT public.dr_visible_tags())::text[])))
       ))
     GROUP BY l.object_id, l.line, spec.w
     -- the key's own window, on the aggregate the filter tested
@@ -2255,6 +1280,7 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.object_line_columns(JSONB, BOOLEAN, TEXT[], BOOLEAN) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.object_line_columns(JSONB, BOOLEAN, TEXT[], BOOLEAN) TO service_role;
+REVOKE ALL ON FUNCTION public.object_line_columns(JSONB, BOOLEAN, TEXT[], BOOLEAN) FROM PUBLIC, anon;
 
 CREATE OR REPLACE FUNCTION public.object_band_columns(
   p_bands JSONB,
@@ -2271,8 +1297,8 @@ AS $$
   FROM (
     SELECT b.object_id, b.band, min(b.mag) AS mag, max(b.snr) AS snr
     FROM jsonb_each(CASE WHEN jsonb_typeof(p_bands) = 'object' THEN p_bands ELSE '{}'::jsonb END) spec(band, w)
-    JOIN public.cat_photometry b ON b.band = spec.band
-    JOIN public.cat_objects o ON o.id = b.object_id
+    JOIN public.photometry b ON b.band = spec.band
+    JOIN public.objects o ON o.id = b.object_id
     WHERE b.object_id IS NOT NULL
       AND o.programs && p_program_slugs
       AND (p_include_unpublished OR o.has_published_spectrum)
@@ -2283,9 +1309,6 @@ AS $$
         AND (o.is_active OR (SELECT public.is_admin()))
         AND ((SELECT NOT public.is_link_account())
              OR o.observations && ARRAY[(SELECT public.link_observation())]::text[])
-        AND (public.dr_browse_tag() IS NULL
-             OR ((SELECT NOT public.is_link_account())
-                 AND public.dr_browse_tag() = ANY ((SELECT public.dr_visible_tags())::text[])))
       ))
     GROUP BY b.object_id, b.band, spec.w
     -- the key's own window, on the aggregates the filter tested (no bound is
@@ -2300,6 +1323,7 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.object_band_columns(JSONB, TEXT[], BOOLEAN) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.object_band_columns(JSONB, TEXT[], BOOLEAN) TO service_role;
+REVOKE ALL ON FUNCTION public.object_band_columns(JSONB, TEXT[], BOOLEAN) FROM PUBLIC, anon;
 
 -- The sort keys 'line_snr:<line>' / 'band_mag:<band>' / 'band_snr:<band>'
 -- (phase 3c): the key after the colon, when the prefix is one of the three
@@ -2313,6 +1337,8 @@ AS $$
     WHEN (p_sort_column LIKE 'band_mag:%' OR p_sort_column LIKE 'band_snr:%') AND jsonb_typeof(p_band_columns) = 'object' AND p_band_columns ? split_part(p_sort_column, ':', 2) THEN split_part(p_sort_column, ':', 2)
   END;
 $$;
+
+REVOKE ALL ON FUNCTION public.measurement_sort_key(TEXT, JSONB, JSONB) FROM PUBLIC, anon;
 
 
 
@@ -2366,7 +1392,7 @@ AS $$
 BEGIN
   RETURN QUERY
   SELECT DISTINCT t.object_id
-  FROM public.cat_targets t
+  FROM public.targets t
   WHERE t.object_id IS NOT NULL
     AND t.program_slug = ANY(p_program_slugs)
     AND (p_include_unpublished OR t.has_published_spectrum)
@@ -2597,7 +1623,6 @@ SET plan_cache_mode = 'force_custom_plan'
 SET statement_timeout = '120s'
 AS $$
 BEGIN
-  PERFORM public.dr_assert_live();  -- live-only (P6b-2)
   RETURN QUERY
   -- matched is MATERIALIZED so the three aggregate CTEs below each see the
   -- same ~p_limit-row set without re-evaluating the WHERE/ORDER/LIMIT.
@@ -2911,7 +1936,6 @@ RETURNS TABLE(stream TEXT, row_ids BIGINT[])
 LANGUAGE sql STABLE
 SET search_path = public, pg_catalog
 AS $$
-  SELECT public.dr_assert_live();  -- live-only (P6b-2)
   SELECT d.stream, array_agg(DISTINCT d.row_id ORDER BY d.row_id)
   FROM public.sync_deletions d
   WHERE d.deleted_at > p_since
@@ -2966,7 +1990,6 @@ SET plan_cache_mode = 'force_custom_plan'
 SET statement_timeout = '120s'
 AS $$
 BEGIN
-  PERFORM public.dr_assert_live();  -- live-only (P6b-2)
   RETURN QUERY
   WITH matched AS MATERIALIZED (
     SELECT s.id, s.spectrum_id, s.target_id, o.object_id AS object_id,
@@ -3680,7 +2703,6 @@ SET plan_cache_mode = 'force_custom_plan'
 SET statement_timeout = '120s'
 AS $$
 BEGIN
-  PERFORM public.dr_assert_live();  -- live-only (P6b-2)
   RETURN QUERY
   WITH matched AS (
     SELECT op.id, o.object_id, op.field, op.catalog_name, op.catalog_id,
@@ -3788,7 +2810,6 @@ SET plan_cache_mode = 'force_custom_plan'
 SET statement_timeout = '120s'
 AS $$
 BEGIN
-  PERFORM public.dr_assert_live();  -- live-only (P6b-2)
   RETURN QUERY
   WITH matched AS (
     SELECT f.spectrum_id, f.target_id, f.grating, f.program_slug, f.observation,
@@ -3914,7 +2935,6 @@ RETURNS JSONB
 LANGUAGE plpgsql STABLE
 AS $$
 BEGIN
-  PERFORM public.dr_assert_live();  -- live-only (P6b-2)
   RETURN COALESCE(
     (SELECT jsonb_agg(jsonb_build_object(
       'id', ol.id,
@@ -4212,7 +3232,7 @@ BEGIN
       s.file_size,
       -- the spectrum's S/N in the filtered line (sort key + 'Line S/N' column)
       CASE WHEN p_line IS NOT NULL THEN
-        (SELECT __l.snr FROM public.cat_lines __l WHERE __l.spectrum_id = s.id AND __l.line = p_line)
+        (SELECT __l.snr FROM public.lines __l WHERE __l.spectrum_id = s.id AND __l.line = p_line)
       END AS line_snr,
       -- the parent object's magnitude and S/N in the filtered band (sort keys
       -- + 'Mag' / 'Band S/N' columns). Object-level: photometry belongs to the
@@ -4223,9 +3243,9 @@ BEGIN
       CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN
         (SELECT jsonb_object_agg(__l.line, jsonb_build_object('snr', __l.snr, 'flux', __l.flux))
          FROM jsonb_each(p_line_columns) __spec(line, w)
-         JOIN public.cat_lines __l ON __l.spectrum_id = s.id AND __l.line = __spec.line
+         JOIN public.lines __l ON __l.spectrum_id = s.id AND __l.line = __spec.line
          -- the stale gate the object-level columns apply (the fit's stored flag)
-         JOIN public.cat_line_fits __f ON __f.spectrum_id = s.id
+         JOIN public.line_fits __f ON __f.spectrum_id = s.id
          WHERE (COALESCE(p_line_include_stale, false) OR NOT __f.stale_redshift)
            AND ((__spec.w ->> 'snr_min') IS NULL OR __l.snr >= (__spec.w ->> 'snr_min')::double precision)
            AND ((__spec.w ->> 'snr_max') IS NULL OR __l.snr <= (__spec.w ->> 'snr_max')::double precision))
@@ -4240,9 +3260,9 @@ BEGIN
           )))
         ELSE NULL
       END AS distance
-    FROM public.cat_targets t
-    JOIN public.cat_spectra s ON s.target_id = t.target_id
-    LEFT JOIN public.cat_objects o ON o.id = t.object_id
+    FROM public.targets t
+    JOIN public.spectra s ON s.target_id = t.target_id
+    LEFT JOIN public.objects o ON o.id = t.object_id
     -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
     LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = t.object_id
     LEFT JOIN public.object_band_columns(p_band_columns, p_program_slugs, p_include_unpublished) bc ON bc.object_id = t.object_id
@@ -4281,7 +3301,7 @@ BEGIN
             SELECT olm.object_id FROM object_list_members olm WHERE olm.list_id = ANY(p_list_ids) AND olm.object_id IS NOT NULL
         )))
       )
-      AND (p_search IS NULL OR s.id IN (SELECT __s.id FROM public.cat_spectra __s WHERE __s.search_text ILIKE '%' || p_search || '%'))
+      AND (p_search IS NULL OR s.id IN (SELECT __s.id FROM public.spectra __s WHERE __s.search_text ILIKE '%' || p_search || '%'))
       AND (
         p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -4474,7 +3494,7 @@ BEGIN
   LEFT JOIN programs pr ON pr.slug = r.program_slug
   -- Thumbnails only for the page, only when asked (constant-false join
   -- condition otherwise, which the planner drops).
-  LEFT JOIN public.cat_spectra sth ON p_include_thumbnails AND sth.id = r.spectrum_pk
+  LEFT JOIN public.spectra sth ON p_include_thumbnails AND sth.id = r.spectrum_pk
   -- Drop the has_more overflow row.
   WHERE r.row_num <= p_page_size;
 END;
@@ -4700,7 +3720,7 @@ BEGIN
   -- caller doesn't already know the total for this filter set (#501).
   IF p_include_count THEN
     SELECT COUNT(*) INTO v_total_count
-    FROM public.cat_objects o
+    FROM public.objects o
     WHERE
       -- Access control: object must have at least one accessible program
       o.programs && v_filtered_program_slugs
@@ -4742,7 +3762,7 @@ BEGIN
       AND (p_line IS NULL OR p_measurements_display_only OR o.id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR p_measurements_display_only OR o.id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.id = ANY(p_object_ids))
-      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.cat_objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
+      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
       AND (
         p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -4807,7 +3827,7 @@ BEGIN
             )
           UNION
           SELECT t.object_id FROM comments c
-          JOIN public.cat_targets t ON t.id = c.target_id
+          JOIN public.targets t ON t.id = c.target_id
           WHERE c.target_id IS NOT NULL
             AND c.is_deleted = false
             AND c.content ILIKE '%' || p_comment_search || '%'
@@ -4872,7 +3892,7 @@ BEGIN
           )))
         ELSE NULL
       END AS distance
-    FROM public.cat_objects o
+    FROM public.objects o
     -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
     LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = o.id
     -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
@@ -4918,7 +3938,7 @@ BEGIN
       AND (p_line IS NULL OR p_measurements_display_only OR o.id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR p_measurements_display_only OR o.id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.id = ANY(p_object_ids))
-      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.cat_objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
+      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
       AND (
         p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -4978,7 +3998,7 @@ BEGIN
             )
           UNION
           SELECT t.object_id FROM comments c
-          JOIN public.cat_targets t ON t.id = c.target_id
+          JOIN public.targets t ON t.id = c.target_id
           WHERE c.target_id IS NOT NULL
             AND c.is_deleted = false
             AND c.content ILIKE '%' || p_comment_search || '%'
@@ -5115,7 +4135,7 @@ BEGIN
               'redshift_auto', t.redshift_auto
             ) ORDER BY t.target_id
           )
-          FROM public.cat_targets t
+          FROM public.targets t
           WHERE t.object_id = fo.id
             AND t.program_slug = ANY(p_program_slugs)
             -- Same publication gate as object_scoped_aggregates: the RPC is
@@ -5195,9 +4215,9 @@ GRANT EXECUTE ON FUNCTION public.get_filtered_objects_paginated TO service_role;
 -- from the whitelist, never from the tree. Executed SECURITY INVOKER, so RLS
 -- gates every table it touches exactly as a direct query would, and the text
 -- it produces is the SQL a scientist could run against the same tables in
--- psql ("copy as SQL" in the portal shows it). The live catalog is read from
--- the base tables (the cat_* UNION ALL views cost 7x on the EXISTS shape); a
--- browsed release (dr_browse_tag()) is read through the cat_* views.
+-- psql ("copy as SQL" in the portal shows it). It reads the base tables. A
+-- release is queried by the same compiler against its own schema
+-- (release_query, 'rel:<schema>').
 --
 -- The two list RPCs keep their row shapes: catalog_match_ids() selects the
 -- matching root ids, and catalog_query_objects / catalog_query_spectra hand
@@ -5277,7 +4297,7 @@ $$;
 COMMENT ON FUNCTION public.catalog_query_whitelist() IS 'The tables, columns and value types a predicate tree may name (Catalog Read Model phase 3). The only source of identifiers in the compiled SQL; mirrored by the portal''s leaf catalogue.';
 
 -- How a child table correlates with its parent, by (parent, child). Templates
--- name tables as {T:name} (rendered live or cat_* per the browsed release),
+-- name tables as {T:name} (rendered as the live table or a release schema's),
 -- the child alias as {c} and the parent alias as {p}; helper joins take the
 -- child alias plus a suffix. The parent key is always on the parent alias.
 CREATE OR REPLACE FUNCTION public.catalog_query_correlations()
@@ -5408,7 +4428,7 @@ DECLARE
   v_slugs text;
   v_unpub text;
   v_viewer text;
-  v_t text := CASE WHEN p_catalog = 'dr' THEN 'public.cat_' ELSE 'public.' END;
+  v_t text := 'public.';      -- scopes are applied to the live catalog only (a release schema has none)
   v_spec text;
   v_obj text;
 BEGIN
@@ -5438,7 +4458,7 @@ $$;
 REVOKE ALL ON FUNCTION public.catalog_query_scope_sql(text, text, text, jsonb) FROM PUBLIC, anon;
 
 -- One node, evaluated against table p_table under alias p_alias. p_catalog is
--- 'live', 'dr' or 'rel:<schema>' (which table names the {T:...} tokens render
+-- 'live' or 'rel:<schema>' (which table names the {T:...} tokens render
 -- to; a release schema also brings its own whitelist and correlations); p_depth
 -- bounds nesting, p_idx is the node's index among its siblings (aliases are
 -- x<depth>_<idx>: unique within a scope, and each nesting level is its own
@@ -5537,15 +4557,10 @@ BEGIN
     END IF;
     v_alias := format('x%s_%s', p_depth, p_idx);
     v_tmpl := replace(replace(v_tmpl, '{c}', v_alias), '{p}', p_alias);
-    -- table tokens: live base tables, or the cat_* views of the browsed
-    -- release (lists are never frozen: object_list_members stays live)
+    -- table tokens: the live base tables, or the tables of a release schema
     v_tmpl := regexp_replace(v_tmpl, '\{T:([a-z_]+)\}',
-                CASE WHEN p_catalog = 'dr' THEN 'public.cat_\1'
-                     WHEN p_catalog LIKE 'rel:%' THEN format('%I', substr(p_catalog, 5)) || '.\1'
+                CASE WHEN p_catalog LIKE 'rel:%' THEN format('%I', substr(p_catalog, 5)) || '.\1'
                      ELSE 'public.\1' END, 'g');
-    IF p_catalog = 'dr' THEN
-      v_tmpl := replace(v_tmpl, 'public.cat_object_list_members', 'public.object_list_members');
-    END IF;
     v_where := '';
     IF p_node ? 'where' THEN
       child := p_node -> 'where';
@@ -5648,7 +4663,7 @@ END;
 $$;
 
 -- The compiled WHERE predicate of a tree over root table p_root, aliased r,
--- for the catalog the caller is browsing. What the portal shows under
+-- for the live catalog. What the portal shows under
 -- "copy as SQL".
 CREATE OR REPLACE FUNCTION public.catalog_tree_sql(
   p_tree jsonb, p_root text DEFAULT 'objects',
@@ -5660,7 +4675,6 @@ AS $$
 DECLARE
   v_scope jsonb := CASE WHEN p_program_slugs IS NULL THEN NULL
                         ELSE jsonb_build_object('slugs', to_jsonb(p_program_slugs), 'unpub', COALESCE(p_include_unpublished, false), 'viewer', p_viewer_id) END;
-  v_catalog text := CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END;
 BEGIN
   IF p_root NOT IN ('objects', 'spectra', 'targets') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: root must be objects, spectra or targets, not %s', p_root);
@@ -5677,8 +4691,8 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: unknown tree version %s', p_tree ->> 'v');
   END IF;
   -- the root's own scope, then the tree (each exists child carries its own)
-  RETURN public.catalog_query_node_sql(CASE WHEN p_tree ? 'and' OR p_tree ? 'or' THEN p_tree - 'v' ELSE p_tree END, p_root, 'r', v_catalog, 0, 1, v_scope)
-         || public.catalog_query_scope_sql(p_root, 'r', v_catalog, v_scope);
+  RETURN public.catalog_query_node_sql(CASE WHEN p_tree ? 'and' OR p_tree ? 'or' THEN p_tree - 'v' ELSE p_tree END, p_root, 'r', 'live', 0, 1, v_scope)
+         || public.catalog_query_scope_sql(p_root, 'r', 'live', v_scope);
 EXCEPTION
   -- a value that passed the shape check but not its cast (a timestamp that
   -- is not one, a "not" that is not a boolean) is the caller's error too:
@@ -5701,7 +4715,7 @@ REVOKE ALL ON FUNCTION public.catalog_query_array_literal(jsonb, text) FROM PUBL
 REVOKE ALL ON FUNCTION public.catalog_query_node_sql(jsonb, text, text, text, integer, integer, jsonb) FROM PUBLIC, anon;
 
 -- The ids of the root rows a tree selects, under the caller's RLS, from the
--- live tables or the browsed release. SECURITY INVOKER on purpose: this is
+-- live tables. SECURITY INVOKER on purpose: this is
 -- the query a scientist could type, and it must see what they see.
 CREATE OR REPLACE FUNCTION public.catalog_match_ids(
   p_root text, p_tree jsonb,
@@ -5717,7 +4731,7 @@ DECLARE
   v_ids integer[];
 BEGIN
   v_pred := public.catalog_tree_sql(p_tree, p_root, p_program_slugs, p_include_unpublished, p_viewer_id);
-  v_from := CASE WHEN public.dr_browse_tag() IS NULL THEN 'public.' || p_root ELSE 'public.cat_' || p_root END;
+  v_from := 'public.' || p_root;
   EXECUTE format('SELECT COALESCE(array_agg(r.id), ''{}''::integer[]) FROM %s r WHERE %s', v_from, v_pred) INTO v_ids;
   RETURN v_ids;
 EXCEPTION
@@ -5730,7 +4744,7 @@ EXCEPTION
 END;
 $$;
 
-COMMENT ON FUNCTION public.catalog_match_ids(text, jsonb, text[], boolean, uuid) IS 'The ids of the objects / spectra / targets a predicate tree selects (Catalog Read Model phase 3), evaluated under the caller''s RLS against the live tables or the browsed release, plus the explicit scope (p_program_slugs / p_include_unpublished / p_viewer_id) a service-role caller must pass. Feeds the list RPCs'' p_object_ids / p_spectrum_ids.';
+COMMENT ON FUNCTION public.catalog_match_ids(text, jsonb, text[], boolean, uuid) IS 'The ids of the objects / spectra / targets a predicate tree selects (Catalog Read Model phase 3), evaluated under the caller''s RLS against the live tables, plus the explicit scope (p_program_slugs / p_include_unpublished / p_viewer_id) a service-role caller must pass. Feeds the list RPCs'' p_object_ids / p_spectrum_ids.';
 REVOKE ALL ON FUNCTION public.catalog_match_ids(text, jsonb, text[], boolean, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.catalog_match_ids(text, jsonb, text[], boolean, uuid) TO authenticated, service_role;
 
@@ -5884,7 +4898,7 @@ BEGIN
   END IF;
 
   v_pred := public.catalog_tree_sql(p_tree, 'objects', p_program_slugs, p_include_unpublished, p_viewer_id);
-  v_from := CASE WHEN public.dr_browse_tag() IS NULL THEN 'public.objects' ELSE 'public.cat_objects' END;
+  v_from := 'public.objects';
   v_sort_is_text := v_sort IN ('object_id', 'field');
   -- the sort key: a fixed expression per whitelisted column, never caller text
   v_key := CASE v_sort
@@ -5913,7 +4927,7 @@ BEGIN
             AND ($8 = 'everyone' OR ($8 = 'just_me' AND c.user_id = $9))
           UNION
           SELECT t.object_id FROM public.comments c
-          JOIN public.cat_targets t ON t.id = c.target_id
+          JOIN public.targets t ON t.id = c.target_id
           WHERE c.target_id IS NOT NULL AND c.is_deleted = false
             AND c.content ILIKE '%%' || $5 || '%%'
             AND ($8 = 'everyone' OR ($8 = 'just_me' AND c.user_id = $9))))
@@ -5990,7 +5004,7 @@ BEGIN
         (SELECT jsonb_agg(jsonb_build_object(
             'target_id', t.target_id, 'program_slug', t.program_slug,
             'observation', t.observation, 'redshift_auto', t.redshift_auto) ORDER BY t.target_id)
-         FROM public.cat_targets t
+         FROM public.targets t
          WHERE t.object_id = o.id
            AND t.program_slug = ANY(p_program_slugs)
            AND (p_include_unpublished OR t.has_published_spectrum)),
@@ -6010,18 +5024,18 @@ BEGIN
     (array_agg(o.object_id) FILTER (WHERE p.ord = v_size))[1]
   INTO v_targets, v_last_object
   FROM unnest(v_page_ids) WITH ORDINALITY AS p(id, ord)
-  CROSS JOIN LATERAL (SELECT * FROM public.cat_objects x WHERE x.id = p.id LIMIT 1) o
+  CROSS JOIN LATERAL (SELECT * FROM public.objects x WHERE x.id = p.id LIMIT 1) o
   LEFT JOIN LATERAL public.object_scoped_aggregates(o.id, p_program_slugs, p_include_unpublished) sa ON true
   -- 'Line S/N': the best S/N over the object's fits of p_line
   LEFT JOIN LATERAL (
     SELECT max(l.snr) AS snr
-    FROM public.cat_lines l
+    FROM public.lines l
     CROSS JOIN LATERAL (
       SELECT f.program_slug, f.stale_redshift
-      FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+      FROM public.line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
     ) f
     CROSS JOIN LATERAL (
-      SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+      SELECT s.deploy_status FROM public.spectra s WHERE s.id = l.spectrum_id LIMIT 1
     ) s
     WHERE p_line IS NOT NULL
       AND l.object_id = o.id AND l.line = p_line AND l.snr IS NOT NULL
@@ -6034,7 +5048,7 @@ BEGIN
   -- Mag / Band S/N: min magnitude and max S/N over the object's matches in p_band
   LEFT JOIN LATERAL (
     SELECT min(b.mag) AS mag, max(b.snr) AS snr
-    FROM public.cat_photometry b
+    FROM public.photometry b
     WHERE p_band IS NOT NULL AND b.object_id = o.id AND b.band = p_band
     HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
        AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
@@ -6048,13 +5062,13 @@ BEGIN
       SELECT spec.line, max(l.snr) AS snr,
              (array_agg(l.flux ORDER BY l.snr DESC NULLS LAST))[1] AS flux
       FROM jsonb_each(CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN p_line_columns ELSE '{}'::jsonb END) spec(line, w)
-      JOIN public.cat_lines l ON l.object_id = o.id AND l.line = spec.line
+      JOIN public.lines l ON l.object_id = o.id AND l.line = spec.line
       CROSS JOIN LATERAL (
         SELECT f.program_slug, f.stale_redshift
-        FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+        FROM public.line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
       ) f
       CROSS JOIN LATERAL (
-        SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+        SELECT s.deploy_status FROM public.spectra s WHERE s.id = l.spectrum_id LIMIT 1
       ) s
       WHERE l.snr IS NOT NULL
         AND f.program_slug = ANY(p_program_slugs)
@@ -6070,7 +5084,7 @@ BEGIN
     FROM (
       SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
       FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
-      JOIN public.cat_photometry b ON b.object_id = o.id AND b.band = spec.band
+      JOIN public.photometry b ON b.object_id = o.id AND b.band = spec.band
       GROUP BY spec.band, spec.w
       HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
          AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
@@ -6239,7 +5253,7 @@ BEGIN
   END IF;
 
   v_pred := public.catalog_tree_sql(p_tree, 'spectra', p_program_slugs, p_include_unpublished, p_viewer_id);
-  v_from := CASE WHEN public.dr_browse_tag() IS NULL THEN 'public.spectra' ELSE 'public.cat_spectra' END;
+  v_from := 'public.spectra';
   v_sort_is_text := v_sort IN ('target_id', 'spectrum_id', 'field', 'observation', 'program_slug', 'grating');
   -- the sort key: a fixed expression per whitelisted column, never caller text
   v_key := CASE v_sort
@@ -6258,8 +5272,8 @@ BEGIN
       SELECT r.id, t.target_id, r.grating, r.spectrum_id,
              %s AS sort_text, %s AS sort_num
       FROM %s r
-      JOIN public.cat_targets t ON t.target_id = r.target_id
-      LEFT JOIN public.cat_objects o ON o.id = t.object_id
+      JOIN public.targets t ON t.target_id = r.target_id
+      LEFT JOIN public.objects o ON o.id = t.object_id
       WHERE t.program_slug = ANY($1)
         AND (o.id IS NULL OR o.is_active = true)
         AND ($2 OR r.deploy_status = 'published')
@@ -6320,14 +5334,14 @@ BEGIN
       'max_snr', t.max_snr,
       'max_exposure_time', t.max_exposure_time,
       'line_snr', CASE WHEN p_line IS NOT NULL THEN
-        (SELECT __l.snr FROM public.cat_lines __l WHERE __l.spectrum_id = s.id AND __l.line = p_line) END,
+        (SELECT __l.snr FROM public.lines __l WHERE __l.spectrum_id = s.id AND __l.line = p_line) END,
       'band_mag', bv.mag,
       'band_snr', bv.snr,
       'line_columns', CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN
         (SELECT jsonb_object_agg(__l.line, jsonb_build_object('snr', __l.snr, 'flux', __l.flux))
          FROM jsonb_each(p_line_columns) __spec(line, w)
-         JOIN public.cat_lines __l ON __l.spectrum_id = s.id AND __l.line = __spec.line
-         JOIN public.cat_line_fits __f ON __f.spectrum_id = s.id
+         JOIN public.lines __l ON __l.spectrum_id = s.id AND __l.line = __spec.line
+         JOIN public.line_fits __f ON __f.spectrum_id = s.id
          WHERE (COALESCE(p_line_include_stale, false) OR NOT __f.stale_redshift)
            AND ((__spec.w ->> 'snr_min') IS NULL OR __l.snr >= (__spec.w ->> 'snr_min')::double precision)
            AND ((__spec.w ->> 'snr_max') IS NULL OR __l.snr <= (__spec.w ->> 'snr_max')::double precision)) END,
@@ -6359,15 +5373,15 @@ BEGIN
           (array_agg(s.spectrum_id) FILTER (WHERE p.ord = v_size))[1]]
   INTO v_targets, v_tiebreak
   FROM unnest(v_page_ids) WITH ORDINALITY AS p(id, ord)
-  CROSS JOIN LATERAL (SELECT * FROM public.cat_spectra x WHERE x.id = p.id LIMIT 1) s
-  CROSS JOIN LATERAL (SELECT * FROM public.cat_targets x WHERE x.target_id = s.target_id LIMIT 1) t
-  LEFT JOIN LATERAL (SELECT * FROM public.cat_objects x WHERE x.id = t.object_id LIMIT 1) o ON true
+  CROSS JOIN LATERAL (SELECT * FROM public.spectra x WHERE x.id = p.id LIMIT 1) s
+  CROSS JOIN LATERAL (SELECT * FROM public.targets x WHERE x.target_id = s.target_id LIMIT 1) t
+  LEFT JOIN LATERAL (SELECT * FROM public.objects x WHERE x.id = t.object_id LIMIT 1) o ON true
   LEFT JOIN public.programs pr ON pr.slug = t.program_slug
   -- the parent object's band values and map (object_band_values /
   -- object_band_columns' windows, on the row's object)
   LEFT JOIN LATERAL (
     SELECT min(b.mag) AS mag, max(b.snr) AS snr
-    FROM public.cat_photometry b
+    FROM public.photometry b
     WHERE p_band IS NOT NULL AND b.object_id = t.object_id AND b.band = p_band
     HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
        AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
@@ -6379,7 +5393,7 @@ BEGIN
     FROM (
       SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
       FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
-      JOIN public.cat_photometry b ON b.object_id = t.object_id AND b.band = spec.band
+      JOIN public.photometry b ON b.object_id = t.object_id AND b.band = spec.band
       GROUP BY spec.band, spec.w
       HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
          AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
@@ -6576,7 +5590,7 @@ BEGIN
 
   RETURN QUERY
   SELECT o.object_id
-  FROM public.cat_objects o
+  FROM public.objects o
   -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
   LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = o.id
   -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
@@ -6622,7 +5636,7 @@ BEGIN
     AND (p_line IS NULL OR o.id = ANY(v_line_object_ids))
     AND (p_band IS NULL OR o.id = ANY(v_band_object_ids))
     AND (p_object_ids IS NULL OR o.id = ANY(p_object_ids))
-    AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.cat_objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
+    AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
     AND (
       p_inspected_only IS NULL
       OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -6679,7 +5693,7 @@ BEGIN
           )
         UNION
         SELECT t.object_id FROM comments c
-        JOIN public.cat_targets t ON t.id = c.target_id
+        JOIN public.targets t ON t.id = c.target_id
         WHERE c.target_id IS NOT NULL
           AND c.is_deleted = false
           AND c.content ILIKE '%' || p_comment_search || '%'
@@ -6968,7 +5982,7 @@ BEGIN
           WHEN p_sort_column LIKE 'band_snr:%' THEN (bc.band_columns -> split_part(p_sort_column, ':', 2) ->> 'snr')::double precision
         END
       END AS sort_num
-    FROM public.cat_objects o
+    FROM public.objects o
     -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
     LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = o.id
     -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
@@ -7014,7 +6028,7 @@ BEGIN
       AND (p_line IS NULL OR o.id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR o.id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.id = ANY(p_object_ids))
-      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.cat_objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
+      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
       AND (p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
         OR (p_inspected_only = FALSE AND o.redshift_quality = 0))
@@ -7070,7 +6084,7 @@ BEGIN
             )
           UNION
           SELECT t.object_id FROM comments c
-          JOIN public.cat_targets t ON t.id = c.target_id
+          JOIN public.targets t ON t.id = c.target_id
           WHERE c.target_id IS NOT NULL
             AND c.is_deleted = false
             AND c.content ILIKE '%' || p_comment_search || '%'
@@ -7270,8 +6284,8 @@ BEGIN
   RETURN QUERY
   -- Page first, pinned (#619 plan shape, see object_line_values): drive from
   -- spectra in id order (or from v_drive_ids) and reach the target and object
-  -- through LIMIT 1 lookups on their unique keys. Joining cat_targets /
-  -- cat_objects as sets let the planner, misled by the UNION ALL views'
+  -- through LIMIT 1 lookups on their unique keys. Joining targets /
+  -- objects as sets let the planner, misled by the UNION ALL views'
   -- missing statistics, rescan a materialized targets set once per spectrum:
   -- 104 s for PRISM z >= 6, 20 s a page for a line filter. The UNION ALL
   -- below runs one branch; the other is a one-time false filter.
@@ -7287,25 +6301,25 @@ BEGIN
     FROM (
       SELECT s.id, s.spectrum_id, s.target_id, s.grating, s.filter, s.redshift_auto,
              s.signal_to_noise, s.exposure_time, s.fits_path, s.dq_flags, s.deploy_status
-      FROM public.cat_spectra s
+      FROM public.spectra s
       WHERE v_drive_ids IS NULL AND (p_after_id IS NULL OR s.id > p_after_id)
       UNION ALL
       SELECT s.id, s.spectrum_id, s.target_id, s.grating, s.filter, s.redshift_auto,
              s.signal_to_noise, s.exposure_time, s.fits_path, s.dq_flags, s.deploy_status
       FROM unnest(v_drive_ids) AS m(id)
       CROSS JOIN LATERAL (
-        SELECT s.* FROM public.cat_spectra s WHERE s.id = m.id LIMIT 1
+        SELECT s.* FROM public.spectra s WHERE s.id = m.id LIMIT 1
       ) s
       WHERE v_drive_ids IS NOT NULL AND (p_after_id IS NULL OR m.id > p_after_id)
     ) s
     CROSS JOIN LATERAL (
       SELECT t.id, t.target_id, t.object_id, t.field, t.observation, t.ra, t.dec, t.program_slug
-      FROM public.cat_targets t WHERE t.target_id = s.target_id LIMIT 1
+      FROM public.targets t WHERE t.target_id = s.target_id LIMIT 1
     ) t
     LEFT JOIN LATERAL (
       SELECT o.id, o.is_active, o.redshift, o.redshift_quality, o.last_inspected_at,
              o.last_inspected_by, o.needs_review, o.has_photometry
-      FROM public.cat_objects o WHERE o.id = t.object_id LIMIT 1
+      FROM public.objects o WHERE o.id = t.object_id LIMIT 1
     ) o ON true
     WHERE t.program_slug = ANY(v_filtered_program_slugs)
       AND (o.id IS NULL OR o.is_active = true)
@@ -7336,7 +6350,7 @@ BEGIN
             SELECT olm.object_id FROM object_list_members olm WHERE olm.list_id = ANY(p_list_ids) AND olm.object_id IS NOT NULL
         )))
       )
-      AND (p_search IS NULL OR s.id IN (SELECT __s.id FROM public.cat_spectra __s WHERE __s.search_text ILIKE '%' || p_search || '%'))
+      AND (p_search IS NULL OR s.id IN (SELECT __s.id FROM public.spectra __s WHERE __s.search_text ILIKE '%' || p_search || '%'))
       AND (p_inspected_only IS NULL OR (p_inspected_only = TRUE AND o.redshift_quality > 0) OR (p_inspected_only = FALSE AND COALESCE(o.redshift_quality, 0) = 0))
       AND (p_needs_review IS NULL
         -- P3: the maintained badge flag (docs/design-needs-review.md), indexed
@@ -7365,15 +6379,15 @@ BEGIN
     pr.program_name, p.last_inspected_at, p.last_inspected_by,
     p.distance, p.dq_flags, vl.lists,
     CASE WHEN p_line IS NOT NULL THEN
-      (SELECT __l.snr FROM public.cat_lines __l WHERE __l.spectrum_id = p.id AND __l.line = p_line)
+      (SELECT __l.snr FROM public.lines __l WHERE __l.spectrum_id = p.id AND __l.line = p_line)
     END AS line_snr,
     bv.mag AS band_mag, bv.snr AS band_snr,
     CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN
       (SELECT jsonb_object_agg(__l.line, jsonb_build_object('snr', __l.snr, 'flux', __l.flux))
        FROM jsonb_each(p_line_columns) __spec(line, w)
-       JOIN public.cat_lines __l ON __l.spectrum_id = p.id AND __l.line = __spec.line
+       JOIN public.lines __l ON __l.spectrum_id = p.id AND __l.line = __spec.line
        -- the stale gate the object-level columns apply (the fit's stored flag)
-       JOIN public.cat_line_fits __f ON __f.spectrum_id = p.id
+       JOIN public.line_fits __f ON __f.spectrum_id = p.id
        WHERE (COALESCE(p_line_include_stale, false) OR NOT __f.stale_redshift)
          AND ((__spec.w ->> 'snr_min') IS NULL OR __l.snr >= (__spec.w ->> 'snr_min')::double precision)
          AND ((__spec.w ->> 'snr_max') IS NULL OR __l.snr <= (__spec.w ->> 'snr_max')::double precision))
@@ -7395,7 +6409,7 @@ BEGIN
   -- object_band_values' HAVING on the same aggregates.
   LEFT JOIN LATERAL (
     SELECT min(b.mag) AS mag, max(b.snr) AS snr
-    FROM public.cat_photometry b
+    FROM public.photometry b
     WHERE p_band IS NOT NULL AND b.object_id = p.object_id AND b.band = p_band
     HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
        AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
@@ -7407,7 +6421,7 @@ BEGIN
     FROM (
       SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
       FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
-      JOIN public.cat_photometry b ON b.object_id = p.object_id AND b.band = spec.band
+      JOIN public.photometry b ON b.object_id = p.object_id AND b.band = spec.band
       GROUP BY spec.band, spec.w
       HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
          AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
@@ -7613,7 +6627,7 @@ BEGIN
         2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(o.dec - p_coord_dec) / 2), 2) + COS(RADIANS(p_coord_dec)) * COS(RADIANS(o.dec)) * POWER(SIN(RADIANS(o.ra - p_coord_ra) / 2), 2))))
       ELSE NULL END AS distance,
       o.has_photometry, o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi
-    FROM public.cat_objects o
+    FROM public.objects o
     WHERE o.programs && v_filtered_program_slugs
       AND (p_after_object_id IS NULL OR o.object_id > p_after_object_id)
       AND o.is_active = true
@@ -7643,7 +6657,7 @@ BEGIN
       AND (p_line IS NULL OR o.id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR o.id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.id = ANY(p_object_ids))
-      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.cat_objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
+      AND (p_search IS NULL OR o.id IN (SELECT __o.id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
       AND (p_inspected_only IS NULL OR (p_inspected_only = TRUE AND o.redshift_quality > 0) OR (p_inspected_only = FALSE AND o.redshift_quality = 0))
       AND (p_needs_review IS NULL
         -- P3: the maintained badge flag (docs/design-needs-review.md), indexed
@@ -7693,7 +6707,7 @@ BEGIN
             )
           UNION
           SELECT t.object_id FROM comments c
-          JOIN public.cat_targets t ON t.id = c.target_id
+          JOIN public.targets t ON t.id = c.target_id
           WHERE c.target_id IS NOT NULL
             AND c.is_deleted = false
             AND c.content ILIKE '%' || p_comment_search || '%'
@@ -7719,7 +6733,7 @@ BEGIN
   --
   -- The Line S/N and Mag lookups apply the scope of object_line_values /
   -- object_band_values: the explicit scope (p_program_slugs, published,
-  -- stale) here, and RLS on the cat_* views for the caller's access, which
+  -- stale) here, and the tables' RLS for the caller's access, which
   -- is the predicate those SECURITY DEFINER helpers copy as their gate 2. The
   -- windows are the same HAVING on the same aggregates, so a cell never
   -- shows a value outside the window that admitted the row.
@@ -7747,7 +6761,7 @@ BEGIN
   LEFT JOIN LATERAL public.object_scoped_aggregates(po.id, v_filtered_program_slugs, p_include_unpublished) sa ON true
   LEFT JOIN LATERAL (
     SELECT string_agg(t.target_id, ';' ORDER BY t.target_id) AS member_target_ids
-    FROM public.cat_targets t
+    FROM public.targets t
     WHERE t.object_id = po.id AND t.program_slug = ANY(v_filtered_program_slugs)
   ) mt ON true
   LEFT JOIN LATERAL (
@@ -7768,21 +6782,21 @@ BEGIN
                                 ELSE jsonb_build_object('wav', b.wav, 'wav_min', b.wav_min, 'wav_max', b.wav_max) END)
                       FILTER (WHERE b.band IS NOT NULL),
                       '{}'::jsonb)) AS photometry
-    FROM (SELECT op.id FROM public.cat_catalog_matches op
+    FROM (SELECT op.id FROM public.catalog_matches op
           WHERE op.object_id = po.id ORDER BY op.updated_at DESC LIMIT 1) m
-    LEFT JOIN public.cat_photometry b ON b.match_id = m.id
+    LEFT JOIN public.photometry b ON b.match_id = m.id
     GROUP BY m.id
   ) phot ON true
   -- 'Line S/N': the best S/N over the object's fits of p_line
   LEFT JOIN LATERAL (
     SELECT max(l.snr) AS snr
-    FROM public.cat_lines l
+    FROM public.lines l
     CROSS JOIN LATERAL (
       SELECT f.program_slug, f.stale_redshift
-      FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+      FROM public.line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
     ) f
     CROSS JOIN LATERAL (
-      SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+      SELECT s.deploy_status FROM public.spectra s WHERE s.id = l.spectrum_id LIMIT 1
     ) s
     WHERE p_line IS NOT NULL
       AND l.object_id = po.id AND l.line = p_line AND l.snr IS NOT NULL
@@ -7795,7 +6809,7 @@ BEGIN
   -- Mag / Band S/N: min magnitude and max S/N over the object's matches in p_band
   LEFT JOIN LATERAL (
     SELECT min(b.mag) AS mag, max(b.snr) AS snr
-    FROM public.cat_photometry b
+    FROM public.photometry b
     WHERE p_band IS NOT NULL AND b.object_id = po.id AND b.band = p_band
     HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
        AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
@@ -7809,13 +6823,13 @@ BEGIN
       SELECT spec.line, max(l.snr) AS snr,
              (array_agg(l.flux ORDER BY l.snr DESC NULLS LAST))[1] AS flux
       FROM jsonb_each(CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN p_line_columns ELSE '{}'::jsonb END) spec(line, w)
-      JOIN public.cat_lines l ON l.object_id = po.id AND l.line = spec.line
+      JOIN public.lines l ON l.object_id = po.id AND l.line = spec.line
       CROSS JOIN LATERAL (
         SELECT f.program_slug, f.stale_redshift
-        FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+        FROM public.line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
       ) f
       CROSS JOIN LATERAL (
-        SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+        SELECT s.deploy_status FROM public.spectra s WHERE s.id = l.spectrum_id LIMIT 1
       ) s
       WHERE l.snr IS NOT NULL
         AND f.program_slug = ANY(p_program_slugs)
@@ -7831,7 +6845,7 @@ BEGIN
     FROM (
       SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
       FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
-      JOIN public.cat_photometry b ON b.object_id = po.id AND b.band = spec.band
+      JOIN public.photometry b ON b.object_id = po.id AND b.band = spec.band
       GROUP BY spec.band, spec.w
       HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
          AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
@@ -7847,17 +6861,9 @@ GRANT EXECUTE ON FUNCTION public.get_csv_export_objects TO authenticated;
 
 
 -- =============================================================================
--- get_programs_overview (reads from mv_programs_overview; under a browsed
--- data release, the frozen rows — P6c-2)
+-- get_programs_overview (reads from mv_programs_overview)
 -- =============================================================================
--- Live: the matview, every program (the web filters by access). Under a
--- release (dr_browse_tag() set) the same columns are aggregated over
--- cat_targets / cat_spectra — the frozen rows RLS shows this caller — for the
--- programs the release holds targets of. Program metadata (programs) and the
--- JWST PIDs (observations) are the live config rows, as in
--- get_observations_overview; last_reduced_at is the release's newest spectrum
--- (no deployment record is frozen). Both WHERE clauses are one-time filters,
--- so the live call never touches the frozen tables.
+-- The matview, every program (the web filters by access).
 
 DROP FUNCTION IF EXISTS public.get_programs_overview();
 
@@ -7874,64 +6880,10 @@ AS $$
     mv.target_count, mv.gratings, mv.fields, mv.observations, mv.jwst_pids,
     mv.n_observations, mv.last_reduced_at
   FROM public.mv_programs_overview mv
-  WHERE public.dr_browse_tag() IS NULL
-  UNION ALL
-  SELECT p.slug, p.program_name, p.pi_name, p.description, p.is_public, p.cycle,
-    st.target_count,
-    COALESCE(st.gratings, ARRAY[]::text[]),
-    COALESCE(st.fields, ARRAY[]::text[]),
-    COALESCE(st.observations, ARRAY[]::text[]),
-    COALESCE(pids.jwst_pids, ARRAY[]::integer[]),
-    COALESCE(pids.n_observations, 0)::bigint,
-    st.last_reduced_at
-  FROM public.programs p
-  JOIN (
-    SELECT t.program_slug,
-      COUNT(DISTINCT t.target_id)::bigint AS target_count,
-      ARRAY_AGG(DISTINCT s.grating ORDER BY s.grating) FILTER (WHERE s.grating IS NOT NULL) AS gratings,
-      ARRAY_AGG(DISTINCT t.field ORDER BY t.field) AS fields,
-      ARRAY_AGG(DISTINCT t.observation ORDER BY t.observation) AS observations,
-      MAX(s.reduced_at) AS last_reduced_at
-    FROM public.cat_targets t
-    LEFT JOIN public.cat_spectra s ON s.target_id = t.target_id AND s.deploy_status = 'published'
-    GROUP BY t.program_slug
-  ) st ON st.program_slug = p.slug
-  LEFT JOIN (
-    SELECT o.program_slug,
-      ARRAY_AGG(DISTINCT o.jwst_program_id ORDER BY o.jwst_program_id) AS jwst_pids,
-      COUNT(*)::bigint AS n_observations
-    FROM public.observations o
-    WHERE o.name IN (SELECT t2.observation FROM public.cat_targets t2)
-    GROUP BY o.program_slug
-  ) pids ON pids.program_slug = p.slug
-  WHERE public.dr_browse_tag() IS NOT NULL
-  ORDER BY program_name;
+  ORDER BY mv.program_name;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_programs_overview TO authenticated;
-
-
--- =============================================================================
--- cat_program_slugs (P6c-2)
--- =============================================================================
--- The programs with a published spectrum visible to the caller: live, or the
--- browsed release's. `programs` itself has no frozen counterpart, so under a
--- release the program pickers (/api/filter-options, /api/v1/metadata)
--- intersect the viewer's accessible programs with this; the service role gets
--- every program of the release (its caller scopes by access).
-CREATE OR REPLACE FUNCTION public.cat_program_slugs()
-RETURNS text[]
-LANGUAGE sql STABLE
-SET search_path = public
-AS $$
-  SELECT COALESCE(ARRAY(
-    SELECT DISTINCT s.program_slug FROM public.cat_spectra s
-    WHERE s.deploy_status = 'published'
-    ORDER BY s.program_slug), '{}'::text[]);
-$$;
-
-REVOKE ALL ON FUNCTION public.cat_program_slugs() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.cat_program_slugs() TO authenticated, service_role;
 
 
 -- =============================================================================
@@ -8040,10 +6992,7 @@ DECLARE
   -- SECURITY DEFINER (admins; share links minted with include_drafts) keep
   -- the live aggregate; the published-only snapshot would drop their
   -- draft-only observations entirely.
-  -- (P6b-2) a browsed release never reads the matview: the live path
-  -- reads cat_spectra / cat_targets, which are the frozen rows then
-  v_live boolean := v_unpublished OR public.is_admin() OR public.link_sees_drafts()
-    OR public.dr_browse_tag() IS NOT NULL;
+  v_live boolean := v_unpublished OR public.is_admin() OR public.link_sees_drafts();
   -- What the live path may count, derived from the caller's authorization,
   -- never from the raw p_include_unpublished argument: a drafts link sees
   -- published + draft (policies: select_spectra_by_access /
@@ -8088,9 +7037,9 @@ BEGIN
       COUNT(DISTINCT t.target_id) AS target_count,
       COUNT(s.id) AS spectrum_count,
       COALESCE(SUM(s.file_size), 0)::bigint AS total_size_bytes
-    FROM public.cat_targets t
+    FROM public.targets t
     JOIN programs p ON p.slug = t.program_slug
-    LEFT JOIN public.cat_spectra s ON s.target_id = t.target_id
+    LEFT JOIN public.spectra s ON s.target_id = t.target_id
       -- Only the statuses this caller is authorized for.
       AND s.deploy_status = ANY(v_statuses)
     WHERE t.program_slug = ANY(v_slugs)
@@ -8100,29 +7049,24 @@ BEGIN
       -- in the authorized statuses is not counted unless the caller opted
       -- into unpublished data, where every target appears as before.
       AND (v_unpublished OR EXISTS (
-        SELECT 1 FROM public.cat_spectra sx
+        SELECT 1 FROM public.spectra sx
         WHERE sx.target_id = t.target_id AND sx.deploy_status = ANY(v_statuses)))
     GROUP BY t.observation, t.program_slug, p.program_name, t.field
   )
   SELECT s.observation, s.program_slug, s.program_name, s.field,
     s.target_count, s.spectrum_count, s.total_size_bytes,
     o.pointings,
-    COALESCE(full_dep.crds_context, frozen_dep.crds_context),
-    COALESCE(full_dep.cfpipe_version, frozen_dep.cfpipe_version),
-    COALESCE(full_dep.jwst_version, frozen_dep.jwst_version),
-    COALESCE(full_dep.reduced_at, frozen_dep.reduced_at), full_dep.deployed_at,
+    full_dep.crds_context,
+    full_dep.cfpipe_version,
+    full_dep.jwst_version,
+    full_dep.reduced_at, full_dep.deployed_at,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_username END,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_full_name END,
     COALESCE(patches.n_patches, 0)::integer AS n_patches_since_full,
     patches.last_patch_at
   FROM stats s
   LEFT JOIN observations o ON o.name = s.observation
-  -- Provenance: live, the newest full deployment. Under a browsed release
-  -- (P6b-2) deployments is live-only (a later deploy would label frozen
-  -- spectra with its versions), so the versions come from the release's own
-  -- spectra of the observation: the most common non-null value of each
-  -- field, the latest reduced_at; there is no frozen deployments record, so
-  -- deployed_at, the deployer and the patch counts are NULL / 0 then.
+  -- Provenance: the newest full deployment.
   LEFT JOIN LATERAL (
     SELECT d.crds_context, d.cfpipe_version, d.jwst_version,
            d.reduced_at, d.deployed_at,
@@ -8130,36 +7074,15 @@ BEGIN
            up.full_name AS deployed_by_full_name
     FROM public.deployments d
     LEFT JOIN public.user_profiles up ON up.user_id = d.deployed_by
-    WHERE public.dr_browse_tag() IS NULL
-      AND d.observation = s.observation AND d.source_ids_filter IS NULL
+    WHERE d.observation = s.observation AND d.source_ids_filter IS NULL
       AND d.status = ANY(v_statuses)
     ORDER BY d.deployed_at DESC
     LIMIT 1
   ) full_dep ON true
-  -- Gated per column with CASE, not with a WHERE on this FROM-less lateral:
-  -- the planner pulls such a WHERE up into a join filter, so the four
-  -- correlated subqueries ran for every observation live as well (a full
-  -- spectra scan each; the 20 s admin overview of 2026-10-16). CASE only
-  -- evaluates a subplan when its arm is taken.
-  LEFT JOIN LATERAL (
-    SELECT
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT x.crds_context FROM public.cat_spectra x
-         WHERE x.observation = s.observation AND x.deploy_status = ANY(v_statuses) AND x.crds_context IS NOT NULL
-         GROUP BY x.crds_context ORDER BY count(*) DESC, x.crds_context LIMIT 1) END AS crds_context,
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT x.cfpipe_version FROM public.cat_spectra x
-         WHERE x.observation = s.observation AND x.deploy_status = ANY(v_statuses) AND x.cfpipe_version IS NOT NULL
-         GROUP BY x.cfpipe_version ORDER BY count(*) DESC, x.cfpipe_version LIMIT 1) END AS cfpipe_version,
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT x.jwst_version FROM public.cat_spectra x
-         WHERE x.observation = s.observation AND x.deploy_status = ANY(v_statuses) AND x.jwst_version IS NOT NULL
-         GROUP BY x.jwst_version ORDER BY count(*) DESC, x.jwst_version LIMIT 1) END AS jwst_version,
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT max(x.reduced_at) FROM public.cat_spectra x
-         WHERE x.observation = s.observation AND x.deploy_status = ANY(v_statuses)) END AS reduced_at
-  ) frozen_dep ON true
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::integer AS n_patches, MAX(d.deployed_at) AS last_patch_at
     FROM public.deployments d
-    WHERE public.dr_browse_tag() IS NULL
-      AND d.observation = s.observation
+    WHERE d.observation = s.observation
       AND d.source_ids_filter IS NOT NULL
       AND d.status = ANY(v_statuses)
       AND (full_dep.deployed_at IS NULL OR d.deployed_at > full_dep.deployed_at)
@@ -8207,10 +7130,7 @@ DECLARE
   -- SECURITY DEFINER (admins; share links minted with include_drafts) keep
   -- the live aggregate; the published-only snapshot would drop their
   -- draft-only observations entirely.
-  -- (P6b-2) a browsed release never reads the matview: the live path
-  -- reads cat_spectra / cat_targets, which are the frozen rows then
-  v_live boolean := v_unpublished OR public.is_admin() OR public.link_sees_drafts()
-    OR public.dr_browse_tag() IS NOT NULL;
+  v_live boolean := v_unpublished OR public.is_admin() OR public.link_sees_drafts();
   -- What the live path may count, derived from the caller's authorization,
   -- never from the raw p_include_unpublished argument: a drafts link sees
   -- published + draft (policies: select_spectra_by_access /
@@ -8252,8 +7172,8 @@ BEGIN
       COALESCE(SUM(s.file_size), 0)::bigint AS total_size_bytes,
       ARRAY_AGG(DISTINCT s.grating ORDER BY s.grating)
         FILTER (WHERE s.grating IS NOT NULL) AS gratings
-    FROM public.cat_targets t
-    LEFT JOIN public.cat_spectra s ON s.target_id = t.target_id
+    FROM public.targets t
+    LEFT JOIN public.spectra s ON s.target_id = t.target_id
       -- Only the statuses this caller is authorized for.
       AND s.deploy_status = ANY(v_statuses)
     WHERE t.program_slug = ANY(v_slugs)
@@ -8261,7 +7181,7 @@ BEGIN
       -- Targets count on the same terms as their spectra (see
       -- get_observation_stats).
       AND (v_unpublished OR EXISTS (
-        SELECT 1 FROM public.cat_spectra sx
+        SELECT 1 FROM public.spectra sx
         WHERE sx.target_id = t.target_id AND sx.deploy_status = ANY(v_statuses)))
     GROUP BY t.observation, t.program_slug
   )
@@ -8280,10 +7200,10 @@ BEGIN
     COALESCE(s.target_count, 0)::bigint AS target_count,
     COALESCE(s.spectrum_count, 0)::bigint AS spectrum_count,
     COALESCE(s.total_size_bytes, 0)::bigint AS total_size_bytes,
-    COALESCE(full_dep.crds_context, frozen_dep.crds_context),
-    COALESCE(full_dep.cfpipe_version, frozen_dep.cfpipe_version),
-    COALESCE(full_dep.jwst_version, frozen_dep.jwst_version),
-    COALESCE(full_dep.reduced_at, frozen_dep.reduced_at), full_dep.deployed_at,
+    full_dep.crds_context,
+    full_dep.cfpipe_version,
+    full_dep.jwst_version,
+    full_dep.reduced_at, full_dep.deployed_at,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_username END,
     CASE WHEN v_link THEN NULL ELSE full_dep.deployed_by_full_name END,
     COALESCE(patches.n_patches, 0)::integer AS n_patches_since_full,
@@ -8291,10 +7211,7 @@ BEGIN
   FROM public.observations o
   JOIN public.programs p ON p.slug = o.program_slug
   LEFT JOIN stats s ON s.observation = o.name AND s.program_slug = o.program_slug
-  -- Provenance as in get_observation_stats: the newest full deployment live;
-  -- under a browsed release (P6b-2) the release's own spectra (deployments
-  -- is live-only; no frozen record, so deployed_at / deployer / patches are
-  -- NULL / 0 then).
+  -- Provenance as in get_observation_stats: the newest full deployment.
   LEFT JOIN LATERAL (
     SELECT d.crds_context, d.cfpipe_version, d.jwst_version,
            d.reduced_at, d.deployed_at,
@@ -8302,46 +7219,21 @@ BEGIN
            up.full_name AS deployed_by_full_name
     FROM public.deployments d
     LEFT JOIN public.user_profiles up ON up.user_id = d.deployed_by
-    WHERE public.dr_browse_tag() IS NULL
-      AND d.observation = o.name AND d.source_ids_filter IS NULL
+    WHERE d.observation = o.name AND d.source_ids_filter IS NULL
       AND d.status = ANY(v_statuses)
     ORDER BY d.deployed_at DESC
     LIMIT 1
   ) full_dep ON true
-  -- Gated per column with CASE, not with a WHERE on this FROM-less lateral:
-  -- the planner pulls such a WHERE up into a join filter, so the four
-  -- correlated subqueries ran for every observation live as well (a full
-  -- spectra scan each; the 20 s admin overview of 2026-10-16). CASE only
-  -- evaluates a subplan when its arm is taken.
-  LEFT JOIN LATERAL (
-    SELECT
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT x.crds_context FROM public.cat_spectra x
-         WHERE x.observation = o.name AND x.deploy_status = ANY(v_statuses) AND x.crds_context IS NOT NULL
-         GROUP BY x.crds_context ORDER BY count(*) DESC, x.crds_context LIMIT 1) END AS crds_context,
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT x.cfpipe_version FROM public.cat_spectra x
-         WHERE x.observation = o.name AND x.deploy_status = ANY(v_statuses) AND x.cfpipe_version IS NOT NULL
-         GROUP BY x.cfpipe_version ORDER BY count(*) DESC, x.cfpipe_version LIMIT 1) END AS cfpipe_version,
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT x.jwst_version FROM public.cat_spectra x
-         WHERE x.observation = o.name AND x.deploy_status = ANY(v_statuses) AND x.jwst_version IS NOT NULL
-         GROUP BY x.jwst_version ORDER BY count(*) DESC, x.jwst_version LIMIT 1) END AS jwst_version,
-      CASE WHEN public.dr_browse_tag() IS NOT NULL THEN (SELECT max(x.reduced_at) FROM public.cat_spectra x
-         WHERE x.observation = o.name AND x.deploy_status = ANY(v_statuses)) END AS reduced_at
-  ) frozen_dep ON true
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::integer AS n_patches, MAX(d.deployed_at) AS last_patch_at
     FROM public.deployments d
-    WHERE public.dr_browse_tag() IS NULL
-      AND d.observation = o.name
+    WHERE d.observation = o.name
       AND d.source_ids_filter IS NOT NULL
       AND d.status = ANY(v_statuses)
       AND (full_dep.deployed_at IS NULL OR d.deployed_at > full_dep.deployed_at)
   ) patches ON true
   WHERE o.program_slug = ANY(v_slugs)
     AND (NOT v_link OR o.name = (SELECT public.link_observation()))
-    -- (P6b-2) a browsed release lists only the observations it holds spectra
-    -- of: observations is live-only (members with no frozen rows, and
-    -- observations created after the freeze, would show with zero counts)
-    AND (public.dr_browse_tag() IS NULL OR s.observation IS NOT NULL)
   ORDER BY o.program_slug, o.name;
 END;
 $$;
@@ -8424,11 +7316,11 @@ RETURNS TABLE(
     (SELECT COALESCE(SUM(jsonb_array_length(pointings)), 0)::bigint
        FROM public.observations
        WHERE pointings IS NOT NULL) AS n_pointings,
-    (SELECT COUNT(*)::bigint FROM public.cat_targets) AS n_targets,
+    (SELECT COUNT(*)::bigint FROM public.targets) AS n_targets,
     -- B1: gate spectra count/size on publish status (no alias param available).
-    (SELECT COUNT(*)::bigint FROM public.cat_spectra
+    (SELECT COUNT(*)::bigint FROM public.spectra
        WHERE p_include_unpublished OR deploy_status = 'published') AS n_spectra,
-    (SELECT COALESCE(SUM(file_size), 0)::bigint FROM public.cat_spectra
+    (SELECT COALESCE(SUM(file_size), 0)::bigint FROM public.spectra
        WHERE p_include_unpublished OR deploy_status = 'published') AS total_size_bytes,
     (SELECT deployed_at FROM latest) AS latest_deployed_at,
     (SELECT cfpipe_version FROM latest) AS latest_cfpipe_version;
@@ -8452,8 +7344,8 @@ BEGIN
   RETURN QUERY
   SELECT s.id, s.spectrum_id, s.target_id, s.grating, s.fits_path, s.file_hash, s.file_size,
          s.signal_to_noise, s.cfpipe_version
-  FROM public.cat_spectra s
-  JOIN public.cat_targets t ON t.target_id = s.target_id
+  FROM public.spectra s
+  JOIN public.targets t ON t.target_id = s.target_id
   WHERE t.observation = p_obs_name AND t.program_slug = ANY(p_program_slugs)
     -- B1: fail-closed; admin sync passes p_include_unpublished => true.
     AND (p_include_unpublished OR s.deploy_status = 'published')
@@ -8521,7 +7413,6 @@ SET plan_cache_mode = 'force_custom_plan'
 SET statement_timeout = '120s'
 AS $$
 BEGIN
-  PERFORM public.dr_assert_live();  -- live-only (P6b-2)
   RETURN QUERY
   -- `scoped` carries the full published-scope filter and feeds the count CTEs
   -- only (gated on p_include_counts, so it is skipped entirely on keyset pages
@@ -8962,7 +7853,7 @@ LANGUAGE sql STABLE AS $$
              COS(RADIANS(p_dec)) * COS(RADIANS(o.dec)) *
              POWER(SIN(RADIANS(o.ra - p_ra) / 2), 2)
            ))) AS distance
-    FROM public.cat_objects o
+    FROM public.objects o
     WHERE o.programs && p_program_slugs
       AND o.is_active = true
       AND (p_include_unpublished OR o.has_published_spectrum)
@@ -9039,7 +7930,7 @@ AS $$
   ),
   page AS (
     SELECT o.id, o.object_id, o.ra, o.dec, o.redshift, o.redshift_quality, o.field
-    FROM public.cat_objects o
+    FROM public.objects o
     CROSS JOIN acc
     WHERE o.field = p_field
       AND o.is_active
@@ -9049,7 +7940,7 @@ AS $$
       -- published spectrum unless the admin opts in). Applied BEFORE the
       -- LIMIT so a page is never short for a reason other than exhaustion.
       AND EXISTS (
-        SELECT 1 FROM public.cat_targets t
+        SELECT 1 FROM public.targets t
         WHERE t.object_id = o.id
           AND t.program_slug = ANY(acc.slugs)
           AND (p_include_unpublished OR t.has_published_spectrum)
@@ -9085,15 +7976,15 @@ AS $$
     SELECT array_agg(t.target_id ORDER BY t.target_id)                AS member_target_ids,
            array_agg(DISTINCT t.program_slug ORDER BY t.program_slug) AS programs,
            COUNT(*)::int                                              AS n_targets
-    FROM public.cat_targets t
+    FROM public.targets t
     WHERE t.object_id = p.id
       AND t.program_slug = ANY(acc.slugs)
       AND (p_include_unpublished OR t.has_published_spectrum)
   ) mt ON true
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS n_spectra
-    FROM public.cat_spectra s
-    JOIN public.cat_targets t ON t.target_id = s.target_id
+    FROM public.spectra s
+    JOIN public.targets t ON t.target_id = s.target_id
     WHERE t.object_id = p.id
       AND t.program_slug = ANY(acc.slugs)
       AND (p_include_unpublished OR s.deploy_status = 'published')

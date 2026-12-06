@@ -1,8 +1,6 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { fetchJson } from '@/lib/fetch-json';
-import { useDrTag } from '@/lib/dr/client';
 import { useSourceReads } from '@/lib/sources/client';
 import type { AdjacentObjectsResponse } from '@/app/api/objects/adjacent/route';
 
@@ -15,18 +13,11 @@ import type { AdjacentObjectsResponse } from '@/app/api/objects/adjacent/route';
  * the user moves on before it lands.
  */
 export function useAdjacentObjectsQuery(objectId: string, filterStr: string, enabled = true) {
-  const dr = useDrTag();
-  const { source, key, get } = useSourceReads();
+  const { key, get } = useSourceReads();
   return useQuery<AdjacentObjectsResponse>({
     queryKey: ['adjacentObjects', objectId, filterStr, key],
     queryFn: ({ signal }) =>
-      source.api
-        ? get<AdjacentObjectsResponse>(`/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`, { signal })
-        : fetchJson<AdjacentObjectsResponse>(
-            `/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`,
-            // `filterStr` is the page's own parameter string and already carries ?dr=
-            { signal, dr: filterStr.includes('dr=') ? null : dr },
-          ),
+      get<AdjacentObjectsResponse>(`/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`, { signal }),
     enabled,
     staleTime: 60 * 1000,
   });

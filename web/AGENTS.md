@@ -147,10 +147,11 @@ programs they may read).
   page: the stored aggregates cover every program.
 
 **Data releases.**
-- The old release browsing (`?dr=<tag>` on the live pages, `useDrTag()` /
-  `useDrRelease()` in `lib/dr/client.tsx`, the `cat_*` views behind it) is
-  still wired and is being removed: add nothing to it. New work goes through
-  the catalog sources above.
+- A release is browsed only at its own address (the catalog sources above).
+  The live pages and routes read the live tables and take no release: a `dr`
+  parameter on a page means nothing, the live `/api/v1` routes refuse it, and
+  only the bearer file routes (`storage/presign`, `storage/download`) serve a
+  release's files for `dr=<tag>` (`lib/server/bearer-release.ts`).
 - Test whether readers can see a release with `releaseReadable()`
   (`lib/dr-releases.ts`), not `state === 'published'`: a retired field release
   stays readable.
@@ -177,9 +178,8 @@ programs they may read).
   once with the release (`python/campfire/dr_ecsv.py`); the web app only
   redirects to them (`/api/dr/table`). Never build, merge or filter a
   release's tables per viewer here.
-- The NIRCam field list (`/nircam`) is always live: a NIRCam release is one
-  field's. `withDr()` leaves paths that cannot browse a release alone, so
-  build release links with it and never append `?dr=` by hand.
+- The imaging field list (`/imaging`) is always live: an imaging release is
+  one field's.
 
 ## Generated files
 

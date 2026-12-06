@@ -7,8 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { fetchJson } from '@/lib/fetch-json';
 import type { ProgramsOverviewResponse } from '@/app/api/metadata/programs/route';
-import { useDrRelease, useDrTag, useReleases } from '@/lib/dr/client';
-import { DR_PARAM, isReleasePath } from '@/lib/dr/tag';
+import { useReleases } from '@/lib/hooks/useReleases';
 import { releaseReadable } from '@/lib/dr-releases';
 import { useCatalogSource } from '@/lib/sources/client';
 import { LIVE_SOURCE, releaseSource, snapshotSource, type CatalogSource } from '@/lib/sources/source';
@@ -18,6 +17,17 @@ import { ReleaseSelector, type VersionOption } from './ReleaseSelector';
 function fieldOf(pathname: string): string | null {
   const m = /^\/imaging\/([^/]+)/.exec(pathname);
   return m ? decodeURIComponent(m[1]) : null;
+}
+
+/**
+ * The live pages that have versions: the NIRSpec catalog pages (the tag
+ * lists are live-only) and one field's imaging page (not the field list,
+ * which spans every field, nor the cutout tool).
+ */
+export function hasVersions(pathname: string): boolean {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  if (path === '/nirspec' || path.startsWith('/nirspec/')) return !(path === '/nirspec/tags' || path.startsWith('/nirspec/tags/'));
+  return /^\/imaging\/[^/]+(\/|$)/.test(path) && !/^\/imaging\/[^/]+\/cutouts(\/|$)/.test(path);
 }
 
 /** The pages every catalog source has, as the part of the path after its base. */
@@ -34,7 +44,8 @@ function programOf(pathname: string, source: CatalogSource): string | null {
 /**
  * The same page in another source: the part of the path below the source's
  * base, when the other source has that page, else its list page. The query
- * (filters, sort) travels; the old `dr` parameter does not. A program page
+ * (filters, sort) travels; a `dr` parameter left on an old link does not. A
+ * program page
  * goes to the other source's program list when `programs` (the other
  * source's, when known) lacks it: a program frozen under one name may be
  * live under another.
@@ -47,7 +58,7 @@ export function samePageIn(
   const missing = !!program && !!programs && !programs.has(decodeURIComponent(program[1]));
   const page = missing ? '/metadata' : SHARED_PAGES.some((re) => re.test(rest)) ? rest : '';
   const params = new URLSearchParams(query);
-  params.delete(DR_PARAM);
+  params.delete('dr');      // left on an old link; it means nothing now
   const qs = params.toString();
   return `${to.base}${page}${qs ? `?${qs}` : ''}`;
 }
@@ -58,19 +69,17 @@ function Selector() {
   const query = searchParams?.toString() ?? '';
   const { user } = useAuth();
   const source = useCatalogSource();
-  const drTag = useDrTag();
-  const browsed = useDrRelease();
   const { data } = useReleases(!!user);
 
   const releases = useMemo(() => data?.releases ?? [], [data]);
   const here = source.tag ? releases.find((r) => r.tag === source.tag) ?? null : null;
 
   // What this page can be a version of: the NIRSpec catalog, or one field's
-  // imaging (the page's own, else the field of the release being browsed).
+  // imaging (the release's field, else the page's own).
   const scope = source.kind !== 'live'
     ? here?.scope ?? null
     : pathname.startsWith('/nirspec') ? 'nirspec' : pathname.startsWith('/imaging') ? 'imaging' : null;
-  const field = scope === 'imaging' ? here?.field ?? fieldOf(pathname) ?? browsed?.field ?? null : null;
+  const field = scope === 'imaging' ? here?.field ?? fieldOf(pathname) : null;
 
   // The live program list, asked for only on a release or snapshot program
   // page: the link back to live needs to know the program is still there.
@@ -85,7 +94,7 @@ function Selector() {
     () => (livePrograms && !livePrograms.error ? new Set(livePrograms.programs.map((p) => p.slug)) : null),
     [livePrograms],
   );
-  const current = source.tag ?? drTag;
+  const current = source.tag;
 
   const options = useMemo<VersionOption[]>(
     () =>
@@ -96,7 +105,7 @@ function Selector() {
     [releases, scope, field, current],
   );
 
-  if (!scope || (source.kind === 'live' && !isReleasePath(pathname))) return null;
+  if (!scope || (source.kind === 'live' && !hasVersions(pathname))) return null;
 
   // The same page on the version chosen: a release has its own address.
   const hrefFor = (next: string | null) => {

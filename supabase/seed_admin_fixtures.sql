@@ -106,7 +106,7 @@ VALUES ('11111111-1111-1111-1111-111111111111', 'config_sync', now() - interval 
 
 -- --- Deploy leases: one stalled (heartbeat past deploy_lease_ttl), one finished
 -- No *live* lease: dr_freeze / dr_publish refuse while one exists, and the DR
--- guards (check_dr_browse, check_dr_freeze, check_dr_page, check_dr_publish)
+-- guards (check_dr_freeze, check_dr_page, check_dr_publish)
 -- freeze the seed. A stalled lease is ignored by them and still exercises the
 -- dashboard's "Deploy stalled" strip.
 INSERT INTO public.deploy_scope_state (scope_type, scope_key, version, last_actor, last_deploy_at,

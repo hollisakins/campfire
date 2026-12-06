@@ -4,7 +4,6 @@ import type { ReleaseFieldPayload } from '@/lib/server/sources/imaging';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { DrLink, useDrTag } from '@/lib/dr/client';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { NircamTable } from '@/components/nircam/NircamTable';
@@ -161,11 +160,11 @@ interface NircamFieldPageContentProps {
 
 export function NircamFieldPageContent({ field, release }: NircamFieldPageContentProps) {
   const { user, loading: authLoading } = useAuth();
-  // Release browsing: the summary and the mosaic list come from the frozen
-  // rows; images, exposure maps and downloads are the release's archived
-  // copies (P6c-2); the map bridge, cutouts and the download script are live-only.
-  const urlTag = useDrTag();
-  const drTag = release?.tag ?? urlTag;
+  // A release's view (`release`, loaded by the server from the release's own
+  // rows): the summary, the mosaic list, images, exposure maps and downloads
+  // are the release's; the map bridge, cutouts and the download script are
+  // live-only.
+  const drTag = release?.tag ?? null;
   const readOnly = drTag !== null;
 
   const [summary, setSummary] = useState<NircamFieldSummary | null>(null);
@@ -476,12 +475,12 @@ export function NircamFieldPageContent({ field, release }: NircamFieldPageConten
           <p className="text-text-secondary">
             No imaging data available for “{field}”.
           </p>
-          <DrLink
+          <Link
             href="/imaging"
             className="inline-block mt-3 text-sm text-primary hover:text-primary-hover hover:underline"
           >
             ← All fields
-          </DrLink>
+          </Link>
         </div>
       )}
 

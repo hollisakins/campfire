@@ -16,7 +16,6 @@ import type { ViewMode } from '@/lib/actions/spectra-types';
 import { defaultSortColumn } from '@/lib/actions/spectra-types';
 import type { Program } from '@/lib/types';
 import { useAvailableListsQuery } from '@/lib/hooks/useAvailableListsQuery';
-import { useDrTag } from '@/lib/dr/client';
 import { useCatalogSource } from '@/lib/sources/client';
 import { sourceUrl } from '@/lib/sources/source';
 import { filtersToURLParams } from '@/lib/utils/url-params';
@@ -97,7 +96,6 @@ export function FiltersModal({
   };
 
   // the count of the draft, debounced and aborted by the next edit
-  const dr = useDrTag();
   const source = useCatalogSource();
   const [count, setCount] = useState<{ n: number; stale: boolean } | null>(null);
   useEffect(() => {
@@ -107,12 +105,12 @@ export function FiltersModal({
     const t = setTimeout(() => {
       const params = filtersToURLParams(draft, 1, 1, defaultSortColumn(viewMode), 'asc', viewMode);
       params.set('view', viewMode);
-      fetchJson<CatalogQueryCountResponse>(sourceUrl(source, `/api/catalog-query/count?${params.toString()}`), { signal: controller.signal, dr: source.api ? null : dr })
+      fetchJson<CatalogQueryCountResponse>(sourceUrl(source, `/api/catalog-query/count?${params.toString()}`), { signal: controller.signal })
         .then((r) => { if (r.total >= 0) setCount({ n: r.total, stale: false }); })
         .catch(() => undefined);
     }, 500);
     return () => { clearTimeout(t); controller.abort(); };
-  }, [isOpen, draft, viewMode, dr, source]);
+  }, [isOpen, draft, viewMode, source]);
 
   // copy the query, paste one from the clipboard, copy its SQL
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);

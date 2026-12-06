@@ -1,6 +1,8 @@
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markdownComponents } from '@/components/docs/markdown-components';
+import { parseDrTag } from '@/lib/dr/tag';
+import { releaseSource } from '@/lib/sources/source';
 
 /**
  * The release page document (P6b-3 / P6c-2): the markdown an admin pushed
@@ -37,6 +39,35 @@ export function releaseDocHref(tag: string, href: string): string | null {
   return slug ? `/releases/${encodeURIComponent(tag)}/docs/${slug}${m[2] ?? ''}` : null;
 }
 
+/**
+ * A link of the old form, to a live page with `?dr=<tag>` (how a release was
+ * browsed before it had an address of its own): the same page of the
+ * release. Pages drafted then keep working. Null for any other link.
+ */
+export function releaseBrowseHref(tag: string, href: string): string | null {
+  if (!href.startsWith('/') || href.startsWith('//')) return null;
+  const hashAt = href.indexOf('#');
+  const hash = hashAt >= 0 ? href.slice(hashAt) : '';
+  const [path, query = ''] = (hashAt >= 0 ? href.slice(0, hashAt) : href).split('?', 2);
+  const params = new URLSearchParams(query);
+  if (!params.has('dr')) return null;
+  const named = parseDrTag(params.get('dr'));
+  params.delete('dr');
+  const base = releaseSource(named ?? tag).base;
+  const clean = path.replace(/\/+$/, '');
+  let page: string | null = null;
+  if (clean === '/nirspec' || clean.startsWith('/nirspec/')) {
+    const rest = clean.slice('/nirspec'.length);
+    // the pages a release has: an object, the metadata, a program
+    page = /^\/objects\/[^/]+$|^\/metadata$|^\/metadata\/programs\/[^/]+$/.test(rest) ? rest : '';
+  } else if (/^\/imaging\/[^/]+$/.test(clean)) {
+    page = '';      // a field release's browser is its field page
+  }
+  if (page === null) return null;
+  const qs = params.toString();
+  return `${base}${page}${qs ? `?${qs}` : ''}${hash}`;
+}
+
 function isExternal(href: string): boolean {
   return /^(https?:)?\/\//i.test(href);
 }
@@ -53,7 +84,7 @@ export function ReleasePageDoc({ tag, markdown, assets }: { tag: string; markdow
       return <img src={href} alt={alt ?? ''} className="my-6 max-w-full rounded-lg border border-border" loading="lazy" />;
     },
     a: ({ href, children }) => {
-      const target = (href && releaseDocHref(tag, href)) || href;
+      const target = (href && (releaseDocHref(tag, href) ?? releaseBrowseHref(tag, href))) || href;
       return (
         <a href={target} className="text-primary hover:underline" target={target && isExternal(target) ? '_blank' : undefined} rel="noreferrer">
           {children}

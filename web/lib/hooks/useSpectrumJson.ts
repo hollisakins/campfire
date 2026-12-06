@@ -32,27 +32,24 @@ import {
   type SpectrumSidecarUrls,
 } from '@/lib/spectrum-sidecars';
 import { fetchJson } from '@/lib/fetch-json';
-import { useDrTag } from '@/lib/dr/client';
 import { useCatalogSource } from '@/lib/sources/client';
 import { sourceUrl } from '@/lib/sources/source';
 
-// Under a data release (P6c-2) every fetch names the release: the resolve
-// and the streaming routes answer with the release's archived copies, and the
-// cache keys carry the tag so live and release entries never mix. `dr` is
-// null for the live catalog; the hooks read it from the DrProvider.
-type Dr = SidecarAddress | string | null | undefined;
+// On a release or snapshot page every fetch goes to the source's own routes,
+// which answer with the release's copies, and the cache keys carry the
+// source so live and release entries never mix. `dr` is that address; null
+// for the live catalog.
+type Dr = SidecarAddress | null | undefined;
 
 /**
  * Where the current page's spectra are read from: the source's own routes
- * for a release or snapshot (lib/sources), else the live routes (carrying
- * `?dr=` while the old release browsing is in use).
+ * for a release or snapshot (lib/sources), else the live routes.
  */
 export function useSidecarAddress(): SidecarAddress {
   const source = useCatalogSource();
-  const dr = useDrTag();
   return useMemo(
-    () => (source.api ? { key: source.key, route: (livePath: string) => sourceUrl(source, livePath) } : sidecarAddress(dr)),
-    [source, dr],
+    () => (source.api ? { key: source.key, route: (livePath: string) => sourceUrl(source, livePath) } : sidecarAddress(null)),
+    [source],
   );
 }
 
