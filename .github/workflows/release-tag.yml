@@ -6,8 +6,9 @@ name: release-tag
 # the release commit comes from scripts/release-pr.sh. Each released version
 # is then published to PyPI from its tag (scripts/build-dists.sh): a client
 # release as campfire-jwst and campfire-layout, a pipeline release as
-# campfire-pipeline. Trusted publishing: PyPI trusts this workflow file and
-# the `pypi` environment; no token is stored.
+# campfire-pipeline. Trusted publishing: PyPI trusts this workflow file with
+# one environment per project (pypi for campfire-jwst, pypi-layout,
+# pypi-pipeline); no token is stored.
 #
 # Pushes made with GITHUB_TOKEN start no other workflow, so the dev
 # fast-forward doesn't trigger a staging deploy. Re-running is safe.
@@ -50,9 +51,35 @@ jobs:
           bash scripts/release-tag.sh
 
   # Every run publishes the newest version in each changelog; versions already
-  # on PyPI are skipped, so re-running is safe.
-  pypi-client:
+  # on PyPI are skipped, so re-running is safe. Each PyPI project has its own
+  # environment, because PyPI accepts a (repository, workflow, environment)
+  # as the pending trusted publisher of only one new project.
+  # campfire-layout goes first: campfire-jwst pins it exactly.
+  pypi-layout:
     needs: tag
+    if: needs.tag.outputs.client_version != ''
+    runs-on: ubuntu-latest
+    environment: pypi-layout
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: campfire-v${{ needs.tag.outputs.client_version }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build campfire-layout and campfire-jwst
+        run: bash scripts/build-dists.sh client dist "${{ needs.tag.outputs.client_version }}"
+      - run: mkdir upload && mv dist/campfire_layout-* upload/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: upload/
+          skip-existing: true
+
+  pypi-client:
+    needs: [tag, pypi-layout]
     if: needs.tag.outputs.client_version != ''
     runs-on: ubuntu-latest
     environment: pypi
@@ -68,15 +95,17 @@ jobs:
           python-version: "3.12"
       - name: Build campfire-layout and campfire-jwst
         run: bash scripts/build-dists.sh client dist "${{ needs.tag.outputs.client_version }}"
+      - run: mkdir upload && mv dist/campfire_jwst-* upload/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          packages-dir: upload/
           skip-existing: true
 
   pypi-pipeline:
     needs: tag
     if: needs.tag.outputs.pipeline_version != ''
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: pypi-pipeline
     permissions:
       contents: read
       id-token: write
