@@ -230,9 +230,9 @@ BEGIN
           'Seed fixture: first MIRI mosaics of the field (F770W, F1000W).')
   RETURNING id INTO d1;
 
-  INSERT INTO public.mosaics (instrument, field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status, deployment_id)
+  INSERT INTO public.mosaics (instrument, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id)
   SELECT 'miri', f, 'full', x.filter, '60mas', x.ext, x.epoch,
-         base || x.filter || '/mosaic_miri_' || x.filter || '_' || f || '_60mas_full_' || x.ext || '.fits.gz', 'published', d1
+         base || x.filter || '/mosaic_miri_' || x.filter || '_' || f || '_60mas_full_' || x.ext || '.fits.gz', 180000000, 'published', d1
     FROM (VALUES ('f770w', 'sci', ''), ('f770w', 'wht', ''), ('f1000w', 'sci', ''), ('f1000w', 'wht', ''),
                  -- an epoch that is the full F770W mosaic under another name: the same file
                  ('f770w', 'sci', 'ep01'), ('f770w', 'wht', 'ep01')) x(filter, ext, epoch);
@@ -256,6 +256,12 @@ BEGIN
       ('astrom_cat_gaia_' || f || '.fits',                              'miri_align_catalog',    NULL,     3000000, 'application/fits')
     ) x(rel, ptype, filter, size, ctype);
 
+  -- MIRI's sky coverage of the field (NIRCam's is in the typed columns)
+  UPDATE public.fields
+     SET instrument_coverage = COALESCE(instrument_coverage, '{}'::jsonb)
+           || jsonb_build_object('miri', jsonb_build_object('area_arcmin2', 21.4, 'area_deg2', 0.00594444, 'pixel_scale_arcsec', 0.5))
+   WHERE name = f;
+
   -- v0.2: both instruments (NIRCam now with the manifests and catalog above)
   FOR v IN SELECT unnest(ARRAY['v0.2', 'v0.3']) LOOP
     t := f || '-' || v;
@@ -265,7 +271,9 @@ BEGIN
       -- mosaics, nothing of NIRCam's touched
       INSERT INTO public.deployments (field, instrument, status, deployed_by, deployed_at, published_at, completed_at,
                                       cfpipe_version, jwst_version, crds_context, changelog)
-      VALUES (f, 'miri', 'published', admin, clock_timestamp(), clock_timestamp(), clock_timestamp(), '1.0.5', '1.20.2', 'jwst_1413.pmap',
+      -- (stamped at the transaction's time, like the freeze below, so the
+      -- field page does not list it as a change since v0.3)
+      VALUES (f, 'miri', 'published', admin, now(), now(), now(), '1.0.5', '1.20.2', 'jwst_1413.pmap',
               'Seed fixture: F770W re-reduced with the updated super-background.')
       RETURNING id INTO d2;
       UPDATE public.storage_objects so

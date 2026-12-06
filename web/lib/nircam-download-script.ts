@@ -348,7 +348,10 @@ export function buildPublicDownloadScript(
   origin: string,
   opts: { now?: Date; release?: { tag: string; version: string | null; label?: string } | null } = {},
 ): string {
-  const held = rows.filter((r) => urls[r.file_path]);
+  // one stored file once: an epoch that is the full mosaic under another name
+  // is a second row on the same file
+  const seen = new Set<string>();
+  const held = rows.filter((r) => urls[r.file_path] && !seen.has(r.file_path) && Boolean(seen.add(r.file_path)));
   if (held.length === 0) return '';
   const now = opts.now ?? new Date();
   const base = origin.replace(/\/+$/, '');
@@ -359,7 +362,7 @@ export function buildPublicDownloadScript(
     return `fetch ${shellQuote(u.startsWith('/') ? `${base}${u}` : u)} ${shellQuote(`${r.field}/${localFilename(r, release?.version)}`)}`;
   });
   return `#!/bin/bash
-# CAMPFIRE NIRCam data download
+# CAMPFIRE imaging data download
 # Generated: ${now.toISOString()}${release ? `\n# Release: ${release.label ?? release.tag} (a fixed set of files; names carry the version)` : ''}
 # Files: ${held.length}
 # Total size: ${formatFileSize(totalBytes)}

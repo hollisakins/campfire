@@ -21,6 +21,7 @@ import type { NircamProductRow } from '@/lib/types';
 import {
   API_KEYS_PATH,
   buildNircamDownloadScript,
+  buildPublicDownloadScript,
   downloadRouteUrl,
   expectedBytes,
   localFilename,
@@ -532,5 +533,14 @@ describe('a release script', () => {
     expect(script).toContain("DR_QUERY=''");
     expect(script).toContain("'cosmos/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz' 400");
     expect(script).not.toContain('# Release:');
+  });
+
+  it('a public script fetches a file two mosaic rows share once', () => {
+    const alias = { ...rows[0], epoch: 'ep01' } as NircamProductRow;
+    const script = buildPublicDownloadScript([rows[0], alias], { [rows[0].file_path]: '/api/dr/file/public/abc/x.fits.gz' },
+      'https://campfire.example', { release: { tag: 'cosmos-v1.3', version: 'v1.3' } });
+    expect(script.match(/^fetch /gm)).toHaveLength(1);
+    expect(script).toContain('# Files: 1');
+    expect(script).toContain('TOTAL=1');
   });
 });
