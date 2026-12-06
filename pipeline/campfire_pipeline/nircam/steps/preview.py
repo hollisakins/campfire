@@ -86,7 +86,8 @@ def preview_step(exposure_file, field, step_config, overwrite=False,
 
     log(f"Rendering SNR preview for {rootname}")
 
-    from jwst.datamodels import ImageModel
+    from campfire_pipeline.imaging.exposure import model_io
+    ImageModel, _ = model_io(exposure_file)
 
     max_dim = int(step_config.get('max_dim', 1024))
     cmap = step_config.get('cmap', 'Greys')
