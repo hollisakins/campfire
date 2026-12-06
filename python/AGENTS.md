@@ -153,8 +153,8 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
   the client building the bundle, so a bundle's bytes do not change with a
   client release.
-- Five tables of a spectroscopy release have no export stream: `programs`,
-  `observations`, `shutters`, `photometry_bands` and `photometry_pz` are built
+- Six tables of a spectroscopy release have no export stream: `programs`,
+  `observations`, `pointings`, `shutters`, `photometry_bands` and `photometry_pz` are built
   when the bundle is built, from the records and P(z) files of the release's
   public rows (`dr_draft.program_tables`, `dr_draft.shutter_rows`,
   `dr_pz.py`). P(z) files themselves are not release members: the table

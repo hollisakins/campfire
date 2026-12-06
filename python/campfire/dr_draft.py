@@ -107,11 +107,13 @@ def public_programs(client, tag: str) -> list[dict]:
     return out
 
 
-def program_tables(client, tag: str) -> tuple[list[dict], list[dict]]:
-    """The rows of a NIRSpec release's ``programs`` and ``observations``
-    tables (``dr_tables.json``): the program and observation records of the
-    release's public spectra, as they are when the bundle is built. Public
-    programs only, like everything the bundle holds; rows in key order."""
+def program_tables(client, tag: str) -> tuple[list[dict], list[dict], list[dict]]:
+    """The rows of a NIRSpec release's ``programs``, ``observations`` and
+    ``pointings`` tables (``dr_tables.json``): the program and observation
+    records of the release's public spectra, as they are when the bundle is
+    built. Public programs only, like everything the bundle holds; rows in
+    key order. A pointing is numbered within its observation, in the order
+    the observation's record lists them."""
     spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
     proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
     program_of: dict[str, str] = {}      # observation -> program, as the release's spectra have it
@@ -120,13 +122,16 @@ def program_tables(client, tag: str) -> tuple[list[dict], list[dict]]:
             program_of.setdefault(s['observation'], s['program_slug'])
     slugs = {s['program_slug'] for s in spectra if s.get('program_slug') and s['program_slug'] not in proprietary}
     record = {o['name']: o for o in _all(client, 'observations', 'name,field,jwst_program_id,pointings')}
-    observations = []
+    observations, pointing_rows = [], []
     for name in sorted(program_of):
         o = record.get(name) or {}
         pointings = o.get('pointings')
         observations.append({'name': name, 'program_slug': program_of[name], 'field': o.get('field'),
                              'jwst_program_id': o.get('jwst_program_id'),
                              'n_pointings': len(pointings) if isinstance(pointings, list) else None})
+        for i, p in enumerate(pointings if isinstance(pointings, list) else [], start=1):
+            pointing_rows.append({**{k: p.get(k) for k in _POINTING_KEYS}, 'observation': name, 'pointing_id': i,
+                                  'footprint': _flat_footprint(p.get('footprint'))})
     known = {p['slug']: p for p in _all(client, 'programs', 'slug,program_name,pi_name,cycle,description')}
     programs = []
     for slug in sorted(slugs):
@@ -135,7 +140,23 @@ def program_tables(client, tag: str) -> tuple[list[dict], list[dict]]:
                          'cycle': p.get('cycle'), 'description': p.get('description'),
                          'jwst_program_ids': sorted({o['jwst_program_id'] for o in observations
                                                      if o['program_slug'] == slug and o['jwst_program_id'] is not None})})
-    return programs, observations
+    return programs, observations, pointing_rows
+
+
+# what a pointing's record says of it (observations.pointings, written by the deploy)
+_POINTING_KEYS = ('msametid', 'msametfl', 'visit_ids', 'jwst_program', 'jwst_obs_ids', 'ra_center', 'dec_center', 'pa_aper',
+                  'gratings', 'filters', 'n_exposures', 'n_dithers', 'exptime_total', 'date_obs_start', 'date_obs_end')
+
+
+def _flat_footprint(footprint) -> list | None:
+    """The four quadrants' corners (4 x 4 x [ra, dec]) as one list of 32
+    numbers, quadrant by quadrant; None when the record has no outline of
+    that shape."""
+    try:
+        flat = [float(x) for quadrant in footprint for corner in quadrant for x in corner]
+    except (TypeError, ValueError):
+        return None
+    return flat if len(flat) == 32 else None
 
 
 _SHUTTER_COLUMNS = ('id,object_id,observation,field,source_id,center_ra,center_dec,position_angle,shutter_idx,dither_id,'

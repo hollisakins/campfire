@@ -5104,12 +5104,14 @@ DECLARE
   v_schema text;
   v_has_programs boolean;
   v_has_observations boolean;
+  v_has_pointings boolean;
   v_out jsonb;
 BEGIN
   SELECT r.schema_name INTO v_schema FROM public.releases r WHERE r.tag = p_tag;
   IF v_schema IS NULL THEN RETURN NULL; END IF;
   v_has_programs := to_regclass(format('%I.programs', v_schema)) IS NOT NULL;
   v_has_observations := to_regclass(format('%I.observations', v_schema)) IS NOT NULL;
+  v_has_pointings := to_regclass(format('%I.pointings', v_schema)) IS NOT NULL;
   EXECUTE format($q$
     WITH s AS (
       SELECT program_slug, observation, field, grating, target_name, file_size, crds_context, cfpipe_version, jwst_version, reduced_at
@@ -5141,7 +5143,7 @@ BEGIN
           'observation', o.observation, 'program_slug', o.program_slug, 'field', o.field, 'gratings', o.gratings,
           'target_count', o.target_count, 'spectrum_count', o.spectrum_count, 'total_size_bytes', o.total_size_bytes,
           'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'jwst_version', o.jwst_version,
-          'reduced_at', o.reduced_at) || %4$s ORDER BY o.observation), '[]'::jsonb) FROM obs o %5$s),
+          'reduced_at', o.reduced_at) || %4$s || %7$s ORDER BY o.observation), '[]'::jsonb) FROM obs o %5$s),
       'fields', (SELECT COALESCE(jsonb_agg(DISTINCT s.field), '[]'::jsonb) FROM s),
       'gratings', (SELECT COALESCE(jsonb_agg(DISTINCT s.grating), '[]'::jsonb) FROM s),
       'bands', (SELECT COALESCE(jsonb_agg(left(a.attname, -5) ORDER BY a.attname), '[]'::jsonb)
@@ -5159,7 +5161,12 @@ BEGIN
     CASE WHEN v_has_programs THEN format('LEFT JOIN %I.programs pt ON pt.program_slug = p.program_slug', v_schema) ELSE '' END,
     CASE WHEN v_has_observations THEN '(to_jsonb(ot) - ''observation'' - ''program_slug'' - ''field'' - ''gratings'')' ELSE '''{}''::jsonb' END,
     CASE WHEN v_has_observations THEN format('LEFT JOIN %I.observations ot ON ot.observation = o.observation', v_schema) ELSE '' END,
-    format('%I.photometry', v_schema)
+    format('%I.photometry', v_schema),
+    -- the pointings of each observation, in the release's own columns (a
+    -- release from before the table has none)
+    CASE WHEN v_has_pointings
+         THEN format('jsonb_build_object(''pointings'', COALESCE((SELECT jsonb_agg(to_jsonb(pt) - ''observation'' ORDER BY pt.pointing_id) FROM %I.pointings pt WHERE pt.observation = o.observation), ''[]''::jsonb))', v_schema)
+         ELSE '''{}''::jsonb' END
   ) INTO v_out;
   RETURN v_out;
 END;

@@ -65,7 +65,10 @@ BEGIN
        {"name": "spectrum_id", "type": "int64"}, {"name": "line", "type": "string"}, {"name": "snr", "type": "float64"},
        {"name": "flags", "type": "int64"}]},
     {"name": "files", "key": ["path"], "columns": [
-       {"name": "path", "type": "string"}, {"name": "spectrum_name", "type": "string"}, {"name": "size_bytes", "type": "int64"}]}
+       {"name": "path", "type": "string"}, {"name": "spectrum_name", "type": "string"}, {"name": "size_bytes", "type": "int64"}]},
+    {"name": "pointings", "key": ["observation", "pointing_id"], "columns": [
+       {"name": "observation", "type": "string"}, {"name": "pointing_id", "type": "int64"}, {"name": "ra", "type": "float64"},
+       {"name": "gratings", "type": "list"}, {"name": "footprint", "type": "list"}]}
   ]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'objects', '[
     {"object_id": 1, "object_name": "A", "ra": 150.10, "dec": 2.20, "redshift": 7.5, "programs": ["glass", "ceers"], "has_photometry": true},
@@ -87,6 +90,9 @@ BEGIN
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'files', '[
     {"path": "a_prism_spec.fits", "spectrum_name": "a_prism", "size_bytes": 100},
     {"path": "d_g140m_spec.fits", "spectrum_name": "d_g140m", "size_bytes": 5000000000}]');
+  PERFORM dr_index_load('DR-zzz-rq', 'release', 'pointings', '[
+    {"observation": "glass_p1", "pointing_id": 2, "ra": 150.2, "gratings": ["PRISM"], "footprint": null},
+    {"observation": "glass_p1", "pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]}]');
 
   -- 1. who, and which releases
   IF public.release_query('DR-zzz-rq', 'objects') IS NOT NULL THEN RAISE EXCEPTION 'a release being loaded answers queries'; END IF;
@@ -211,6 +217,13 @@ BEGIN
      OR pg_temp.zzz_as('anon', $q$SELECT (public.release_summary('DR-zzz-rq') -> 'totals' ->> 'n_objects')$q$) <> '6'
      OR public.release_summary('no-such-tag') IS NOT NULL THEN
     RAISE EXCEPTION 'release_summary: %', q;
+  END IF;
+  -- an observation's pointings, in the release's own columns and in order; one without any has an empty list
+  IF (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'glass_p1')
+       IS DISTINCT FROM '[{"pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]},
+                          {"pointing_id": 2, "ra": 150.2, "gratings": ["PRISM"], "footprint": null}]'::jsonb
+     OR (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'uds_p1') <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'release_summary pointings: %', q -> 'observations';
   END IF;
   RAISE NOTICE 'OK 3: missing values sort last both ways, ties break by key, the cursor walks every row once, an offset pages the same order, total counts the filter; the summary is public';
 

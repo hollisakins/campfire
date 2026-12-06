@@ -213,10 +213,44 @@ const NO_DEPLOYMENT = {
   n_patches_since_full: 0, last_patch_at: null,
 };
 
+/**
+ * A pointing as the pages take it. A snapshot's is the live record, as it is.
+ * A release's is a row of its `pointings` table (spectroscopy/1): its own
+ * column names, and the quadrant outlines as 32 numbers in a row.
+ */
+function pointingOf(row: unknown): Pointing {
+  const r = row as Record<string, unknown>;
+  if (!('pointing_id' in r)) return row as Pointing;
+  const flat = Array.isArray(r.footprint) ? r.footprint.map(Number) : [];
+  const footprint = flat.length === 32 && flat.every(Number.isFinite)
+    ? [0, 1, 2, 3].map((q) => [0, 1, 2, 3].map((c) => [flat[q * 8 + c * 2], flat[q * 8 + c * 2 + 1]]))
+    : [];
+  const visits = strings(r.visit_ids);
+  return {
+    msametid: Number(r.msa_metadata_id),
+    msametfl: str(r.msa_metadata_file) ?? '',
+    ...(visits.length ? { visit_ids: visits } : {}),
+    ra_center: Number(r.ra),
+    dec_center: Number(r.dec),
+    pa_aper: Number(r.position_angle),
+    gratings: strings(r.gratings),
+    filters: strings(r.filters),
+    jwst_program: Number(r.jwst_program_id),
+    jwst_obs_ids: strings(r.jwst_observation_ids),
+    n_exposures: intOr0(r.n_exposures),
+    n_dithers: intOr0(r.n_dithers),
+    exptime_total: Number(r.exposure_time),
+    date_obs_start: str(r.date_obs_start) ?? '',
+    date_obs_end: str(r.date_obs_end) ?? '',
+    footprint,
+  };
+}
+
 export function observationsOf(summary: SourceSummary): ObservationOverview[] {
   const programs = new Map(programsOf(summary).map((p) => [p.slug, p]));
   return summary.observations.map((o) => {
-    const pointings = Array.isArray(o.pointings) ? (o.pointings as Pointing[]) : null;
+    // a release from before the pointings table has only their number
+    const pointings = Array.isArray(o.pointings) ? o.pointings.map(pointingOf) : null;
     return {
       observation: o.observation,
       program_slug: o.program_slug,

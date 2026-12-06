@@ -208,6 +208,34 @@ describe('the program and observation pages, from a source summary', () => {
     expect(observationsOf(summary).map((o) => [o.observation, o.program_name, o.pointing_count])).toEqual([['glass', 'GLASS', 2], ['bare_p1', null, 0]]);
     expect(overviewOf(summary)).toMatchObject({ n_programs: 2, n_observations: 2, n_pointings: 2, n_spectra: 17, latest_deployed_at: null });
   });
+
+  it("a release's pointing rows become the pointings the pages draw; a snapshot's are passed as they are", () => {
+    const outline = Array.from({ length: 32 }, (_, i) => String(i));      // a release schema holds a list as text
+    const row = {
+      pointing_id: 1, msa_metadata_id: 7, msa_metadata_file: 'jw_msa.fits', visit_ids: ['03073010001'], jwst_program_id: 3073,
+      jwst_observation_ids: ['010'], ra: 3.58, dec: -30.37, position_angle: 251.8, gratings: ['PRISM'], filters: ['CLEAR'],
+      n_exposures: 9, n_dithers: 3, exposure_time: 13130.4, date_obs_start: '2023-10-24T05:02:44', date_obs_end: '2023-10-24T09:31:12',
+      footprint: outline,
+    };
+    const live = { msametid: 9, msametfl: 'x', ra_center: 1, dec_center: 2, pa_aper: 3, gratings: [], filters: [], jwst_program: 1,
+                   jwst_obs_ids: [], n_exposures: 1, n_dithers: 1, exptime_total: 1, date_obs_start: '', date_obs_end: '', footprint: [] };
+    const withRows = { ...summary, observations: [
+      { ...summary.observations[0], pointings: [row, { pointing_id: 2, msa_metadata_id: 8, footprint: null }] },
+      { ...summary.observations[1], pointings: [live] },
+    ] };
+    const [glass, bare] = observationsOf(withRows);
+    expect(glass.pointing_count).toBe(2);
+    expect(glass.pointings![0]).toEqual({
+      msametid: 7, msametfl: 'jw_msa.fits', visit_ids: ['03073010001'], ra_center: 3.58, dec_center: -30.37, pa_aper: 251.8,
+      gratings: ['PRISM'], filters: ['CLEAR'], jwst_program: 3073, jwst_obs_ids: ['010'], n_exposures: 9, n_dithers: 3,
+      exptime_total: 13130.4, date_obs_start: '2023-10-24T05:02:44', date_obs_end: '2023-10-24T09:31:12',
+      footprint: [0, 1, 2, 3].map((q) => [0, 1, 2, 3].map((c) => [q * 8 + c * 2, q * 8 + c * 2 + 1])),
+    });
+    expect(glass.pointings![1]).toMatchObject({ msametid: 8, footprint: [] });
+    expect('visit_ids' in glass.pointings![1]).toBe(false);
+    expect(bare.pointings).toEqual([live]);
+    expect(overviewOf(withRows).n_pointings).toBe(3);
+  });
 });
 
 describe('the filtered list as CSV', () => {

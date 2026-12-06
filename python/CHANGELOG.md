@@ -63,7 +63,8 @@ pip install campfire-jwst==X.Y.Z
   account: tables as ECSV and FITS, a file list with checksums, and a
   curl-only download script in the bundle. A spectroscopy release also gets a
   database schema of its own (`campfire dr index`) and a snapshot for members
-  (`campfire dr snapshot`). For a field, `dr release --field F` takes the field
+  (`campfire dr snapshot`), and a `pointings` table: each MSA pointing of its
+  observations, with the outline of the quadrants on the sky. For a field, `dr release --field F` takes the field
   name alone, names any instrument left out for having drafts only, and refuses
   while a published mosaic has no manifest that lists its inputs (re-combine
   the field first). The comparison with the field's previous release is per

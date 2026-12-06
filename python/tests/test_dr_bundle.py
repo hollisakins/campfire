@@ -101,6 +101,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
         'tables/objects.fits', 'tables/spectra.fits', 'tables/files.fits',
         # who observed what: built from the program and observation records, not an export
         'tables/programs.ecsv', 'tables/observations.ecsv', 'tables/programs.fits', 'tables/observations.fits',
+        'tables/pointings.ecsv', 'tables/pointings.fits',
         'tables/shutters.ecsv', 'tables/shutters.fits'))
     # the data model the tables follow travels with them, and each table names it
     assert got[root + 'docs/data-model.md'].startswith(b'# Data model: spectroscopy/1')
@@ -122,7 +123,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     record = json.loads(got[root + 'release.json'])
     assert record['name'] == 'NIRSpec data release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
     assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/objects.ecsv', 'tables/spectra.ecsv',
-                                                    'tables/programs.ecsv', 'tables/observations.ecsv', 'tables/shutters.ecsv']
+                                                    'tables/programs.ecsv', 'tables/observations.ecsv', 'tables/pointings.ecsv', 'tables/shutters.ecsv']
     assert record['tables'][1]['rows'] == 1 and record['tables'][1]['fits'] == 'tables/objects.fits'
     assert record['tables'][1]['fits_sha256'] == 'sha256:' + hashlib.sha256(got[root + 'tables/objects.fits']).hexdigest()
     assert record['license'] == 'CC-BY-4.0' and record['data_model'] == 'spectroscopy/1'
@@ -137,7 +138,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     assert s3.puts[-1] == result['storage_key'] and calls[0]['p_bundle']['sha256'] == f'sha256:{sha}'
     # each table also on its own, gzipped beside the bundle, and recorded with it
     tables = calls[0]['p_bundle']['tables']
-    assert sorted(tables) == ['files', 'objects', 'observations', 'programs', 'shutters', 'spectra'] and sorted(s3.puts[:-1]) == sorted(t['storage_key'] for t in tables.values())
+    assert sorted(tables) == ['files', 'objects', 'observations', 'pointings', 'programs', 'shutters', 'spectra'] and sorted(s3.puts[:-1]) == sorted(t['storage_key'] for t in tables.values())
     objects = tables['objects']
     assert objects['storage_key'] == f"dr/{TAG}/bundle/{objects['sha256'][7:23]}/{TAG}_objects.ecsv.gz"
     assert gzip.decompress(s3.objects[objects['storage_key']]) == got[root + 'tables/objects.ecsv']

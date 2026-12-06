@@ -267,6 +267,33 @@ Key: `observation`.
 | `jwst_program_id` | int64 |  | JWST program number (STScI) of the observation. |
 | `n_pointings` | int64 |  | Number of MSA pointings of the observation. |
 
+## pointings
+
+One row per NIRSpec MSA pointing of an observation in the release: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.
+
+Key: `observation`, `pointing_id`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `observation` | string |  | Observation the pointing belongs to (observations.observation). |
+| `pointing_id` | int64 |  | Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release. |
+| `msa_metadata_id` | int64 |  | MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several). |
+| `msa_metadata_file` | string |  | Name of the MSA metadata file of the mask (MSAMETFL). |
+| `visit_ids` | string (list) |  | JWST visit identifiers of the pointing. Empty for a pointing recorded by its mask alone. |
+| `jwst_program_id` | int64 |  | JWST program number (STScI) the pointing was observed under. |
+| `jwst_observation_ids` | string (list) |  | JWST observation numbers of the pointing within its program. |
+| `ra` | float64 | deg | Right ascension of the center of the MSA (ICRS). |
+| `dec` | float64 | deg | Declination of the center of the MSA (ICRS). |
+| `position_angle` | float64 | deg | Position angle of the aperture, east of north. |
+| `gratings` | string (list) |  | Dispersers observed at the pointing. |
+| `filters` | string (list) |  | Filters observed at the pointing. |
+| `n_exposures` | int64 |  | Number of exposures taken at the pointing. |
+| `n_dithers` | int64 |  | Number of dither (nod) positions. |
+| `exposure_time` | float64 | s | Total exposure time of the pointing, all dispersers together. |
+| `date_obs_start` | string |  | UTC start of the first exposure (ISO 8601). |
+| `date_obs_end` | string |  | UTC start of the last exposure (ISO 8601). |
+| `footprint` | string (list) | deg | Outline of the four MSA quadrants on the sky: 32 numbers, the right ascension and declination of the four corners of quadrant 1, then of quadrants 2, 3 and 4. |
+
 ## shutters
 
 One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.

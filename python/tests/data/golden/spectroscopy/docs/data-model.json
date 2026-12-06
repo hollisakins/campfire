@@ -1098,6 +1098,132 @@
     }
    ]
   },
+  "pointings": {
+   "name": "pointings",
+   "description": "One row per NIRSpec MSA pointing of an observation in the release: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.",
+   "key": [
+    "observation",
+    "pointing_id"
+   ],
+   "columns": [
+    {
+     "name": "observation",
+     "type": "string",
+     "unit": null,
+     "description": "Observation the pointing belongs to (observations.observation)."
+    },
+    {
+     "name": "pointing_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release."
+    },
+    {
+     "name": "msa_metadata_id",
+     "from": "msametid",
+     "type": "int64",
+     "unit": null,
+     "description": "MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several)."
+    },
+    {
+     "name": "msa_metadata_file",
+     "from": "msametfl",
+     "type": "string",
+     "unit": null,
+     "description": "Name of the MSA metadata file of the mask (MSAMETFL)."
+    },
+    {
+     "name": "visit_ids",
+     "type": "list",
+     "unit": null,
+     "description": "JWST visit identifiers of the pointing. Empty for a pointing recorded by its mask alone."
+    },
+    {
+     "name": "jwst_program_id",
+     "from": "jwst_program",
+     "type": "int64",
+     "unit": null,
+     "description": "JWST program number (STScI) the pointing was observed under."
+    },
+    {
+     "name": "jwst_observation_ids",
+     "from": "jwst_obs_ids",
+     "type": "list",
+     "unit": null,
+     "description": "JWST observation numbers of the pointing within its program."
+    },
+    {
+     "name": "ra",
+     "from": "ra_center",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Right ascension of the center of the MSA (ICRS)."
+    },
+    {
+     "name": "dec",
+     "from": "dec_center",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Declination of the center of the MSA (ICRS)."
+    },
+    {
+     "name": "position_angle",
+     "from": "pa_aper",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Position angle of the aperture, east of north."
+    },
+    {
+     "name": "gratings",
+     "type": "list",
+     "unit": null,
+     "description": "Dispersers observed at the pointing."
+    },
+    {
+     "name": "filters",
+     "type": "list",
+     "unit": null,
+     "description": "Filters observed at the pointing."
+    },
+    {
+     "name": "n_exposures",
+     "type": "int64",
+     "unit": null,
+     "description": "Number of exposures taken at the pointing."
+    },
+    {
+     "name": "n_dithers",
+     "type": "int64",
+     "unit": null,
+     "description": "Number of dither (nod) positions."
+    },
+    {
+     "name": "exposure_time",
+     "from": "exptime_total",
+     "type": "float64",
+     "unit": "s",
+     "description": "Total exposure time of the pointing, all dispersers together."
+    },
+    {
+     "name": "date_obs_start",
+     "type": "string",
+     "unit": null,
+     "description": "UTC start of the first exposure (ISO 8601)."
+    },
+    {
+     "name": "date_obs_end",
+     "type": "string",
+     "unit": null,
+     "description": "UTC start of the last exposure (ISO 8601)."
+    },
+    {
+     "name": "footprint",
+     "type": "list",
+     "unit": "deg",
+     "description": "Outline of the four MSA quadrants on the sky: 32 numbers, the right ascension and declination of the four corners of quadrant 1, then of quadrants 2, 3 and 4."
+    }
+   ]
+  },
   "shutters": {
    "name": "shutters",
    "description": "One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",

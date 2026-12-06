@@ -1,0 +1,28 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"observation","datatype":"string","description":"Observation the pointing belongs to (observations.observation)."}
+# - {"name":"pointing_id","datatype":"int64","description":"Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release."}
+# - {"name":"msa_metadata_id","datatype":"int64","description":"MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several)."}
+# - {"name":"msa_metadata_file","datatype":"string","description":"Name of the MSA metadata file of the mask (MSAMETFL)."}
+# - {"name":"visit_ids","datatype":"string","description":"JWST visit identifiers of the pointing. Empty for a pointing recorded by its mask alone."}
+# - {"name":"jwst_program_id","datatype":"int64","description":"JWST program number (STScI) the pointing was observed under."}
+# - {"name":"jwst_observation_ids","datatype":"string","description":"JWST observation numbers of the pointing within its program."}
+# - {"name":"ra","unit":"deg","datatype":"float64","description":"Right ascension of the center of the MSA (ICRS)."}
+# - {"name":"dec","unit":"deg","datatype":"float64","description":"Declination of the center of the MSA (ICRS)."}
+# - {"name":"position_angle","unit":"deg","datatype":"float64","description":"Position angle of the aperture, east of north."}
+# - {"name":"gratings","datatype":"string","description":"Dispersers observed at the pointing."}
+# - {"name":"filters","datatype":"string","description":"Filters observed at the pointing."}
+# - {"name":"n_exposures","datatype":"int64","description":"Number of exposures taken at the pointing."}
+# - {"name":"n_dithers","datatype":"int64","description":"Number of dither (nod) positions."}
+# - {"name":"exposure_time","unit":"s","datatype":"float64","description":"Total exposure time of the pointing, all dispersers together."}
+# - {"name":"date_obs_start","datatype":"string","description":"UTC start of the first exposure (ISO 8601)."}
+# - {"name":"date_obs_end","datatype":"string","description":"UTC start of the last exposure (ISO 8601)."}
+# - {"name":"footprint","unit":"deg","datatype":"string","description":"Outline of the four MSA quadrants on the sky: 32 numbers, the right ascension and declination of the four corners of quadrant 1, then of quadrants 2, 3 and 4."}
+# meta: {"release":"nirspec-v0.1","table":"pointings","data_model":"spectroscopy/1"}
+# schema: astropy-2.0
+observation,pointing_id,msa_metadata_id,msa_metadata_file,visit_ids,jwst_program_id,jwst_observation_ids,ra,dec,position_angle,gratings,filters,n_exposures,n_dithers,exposure_time,date_obs_start,date_obs_end,footprint
+castellano3073_p10,1,1,jw03073010001_01_msa.fits,03073010001,3073,010,3.5862,-30.3745,251.8,PRISM,CLEAR,9,3,13130.4,2023-10-24T05:02:44.120,2023-10-24T09:31:12.345,"3.55,-30.41,3.58,-30.41,3.58,-30.38,3.55,-30.38,3.59,-30.41,3.62,-30.41,3.62,-30.38,3.59,-30.38,3.55,-30.37,3.58,-30.37,3.58,-30.34,3.55,-30.34,3.59,-30.37,3.62,-30.37,3.62,-30.34,3.59,-30.34"
+castellano3073_p10,2,2,,,,,,,,,,,,,,,
+ceers2,1,1,,,,,,,,,,,,,,,

@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to, 'first' columns taken from the group's first row and 'sum' columns added up; with 'over', a row stands for each entry of its list at that key (a mosaic's file lists the mosaics it is) and a row without the list is left out. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs, observations and shutters have none either: the bundle builds their rows from the program, observation and shutter records of the release's public spectra (dr_draft.program_tables, dr_draft.shutter_rows). photometry_bands has none: the bundle builds its rows from the bands of the photometry rows (dr_pz.band_rows). photometry_pz has none: the bundle builds its rows from the P(z) files of the release's public photometry matches (dr_pz.pz_rows); its list columns hold numbers. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to, 'first' columns taken from the group's first row and 'sum' columns added up; with 'over', a row stands for each entry of its list at that key (a mosaic's file lists the mosaics it is) and a row without the list is left out. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs, observations, pointings and shutters have none either: the bundle builds their rows from the program, observation and shutter records of the release's public spectra (dr_draft.program_tables, dr_draft.shutter_rows); pointings.footprint holds numbers. photometry_bands has none: the bundle builds its rows from the bands of the photometry rows (dr_pz.band_rows). photometry_pz has none: the bundle builds its rows from the P(z) files of the release's public photometry matches (dr_pz.pz_rows); its list columns hold numbers. python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -13,6 +13,7 @@
     "photometry_pz",
     "programs",
     "observations",
+    "pointings",
     "shutters",
     "manifest"
    ]
@@ -1119,6 +1120,132 @@
     "type": "int64",
     "unit": null,
     "description": "Number of MSA pointings of the observation."
+   }
+  ]
+ },
+ "pointings": {
+  "name": "pointings",
+  "description": "One row per NIRSpec MSA pointing of an observation in the release: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.",
+  "key": [
+   "observation",
+   "pointing_id"
+  ],
+  "columns": [
+   {
+    "name": "observation",
+    "type": "string",
+    "unit": null,
+    "description": "Observation the pointing belongs to (observations.observation)."
+   },
+   {
+    "name": "pointing_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release."
+   },
+   {
+    "name": "msa_metadata_id",
+    "from": "msametid",
+    "type": "int64",
+    "unit": null,
+    "description": "MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several)."
+   },
+   {
+    "name": "msa_metadata_file",
+    "from": "msametfl",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the MSA metadata file of the mask (MSAMETFL)."
+   },
+   {
+    "name": "visit_ids",
+    "type": "list",
+    "unit": null,
+    "description": "JWST visit identifiers of the pointing. Empty for a pointing recorded by its mask alone."
+   },
+   {
+    "name": "jwst_program_id",
+    "from": "jwst_program",
+    "type": "int64",
+    "unit": null,
+    "description": "JWST program number (STScI) the pointing was observed under."
+   },
+   {
+    "name": "jwst_observation_ids",
+    "from": "jwst_obs_ids",
+    "type": "list",
+    "unit": null,
+    "description": "JWST observation numbers of the pointing within its program."
+   },
+   {
+    "name": "ra",
+    "from": "ra_center",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Right ascension of the center of the MSA (ICRS)."
+   },
+   {
+    "name": "dec",
+    "from": "dec_center",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Declination of the center of the MSA (ICRS)."
+   },
+   {
+    "name": "position_angle",
+    "from": "pa_aper",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Position angle of the aperture, east of north."
+   },
+   {
+    "name": "gratings",
+    "type": "list",
+    "unit": null,
+    "description": "Dispersers observed at the pointing."
+   },
+   {
+    "name": "filters",
+    "type": "list",
+    "unit": null,
+    "description": "Filters observed at the pointing."
+   },
+   {
+    "name": "n_exposures",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of exposures taken at the pointing."
+   },
+   {
+    "name": "n_dithers",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of dither (nod) positions."
+   },
+   {
+    "name": "exposure_time",
+    "from": "exptime_total",
+    "type": "float64",
+    "unit": "s",
+    "description": "Total exposure time of the pointing, all dispersers together."
+   },
+   {
+    "name": "date_obs_start",
+    "type": "string",
+    "unit": null,
+    "description": "UTC start of the first exposure (ISO 8601)."
+   },
+   {
+    "name": "date_obs_end",
+    "type": "string",
+    "unit": null,
+    "description": "UTC start of the last exposure (ISO 8601)."
+   },
+   {
+    "name": "footprint",
+    "type": "list",
+    "unit": "deg",
+    "description": "Outline of the four MSA quadrants on the sky: 32 numbers, the right ascension and declination of the four corners of quadrant 1, then of quadrants 2, 3 and 4."
    }
   ]
  },

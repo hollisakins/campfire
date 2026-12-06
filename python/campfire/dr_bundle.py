@@ -378,8 +378,9 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
                                  'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
                                  'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     tables = [x for t in tables for x in (t, *t.pop('derived'))]
-    if not release.get('field'):      # who observed what, and where the slits were: programs, observations, shutters
-        built = dict(zip(('programs', 'observations', 'shutters'), (*program_tables(client, tag), shutter_rows(client, tag))))
+    if not release.get('field'):      # who observed what, and where: programs, observations, their pointings, shutters
+        built = dict(zip(('programs', 'observations', 'pointings', 'shutters'),
+                         (*program_tables(client, tag), shutter_rows(client, tag))))
         if 'photometry' in streams:      # the P(z) curve and template of each match that has one
             built['photometry_bands'] = band_rows(streams['photometry'])
             built['photometry_pz'] = pz_rows(s3, bucket, streams['photometry'], streams.get('objects') or [])

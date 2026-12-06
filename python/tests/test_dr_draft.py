@@ -63,9 +63,19 @@ def test_a_field_draft_has_a_part_for_each_instrument():
 
 def test_the_program_and_observation_tables_hold_the_public_programs_only():
     client = _client()
-    client.tables['observations'][0].update(field='cosmos', pointings=[{'msametid': 1}, {'msametid': 2}])
+    quad = [[1.0, 2.0], [1.1, 2.0], [1.1, 2.1], [1.0, 2.1]]
+    client.tables['observations'][0].update(field='cosmos', pointings=[
+        {'msametid': 1, 'msametfl': 'jw01324001001_01_msa.fits', 'visit_ids': ['01324001001'], 'jwst_program': 1324,
+         'jwst_obs_ids': ['001'], 'ra_center': 150.1, 'dec_center': 2.2, 'pa_aper': 251.5, 'gratings': ['PRISM'],
+         'filters': ['CLEAR'], 'n_exposures': 3, 'n_dithers': 3, 'exptime_total': 4377.0,
+         'date_obs_start': '2023-01-02T03:04:05', 'date_obs_end': '2023-01-02T05:04:05', 'footprint': [quad] * 4},
+        {'msametid': 2}])
     client.tables['programs'][0].update(pi_name='T. Treu', cycle=1)
-    programs, observations = dr_draft.program_tables(client, 'nirspec-v1.0')
+    programs, observations, pointings = dr_draft.program_tables(client, 'nirspec-v1.0')
+    # one row per pointing of a public observation, numbered within it; the outline as 32 numbers
+    assert [(p['observation'], p['pointing_id'], p['msametid']) for p in pointings] == [('obs1', 1, 1), ('obs1', 2, 2)]
+    assert pointings[0]['footprint'] == [1.0, 2.0, 1.1, 2.0, 1.1, 2.1, 1.0, 2.1] * 4 and pointings[0]['exptime_total'] == 4377.0
+    assert pointings[1]['footprint'] is None and pointings[1]['visit_ids'] is None      # a record without them
     # the proprietary program (ember) and its observations are in neither table
     assert [p['slug'] for p in programs] == ['glass', 'jades']
     assert [o['name'] for o in observations] == ['obs1', 'obs2', 'obs3']

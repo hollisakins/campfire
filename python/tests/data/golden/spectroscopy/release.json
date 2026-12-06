@@ -117,6 +117,13 @@
       "sha256": "sha256:fddd17f1206d99cb50815b945cf171abc2c6b52822eab50a29a2a3b83a92e78d"
     },
     {
+      "file": "tables/pointings.ecsv",
+      "fits": "tables/pointings.fits",
+      "fits_sha256": "sha256:fb3e5d213ab9d93bf45b46dc20cef01200b4a8682b60aa01809aece0893dced8",
+      "rows": 3,
+      "sha256": "sha256:938ab7e984f9de33e12446bc9ec639a9dcd58d361ecc6d9d3092d624e10577eb"
+    },
+    {
       "file": "tables/shutters.ecsv",
       "fits": "tables/shutters.fits",
       "fits_sha256": "sha256:573036ca7d2262e7733bcf6976bed3100a76a0df4848856ffabcd66f3bdb1090",
