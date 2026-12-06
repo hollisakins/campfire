@@ -462,6 +462,59 @@
       "compressed_suffixes": []
     },
     {
+      "name": "miri_expmap",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_expmap_plot",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_layout",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "miri/{field}",
+      "filename": null,
+      "suffix": "_layout.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "romanwfi_exposure",
       "instrument": "romanwfi",
       "tree": "products",

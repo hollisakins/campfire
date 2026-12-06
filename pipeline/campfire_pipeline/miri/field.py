@@ -154,6 +154,13 @@ class MiriField(Field):
         for d in (self.superbg_dir, self.mask_dir, self.refcat_dir):
             os.makedirs(d, exist_ok=True)
 
+    def expmap_coverage(self, path, wcs, shape):
+        """The exposure-map pixels one calibrated exposure covers: its
+        science pixels, not the ``S_REGION`` outline of the whole array
+        (``miri/footprint.py``)."""
+        from campfire_pipeline.miri.footprint import exposure_coverage
+        return exposure_coverage(path, wcs, shape)
+
     def is_sw_filter(self, filter_name):
         return False
 

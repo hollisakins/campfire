@@ -170,6 +170,10 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(".fits"):
                 return ParsedKey("nircam_exposure", scope, fname)
 
+    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+            and seg[3].endswith("_layout.png")):
+        return ParsedKey("miri_layout", Scope(field=seg[2]), seg[3])
+
     if tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi"):
         # the NIRCam filter-directory dispatch, under the instrument's product names
         inst = seg[1]
@@ -181,6 +185,10 @@ def parse_relpath(relpath: str) -> ParsedKey:
         if fname.startswith("mosaic"):
             return ParsedKey(f"{inst}_mosaic", scope,
                              _plain_filename(f"{inst}_mosaic", fname))
+        if inst == "miri" and fname.startswith("expmap"):
+            return ParsedKey(
+                "miri_expmap_plot" if fname.endswith(".png") else "miri_expmap",
+                scope, fname)
         if fname.endswith(".fits"):
             return ParsedKey(f"{inst}_exposure", scope, fname)
 

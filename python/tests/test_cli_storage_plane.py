@@ -175,7 +175,7 @@ def test_verify_scopes_the_local_scan_by_modality(tmp_path, monkeypatch):
     im, spec, whole = calls
     assert im['fields'] == ['nep'] and im['observations'] is None
     assert set(im['product_types']) == {'nircam_mosaic', 'nircam_exposure', 'nircam_expmap',
-                                        'miri_mosaic', 'miri_exposure'}
+                                        'miri_mosaic', 'miri_exposure', 'miri_expmap'}
     assert spec['observations'] == ['o1'] and spec['deep'] is True
     assert set(spec['product_types']) == {'nirspec_spec', 'nirspec_spectrum_exposure'}
     assert whole['product_types'] is None and whole['observations'] is None and whole['fields'] is None

@@ -18,12 +18,15 @@ interface ImagingInstrumentInfo {
   /** SCI extensions of one exposure file when the detector is several chips,
    *  stacked bottom to top in the preview and the mask frame. Default 1. */
   sciExtensions?: number;
+  /** Nanometers per unit of the number in a filter name (F150W = 150 x 10 nm,
+   *  ACS F814W = 814 x 1 nm). Default 10. */
+  filterUnitNm?: number;
 }
 
 const INFO: Record<ImagingInstrument, ImagingInstrumentInfo> = {
   nircam: { label: 'NIRCam', telescope: 'JWST' },
   miri: { label: 'MIRI', telescope: 'JWST' },
-  acswfc: { label: 'ACS/WFC', telescope: 'HST', sciExtensions: 2 },
+  acswfc: { label: 'ACS/WFC', telescope: 'HST', sciExtensions: 2, filterUnitNm: 1 },
   wfc3ir: { label: 'WFC3/IR', telescope: 'HST' },
 };
 
@@ -44,6 +47,25 @@ export function imagingTelescope(token: string): 'JWST' | 'HST' | null {
 /** SCI extensions of one exposure file of the instrument (1 unless listed). */
 export function imagingSciExtensions(token: string): number {
   return (isImagingInstrument(token) ? INFO[token].sciExtensions : undefined) ?? 1;
+}
+
+/** Wavelength a filter name stands for, in nm (`f770w` -> 7700, `f1000w` ->
+ *  10000), or null when the name carries no number. */
+export function filterWavelengthNm(filter: string, instrument?: string): number | null {
+  const m = /\d+/.exec(filter);
+  if (!m) return null;
+  const unit = (instrument && isImagingInstrument(instrument) ? INFO[instrument].filterUnitNm : undefined) ?? 10;
+  return Number(m[0]) * unit;
+}
+
+/** Orders filter names blue to red (F770W before F1000W, which a string sort
+ *  reverses); names without a number last, then by name. */
+export function compareFilters(a: string, b: string, instrument?: string): number {
+  const wa = filterWavelengthNm(a, instrument);
+  const wb = filterWavelengthNm(b, instrument);
+  if (wa != null && wb != null && wa !== wb) return wa - wb;
+  if ((wa == null) !== (wb == null)) return wa == null ? 1 : -1;
+  return a.localeCompare(b);
 }
 
 /** Position in the display order; an unknown token sorts last. */

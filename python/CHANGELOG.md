@@ -17,6 +17,12 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- `campfire deploy --obs ... --dry-run` no longer builds the spectrum JSON and
+  redshift-fit sidecars only to delete them: it lists how many the deploy will
+  build, without sizes, and compares only the files on disk with the cloud. A
+  dry run of a few hundred spectra takes seconds instead of minutes. The
+  deploy itself is unchanged.
+
 - **Published on PyPI as `campfire-jwst`:** `pip install campfire-jwst`
   (`pip install -U campfire-jwst` to upgrade). The command and the Python
   package are still `campfire`; `campfire-layout` comes along at the same
@@ -41,6 +47,9 @@ pip install campfire-jwst==X.Y.Z
   `reference/miri/<field>/`, where `cfpipe miri` reads them. The alignment check
   before a deploy uses `[<field>.miri.align]` and the field's NIRCam catalogs.
   A local catalog picks up the MIRI mosaics on its next `campfire sync`.
+- MIRI exposure maps and the field layout plot (`cfpipe miri expmap`) deploy
+  with the field: `expmaps` is a MIRI product of `campfire deploy --field`,
+  `push im` and `pull im`, and the deploy records MIRI's sky coverage.
 
 ## Before tags (0.5.0 – 0.8.0)
 

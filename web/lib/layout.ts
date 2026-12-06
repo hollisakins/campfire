@@ -321,6 +321,9 @@ export function parseRelpath(relpath: string): ParsedKey {
       if (fname.endsWith('.fits')) return live({ productType: 'nircam_exposure', scope: { field, filt }, filename: fname });
     }
   }
+  if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].endsWith('_layout.png')) {
+    return live({ productType: 'miri_layout', scope: { field: seg[2] }, filename: seg[3] });
+  }
   if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')) {
     // the NIRCam filter-directory dispatch, under the instrument's product names
     const inst = seg[1];
@@ -329,6 +332,7 @@ export function parseRelpath(relpath: string): ParsedKey {
     const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
     if (pt) return live({ productType: `${inst}_` + pt.slice('nircam_'.length), scope, filename: fname });
     if (fname.startsWith('mosaic')) return live({ productType: `${inst}_mosaic`, scope, filename: plainFilename(`${inst}_mosaic`, fname) });
+    if (inst === 'miri' && fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'miri_expmap_plot' : 'miri_expmap', scope, filename: fname });
     if (fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
   }
   if (tree === 'reference' && seg.length >= 4 && seg[1] === 'nirspec') {

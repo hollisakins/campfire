@@ -1500,6 +1500,7 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
         'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text",
         'miri_exposure'::"text", 'miri_exposure_preview'::"text", 'miri_exposure_full'::"text",
         'miri_mosaic'::"text", 'miri_mosaic_thumbnail'::"text", 'miri_mosaic_quicklook'::"text",
+        'miri_expmap'::"text", 'miri_expmap_plot'::"text", 'miri_layout'::"text",
         'miri_mask'::"text", 'miri_superbg'::"text"
     ])))
 );
