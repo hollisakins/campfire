@@ -15,6 +15,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from .modality import IMAGING
 from .transient import retry_transient
 
 
@@ -109,8 +110,11 @@ def format_readiness(report: dict) -> str:
     drafts = report.get('drafts') or {}
     revoked = report.get('revoked') or {}
     lines.append('')
+    # `mosaics` since the 2026-11 rename; a database that predates it answers
+    # under `nircam_images`.
+    draft_mosaics = drafts.get('mosaics', drafts.get('nircam_images'))
     lines.append(
-        f"Drafts:  {_n(drafts.get('spectra'))} spectra · {_n(drafts.get('nircam_images'))} nircam_images · "
+        f"Drafts:  {_n(drafts.get('spectra'))} spectra · {_n(draft_mosaics)} mosaics · "
         f"{_n(drafts.get('deployments'))} deployments")
     lines.append(
         f"Revoked: {_n(revoked.get('spectra'))} spectra · {_n(revoked.get('deployments'))} deployments")
@@ -134,7 +138,7 @@ def format_readiness(report: dict) -> str:
 
     redrafted = report.get('redrafted_nircam_fields') or []
     lines.append('')
-    lines.append(f"Re-drafted NIRCam fields: {len(redrafted)}" + ('' if redrafted else '  (none)'))
+    lines.append(f"Re-drafted imaging fields: {len(redrafted)}" + ('' if redrafted else '  (none)'))
     if redrafted:
         lines.extend(_table(
             [[str(f.get('field')), _n(f.get('draft_images')), _n(f.get('published_images')),
@@ -181,33 +185,53 @@ def format_readiness(report: dict) -> str:
 # freeze / purge (P4a)
 # ---------------------------------------------------------------------------
 
+#: What a release says of an imaging instrument besides its token: how it is
+#: written, and the telescope it is on (the ``telescope`` column of an imaging
+#: release's ``mosaics`` table). One entry per instrument of ``modality.IMAGING``
+#: and of the database's instrument check.
+IMAGING_INSTRUMENTS = {
+    'nircam': {'label': 'NIRCam', 'telescope': 'JWST'},
+    'miri': {'label': 'MIRI', 'telescope': 'JWST'},
+    'acswfc': {'label': 'ACS/WFC', 'telescope': 'HST'},
+    'wfc3ir': {'label': 'WFC3/IR', 'telescope': 'HST'},
+}
+
 FREEZE_TERMINAL_STATES = frozenset({'frozen', 'failed', 'exporting', 'exported', 'copying',
                                     'ready', 'purging', 'published', 'withdrawn', 'retired'})
-
 
 def components_from_options(*, nirspec: bool, fields: tuple[str, ...] | list[str] = (),
                             photometry: tuple[str, ...] | list[str] = ()) -> list[str]:
     """Build the components array ``dr_enqueue_freeze`` validates.
 
-    ``fields`` are NIRCam field names (``nircam/<field>``); ``photometry``
-    entries are ``<field>/<catalog_name>`` (``photometry/<field>/<catalog>``).
+    ``fields`` names the imaging field: ``imaging/<field>``, which the server
+    expands to one component per instrument with published mosaics of it
+    (``nircam/<field>``, ``miri/<field>``, ...). ``photometry`` entries are
+    ``<field>/<catalog_name>`` (``photometry/<field>/<catalog>``).
     Order and duplicates are normalised so the same selection always produces
     the same array.
 
     A release has one scope: the NIRSpec catalog (with its photometry) or
-    exactly one NIRCam field. The server refuses anything else; the same rule
-    is checked here so the mistake is caught before a request is made.
+    exactly one imaging field with every instrument of it. The server refuses
+    anything else; the same rule is checked here so the mistake is caught
+    before a request is made.
     """
     out: list[str] = []
     if nirspec:
         out.append('nirspec')
     if nirspec and fields:
         raise ValueError('a release has one scope: --nirspec (with --photometry) or one --field, not both')
+    for f in fields:
+        head, sep, _rest = f.partition('/')
+        if sep and head in IMAGING.instruments:
+            raise ValueError(f"--field takes a field name: a field release covers every instrument "
+                             f"of the field, not {head} alone (got {f!r})")
+        if sep or not f:
+            raise ValueError(f"--field expects a field name, got {f!r}")
     if len(set(fields)) > 1:
-        raise ValueError(f"a NIRCam release covers one field, got {', '.join(sorted(set(fields)))}; "
+        raise ValueError(f"an imaging release covers one field, got {', '.join(sorted(set(fields)))}; "
                          'release each field on its own')
     for f in sorted(set(fields)):
-        out.append(f'nircam/{f}')
+        out.append(f'imaging/{f}')
     for p in sorted(set(photometry)):
         if '/' not in p:
             raise ValueError(f"--photometry expects <field>/<catalog_name>, got {p!r}")
@@ -243,15 +267,16 @@ def release_label(row: dict, *, short: bool = False) -> str:
     """How a release is named to people: never a bare version.
 
     ``short`` is the list form (``COSMOS-v1.3``, ``NIRSpec-v1.0``); the long
-    form is the heading (``NIRCam / COSMOS: Release v1.3``, ``NIRSpec data
-    release v1.0``). A release without a version label is named by its tag.
+    form is the heading (``COSMOS imaging: Release v1.3``, ``NIRSpec data
+    release v1.0``). An imaging release is named by its field: it holds every
+    instrument of it. A release without a version label is named by its tag.
     """
     version, scope, field = row.get('version_label'), row.get('scope'), row.get('field')
-    if not version or scope not in ('nirspec', 'nircam'):
+    if not version or scope not in ('nirspec', 'imaging'):
         return str(row.get('tag'))
-    if scope == 'nircam':
+    if scope == 'imaging':
         name = str(field).upper()
-        return f"{name}-{version}" if short else f"NIRCam / {name}: Release {version}"
+        return f"{name}-{version}" if short else f"{name} imaging: Release {version}"
     return f"NIRSpec-{version}" if short else f"NIRSpec data release {version}"
 
 
@@ -323,7 +348,7 @@ def previous_field_release(client, field: str, *, before_tag: str | None = None)
     comparison reads."""
     q = (client.table('dr_releases')
          .select('tag,state,scope,field,version_label,published_at,frozen_at')
-         .eq('scope', 'nircam').eq('field', field).in_('state', ['published', 'retired'])
+         .eq('scope', 'imaging').eq('field', field).in_('state', ['published', 'retired'])
          .order('published_at', desc=True).limit(5))
     for row in q.execute().data or []:
         if row.get('tag') != before_tag:
@@ -331,20 +356,37 @@ def previous_field_release(client, field: str, *, before_tag: str | None = None)
     return None
 
 
-def alignment_catalogs(files: dict[str, str]) -> dict[str, str]:
+def alignment_catalogs(files: dict) -> dict[str, str]:
     """The alignment catalog copies in a release's file list
-    (``{storage_key: content_hash}`` as :func:`manifest_hashes` returns it):
-    the files the layout names ``nircam_align_catalog``."""
+    (``{storage_key: content_hash}`` as :func:`manifest_hashes` returns it, or
+    the rows of :func:`manifest_files`): the files the layout names
+    ``<instrument>_align_catalog``."""
     from campfire_layout import ALIGN_CATALOG_PREFIX
-    return {k: h for k, h in files.items()
+    return {k: (h.get('hash') if isinstance(h, dict) else h) for k, h in files.items()
             if k.rsplit('/', 1)[-1].startswith(ALIGN_CATALOG_PREFIX)}
+
+
+def realigned_components(old: dict[str, dict], new: dict[str, dict]) -> list[str]:
+    """The components whose alignment catalog differs between two releases'
+    file lists (:func:`manifest_files`). Only judged for a component both
+    releases hold a catalog of (a release cut before the catalog was a member
+    has none)."""
+    def by_component(files):
+        out: dict[str, dict[str, str]] = {}
+        for key, h in alignment_catalogs(files).items():
+            out.setdefault(files[key].get('component') or '', {})[key] = h
+        return out
+    was, now = by_component(old), by_component(new)
+    return sorted(c for c in now if c in was and was[c] != now[c])
 
 
 def field_changelog_since(client, field: str, since: str | None) -> list[dict]:
     """The changelog entries of *field*'s published deploys after *since*
     (an ISO timestamp; None = every deploy), oldest first:
-    ``[{id, at, changelog}]``. These are what the field page lists as the
-    changes since the latest release, and what seeds a release's notes."""
+    ``[{id, at, changelog, instrument}]``. A field deployment is one
+    instrument's, so each entry says what changed for that instrument. These
+    are what the field page lists as the changes since the latest release, and
+    what seeds a release's notes."""
     from datetime import datetime
 
     def when(value):
@@ -357,7 +399,7 @@ def field_changelog_since(client, field: str, since: str | None) -> list[dict]:
         lo = start
         got = retry_transient(
             lambda: (client.table('deployments')
-                     .select('id,deployed_at,published_at,changelog')
+                     .select('id,deployed_at,published_at,changelog,instrument')
                      .eq('field', field).eq('status', 'published')
                      .not_.is_('changelog', 'null')
                      .order('id').range(lo, lo + page - 1).execute()),
@@ -372,17 +414,25 @@ def field_changelog_since(client, field: str, since: str | None) -> list[dict]:
         at = r.get('published_at') or r.get('deployed_at')
         if not at or (cutoff is not None and when(at) <= cutoff):
             continue
-        out.append({'id': r['id'], 'at': at, 'changelog': r['changelog']})
+        out.append({'id': r['id'], 'at': at, 'changelog': r['changelog'], 'instrument': r.get('instrument')})
     out.sort(key=lambda e: when(e['at']))
     return out
 
 
+def instrument_label(instrument: str | None) -> str:
+    """How an imaging instrument is written to people (``NIRCam``, ``MIRI``)."""
+    return IMAGING_INSTRUMENTS.get(instrument or '', {}).get('label') or str(instrument or '').upper()
+
+
 def notes_from_changelog(entries: list[dict]) -> str:
     """Release notes seeded from deploy changelog entries: one per line, in
-    the order they happened, repeats dropped."""
+    the order they happened, each led by its instrument (``MIRI: ...``),
+    repeats dropped."""
     seen, lines = set(), []
     for e in entries:
         text = ' '.join(str(e['changelog']).split())
+        if text and e.get('instrument'):
+            text = f"{instrument_label(e['instrument'])}: {text}"
         if text and text not in seen:
             seen.add(text)
             lines.append(text)
@@ -410,6 +460,171 @@ def manifest_hashes(client, tag: str, *, page: int = 1000) -> dict[str, str]:
         if len(rows) < page:
             return out
         start += page
+
+
+def manifest_files(client, tag: str, *, page: int = 1000) -> dict[str, dict]:
+    """``{storage_key: {hash, component, product_type}}`` of a release's data
+    files (``dr_manifest``), the page's own figures left out as in
+    :func:`manifest_hashes`."""
+    out: dict[str, dict] = {}
+    start = 0
+    while True:
+        lo = start
+        resp = retry_transient(
+            lambda: (client.table('dr_manifest').select('storage_key,content_hash,component,product_type')
+                     .eq('tag', tag).neq('component', 'page').order('storage_key')
+                     .range(lo, lo + page - 1).execute()),
+            what='the release file list')
+        rows = resp.data or []
+        for r in rows:
+            out[r['storage_key']] = {'hash': r.get('content_hash'), 'component': r.get('component'),
+                                     'product_type': r.get('product_type')}
+        if len(rows) < page:
+            return out
+        start += page
+
+
+def is_mosaic_manifest(product_type: str | None) -> bool:
+    return str(product_type or '').endswith('_mosaic_manifest')
+
+
+def compare_components(old: dict[str, dict], new: dict[str, dict]) -> dict[str, dict]:
+    """What changed between two releases of a field, per component
+    (``<instrument>/<field>``), from their file lists (:func:`manifest_files`):
+    ``{component: {changed, added, removed, modified, unchanged, diff}}`` with
+    ``diff`` the keys as :func:`diff_manifests` gives them. A component only
+    the old release had is there too (all removed).
+
+    Mosaic manifests are left out: a manifest carries a timestamp, so its bytes
+    change on every rebuild, while what it says changes only with its mosaic,
+    which is compared. A component whose mosaics and other products are
+    identical is unchanged however its manifests differ."""
+    def split(files):
+        by: dict[str, dict[str, str]] = {}
+        for key, f in files.items():
+            if not is_mosaic_manifest(f.get('product_type')):
+                by.setdefault(f.get('component') or '', {})[key] = f.get('hash')
+        return by
+    was, now = split(old), split(new)
+    for comp in {f.get('component') or '' for f in new.values()}:
+        now.setdefault(comp, {})      # a component of manifests alone is still a component
+    out = {}
+    for comp in sorted(set(was) | set(now)):
+        a, b = was.get(comp, {}), now.get(comp, {})
+        diff = diff_manifests(a, b)
+        counts = {'added': len(diff['added']), 'removed': len(diff['removed']), 'modified': len(diff['changed']),
+                  'unchanged': sum(1 for k in b if k in a and a[k] == b[k])}
+        out[comp] = {'changed': bool(counts['added'] or counts['removed'] or counts['modified']), **counts, 'diff': diff}
+    return out
+
+
+def format_component_changes(changes: dict[str, dict], *, samples: int = 6) -> list[str]:
+    """One line per instrument (``NIRCam: unchanged (212 files)``), a changed
+    one followed by what changed (:func:`format_manifest_diff`)."""
+    lines = []
+    for comp, c in changes.items():
+        name = instrument_label(comp.split('/', 1)[0])
+        if not c['changed']:
+            lines.append(f"  {name}: unchanged ({c['unchanged']:,} files)")
+            continue
+        lines.append(f"  {name}: {c['modified']:,} changed, {c['added']:,} added, {c['removed']:,} removed, "
+                     f"{c['unchanged']:,} unchanged")
+        lines += ['  ' + line for line in format_manifest_diff(c['diff'], samples=samples)]
+    return lines
+
+
+def set_changes(client, tag: str, changes: dict[str, dict], *, since: str, components: list[str]) -> dict:
+    """Record what changed since release *since* on the release row
+    (``dr_set_changes``: ``counts.changes``), for the components the release
+    holds. The release page says from it which instruments changed."""
+    payload: dict = {comp: {k: changes[comp][k] for k in ('changed', 'added', 'removed', 'modified', 'unchanged')}
+                     for comp in components if comp in changes}
+    payload['since'] = since
+    resp = client.rpc('dr_set_changes', {'p_tag': tag, 'p_changes': payload}).execute()
+    return resp.data if isinstance(resp.data, dict) else {'tag': tag, 'changes': payload}
+
+
+def unreleased_instruments(client, field: str) -> list[dict]:
+    """The instruments of *field* with mosaics but none published: they are
+    not part of a release of the field. ``[{instrument, drafts}]``."""
+    rows, start, page = [], 0, 1000
+    while True:
+        lo = start
+        got = retry_transient(
+            lambda: (client.table('mosaics').select('id,instrument,deploy_status')
+                     .eq('field', field).order('id').range(lo, lo + page - 1).execute()),
+            what='the mosaics of the field').data or []
+        rows.extend(got)
+        if len(got) < page:
+            break
+        start += page
+    by: dict[str, dict[str, int]] = {}
+    for r in rows:
+        n = by.setdefault(r.get('instrument') or 'nircam', {})
+        n[r.get('deploy_status')] = n.get(r.get('deploy_status'), 0) + 1
+    return [{'instrument': inst, 'drafts': n.get('draft', 0)} for inst, n in sorted(by.items())
+            if not n.get('published')]
+
+
+#: The mosaic manifest schema a release needs: from 2 on, a manifest names each
+#: input's program, calibration software and reference context, and the
+#: alignment the mosaic was built on. ``mosaic_inputs`` is read from it.
+MANIFEST_SCHEMA_MIN = 2
+
+
+def mosaics_without_manifest(client, s3, bucket: str, field: str, *, page: int = 1000) -> list[dict]:
+    """The published mosaics of *field*, of any instrument, that a release
+    cannot describe: no manifest registered, or one older than schema
+    ``MANIFEST_SCHEMA_MIN``. ``[{instrument, tile, filter, pixel_scale, epoch,
+    reason}]``, empty when the field can be released.
+
+    A mosaic is matched to its manifest by what the manifest says it is (an
+    epoch that is the full mosaic under another name has a manifest of its
+    own, so no file name says which is whose)."""
+    import json as _json
+
+    def paged(build):
+        out, start = [], 0
+        while True:
+            lo = start
+            got = retry_transient(lambda: build().range(lo, lo + page - 1).execute(), what='the field').data or []
+            out.extend(got)
+            if len(got) < page:
+                return out
+            start += page
+
+    mosaics = paged(lambda: (client.table('mosaics').select('id,instrument,tile,filter,pixel_scale,epoch')
+                             .eq('field', field).eq('deploy_status', 'published').eq('extension', 'sci').order('id')))
+    manifests = paged(lambda: (client.table('storage_objects').select('id,storage_key,product_type')
+                               .eq('field', field).eq('root', 'live').eq('status', 'active')
+                               .like('product_type', '%_mosaic_manifest').order('id')))
+
+    def ident(instrument, tile, filt, scale, epoch):
+        return (instrument or 'nircam', tile, filt, scale, epoch or None)
+
+    schema_of: dict[tuple, int] = {}
+    for row in manifests:
+        try:
+            m = _json.loads(s3.get_object(Bucket=bucket, Key=row['storage_key'])['Body'].read())
+        except Exception:  # noqa: BLE001 - an unreadable manifest describes nothing
+            continue
+        instrument = m.get('instrument') or str(row.get('product_type') or '').split('_', 1)[0]
+        key = ident(instrument, m.get('tile'), m.get('filter'), m.get('pixel_scale'), m.get('epoch'))
+        try:
+            schema_of[key] = max(schema_of.get(key, 0), int(m.get('schema') or 1))
+        except (TypeError, ValueError):
+            schema_of[key] = max(schema_of.get(key, 0), 1)
+    out, seen = [], set()
+    for r in mosaics:
+        key = ident(r.get('instrument'), r.get('tile'), r.get('filter'), r.get('pixel_scale'), r.get('epoch'))
+        if key in seen:
+            continue
+        seen.add(key)
+        have = schema_of.get(key)
+        if have is None or have < MANIFEST_SCHEMA_MIN:
+            out.append({'instrument': key[0], 'tile': key[1], 'filter': key[2], 'pixel_scale': key[3], 'epoch': key[4],
+                        'reason': 'no manifest' if have is None else f'manifest schema {have}'})
+    return sorted(out, key=lambda r: tuple(str(r[k] or '') for k in ('instrument', 'filter', 'tile', 'pixel_scale', 'epoch')))
 
 
 def diff_manifests(old: dict[str, str], new: dict[str, str]) -> dict[str, list[str]]:
@@ -464,6 +679,11 @@ def tiling_of(config) -> dict:
                 or any(isinstance(v, dict) and re.fullmatch(r'\d+mas', str(k))
                        for k, v in value.items())):
             out[key] = value
+        elif isinstance(value, dict) and key in IMAGING.instruments:
+            # an instrument's own section: its tiles, under its name
+            inner = tiling_of(value)
+            if any(k != 'tangent_point' or v is not None for k, v in inner.items()):
+                out[key] = inner
     return out
 
 

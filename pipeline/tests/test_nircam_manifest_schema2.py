@@ -254,8 +254,8 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     # the manifest's record is resolved per mosaic, from that mosaic's inputs
     import campfire_pipeline.config as C
     field.excluded_exposures, field.skip = {}, []
-    monkeypatch.setattr(C, 'resolve_nircam_config', lambda config, f: {})
-    monkeypatch.setattr(O, 'nircam_config_hashes', lambda config, f: {})
+    monkeypatch.setattr(C, 'resolve_imaging_config', lambda config, f: {})
+    monkeypatch.setattr(O, 'step_config_hashes', lambda config, f: {})
     per_tile = O._manifest_provenance(field, {}, 'f444w')['alignment']
     assert [c['copy'] for c in per_tile([old])['catalogs']] == [cat['copy']]
     assert [c['copy'] for c in per_tile([new])['catalogs']] == [cat2['copy']]

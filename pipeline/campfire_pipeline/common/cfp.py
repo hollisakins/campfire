@@ -7,8 +7,8 @@ keyword in the primary FITS header of the canonical file. The keyword's
 or a short parameter summary, depending on which is more useful for provenance
 and debugging.
 
-The two instruments keep **separate key sets** (``NIRCAM`` and ``NIRSPEC``)
-that share these mechanics. They are deliberately distinct namespaces: the same
+The instruments keep **separate key sets** (``NIRCAM``, ``MIRI`` and
+``NIRSPEC``) that share these mechanics. They are deliberately distinct namespaces: the same
 physical FITS keyword (e.g. ``CFP_BKG``, ``CFP_MASK``) carries different
 semantics per instrument, which is safe only because a NIRCam canonical file
 and a NIRSpec canonical file are never the same file. Every function takes a
@@ -37,11 +37,14 @@ class Keyset:
 
     ``keys`` is the execution/dependency order (FITS keyword names, <=8 chars);
     ``comments`` maps each key to its FITS card comment. ``clear_from`` slices
-    ``keys`` from a given key onward, so the order is load-bearing.
+    ``keys`` from a given key onward, so the order is load-bearing. ``hashed``
+    says whether its step cards are paired with config hashes (see "Config
+    hashes" below): true of the imaging chains.
     """
     name: str
     keys: list
     comments: dict = field(default_factory=dict)
+    hashed: bool = False
 
     def __post_init__(self):
         missing = [k for k in self.keys if k not in self.comments]
@@ -101,6 +104,7 @@ NIRCAM = Keyset(
         'CFP_BPIX': 'campfire: bad pixel mask applied',
         'CFP_OUT':  'campfire: outlier detection done',
     },
+    hashed=True,
 )
 
 
@@ -126,6 +130,35 @@ NIRSPEC = Keyset(
 )
 
 
+# --- MIRI imaging canonical-exposure chain -----------------------------------
+# The NIRCam chain's shape: one canonical FITS per exposure, mutated in place.
+# The keys MIRI shares with NIRCam have the same name and meaning (the shared
+# steps stamp them through the default keyset); CFP_SBKG is MIRI's own.
+MIRI = Keyset(
+    name='miri',
+    keys=[
+        'CFP_DET1',  # detector1
+        'CFP_IMG2',  # image2
+        'CFP_EDGE',  # edge flagging
+        'CFP_SBKG',  # super-background template + warm pixels (ensemble)
+        'CFP_BKG',   # per-exposure background: pedestal, rows/columns, variance
+        'CFP_PREV',  # per-exposure preview PNG
+        'CFP_ALGN',  # astrometric align
+        'CFP_MASK',  # user region masks
+        'CFP_BPIX',  # bad pixel mask (unused; shared flag-file slot)
+        'CFP_OUT',   # outlier detection (per-visit ensemble)
+    ],
+    comments={
+        **{k: NIRCAM.comments[k] for k in (
+            'CFP_DET1', 'CFP_IMG2', 'CFP_EDGE', 'CFP_PREV', 'CFP_ALGN',
+            'CFP_MASK', 'CFP_BPIX', 'CFP_OUT')},
+        'CFP_SBKG': 'campfire: super-background subtracted',
+        'CFP_BKG':  'campfire: background (pedestal, rows/cols, variance)',
+    },
+    hashed=True,
+)
+
+
 # Backward-compatible module-level aliases: legacy NIRCam call sites and
 # nircam/status.py reference ``cfp.CFP_KEYS`` / ``cfp.CFP_COMMENTS`` directly.
 CFP_KEYS = NIRCAM.keys
@@ -137,14 +170,29 @@ def iso_now():
     return datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
 
 
-# --- Config hashes (NIRCam) -------------------------------------------------
+# The key set of each instrument, by its name (``field.instrument``).
+KEYSETS = {ks.name: ks for ks in (NIRCAM, NIRSPEC, MIRI)}
+
+
+def keyset_for(instrument):
+    """The key set of *instrument* (a name, or an object with ``.instrument``
+    such as a field; NIRCam's when it names none)."""
+    name = instrument if isinstance(instrument, str) else getattr(
+        instrument, 'instrument', 'nircam')
+    return KEYSETS[name]
+
+
+# --- Config hashes (imaging) ------------------------------------------------
 # Beside each ``CFP_<step>`` card a step writes ``CFH_<step>``: a short hash of
-# the step's pixel-affecting config (``config.nircam_config_hashes``). Combine
-# compares them with the current config and refuses a mismatch; process
-# reprocesses a mismatched exposure. The cards are written by :func:`format`,
-# so no step module stamps them itself: the orchestrator registers the active
-# hashes once per run (and again in each worker process, since the pool does
-# not fork from the parent) with :func:`set_config_hashes`.
+# the step's pixel-affecting config (``config.step_config_hashes``, from the
+# instrument's table of hashed steps). Combine compares them with the current
+# config and refuses a mismatch; process reprocesses a mismatched exposure.
+# The cards are written by :func:`format`, so no step module stamps them
+# itself: the orchestrator registers the active hashes once per run (and again
+# in each worker process, since the pool does not fork from the parent) with
+# :func:`set_config_hashes`. A run reduces one instrument, so the registered
+# hashes are that instrument's; they are paired with the cards of any key set
+# that is ``hashed`` (a shared step stamps through the default one).
 HASH_PREFIX = 'CFH_'
 
 _CONFIG_HASHES = {}
@@ -158,8 +206,8 @@ def hash_key(key):
 def set_config_hashes(hashes):
     """Register ``{CFP key: config hash}`` for the steps about to run.
 
-    :func:`format` then pairs each NIRCam step card it formats with its hash
-    card. Pass ``None`` or ``{}`` to stop stamping.
+    :func:`format` then pairs each step card it formats under a ``hashed``
+    key set with its hash card. Pass ``None`` or ``{}`` to stop stamping.
     """
     global _CONFIG_HASHES
     _CONFIG_HASHES = {k: v for k, v in (hashes or {}).items() if v}
@@ -170,10 +218,14 @@ def config_hashes():
     return dict(_CONFIG_HASHES)
 
 
-def get_hashes(header):
-    """``{CFP key: config hash}`` for every hash card present on *header*."""
-    return {k: header[hash_key(k)] for k in NIRCAM.keys
-            if hash_key(k) in header}
+def get_hashes(header, *, keyset=None):
+    """``{CFP key: config hash}`` for every hash card present on *header*
+    (of every step, or of *keyset*'s steps when one is given)."""
+    found = {'CFP_' + card[len(HASH_PREFIX):]: header[card]
+             for card in header if card.startswith(HASH_PREFIX)}
+    if keyset is not None:
+        found = {k: v for k, v in found.items() if k in keyset.keys}
+    return found
 
 
 # Sentinel the NIRCam align phase writes to CFP_ALGN when it cannot tie an
@@ -202,7 +254,7 @@ def format(*, keyset=NIRCAM, **updates):
         if val is None:
             val = iso_now()
         formatted[key] = (val, keyset.comments[key])
-        if keyset is NIRCAM and key in _CONFIG_HASHES:
+        if keyset.hashed and key in _CONFIG_HASHES:
             formatted[hash_key(key)] = (
                 _CONFIG_HASHES[key], 'campfire: config hash of this step')
     return formatted

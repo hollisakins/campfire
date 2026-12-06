@@ -192,6 +192,35 @@ def main():
 # Phase commands
 # ---------------------------------------------------------------------------
 
+@main.command('clean-version-string', hidden=True)
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to clean (default: all from field).')
+@click.option('--to', 'to', required=True,
+              help='Release to stamp, e.g. 1.0.4 (must have a pipeline-vX.Y.Z tag).')
+@click.option('--apply', 'apply_', is_flag=True,
+              help='Write the changes. Without it, only report what would change.')
+def clean_version_string(config, field, filters, to, apply_):
+    """Rewrite +dev/+local CMPFRVER cards to a release, in place (use sparingly).
+
+    For products reduced with an unreleased pipeline whose changes did not
+    affect NIRCam output. Rewrites exposure and mosaic headers and mosaic
+    manifests. See ``common/clean_version.py``.
+    """
+    from campfire_pipeline.common.clean_version import clean_nircam_filter_dir, format_report
+
+    cfg, field_obj = _setup(config, field)
+    for filt in _resolve_filters(filters, field_obj):
+        try:
+            rep = clean_nircam_filter_dir(field_obj.filter_dir(filt), to, dry_run=not apply_)
+        except (ValueError, RuntimeError) as e:
+            raise click.ClickException(str(e))
+        for line in format_report(rep, f"{field}/{filt}"):
+            click.echo(line)
+        if not apply_ and rep.n_changed:
+            click.echo("  (dry run; pass --apply to write)")
+
+
 @main.command()
 @common_options
 @processing_options
@@ -537,24 +566,25 @@ def check(config, field, filters, tiles, epoch):
 def _report_config_state(cfg, field_obj, filter_list, tile_list, epoch):
     """Log, per filter, the exposures whose config hashes differ from the
     current config (``process`` would reprocess them) or that carry none."""
-    from campfire_pipeline.config import (
-        NIRCAM_PROCESS_HASHED, nircam_config_hashes,
-    )
+    from campfire_pipeline.common import cfp as _cfp
+    from campfire_pipeline.config import hashed_steps, step_config_hashes
     from campfire_pipeline.nircam.orchestrate import _config_state
     from campfire_pipeline.nircam.status import StepStatus
 
-    expected = nircam_config_hashes(cfg, field_obj)
-    keys = list(NIRCAM_PROCESS_HASHED.values())
-    by_key = {v: k for k, v in NIRCAM_PROCESS_HASHED.items()}
+    table = hashed_steps(field_obj)
+    chain = _cfp.keyset_for(field_obj).keys
+    expected = step_config_hashes(cfg, field_obj)
+    keys = list(table.process.values())
+    by_key = {v: k for k, v in table.process.items()}
     for filtname in filter_list:
         exposures = field_obj.get_exposure_files(filtname, tiles=tile_list,
                                                  epoch=epoch)
         if not exposures:
             continue
-        scanned = StepStatus.scan(exposures)
+        scanned = StepStatus.scan(exposures, keys=chain)
         n_unhashed, steps, n_mismatched = 0, set(), 0
         for path in exposures:
-            bad, none = _config_state(scanned, path, expected, keys)
+            bad, none = _config_state(scanned, path, expected, keys, table)
             if bad:
                 n_mismatched += 1
                 steps.update(by_key[k] for k in bad)

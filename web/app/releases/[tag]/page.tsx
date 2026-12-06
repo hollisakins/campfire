@@ -6,8 +6,8 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
-  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseCitation, releaseLabel, releaseTables, releaseReadable,
-  releaseSummary,
+  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseChanges, releaseCitation, releaseLabel, releaseTables,
+  releaseReadable, releaseSummary,
 } from '@/lib/dr-releases';
 import { drPagesMode } from '@/lib/dr-pages';
 import { getReadableRelease, loadReleaseDetail, releaseViewer, type ReleaseDetail } from '@/lib/server/dr-releases';
@@ -168,6 +168,15 @@ const plural = (v: number | null, one: string, many: string) => (v === 1 ? one :
 function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const { release: r, files, complete, pageAssets, docs } = detail;
   const s = releaseSummary(r.components, r.counts);
+  // An imaging release is one field's, every instrument of it: its numbers are
+  // the field's, summed over the instruments (the area is the widest one's).
+  const imaging = s.imaging.length > 0
+    ? {
+        bytes: s.imaging.every((im) => im.bytes != null) ? s.imaging.reduce((sum, im) => sum + (im.bytes ?? 0), 0) : null,
+        area_arcmin2: s.imaging.reduce<number | null>((max, im) => (im.area_arcmin2 != null && (max == null || im.area_arcmin2 > max) ? im.area_arcmin2 : max), null),
+      }
+    : null;
+  const changes = releaseChanges(r.counts);
   const cite = releaseCitation(r, SITE_URL);
   const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
@@ -180,7 +189,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
     ? null
     : s.nirspec
       ? { href: browseHref, label: 'Browse catalog' }
-      : s.nircam
+      : imaging
         ? { href: browseHref, label: 'Browse mosaics' }
         : null;
 
@@ -245,15 +254,20 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
           ]}
         />
       )}
-      {s.nircam && (
+      {imaging && (
         <SummaryStrip
           stats={[
-            { value: n(detail.nircam?.filters ?? null), label: plural(detail.nircam?.filters ?? null, 'filter', 'filters') },
-            { value: n(detail.nircam?.tiles ?? null), label: plural(detail.nircam?.tiles ?? null, 'tile', 'tiles') },
-            { value: formatArea(s.nircam.area_arcmin2), label: 'area' },
-            { value: formatBytes(s.nircam.bytes), label: 'data volume' },
+            { value: n(detail.imaging?.filters ?? null), label: plural(detail.imaging?.filters ?? null, 'filter', 'filters') },
+            { value: n(detail.imaging?.tiles ?? null), label: plural(detail.imaging?.tiles ?? null, 'tile', 'tiles') },
+            { value: formatArea(imaging.area_arcmin2), label: 'area' },
+            { value: formatBytes(imaging.bytes), label: 'data volume' },
           ]}
         />
+      )}
+      {changes.length > 0 && (
+        <p className="text-sm text-text-secondary">
+          {changes.map((c) => `${c.label} ${c.changed ? 'updated' : 'unchanged'}`).join(' · ')}
+        </p>
       )}
 
       {/* What the release is, in words and figures, then its documents: before
@@ -289,7 +303,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             <span className="ml-auto text-sm tabular-nums text-text-tertiary">{formatBytes(bundle.size)}</span>
           </a>
         )}
-        {s.nircam && browse && (
+        {imaging && browse && (
           <p className="mb-3 text-sm">
             <Link href={browse.href} className="text-primary hover:underline">Mosaics and exposure maps</Link>
           </p>

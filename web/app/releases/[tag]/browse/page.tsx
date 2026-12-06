@@ -19,7 +19,7 @@ export default async function ReleaseBrowsePage({ params }: { params: Promise<{ 
   if (!viewer) return null; // the layout shows the prompt
   const release = await getReadableRelease(viewer, tag);
   if (!release || !releaseReadable(release.state)) notFound();
-  if (releaseScope(release) === 'nircam') redirect(`/releases/${encodeURIComponent(tag)}/browse/mosaics`);
+  if (releaseScope(release) === 'imaging') redirect(`/releases/${encodeURIComponent(tag)}/browse/mosaics`);
   const opened = await openCatalog('release', tag);
   if (!opened.ok) notFound();
   return <SpectraPage />;

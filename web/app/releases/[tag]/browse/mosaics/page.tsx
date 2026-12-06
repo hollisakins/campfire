@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { NircamFieldPageContent } from '@/app/nircam/[field]/NircamFieldPageContent';
+import { NircamFieldPageContent } from '@/app/imaging/[field]/NircamFieldPageContent';
 import { releaseReadable, releaseScope } from '@/lib/dr-releases';
 import { getReadableRelease } from '@/lib/server/dr-releases';
 import { loadReleaseField } from '@/lib/server/sources/imaging';
@@ -17,7 +17,7 @@ export default async function ReleaseMosaicsPage({ params }: { params: Promise<{
   const viewer = await releasePagesViewer();
   if (!viewer) return null; // the layout shows the prompt
   const release = await getReadableRelease(viewer, tag);
-  if (!release || !releaseReadable(release.state) || releaseScope(release) !== 'nircam') notFound();
+  if (!release || !releaseReadable(release.state) || releaseScope(release) !== 'imaging') notFound();
   const payload = await loadReleaseField(viewer.supabase, release);
   if (!payload) notFound();
   return <NircamFieldPageContent field={payload.field} release={payload} />;

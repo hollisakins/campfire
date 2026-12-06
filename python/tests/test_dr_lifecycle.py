@@ -150,8 +150,21 @@ class _Release(_Steps):
             return {'tag': tag, 'state': 'frozen'}
         monkeypatch.setattr(D, 'enqueue_freeze', enqueue)
         monkeypatch.setattr(D, 'previous_field_release', lambda sb, field, before_tag=None: previous)
-        hashes = {(previous or {}).get('tag'): old or {}}
-        monkeypatch.setattr(D, 'manifest_hashes', lambda sb, tag, **kw: hashes.get(tag, new or {}))
+        def files(hashes):      # {key: hash} as a release's file list: each file under its instrument's component
+            out = {}
+            for key, h in (hashes or {}).items():
+                inst = key.split('/')[2]
+                out[key] = {'hash': h, 'component': f'{inst}/cosmos',
+                            'product_type': f'{inst}_mosaic_manifest' if key.endswith('_manifest.json') else f'{inst}_mosaic'}
+            return out
+        lists = {(previous or {}).get('tag'): files(old)}
+        monkeypatch.setattr(D, 'manifest_files', lambda sb, tag, **kw: lists.get(tag, files(new)))
+        self.changes = []
+        monkeypatch.setattr(D, 'set_changes', lambda sb, tag, changes, since, components:
+                            self.changes.append((tag, since, {c: v['changed'] for c, v in changes.items()})) or {})
+        self.unreleased, self.unmanifested = [], []
+        monkeypatch.setattr(D, 'unreleased_instruments', lambda sb, field: self.unreleased)
+        monkeypatch.setattr(D, 'mosaics_without_manifest', lambda sb, s3, bucket, field: self.unmanifested)
         monkeypatch.setattr(D, 'frozen_field_config',
                             lambda sb, tag, field: (configs or {}).get(tag, {'tangent_point': [1, 2]}))
         monkeypatch.setattr(D, 'purge_release', lambda sb, tag: self.order.append(('purge', tag)) or {})
@@ -166,7 +179,7 @@ def _release(*args, input=None):
     return CliRunner().invoke(main_cli.cli, ['dr', 'release', *args], input=input)
 
 
-PREV = {'tag': 'cosmos-v1.2', 'scope': 'nircam', 'field': 'cosmos', 'version_label': 'v1.2'}
+PREV = {'tag': 'cosmos-v1.2', 'scope': 'imaging', 'field': 'cosmos', 'version_label': 'v1.2'}
 K = 'data/products/nircam/cosmos/f444w/mosaic_a_sci.fits.gz'
 K2 = 'data/products/nircam/cosmos/f410m/mosaic_a_sci.fits.gz'
 
@@ -186,10 +199,55 @@ def test_release_of_a_field_reports_what_changed_since_the_previous_one(monkeypa
                      new={K: 'sha256:a', K2: 'sha256:b'})
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'added F410M', '--yes')
     assert res.exit_code == 0, res.output
-    assert steps.order[0] == ('freeze', 'cosmos-v1.3', ('nircam/cosmos',), 'v1.3', 'added F410M')
+    assert steps.order[0] == ('freeze', 'cosmos-v1.3', ('imaging/cosmos',), 'v1.3', 'added F410M')
     assert steps.order[-1] == ('publish', 'cosmos-v1.3', None)
     assert 'since COSMOS-v1.2' in res.output and '1 added  (f410m: 1)' in res.output
-    assert 'NIRCam / COSMOS: Release v1.3' in res.output
+    assert 'NIRCam: 0 changed, 1 added, 0 removed, 1 unchanged' in res.output
+    assert 'COSMOS imaging: Release v1.3' in res.output
+    # what changed is recorded on the release, per instrument
+    assert steps.changes == [('cosmos-v1.3', 'cosmos-v1.2', {'nircam/cosmos': True})]
+
+
+M = 'data/products/miri/cosmos/f770w/mosaic_m_sci.fits.gz'
+MAN = 'data/products/nircam/cosmos/f444w/mosaic_a_manifest.json'
+
+
+def test_a_field_release_says_which_instruments_changed(monkeypatch):
+    # only MIRI changed: NIRCam is reported unchanged, its rebuilt manifest notwithstanding
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a', MAN: 'sha256:m1', M: 'sha256:x'},
+                     new={K: 'sha256:a', MAN: 'sha256:m2', M: 'sha256:y'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'MIRI redone', '--yes')
+    assert res.exit_code == 0, res.output
+    assert 'NIRCam: unchanged (1 files)' in res.output
+    assert 'MIRI: 1 changed, 0 added, 0 removed, 0 unchanged' in res.output
+    assert steps.changes == [('cosmos-v1.3', 'cosmos-v1.2', {'miri/cosmos': True, 'nircam/cosmos': False})]
+
+
+def test_a_release_whose_manifests_alone_differ_is_identical(monkeypatch):
+    # a manifest's bytes change on every rebuild (its timestamp): not a change
+    steps = _Release(monkeypatch, previous=PREV, old={K: 'sha256:a', MAN: 'sha256:m1'},
+                     new={K: 'sha256:a', MAN: 'sha256:m2'})
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 1 and 'nothing changed since COSMOS-v1.2' in res.output
+    assert steps.order[-1] == ('purge', 'cosmos-v1.3') and steps.changes == []
+
+
+def test_a_field_release_needs_a_current_manifest_for_every_mosaic(monkeypatch):
+    steps = _Release(monkeypatch)
+    steps.unmanifested = [{'instrument': 'miri', 'tile': 'full', 'filter': 'f770w', 'pixel_scale': '60mas',
+                           'epoch': None, 'reason': 'manifest schema 1'}]
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 1 and steps.order == []       # refused before the freeze
+    assert 'MIRI f770w full 60mas: manifest schema 1' in res.output and 'Re-combine' in res.output
+
+
+def test_an_instrument_with_drafts_only_is_named_and_left_out(monkeypatch):
+    steps = _Release(monkeypatch)
+    steps.unreleased = [{'instrument': 'miri', 'drafts': 12}]
+    res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
+    assert res.exit_code == 0, res.output
+    assert 'MIRI: 12 draft mosaics, not released' in res.output
+    assert steps.order[0][:3] == ('freeze', 'cosmos-v1.3', ('imaging/cosmos',))
 
 
 def test_release_of_a_field_is_refused_when_nothing_changed(monkeypatch):
@@ -197,7 +255,7 @@ def test_release_of_a_field_is_refused_when_nothing_changed(monkeypatch):
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
     assert res.exit_code == 1 and 'nothing changed since COSMOS-v1.2' in res.output
     # the frozen rows are removed and nothing is archived or published
-    assert steps.order == [('freeze', 'cosmos-v1.3', ('nircam/cosmos',), 'v1.3', 'x'),
+    assert steps.order == [('freeze', 'cosmos-v1.3', ('imaging/cosmos',), 'v1.3', 'x'),
                            ('purge', 'cosmos-v1.3')]
 
 
@@ -224,7 +282,7 @@ def test_a_realigned_field_asks_before_releasing_a_minor(monkeypatch):
               new={K: 'sha256:b', cat: 'sha256:c2'})
     steps = _Release(monkeypatch, **kw)
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', input='n\n')
-    assert res.exit_code == 1 and 'alignment catalog of cosmos changed' in res.output
+    assert res.exit_code == 1 and 'alignment catalog (NIRCam) of cosmos changed' in res.output
     assert 'archive' not in steps.order
     # a new major is the right name for a new astrometric frame
     steps = _Release(monkeypatch, **kw)
@@ -303,7 +361,7 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
 
 def test_release_of_an_already_published_tag_says_so(monkeypatch):
     steps = _Release(monkeypatch, release={'tag': 'cosmos-v1.3', 'version_label': 'v1.3',
-                                           'scope': 'nircam', 'field': 'cosmos', 'state': 'published'})
+                                           'scope': 'imaging', 'field': 'cosmos', 'state': 'published'})
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
     assert res.exit_code == 0 and 'already published' in res.output
     assert steps.order == []
@@ -323,7 +381,7 @@ def test_release_refuses_a_tag_frozen_by_the_older_commands(monkeypatch):
                      previous=PREV, old={K: 'sha256:a'}, new={K: 'sha256:b'})
     res = _release('--field', 'cosmos', '--tag', 'v1.3', '--notes', 'x', '--yes')
     assert res.exit_code == 0, res.output
-    assert steps.order[0][:4] == ('freeze', 'cosmos-v1.3', ('nircam/cosmos',), 'v1.3')
+    assert steps.order[0][:4] == ('freeze', 'cosmos-v1.3', ('imaging/cosmos',), 'v1.3')
 
 
 def test_manifest_hashes_leave_out_the_release_page_figures():
@@ -466,8 +524,8 @@ def test_field_changelog_since_reads_published_deploys_after_the_cutoff():
 def test_release_labels_never_show_a_bare_version():
     assert D.release_key('v1.3', field='goods-n') == 'goods-n-v1.3'
     assert D.release_key('v1.0') == 'nirspec-v1.0'
-    row = {'tag': 'goods-n-v1.3', 'scope': 'nircam', 'field': 'goods-n', 'version_label': 'v1.3'}
-    assert D.release_label(row) == 'NIRCam / GOODS-N: Release v1.3'
+    row = {'tag': 'goods-n-v1.3', 'scope': 'imaging', 'field': 'goods-n', 'version_label': 'v1.3'}
+    assert D.release_label(row) == 'GOODS-N imaging: Release v1.3'
     assert D.release_label(row, short=True) == 'GOODS-N-v1.3'
     assert D.release_label({'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'version_label': 'v1.0'}) == \
         'NIRSpec data release v1.0'
@@ -491,7 +549,7 @@ def test_tiling_ignores_everything_but_the_grids():
 
 import campfire.archive as A
 
-FIELD_REL = {'tag': 'cosmos-v1.2', 'scope': 'nircam', 'field': 'cosmos', 'version_label': 'v1.2',
+FIELD_REL = {'tag': 'cosmos-v1.2', 'scope': 'imaging', 'field': 'cosmos', 'version_label': 'v1.2',
              'state': 'published'}
 
 
@@ -538,7 +596,7 @@ def test_retire_asks_first_and_names_the_release(monkeypatch):
     steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN)
     res = _retire('cosmos-v1.2', input='n\n')
     assert res.exit_code == 1 and steps.order == []
-    assert 'NIRCam / COSMOS: Release v1.2' in res.output and 'for good' in res.output
+    assert 'COSMOS imaging: Release v1.2' in res.output and 'for good' in res.output
 
 
 def test_retire_again_resumes_the_deletion_without_asking(monkeypatch):

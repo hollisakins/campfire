@@ -59,7 +59,7 @@ proprietary program frozen at the same time is not exported with the release.
 | `line_fits` | `public` | frozen line fits of those spectra |
 | `photometry` | `public` | frozen photometry rows of those objects |
 | `manifest` | `public` | NIRSpec finals + sidecars of the public programs |
-| `manifest` | `nircam/<field>` | the published mosaics of the field component |
+| `manifest` | `<instrument>/<field>` | the published mosaics and field products of one imaging component: one instrument of the field. A field release holds every instrument of its field, so it has one such file per instrument (`nircam/<field>`, `miri/<field>`), and they make one `files` table |
 
 P(z) sidecars are not in the manifest (they are key-only products the layout cannot
 archive; the `photometry` rows carry the catalog values).
@@ -134,16 +134,25 @@ would. In the tables:
   records both on the manifest row, `delivered_hash` / `delivered_size_bytes`,
   which the export row carries). A file whose copy is not made has neither
   address nor checksum;
-- a field release also has `mosaics`, one row per mosaic (field, tile, filter,
-  pixel scale, epoch) with the path of each of its images (`sci_path`,
-  `err_path`, `wht_path`, `srcmask_path`), built from the file list: a
-  mosaic's manifest export row carries `tile`, `filter`, `pixel_scale`,
-  `extension` and `epoch`;
+- every file names its `instrument` (`nirspec`, or the imaging instrument of
+  its component);
+- a field release also has `mosaics`, one row per mosaic (instrument,
+  telescope, field, tile, filter, pixel scale, epoch) with the path of each of
+  its images (`sci_path`, `err_path`, `wht_path`, `srcmask_path`), built from
+  the file list: a mosaic's manifest export row carries `mosaics`, a list of
+  `{instrument, tile, filter, pixel_scale, extension, epoch}`. A list, because
+  an epoch whose mosaic is the mosaic of all epochs is a second mosaic on the
+  same file: it has its own row in `mosaics`, naming the same paths, and the
+  file is in `files` once;
 - a field release also has `mosaic_inputs`, one row per exposure that went
-  into a mosaic (exposure name, visit, detector, date, JWST program,
-  calibration software version, CRDS context). It has no export stream:
-  `campfire dr bundle` reads the release's copy of each mosaic manifest file
-  (`nircam_mosaic_manifest`), checked against its sha256.
+  into a mosaic (exposure name, visit, detector, date, `program_id`,
+  `calibration_software_version`, `calibration_context`: for JWST the program
+  number, the calibration pipeline's version and the CRDS context; the context
+  is empty for a telescope whose calibration records none). It has no export
+  stream: `campfire dr bundle` reads the release's copy of each mosaic
+  manifest file (`<instrument>_mosaic_manifest`), checked against its sha256.
+  A field is released only when every mosaic has a manifest of schema 2 or
+  later, the first that names these.
 
 `campfire dr bundle` writes each table of the `public` files this way into the
 bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on
@@ -151,7 +160,10 @@ its own (`dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz`, recorded in
 `dr_releases.bundle.tables`). The release page redirects every reader to that
 file.
 
-Beside the tables the bundle holds `release.json`, the citation,
+Beside the tables the bundle holds `release.json` (the release's facts; its
+`install` is the client that opens the release, `pip install
+campfire-jwst==X.Y.Z` with the first version that reads the data model, and a
+field release's `contents` are keyed by component), the citation,
 `LICENSE.txt` (CC BY 4.0), the data model as `docs/data-model.md` and
 `docs/data-model.json`, `download.sh` and `SHA256SUMS`. `download.sh` needs
 `curl` and a sha256 tool, nothing of CAMPFIRE: it reads the first four columns
@@ -248,9 +260,13 @@ null in releases frozen before the column was backfilled), `fits_path`, `file_ha
 (whole-file hash of the stamped archive bytes). A reader downloads
 `archive_key` when `byte_state` is `copied` or `stamped`, else the live key.
 Field-level components also carry the field's exposure maps, their renders, the
-layout plot and the mosaic thumbnails / quick-looks (product types
-`nircam_expmap`, `nircam_expmap_plot`, `nircam_layout`, `nircam_mosaic_thumbnail`,
-`nircam_mosaic_quicklook`; P6b-3). The release page document's figures
+layout plot, the mosaic thumbnails / quick-looks, each mosaic's manifest and
+the alignment catalog (product types `<instrument>_expmap`,
+`<instrument>_expmap_plot`, `<instrument>_layout`,
+`<instrument>_mosaic_thumbnail`, `<instrument>_mosaic_quicklook`,
+`<instrument>_mosaic_manifest`, `<instrument>_align_catalog`). A mosaic's
+file also carries `mosaics`: which mosaics it is (see `mosaics` above). The
+release page document's figures
 (`dr_manifest` component `page`, product type `dr_page_asset`, content-addressed
 under `dr/<tag>/page/<first 16 hex of the sha256>/<name>`, never overwritten) are
 not exported: they belong to the release page, not the catalog.

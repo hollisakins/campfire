@@ -191,11 +191,19 @@
     "component": "nircam/cosmos",
     "science_hash": null,
     "stamped": false,
-    "tile": "full",
-    "filter": "f444w",
-    "pixel_scale": "30mas",
-    "extension": "sci",
-    "epoch": "ep04"
+    "instrument": "nircam",
+    "mosaics": [
+     {
+      "instrument": "nircam",
+      "field": "cosmos",
+      "telescope": "JWST",
+      "tile": "full",
+      "filter": "f444w",
+      "pixel_scale": "30mas",
+      "extension": "sci",
+      "epoch": "ep04"
+     }
+    ]
    },
    {
     "path": "nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz",
@@ -209,11 +217,19 @@
     "component": "nircam/cosmos",
     "science_hash": null,
     "stamped": false,
-    "tile": "full",
-    "filter": "f444w",
-    "pixel_scale": "30mas",
-    "extension": "sci",
-    "epoch": null
+    "instrument": "nircam",
+    "mosaics": [
+     {
+      "instrument": "nircam",
+      "field": "cosmos",
+      "telescope": "JWST",
+      "tile": "full",
+      "filter": "f444w",
+      "pixel_scale": "30mas",
+      "extension": "sci",
+      "epoch": null
+     }
+    ]
    },
    {
     "path": "nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz",
@@ -227,11 +243,19 @@
     "component": "nircam/cosmos",
     "science_hash": null,
     "stamped": false,
-    "tile": "full",
-    "filter": "f444w",
-    "pixel_scale": "30mas",
-    "extension": "wht",
-    "epoch": null
+    "instrument": "nircam",
+    "mosaics": [
+     {
+      "instrument": "nircam",
+      "field": "cosmos",
+      "telescope": "JWST",
+      "tile": "full",
+      "filter": "f444w",
+      "pixel_scale": "30mas",
+      "extension": "wht",
+      "epoch": null
+     }
+    ]
    },
    {
     "path": "nirspec/ceers1/ceers1_prism_clear_7_spec.fits",
@@ -244,7 +268,8 @@
     "field": null,
     "component": "nirspec",
     "science_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "stamped": true
+    "stamped": true,
+    "instrument": "nirspec"
    },
    {
     "path": "nirspec/ceers1/ceers1_prism_clear_7_zfit.fits",
@@ -257,10 +282,11 @@
     "field": null,
     "component": "nirspec",
     "science_hash": null,
-    "stamped": false
+    "stamped": false,
+    "instrument": "nirspec"
    }
   ],
-  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"path\",\"datatype\":\"string\",\"description\":\"Path of the file within the release: the key of this table. download.sh saves the file there.\"}\n# - {\"name\":\"url\",\"datatype\":\"string\",\"description\":\"Address the file downloads from, signed out. Empty while the release's copy is not made.\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the file as it downloads.\"}\n# - {\"name\":\"sha256\",\"datatype\":\"string\",\"description\":\"sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded.\"}\n# - {\"name\":\"product_type\",\"datatype\":\"string\",\"description\":\"Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic).\"}\n# - {\"name\":\"spectrum_name\",\"datatype\":\"string\",\"description\":\"Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files.\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\",\"description\":\"Program the file comes from. Empty for field-level files.\"}\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the file, for imaging products.\"}\n# - {\"name\":\"component\",\"datatype\":\"string\",\"description\":\"Part of the release the file belongs to (nirspec, or nircam/<field>).\"}\n# - {\"name\":\"science_hash\",\"datatype\":\"string\",\"description\":\"sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash).\"}\n# - {\"name\":\"stamped\",\"datatype\":\"bool\",\"description\":\"True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"files\"}\n# schema: astropy-2.0\npath,url,size_bytes,sha256,product_type,spectrum_name,program_slug,field,component,science_hash,stamped\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz,,1000,,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,https://download.campfire-jwst.org/public/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,4200000000,,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,https://download.campfire-jwst.org/public/9999999999999999999999999999999999999999999999999999999999999999/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,1200000000,8888888888888888888888888888888888888888888888888888888888888888,nircam_mosaic,,,cosmos,nircam/cosmos,,False\nnirspec/ceers1/ceers1_prism_clear_7_spec.fits,https://download.campfire-jwst.org/public/3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits,887040,3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad,nirspec_spec,ceers1_prism_clear_7,ceers,,nirspec,sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,True\nnirspec/ceers1/ceers1_prism_clear_7_zfit.fits,,207360,cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,zfit,ceers1_prism_clear_7,ceers,,nirspec,,False\n"
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"path\",\"datatype\":\"string\",\"description\":\"Path of the file within the release: the key of this table. download.sh saves the file there.\"}\n# - {\"name\":\"url\",\"datatype\":\"string\",\"description\":\"Address the file downloads from, signed out. Empty while the release's copy is not made.\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the file as it downloads.\"}\n# - {\"name\":\"sha256\",\"datatype\":\"string\",\"description\":\"sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded.\"}\n# - {\"name\":\"product_type\",\"datatype\":\"string\",\"description\":\"Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; <instrument>_mosaic: a mosaic; <instrument>_mosaic_manifest: what a mosaic was built from).\"}\n# - {\"name\":\"instrument\",\"datatype\":\"string\",\"description\":\"Instrument the file is from: nirspec, or the imaging instrument (nircam, miri, ...). Empty for a file of no instrument.\"}\n# - {\"name\":\"spectrum_name\",\"datatype\":\"string\",\"description\":\"Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files.\"}\n# - {\"name\":\"program_slug\",\"datatype\":\"string\",\"description\":\"Program the file comes from. Empty for field-level files.\"}\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the file, for imaging products.\"}\n# - {\"name\":\"component\",\"datatype\":\"string\",\"description\":\"Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field).\"}\n# - {\"name\":\"science_hash\",\"datatype\":\"string\",\"description\":\"sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash).\"}\n# - {\"name\":\"stamped\",\"datatype\":\"bool\",\"description\":\"True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"files\"}\n# schema: astropy-2.0\npath,url,size_bytes,sha256,product_type,instrument,spectrum_name,program_slug,field,component,science_hash,stamped\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz,,1000,,nircam_mosaic,nircam,,,cosmos,nircam/cosmos,,False\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,https://download.campfire-jwst.org/public/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,4200000000,,nircam_mosaic,nircam,,,cosmos,nircam/cosmos,,False\nnircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,https://download.campfire-jwst.org/public/9999999999999999999999999999999999999999999999999999999999999999/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,1200000000,8888888888888888888888888888888888888888888888888888888888888888,nircam_mosaic,nircam,,,cosmos,nircam/cosmos,,False\nnirspec/ceers1/ceers1_prism_clear_7_spec.fits,https://download.campfire-jwst.org/public/3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits,887040,3090f31a1f9a88888c629951976620812c4ce2495c4f929d8b138abfcbefd0ad,nirspec_spec,nirspec,ceers1_prism_clear_7,ceers,,nirspec,sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,True\nnirspec/ceers1/ceers1_prism_clear_7_zfit.fits,,207360,cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,zfit,nirspec,ceers1_prism_clear_7,ceers,,nirspec,,False\n"
  },
  "lines": {
   "from": "line_fits",
@@ -268,6 +294,6 @@
  },
  "mosaics": {
   "from": "manifest",
-  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the mosaic.\"}\n# - {\"name\":\"tile\",\"datatype\":\"string\",\"description\":\"Tile of the field the mosaic covers ('full': the whole field).\"}\n# - {\"name\":\"filter\",\"datatype\":\"string\",\"description\":\"Filter of the mosaic.\"}\n# - {\"name\":\"pixel_scale\",\"datatype\":\"string\",\"description\":\"Pixel scale of the mosaic (e.g. 30mas).\"}\n# - {\"name\":\"epoch\",\"datatype\":\"string\",\"description\":\"Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs.\"}\n# - {\"name\":\"sci_path\",\"datatype\":\"string\",\"description\":\"Path of the science image (files.path).\"}\n# - {\"name\":\"err_path\",\"datatype\":\"string\",\"description\":\"Path of the uncertainty image (files.path).\"}\n# - {\"name\":\"wht_path\",\"datatype\":\"string\",\"description\":\"Path of the weight image (files.path).\"}\n# - {\"name\":\"srcmask_path\",\"datatype\":\"string\",\"description\":\"Path of the source mask (files.path).\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the mosaic's files together, as they download.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"mosaics\"}\n# schema: astropy-2.0\nfield,tile,filter,pixel_scale,epoch,sci_path,err_path,wht_path,srcmask_path,size_bytes\ncosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,,5400000000\ncosmos,full,f444w,30mas,ep04,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz,,,,1000\n"
+  "ecsv": "# %ECSV 1.0\n# ---\n# delimiter: ','\n# datatype:\n# - {\"name\":\"instrument\",\"datatype\":\"string\",\"description\":\"Instrument of the mosaic (nircam, miri, ...).\"}\n# - {\"name\":\"telescope\",\"datatype\":\"string\",\"description\":\"Telescope the instrument is on (JWST, HST).\"}\n# - {\"name\":\"field\",\"datatype\":\"string\",\"description\":\"Field of the mosaic.\"}\n# - {\"name\":\"tile\",\"datatype\":\"string\",\"description\":\"Tile of the field the mosaic covers ('full': the whole field).\"}\n# - {\"name\":\"filter\",\"datatype\":\"string\",\"description\":\"Filter of the mosaic.\"}\n# - {\"name\":\"pixel_scale\",\"datatype\":\"string\",\"description\":\"Pixel scale of the mosaic (e.g. 30mas).\"}\n# - {\"name\":\"epoch\",\"datatype\":\"string\",\"description\":\"Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs.\"}\n# - {\"name\":\"sci_path\",\"datatype\":\"string\",\"description\":\"Path of the science image (files.path).\"}\n# - {\"name\":\"err_path\",\"datatype\":\"string\",\"description\":\"Path of the uncertainty image (files.path).\"}\n# - {\"name\":\"wht_path\",\"datatype\":\"string\",\"description\":\"Path of the weight image (files.path).\"}\n# - {\"name\":\"srcmask_path\",\"datatype\":\"string\",\"description\":\"Path of the source mask (files.path).\"}\n# - {\"name\":\"size_bytes\",\"unit\":\"byte\",\"datatype\":\"int64\",\"description\":\"Size of the mosaic's files together, as they download.\"}\n# meta: {\"release\":\"nirspec-v1.0\",\"table\":\"mosaics\"}\n# schema: astropy-2.0\ninstrument,telescope,field,tile,filter,pixel_scale,epoch,sci_path,err_path,wht_path,srcmask_path,size_bytes\nnircam,JWST,cosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_wht.fits.gz,,5400000000\nnircam,JWST,cosmos,full,f444w,30mas,ep04,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_ep04_sci.fits.gz,,,,1000\n"
  }
 }

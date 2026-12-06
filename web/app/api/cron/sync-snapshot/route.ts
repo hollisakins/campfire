@@ -4,6 +4,7 @@ import { createGzip } from 'zlib';
 import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
+import { imagingProductTypes } from '@/lib/imaging-instruments';
 import { getOsnWriteBucket, getOsnWriteClient } from '@/lib/storage';
 import {
   SYNC_STREAMS,
@@ -40,8 +41,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 // Must match the Python client's FINAL_PRODUCT_TYPES (python/campfire/db/store.py):
-// the storage mirror carries finals only.
-const FINAL_PRODUCT_TYPES = ['nirspec_spec', 'nircam_mosaic'];
+// the storage mirror carries finals only (spectra, and every imaging
+// instrument's mosaics).
+const FINAL_PRODUCT_TYPES = ['nirspec_spec', ...imagingProductTypes('mosaic')];
 
 const PAGE_SIZE: Record<SyncStreamName, number> = {
   objects: 5000,

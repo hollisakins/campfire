@@ -274,7 +274,7 @@ GRANT EXECUTE ON FUNCTION public.member_editable_list_ids() TO authenticated;
 -- was built from is published. The pyramid in the public tiles bucket is built from
 -- ALL of the dataset's on-disk mosaics, so a composite that mixes published + draft
 -- mosaics must stay hidden until they ALL publish (a plain EXISTS-any-published would
--- leak the draft imagery). SECURITY DEFINER so it sees draft nircam_images rows the
+-- leak the draft imagery). SECURITY DEFINER so it sees draft mosaics rows the
 -- caller's own RLS would hide — otherwise the "NOT EXISTS unpublished" check can never
 -- fire for a non-admin. Requires ≥1 backing mosaic present AND none unpublished.
 CREATE OR REPLACE FUNCTION public.fitsgl_dataset_is_public(
@@ -284,12 +284,12 @@ LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT EXISTS (
-    SELECT 1 FROM nircam_images ni
+    SELECT 1 FROM mosaics ni
     WHERE ni.field = p_field AND ni.tile = ANY (p_tiles)
       AND ni.filter = ANY (p_bands) AND ni.pixel_scale = p_pixel_scale
       AND ni.epoch = '' AND ni.deploy_status = 'published'
   ) AND NOT EXISTS (
-    SELECT 1 FROM nircam_images ni
+    SELECT 1 FROM mosaics ni
     WHERE ni.field = p_field AND ni.tile = ANY (p_tiles)
       AND ni.filter = ANY (p_bands) AND ni.pixel_scale = p_pixel_scale
       AND ni.epoch = '' AND ni.deploy_status <> 'published'
@@ -302,10 +302,10 @@ GRANT EXECUTE ON FUNCTION public.fitsgl_dataset_is_public(text, text[], text[], 
 -- =============================================================================
 -- NIRCam field summaries  (NIRCam page redesign; issue #303 fields table)
 -- =============================================================================
--- Both are SECURITY INVOKER: nircam_images RLS (deploy_status = 'published' OR
+-- Both are SECURITY INVOKER: mosaics RLS (deploy_status = 'published' OR
 -- is_admin()) does the visibility gating, so non-admins get published-only
 -- aggregates and admins see everything with no manual deploy_status filter.
--- Driven by nircam_images so only fields with visible mosaics appear; the fields
+-- Driven by mosaics so only fields with visible mosaics appear; the fields
 -- table (LEFT JOIN) supplies display_name / center / coverage_area, and
 -- storage_objects supplies the deployed layout-plot key for the card preview.
 
@@ -1042,8 +1042,8 @@ COMMENT ON VIEW public.cat_photometry IS 'Catalog source view: photometry for th
 REVOKE ALL ON TABLE public.cat_photometry FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.cat_photometry TO authenticated, service_role;
 
-DROP VIEW IF EXISTS public.cat_nircam_images;
-CREATE VIEW public.cat_nircam_images
+DROP VIEW IF EXISTS public.cat_mosaics;
+CREATE VIEW public.cat_mosaics
 WITH (security_invoker = true) AS
   SELECT id,
          field,
@@ -1056,7 +1056,8 @@ WITH (security_invoker = true) AS
          file_size,
          deploy_status,
          deployment_id,
-         epoch
+         epoch,
+         instrument
   FROM (
     SELECT 'live'::text AS cat_src,
            ''::text AS cat_tag,
@@ -1071,8 +1072,9 @@ WITH (security_invoker = true) AS
            file_size,
            deploy_status,
            deployment_id,
-           epoch
-    FROM public.nircam_images
+           epoch,
+           instrument
+    FROM public.mosaics
     UNION ALL
     SELECT 'dr'::text AS cat_src,
            tag AS cat_tag,
@@ -1087,8 +1089,9 @@ WITH (security_invoker = true) AS
            file_size,
            deploy_status,
            deployment_id,
-           epoch
-    FROM public.dr_nircam_images
+           epoch,
+           instrument
+    FROM public.dr_mosaics
   ) u
   -- the switch is a qual on the outer subquery, never on an arm (see the
   -- note above); pushed into each arm, cat_src gates it as a One-Time
@@ -1096,9 +1099,9 @@ WITH (security_invoker = true) AS
   WHERE u.cat_src = CASE WHEN public.dr_browse_tag() IS NULL THEN 'live' ELSE 'dr' END
     AND u.cat_tag = COALESCE(public.dr_browse_tag(), '');
 
-COMMENT ON VIEW public.cat_nircam_images IS 'Catalog source view: nircam_images for the live catalog, dr_nircam_images rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
-REVOKE ALL ON TABLE public.cat_nircam_images FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.cat_nircam_images TO authenticated, service_role;
+COMMENT ON VIEW public.cat_mosaics IS 'Catalog source view: mosaics for the live catalog, dr_mosaics rows of the browsed release (dr_browse_tag()) otherwise. Read by the catalog RPCs; never written.';
+REVOKE ALL ON TABLE public.cat_mosaics FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.cat_mosaics TO authenticated, service_role;
 
 DROP VIEW IF EXISTS public.cat_fields;
 CREATE VIEW public.cat_fields
@@ -1122,7 +1125,8 @@ WITH (security_invoker = true) AS
          expmap_pixel_scale_arcsec,
          config_hash,
          config_updated_at,
-         retired_at
+         retired_at,
+         instrument_coverage
   FROM (
     SELECT 'live'::text AS cat_src,
            ''::text AS cat_tag,
@@ -1145,7 +1149,8 @@ WITH (security_invoker = true) AS
            expmap_pixel_scale_arcsec,
            config_hash,
            config_updated_at,
-           retired_at
+           retired_at,
+           instrument_coverage
     FROM public.fields
     UNION ALL
     SELECT 'dr'::text AS cat_src,
@@ -1169,7 +1174,8 @@ WITH (security_invoker = true) AS
            expmap_pixel_scale_arcsec,
            config_hash,
            config_updated_at,
-           retired_at
+           retired_at,
+           instrument_coverage
     FROM public.dr_fields
   ) u
   -- the switch is a qual on the outer subquery, never on an arm (see the
@@ -1261,7 +1267,74 @@ REVOKE ALL ON FUNCTION public.dr_request_context() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.dr_request_context() TO authenticator, anon, authenticated, service_role;
 
 
+-- Sky coverage of a field, one entry per imaging instrument:
+--   {"nircam": {"area_arcmin2", "area_deg2", "pixel_scale_arcsec"},
+--    "acswfc": {..., "deployment_id"}, ...}
+-- from that instrument's <field>_layout.json at its deploy. NIRCam's entry is
+-- built from the typed columns of fields (coverage_area_*, expmap_pixel_scale_
+-- arcsec: they predate the other instruments and are part of the frozen
+-- release rows), the others come from fields.instrument_coverage. One source
+-- per instrument, so nothing is stored twice; the readers take this map.
+CREATE OR REPLACE FUNCTION public.field_coverage(
+  p_instrument_coverage jsonb,
+  p_area_arcmin2 double precision,
+  p_area_deg2 double precision,
+  p_pixel_scale_arcsec double precision
+) RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT (COALESCE(p_instrument_coverage, '{}'::jsonb) - 'nircam')
+    || CASE WHEN p_area_arcmin2 IS NULL AND p_pixel_scale_arcsec IS NULL THEN '{}'::jsonb
+            ELSE jsonb_build_object('nircam', jsonb_strip_nulls(jsonb_build_object(
+                   'area_arcmin2', p_area_arcmin2,
+                   'area_deg2', p_area_deg2,
+                   'pixel_scale_arcsec', p_pixel_scale_arcsec)))
+       END;
+$$;
+
+REVOKE ALL ON FUNCTION public.field_coverage(jsonb, double precision, double precision, double precision) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.field_coverage(jsonb, double precision, double precision, double precision) TO authenticated, service_role;
+
+
+-- Record one instrument's coverage of a field (campfire deploy, after that
+-- instrument's field deploy). Merges one key, so two instruments' deploys
+-- never overwrite each other, which a whole-column upsert would. SECURITY
+-- INVOKER: the admin write policy of fields is the gate, and a caller it does
+-- not admit updates no row, which is reported as an error. NIRCam is refused:
+-- its coverage is the typed columns, written by the field upsert as before.
+CREATE OR REPLACE FUNCTION public.set_field_coverage(
+  p_field text, p_instrument text, p_coverage jsonb
+) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_instrument IS NULL OR p_instrument NOT IN ('miri', 'acswfc', 'wfc3ir') THEN
+    RAISE EXCEPTION 'set_field_coverage: instrument % is not one this records (miri, acswfc, wfc3ir; NIRCam coverage is the typed columns of fields)', COALESCE(p_instrument, 'NULL')
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_coverage IS NULL OR jsonb_typeof(p_coverage) <> 'object' THEN
+    RAISE EXCEPTION 'set_field_coverage: coverage must be a JSON object' USING ERRCODE = '22023';
+  END IF;
+  UPDATE fields
+     SET instrument_coverage = instrument_coverage || jsonb_build_object(p_instrument, p_coverage)
+   WHERE name = p_field;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'set_field_coverage: no field % (or not permitted)', p_field
+      USING ERRCODE = 'P0002';
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.set_field_coverage(text, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_field_coverage(text, text, jsonb) TO authenticated, service_role;
+
+
 -- Landing grid: one row per field the caller can see any mosaic of.
+-- coverage_area_* stay NIRCam's (their meaning before the other instruments);
+-- `coverage` is field_coverage(): every instrument's. The layout plot is the
+-- first instrument's that has one, NIRCam first.
 CREATE OR REPLACE FUNCTION public.get_nircam_fields()
 RETURNS TABLE(
   field text,
@@ -1275,7 +1348,9 @@ RETURNS TABLE(
   n_files bigint,
   total_bytes bigint,
   last_updated timestamp without time zone,
-  layout_key text
+  layout_key text,
+  instruments text[],
+  coverage jsonb
 )
 LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = public
@@ -1287,7 +1362,8 @@ AS $$
     f.center_dec,
     f.coverage_area_arcmin2,
     f.coverage_area_deg2,
-    COUNT(DISTINCT ni.filter)::integer AS n_filters,
+    -- a filter is an (instrument, filter) pair: two instruments may share a name
+    COUNT(DISTINCT (ni.instrument, ni.filter))::integer AS n_filters,
     COUNT(DISTINCT ni.tile)::integer   AS n_tiles,
     COUNT(*)::bigint                    AS n_files,
     COALESCE(SUM(ni.file_size), 0)::bigint AS total_bytes,
@@ -1297,21 +1373,28 @@ AS $$
     -- until the freeze lists field products, P6b-3), never the live key
     CASE WHEN public.dr_browse_tag() IS NULL THEN
       (SELECT so.storage_key FROM storage_objects so
-         WHERE so.product_type = 'nircam_layout'
+         WHERE so.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
          LIMIT 1)
     ELSE
       (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
          WHERE m.tag = public.dr_browse_tag()
-           AND m.component = 'nircam/' || ni.field
-           AND m.product_type = 'nircam_layout'
-         ORDER BY m.storage_key LIMIT 1)
-    END                                 AS layout_key
-  FROM public.cat_nircam_images ni
+           AND m.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
+           AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
+                  m.storage_key
+         LIMIT 1)
+    END                                 AS layout_key,
+    array_agg(DISTINCT ni.instrument ORDER BY ni.instrument) AS instruments,
+    public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
+                          f.coverage_area_deg2, f.expmap_pixel_scale_arcsec) AS coverage
+  FROM public.cat_mosaics ni
   LEFT JOIN public.cat_fields f ON f.name = ni.field
   GROUP BY ni.field, f.display_name, f.center_ra, f.center_dec,
-           f.coverage_area_arcmin2, f.coverage_area_deg2
+           f.coverage_area_arcmin2, f.coverage_area_deg2,
+           f.instrument_coverage, f.expmap_pixel_scale_arcsec
   ORDER BY ni.field;
 $$;
 
@@ -1335,7 +1418,9 @@ RETURNS TABLE(
   n_files bigint,
   total_bytes bigint,
   last_updated timestamp without time zone,
-  layout_key text
+  layout_key text,
+  instruments text[],
+  coverage jsonb
 )
 LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = public
@@ -1357,22 +1442,29 @@ AS $$
     MAX(ni.created_at)                     AS last_updated,
     CASE WHEN public.dr_browse_tag() IS NULL THEN
       (SELECT so.storage_key FROM storage_objects so
-         WHERE so.product_type = 'nircam_layout'
+         WHERE so.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
            AND so.field = ni.field
            AND so.status = 'active'
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], so.product_type)
          LIMIT 1)
     ELSE
       (SELECT COALESCE(m.archive_key, m.storage_key) FROM public.dr_manifest m
          WHERE m.tag = public.dr_browse_tag()
-           AND m.component = 'nircam/' || ni.field
-           AND m.product_type = 'nircam_layout'
-         ORDER BY m.storage_key LIMIT 1)
-    END                                    AS layout_key
-  FROM public.cat_nircam_images ni
+           AND m.product_type IN ('nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout')
+           AND m.component = split_part(m.product_type, '_', 1) || '/' || ni.field
+         ORDER BY array_position(ARRAY['nircam_layout', 'miri_layout', 'acswfc_layout', 'wfc3ir_layout'], m.product_type),
+                  m.storage_key
+         LIMIT 1)
+    END                                    AS layout_key,
+    array_agg(DISTINCT ni.instrument ORDER BY ni.instrument)   AS instruments,
+    public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
+                          f.coverage_area_deg2, f.expmap_pixel_scale_arcsec) AS coverage
+  FROM public.cat_mosaics ni
   LEFT JOIN public.cat_fields f ON f.name = ni.field
   WHERE ni.field = p_field
   GROUP BY ni.field, f.display_name, f.center_ra, f.center_dec,
-           f.coverage_area_arcmin2, f.coverage_area_deg2;
+           f.coverage_area_arcmin2, f.coverage_area_deg2,
+           f.instrument_coverage, f.expmap_pixel_scale_arcsec;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_nircam_field_summary(text) TO authenticated;
@@ -3425,7 +3517,7 @@ REVOKE ALL ON FUNCTION public.nirspec_review_apply(text, jsonb) FROM PUBLIC, ano
 GRANT EXECUTE ON FUNCTION public.nirspec_review_apply(text, jsonb) TO authenticated, service_role;
 
 -- nircam_review_apply: the guarded write of `campfire config push --masks` (and the
--- field deploy that pushes the same entries) to nircam_exposures. The NIRCam
+-- field deploy that pushes the same entries) to exposures. The imaging
 -- analogue of nirspec_review_apply: each element of p_changes names one channel of
 -- one exposure of p_field, with the value the client READ ('expect') and the value
 -- it wants ('set'), both as stored:
@@ -3433,6 +3525,8 @@ GRANT EXECUTE ON FUNCTION public.nirspec_review_apply(text, jsonb) TO authentica
 --    "expect": {"value": {"version": 1, "polygons": [...]}},  -- null: mask_regions was NULL
 --    "set":    {"value": null}}                                 -- null: clear the mask
 --   {"channel": "status", ..., "expect": {"value": "pending"}, "set": {"value": "excluded"}}
+-- A change may name its "instrument" (nircam, miri, acswfc, wfc3ir); without one
+-- it is NIRCam's, which is what a client from before the column sends.
 -- A change is applied only while the column still holds 'expect' (jsonb equality),
 -- so a portal edit made between the client's read and its write is refused and
 -- reported with its current value, never overwritten; the other changes still land.
@@ -3452,7 +3546,8 @@ DECLARE
   v_channel    text;
   v_filter     text;
   v_filename   text;
-  v_row        public.nircam_exposures%ROWTYPE;
+  v_instrument text;
+  v_row        public.exposures%ROWTYPE;
   cur_value    jsonb;
   exp_value    jsonb;
   new_value    jsonb;
@@ -3477,6 +3572,7 @@ BEGIN
     v_channel  := c ->> 'channel';
     v_filter   := c ->> 'filter';
     v_filename := c ->> 'filename';
+    v_instrument := COALESCE(NULLIF(c ->> 'instrument', ''), 'nircam');
     IF v_channel IS NULL OR v_channel NOT IN ('mask', 'status') THEN
       RAISE EXCEPTION 'nircam_review_apply: channel must be mask or status, got %', COALESCE(v_channel, 'null')
         USING ERRCODE = '22023';
@@ -3503,12 +3599,14 @@ BEGIN
       END IF;
     END IF;
 
-    SELECT * INTO v_row FROM nircam_exposures
-     WHERE field = p_field AND filter = v_filter AND filename = v_filename
+    SELECT * INTO v_row FROM exposures
+     WHERE instrument = v_instrument AND field = p_field
+       AND filter = v_filter AND filename = v_filename
        FOR UPDATE;
     IF NOT FOUND THEN
       v_missing := v_missing || jsonb_build_array(jsonb_build_object(
-        'channel', v_channel, 'filter', v_filter, 'filename', v_filename));
+        'channel', v_channel, 'instrument', v_instrument,
+        'filter', v_filter, 'filename', v_filename));
       CONTINUE;
     END IF;
 
@@ -3525,17 +3623,18 @@ BEGIN
 
     IF cur_value IS DISTINCT FROM exp_value THEN
       v_refused := v_refused || jsonb_build_array(jsonb_build_object(
-        'channel', v_channel, 'filter', v_filter, 'filename', v_filename,
+        'channel', v_channel, 'instrument', v_instrument,
+        'filter', v_filter, 'filename', v_filename,
         'current', cur_value));
       CONTINUE;
     END IF;
 
     IF v_channel = 'mask' THEN
-      UPDATE nircam_exposures
+      UPDATE exposures
          SET mask_regions = new_value, updated_at = now()
        WHERE id = v_row.id;
     ELSE
-      UPDATE nircam_exposures
+      UPDATE exposures
          SET review_status = new_value #>> '{}', review_decided_at = now(), updated_at = now()
        WHERE id = v_row.id;
     END IF;
@@ -3547,7 +3646,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.nircam_review_apply(text, jsonb) IS 'Guarded write of NIRCam review state (campfire config push --masks, the field deploy): each change carries the value the client read (expect) and the value it wants (set) for one channel (mask -> mask_regions, status -> review_status) of one (filter, filename) of p_field, and lands only while the column still holds what was read, so an edit made in between by the portal is refused and reported instead of overwritten. Returns {applied, unchanged, refused: [{channel, filter, filename, current}], missing: [{channel, filter, filename}]}. Admin or service role.';
+COMMENT ON FUNCTION public.nircam_review_apply(text, jsonb) IS 'Guarded write of imaging review state (campfire config push --masks, the field deploy): each change carries the value the client read (expect) and the value it wants (set) for one channel (mask -> mask_regions, status -> review_status) of one (instrument, filter, filename) of p_field (instrument defaults to nircam), and lands only while the column still holds what was read, so an edit made in between by the portal is refused and reported instead of overwritten. Returns {applied, unchanged, refused: [{channel, instrument, filter, filename, current}], missing: [{channel, instrument, filter, filename}]}. Admin or service role.';
 REVOKE ALL ON FUNCTION public.nircam_review_apply(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.nircam_review_apply(text, jsonb) TO authenticated, service_role;
 
@@ -5687,54 +5786,312 @@ RETURNS TABLE(
 )
 LANGUAGE plpgsql STABLE
 SET search_path = public
+SET plan_cache_mode = 'force_custom_plan'
+SET jit = 'off'
 AS $$
+-- Page first, as catalog_query_spectra: one query over the tree's selection
+-- (the tree compiled into its WHERE) gives the count and the page's ids in
+-- get_filtered_objects_paginated's exact order, and the page's rows are then
+-- filled by key lookups. Handing get_filtered_objects_paginated the tree's
+-- ids instead made it scan the whole catalog's line / band helpers for a
+-- line or band column. A sort on a line or band column needs the
+-- measurement of every selected row, so it keeps that path. The row shape,
+-- the sort resolution and the cursor are get_filtered_objects_paginated's
+-- (check_catalog_query section 11c compares the pages); the line / band
+-- lookups are get_csv_export_objects' (section 10 holds them to the
+-- helpers).
 DECLARE
   v_ids integer[];
+  v_pred text;
+  v_from text;
+  v_sort text;
+  v_dir text;
+  v_coord boolean := p_coord_ra IS NOT NULL AND p_coord_dec IS NOT NULL;
+  v_comment boolean := p_comment_search IS NOT NULL AND p_comment_search <> '' AND p_comment_search_scope IN ('just_me', 'everyone');
+  v_sort_is_text boolean;
+  v_keyset boolean := p_after_tiebreak IS NOT NULL AND array_length(p_after_tiebreak, 1) = 1;
+  v_key text;
+  v_page integer := COALESCE(p_page, 1);
+  v_size integer := COALESCE(p_page_size, 50);
+  v_offset integer;
+  v_count bigint;
+  v_page_ids integer[];
+  v_keys_text text[];
+  v_keys_num double precision[];
+  v_targets jsonb;
+  v_last_object text;
 BEGIN
-  IF p_sort_column = 'distance' AND (p_coord_ra IS NULL OR p_coord_dec IS NULL) THEN
+  IF p_sort_column = 'distance' AND NOT v_coord THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'catalog_query: sorting by distance needs p_coord_ra / p_coord_dec (the reference position)';
   END IF;
-  v_ids := public.catalog_match_ids('objects', p_tree, p_program_slugs, p_include_unpublished, p_viewer_id);
-  IF cardinality(v_ids) = 0 THEN
-    RETURN QUERY SELECT '[]'::jsonb, 0::BIGINT, p_page, p_page_size, false, NULL::TEXT, NULL::DOUBLE PRECISION, NULL::TEXT[];
+
+  -- get_filtered_objects_paginated's sort resolution (with its radius 180
+  -- the reference position is an active coordinate search there)
+  v_dir := CASE WHEN p_sort_direction IN ('asc', 'desc') THEN p_sort_direction ELSE 'asc' END;
+  v_sort := p_sort_column;
+  IF NOT (v_sort IN ('object_id', 'field', 'ra', 'dec', 'redshift', 'redshift_quality',
+                     'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z')
+          OR (v_sort = 'distance' AND v_coord)
+          OR (v_sort = 'line_snr' AND p_line IS NOT NULL)
+          OR (v_sort IN ('band_mag', 'band_snr') AND p_band IS NOT NULL)
+          OR public.measurement_sort_key(v_sort, p_line_columns, p_band_columns) IS NOT NULL) THEN
+    v_sort := 'object_id';
+  END IF;
+  IF v_coord AND v_sort = 'object_id' AND v_dir = 'asc' THEN
+    v_sort := 'distance';
+  END IF;
+
+  IF v_sort IN ('line_snr', 'band_mag', 'band_snr') OR v_sort LIKE '%:%' THEN
+    -- a measurement sort: the tree's ids through the list RPC
+    v_ids := public.catalog_match_ids('objects', p_tree, p_program_slugs, p_include_unpublished, p_viewer_id);
+    IF cardinality(v_ids) = 0 THEN
+      RETURN QUERY SELECT '[]'::jsonb, 0::BIGINT, p_page, p_page_size, false, NULL::TEXT, NULL::DOUBLE PRECISION, NULL::TEXT[];
+      RETURN;
+    END IF;
+    RETURN QUERY SELECT * FROM public.get_filtered_objects_paginated(
+      p_program_slugs := p_program_slugs,
+      p_search := p_search,
+      p_comment_search := p_comment_search,
+      p_comment_search_scope := p_comment_search_scope,
+      p_comment_user_id := p_comment_user_id,
+      p_sort_column := p_sort_column,
+      p_sort_direction := p_sort_direction,
+      p_page := p_page,
+      p_page_size := p_page_size,
+      p_include_unpublished := p_include_unpublished,
+      p_line := p_line,
+      p_line_snr_min := p_line_snr_min,
+      p_line_snr_max := p_line_snr_max,
+      p_line_include_stale := p_line_include_stale,
+      p_band := p_band,
+      p_band_mag_min := p_band_mag_min,
+      p_band_mag_max := p_band_mag_max,
+      p_band_snr_min := p_band_snr_min,
+      p_band_snr_max := p_band_snr_max,
+      p_line_columns := p_line_columns,
+      p_band_columns := p_band_columns,
+      p_include_count := p_include_count,
+      p_after_sort_text := p_after_sort_text,
+      p_after_sort_num := p_after_sort_num,
+      p_after_tiebreak := p_after_tiebreak,
+      p_coord_ra := p_coord_ra,
+      p_coord_dec := p_coord_dec,
+      p_radius_degrees := CASE WHEN v_coord THEN 180::double precision END,
+      p_viewer_id := p_viewer_id,
+      p_object_ids := v_ids,
+      p_measurements_display_only := true);
     RETURN;
   END IF;
-  RETURN QUERY SELECT * FROM public.get_filtered_objects_paginated(
-    p_program_slugs := p_program_slugs,
-    p_search := p_search,
-    p_comment_search := p_comment_search,
-    p_comment_search_scope := p_comment_search_scope,
-    p_comment_user_id := p_comment_user_id,
-    p_sort_column := p_sort_column,
-    p_sort_direction := p_sort_direction,
-    p_page := p_page,
-    p_page_size := p_page_size,
-    p_include_unpublished := p_include_unpublished,
-    p_line := p_line,
-    p_line_snr_min := p_line_snr_min,
-    p_line_snr_max := p_line_snr_max,
-    p_line_include_stale := p_line_include_stale,
-    p_band := p_band,
-    p_band_mag_min := p_band_mag_min,
-    p_band_mag_max := p_band_mag_max,
-    p_band_snr_min := p_band_snr_min,
-    p_band_snr_max := p_band_snr_max,
-    p_line_columns := p_line_columns,
-    p_band_columns := p_band_columns,
-    p_include_count := p_include_count,
-    p_after_sort_text := p_after_sort_text,
-    p_after_sort_num := p_after_sort_num,
-    p_after_tiebreak := p_after_tiebreak,
-    p_coord_ra := p_coord_ra,
-    p_coord_dec := p_coord_dec,
-    p_radius_degrees := CASE WHEN p_coord_ra IS NOT NULL AND p_coord_dec IS NOT NULL THEN 180::double precision END,
-    p_viewer_id := p_viewer_id,
-    p_object_ids := v_ids,
-    p_measurements_display_only := true);
+
+  v_pred := public.catalog_tree_sql(p_tree, 'objects', p_program_slugs, p_include_unpublished, p_viewer_id);
+  v_from := CASE WHEN public.dr_browse_tag() IS NULL THEN 'public.objects' ELSE 'public.cat_objects' END;
+  v_sort_is_text := v_sort IN ('object_id', 'field');
+  -- the sort key: a fixed expression per whitelisted column, never caller text
+  v_key := CASE v_sort
+    WHEN 'object_id' THEN 'r.object_id' WHEN 'field' THEN 'r.field'
+    WHEN 'ra' THEN 'r.ra::double precision' WHEN 'dec' THEN 'r."dec"::double precision'
+    WHEN 'redshift' THEN 'r.redshift::double precision' WHEN 'redshift_quality' THEN 'r.redshift_quality::double precision'
+    WHEN 'n_targets' THEN 'r.n_targets::double precision' WHEN 'n_spectra' THEN 'r.n_spectra::double precision'
+    WHEN 'max_snr' THEN 'r.max_snr::double precision' WHEN 'max_exposure_time' THEN 'r.max_exposure_time::double precision'
+    WHEN 'photo_z' THEN 'r.photo_z::double precision'
+    WHEN 'distance' THEN '(2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(r.dec - $7) / 2), 2) + COS(RADIANS($7)) * COS(RADIANS(r.dec)) * POWER(SIN(RADIANS(r.ra - $6) / 2), 2)))))::double precision'
+  END;
+  v_offset := CASE WHEN v_keyset THEN 0 ELSE (v_page - 1) * v_size END;
+
+  EXECUTE format($q$
+    WITH sel AS %s (
+      SELECT r.id, r.object_id, %s AS sort_text, %s AS sort_num
+      FROM %s r
+      WHERE r.programs && $1
+        AND r.is_active = true
+        AND ($2 OR r.has_published_spectrum)
+        AND ($3 IS NULL OR r.search_text ILIKE '%%' || $3 || '%%')
+        AND (NOT $4 OR r.id IN (
+          SELECT c.object_id FROM public.comments c
+          WHERE c.object_id IS NOT NULL AND c.is_deleted = false
+            AND c.content ILIKE '%%' || $5 || '%%'
+            AND ($8 = 'everyone' OR ($8 = 'just_me' AND c.user_id = $9))
+          UNION
+          SELECT t.object_id FROM public.comments c
+          JOIN public.cat_targets t ON t.id = c.target_id
+          WHERE c.target_id IS NOT NULL AND c.is_deleted = false
+            AND c.content ILIKE '%%' || $5 || '%%'
+            AND ($8 = 'everyone' OR ($8 = 'just_me' AND c.user_id = $9))))
+        AND %s
+    ),
+    pg AS (
+      SELECT s.id, s.object_id, s.sort_text, s.sort_num FROM sel s
+      WHERE NOT $10 OR %s
+      ORDER BY %s s.object_id ASC
+      LIMIT $14 + 1 OFFSET $15
+    )
+    SELECT (SELECT array_agg(pg.id) FROM pg), (SELECT array_agg(pg.sort_text) FROM pg), (SELECT array_agg(pg.sort_num) FROM pg),
+           %s
+  $q$,
+    CASE WHEN p_include_count THEN 'MATERIALIZED' ELSE 'NOT MATERIALIZED' END,
+    CASE WHEN v_sort_is_text THEN v_key ELSE 'NULL::text' END,
+    CASE WHEN v_sort_is_text THEN 'NULL::double precision' ELSE v_key END,
+    v_from,
+    v_pred,
+    -- the keyset: strictly after the cursor in (key <dir> NULLS LAST, object_id)
+    CASE WHEN v_sort_is_text THEN
+      format('(($11 IS NOT NULL AND (s.sort_text %s $11 OR s.sort_text IS NULL)) OR (s.sort_text IS NOT DISTINCT FROM $11 AND s.object_id > $13[1]))',
+             CASE WHEN v_dir = 'asc' THEN '>' ELSE '<' END)
+    ELSE
+      format('(($12 IS NOT NULL AND (s.sort_num %s $12 OR s.sort_num IS NULL)) OR (s.sort_num IS NOT DISTINCT FROM $12 AND s.object_id > $13[1]))',
+             CASE WHEN v_dir = 'asc' THEN '>' ELSE '<' END)
+    END,
+    format('s.%s %s NULLS LAST,', CASE WHEN v_sort_is_text THEN 'sort_text' ELSE 'sort_num' END, upper(v_dir)),
+    CASE WHEN p_include_count THEN '(SELECT count(*) FROM sel)' ELSE '-1::bigint' END)
+  INTO v_page_ids, v_keys_text, v_keys_num, v_count
+  USING p_program_slugs, COALESCE(p_include_unpublished, false), p_search, v_comment, p_comment_search,
+        p_coord_ra, p_coord_dec, p_comment_search_scope, p_comment_user_id,
+        v_keyset, p_after_sort_text, p_after_sort_num, p_after_tiebreak, v_size, v_offset;
+
+  -- the page's rows, by key (the row shape of get_filtered_objects_paginated)
+  SELECT
+    COALESCE(jsonb_agg(jsonb_build_object(
+      'id', o.id,
+      'object_id', o.object_id,
+      'field', o.field,
+      'ra', o.ra,
+      'dec', o.dec,
+      -- the viewer-scoped aggregates, as get_filtered_objects_paginated
+      'n_targets', sa.n_targets,
+      'n_spectra', sa.n_spectra,
+      'programs', sa.programs,
+      'gratings', sa.gratings,
+      'max_snr', sa.max_snr,
+      'max_exposure_time', sa.max_exposure_time,
+      'line_snr', lv.snr,
+      'band_mag', bv.mag,
+      'band_snr', bv.snr,
+      'line_columns', lc.line_columns,
+      'band_columns', bc.band_columns,
+      'redshift', o.redshift,
+      'redshift_quality', o.redshift_quality,
+      'redshift_inspected', o.redshift_inspected,
+      'redshift_auto', o.redshift_auto,
+      'inspected_used_auto', o.inspected_used_auto,
+      'last_inspected_at', o.last_inspected_at,
+      'last_inspected_by', o.last_inspected_by,
+      'last_data_change_at', o.last_data_change_at,
+      'staleness_reason', o.staleness_reason,
+      'needs_review', o.needs_review,
+      'version', o.version,
+      'is_active', o.is_active,
+      'photo_z', o.photo_z,
+      'has_photometry', o.has_photometry,
+      'created_at', o.created_at,
+      'distance', CASE WHEN v_coord THEN
+        2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(o.dec - p_coord_dec) / 2), 2) + COS(RADIANS(p_coord_dec)) * COS(RADIANS(o.dec)) * POWER(SIN(RADIANS(o.ra - p_coord_ra) / 2), 2))))
+        END,
+      'member_targets', COALESCE(
+        (SELECT jsonb_agg(jsonb_build_object(
+            'target_id', t.target_id, 'program_slug', t.program_slug,
+            'observation', t.observation, 'redshift_auto', t.redshift_auto) ORDER BY t.target_id)
+         FROM public.cat_targets t
+         WHERE t.object_id = o.id
+           AND t.program_slug = ANY(p_program_slugs)
+           AND (p_include_unpublished OR t.has_published_spectrum)),
+        '[]'::jsonb),
+      'lists', COALESCE(
+        (SELECT jsonb_agg(jsonb_build_object(
+            'id', ol.id, 'name', ol.name, 'slug', ol.slug, 'icon', ol.icon, 'color', ol.color) ORDER BY ol.name)
+         FROM object_list_members olm
+         JOIN object_lists ol ON ol.id = olm.list_id
+         WHERE olm.object_id = o.id
+           AND (COALESCE((SELECT auth.role()), '') <> 'service_role'
+                OR ol.created_by = p_viewer_id
+                OR ol.visibility IN ('public_read', 'public_edit')
+                OR ol.id IN (SELECT list_id FROM object_list_shares WHERE user_id = p_viewer_id))),
+        '[]'::jsonb)
+    ) ORDER BY p.ord) FILTER (WHERE p.ord <= v_size), '[]'::jsonb),
+    (array_agg(o.object_id) FILTER (WHERE p.ord = v_size))[1]
+  INTO v_targets, v_last_object
+  FROM unnest(v_page_ids) WITH ORDINALITY AS p(id, ord)
+  CROSS JOIN LATERAL (SELECT * FROM public.cat_objects x WHERE x.id = p.id LIMIT 1) o
+  LEFT JOIN LATERAL public.object_scoped_aggregates(o.id, p_program_slugs, p_include_unpublished) sa ON true
+  -- 'Line S/N': the best S/N over the object's fits of p_line
+  LEFT JOIN LATERAL (
+    SELECT max(l.snr) AS snr
+    FROM public.cat_lines l
+    CROSS JOIN LATERAL (
+      SELECT f.program_slug, f.stale_redshift
+      FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+    ) f
+    CROSS JOIN LATERAL (
+      SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+    ) s
+    WHERE p_line IS NOT NULL
+      AND l.object_id = o.id AND l.line = p_line AND l.snr IS NOT NULL
+      AND f.program_slug = ANY(p_program_slugs)
+      AND (p_include_unpublished OR s.deploy_status = 'published')
+      AND (COALESCE(p_line_include_stale, false) OR NOT f.stale_redshift)
+    HAVING (p_line_snr_min IS NULL OR max(l.snr) >= p_line_snr_min)
+       AND (p_line_snr_max IS NULL OR max(l.snr) <= p_line_snr_max)
+  ) lv ON true
+  -- Mag / Band S/N: min magnitude and max S/N over the object's matches in p_band
+  LEFT JOIN LATERAL (
+    SELECT min(b.mag) AS mag, max(b.snr) AS snr
+    FROM public.cat_photometry b
+    WHERE p_band IS NOT NULL AND b.object_id = o.id AND b.band = p_band
+    HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
+       AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
+       AND (p_band_snr_min IS NULL OR max(b.snr) >= p_band_snr_min)
+       AND (p_band_snr_max IS NULL OR max(b.snr) <= p_band_snr_max)
+  ) bv ON true
+  -- the several-columns maps (object_line_columns / object_band_columns, per row)
+  LEFT JOIN LATERAL (
+    SELECT jsonb_object_agg(pl.line, jsonb_build_object('snr', pl.snr, 'flux', pl.flux)) AS line_columns
+    FROM (
+      SELECT spec.line, max(l.snr) AS snr,
+             (array_agg(l.flux ORDER BY l.snr DESC NULLS LAST))[1] AS flux
+      FROM jsonb_each(CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN p_line_columns ELSE '{}'::jsonb END) spec(line, w)
+      JOIN public.cat_lines l ON l.object_id = o.id AND l.line = spec.line
+      CROSS JOIN LATERAL (
+        SELECT f.program_slug, f.stale_redshift
+        FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+      ) f
+      CROSS JOIN LATERAL (
+        SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+      ) s
+      WHERE l.snr IS NOT NULL
+        AND f.program_slug = ANY(p_program_slugs)
+        AND (p_include_unpublished OR s.deploy_status = 'published')
+        AND (COALESCE(p_line_include_stale, false) OR NOT f.stale_redshift)
+      GROUP BY spec.line, spec.w
+      HAVING ((spec.w ->> 'snr_min') IS NULL OR max(l.snr) >= (spec.w ->> 'snr_min')::double precision)
+         AND ((spec.w ->> 'snr_max') IS NULL OR max(l.snr) <= (spec.w ->> 'snr_max')::double precision)
+    ) pl
+  ) lc ON true
+  LEFT JOIN LATERAL (
+    SELECT jsonb_object_agg(pb.band, jsonb_build_object('mag', pb.mag, 'snr', pb.snr)) AS band_columns
+    FROM (
+      SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
+      FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
+      JOIN public.cat_photometry b ON b.object_id = o.id AND b.band = spec.band
+      GROUP BY spec.band, spec.w
+      HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
+         AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
+         AND ((spec.w ->> 'snr_min') IS NULL OR max(b.snr) >= (spec.w ->> 'snr_min')::double precision)
+         AND ((spec.w ->> 'snr_max') IS NULL OR max(b.snr) <= (spec.w ->> 'snr_max')::double precision)
+    ) pb
+  ) bc ON true;
+
+  RETURN QUERY SELECT
+    v_targets,
+    v_count,
+    v_page,
+    v_size,
+    COALESCE(cardinality(v_page_ids), 0) > v_size,
+    CASE WHEN COALESCE(cardinality(v_page_ids), 0) > v_size THEN v_keys_text[v_size] END,
+    CASE WHEN COALESCE(cardinality(v_page_ids), 0) > v_size THEN v_keys_num[v_size] END,
+    CASE WHEN COALESCE(cardinality(v_page_ids), 0) > v_size THEN ARRAY[v_last_object] END;
 END;
 $$;
 
-COMMENT ON FUNCTION public.catalog_query_objects(jsonb, text[], boolean, text, text, text, integer, integer, boolean, text, double precision, text[], uuid, text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, double precision, double precision, text, text, uuid) IS 'The objects list for a predicate tree (Catalog Read Model phase 3): catalog_match_ids() then get_filtered_objects_paginated(p_object_ids := ...), so the row shape, sort, paging and cursor are the legacy RPC''s. p_line / p_band only drive the Line S/N and Mag columns and sorts, p_coord_ra / p_coord_dec only the distance column and sort (the legacy RPC runs with p_measurements_display_only, so none of them filters). The explicit scope goes through to the tree for a service-role caller.';
+COMMENT ON FUNCTION public.catalog_query_objects(jsonb, text[], boolean, text, text, text, integer, integer, boolean, text, double precision, text[], uuid, text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, double precision, double precision, text, text, uuid) IS 'The objects list for a predicate tree (Catalog Read Model phase 3): the tree compiled into one selection that gives the count and the page in get_filtered_objects_paginated''s order, the page''s rows filled by key lookups, so the row shape, sort, paging and cursor are the legacy RPC''s (a line / band sort goes through catalog_match_ids() and get_filtered_objects_paginated(p_object_ids := ...)). p_line / p_band only drive the Line S/N and Mag columns and sorts, p_coord_ra / p_coord_dec only the distance column and sort (the legacy RPC runs with p_measurements_display_only, so none of them filters). The explicit scope goes through to the tree for a service-role caller.';
 REVOKE ALL ON FUNCTION public.catalog_query_objects(jsonb, text[], boolean, text, text, text, integer, integer, boolean, text, double precision, text[], uuid, text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, double precision, double precision, text, text, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.catalog_query_objects(jsonb, text[], boolean, text, text, text, integer, integer, boolean, text, double precision, text[], uuid, text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, double precision, double precision, text, text, uuid) TO authenticated, service_role;
 
@@ -5783,54 +6140,267 @@ RETURNS TABLE(
 )
 LANGUAGE plpgsql STABLE
 SET search_path = public
+SET plan_cache_mode = 'force_custom_plan'
+SET jit = 'off'
 AS $$
+-- Page first. One query over the tree's selection carries only the columns
+-- the order needs, gives the count and the page's ids (keyset or offset, in
+-- get_filtered_spectra_paginated's exact order), and the page's rows are
+-- then filled by key lookups. The selection runs with the tree compiled into
+-- its WHERE (catalog_tree_sql), so the planner reads it like a plain filter:
+-- handing get_filtered_spectra_paginated the tree's ids instead made it
+-- merge-join full scans of every target and object onto them (2x to 4x the
+-- plain filter's time on a field). A sort on a line or band column
+-- (line_snr, band_*, 'line_snr:<line>', ...) needs the measurement of every
+-- selected row, so it keeps that path. The row shape, the sort resolution
+-- and the cursor are get_filtered_spectra_paginated's (check_catalog_query
+-- section 6 compares the pages).
 DECLARE
   v_ids integer[];
+  v_pred text;
+  v_from text;
+  v_sort text;
+  v_dir text;
+  v_coord boolean := p_coord_ra IS NOT NULL AND p_coord_dec IS NOT NULL;
+  v_comment boolean := p_comment_search IS NOT NULL AND p_comment_search <> '' AND p_comment_search_scope IN ('just_me', 'everyone');
+  v_sort_is_text boolean;
+  v_keyset boolean := p_after_tiebreak IS NOT NULL AND array_length(p_after_tiebreak, 1) = 3;
+  v_key text;
+  v_page integer := COALESCE(p_page, 1);
+  v_size integer := COALESCE(p_page_size, 50);
+  v_offset integer;
+  v_count bigint;
+  v_page_ids integer[];
+  v_keys_text text[];
+  v_keys_num double precision[];
+  v_targets jsonb;
+  v_tiebreak text[];
 BEGIN
-  IF p_sort_column = 'distance' AND (p_coord_ra IS NULL OR p_coord_dec IS NULL) THEN
+  IF p_sort_column = 'distance' AND NOT v_coord THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'catalog_query: sorting by distance needs p_coord_ra / p_coord_dec (the reference position)';
   END IF;
-  v_ids := public.catalog_match_ids('spectra', p_tree, p_program_slugs, p_include_unpublished, p_viewer_id);
-  IF cardinality(v_ids) = 0 THEN
-    RETURN QUERY SELECT '[]'::jsonb, 0::BIGINT, p_page, p_page_size, false, NULL::TEXT, NULL::DOUBLE PRECISION, NULL::TEXT[];
+
+  -- get_filtered_spectra_paginated's sort resolution (with its radius 180
+  -- the reference position is an active coordinate search there)
+  v_dir := CASE WHEN p_sort_direction IN ('asc', 'desc') THEN p_sort_direction ELSE 'asc' END;
+  v_sort := p_sort_column;
+  IF NOT (v_sort IN ('target_id', 'spectrum_id', 'field', 'observation', 'program_slug', 'ra', 'dec', 'redshift',
+                     'redshift_quality', 'redshift_auto', 'signal_to_noise', 'exposure_time', 'grating')
+          OR (v_sort = 'distance' AND v_coord)
+          OR (v_sort = 'line_snr' AND p_line IS NOT NULL)
+          OR (v_sort IN ('band_mag', 'band_snr') AND p_band IS NOT NULL)
+          OR public.measurement_sort_key(v_sort, p_line_columns, p_band_columns) IS NOT NULL) THEN
+    v_sort := 'spectrum_id';
+  END IF;
+  IF v_coord AND v_sort IN ('target_id', 'spectrum_id') AND v_dir = 'asc' THEN
+    v_sort := 'distance';
+  END IF;
+
+  IF v_sort IN ('line_snr', 'band_mag', 'band_snr') OR v_sort LIKE '%:%' THEN
+    -- a measurement sort: the tree's ids through the list RPC
+    v_ids := public.catalog_match_ids('spectra', p_tree, p_program_slugs, p_include_unpublished, p_viewer_id);
+    IF cardinality(v_ids) = 0 THEN
+      RETURN QUERY SELECT '[]'::jsonb, 0::BIGINT, p_page, p_page_size, false, NULL::TEXT, NULL::DOUBLE PRECISION, NULL::TEXT[];
+      RETURN;
+    END IF;
+    RETURN QUERY SELECT * FROM public.get_filtered_spectra_paginated(
+      p_program_slugs := p_program_slugs,
+      p_search := p_search,
+      p_comment_search := p_comment_search,
+      p_comment_search_scope := p_comment_search_scope,
+      p_comment_user_id := p_comment_user_id,
+      p_sort_column := p_sort_column,
+      p_sort_direction := p_sort_direction,
+      p_page := p_page,
+      p_page_size := p_page_size,
+      p_include_thumbnails := p_include_thumbnails,
+      p_include_unpublished := p_include_unpublished,
+      p_line := p_line,
+      p_line_snr_min := p_line_snr_min,
+      p_line_snr_max := p_line_snr_max,
+      p_line_include_stale := p_line_include_stale,
+      p_band := p_band,
+      p_band_mag_min := p_band_mag_min,
+      p_band_mag_max := p_band_mag_max,
+      p_band_snr_min := p_band_snr_min,
+      p_band_snr_max := p_band_snr_max,
+      p_line_columns := p_line_columns,
+      p_band_columns := p_band_columns,
+      p_include_count := p_include_count,
+      p_after_sort_text := p_after_sort_text,
+      p_after_sort_num := p_after_sort_num,
+      p_after_tiebreak := p_after_tiebreak,
+      p_coord_ra := p_coord_ra,
+      p_coord_dec := p_coord_dec,
+      p_radius_degrees := CASE WHEN v_coord THEN 180::double precision END,
+      p_spectrum_ids := v_ids,
+      p_measurements_display_only := true);
     RETURN;
   END IF;
-  RETURN QUERY SELECT * FROM public.get_filtered_spectra_paginated(
-    p_program_slugs := p_program_slugs,
-    p_search := p_search,
-    p_comment_search := p_comment_search,
-    p_comment_search_scope := p_comment_search_scope,
-    p_comment_user_id := p_comment_user_id,
-    p_sort_column := p_sort_column,
-    p_sort_direction := p_sort_direction,
-    p_page := p_page,
-    p_page_size := p_page_size,
-    p_include_thumbnails := p_include_thumbnails,
-    p_include_unpublished := p_include_unpublished,
-    p_line := p_line,
-    p_line_snr_min := p_line_snr_min,
-    p_line_snr_max := p_line_snr_max,
-    p_line_include_stale := p_line_include_stale,
-    p_band := p_band,
-    p_band_mag_min := p_band_mag_min,
-    p_band_mag_max := p_band_mag_max,
-    p_band_snr_min := p_band_snr_min,
-    p_band_snr_max := p_band_snr_max,
-    p_line_columns := p_line_columns,
-    p_band_columns := p_band_columns,
-    p_include_count := p_include_count,
-    p_after_sort_text := p_after_sort_text,
-    p_after_sort_num := p_after_sort_num,
-    p_after_tiebreak := p_after_tiebreak,
-    p_coord_ra := p_coord_ra,
-    p_coord_dec := p_coord_dec,
-    p_radius_degrees := CASE WHEN p_coord_ra IS NOT NULL AND p_coord_dec IS NOT NULL THEN 180::double precision END,
-    p_spectrum_ids := v_ids,
-    p_measurements_display_only := true);
+
+  v_pred := public.catalog_tree_sql(p_tree, 'spectra', p_program_slugs, p_include_unpublished, p_viewer_id);
+  v_from := CASE WHEN public.dr_browse_tag() IS NULL THEN 'public.spectra' ELSE 'public.cat_spectra' END;
+  v_sort_is_text := v_sort IN ('target_id', 'spectrum_id', 'field', 'observation', 'program_slug', 'grating');
+  -- the sort key: a fixed expression per whitelisted column, never caller text
+  v_key := CASE v_sort
+    WHEN 'target_id' THEN 't.target_id' WHEN 'spectrum_id' THEN 'r.spectrum_id' WHEN 'field' THEN 't.field'
+    WHEN 'observation' THEN 't.observation' WHEN 'program_slug' THEN 't.program_slug' WHEN 'grating' THEN 'r.grating'
+    WHEN 'ra' THEN 't.ra::double precision' WHEN 'dec' THEN 't."dec"::double precision'
+    WHEN 'redshift' THEN 'o.redshift::double precision' WHEN 'redshift_quality' THEN 'o.redshift_quality::double precision'
+    WHEN 'redshift_auto' THEN 'r.redshift_auto::double precision' WHEN 'signal_to_noise' THEN 'r.signal_to_noise::double precision'
+    WHEN 'exposure_time' THEN 'r.exposure_time::double precision'
+    WHEN 'distance' THEN '(2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(t.dec - $7) / 2), 2) + COS(RADIANS($7)) * COS(RADIANS(t.dec)) * POWER(SIN(RADIANS(t.ra - $6) / 2), 2)))))::double precision'
+  END;
+  v_offset := CASE WHEN v_keyset THEN 0 ELSE (v_page - 1) * v_size END;
+
+  EXECUTE format($q$
+    WITH sel AS %s (
+      SELECT r.id, t.target_id, r.grating, r.spectrum_id,
+             %s AS sort_text, %s AS sort_num
+      FROM %s r
+      JOIN public.cat_targets t ON t.target_id = r.target_id
+      LEFT JOIN public.cat_objects o ON o.id = t.object_id
+      WHERE t.program_slug = ANY($1)
+        AND (o.id IS NULL OR o.is_active = true)
+        AND ($2 OR r.deploy_status = 'published')
+        AND ($3 IS NULL OR r.search_text ILIKE '%%' || $3 || '%%')
+        AND (NOT $4 OR t.id IN (
+          SELECT c.target_id FROM public.comments c
+          WHERE c.target_id IS NOT NULL AND c.is_deleted = false
+            AND c.content ILIKE '%%' || $5 || '%%'
+            AND ($8 = 'everyone' OR ($8 = 'just_me' AND c.user_id = $9))))
+        AND %s
+    ),
+    pg AS (
+      SELECT s.id, s.sort_text, s.sort_num FROM sel s
+      WHERE NOT $10 OR %s
+      ORDER BY %s s.target_id ASC, s.grating ASC, s.spectrum_id ASC
+      LIMIT $14 + 1 OFFSET $15
+    )
+    SELECT (SELECT array_agg(pg.id) FROM pg), (SELECT array_agg(pg.sort_text) FROM pg), (SELECT array_agg(pg.sort_num) FROM pg),
+           %s
+  $q$,
+    CASE WHEN p_include_count THEN 'MATERIALIZED' ELSE 'NOT MATERIALIZED' END,
+    CASE WHEN v_sort_is_text THEN v_key ELSE 'NULL::text' END,
+    CASE WHEN v_sort_is_text THEN 'NULL::double precision' ELSE v_key END,
+    v_from,
+    v_pred,
+    -- the keyset: strictly after the cursor in (key <dir> NULLS LAST, target_id, grating, spectrum_id)
+    CASE WHEN v_sort_is_text THEN
+      format('(($11 IS NOT NULL AND (s.sort_text %s $11 OR s.sort_text IS NULL)) OR (s.sort_text IS NOT DISTINCT FROM $11 AND (s.target_id, s.grating, s.spectrum_id) > ($13[1], $13[2], $13[3])))',
+             CASE WHEN v_dir = 'asc' THEN '>' ELSE '<' END)
+    ELSE
+      format('(($12 IS NOT NULL AND (s.sort_num %s $12 OR s.sort_num IS NULL)) OR (s.sort_num IS NOT DISTINCT FROM $12 AND (s.target_id, s.grating, s.spectrum_id) > ($13[1], $13[2], $13[3])))',
+             CASE WHEN v_dir = 'asc' THEN '>' ELSE '<' END)
+    END,
+    format('s.%s %s NULLS LAST,', CASE WHEN v_sort_is_text THEN 'sort_text' ELSE 'sort_num' END, upper(v_dir)),
+    CASE WHEN p_include_count THEN '(SELECT count(*) FROM sel)' ELSE '-1::bigint' END)
+  INTO v_page_ids, v_keys_text, v_keys_num, v_count
+  USING p_program_slugs, COALESCE(p_include_unpublished, false), p_search, v_comment, p_comment_search,
+        p_coord_ra, p_coord_dec, p_comment_search_scope, p_comment_user_id,
+        v_keyset, p_after_sort_text, p_after_sort_num, p_after_tiebreak, v_size, v_offset;
+
+  -- the page's rows, by key (the row shape of get_filtered_spectra_paginated)
+  SELECT
+    COALESCE(jsonb_agg(jsonb_build_object(
+      'id', t.id,
+      'target_id', t.target_id,
+      'parent_object_id', o.object_id,
+      'program_slug', t.program_slug,
+      'program_name', pr.program_name,
+      'field', t.field,
+      'observation', t.observation,
+      'ra', t.ra,
+      'dec', t.dec,
+      'redshift', o.redshift,
+      'redshift_inspected', o.redshift_inspected,
+      'redshift_quality', o.redshift_quality,
+      'last_inspected_at', o.last_inspected_at,
+      'last_inspected_by', o.last_inspected_by,
+      'max_snr', t.max_snr,
+      'max_exposure_time', t.max_exposure_time,
+      'line_snr', CASE WHEN p_line IS NOT NULL THEN
+        (SELECT __l.snr FROM public.cat_lines __l WHERE __l.spectrum_id = s.id AND __l.line = p_line) END,
+      'band_mag', bv.mag,
+      'band_snr', bv.snr,
+      'line_columns', CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN
+        (SELECT jsonb_object_agg(__l.line, jsonb_build_object('snr', __l.snr, 'flux', __l.flux))
+         FROM jsonb_each(p_line_columns) __spec(line, w)
+         JOIN public.cat_lines __l ON __l.spectrum_id = s.id AND __l.line = __spec.line
+         JOIN public.cat_line_fits __f ON __f.spectrum_id = s.id
+         WHERE (COALESCE(p_line_include_stale, false) OR NOT __f.stale_redshift)
+           AND ((__spec.w ->> 'snr_min') IS NULL OR __l.snr >= (__spec.w ->> 'snr_min')::double precision)
+           AND ((__spec.w ->> 'snr_max') IS NULL OR __l.snr <= (__spec.w ->> 'snr_max')::double precision)) END,
+      'band_columns', bc.band_columns,
+      'created_at', t.created_at,
+      'updated_at', t.updated_at,
+      'distance', CASE WHEN v_coord THEN
+        2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(t.dec - p_coord_dec) / 2), 2) + COS(RADIANS(p_coord_dec)) * COS(RADIANS(t.dec)) * POWER(SIN(RADIANS(t.ra - p_coord_ra) / 2), 2))))
+        END,
+      'spectra', jsonb_build_array(jsonb_build_object(
+        'id', s.id,
+        'spectrum_id', s.spectrum_id,
+        'target_id', t.target_id,
+        'grating', s.grating,
+        'filter', s.filter,
+        'fits_path', s.fits_path,
+        'signal_to_noise', s.signal_to_noise,
+        'exposure_time', s.exposure_time,
+        'redshift_auto', s.redshift_auto,
+        'dq_flags', COALESCE(s.dq_flags, 0),
+        'file_hash', s.file_hash,
+        'file_size', s.file_size,
+        'thumbnail_svg_fnu', CASE WHEN p_include_thumbnails THEN s.thumbnail_svg_fnu END,
+        'thumbnail_svg_flambda', CASE WHEN p_include_thumbnails THEN s.thumbnail_svg_flambda END
+      ))
+    ) ORDER BY p.ord) FILTER (WHERE p.ord <= v_size), '[]'::jsonb),
+    ARRAY[(array_agg(t.target_id) FILTER (WHERE p.ord = v_size))[1],
+          (array_agg(s.grating) FILTER (WHERE p.ord = v_size))[1],
+          (array_agg(s.spectrum_id) FILTER (WHERE p.ord = v_size))[1]]
+  INTO v_targets, v_tiebreak
+  FROM unnest(v_page_ids) WITH ORDINALITY AS p(id, ord)
+  CROSS JOIN LATERAL (SELECT * FROM public.cat_spectra x WHERE x.id = p.id LIMIT 1) s
+  CROSS JOIN LATERAL (SELECT * FROM public.cat_targets x WHERE x.target_id = s.target_id LIMIT 1) t
+  LEFT JOIN LATERAL (SELECT * FROM public.cat_objects x WHERE x.id = t.object_id LIMIT 1) o ON true
+  LEFT JOIN public.programs pr ON pr.slug = t.program_slug
+  -- the parent object's band values and map (object_band_values /
+  -- object_band_columns' windows, on the row's object)
+  LEFT JOIN LATERAL (
+    SELECT min(b.mag) AS mag, max(b.snr) AS snr
+    FROM public.cat_photometry b
+    WHERE p_band IS NOT NULL AND b.object_id = t.object_id AND b.band = p_band
+    HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
+       AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
+       AND (p_band_snr_min IS NULL OR max(b.snr) >= p_band_snr_min)
+       AND (p_band_snr_max IS NULL OR max(b.snr) <= p_band_snr_max)
+  ) bv ON true
+  LEFT JOIN LATERAL (
+    SELECT jsonb_object_agg(pb.band, jsonb_build_object('mag', pb.mag, 'snr', pb.snr)) AS band_columns
+    FROM (
+      SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
+      FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
+      JOIN public.cat_photometry b ON b.object_id = t.object_id AND b.band = spec.band
+      GROUP BY spec.band, spec.w
+      HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
+         AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
+         AND ((spec.w ->> 'snr_min') IS NULL OR max(b.snr) >= (spec.w ->> 'snr_min')::double precision)
+         AND ((spec.w ->> 'snr_max') IS NULL OR max(b.snr) <= (spec.w ->> 'snr_max')::double precision)
+    ) pb
+  ) bc ON true;
+
+  RETURN QUERY SELECT
+    v_targets,
+    v_count,
+    v_page,
+    v_size,
+    COALESCE(cardinality(v_page_ids), 0) > v_size,
+    CASE WHEN COALESCE(cardinality(v_page_ids), 0) > v_size THEN v_keys_text[v_size] END,
+    CASE WHEN COALESCE(cardinality(v_page_ids), 0) > v_size THEN v_keys_num[v_size] END,
+    CASE WHEN COALESCE(cardinality(v_page_ids), 0) > v_size THEN v_tiebreak END;
 END;
 $$;
 
-COMMENT ON FUNCTION public.catalog_query_spectra(jsonb, text[], boolean, text, text, text, integer, integer, boolean, boolean, text, double precision, text[], text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, uuid, double precision, double precision, text, text, uuid) IS 'The spectra list for a predicate tree rooted at spectra (Catalog Read Model phase 3): catalog_match_ids() then get_filtered_spectra_paginated(p_spectrum_ids := ...).';
+COMMENT ON FUNCTION public.catalog_query_spectra(jsonb, text[], boolean, text, text, text, integer, integer, boolean, boolean, text, double precision, text[], text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, uuid, double precision, double precision, text, text, uuid) IS 'The spectra list for a predicate tree rooted at spectra (Catalog Read Model phase 3): the tree compiled into one selection that gives the count and the page in get_filtered_spectra_paginated''s order, the page''s rows filled by key lookups, in its row shape. A line / band sort goes through catalog_match_ids() and get_filtered_spectra_paginated(p_spectrum_ids := ...).';
 REVOKE ALL ON FUNCTION public.catalog_query_spectra(jsonb, text[], boolean, text, text, text, integer, integer, boolean, boolean, text, double precision, text[], text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, uuid, double precision, double precision, text, text, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.catalog_query_spectra(jsonb, text[], boolean, text, text, text, integer, integer, boolean, boolean, text, double precision, text[], text, double precision, double precision, boolean, text, double precision, double precision, double precision, double precision, jsonb, jsonb, uuid, double precision, double precision, text, text, uuid) TO authenticated, service_role;
 
@@ -6640,7 +7210,11 @@ RETURNS TABLE(
 )
 LANGUAGE plpgsql STABLE
 SET plan_cache_mode = 'force_custom_plan'
+SET jit = 'off'
 SET statement_timeout = '120s'
+-- shortest-precise floats in the line / band maps built here (see
+-- get_csv_export_objects)
+SET extra_float_digits = 1
 AS $$
 DECLARE
   v_line_spectrum_ids INTEGER[];
@@ -6652,6 +7226,7 @@ DECLARE
   v_list_filter_active BOOLEAN;
   v_list_ids_mode TEXT;
   v_page_size INTEGER;
+  v_drive_ids INTEGER[];
 BEGIN
   v_coord_search_active := (p_coord_ra IS NOT NULL AND p_coord_dec IS NOT NULL AND p_radius_degrees IS NOT NULL);
   v_comment_search_active := (p_comment_search IS NOT NULL AND p_comment_search != '' AND p_comment_search_scope IN ('just_me', 'everyone'));
@@ -6678,57 +7253,61 @@ BEGIN
       p_program_slugs, p_include_unpublished));
   END IF;
 
+  -- The ids the page is driven from when the caller already narrowed the
+  -- rows to a set (a tree's ids, a line filter's spectra); NULL drives from
+  -- every spectrum in id order.
+  v_drive_ids := p_spectrum_ids;
+  IF p_line IS NOT NULL THEN
+    v_drive_ids := CASE WHEN v_drive_ids IS NULL THEN v_line_spectrum_ids
+                        ELSE ARRAY(SELECT unnest(v_drive_ids) INTERSECT SELECT unnest(v_line_spectrum_ids)) END;
+  END IF;
+
   IF p_filter_programs IS NOT NULL AND array_length(p_filter_programs, 1) > 0 THEN
     SELECT ARRAY(SELECT unnest(p_program_slugs) INTERSECT SELECT unnest(p_filter_programs)) INTO v_filtered_program_slugs;
   ELSE v_filtered_program_slugs := p_program_slugs; END IF;
   IF v_filtered_program_slugs IS NULL OR array_length(v_filtered_program_slugs, 1) IS NULL THEN RETURN; END IF;
 
   RETURN QUERY
-  WITH visible_lists AS (
-    SELECT olm.object_id, string_agg(ol.slug, ';' ORDER BY ol.slug) AS lists
-    FROM object_list_members olm
-    JOIN object_lists ol ON ol.id = olm.list_id
-    WHERE ol.created_by = auth.uid() OR ol.visibility IN ('public_read', 'public_edit')
-       OR ol.id IN (SELECT list_id FROM object_list_shares WHERE user_id = auth.uid())
-    GROUP BY olm.object_id
-  ),
-  filtered_spectra AS (
-    SELECT s.id, s.spectrum_id, t.target_id, s.grating, s.filter, t.field, t.ra, t.dec,
-      o.redshift, o.redshift_quality,
-      s.redshift_auto,
-      s.signal_to_noise, s.exposure_time, s.fits_path, t.program_slug, t.observation,
-      o.last_inspected_at, o.last_inspected_by,
+  -- Page first, pinned (#619 plan shape, see object_line_values): drive from
+  -- spectra in id order (or from v_drive_ids) and reach the target and object
+  -- through LIMIT 1 lookups on their unique keys. Joining cat_targets /
+  -- cat_objects as sets let the planner, misled by the UNION ALL views'
+  -- missing statistics, rescan a materialized targets set once per spectrum:
+  -- 104 s for PRISM z >= 6, 20 s a page for a line filter. The UNION ALL
+  -- below runs one branch; the other is a one-time false filter.
+  WITH page AS MATERIALIZED (
+    SELECT s.id, s.spectrum_id, s.grating, s.filter, s.redshift_auto,
+      s.signal_to_noise, s.exposure_time, s.fits_path,
+      COALESCE(s.dq_flags, 0) AS dq_flags,
+      t.target_id, t.object_id, t.field, t.observation, t.ra, t.dec, t.program_slug,
+      o.redshift, o.redshift_quality, o.last_inspected_at, o.last_inspected_by,
       CASE WHEN v_coord_search_active THEN
         2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(t.dec - p_coord_dec) / 2), 2) + COS(RADIANS(p_coord_dec)) * COS(RADIANS(t.dec)) * POWER(SIN(RADIANS(t.ra - p_coord_ra) / 2), 2))))
-      ELSE NULL END AS distance,
-      COALESCE(s.dq_flags, 0) AS dq_flags,
-      vl.lists,
-      CASE WHEN p_line IS NOT NULL THEN
-        (SELECT __l.snr FROM public.cat_lines __l WHERE __l.spectrum_id = s.id AND __l.line = p_line)
-      END AS line_snr,
-      bv.mag AS band_mag,
-      bv.snr AS band_snr,
-      CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN
-        (SELECT jsonb_object_agg(__l.line, jsonb_build_object('snr', __l.snr, 'flux', __l.flux))
-         FROM jsonb_each(p_line_columns) __spec(line, w)
-         JOIN public.cat_lines __l ON __l.spectrum_id = s.id AND __l.line = __spec.line
-         -- the stale gate the object-level columns apply (the fit's stored flag)
-         JOIN public.cat_line_fits __f ON __f.spectrum_id = s.id
-         WHERE (COALESCE(p_line_include_stale, false) OR NOT __f.stale_redshift)
-           AND ((__spec.w ->> 'snr_min') IS NULL OR __l.snr >= (__spec.w ->> 'snr_min')::double precision)
-           AND ((__spec.w ->> 'snr_max') IS NULL OR __l.snr <= (__spec.w ->> 'snr_max')::double precision))
-      END AS line_columns,
-      bc.band_columns
-    FROM public.cat_targets t
-    JOIN public.cat_spectra s ON s.target_id = t.target_id
-    LEFT JOIN public.cat_objects o ON o.id = t.object_id
-    LEFT JOIN visible_lists vl ON vl.object_id = t.object_id
-    -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
-    LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = t.object_id
-    LEFT JOIN public.object_band_columns(p_band_columns, p_program_slugs, p_include_unpublished) bc ON bc.object_id = t.object_id
+      ELSE NULL END AS distance
+    FROM (
+      SELECT s.id, s.spectrum_id, s.target_id, s.grating, s.filter, s.redshift_auto,
+             s.signal_to_noise, s.exposure_time, s.fits_path, s.dq_flags, s.deploy_status
+      FROM public.cat_spectra s
+      WHERE v_drive_ids IS NULL AND (p_after_id IS NULL OR s.id > p_after_id)
+      UNION ALL
+      SELECT s.id, s.spectrum_id, s.target_id, s.grating, s.filter, s.redshift_auto,
+             s.signal_to_noise, s.exposure_time, s.fits_path, s.dq_flags, s.deploy_status
+      FROM unnest(v_drive_ids) AS m(id)
+      CROSS JOIN LATERAL (
+        SELECT s.* FROM public.cat_spectra s WHERE s.id = m.id LIMIT 1
+      ) s
+      WHERE v_drive_ids IS NOT NULL AND (p_after_id IS NULL OR m.id > p_after_id)
+    ) s
+    CROSS JOIN LATERAL (
+      SELECT t.id, t.target_id, t.object_id, t.field, t.observation, t.ra, t.dec, t.program_slug
+      FROM public.cat_targets t WHERE t.target_id = s.target_id LIMIT 1
+    ) t
+    LEFT JOIN LATERAL (
+      SELECT o.id, o.is_active, o.redshift, o.redshift_quality, o.last_inspected_at,
+             o.last_inspected_by, o.needs_review, o.has_photometry
+      FROM public.cat_objects o WHERE o.id = t.object_id LIMIT 1
+    ) o ON true
     WHERE t.program_slug = ANY(v_filtered_program_slugs)
-      AND (p_after_id IS NULL OR s.id > p_after_id)
-      AND (p_spectrum_ids IS NULL OR s.id = ANY(p_spectrum_ids))
       AND (o.id IS NULL OR o.is_active = true)
       AND (NOT v_grating_filter_active OR s.grating = ANY(p_gratings))
       -- B1: hide unpublished spectra (fail-closed; admin opt-in only).
@@ -6774,19 +7353,69 @@ BEGIN
         (ABS(p_coord_dec) + p_radius_degrees >= 90
          OR t.ra BETWEEN (p_coord_ra - p_radius_degrees / GREATEST(COS(RADIANS(p_coord_dec)), 1e-6))
                     AND (p_coord_ra + p_radius_degrees / GREATEST(COS(RADIANS(p_coord_dec)), 1e-6)))
-        AND t.dec BETWEEN (p_coord_dec - p_radius_degrees) AND (p_coord_dec + p_radius_degrees)))
-  ),
-  distance_filtered AS (SELECT fs.* FROM filtered_spectra fs WHERE NOT v_coord_search_active OR fs.distance <= p_radius_degrees)
-  SELECT df.id, df.spectrum_id, df.target_id, df.grating, df.field, df.observation,
-    df.ra, df.dec, df.redshift, df.redshift_quality, df.redshift_auto,
-    df.signal_to_noise, df.exposure_time, df.fits_path, df.program_slug,
-    pr.program_name, df.last_inspected_at, df.last_inspected_by,
-    df.distance, df.dq_flags, df.lists, df.line_snr, df.band_mag, df.band_snr,
-    df.line_columns, df.band_columns, df.filter
-  FROM distance_filtered df
-  LEFT JOIN programs pr ON pr.slug = df.program_slug
-  ORDER BY df.id ASC
-  LIMIT v_page_size;
+        AND t.dec BETWEEN (p_coord_dec - p_radius_degrees) AND (p_coord_dec + p_radius_degrees)
+        AND 2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(t.dec - p_coord_dec) / 2), 2) + COS(RADIANS(p_coord_dec)) * COS(RADIANS(t.dec)) * POWER(SIN(RADIANS(t.ra - p_coord_ra) / 2), 2)))) <= p_radius_degrees))
+    ORDER BY s.id ASC
+    LIMIT v_page_size
+  )
+  -- then the display columns, per page row (see get_csv_export_objects)
+  SELECT p.id, p.spectrum_id, p.target_id, p.grating, p.field, p.observation,
+    p.ra, p.dec, p.redshift, p.redshift_quality, p.redshift_auto,
+    p.signal_to_noise, p.exposure_time, p.fits_path, p.program_slug,
+    pr.program_name, p.last_inspected_at, p.last_inspected_by,
+    p.distance, p.dq_flags, vl.lists,
+    CASE WHEN p_line IS NOT NULL THEN
+      (SELECT __l.snr FROM public.cat_lines __l WHERE __l.spectrum_id = p.id AND __l.line = p_line)
+    END AS line_snr,
+    bv.mag AS band_mag, bv.snr AS band_snr,
+    CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN
+      (SELECT jsonb_object_agg(__l.line, jsonb_build_object('snr', __l.snr, 'flux', __l.flux))
+       FROM jsonb_each(p_line_columns) __spec(line, w)
+       JOIN public.cat_lines __l ON __l.spectrum_id = p.id AND __l.line = __spec.line
+       -- the stale gate the object-level columns apply (the fit's stored flag)
+       JOIN public.cat_line_fits __f ON __f.spectrum_id = p.id
+       WHERE (COALESCE(p_line_include_stale, false) OR NOT __f.stale_redshift)
+         AND ((__spec.w ->> 'snr_min') IS NULL OR __l.snr >= (__spec.w ->> 'snr_min')::double precision)
+         AND ((__spec.w ->> 'snr_max') IS NULL OR __l.snr <= (__spec.w ->> 'snr_max')::double precision))
+    END AS line_columns,
+    bc.band_columns,
+    p.filter
+  FROM page p
+  LEFT JOIN programs pr ON pr.slug = p.program_slug
+  LEFT JOIN LATERAL (
+    SELECT string_agg(ol.slug, ';' ORDER BY ol.slug) AS lists
+    FROM object_list_members olm
+    JOIN object_lists ol ON ol.id = olm.list_id
+    WHERE olm.object_id = p.object_id
+      AND (ol.created_by = auth.uid() OR ol.visibility IN ('public_read', 'public_edit')
+           OR ol.id IN (SELECT list_id FROM object_list_shares WHERE user_id = auth.uid()))
+  ) vl ON true
+  -- band values are object-level: photometry belongs to the sky position.
+  -- The page row's object passed the caller's scope; the windows are
+  -- object_band_values' HAVING on the same aggregates.
+  LEFT JOIN LATERAL (
+    SELECT min(b.mag) AS mag, max(b.snr) AS snr
+    FROM public.cat_photometry b
+    WHERE p_band IS NOT NULL AND b.object_id = p.object_id AND b.band = p_band
+    HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
+       AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
+       AND (p_band_snr_min IS NULL OR max(b.snr) >= p_band_snr_min)
+       AND (p_band_snr_max IS NULL OR max(b.snr) <= p_band_snr_max)
+  ) bv ON true
+  LEFT JOIN LATERAL (
+    SELECT jsonb_object_agg(pb.band, jsonb_build_object('mag', pb.mag, 'snr', pb.snr)) AS band_columns
+    FROM (
+      SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
+      FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
+      JOIN public.cat_photometry b ON b.object_id = p.object_id AND b.band = spec.band
+      GROUP BY spec.band, spec.w
+      HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
+         AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
+         AND ((spec.w ->> 'snr_min') IS NULL OR max(b.snr) >= (spec.w ->> 'snr_min')::double precision)
+         AND ((spec.w ->> 'snr_max') IS NULL OR max(b.snr) <= (spec.w ->> 'snr_max')::double precision)
+    ) pb
+  ) bc ON true
+  ORDER BY p.id ASC;
 END;
 $$;
 
@@ -6890,6 +7519,10 @@ SET plan_cache_mode = 'force_custom_plan'
 -- misestimates push the plan cost over the JIT thresholds (issue #490).
 SET jit = 'off'
 SET statement_timeout = '120s'
+-- shortest-precise floats in the photometry / line / band maps built here,
+-- so a double round-trips exactly (the photometry map's bands_jsonb_of
+-- contract; prod's configured default of 0 prints 15 digits)
+SET extra_float_digits = 1
 AS $$
 DECLARE
   v_line_object_ids INTEGER[];
@@ -7072,25 +7705,24 @@ BEGIN
       )
     ORDER BY o.object_id ASC
     LIMIT v_page_size
-  ),
-  -- Both aggregation CTEs are restricted to the page's ids — previously they
-  -- aggregated targets / list memberships for the entire catalog on every page.
-  member_targets AS (
-    SELECT t.object_id, string_agg(t.target_id, ';' ORDER BY t.target_id) AS member_target_ids
-    FROM public.cat_targets t
-    WHERE t.object_id IN (SELECT po.id FROM page_objects po)
-      AND t.program_slug = ANY(v_filtered_program_slugs)
-    GROUP BY t.object_id
-  ),
-  visible_lists AS (
-    SELECT olm.object_id, string_agg(ol.slug, ';' ORDER BY ol.slug) AS lists
-    FROM object_list_members olm
-    JOIN object_lists ol ON ol.id = olm.list_id
-    WHERE olm.object_id IN (SELECT po.id FROM page_objects po)
-      AND (ol.created_by = auth.uid() OR ol.visibility IN ('public_read', 'public_edit')
-           OR ol.id IN (SELECT list_id FROM object_list_shares WHERE user_id = auth.uid()))
-    GROUP BY olm.object_id
   )
+  -- Then each display column of the page row is a per-row lookup on a key
+  -- (the #619 plan shape, see object_line_values): member targets on
+  -- targets.object_id, lists on object_list_members.object_id, the bands on
+  -- the newest cross-match, Line S/N / Mag on lines (object_id, line) and
+  -- photometry (object_id, band). Joining whole-catalog sets instead (CTEs,
+  -- the object_*_values helpers) let the planner pick nested loops that
+  -- rescanned the set once per page row: a band-filtered page took 27 s. A
+  -- per-row call of a function that runs its own query (bands_jsonb_of) is
+  -- no better: its RLS init plans re-run per call, 1.3 ms a row. Written
+  -- inline, every lookup is one query, so RLS evaluates once per statement.
+  --
+  -- The Line S/N and Mag lookups apply the scope of object_line_values /
+  -- object_band_values: the explicit scope (p_program_slugs, published,
+  -- stale) here, and RLS on the cat_* views for the caller's access, which
+  -- is the predicate those SECURITY DEFINER helpers copy as their gate 2. The
+  -- windows are the same HAVING on the same aggregates, so a cell never
+  -- shows a value outside the window that admitted the row.
   SELECT po.object_id, po.field, po.ra, po.dec,
     po.redshift, po.redshift_quality,
     po.redshift_inspected, po.redshift_auto,
@@ -7112,19 +7744,101 @@ BEGIN
     lc.line_columns,
     bc.band_columns
   FROM page_objects po
-  -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
-  LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = po.id
-  -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
-  LEFT JOIN public.object_line_values(p_line, p_line_snr_min, p_line_snr_max, COALESCE(p_line_include_stale, false), p_program_slugs, p_include_unpublished) lv ON lv.object_id = po.id
-  LEFT JOIN public.object_line_columns(p_line_columns, COALESCE(p_line_include_stale, false), p_program_slugs, p_include_unpublished) lc ON lc.object_id = po.id
-  LEFT JOIN public.object_band_columns(p_band_columns, p_program_slugs, p_include_unpublished) bc ON bc.object_id = po.id
-  LEFT JOIN member_targets mt ON mt.object_id = po.id
-  LEFT JOIN visible_lists vl ON vl.object_id = po.id
   LEFT JOIN LATERAL public.object_scoped_aggregates(po.id, v_filtered_program_slugs, p_include_unpublished) sa ON true
   LEFT JOIN LATERAL (
-    SELECT public.bands_jsonb_of(op.id, public.dr_browse_tag()) AS photometry FROM public.cat_catalog_matches op
-    WHERE op.object_id = po.id ORDER BY op.updated_at DESC LIMIT 1
+    SELECT string_agg(t.target_id, ';' ORDER BY t.target_id) AS member_target_ids
+    FROM public.cat_targets t
+    WHERE t.object_id = po.id AND t.program_slug = ANY(v_filtered_program_slugs)
+  ) mt ON true
+  LEFT JOIN LATERAL (
+    SELECT string_agg(ol.slug, ';' ORDER BY ol.slug) AS lists
+    FROM object_list_members olm
+    JOIN object_lists ol ON ol.id = olm.list_id
+    WHERE olm.object_id = po.id
+      AND (ol.created_by = auth.uid() OR ol.visibility IN ('public_read', 'public_edit')
+           OR ol.id IN (SELECT list_id FROM object_list_shares WHERE user_id = auth.uid()))
+  ) vl ON true
+  -- the newest cross-match's bands, in bands_jsonb_of's shape
+  LEFT JOIN LATERAL (
+    SELECT jsonb_build_object(
+             'flux_unit', 'uJy',
+             'bands', COALESCE(jsonb_object_agg(b.band,
+                        jsonb_build_object('flux', b.flux, 'flux_err', b.flux_err)
+                        || CASE WHEN b.wav IS NULL THEN '{}'::jsonb
+                                ELSE jsonb_build_object('wav', b.wav, 'wav_min', b.wav_min, 'wav_max', b.wav_max) END)
+                      FILTER (WHERE b.band IS NOT NULL),
+                      '{}'::jsonb)) AS photometry
+    FROM (SELECT op.id FROM public.cat_catalog_matches op
+          WHERE op.object_id = po.id ORDER BY op.updated_at DESC LIMIT 1) m
+    LEFT JOIN public.cat_photometry b ON b.match_id = m.id
+    GROUP BY m.id
   ) phot ON true
+  -- 'Line S/N': the best S/N over the object's fits of p_line
+  LEFT JOIN LATERAL (
+    SELECT max(l.snr) AS snr
+    FROM public.cat_lines l
+    CROSS JOIN LATERAL (
+      SELECT f.program_slug, f.stale_redshift
+      FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+    ) f
+    CROSS JOIN LATERAL (
+      SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+    ) s
+    WHERE p_line IS NOT NULL
+      AND l.object_id = po.id AND l.line = p_line AND l.snr IS NOT NULL
+      AND f.program_slug = ANY(p_program_slugs)
+      AND (p_include_unpublished OR s.deploy_status = 'published')
+      AND (COALESCE(p_line_include_stale, false) OR NOT f.stale_redshift)
+    HAVING (p_line_snr_min IS NULL OR max(l.snr) >= p_line_snr_min)
+       AND (p_line_snr_max IS NULL OR max(l.snr) <= p_line_snr_max)
+  ) lv ON true
+  -- Mag / Band S/N: min magnitude and max S/N over the object's matches in p_band
+  LEFT JOIN LATERAL (
+    SELECT min(b.mag) AS mag, max(b.snr) AS snr
+    FROM public.cat_photometry b
+    WHERE p_band IS NOT NULL AND b.object_id = po.id AND b.band = p_band
+    HAVING (p_band_mag_min IS NULL OR min(b.mag) >= p_band_mag_min)
+       AND (p_band_mag_max IS NULL OR min(b.mag) <= p_band_mag_max)
+       AND (p_band_snr_min IS NULL OR max(b.snr) >= p_band_snr_min)
+       AND (p_band_snr_max IS NULL OR max(b.snr) <= p_band_snr_max)
+  ) bv ON true
+  -- the several-columns maps (object_line_columns / object_band_columns, per row)
+  LEFT JOIN LATERAL (
+    SELECT jsonb_object_agg(pl.line, jsonb_build_object('snr', pl.snr, 'flux', pl.flux)) AS line_columns
+    FROM (
+      SELECT spec.line, max(l.snr) AS snr,
+             (array_agg(l.flux ORDER BY l.snr DESC NULLS LAST))[1] AS flux
+      FROM jsonb_each(CASE WHEN jsonb_typeof(p_line_columns) = 'object' THEN p_line_columns ELSE '{}'::jsonb END) spec(line, w)
+      JOIN public.cat_lines l ON l.object_id = po.id AND l.line = spec.line
+      CROSS JOIN LATERAL (
+        SELECT f.program_slug, f.stale_redshift
+        FROM public.cat_line_fits f WHERE f.spectrum_id = l.spectrum_id LIMIT 1
+      ) f
+      CROSS JOIN LATERAL (
+        SELECT s.deploy_status FROM public.cat_spectra s WHERE s.id = l.spectrum_id LIMIT 1
+      ) s
+      WHERE l.snr IS NOT NULL
+        AND f.program_slug = ANY(p_program_slugs)
+        AND (p_include_unpublished OR s.deploy_status = 'published')
+        AND (COALESCE(p_line_include_stale, false) OR NOT f.stale_redshift)
+      GROUP BY spec.line, spec.w
+      HAVING ((spec.w ->> 'snr_min') IS NULL OR max(l.snr) >= (spec.w ->> 'snr_min')::double precision)
+         AND ((spec.w ->> 'snr_max') IS NULL OR max(l.snr) <= (spec.w ->> 'snr_max')::double precision)
+    ) pl
+  ) lc ON true
+  LEFT JOIN LATERAL (
+    SELECT jsonb_object_agg(pb.band, jsonb_build_object('mag', pb.mag, 'snr', pb.snr)) AS band_columns
+    FROM (
+      SELECT spec.band, min(b.mag) AS mag, max(b.snr) AS snr
+      FROM jsonb_each(CASE WHEN jsonb_typeof(p_band_columns) = 'object' THEN p_band_columns ELSE '{}'::jsonb END) spec(band, w)
+      JOIN public.cat_photometry b ON b.object_id = po.id AND b.band = spec.band
+      GROUP BY spec.band, spec.w
+      HAVING ((spec.w ->> 'mag_min') IS NULL OR min(b.mag) >= (spec.w ->> 'mag_min')::double precision)
+         AND ((spec.w ->> 'mag_max') IS NULL OR min(b.mag) <= (spec.w ->> 'mag_max')::double precision)
+         AND ((spec.w ->> 'snr_min') IS NULL OR max(b.snr) >= (spec.w ->> 'snr_min')::double precision)
+         AND ((spec.w ->> 'snr_max') IS NULL OR max(b.snr) <= (spec.w ->> 'snr_max')::double precision)
+    ) pb
+  ) bc ON true
   ORDER BY po.object_id ASC;
 END;
 $$;
@@ -8853,7 +9567,7 @@ GRANT EXECUTE ON FUNCTION public.get_activity_users TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.get_admin_deployments(
   p_status text DEFAULT NULL,
-  p_instrument text DEFAULT NULL,       -- 'nirspec' | 'nircam' | NULL
+  p_instrument text DEFAULT NULL,       -- 'nirspec' | 'nircam' | 'miri' | 'acswfc' | 'wfc3ir' | NULL
   p_sort_column text DEFAULT 'deployed_at',
   p_sort_direction text DEFAULT 'desc',
   p_page integer DEFAULT 1,
@@ -8872,6 +9586,8 @@ RETURNS TABLE (
   revoked_at timestamptz,
   completed_at timestamptz,
   total_count bigint,
+  -- the imaging instrument of a field deployment; NULL for an observation
+  instrument text,
   changelog text
 )
 LANGUAGE plpgsql STABLE
@@ -8892,12 +9608,12 @@ BEGIN
   RETURN QUERY
   SELECT d.id, d.observation, d.field, d.status, d.n_targets, d.n_spectra,
          d.cfpipe_version, d.deployed_at, d.published_at, d.revoked_at,
-         d.completed_at, count(*) OVER (), d.changelog
+         d.completed_at, count(*) OVER (), d.instrument, d.changelog
   FROM deployments d
   WHERE (p_status IS NULL OR d.status = p_status)
     AND (p_instrument IS NULL
          OR (p_instrument = 'nirspec' AND d.observation IS NOT NULL)
-         OR (p_instrument = 'nircam'  AND d.field IS NOT NULL))
+         OR d.instrument = p_instrument)
   ORDER BY
     CASE WHEN p_sort_column = 'deployed_at' AND p_sort_direction = 'desc' THEN d.deployed_at END DESC NULLS LAST,
     CASE WHEN p_sort_column = 'deployed_at' AND p_sort_direction = 'asc'  THEN d.deployed_at END ASC NULLS LAST,
@@ -9067,11 +9783,14 @@ CREATE OR REPLACE FUNCTION public.get_admin_exposures(
   p_sort_direction text DEFAULT 'asc',
   p_page integer DEFAULT 1,
   p_page_size integer DEFAULT 50,
-  p_search text DEFAULT NULL               -- ILIKE pattern on filename; callers pre-translate
+  p_search text DEFAULT NULL,              -- ILIKE pattern on filename; callers pre-translate
                                            -- the operator's glob (web/lib/admin/exposure-search.ts)
+  p_instrument text DEFAULT NULL           -- 'nircam' | 'miri' | 'acswfc' | 'wfc3ir'; NULL = every instrument.
+                                           -- Last, so a caller that predates it still resolves.
 )
 RETURNS TABLE (
   id integer,
+  instrument text,
   field text,
   filter text,
   detector text,
@@ -9109,20 +9828,21 @@ BEGIN
     RAISE EXCEPTION 'Access denied: Admin privileges required';
   END IF;
   IF p_sort_direction NOT IN ('asc', 'desc') THEN p_sort_direction := 'asc'; END IF;
-  IF p_sort_column NOT IN ('filename', 'field', 'filter', 'detector', 'stage',
+  IF p_sort_column NOT IN ('filename', 'field', 'instrument', 'filter', 'detector', 'stage',
                            'review_status', 'date_obs', 'updated_at') THEN
     p_sort_column := 'filename';
   END IF;
 
   RETURN QUERY
-  SELECT e.id, e.field, e.filter, e.detector, e.filename, e.visit, e.date_obs,
+  SELECT e.id, e.instrument, e.field, e.filter, e.detector, e.filename, e.visit, e.date_obs,
          e.ra_center, e.dec_center, e.stage, e.review_status,
          e.correction, e.png_path, e.full_png_path, e.image_width,
          e.image_height, e.mask_regions, e.notes, e.review_decided_at,
          e.created_at, e.updated_at,
          count(*) OVER ()
-  FROM nircam_exposures e
+  FROM exposures e
   WHERE (p_field IS NULL OR e.field = p_field)
+    AND (p_instrument IS NULL OR e.instrument = p_instrument)
     AND (p_filter IS NULL OR e.filter = p_filter)
     AND (p_detector IS NULL OR e.detector = p_detector)
     AND (p_review_status IS NULL OR e.review_status = p_review_status)
@@ -9130,15 +9850,20 @@ BEGIN
     AND (p_correction IS NULL OR e.correction = p_correction)
     AND (p_search IS NULL OR p_search = '' OR e.filename ILIKE p_search)
   ORDER BY
-    -- Keep in lockstep with get_admin_exposure_neighbors.
+    -- Keep in lockstep with get_admin_exposure_neighbors. The list order is
+    -- (field, instrument, filter, filename): a field's instruments together.
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.field END ASC,
+    CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filename END ASC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.field END DESC,
+    CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filter END DESC,
     CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filename END DESC,
     CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'asc'  THEN e.field END ASC,
     CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'desc' THEN e.field END DESC,
+    CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
+    CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
     CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
     CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'desc' THEN e.filter END DESC,
     CASE WHEN p_sort_column = 'detector' AND p_sort_direction = 'asc'  THEN e.detector END ASC,
@@ -9174,7 +9899,8 @@ CREATE OR REPLACE FUNCTION public.get_admin_exposure_neighbors(
   p_sort_column text DEFAULT 'filename',
   p_sort_direction text DEFAULT 'asc',
   p_window integer DEFAULT 3,
-  p_search text DEFAULT NULL   -- ILIKE pattern on filename; same contract as get_admin_exposures
+  p_search text DEFAULT NULL,  -- ILIKE pattern on filename; same contract as get_admin_exposures
+  p_instrument text DEFAULT NULL
 )
 RETURNS TABLE (
   id integer,
@@ -9191,7 +9917,7 @@ BEGIN
     RAISE EXCEPTION 'Access denied: Admin privileges required';
   END IF;
   IF p_sort_direction NOT IN ('asc', 'desc') THEN p_sort_direction := 'asc'; END IF;
-  IF p_sort_column NOT IN ('filename', 'field', 'filter', 'detector', 'stage',
+  IF p_sort_column NOT IN ('filename', 'field', 'instrument', 'filter', 'detector', 'stage',
                            'review_status', 'date_obs', 'updated_at') THEN
     p_sort_column := 'filename';
   END IF;
@@ -9202,13 +9928,17 @@ BEGIN
            row_number() OVER (ORDER BY
              -- Keep in lockstep with get_admin_exposures.
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.field END ASC,
+             CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'asc'  THEN e.filename END ASC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.field END DESC,
+             CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filter END DESC,
              CASE WHEN p_sort_column = 'filename' AND p_sort_direction = 'desc' THEN e.filename END DESC,
              CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'asc'  THEN e.field END ASC,
              CASE WHEN p_sort_column = 'field' AND p_sort_direction = 'desc' THEN e.field END DESC,
+             CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'asc'  THEN e.instrument END ASC,
+             CASE WHEN p_sort_column = 'instrument' AND p_sort_direction = 'desc' THEN e.instrument END DESC,
              CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'asc'  THEN e.filter END ASC,
              CASE WHEN p_sort_column = 'filter' AND p_sort_direction = 'desc' THEN e.filter END DESC,
              CASE WHEN p_sort_column = 'detector' AND p_sort_direction = 'asc'  THEN e.detector END ASC,
@@ -9224,8 +9954,9 @@ BEGIN
              e.id ASC
            ) AS rn,
            count(*) OVER () AS n
-    FROM nircam_exposures e
+    FROM exposures e
     WHERE (p_field IS NULL OR e.field = p_field)
+      AND (p_instrument IS NULL OR e.instrument = p_instrument)
       AND (p_filter IS NULL OR e.filter = p_filter)
       AND (p_detector IS NULL OR e.detector = p_detector)
       AND (p_review_status IS NULL OR e.review_status = p_review_status)
@@ -9258,13 +9989,15 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT 'field'::text, e.field FROM nircam_exposures e GROUP BY e.field
+  SELECT 'field'::text, e.field FROM exposures e GROUP BY e.field
   UNION ALL
-  SELECT 'filter'::text, e.filter FROM nircam_exposures e GROUP BY e.filter
+  SELECT 'instrument'::text, e.instrument FROM exposures e GROUP BY e.instrument
   UNION ALL
-  SELECT 'detector'::text, e.detector FROM nircam_exposures e GROUP BY e.detector
+  SELECT 'filter'::text, e.filter FROM exposures e GROUP BY e.filter
   UNION ALL
-  SELECT 'stage'::text, e.stage FROM nircam_exposures e GROUP BY e.stage
+  SELECT 'detector'::text, e.detector FROM exposures e GROUP BY e.detector
+  UNION ALL
+  SELECT 'stage'::text, e.stage FROM exposures e GROUP BY e.stage
   ORDER BY 1, 2;
 END;
 $$;
@@ -9474,7 +10207,7 @@ BEGIN
     count(*) FILTER (WHERE ne.review_status IN ('approved', 'excluded')) AS done,
     count(*) FILTER (WHERE ne.correction = 'needed') AS needs_correction
   INTO v_nircam
-  FROM nircam_exposures ne;
+  FROM exposures ne;
 
   -- Uninspected = quality 0 (the "Not Inspected" enum value) on a live object
   -- with a published spectrum; needs_review is the derived P3 flag.
@@ -9539,7 +10272,7 @@ BEGIN
               'field', t.field, 'filter', t.filter, 'pending', t.pending)
             ORDER BY t.pending DESC, t.field, t.filter), '[]'::jsonb)
           FROM (SELECT ne.field, ne.filter, count(*) AS pending
-                FROM nircam_exposures ne
+                FROM exposures ne
                 WHERE ne.review_status = 'pending'
                 GROUP BY ne.field, ne.filter
                 ORDER BY count(*) DESC, ne.field, ne.filter
@@ -10098,6 +10831,7 @@ DECLARE
   v_is_admin boolean;
   v_obs text;
   v_field text;
+  v_instrument text;
   v_action text;
   v_spectrum_ids integer[];
   v_n_images integer;
@@ -10113,14 +10847,14 @@ BEGIN
     RAISE EXCEPTION 'Invalid status: %', p_to;
   END IF;
 
-  SELECT observation, field INTO v_obs, v_field FROM deployments WHERE id = p_deployment_id;
+  SELECT observation, field, instrument INTO v_obs, v_field, v_instrument FROM deployments WHERE id = p_deployment_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Deployment % not found', p_deployment_id;
   END IF;
 
   -- NIRCam field-scoped deployment (epic #261, N1/N2): exposure/mosaic FITS
   -- visibility rides deployment.status via the storage_objects gate; the public
-  -- mosaic index (nircam_images) carries its own deploy_status, flipped here to
+  -- mosaic index (mosaics) carries its own deploy_status, flipped here to
   -- match (mirrors how the observation path flips spectra.deploy_status).
   IF v_field IS NOT NULL THEN
     v_action := CASE WHEN p_to = 'revoked' THEN 'revoke'
@@ -10131,19 +10865,26 @@ BEGIN
       revoked_at = CASE WHEN p_to = 'revoked' THEN now() ELSE revoked_at END
     WHERE id = p_deployment_id;
     WITH flipped AS (
-      UPDATE nircam_images SET deploy_status = p_to
+      UPDATE mosaics SET deploy_status = p_to
       WHERE deployment_id = p_deployment_id AND deploy_status <> p_to
       RETURNING 1)
     SELECT count(*) INTO v_n_images FROM flipped;
     INSERT INTO deploy_events (actor, action, deployment_id, field, status_to, host, affected_count, metadata)
       VALUES (p_actor, v_action, p_deployment_id, v_field, p_to, p_host, v_n_images,
               jsonb_build_object(
-                'instrument', 'nircam',
+                'instrument', COALESCE(v_instrument, 'nircam'),
                 'scope', jsonb_build_object('field', v_field),
                 'counts', jsonb_build_object('succeeded', v_n_images),
                 'flags', jsonb_build_object('lifecycle', true)));
+    -- 'mosaics' counts the mosaic rows of this deployment's instrument.
+    -- 'nircam_images' is the same block under the key it had until 2026-11,
+    -- kept for one release: the migration lands before the web image is
+    -- swapped, and the image running in between reads the old key. Remove it
+    -- in the release after.
     RETURN json_build_object(
       'deployment_id', p_deployment_id, 'field', v_field, 'status', p_to,
+      'instrument', COALESCE(v_instrument, 'nircam'),
+      'mosaics', json_build_object('updated', v_n_images, 'action', v_action),
       'nircam_images', json_build_object('updated', v_n_images, 'action', v_action));
   END IF;
 
@@ -10577,7 +11318,7 @@ GRANT EXECUTE ON FUNCTION public.claim_deploy_scope(text, text, integer, uuid) T
 -- filter on the same column),
 -- counted over active objects, the rows those RPCs list.
 --
--- redrafted_nircam_fields: nircam_images is UNIQUE on (field, tile, filter,
+-- redrafted_nircam_fields: mosaics is UNIQUE on (field, tile, filter,
 -- pixel_scale, extension, epoch), so a `--draft` re-deploy FLIPS the single
 -- published row to draft (findings §1.2) — there is never a published/draft
 -- pair for one key. "Re-drafted" is therefore detected per field: a field with
@@ -10677,7 +11418,7 @@ BEGIN
   WHERE is_active;
 
   -- 4. NIRCam drafts and deployments by status (small tables).
-  SELECT count(*) INTO v_nircam_drafts FROM nircam_images WHERE deploy_status = 'draft';
+  SELECT count(*) INTO v_nircam_drafts FROM mosaics WHERE deploy_status = 'draft';
 
   SELECT jsonb_build_object(
     'draft', count(*) FILTER (WHERE status = 'draft'),
@@ -10716,7 +11457,7 @@ BEGIN
            count(*) FILTER (WHERE ni.deploy_status = 'published') AS n_published,
            (SELECT count(*) FROM deployments dp
              WHERE dp.field = ni.field AND dp.status = 'published') AS n_published_deployments
-    FROM nircam_images ni
+    FROM mosaics ni
     GROUP BY ni.field
   ) f
   WHERE f.n_draft > 0 AND (f.n_published > 0 OR f.n_published_deployments > 0);
@@ -10744,7 +11485,7 @@ BEGIN
     FROM storage_objects so
     WHERE so.status = 'active'
       AND so.content_hash LIKE 'etag:%'
-      AND (so.backend = 'r2' OR so.product_type IN ('nirspec_spec', 'nircam_mosaic'))
+      AND (so.backend = 'r2' OR so.product_type IN ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic'))
     GROUP BY so.product_type
   ) x;
 
@@ -10777,6 +11518,9 @@ BEGIN
     'published', (v_spectra->'published') || jsonb_build_object('objects', v_objects->'published'),
     'drafts', jsonb_build_object(
       'spectra', v_spectra_status->'draft',
+      'mosaics', v_nircam_drafts,
+      -- the key until 2026-11, for a client that predates the rename
+      -- (`campfire dr status` reads it); remove in the release after
       'nircam_images', v_nircam_drafts,
       'deployments', v_deployments->'draft'),
     'revoked', jsonb_build_object(
@@ -11409,6 +12153,300 @@ GRANT EXECUTE ON FUNCTION public.apply_object_reconciliation(TEXT, JSONB, JSONB,
 
 
 -- =============================================================================
+-- migrate_renamed_observation: carry user-made state to a renamed re-reduction
+-- =============================================================================
+-- An observation is renamed (cosmos_ddt -> dd6585) by re-reducing and deploying
+-- it under the new name while the old one is still live, so object
+-- reconciliation clusters old and new targets of each source into the same
+-- object (objects keep their ids and inspection state). This function is the
+-- step between that deploy and `campfire deploy remove --obs <old>`: it moves
+-- what users made that hangs off the OLD rows onto their NEW counterparts.
+--
+-- Targets pair by source id: target_id is '<observation>_<source_id>'.
+-- Spectra pair within a target pair by (grating, filter).
+--
+--   comments          target comments -> paired new target; an unpaired old
+--                     target's comments -> its object (else removal would
+--                     cascade-delete them)
+--   flag_audit_log    target / spectrum rows -> paired new target / spectrum
+--   spectra.dq_flags  copied onto the paired new spectrum when it has none;
+--                     both set and different is reported, never overwritten
+--   reviewed_spectrum_ids  old paired spectrum ids replaced by the new ones, so
+--                     the needs-review badge clears once the old observation
+--                     is removed instead of flagging every reviewed object
+--   user_program_access  grants on the old program copied to the new one
+--   share_links       observation-scoped links repointed
+--
+-- Not moved: the deprecated target-tier inspection columns (Phase D; no reader),
+-- reducer decisions (nirspec_source_review, which travel with
+-- `campfire config push --flags`), and line fits (regenerated by the deploy).
+--
+-- Blockers (apply refuses unless p_force): an object whose members are all
+-- old-observation targets and that carries inspection, comments (its own or
+-- its targets') or list membership (removing the old observation would orphan
+-- it), an old target
+-- whose id lacks the '<old>_' prefix, or an observation mismatch (missing,
+-- different field, no targets). With p_apply = false nothing is written and the
+-- report is the plan. Idempotent: a second apply finds nothing left to move.
+DROP FUNCTION IF EXISTS public.migrate_renamed_observation(text, text, boolean, boolean);
+CREATE OR REPLACE FUNCTION public.migrate_renamed_observation(
+  p_old   text,
+  p_new   text,
+  p_apply boolean DEFAULT false,
+  p_force boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+SET statement_timeout = '300s'
+AS $$
+DECLARE
+  v_old        observations%ROWTYPE;
+  v_new        observations%ROWTYPE;
+  v_blockers   text[] := '{}';
+  v_report     jsonb;
+  v_n          integer;
+  v_applied    jsonb := '{}'::jsonb;
+  v_reviewed   integer[];
+BEGIN
+  -- Admins (or the service role, which has no auth.uid()) only.
+  IF auth.uid() IS NOT NULL AND NOT public.is_admin() THEN
+    RAISE EXCEPTION 'migrate_renamed_observation: admin only' USING ERRCODE = '42501';
+  END IF;
+  IF p_old = p_new THEN
+    RAISE EXCEPTION 'migrate_renamed_observation: old and new names are the same';
+  END IF;
+
+  SELECT * INTO v_old FROM observations WHERE name = p_old;
+  SELECT * INTO v_new FROM observations WHERE name = p_new;
+  IF v_old.name IS NULL THEN v_blockers := v_blockers || format('observation %s not found', p_old); END IF;
+  IF v_new.name IS NULL THEN v_blockers := v_blockers || format('observation %s not found', p_new); END IF;
+  IF v_old.name IS NOT NULL AND v_new.name IS NOT NULL AND v_old.field IS DISTINCT FROM v_new.field THEN
+    v_blockers := v_blockers || format('fields differ: %s is in %s, %s in %s',
+                                       p_old, v_old.field, p_new, v_new.field);
+  END IF;
+
+  -- Serialize against itself and against deploys touching these targets.
+  PERFORM 1 FROM targets WHERE observation IN (p_old, p_new) FOR UPDATE;
+  -- DQ edits lock only the spectrum row, so lock the spectra too: the
+  -- dq_flags snapshot in _rm_spair must stay current until the copy below.
+  PERFORM 1 FROM spectra s JOIN targets t ON t.target_id = s.target_id
+  WHERE t.observation IN (p_old, p_new) FOR UPDATE OF s;
+
+  DROP TABLE IF EXISTS _rm_old, _rm_new, _rm_tpair, _rm_spair, _rm_risk;
+  CREATE TEMP TABLE _rm_old ON COMMIT DROP AS
+    SELECT t.id, t.target_id, t.object_id,
+           CASE WHEN left(t.target_id, length(p_old) + 1) = p_old || '_'
+                THEN substr(t.target_id, length(p_old) + 2) END AS source_key
+    FROM targets t WHERE t.observation = p_old;
+  CREATE TEMP TABLE _rm_new ON COMMIT DROP AS
+    SELECT t.id, t.target_id, t.object_id,
+           CASE WHEN left(t.target_id, length(p_new) + 1) = p_new || '_'
+                THEN substr(t.target_id, length(p_new) + 2) END AS source_key
+    FROM targets t WHERE t.observation = p_new;
+  CREATE TEMP TABLE _rm_tpair ON COMMIT DROP AS
+    SELECT o.id AS old_id, o.target_id AS old_tid, o.object_id AS old_obj,
+           n.id AS new_id, n.target_id AS new_tid, n.object_id AS new_obj
+    FROM _rm_old o JOIN _rm_new n ON n.source_key = o.source_key
+    WHERE o.source_key IS NOT NULL;
+  CREATE TEMP TABLE _rm_spair ON COMMIT DROP AS
+    SELECT so.id AS old_sid, sn.id AS new_sid,
+           so.dq_flags AS old_dq, sn.dq_flags AS new_dq
+    FROM _rm_tpair p
+    JOIN spectra so ON so.target_id = p.old_tid
+    JOIN spectra sn ON sn.target_id = p.new_tid
+                   AND sn.grating = so.grating AND sn.filter = so.filter;
+
+  IF NOT EXISTS (SELECT 1 FROM _rm_old) THEN
+    v_blockers := v_blockers || format('%s has no targets', p_old);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM _rm_new) THEN
+    v_blockers := v_blockers || format('%s has no targets (deploy it first)', p_new);
+  END IF;
+  SELECT count(*) INTO v_n FROM _rm_old WHERE source_key IS NULL;
+  IF v_n > 0 THEN
+    v_blockers := v_blockers || format('%s old target(s) lack the "%s_" prefix', v_n, p_old);
+  END IF;
+
+  -- Objects that lose every member when the old observation is removed and
+  -- that carry user state.
+  CREATE TEMP TABLE _rm_risk ON COMMIT DROP AS
+    SELECT ob.id, ob.object_id
+    FROM objects ob
+    WHERE ob.id IN (SELECT object_id FROM _rm_old WHERE object_id IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM targets t
+                      WHERE t.object_id = ob.id AND t.observation <> p_old)
+      AND (ob.last_inspected_at IS NOT NULL
+           OR COALESCE(ob.redshift_quality, 0) > 0
+           OR ob.redshift_inspected IS NOT NULL
+           OR EXISTS (SELECT 1 FROM comments c
+                      WHERE NOT COALESCE(c.is_deleted, false)
+                        AND (c.object_id = ob.id
+                             OR c.target_id IN (SELECT o.id FROM _rm_old o
+                                                WHERE o.object_id = ob.id)))
+           OR EXISTS (SELECT 1 FROM object_list_members m WHERE m.object_id = ob.id));
+  SELECT count(*) INTO v_n FROM _rm_risk;
+  IF v_n > 0 THEN
+    v_blockers := v_blockers || format(
+      '%s object(s) with inspection, comments or list membership would be orphaned '
+      'by removing %s (no %s target joined them)', v_n, p_old, p_new);
+  END IF;
+
+  v_report := jsonb_build_object(
+    'old', p_old, 'new', p_new,
+    'field', v_old.field,
+    'old_program', v_old.program_slug, 'new_program', v_new.program_slug,
+    'targets', jsonb_build_object(
+      'old', (SELECT count(*) FROM _rm_old),
+      'new', (SELECT count(*) FROM _rm_new),
+      'paired', (SELECT count(*) FROM _rm_tpair),
+      'old_only', (SELECT count(*) FROM _rm_old o
+                   WHERE NOT EXISTS (SELECT 1 FROM _rm_tpair p WHERE p.old_id = o.id)),
+      'new_only', (SELECT count(*) FROM _rm_new n
+                   WHERE NOT EXISTS (SELECT 1 FROM _rm_tpair p WHERE p.new_id = n.id)),
+      'object_mismatch', (SELECT count(*) FROM _rm_tpair
+                          WHERE old_obj IS DISTINCT FROM new_obj)),
+    'spectra', jsonb_build_object(
+      'paired', (SELECT count(*) FROM _rm_spair),
+      'dq_copy', (SELECT count(*) FROM _rm_spair WHERE old_dq <> 0 AND new_dq = 0),
+      'dq_conflict', (SELECT count(*) FROM _rm_spair
+                      WHERE old_dq <> 0 AND new_dq <> 0 AND old_dq <> new_dq)),
+    'comments', jsonb_build_object(
+      'to_new_target', (SELECT count(*) FROM comments c JOIN _rm_tpair p ON p.old_id = c.target_id),
+      'to_object', (SELECT count(*) FROM comments c JOIN _rm_old o ON o.id = c.target_id
+                    WHERE o.object_id IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM _rm_tpair p WHERE p.old_id = o.id)),
+      'stranded', (SELECT count(*) FROM comments c JOIN _rm_old o ON o.id = c.target_id
+                   WHERE o.object_id IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM _rm_tpair p WHERE p.old_id = o.id))),
+    'audit', jsonb_build_object(
+      'targets', (SELECT count(*) FROM flag_audit_log a JOIN _rm_tpair p ON p.old_id = a.target_id),
+      'spectra', (SELECT count(*) FROM flag_audit_log a JOIN _rm_spair p ON p.old_sid = a.spectrum_id)),
+    'reviewed_objects', (SELECT count(*) FROM objects ob
+                         WHERE ob.reviewed_spectrum_ids && ARRAY(SELECT old_sid FROM _rm_spair)),
+    'grants', CASE WHEN v_old.program_slug IS DISTINCT FROM v_new.program_slug THEN
+                (SELECT count(*) FROM user_program_access g
+                 WHERE g.program_slug = v_old.program_slug
+                   AND NOT EXISTS (SELECT 1 FROM user_program_access h
+                                   WHERE h.user_id = g.user_id AND h.program_slug = v_new.program_slug))
+              ELSE 0 END,
+    'programs_public', jsonb_build_object(
+      'old', (SELECT is_public FROM programs WHERE slug = v_old.program_slug),
+      'new', (SELECT is_public FROM programs WHERE slug = v_new.program_slug)),
+    'share_links', (SELECT count(*) FROM share_links WHERE observation = p_old),
+    'at_risk_objects', COALESCE((SELECT jsonb_agg(object_id ORDER BY object_id)
+                                 FROM (SELECT object_id FROM _rm_risk LIMIT 50) r), '[]'::jsonb),
+    'blockers', to_jsonb(v_blockers)
+  );
+
+  IF NOT p_apply THEN
+    RETURN v_report || jsonb_build_object('applied', false);
+  END IF;
+  IF cardinality(v_blockers) > 0 AND NOT p_force THEN
+    RAISE EXCEPTION 'migrate_renamed_observation refused: %', array_to_string(v_blockers, '; ')
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  -- Grants first, so the new program is readable to the same people.
+  IF v_old.program_slug IS DISTINCT FROM v_new.program_slug THEN
+    INSERT INTO user_program_access (user_id, program_slug, granted_by, granted_at)
+    SELECT g.user_id, v_new.program_slug, g.granted_by, now()
+    FROM user_program_access g WHERE g.program_slug = v_old.program_slug
+    ON CONFLICT (user_id, program_slug) DO NOTHING;
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    v_applied := v_applied || jsonb_build_object('grants', v_n);
+  END IF;
+
+  UPDATE share_links SET observation = p_new WHERE observation = p_old;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_applied := v_applied || jsonb_build_object('share_links', v_n);
+
+  UPDATE comments c SET target_id = p.new_id
+  FROM _rm_tpair p WHERE c.target_id = p.old_id;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_applied := v_applied || jsonb_build_object('comments_to_new_target', v_n);
+
+  UPDATE comments c SET target_id = NULL, object_id = o.object_id
+  FROM _rm_old o
+  WHERE c.target_id = o.id AND o.object_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM _rm_tpair p WHERE p.old_id = o.id);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_applied := v_applied || jsonb_build_object('comments_to_object', v_n);
+
+  UPDATE flag_audit_log a SET target_id = p.new_id
+  FROM _rm_tpair p WHERE a.target_id = p.old_id;
+  UPDATE flag_audit_log a SET spectrum_id = p.new_sid
+  FROM _rm_spair p WHERE a.spectrum_id = p.old_sid;
+
+  UPDATE spectra s SET dq_flags = p.old_dq
+  FROM _rm_spair p
+  WHERE s.id = p.new_sid AND p.old_dq <> 0 AND p.new_dq = 0 AND s.dq_flags = 0;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_applied := v_applied || jsonb_build_object('dq_copied', v_n);
+
+  -- Swap old paired spectrum ids for their new counterparts in every reviewed
+  -- set, then recompute the badge for those objects.
+  WITH touched AS (
+    SELECT ob.id,
+           ARRAY(SELECT DISTINCT x FROM (
+                   SELECT COALESCE(sp.new_sid, r) AS x
+                   FROM unnest(ob.reviewed_spectrum_ids) AS r
+                   LEFT JOIN _rm_spair sp ON sp.old_sid = r) y
+                 ORDER BY x) AS ids
+    FROM objects ob
+    WHERE ob.reviewed_spectrum_ids && ARRAY(SELECT old_sid FROM _rm_spair)
+  ), upd AS (
+    UPDATE objects ob SET reviewed_spectrum_ids = t.ids
+    FROM touched t WHERE ob.id = t.id
+    RETURNING ob.id
+  )
+  SELECT COALESCE(array_agg(id), '{}') INTO v_reviewed FROM upd;
+  PERFORM public.recompute_needs_review(v_reviewed);
+  v_applied := v_applied || jsonb_build_object('reviewed_objects', cardinality(v_reviewed));
+
+  RETURN v_report || jsonb_build_object('applied', true, 'written', v_applied);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.migrate_renamed_observation(text, text, boolean, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.migrate_renamed_observation(text, text, boolean, boolean) TO authenticated, service_role;
+
+-- =============================================================================
+-- remove_observation_storage_rows (deploy remove: drop registry rows of
+-- live objects whose bytes it just deleted)
+-- =============================================================================
+-- storage_objects has no write policy for authenticated, so a login-mode
+-- `campfire deploy remove` (an admin) drops the rows through this function.
+-- It deletes only live rows of the named observation whose key it is given:
+-- the caller passes exactly the keys of a DeleteObjects batch the bucket
+-- accepted, so a row never outlives its check and never goes before its
+-- bytes. Archive rows (root = 'archive') are out of reach. Returns the count.
+
+CREATE OR REPLACE FUNCTION public.remove_observation_storage_rows(
+  p_observation text, p_keys text[]
+) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_n integer;
+BEGIN
+  IF auth.uid() IS NOT NULL AND NOT is_admin() THEN
+    RAISE EXCEPTION 'remove_observation_storage_rows: admin only' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM storage_objects
+  WHERE observation = p_observation AND root = 'live' AND storage_key = ANY(p_keys);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RETURN v_n;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.remove_observation_storage_rows(text, text[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.remove_observation_storage_rows(text, text[]) TO authenticated, service_role;
+
+
+-- =============================================================================
 -- Recompute target aggregate columns from spectra
 -- =============================================================================
 -- Bulk-recomputes max_snr and max_exposure_time on targets from the spectra
@@ -11926,16 +12964,58 @@ $$;
 REVOKE ALL ON FUNCTION public.dr_cron_unschedule(text) FROM PUBLIC, anon, authenticated;
 
 
+-- The field-level product types an imaging component freezes besides its
+-- mosaics: what the field page shows (exposure maps and their renders, the
+-- layout plot, mosaic thumbnails and quick-looks). Each type is prefixed with
+-- its instrument token, which is how the freeze assigns a registry row to its
+-- `<instrument>/<field>` component. The HST instruments have the thumbnail
+-- pair only (no exposure map or layout plot is built for them).
+CREATE OR REPLACE FUNCTION public.dr_field_product_types()
+RETURNS text[]
+LANGUAGE sql IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT ARRAY[
+    'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
+    'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
+    'nircam_mosaic_manifest', 'nircam_align_catalog',
+    'miri_expmap', 'miri_expmap_plot', 'miri_layout',
+    'miri_mosaic_thumbnail', 'miri_mosaic_quicklook',
+    'miri_mosaic_manifest', 'miri_align_catalog',
+    'acswfc_expmap', 'acswfc_expmap_plot', 'acswfc_layout',
+    'acswfc_mosaic_thumbnail', 'acswfc_mosaic_quicklook',
+    'wfc3ir_expmap', 'wfc3ir_expmap_plot', 'wfc3ir_layout',
+    'wfc3ir_mosaic_thumbnail', 'wfc3ir_mosaic_quicklook'
+  ]::text[];
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_field_product_types() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_field_product_types() TO authenticated, service_role;
+
+
 -- Validate a components array and return its parts. Raises on anything it
--- does not recognise, on a NIRCam field without published mosaics and on a
--- photometry (field, catalog) with no rows.
+-- does not recognise, on an imaging component without published mosaics and
+-- on a photometry (field, catalog) with no rows.
+--
+-- An imaging component is `<instrument>/<field>` for one imaging instrument
+-- (nircam, miri, acswfc, wfc3ir): that instrument's published mosaics of the field
+-- and nothing of another instrument's. `imaging/<field>` stands for the field:
+-- it is expanded here to the component of every instrument with published
+-- mosaics of it, which is what a caller cutting a release sends. `imaging`
+-- holds the expanded component strings (what the freeze matches mosaics and
+-- field products against); `fields` holds the distinct field names behind
+-- them (what dr_fields copies).
+--
 -- A release has one scope: the NIRSpec catalog (with its photometry
--- components) or exactly one NIRCam field. Mixing them, or naming several
--- fields, is refused.
+-- components) or one imaging field. Mixing them, or naming several fields, is
+-- refused. That a field release holds every instrument of its field is
+-- dr_enqueue_freeze's rule, not this function's: a stored release is parsed
+-- again long after its freeze, when the field may have gained an instrument.
 CREATE OR REPLACE FUNCTION public.dr_parse_components(p_components jsonb,
                                                        OUT nirspec boolean,
                                                        OUT fields text[],
-                                                       OUT photometry text[])
+                                                       OUT photometry text[],
+                                                       OUT imaging text[])
 LANGUAGE plpgsql STABLE
 SET search_path = public
 AS $$
@@ -11943,20 +13023,34 @@ DECLARE
   c text;
   v_field text;
   v_catalog text;
+  v_instrument text;
 BEGIN
-  nirspec := false; fields := '{}'; photometry := '{}';
+  nirspec := false; fields := '{}'; photometry := '{}'; imaging := '{}';
   IF p_components IS NULL OR jsonb_typeof(p_components) <> 'array' OR jsonb_array_length(p_components) = 0 THEN
-    RAISE EXCEPTION 'components must be a non-empty JSON array of "nirspec", "nircam/<field>", "photometry/<field>/<catalog_name>"';
+    RAISE EXCEPTION 'components must be a non-empty JSON array of "nirspec", "imaging/<field>", "<nircam|miri|acswfc|wfc3ir>/<field>", "photometry/<field>/<catalog_name>"';
   END IF;
   FOR c IN SELECT jsonb_array_elements_text(p_components) LOOP
     IF c = 'nirspec' THEN
       nirspec := true;
-    ELSIF c LIKE 'nircam/%' THEN
-      v_field := substr(c, 8);
-      IF NOT EXISTS (SELECT 1 FROM nircam_images ni WHERE ni.field = v_field AND ni.deploy_status = 'published') THEN
-        RAISE EXCEPTION 'component %: no published NIRCam images for field %', c, v_field;
+    ELSIF c LIKE 'imaging/%' AND length(c) > 8 THEN
+      v_field := substr(c, 9);
+      IF NOT EXISTS (SELECT 1 FROM mosaics ni
+                     WHERE ni.field = v_field AND ni.deploy_status = 'published') THEN
+        RAISE EXCEPTION 'component %: no published mosaics for field %', c, v_field;
       END IF;
       fields := array_append(fields, v_field);
+      imaging := imaging || ARRAY(SELECT DISTINCT ni.instrument || '/' || v_field FROM mosaics ni
+                                  WHERE ni.field = v_field AND ni.deploy_status = 'published');
+    ELSIF split_part(c, '/', 1) IN ('nircam', 'miri', 'acswfc', 'wfc3ir') AND position('/' IN c) > 0 THEN
+      v_instrument := split_part(c, '/', 1);
+      v_field := substr(c, length(v_instrument) + 2);
+      IF NOT EXISTS (SELECT 1 FROM mosaics ni
+                     WHERE ni.instrument = v_instrument AND ni.field = v_field
+                       AND ni.deploy_status = 'published') THEN
+        RAISE EXCEPTION 'component %: no published % mosaics for field %', c, v_instrument, v_field;
+      END IF;
+      fields := array_append(fields, v_field);
+      imaging := array_append(imaging, c);
     ELSIF c LIKE 'photometry/%/%' THEN
       v_field := split_part(substr(c, 12), '/', 1);
       v_catalog := substr(substr(c, 12), length(v_field) + 2);
@@ -11970,17 +13064,19 @@ BEGIN
   END LOOP;
   SELECT array_agg(DISTINCT f ORDER BY f) INTO fields FROM unnest(fields) f;
   SELECT array_agg(DISTINCT f ORDER BY f) INTO photometry FROM unnest(photometry) f;
+  SELECT array_agg(DISTINCT f ORDER BY f) INTO imaging FROM unnest(imaging) f;
   fields := COALESCE(fields, '{}'); photometry := COALESCE(photometry, '{}');
+  imaging := COALESCE(imaging, '{}');
   -- Photometry rows hang off the frozen objects (their access scope is the
   -- object's programs), so a photometry component needs the catalog.
   IF cardinality(photometry) > 0 AND NOT nirspec THEN
     RAISE EXCEPTION 'photometry components need the nirspec component (the rows are scoped by the frozen objects)';
   END IF;
   IF nirspec AND cardinality(fields) > 0 THEN
-    RAISE EXCEPTION 'a release has one scope: nirspec (with its photometry) or one nircam/<field>, not both (got nirspec and %)', array_to_string(fields, ', ');
+    RAISE EXCEPTION 'a release has one scope: nirspec (with its photometry) or one imaging field, not both (got nirspec and %)', array_to_string(fields, ', ');
   END IF;
   IF NOT nirspec AND cardinality(fields) <> 1 THEN
-    RAISE EXCEPTION 'a NIRCam release covers exactly one field (got %)', array_to_string(fields, ', ');
+    RAISE EXCEPTION 'an imaging release covers exactly one field (got %)', array_to_string(fields, ', ');
   END IF;
 END;
 $$;
@@ -12088,7 +13184,7 @@ BEGIN
     DELETE FROM dr_spectra          WHERE tag = p_tag;
     DELETE FROM dr_targets          WHERE tag = p_tag;
     DELETE FROM dr_objects          WHERE tag = p_tag;
-    DELETE FROM dr_nircam_images    WHERE tag = p_tag;
+    DELETE FROM dr_mosaics    WHERE tag = p_tag;
     DELETE FROM dr_fields           WHERE tag = p_tag;
     DELETE FROM dr_filter_options   WHERE tag = p_tag;
     DELETE FROM dr_exports          WHERE tag = p_tag;
@@ -12214,16 +13310,19 @@ BEGIN
       RETURNING 1
     ),
     ins_nircam AS (
-      INSERT INTO dr_nircam_images (tag, id, field, tile, filter, pixel_scale, extension, epoch, file_path, created_at, file_size, deploy_status, deployment_id)
-      SELECT p_tag, ni.id, ni.field, ni.tile, ni.filter, ni.pixel_scale, ni.extension, ni.epoch, ni.file_path, ni.created_at, ni.file_size, ni.deploy_status, ni.deployment_id
-      FROM nircam_images ni
+      INSERT INTO dr_mosaics (tag, id, field, tile, filter, pixel_scale, extension, epoch, file_path, created_at, file_size, deploy_status, deployment_id, instrument)
+      SELECT p_tag, ni.id, ni.field, ni.tile, ni.filter, ni.pixel_scale, ni.extension, ni.epoch, ni.file_path, ni.created_at, ni.file_size, ni.deploy_status, ni.deployment_id, ni.instrument
+      FROM mosaics ni
+      -- one instrument's mosaics per component: `nircam/<field>` never takes
+      -- the field's HST mosaics, which are `acswfc/<field>` / `wfc3ir/<field>`
       WHERE ni.deploy_status = 'published' AND ni.field = ANY (comp.fields)
+        AND (ni.instrument || '/' || ni.field) = ANY (comp.imaging)
       RETURNING 1
     ),
     ins_fields AS (
       -- the NIRCam components and the fields of the frozen targets
-      INSERT INTO dr_fields (tag, name, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
-      SELECT p_tag, f.name, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
+      INSERT INTO dr_fields (tag, name, display_name, filters, tiles, fiducial_tiles, epochs, programs, jwst_program_ids, file_globs, center_ra, center_dec, config, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec, instrument_coverage, latest_deployment_id, created_at, config_hash, config_updated_at, retired_at)
+      SELECT p_tag, f.name, f.display_name, f.filters, f.tiles, f.fiducial_tiles, f.epochs, f.programs, f.jwst_program_ids, f.file_globs, f.center_ra, f.center_dec, f.config, f.coverage_area_arcmin2, f.coverage_area_deg2, f.expmap_pixel_scale_arcsec, f.instrument_coverage, f.latest_deployment_id, f.created_at, f.config_hash, f.config_updated_at, f.retired_at
       FROM fields f
       WHERE f.name = ANY (comp.fields)
          OR EXISTS (SELECT 1 FROM pub p WHERE p.target_field = f.name)
@@ -12271,12 +13370,14 @@ BEGIN
         AND so.product_type IN ('zfit', 'nirspec_lines', 'nirspec_lines_json')
         AND so.observation IS NOT DISTINCT FROM c.observation
       UNION ALL
-      -- Published mosaics of each NIRCam field component, joined FROM nircam_images.
-      SELECT p_tag, so.storage_key, 'nircam/' || ni.field, NULL, ni.field, so.product_type,
+      -- Published mosaics of each imaging component (<instrument>/<field>),
+      -- joined FROM mosaics.
+      SELECT p_tag, so.storage_key, ni.instrument || '/' || ni.field, NULL, ni.field, so.product_type,
              NULL, so.backend, so.bucket, so.content_hash, so.science_hash, so.size_bytes, so.id
-      FROM nircam_images ni
+      FROM mosaics ni
       JOIN storage_objects so ON so.storage_key = ni.file_path
       WHERE ni.deploy_status = 'published' AND ni.field = ANY (comp.fields)
+        AND (ni.instrument || '/' || ni.field) = ANY (comp.imaging)
         AND so.root = 'live' AND so.status = 'active' AND so.backend = 'osn' AND so.bucket = 'data'
         -- the bytes of the PUBLISHED deployment: `campfire push --field` can
         -- register a replacement mosaic (deployment_id NULL) before the deploy
@@ -12288,22 +13389,23 @@ BEGIN
         -- has a NULL deployment, 2026-10-13).
         AND so.deployment_id = ni.deployment_id
       UNION ALL
-      -- Field-level NIRCam products of each component field (P6b-3): exposure
+      -- Field-level products of each imaging component (P6b-3): exposure
       -- maps and their renders, the layout plot, mosaic thumbnails and
       -- quick-looks -- what the field page shows besides the mosaics -- plus
       -- each mosaic's manifest and the alignment catalog the field was
       -- reduced with (what the release was built from). Not tied
       -- to a deployment row (they are registered per field by push/deploy), so
       -- the active live registry rows are taken as they stand; archived by the
-      -- byte pass like the mosaics (server-side copy, no stamp).
-      SELECT p_tag, so.storage_key, 'nircam/' || so.field, NULL, so.field, so.product_type,
+      -- byte pass like the mosaics (server-side copy, no stamp). The owning
+      -- instrument is the product type's prefix (dr_field_product_types), so a
+      -- component takes its own instrument's products only.
+      SELECT p_tag, so.storage_key, split_part(so.product_type, '_', 1) || '/' || so.field, NULL, so.field, so.product_type,
              NULL, so.backend, so.bucket, so.content_hash, so.science_hash, so.size_bytes, so.id
       FROM storage_objects so
       WHERE so.field = ANY (comp.fields) AND so.root = 'live' AND so.status = 'active'
         AND so.backend = 'osn' AND so.bucket = 'data'
-        AND so.product_type IN ('nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-                                'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
-                                'nircam_mosaic_manifest', 'nircam_align_catalog')
+        AND so.product_type = ANY (public.dr_field_product_types())
+        AND (split_part(so.product_type, '_', 1) || '/' || so.field) = ANY (comp.imaging)
         -- the live storage gate shows field-level rows through their
         -- deployment's status: a --draft redeploy registers active rows under
         -- its draft deployment, and those must not be frozen into the open
@@ -12345,13 +13447,14 @@ BEGIN
             GROUP BY b.band
             ORDER BY min(b.wav) NULLS LAST, b.band);
 
-    -- Every published mosaic of a selected field must have become a member: a
-    -- mosaic without an active registry row would otherwise be dropped with no
-    -- trace (there is no frozen NIRCam table to recover it from). Raising here
-    -- rolls the inserts back and records the release as failed (Codex on #599).
+    -- Every published mosaic of a selected imaging component must have become
+    -- a member: a mosaic without an active registry row would otherwise be
+    -- dropped with no trace. Raising here rolls the inserts back and records
+    -- the release as failed (Codex on #599).
     SELECT string_agg(ni.file_path, ', ' ORDER BY ni.file_path) INTO v_missing
-    FROM nircam_images ni
+    FROM mosaics ni
     WHERE ni.deploy_status = 'published' AND ni.field = ANY (comp.fields)
+      AND (ni.instrument || '/' || ni.field) = ANY (comp.imaging)
       AND NOT EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = p_tag AND m.storage_key = ni.file_path);
     IF v_missing IS NOT NULL THEN
       RAISE EXCEPTION 'published mosaics without an active registry row of their deployment (finish or redo the field deploy, or leave the field out): %',
@@ -12363,9 +13466,8 @@ BEGIN
     FROM storage_objects so
     WHERE so.field = ANY (comp.fields) AND so.root = 'live' AND so.status = 'active'
       AND so.backend = 'osn' AND so.bucket = 'data'
-      AND so.product_type IN ('nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-                              'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
-                              'nircam_mosaic_manifest', 'nircam_align_catalog')
+      AND so.product_type = ANY (public.dr_field_product_types())
+      AND (split_part(so.product_type, '_', 1) || '/' || so.field) = ANY (comp.imaging)
       AND so.deployment_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM deployments d
                   WHERE d.id = so.deployment_id AND d.field = so.field AND d.status = 'published')
@@ -12416,7 +13518,7 @@ BEGIN
              'spectra', v_n_spectra, 'objects', v_n_objects, 'line_fits', v_n_lines,
              'photometry', v_n_phot, 'manifest', v_n_manifest,
              'targets', v_n_targets, 'spectrum_lines', v_n_slines, 'photometry_bands', v_n_bands,
-             'nircam_images', v_n_nircam, 'fields', v_n_fields,
+             'mosaics', v_n_nircam, 'fields', v_n_fields,
              -- objects whose live redshift_auto is not the in-snapshot anchor's
              -- value (informational; the row keeps the live value)
              'redshift_auto_mismatch', v_mismatch,
@@ -12428,32 +13530,44 @@ BEGIN
              'manifest_by_type', (SELECT COALESCE(jsonb_object_agg(t.product_type, t.n), '{}'::jsonb)
                                  FROM (SELECT m.product_type, count(*) AS n FROM dr_manifest m
                                        WHERE m.tag = p_tag AND m.component <> 'page' GROUP BY m.product_type) t),
-             'nircam_fields', to_jsonb(comp.fields), 'photometry_components', to_jsonb(comp.photometry),
-             -- per component (nirspec | nircam/<field> | photometry/...): file
+             -- 'nircam_fields' keeps its meaning (the fields with a nircam/
+             -- component); 'imaging_components' lists every imaging component
+             -- of the release, HST instruments included
+             'nircam_fields', (SELECT COALESCE(jsonb_agg(substr(c, 8) ORDER BY c), '[]'::jsonb)
+                               FROM unnest(comp.imaging) c WHERE c LIKE 'nircam/%'),
+             'imaging_components', to_jsonb(comp.imaging),
+             'photometry_components', to_jsonb(comp.photometry),
+             -- per component (nirspec | <instrument>/<field> | photometry/...): file
              -- count and byte volume, the numbers the /releases pages show
              -- (P6a) without aggregating the manifest at read time
              'by_component', (SELECT COALESCE(jsonb_object_agg(t.component,
                                        jsonb_build_object('files', t.n, 'bytes', t.b)
-                                       -- nircam/<field>: how many of the files are the mosaics themselves
-                                       || CASE WHEN t.component LIKE 'nircam/%' THEN jsonb_build_object('mosaics', t.n_mosaics) ELSE '{}'::jsonb END
-                                       -- nircam/<field>: the field's deploy-time sky coverage
-                                       || COALESCE((SELECT jsonb_build_object('area_arcmin2', f.coverage_area_arcmin2)
-                                                    FROM fields f
-                                                    WHERE t.component = 'nircam/' || f.name AND f.coverage_area_arcmin2 IS NOT NULL),
+                                       -- <instrument>/<field>: how many of the files are the mosaics themselves
+                                       || CASE WHEN split_part(t.component, '/', 1) IN ('nircam', 'miri', 'acswfc', 'wfc3ir') THEN jsonb_build_object('mosaics', t.n_mosaics) ELSE '{}'::jsonb END
+                                       -- <instrument>/<field>: that instrument's deploy-time sky coverage of the field
+                                       || COALESCE((SELECT jsonb_build_object('area_arcmin2', (c.cov ->> 'area_arcmin2')::double precision)
+                                                    FROM fields f,
+                                                         LATERAL (SELECT public.field_coverage(f.instrument_coverage, f.coverage_area_arcmin2,
+                                                                                               f.coverage_area_deg2, f.expmap_pixel_scale_arcsec)
+                                                                         -> split_part(t.component, '/', 1) AS cov) c
+                                                    WHERE split_part(t.component, '/', 1) IN ('nircam', 'miri', 'acswfc', 'wfc3ir')
+                                                      AND t.component = split_part(t.component, '/', 1) || '/' || f.name
+                                                      AND c.cov ->> 'area_arcmin2' IS NOT NULL),
                                                    '{}'::jsonb)
-                                       -- nircam/<field>: the software the field's latest published
-                                       -- deploy was reduced with (the deployments log is live-only,
-                                       -- so a release view reads it from here)
+                                       -- <instrument>/<field>: the software that instrument's latest
+                                       -- published deploy of the field was reduced with (the
+                                       -- deployments log is live-only, so a release view reads it
+                                       -- from here)
                                        || COALESCE((SELECT jsonb_strip_nulls(jsonb_build_object(
                                                              'cfpipe_version', d.cfpipe_version,
                                                              'jwst_version', d.jwst_version,
                                                              'crds_context', d.crds_context))
                                                     FROM deployments d
-                                                    WHERE t.component = 'nircam/' || d.field AND d.status = 'published'
+                                                    WHERE t.component = d.instrument || '/' || d.field AND d.status = 'published'
                                                     ORDER BY d.deployed_at DESC, d.id DESC LIMIT 1),
                                                    '{}'::jsonb)), '{}'::jsonb)
                               FROM (SELECT m.component, count(*) AS n, COALESCE(sum(m.size_bytes), 0) AS b,
-                                           count(*) FILTER (WHERE m.product_type = 'nircam_mosaic') AS n_mosaics
+                                           count(*) FILTER (WHERE m.product_type IN ('nircam_mosaic', 'miri_mosaic', 'acswfc_mosaic', 'wfc3ir_mosaic')) AS n_mosaics
                                     FROM dr_manifest m WHERE m.tag = p_tag AND m.component <> 'page' GROUP BY m.component) t),
              'nirspec_programs', (SELECT count(DISTINCT s.program_slug) FROM dr_spectra s WHERE s.tag = p_tag),
              -- The release as it is published and cited: its public programs
@@ -12511,7 +13625,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_freeze_job(text) IS 'Data-release freeze (P4a, full-row copies since P6b): rewrites the frozen tables of an UNPUBLISHED tag (dr_spectra, dr_targets, dr_objects, dr_line_fits, dr_lines, dr_catalog_matches, dr_photometry, dr_nircam_images, dr_fields, dr_manifest; then dr_filter_options) in one statement (one snapshot) from the published live rows, then marks the row frozen with counts, snapshot xmin and duration; any error lands in state failed with the message. Runs as postgres from the one-shot pg_cron job dr_enqueue_freeze schedules, inline where pg_cron is absent, and from the seed. Idempotent per tag.';
+COMMENT ON FUNCTION public.dr_freeze_job(text) IS 'Data-release freeze (P4a, full-row copies since P6b): rewrites the frozen tables of an UNPUBLISHED tag (dr_spectra, dr_targets, dr_objects, dr_line_fits, dr_lines, dr_catalog_matches, dr_photometry, dr_mosaics, dr_fields, dr_manifest; then dr_filter_options) in one statement (one snapshot) from the published live rows, then marks the row frozen with counts, snapshot xmin and duration; any error lands in state failed with the message. Runs as postgres from the one-shot pg_cron job dr_enqueue_freeze schedules, inline where pg_cron is absent, and from the seed. Idempotent per tag.';
 
 REVOKE ALL ON FUNCTION public.dr_freeze_job(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.dr_freeze_job(text) TO service_role;
@@ -12539,6 +13653,8 @@ DECLARE
   v_mode text;
   v_scope text;
   v_field text;
+  v_components jsonb := p_components;
+  v_missing text;
 BEGIN
   PERFORM dr_require_admin();
 
@@ -12550,8 +13666,23 @@ BEGIN
   END IF;
   SELECT * INTO comp FROM dr_parse_components(p_components);
   -- The scope follows from the components (dr_parse_components allows one).
-  v_scope := CASE WHEN comp.nirspec THEN 'nirspec' ELSE 'nircam' END;
+  v_scope := CASE WHEN comp.nirspec THEN 'nirspec' ELSE 'imaging' END;
   v_field := CASE WHEN comp.nirspec THEN NULL ELSE comp.fields[1] END;
+  -- A field release holds every instrument of its field: the stored components
+  -- are the expanded list (`imaging/<field>` becomes one component per
+  -- instrument with published mosaics), and a list that names instruments must
+  -- name them all. An instrument with drafts only has nothing published and is
+  -- not part of the release; `campfire dr release` says so before it gets here.
+  IF v_scope = 'imaging' THEN
+    SELECT string_agg(DISTINCT ni.instrument, ', ' ORDER BY ni.instrument) INTO v_missing
+      FROM mosaics ni
+     WHERE ni.field = v_field AND ni.deploy_status = 'published'
+       AND NOT (ni.instrument || '/' || v_field = ANY (comp.imaging));
+    IF v_missing IS NOT NULL THEN
+      RAISE EXCEPTION 'a release of % covers every instrument of the field; missing % (send imaging/%)', v_field, v_missing, v_field;
+    END IF;
+    v_components := to_jsonb(comp.imaging);
+  END IF;
 
   -- A deploy in flight would make the frozen rows depend on when the
   -- statement started relative to its upserts; readiness refuses to begin.
@@ -12584,7 +13715,7 @@ BEGIN
       RAISE EXCEPTION 'release % already has exports or archive bytes (state %); purge it first (campfire dr purge %)', p_tag, r.state, p_tag;
     END IF;
     UPDATE dr_releases
-       SET state = 'freezing', components = p_components, notes = COALESCE(p_notes, notes),
+       SET state = 'freezing', components = v_components, notes = COALESCE(p_notes, notes),
            scope = v_scope, field = v_field,
            version_label = COALESCE(p_version_label, version_label),
            created_by = COALESCE(created_by, auth.uid()), freeze_requested_by = auth.uid(),
@@ -12595,7 +13726,7 @@ BEGIN
   ELSE
     INSERT INTO dr_releases (tag, state, components, notes, scope, field, version_label,
                              created_by, freeze_requested_by, freeze_started_at)
-    VALUES (p_tag, 'freezing', p_components, p_notes, v_scope, v_field, p_version_label,
+    VALUES (p_tag, 'freezing', v_components, p_notes, v_scope, v_field, p_version_label,
             auth.uid(), auth.uid(), now());
   END IF;
 
@@ -12623,7 +13754,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) IS 'Start a data-release freeze (P4a; `campfire dr freeze`). Admin or service_role. Validates the tag and components (one scope per release: nirspec with its photometry, or one nircam/<field>), refuses while a deploy lease is live or the tag is published, writes the dr_releases row in state freezing with its scope, field and the optional version label, and schedules a one-shot pg_cron job for dr_freeze_job (D-P4-1); runs it inline where pg_cron is absent or when p_inline. Returns the row summary.';
+COMMENT ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) IS 'Start a data-release freeze (P4a; `campfire dr freeze`). Admin or service_role. Validates the tag and components (one scope per release: nirspec with its photometry, or one imaging field with every instrument that has published mosaics of it; imaging/<field> is expanded to those), refuses while a deploy lease is live or the tag is published, writes the dr_releases row in state freezing with its scope, field and the optional version label, and schedules a one-shot pg_cron job for dr_freeze_job (D-P4-1); runs it inline where pg_cron is absent or when p_inline. Returns the row summary.';
 
 REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) TO authenticated, service_role;
@@ -12674,7 +13805,7 @@ BEGIN
   DELETE FROM dr_spectra          WHERE tag = p_tag; GET DIAGNOSTICS n_spectra = ROW_COUNT;
   DELETE FROM dr_targets          WHERE tag = p_tag; GET DIAGNOSTICS n_targets = ROW_COUNT;
   DELETE FROM dr_objects          WHERE tag = p_tag; GET DIAGNOSTICS n_objects = ROW_COUNT;
-  DELETE FROM dr_nircam_images    WHERE tag = p_tag; GET DIAGNOSTICS n_nircam = ROW_COUNT;
+  DELETE FROM dr_mosaics    WHERE tag = p_tag; GET DIAGNOSTICS n_nircam = ROW_COUNT;
   DELETE FROM dr_fields           WHERE tag = p_tag; GET DIAGNOSTICS n_fields = ROW_COUNT;
   DELETE FROM dr_filter_options   WHERE tag = p_tag;
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
@@ -12686,13 +13817,13 @@ BEGIN
                              'rows', jsonb_build_object('spectra', n_spectra, 'objects', n_objects,
                                'line_fits', n_lines, 'photometry', n_phot, 'manifest', n_members,
                                'targets', n_targets, 'spectrum_lines', n_slines, 'photometry_bands', n_bands,
-                               'nircam_images', n_nircam, 'fields', n_fields,
+                               'mosaics', n_nircam, 'fields', n_fields,
                                'exports', n_exports)));
   RETURN jsonb_build_object('tag', p_tag, 'state_before', r.state,
                             'deleted', jsonb_build_object('spectra', n_spectra, 'objects', n_objects,
                               'line_fits', n_lines, 'photometry', n_phot, 'manifest', n_members,
                               'targets', n_targets, 'spectrum_lines', n_slines, 'photometry_bands', n_bands,
-                              'nircam_images', n_nircam, 'fields', n_fields,
+                              'mosaics', n_nircam, 'fields', n_fields,
                               'exports', n_exports));
 END;
 $$;
@@ -12741,10 +13872,13 @@ RETURNS text[]
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
 AS $$
-  SELECT ARRAY['nircam_mosaic', 'nircam_expmap']::text[];
+  SELECT ARRAY['nircam_mosaic', 'nircam_expmap',
+               'miri_mosaic', 'miri_expmap',
+               'acswfc_mosaic', 'acswfc_expmap',
+               'wfc3ir_mosaic', 'wfc3ir_expmap']::text[];
 $$;
 
-COMMENT ON FUNCTION public.dr_retired_product_types() IS 'The product types whose files a retired field release gives up (its mosaics and exposure maps); every other member of a retired release stays archived. dr_retire marks those rows byte_state retired, which is what readers and the archive reference rule test.';
+COMMENT ON FUNCTION public.dr_retired_product_types() IS 'The product types whose files a retired field release gives up (the mosaics and exposure maps of every instrument); every other member of a retired release stays archived. dr_retire marks those rows byte_state retired, which is what readers and the archive reference rule test.';
 
 REVOKE ALL ON FUNCTION public.dr_retired_product_types() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_retired_product_types() TO authenticated, service_role;
@@ -13494,12 +14628,17 @@ BEGIN
              'size_bytes', m.size_bytes, 'archive_key', m.archive_key,
              'byte_state', m.byte_state, 'stamped_hash', m.stamped_hash,
              'delivered_hash', m.delivered_hash, 'delivered_size_bytes', m.delivered_size_bytes)
-           -- a mosaic's file also says which mosaic it is (the release's mosaics table is built from these)
-           || CASE WHEN i.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
-                'tile', i.tile, 'filter', i.filter, 'pixel_scale', i.pixel_scale,
-                'extension', i.extension, 'epoch', i.epoch) END
+           -- a mosaic's file also says which mosaics it is (the release's
+           -- mosaics table is built from these). Usually one; an epoch that
+           -- is the full mosaic under another name is a second row on the
+           -- same file, so this is a list, in a fixed order.
+           || COALESCE((SELECT jsonb_build_object('mosaics', jsonb_agg(jsonb_build_object(
+                                 'instrument', i.instrument, 'tile', i.tile, 'filter', i.filter,
+                                 'pixel_scale', i.pixel_scale, 'extension', i.extension, 'epoch', i.epoch)
+                               ORDER BY i.instrument, i.tile, i.filter, i.pixel_scale, i.extension, i.epoch NULLS FIRST))
+                        FROM dr_mosaics i WHERE i.tag = m.tag AND i.file_path = m.storage_key
+                        HAVING count(*) > 0), '{}'::jsonb)
     FROM dr_manifest m
-    LEFT JOIN dr_nircam_images i ON i.tag = m.tag AND i.file_path = m.storage_key
     WHERE m.tag = p_tag
       -- 'public': the files of the public programs (component files stay their own)
       AND CASE WHEN p_partition = 'public' THEN m.program_slug = ANY (v_progs)
@@ -14511,8 +15650,8 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('campfire.dr_freeze'));
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
-  IF r.scope IS DISTINCT FROM 'nircam' THEN
-    RAISE EXCEPTION 'release % is not a NIRCam field release; only a field release is retired', p_tag;
+  IF r.scope IS DISTINCT FROM 'imaging' THEN
+    RAISE EXCEPTION 'release % is not an imaging field release; only a field release is retired', p_tag;
   END IF;
   IF r.state = 'retired' THEN
     RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
@@ -14533,7 +15672,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_retire(text) IS 'Retire a published NIRCam field release: published -> retired (terminal; a second call returns the row). The release stays visible; its mosaic and exposure-map rows (dr_retired_product_types) become byte_state retired (unavailable, and no longer archive references), and `campfire dr retire` then collects the objects dr_retire_archive_plan lists. A retire_dr deploy event. Admin or service_role.';
+COMMENT ON FUNCTION public.dr_retire(text) IS 'Retire a published imaging field release: published -> retired (terminal; a second call returns the row). The release stays visible; its mosaic and exposure-map rows (dr_retired_product_types) become byte_state retired (unavailable, and no longer archive references), and `campfire dr retire` then collects the objects dr_retire_archive_plan lists. A retire_dr deploy event. Admin or service_role.';
 
 REVOKE ALL ON FUNCTION public.dr_retire(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_retire(text) TO authenticated, service_role;
@@ -16468,6 +17607,57 @@ REVOKE ALL ON FUNCTION public.dr_set_authors(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_set_authors(text, jsonb) TO authenticated, service_role;
 
 
+-- What changed since the release before it, per component: counts.changes =
+-- {"<instrument>/<field>": {"changed": bool, "added": n, "removed": n,
+-- "modified": n, "unchanged": n}, ..., "since": "<tag>"}. `campfire dr
+-- release` compares the two file lists (content hashes) and records the
+-- result here, so a field release's page can say which instruments changed
+-- ("MIRI updated, NIRCam unchanged") without reading two manifests. A fact
+-- about the frozen data, so it is set before publication only.
+CREATE OR REPLACE FUNCTION public.dr_set_changes(p_tag text, p_changes jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  k text;
+  v jsonb;
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state NOT IN ('frozen', 'exporting', 'exported', 'copying', 'ready') THEN
+    RAISE EXCEPTION 'release % is %; what changed is recorded between the freeze and publication', p_tag, r.state;
+  END IF;
+  IF p_changes IS NULL OR jsonb_typeof(p_changes) <> 'object' THEN
+    RAISE EXCEPTION 'p_changes must be a JSON object keyed by component';
+  END IF;
+  FOR k, v IN SELECT * FROM jsonb_each(p_changes) LOOP
+    IF k = 'since' THEN
+      IF jsonb_typeof(v) <> 'string' OR NOT EXISTS (SELECT 1 FROM dr_releases o WHERE o.tag = v #>> '{}') THEN
+        RAISE EXCEPTION 'since must name a release (got %)', v;
+      END IF;
+    ELSIF NOT (r.components ? k) THEN
+      RAISE EXCEPTION '% is not a component of release %', k, p_tag;
+    ELSIF jsonb_typeof(v) <> 'object' OR jsonb_typeof(v->'changed') IS DISTINCT FROM 'boolean'
+          OR EXISTS (SELECT 1 FROM unnest(ARRAY['added', 'removed', 'modified', 'unchanged']) c
+                     WHERE jsonb_typeof(v->c) IS DISTINCT FROM 'number') THEN
+      RAISE EXCEPTION 'component %: expected {changed, added, removed, modified, unchanged}', k;
+    END IF;
+  END LOOP;
+  UPDATE dr_releases SET counts = counts || jsonb_build_object('changes', p_changes), updated_at = now()
+   WHERE tag = p_tag;
+  RETURN jsonb_build_object('tag', p_tag, 'changes', p_changes);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_set_changes(text, jsonb) IS 'Record what changed in a data release since the one before it, per component (counts.changes; see `campfire dr release`). Between the freeze and publication only. Admin or service_role.';
+
+REVOKE ALL ON FUNCTION public.dr_set_changes(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_set_changes(text, jsonb) TO authenticated, service_role;
+
+
 -- ===========================================================================
 -- Privilege hardening (P-1): no PUBLIC / anon EXECUTE on any function
 -- Postgres grants EXECUTE to PUBLIC on every new function, and the schema's
@@ -16499,8 +17689,8 @@ REVOKE ALL ON FUNCTION public.get_adjacent_objects(p_current_object_id text, p_p
 REVOKE ALL ON FUNCTION public.get_admin_deploy_events(p_action text, p_observation text, p_field text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_deployments(p_status text, p_instrument text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_exposure_facets() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_admin_exposure_neighbors(p_current_id integer, p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_window integer, p_search text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_admin_exposures(p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_admin_exposure_neighbors(p_current_id integer, p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_window integer, p_search text, p_instrument text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_admin_exposures(p_field text, p_filter text, p_detector text, p_review_status text, p_stage text, p_correction text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text, p_instrument text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_storage_facets() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_admin_storage_objects(p_product_type text, p_status text, p_field text, p_observation text, p_backend text, p_sort_column text, p_sort_direction text, p_page integer, p_page_size integer, p_search text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_csv_export_objects(p_program_slugs text[], p_filter_programs text[], p_fields text[], p_gratings text[], p_gratings_mode text, p_redshift_quality integer[], p_redshift_min double precision, p_redshift_max double precision, p_max_snr_min double precision, p_max_snr_max double precision, p_max_exposure_time_min double precision, p_max_exposure_time_max double precision, p_search text, p_inspected_only boolean, p_needs_review boolean, p_list_ids integer[], p_list_ids_mode text, p_coord_ra double precision, p_coord_dec double precision, p_radius_degrees double precision, p_has_photometry boolean, p_photo_z_min double precision, p_photo_z_max double precision, p_comment_search text, p_comment_search_scope text, p_comment_user_id uuid, p_include_unpublished boolean, p_line text, p_line_snr_min double precision, p_line_snr_max double precision, p_line_include_stale boolean, p_band text, p_band_mag_min double precision, p_band_mag_max double precision, p_band_snr_min double precision, p_band_snr_max double precision, p_line_columns jsonb, p_band_columns jsonb, p_object_ids integer[], p_after_object_id text, p_page_size integer) FROM PUBLIC, anon;

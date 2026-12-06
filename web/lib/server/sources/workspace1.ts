@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { distanceReferenceOf, filterNodes, normalizeFilters } from '@/lib/catalog-query/legacy';
+import { distanceReferenceOf, normalizeFilters, selectionNodes } from '@/lib/catalog-query/legacy';
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import { deriveSibling } from '@/lib/layout';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
@@ -99,7 +99,8 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     const objectsView = root === 'objects';
     const search = filters.search.trim();
     if (search && filters.search_scope !== 'target_id') return { error: 'A snapshot has no comments to search.' };
-    let tree = treeOf(filterNodes(filters, root)) as TreeNode | null;
+    // the tree the live catalog selects with (see `selectionNodes`)
+    let tree = treeOf(selectionNodes(filters, root)) as TreeNode | null;
     if (search) {
       const v = containsPattern(search);
       tree = and(tree, objectsView

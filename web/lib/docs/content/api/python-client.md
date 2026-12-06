@@ -495,7 +495,7 @@ flux, err = synthetic_photometry(
 
 ## Plotting helpers
 
-CAMPFIRE includes Plotly-based plotting functions for interactive use. Requires the `plotting` extra (`pip install "campfire[plotting]"`).
+CAMPFIRE includes Plotly-based plotting functions for interactive use. Requires the `plotting` extra (`pip install "campfire-jwst[plotting]"`).
 
 ```python
 from campfire import plot_spectrum, plot_redshift_fit, plot_spectrum_simple

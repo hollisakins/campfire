@@ -55,9 +55,11 @@ def main():
 
 from campfire_pipeline.nirspec.cli import main as nirspec_cli
 from campfire_pipeline.nircam.cli import main as nircam_cli
+from campfire_pipeline.miri.cli import main as miri_cli
 
 main.add_command(nirspec_cli, 'nirspec')
 main.add_command(nircam_cli, 'nircam')
+main.add_command(miri_cli, 'miri')
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +71,16 @@ def config():
     """Print the default configuration to stdout."""
     default_path = Path(__file__).parent / 'data' / 'config_default.toml'
     click.echo(default_path.read_text())
+
+
+# ---------------------------------------------------------------------------
+# version command
+# ---------------------------------------------------------------------------
+
+@main.command()
+def version():
+    """Print the version string a reduction would stamp into output headers."""
+    click.echo(get_reduction_version())
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +115,7 @@ def info(config_path):
     setup_environment(cfg)
 
     from campfire_pipeline.common.version import get_reduction_version
-    version = get_reduction_version(cfg)
+    version = get_reduction_version()
     click.echo(f"  Pipeline ver:   {version}")
 
     # CRDS settings
@@ -135,13 +147,13 @@ def info(config_path):
 @main.command()
 @click.option('--program', type=int, required=True,
               help='JWST program ID.')
-@click.option('--instrument', type=click.Choice(['nirspec', 'nircam'],
+@click.option('--instrument', type=click.Choice(['nirspec', 'nircam', 'miri'],
               case_sensitive=False), default='nirspec',
               help='Instrument (default: nirspec).')
 @click.option('--obs-id', 'obs_ids', type=int, multiple=True,
               help='JWST observation number(s); repeat for multiple (e.g. --obs-id 1 --obs-id 2).')
 @click.option('--filters', 'filters', multiple=True,
-              help='NIRCam: restrict to these filters (repeat for multiple). Ignored for NIRSpec.')
+              help='NIRCam, MIRI: restrict to these filters (repeat for multiple). Ignored for NIRSpec.')
 @click.option('--target', 'targets', multiple=True,
               help='Cone-search center: object name (e.g. "M1") or "RA Dec" in '
                    'decimal degrees (e.g. "150.1163 2.2070"). Repeat for multiple.')
@@ -153,7 +165,7 @@ def info(config_path):
               help='Units for --radius.')
 @click.option('--exp-type', 'exp_types', multiple=True,
               help='Exposure type; repeat for several (default: NIRSpec MSA '
-                   'and fixed slit, NIRCam imaging).')
+                   'and fixed slit, NIRCam imaging, MIRI imaging).')
 @click.option('--download-dir', default=None,
               help='Download directory (default: $CAMPFIRE_ROOT/raw, or ~/campfire/raw if unset).')
 @click.option('--dry-run', is_flag=True,
@@ -174,6 +186,8 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
 
     NIRSpec layout: $CAMPFIRE_ROOT/raw/nirspec/{PID}/{filename}
     NIRCam layout:  $CAMPFIRE_ROOT/raw/nircam/{PID}/{filter}/{filename}
+                    plus a manifest.ecsv per PID directory.
+    MIRI layout:    $CAMPFIRE_ROOT/raw/miri/{PID}/{filter}/{filename}
                     plus a manifest.ecsv per PID directory.
 
     Auxiliary metafiles (e.g. NIRSpec MSA metadata) are fetched first so
@@ -197,7 +211,7 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
 
     token = token or os.environ.get('MAST_API_TOKEN')
 
-    if filters and instrument_upper != 'NIRCAM':
+    if filters and instrument_upper not in ('NIRCAM', 'MIRI'):
         click.echo("Warning: --filters is ignored for NIRSpec.")
         filters = ()
 

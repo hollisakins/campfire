@@ -43,6 +43,7 @@ from campfire_layout import (
 from campfire_layout.products import get as get_product
 
 from campfire.deploy.r2 import UploadTask
+from campfire.modality import exposure_types
 
 # Supabase upsert batch size — matches batch_upsert_spectra.
 UPSERT_BATCH = 500
@@ -105,6 +106,12 @@ def normalize_etag(etag: str | None) -> str | None:
 # Key → row mapping
 # ---------------------------------------------------------------------------
 
+# One current object per exposure: the kinds whose file name stem is the
+# exposure's natural key (every imaging instrument's canonical exposure).
+_EXPOSURE_REF_TYPES = frozenset(
+    {'nirspec_spectrum_exposure', 'nirspec_rate'} | set(exposure_types()))
+
+
 def _exposure_ref_for(product_type: str, filename: str) -> str | None:
     """Stable per-exposure reference for exposure-level intermediates (epic #210/#261).
 
@@ -117,7 +124,7 @@ def _exposure_ref_for(product_type: str, filename: str) -> str | None:
     contract (one current object per product/exposure). None for non-exposure products
     (their exposure_ref stays NULL; NULLs are distinct, so finals never collide).
     """
-    if product_type in ('nirspec_spectrum_exposure', 'nircam_exposure', 'nirspec_rate') and filename.endswith('.fits'):
+    if product_type in _EXPOSURE_REF_TYPES and filename.endswith('.fits'):
         return filename[: -len('.fits')]
     return None
 
@@ -350,9 +357,11 @@ def set_active_deployment(client, keys: list[str], deployment_id: int) -> int:
     return len(keys)
 
 
-def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str]) -> int:
+def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str], *,
+                                    product_type: str = 'nircam_align_catalog') -> int:
     """Mark a field's live alignment catalog copies outside *keep_keys* as
-    superseded; returns how many.
+    superseded; returns how many. *product_type* is one instrument's
+    ``<instrument>_align_catalog``: another instrument's copies are not touched.
 
     A copy is named by its content (``astrom_cat_<sha12>_<name>``), so a field
     re-aligned to another catalog registers a new key and the old row would
@@ -362,7 +371,7 @@ def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str]) -> 
     """
     resp = (client.table('storage_objects')
             .select('id, storage_key')
-            .eq('field', field).eq('product_type', 'nircam_align_catalog')
+            .eq('field', field).eq('product_type', product_type)
             .eq('root', 'live').eq('status', 'active')
             .execute())
     stale = [r['id'] for r in (resp.data or []) if r['storage_key'] not in keep_keys]
@@ -553,7 +562,7 @@ def compute_reconcile(
     identity**, reporting the original keys.
 
     ``live_pointers`` = the union of denormalized DB storage keys
-    (spectra.fits_path, nircam_images.file_path, nircam_exposures png paths) — all
+    (spectra.fits_path, mosaics.file_path, exposures png paths) — all
     LEGACY. ``registry_keys`` = storage_objects.storage_key (CANONICAL for objects
     A1 migrated to OSN; LEGACY for the rest). ``bucket_keys`` = actual object keys
     from a bucket LIST (optional; when None, dangling/orphan detection is skipped —
@@ -613,7 +622,7 @@ def _iter_rows(client, table: str, columns: str, *, order_by: str = 'id',
     scan under-covers a large table (and the gap varies run-to-run). That under-
     coverage is why a backfill over ~50k spectra registered only a partial, shifting
     subset. Ordering by a unique key (the PK ``id`` on every table this is used on:
-    spectra / nircam_images / nircam_exposures / storage_objects) makes the scan
+    spectra / mosaics / exposures / storage_objects) makes the scan
     complete and repeatable.
 
     Since perf T2-F (#511) the walk is a *keyset* on ``order_by`` — each page
@@ -652,17 +661,17 @@ def _iter_rows(client, table: str, columns: str, *, order_by: str = 'id',
 def live_pointers(client) -> dict[str, list[str]]:
     """Collect the live denormalized storage pointers, grouped by source table."""
     spectra = [r['fits_path'] for r in _iter_rows(client, 'spectra', 'fits_path') if r.get('fits_path')]
-    nircam_images = [r['file_path'] for r in _iter_rows(client, 'nircam_images', 'file_path') if r.get('file_path')]
-    nircam_exposures: list[str] = []
-    for r in _iter_rows(client, 'nircam_exposures', 'png_path, full_png_path'):
+    mosaics = [r['file_path'] for r in _iter_rows(client, 'mosaics', 'file_path') if r.get('file_path')]
+    exposures: list[str] = []
+    for r in _iter_rows(client, 'exposures', 'png_path, full_png_path'):
         if r.get('png_path'):
-            nircam_exposures.append(r['png_path'])
+            exposures.append(r['png_path'])
         if r.get('full_png_path'):
-            nircam_exposures.append(r['full_png_path'])
+            exposures.append(r['full_png_path'])
     return {
         'spectra': spectra,
-        'nircam_images': nircam_images,
-        'nircam_exposures': nircam_exposures,
+        'mosaics': mosaics,
+        'exposures': exposures,
     }
 
 
@@ -827,7 +836,7 @@ def cloud_reconcile_report(config: dict, client, *, include_buckets: bool = True
     the report (coverage is still checked).
     """
     pointers = live_pointers(client)
-    live = pointers['spectra'] + pointers['nircam_images'] + pointers['nircam_exposures']
+    live = pointers['spectra'] + pointers['mosaics'] + pointers['exposures']
     reg_keys = registry_keys(client)
 
     base = compute_reconcile(live, reg_keys, None)

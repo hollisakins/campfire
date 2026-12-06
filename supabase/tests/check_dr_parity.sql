@@ -21,7 +21,7 @@ DECLARE
     ['lines',          'dr_lines',   ''],
     ['catalog_matches',       'dr_catalog_matches',       ''],
     ['photometry', 'dr_photometry', ''],
-    ['nircam_images',           'dr_nircam_images',    ''],
+    ['mosaics',           'dr_mosaics',    ''],
     ['fields',                  'dr_fields',           ''],
     ['mv_filter_options',       'dr_filter_options',   '']
   ];
@@ -110,7 +110,7 @@ BEGIN
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || frozen)::regclass) THEN
       RAISE EXCEPTION 'parity: % has RLS disabled', frozen;
     END IF;
-    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') AND frozen NOT IN ('dr_nircam_images', 'dr_fields', 'dr_manifest') THEN
+    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') AND frozen NOT IN ('dr_mosaics', 'dr_fields', 'dr_manifest') THEN
       RAISE EXCEPTION 'parity: anon can read %', frozen;
     END IF;
     IF NOT has_table_privilege('authenticated', 'public.' || frozen, 'SELECT')

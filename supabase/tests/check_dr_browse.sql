@@ -285,12 +285,12 @@ DECLARE
   usr uuid := (SELECT id FROM auth.users WHERE email = 'user@campfire.dev');
   adm uuid := (SELECT id FROM auth.users WHERE email = 'admin@campfire.dev');
   -- the seeded field release (a NIRCam release is one field)
-  ftag text := (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1);
+  ftag text := (SELECT r.tag FROM dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published' ORDER BY r.published_at DESC LIMIT 1);
   fld text := (SELECT r.field FROM dr_releases r WHERE r.tag = ftag);
   k text := 'data/products/nircam/zzz/layout/zzz_layout_live.png';
   q1 text; q2 text; got text;
 BEGIN
-  IF ftag IS NULL OR NOT EXISTS (SELECT 1 FROM dr_nircam_images ni WHERE ni.tag = ftag) THEN
+  IF ftag IS NULL OR NOT EXISTS (SELECT 1 FROM dr_mosaics ni WHERE ni.tag = ftag) THEN
     RAISE EXCEPTION 'seed: no published NIRCam field release with frozen mosaics';
   END IF;
   IF EXISTS (SELECT 1 FROM storage_objects so WHERE so.product_type = 'nircam_layout' AND so.field = fld AND so.status = 'active') THEN
@@ -393,12 +393,12 @@ BEGIN
   -- NIRCam: admins see draft mosaics live (RLS hides them from readers) and
   -- a release holds published mosaics only, so the seed's draft images are
   -- dropped for the comparison (rolled back with the transaction)
-  DELETE FROM nircam_images WHERE deploy_status <> 'published';
+  DELETE FROM mosaics WHERE deploy_status <> 'published';
   PERFORM pg_temp.zzz_same('nircam fields', 'SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_nircam_fields() r)::text',
-                           p_tag => (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1));
+                           p_tag => (SELECT r.tag FROM dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published' ORDER BY r.published_at DESC LIMIT 1));
   PERFORM pg_temp.zzz_same('nircam field summary', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_nircam_field_summary(%L) r)::text',
-                                                          (SELECT r.field FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1)),
-                           p_tag => (SELECT r.tag FROM dr_releases r WHERE r.scope = 'nircam' AND r.state = 'published' ORDER BY r.tag LIMIT 1));
+                                                          (SELECT r.field FROM dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published' ORDER BY r.published_at DESC LIMIT 1)),
+                           p_tag => (SELECT r.tag FROM dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published' ORDER BY r.published_at DESC LIMIT 1));
   PERFORM pg_temp.zzz_same('csv objects', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_csv_export_objects(p_program_slugs => %s, p_page_size => 50) r)::text', aps));
   PERFORM pg_temp.zzz_same('csv spectra', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_csv_export_spectra(p_program_slugs => %s, p_page_size => 50) r)::text', aps));
   PERFORM pg_temp.zzz_same('observation manifest', format('SELECT (SELECT jsonb_agg(to_jsonb(r)) FROM public.get_observation_manifest(%L, %s, false) r)::text', obs, aps));

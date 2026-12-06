@@ -53,7 +53,13 @@ END $$;
 --   B: mosaic 2, named by this release AND zzz-other    -> stays (zzz-other)
 --   C: a layout figure of this release (not a mosaic)   -> stays (this release)
 CREATE TEMP TABLE zzz_r AS
-SELECT tag, field FROM dr_releases WHERE scope = 'nircam' AND state = 'published' ORDER BY tag LIMIT 1;
+SELECT tag, field FROM dr_releases WHERE scope = 'imaging' AND state = 'published' ORDER BY tag LIMIT 1;
+
+-- The seed holds later releases of the same field with the same mosaics. This
+-- guard is about one release and the others it builds itself (zzz-other,
+-- zzz-frozen), so the seed's later ones give up their file lists here.
+DELETE FROM dr_manifest m USING dr_releases o, zzz_r r
+ WHERE m.tag = o.tag AND o.scope = 'imaging' AND o.field = r.field AND o.tag <> r.tag;
 
 CREATE TEMP TABLE zzz_m AS
 SELECT m.storage_key, m.content_hash, m.backend, m.bucket, m.size_bytes,
@@ -96,13 +102,13 @@ BEGIN
 
   -- another published release of the field holding mosaic 2's bytes
   INSERT INTO dr_releases (tag, state, components, scope, field, version_label, frozen_at, published_at)
-  VALUES ('zzz-other', 'published', jsonb_build_array('nircam/' || v_field), 'nircam', v_field, 'v9.9', now(), now());
+  VALUES ('zzz-other', 'published', jsonb_build_array('nircam/' || v_field), 'imaging', v_field, 'v9.9', now(), now());
   INSERT INTO dr_manifest (tag, storage_key, component, field, product_type, backend, bucket, content_hash, size_bytes, byte_state, archive_key)
   VALUES ('zzz-other', m2.storage_key, 'nircam/' || v_field, v_field, 'nircam_mosaic', m2.backend, m2.bucket,
           m2.content_hash, m2.size_bytes, 'copied', kb);
   -- and an unpublished one
   INSERT INTO dr_releases (tag, state, components, scope, field, version_label, frozen_at)
-  VALUES ('zzz-frozen', 'frozen', jsonb_build_array('nircam/' || v_field), 'nircam', v_field, 'v9.8', now());
+  VALUES ('zzz-frozen', 'frozen', jsonb_build_array('nircam/' || v_field), 'imaging', v_field, 'v9.8', now());
 
   INSERT INTO storage_objects (backend, bucket, storage_key, root, status, content_hash, size_bytes, content_type,
                                product_type, field, archived_from_key, archived_at)
@@ -122,7 +128,8 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   SELECT tag INTO v_tag FROM zzz_r;
   SELECT key INTO ka FROM zzz_keys WHERE name = 'A';
-  IF dr_retired_product_types() <> ARRAY['nircam_mosaic', 'nircam_expmap'] THEN
+  IF EXISTS (SELECT 1 FROM unnest(dr_retired_product_types()) t WHERE t !~ '^(nircam|miri|acswfc|wfc3ir)_(mosaic|expmap)$')
+     OR cardinality(dr_retired_product_types()) <> 8 THEN
     RAISE EXCEPTION 'dr_retired_product_types changed: % (the design retires mosaics and exposure maps only)', dr_retired_product_types();
   END IF;
   refs := archive_object_references(ka, NULL, NULL);
@@ -247,7 +254,7 @@ BEGIN
   res := pg_temp.zzz_try(format('SELECT count(*)::text FROM dr_purge_archive_plan(%L)', v_tag));
   IF res NOT LIKE 'ERR:%retired%' THEN RAISE EXCEPTION 'the purge plan must be refused: %', res; END IF;
   res := pg_temp.zzz_try(format('SELECT dr_enqueue_freeze(%L, %L::jsonb, NULL, true)::text', v_tag,
-                                jsonb_build_array('nircam/' || v_field)::text));
+                                jsonb_build_array('imaging/' || v_field)::text));
   IF res NOT LIKE 'ERR:%retired%' THEN RAISE EXCEPTION 're-freeze must be refused: %', res; END IF;
   -- the words stay editable: a retired release keeps its record, and that
   -- record can still be corrected
@@ -273,7 +280,7 @@ BEGIN
   IF res IS DISTINCT FROM 'retired' THEN RAISE EXCEPTION 'a signed-in reader should see the retired release: %', res; END IF;
   res := pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM dr_manifest WHERE tag = %L', v_tag));
   IF res::int < 3 THEN RAISE EXCEPTION 'a signed-in reader should see its file list: %', res; END IF;
-  res := pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM dr_nircam_images WHERE tag = %L', v_tag));
+  res := pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM dr_mosaics WHERE tag = %L', v_tag));
   IF res::int < 1 THEN RAISE EXCEPTION 'a signed-in reader should see its mosaic index: %', res; END IF;
   res := pg_temp.zzz_as('authenticated', usr, $q$SELECT count(*)::text FROM dr_releases WHERE tag = 'zzz-frozen'$q$);
   IF res <> '0' THEN RAISE EXCEPTION 'an unpublished release must stay hidden: %', res; END IF;

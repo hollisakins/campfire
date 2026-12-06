@@ -1,5 +1,5 @@
 """
-In-memory CFP_* status cache for the NIRCam orchestrator.
+In-memory CFP_* status cache for the imaging orchestrators.
 
 Built once at the top of ``run_process`` / ``run_combine`` / ``run_step``
 by scanning the primary header of every canonical exposure file. Steps
@@ -26,8 +26,9 @@ from astropy.io import fits
 from campfire_pipeline.common import cfp
 
 
-def _read(path):
-    """``(CFP keys present, {CFP key: config hash})`` from *path*'s header.
+def _read(path, keys):
+    """``(CFP keys present, {CFP key: config hash})`` from *path*'s header,
+    for the chain *keys*.
 
     A missing, corrupt or unreadable file reads as no keys present, so the
     step itself can decide to fail loudly instead of being silently skipped.
@@ -37,8 +38,8 @@ def _read(path):
     try:
         with fits.open(path, memmap=False) as hdul:
             hdr = hdul[0].header
-            return ({k for k in cfp.CFP_KEYS if k in hdr},
-                    cfp.get_hashes(hdr))
+            return ({k for k in keys if k in hdr},
+                    {k: v for k, v in cfp.get_hashes(hdr).items() if k in keys})
     except (OSError, IOError):
         return set(), {}
 
@@ -46,17 +47,25 @@ def _read(path):
 class StepStatus:
     """A path → set-of-CFP-keys snapshot, plus optional in-memory updates."""
 
-    def __init__(self, present=None):
+    def __init__(self, present=None, keys=None):
         self._present = dict(present) if present else {}
+        # The chain this snapshot tracks: NIRCam's unless another imaging
+        # instrument passes its own (``cfp.MIRI.keys``).
+        self._keys = list(keys) if keys is not None else cfp.CFP_KEYS
         self._hashes = {}
 
     @classmethod
-    def scan(cls, paths):
+    def scan(cls, paths, keys=None):
         """Read primary headers once and record which CFP keys are present."""
-        status = cls()
+        status = cls(keys=keys)
         for p in paths:
-            status._present[p], status._hashes[p] = _read(p)
+            status._present[p], status._hashes[p] = _read(p, status._keys)
         return status
+
+    @property
+    def keys(self):
+        """The CFP key chain this snapshot tracks, in step order."""
+        return list(self._keys)
 
     def has(self, path, key):
         """True if ``key`` is recorded on ``path``.
@@ -64,13 +73,14 @@ class StepStatus:
         Falls back to a live FITS read for paths not seen during the
         initial scan (e.g. files written between scan and the check).
         """
-        if key not in cfp.CFP_KEYS:
+        if key not in self._keys:
             raise ValueError(f"Unknown CFP key: {key}")
         if path in self._present:
             return key in self._present[path]
         if not os.path.exists(path):
             return False
-        return cfp.has_step(path, key)
+        with fits.open(path, memmap=False) as hdul:
+            return key in hdul[0].header
 
     def hash(self, path, key):
         """The config hash recorded for ``key`` on ``path``, or None.
@@ -78,10 +88,10 @@ class StepStatus:
         None means the step's card carries no hash: the exposure was processed
         before config hashes existed, or the step has not run.
         """
-        if key not in cfp.CFP_KEYS:
+        if key not in self._keys:
             raise ValueError(f"Unknown CFP key: {key}")
         if path not in self._hashes:
-            self._hashes[path] = _read(path)[1]
+            self._hashes[path] = _read(path, self._keys)[1]
         return self._hashes[path].get(key)
 
     def mark(self, path, key):
@@ -110,7 +120,7 @@ class StepStatus:
         for p in paths:
             if p in self._present:
                 continue
-            self._present[p], self._hashes[p] = _read(p)
+            self._present[p], self._hashes[p] = _read(p, self._keys)
 
     def load_flags(self, paths, flags_dir):
         """Take the combine stamps (``CFP_BPIX`` / ``CFP_OUT``) of ``paths``

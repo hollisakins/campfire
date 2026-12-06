@@ -6,13 +6,16 @@ import { NextResponse } from 'next/server';
  * Returns the minimum recommended Python client version.
  * No authentication required. Heavily cached.
  *
- * Bump `latest` when a new client release is tagged.
- * Bump `minimum` when older clients will break (e.g., API changes).
+ * `latest` is written by `scripts/release-pr.sh --client X.Y.Z` (with
+ * python/campfire/_version.py); don't bump it in a PR. Client history is in
+ * python/CHANGELOG.md.
+ * Bump `minimum` in the PR that breaks older clients (e.g., API changes), to
+ * the version the release will give that change.
  *
  * 0.5.0 (perf T2-F, #511): the /api/v1/sync/* endpoints refuse offset
  * pagination, so every client that predates the keyset sync walk (#103) is
- * below the floor. Kept in step with SYNC_CLIENT_FLOOR in
- * lib/api-sync-pagination.ts.
+ * below the floor (SYNC_CLIENT_FLOOR in lib/api-sync-pagination.ts, which
+ * those endpoints enforce).
  *
  * 0.6.0 (latest only): a first-time sync bootstraps from the nightly
  * catalog snapshot (/api/v1/sync/snapshot) instead of walking every stream.
@@ -30,11 +33,16 @@ import { NextResponse } from 'next/server';
  * 0.8.0 (latest only): `campfire pull` / `push` take a modality first
  * (`spec` / `im`) with `--products`, `--instrument` and `--tile`; the old flag
  * syntax is answered with the new command. CLI only: no API change, no floor bump.
+ * 1.0.0 (floor): the imaging tables are `exposures` and `mosaics`, with an
+ * instrument in their row identity, and a field deployment records its
+ * instrument. A client from before cannot deploy a field or sync review
+ * state (it names the old tables), so the floor moves with the rename. The
+ * sync endpoints themselves did not change: SYNC_CLIENT_FLOOR stays 0.5.0.
  */
 export async function GET() {
   const response = NextResponse.json({
     latest: '0.8.0',
-    minimum: '0.5.0',
+    minimum: '1.0.0',
   });
 
   // Cache for 1 hour — version changes are infrequent

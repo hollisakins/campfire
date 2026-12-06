@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import type { FieldLiveChange, FieldRelease } from '@/lib/server/field-releases';
 import { releaseReadable } from '@/lib/dr-releases';
+import { imagingInstrumentLabel } from '@/lib/imaging-instruments';
 import { formatUpdateDate } from '@/lib/updates/format';
 
 /**
@@ -45,9 +46,12 @@ const LIVE_SHOWN = 3;
  */
 export function FieldLiveChanges({ changes, since }: { changes: FieldLiveChange[]; since: string | null }) {
   if (changes.length === 0) return null;
+  // The instrument is named only when the entries span more than one.
+  const several = new Set(changes.map((c) => c.instrument ?? 'nircam')).size > 1;
   const line = (c: FieldLiveChange) => (
     <li key={c.id} className="flex flex-wrap items-baseline gap-x-3">
       <span className="text-text-tertiary tabular-nums">{formatUpdateDate(c.at)}</span>
+      {several && <span className="text-text-tertiary">{imagingInstrumentLabel(c.instrument ?? 'nircam')}</span>}
       <span className="whitespace-pre-line text-text-secondary">{c.text}</span>
     </li>
   );

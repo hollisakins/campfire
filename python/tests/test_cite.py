@@ -161,7 +161,7 @@ def test_cite_command_asks_the_server_when_the_release_is_not_pulled(tmp_path, m
 def test_a_release_is_cited_by_its_scope_and_version_never_a_bare_version():
     from campfire.cite import cite_name, cite_sentence
     nirspec = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'version_label': 'v1.0', 'doi': '10.1/x'}
-    field = {'tag': 'goods-n-v1.3', 'scope': 'nircam', 'field': 'goods-n', 'version_label': 'v1.3'}
+    field = {'tag': 'goods-n-v1.3', 'scope': 'imaging', 'field': 'goods-n', 'version_label': 'v1.3'}
     assert cite_name(nirspec) == 'NIRSpec data release v1.0'
     assert cite_name(field) == 'GOODS-N imaging v1.3'
     assert cite_sentence(nirspec) == 'CAMPFIRE NIRSpec data release v1.0 (n.d.). doi:10.1/x'

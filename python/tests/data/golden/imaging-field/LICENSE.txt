@@ -1,4 +1,4 @@
-NIRCam / A2744: Release v0.1
+A2744 imaging: Release v0.1
 
 The data of this release (its tables and data files) are licensed under the
 Creative Commons Attribution 4.0 International license (CC BY 4.0):

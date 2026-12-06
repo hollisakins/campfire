@@ -1,5 +1,5 @@
 #!/bin/sh
-# NIRCam / A2744: Release v0.1: download the products of the release.
+# A2744 imaging: Release v0.1: download the products of the release.
 #
 #     sh download.sh                         every file
 #     sh download.sh 'nirspec/ceers1/*'      the files whose path matches (shell pattern)

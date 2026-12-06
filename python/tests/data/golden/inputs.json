@@ -1,11 +1,133 @@
 {
  "imaging-field": {
   "objects": {
-   "public/200bd5bfcb65bf457a84d59bd3f5ea7d13ec314511abe818cd9e24fcd59df415/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json": "{\"schema\": 3, \"field\": \"a2744\", \"filter\": \"f200w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:1d0da4c6f4aa06077349f9aba01b030f34f209573cef5332875c62fb3af97cdf\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:6d8775185722996ff19b587d0d4f7a630bc41d4139100a73a66cb8428e9b1b84\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d089ed6294a9cd6f810624e446388e7c66b4aa70daf54d9a8675e2304bcb3269\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:db3a3f35e5233675aa92c8470351d2fd85afd4c05e6a51f2ed03c7f53157925d\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:b4d928b0cc1afe19c530aca62a893e4ce598b949a0e08be49d24c682ad85a2b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:38b8e92354de380b9ec627823ab66597a2bfe278292123e59d409ba69ccde1b2\", \"size\": 1, \"mtime_ns\": 1}]}\n",
-   "public/6adc0efe3597773a2b8fb4a9ad619ec27df775a2d7913ebbfca1fc5a1fb18c75/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json": "{\"schema\": 3, \"field\": \"a2744\", \"filter\": \"f277w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:61290d858e6c5979b85f6e4979310b56befd9178b0ca40d01c6107c69f7f3716\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:a273a3c5fa13406754e486a819fac9657ed0fda21bbad59a323ba49581afbe03\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d4577de24536cc8c6389aa32306b2f07f67a1aed28b6318ef7932bc5e134a7f8\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:3d14af9c00193019a75fd87806f81211c325c6f7c58caaab69edbb412bc355b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:253c59568aae18adb23bfc6d753c335b2728dbca8b5d165a9272bea66e8cd54e\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:55832dcc04c9e059e0ea836ad9a5cc7bf63ad7d979dbb40a5e7dc85231e76012\", \"size\": 1, \"mtime_ns\": 1}]}\n"
+   "public/b9b59cb14811872ceed95607b39a7cf0112a62ab5392320d52c5460336849adc/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f277w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:61290d858e6c5979b85f6e4979310b56befd9178b0ca40d01c6107c69f7f3716\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:a273a3c5fa13406754e486a819fac9657ed0fda21bbad59a323ba49581afbe03\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d4577de24536cc8c6389aa32306b2f07f67a1aed28b6318ef7932bc5e134a7f8\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:3d14af9c00193019a75fd87806f81211c325c6f7c58caaab69edbb412bc355b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:253c59568aae18adb23bfc6d753c335b2728dbca8b5d165a9272bea66e8cd54e\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:55832dcc04c9e059e0ea836ad9a5cc7bf63ad7d979dbb40a5e7dc85231e76012\", \"size\": 1, \"mtime_ns\": 1}]}",
+   "public/cf75de352683c24c880be906436e0b0efdfef76d43d94d306b50e67d2c32dfb6/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f200w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:1d0da4c6f4aa06077349f9aba01b030f34f209573cef5332875c62fb3af97cdf\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:6d8775185722996ff19b587d0d4f7a630bc41d4139100a73a66cb8428e9b1b84\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d089ed6294a9cd6f810624e446388e7c66b4aa70daf54d9a8675e2304bcb3269\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:db3a3f35e5233675aa92c8470351d2fd85afd4c05e6a51f2ed03c7f53157925d\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:b4d928b0cc1afe19c530aca62a893e4ce598b949a0e08be49d24c682ad85a2b9\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561002001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561002001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-02\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:38b8e92354de380b9ec627823ab66597a2bfe278292123e59d409ba69ccde1b2\", \"size\": 1, \"mtime_ns\": 1}]}",
+   "public/dc3ecaa1a6ac6b8e5c6fcbc683ee17f0d0a40e78c5fc5bba499a62b9f29cf639/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json": "{\"schema\": 2, \"instrument\": \"miri\", \"field\": \"a2744\", \"filter\": \"f770w\", \"tile\": \"full\", \"pixel_scale\": \"60mas\", \"epoch\": \"\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561003001_02101_00001_mirimage_crf.fits\", \"visit\": \"jw02561003001\", \"detector\": \"mirimage\", \"date_obs\": \"2022-11-03\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:9408cefb126cd30c9587342bbee3dc7477e2e7a93b358d0d68d64d6e145fd60e\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561003001_02101_00002_mirimage_crf.fits\", \"visit\": \"jw02561003001\", \"detector\": \"mirimage\", \"date_obs\": \"2022-11-03\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:eeb2edcb20d35e0c704bd8bd76a1956354b8bc89be29d271862185b6bb1a03f2\", \"size\": 1, \"mtime_ns\": 1}]}",
+   "public/e41cea568561226e06f1b7b0991fe4113e7b6362d6e45e74d1c507bf56b6ae67/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json": "{\"schema\": 2, \"instrument\": \"nircam\", \"field\": \"a2744\", \"filter\": \"f200w\", \"tile\": \"full\", \"pixel_scale\": \"30mas\", \"epoch\": \"2022nov\", \"pipeline_version\": \"2.3.0\", \"inputs\": [{\"filename\": \"jw02561001001_02101_00001_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:1d0da4c6f4aa06077349f9aba01b030f34f209573cef5332875c62fb3af97cdf\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00002_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:6d8775185722996ff19b587d0d4f7a630bc41d4139100a73a66cb8428e9b1b84\", \"size\": 1, \"mtime_ns\": 1}, {\"filename\": \"jw02561001001_02101_00003_nrcalong_crf.fits\", \"visit\": \"jw02561001001\", \"detector\": \"nrcalong\", \"date_obs\": \"2022-11-01\", \"program\": \"02561\", \"cal_ver\": \"1.14.0\", \"crds_ctx\": \"jwst_1210.pmap\", \"file_hash\": \"sha256:d089ed6294a9cd6f810624e446388e7c66b4aa70daf54d9a8675e2304bcb3269\", \"size\": 1, \"mtime_ns\": 1}], \"alias_of\": \"mosaic_nircam_f200w_a2744_30mas_full\"}"
   },
   "streams": {
    "manifest": [
+    {
+     "archive_key": "public/290fe3b3f4d967cf3a9bdb6300642edf612ec78d1aebb5d4980dd38baafa22be/products/miri/a2744/f770w/expmap_a2744_f770w.png",
+     "backend": "osn",
+     "bucket": "data",
+     "byte_state": "copied",
+     "component": "miri/a2744",
+     "content_hash": "sha256:290fe3b3f4d967cf3a9bdb6300642edf612ec78d1aebb5d4980dd38baafa22be",
+     "delivered_hash": null,
+     "delivered_size_bytes": null,
+     "field": "a2744",
+     "product_type": "miri_expmap_plot",
+     "program_slug": null,
+     "science_hash": null,
+     "size_bytes": 220,
+     "spectrum_id": null,
+     "stamped_hash": null,
+     "storage_key": "data/products/miri/a2744/f770w/expmap_a2744_f770w.png"
+    },
+    {
+     "archive_key": "public/c36178f43651dd3e1917b43f0f76687982c2b49a27c8307158122d6110d95cc1/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_err.fits.gz",
+     "backend": "osn",
+     "bucket": "data",
+     "byte_state": "copied",
+     "component": "miri/a2744",
+     "content_hash": "sha256:c36178f43651dd3e1917b43f0f76687982c2b49a27c8307158122d6110d95cc1",
+     "delivered_hash": "sha256:05e10ff9fb33919bde0d0010386c5e1ec970600c778b1a14ef55fd720998b223",
+     "delivered_size_bytes": 8800,
+     "field": "a2744",
+     "product_type": "miri_mosaic",
+     "program_slug": null,
+     "science_hash": null,
+     "size_bytes": 14400,
+     "spectrum_id": null,
+     "stamped_hash": null,
+     "storage_key": "data/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_err.fits.gz",
+     "mosaics": [
+      {
+       "instrument": "miri",
+       "tile": "full",
+       "filter": "f770w",
+       "pixel_scale": "60mas",
+       "extension": "err",
+       "epoch": null
+      }
+     ]
+    },
+    {
+     "archive_key": "public/dc3ecaa1a6ac6b8e5c6fcbc683ee17f0d0a40e78c5fc5bba499a62b9f29cf639/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json",
+     "backend": "osn",
+     "bucket": "data",
+     "byte_state": "copied",
+     "component": "miri/a2744",
+     "content_hash": "sha256:dc3ecaa1a6ac6b8e5c6fcbc683ee17f0d0a40e78c5fc5bba499a62b9f29cf639",
+     "delivered_hash": null,
+     "delivered_size_bytes": null,
+     "field": "a2744",
+     "product_type": "miri_mosaic_manifest",
+     "program_slug": null,
+     "science_hash": null,
+     "size_bytes": 810,
+     "spectrum_id": null,
+     "stamped_hash": null,
+     "storage_key": "data/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json"
+    },
+    {
+     "archive_key": "public/cca32d4cb438553ead9f770728865a5ed3cc459bcc38c7112efa64270e2287e6/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_sci.fits.gz",
+     "backend": "osn",
+     "bucket": "data",
+     "byte_state": "copied",
+     "component": "miri/a2744",
+     "content_hash": "sha256:cca32d4cb438553ead9f770728865a5ed3cc459bcc38c7112efa64270e2287e6",
+     "delivered_hash": "sha256:1409bf0c4c829634dc3a3fd8ae42bc532f00ed20985598ae589b196cc34be8ab",
+     "delivered_size_bytes": 8800,
+     "field": "a2744",
+     "product_type": "miri_mosaic",
+     "program_slug": null,
+     "science_hash": null,
+     "size_bytes": 14400,
+     "spectrum_id": null,
+     "stamped_hash": null,
+     "storage_key": "data/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_sci.fits.gz",
+     "mosaics": [
+      {
+       "instrument": "miri",
+       "tile": "full",
+       "filter": "f770w",
+       "pixel_scale": "60mas",
+       "extension": "sci",
+       "epoch": null
+      }
+     ]
+    },
+    {
+     "archive_key": "public/e4af97fa48f53feb2391ca35a3734799aef5e4ebff352edf6d58152ec5f2fe26/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_wht.fits.gz",
+     "backend": "osn",
+     "bucket": "data",
+     "byte_state": "copied",
+     "component": "miri/a2744",
+     "content_hash": "sha256:e4af97fa48f53feb2391ca35a3734799aef5e4ebff352edf6d58152ec5f2fe26",
+     "delivered_hash": "sha256:f6adadfc67e818d4bb6ce21eec3ad5399dd0744e58f29069a9027226866c2a93",
+     "delivered_size_bytes": 8800,
+     "field": "a2744",
+     "product_type": "miri_mosaic",
+     "program_slug": null,
+     "science_hash": null,
+     "size_bytes": 14400,
+     "spectrum_id": null,
+     "stamped_hash": null,
+     "storage_key": "data/products/miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_wht.fits.gz",
+     "mosaics": [
+      {
+       "instrument": "miri",
+       "tile": "full",
+       "filter": "f770w",
+       "pixel_scale": "60mas",
+       "extension": "wht",
+       "epoch": null
+      }
+     ]
+    },
     {
      "archive_key": "public/43d3245d5cce4b48ff3fb4ff742564c6e901239263eb31eecb7436c6eaf019ea/products/nircam/a2744/a2744_layout.png",
      "backend": "osn",
@@ -43,6 +165,24 @@
      "storage_key": "data/products/nircam/a2744/f200w/expmap_a2744_f200w.png"
     },
     {
+     "archive_key": "public/e41cea568561226e06f1b7b0991fe4113e7b6362d6e45e74d1c507bf56b6ae67/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json",
+     "backend": "osn",
+     "bucket": "data",
+     "byte_state": "copied",
+     "component": "nircam/a2744",
+     "content_hash": "sha256:e41cea568561226e06f1b7b0991fe4113e7b6362d6e45e74d1c507bf56b6ae67",
+     "delivered_hash": null,
+     "delivered_size_bytes": null,
+     "field": "a2744",
+     "product_type": "nircam_mosaic_manifest",
+     "program_slug": null,
+     "science_hash": null,
+     "size_bytes": 1193,
+     "spectrum_id": null,
+     "stamped_hash": null,
+     "storage_key": "data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json"
+    },
+    {
      "archive_key": "public/a8034c95348ac4c1cd01f545643695e66ad2d7de1d55b9a28e8b8cc3f0c352fd/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_err.fits.gz",
      "backend": "osn",
      "bucket": "data",
@@ -51,11 +191,7 @@
      "content_hash": "sha256:a8034c95348ac4c1cd01f545643695e66ad2d7de1d55b9a28e8b8cc3f0c352fd",
      "delivered_hash": "sha256:b305c39e11a1c5259741ef847e9db3977036cc8b977b15ae11cb1e4595769a84",
      "delivered_size_bytes": 8774,
-     "epoch": "",
-     "extension": "err",
      "field": "a2744",
-     "filter": "f200w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -63,22 +199,39 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_err.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "err",
+       "epoch": null
+      },
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "err",
+       "epoch": "2022nov"
+      }
+     ]
     },
     {
-     "archive_key": "public/200bd5bfcb65bf457a84d59bd3f5ea7d13ec314511abe818cd9e24fcd59df415/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json",
+     "archive_key": "public/cf75de352683c24c880be906436e0b0efdfef76d43d94d306b50e67d2c32dfb6/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json",
      "backend": "osn",
      "bucket": "data",
      "byte_state": "copied",
      "component": "nircam/a2744",
-     "content_hash": "sha256:200bd5bfcb65bf457a84d59bd3f5ea7d13ec314511abe818cd9e24fcd59df415",
+     "content_hash": "sha256:cf75de352683c24c880be906436e0b0efdfef76d43d94d306b50e67d2c32dfb6",
      "delivered_hash": null,
      "delivered_size_bytes": null,
      "field": "a2744",
      "product_type": "nircam_mosaic_manifest",
      "program_slug": null,
      "science_hash": null,
-     "size_bytes": 2077,
+     "size_bytes": 2100,
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json"
@@ -92,11 +245,7 @@
      "content_hash": "sha256:f71affad9c239935560fff0802f2f8df870956190a1b6d6443acaa79b131bada",
      "delivered_hash": "sha256:3bc3b36e05f3ad264baec59d51daab2f6a984212da3121a929c2925a7dda23ee",
      "delivered_size_bytes": 8753,
-     "epoch": "",
-     "extension": "sci",
      "field": "a2744",
-     "filter": "f200w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -104,7 +253,24 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_sci.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "sci",
+       "epoch": null
+      },
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "sci",
+       "epoch": "2022nov"
+      }
+     ]
     },
     {
      "archive_key": "public/f0540365f94fe53f12c10e3ea9d41274a0f156b61e3c04299cdba4d89fd47b81/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_srcmask.fits.gz",
@@ -115,11 +281,7 @@
      "content_hash": "sha256:f0540365f94fe53f12c10e3ea9d41274a0f156b61e3c04299cdba4d89fd47b81",
      "delivered_hash": "sha256:725d50440a1d0180baab996452a6128f73beecc5bcaad0162edbc8fe00e5e5b5",
      "delivered_size_bytes": 8762,
-     "epoch": "",
-     "extension": "srcmask",
      "field": "a2744",
-     "filter": "f200w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -127,7 +289,24 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_srcmask.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "srcmask",
+       "epoch": null
+      },
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "srcmask",
+       "epoch": "2022nov"
+      }
+     ]
     },
     {
      "archive_key": "public/6869770fdfcceb7599521afb20fab241a67f2c1cbac3ee80687b7c2136cf3ac7/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_wht.fits.gz",
@@ -138,11 +317,7 @@
      "content_hash": "sha256:6869770fdfcceb7599521afb20fab241a67f2c1cbac3ee80687b7c2136cf3ac7",
      "delivered_hash": "sha256:b1f71162092cd50e34cbe311c93b7b02f7fb99968a5efb6116946ceae27340f0",
      "delivered_size_bytes": 8770,
-     "epoch": "",
-     "extension": "wht",
      "field": "a2744",
-     "filter": "f200w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -150,7 +325,24 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_wht.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "wht",
+       "epoch": null
+      },
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f200w",
+       "pixel_scale": "30mas",
+       "extension": "wht",
+       "epoch": "2022nov"
+      }
+     ]
     },
     {
      "archive_key": "public/b2dbb2a9d1f4c30449c8d5145cee1100bd15389ddfb2b0db5ec8b7c9feed8dbd/products/nircam/a2744/f277w/expmap_a2744_f277w.png",
@@ -179,11 +371,7 @@
      "content_hash": "sha256:edbd161cd6474904e5868551bb73f11c73bdf59da13f1e836242b968afb6e34e",
      "delivered_hash": "sha256:7c64030b0cdb1846db3531ab66635c7e6d6441a4e8eb53173a9109f4a90c4a91",
      "delivered_size_bytes": 8744,
-     "epoch": "",
-     "extension": "err",
      "field": "a2744",
-     "filter": "f277w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -191,22 +379,31 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_err.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f277w",
+       "pixel_scale": "30mas",
+       "extension": "err",
+       "epoch": null
+      }
+     ]
     },
     {
-     "archive_key": "public/6adc0efe3597773a2b8fb4a9ad619ec27df775a2d7913ebbfca1fc5a1fb18c75/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json",
+     "archive_key": "public/b9b59cb14811872ceed95607b39a7cf0112a62ab5392320d52c5460336849adc/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json",
      "backend": "osn",
      "bucket": "data",
      "byte_state": "copied",
      "component": "nircam/a2744",
-     "content_hash": "sha256:6adc0efe3597773a2b8fb4a9ad619ec27df775a2d7913ebbfca1fc5a1fb18c75",
+     "content_hash": "sha256:b9b59cb14811872ceed95607b39a7cf0112a62ab5392320d52c5460336849adc",
      "delivered_hash": null,
      "delivered_size_bytes": null,
      "field": "a2744",
      "product_type": "nircam_mosaic_manifest",
      "program_slug": null,
      "science_hash": null,
-     "size_bytes": 2077,
+     "size_bytes": 2100,
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json"
@@ -220,11 +417,7 @@
      "content_hash": "sha256:9e2f038040e327085055fd81ed1f0fdd34467196fab95a6d237f741771077a75",
      "delivered_hash": "sha256:49a6da6797a98bf131cf42d335732b674336762316f65a696877564a032cbfc9",
      "delivered_size_bytes": 8771,
-     "epoch": "",
-     "extension": "sci",
      "field": "a2744",
-     "filter": "f277w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -232,7 +425,16 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_sci.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f277w",
+       "pixel_scale": "30mas",
+       "extension": "sci",
+       "epoch": null
+      }
+     ]
     },
     {
      "archive_key": "public/e40627f6edb8ab386d29f4a3705cf907e60b8c136fbc10879eff4de69396af6a/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_srcmask.fits.gz",
@@ -243,11 +445,7 @@
      "content_hash": "sha256:e40627f6edb8ab386d29f4a3705cf907e60b8c136fbc10879eff4de69396af6a",
      "delivered_hash": "sha256:9084d92f29ff9633dda823e49aa6d60347b42a78d270e64828ab8fa4d7c11628",
      "delivered_size_bytes": 8780,
-     "epoch": "",
-     "extension": "srcmask",
      "field": "a2744",
-     "filter": "f277w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -255,7 +453,16 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_srcmask.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f277w",
+       "pixel_scale": "30mas",
+       "extension": "srcmask",
+       "epoch": null
+      }
+     ]
     },
     {
      "archive_key": "public/68fc8d1e043d2244d7facdf2e4e576e39b7f2d4f1085aab80a1a161e1808f0cd/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_wht.fits.gz",
@@ -266,11 +473,7 @@
      "content_hash": "sha256:68fc8d1e043d2244d7facdf2e4e576e39b7f2d4f1085aab80a1a161e1808f0cd",
      "delivered_hash": "sha256:835e671d165e76fb0a2ae4a434b2cbe54441f0f2bcfc3672dd9f69ec68cfb4ad",
      "delivered_size_bytes": 8764,
-     "epoch": "",
-     "extension": "wht",
      "field": "a2744",
-     "filter": "f277w",
-     "pixel_scale": "30mas",
      "product_type": "nircam_mosaic",
      "program_slug": null,
      "science_hash": null,
@@ -278,7 +481,16 @@
      "spectrum_id": null,
      "stamped_hash": null,
      "storage_key": "data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_wht.fits.gz",
-     "tile": "full"
+     "mosaics": [
+      {
+       "instrument": "nircam",
+       "tile": "full",
+       "filter": "f277w",
+       "pixel_scale": "30mas",
+       "extension": "wht",
+       "epoch": null
+      }
+     ]
     }
    ]
   }

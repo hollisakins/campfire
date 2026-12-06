@@ -10,10 +10,10 @@ import type { FilterOptions } from './filter-params';
 import { trackDownload } from './download-tracking';
 import { createClient } from '@/lib/supabase/server';
 import { paginateRpcKeyset } from '@/lib/supabase/paginate';
-import { buildFilterParams } from './filter-params';
-import { activeBandsOf, activeLinesOf, measurementColumnParams, needsTreePath, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
+import { activeBandsOf, activeLinesOf, distanceReferenceOf, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
 import { measurementSort } from './spectra-types';
-import { matchFilterIds } from '@/lib/server/catalog-query';
+import { resolveSelection } from '@/lib/server/catalog-query';
+import { displayParams } from '@/lib/catalog-query/selection';
 import { DQ_FLAGS } from '@/lib/flags';
 import type { FlagDef } from '@/lib/flags';
 import { generateDownloadUrls } from '@/lib/r2';
@@ -22,6 +22,10 @@ import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
 import { releaseDownloadUrls, releaseVersionLabel, resolveReleaseMembers } from '@/lib/server/dr-files';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { imagingProductTypes } from '@/lib/imaging-instruments';
+
+// The exposure-map FITS of every imaging instrument (`<instrument>_expmap`).
+const EXPMAP_TYPES: string[] = imagingProductTypes('expmap');
 
 // Live files are not handed out under a release (P6c-1; the archived copies come in P6c-2).
 /**
@@ -181,33 +185,19 @@ export async function generateCSV(
       return { csv: null, error: 'No accessible programs' };
     }
 
-    filters = normalizeFilters(filters, rootOf(viewMode));
-    const rpcParams = buildFilterParams(filters, accessibleProgramSlugs, user.id);
+    const root = rootOf(viewMode);
+    filters = normalizeFilters(filters, root);
+    const selection = await resolveSelection(supabase, root, filters, accessibleProgramSlugs, user.id);
+    if (selection.error) return { csv: null, error: selection.error };
 
-    const includeDistance = filters.coordinate_search !== null;
-    // free conditions (phase 3b): the tree once, its ids to the export RPC
-    const treePath = needsTreePath(filters);
+    // the distance column, as in the table: measured from the position pill
+    // or the first cone condition
+    const includeDistance = distanceReferenceOf(filters, root) !== null;
 
     if (viewMode === 'objects') {
       // Objects mode: one row per sky-object (cross-program grouped position)
-      // Strip target-only params that the objects RPC doesn't accept
-      /* eslint-disable @typescript-eslint/no-unused-vars */
-      const {
-        p_observations: _obs,
-        p_dq_flags_include_any: _dq1, p_dq_flags_include_all: _dq2, p_dq_flags_exclude: _dq3,
-        ...objectsParams
-      } = rpcParams;
-      /* eslint-enable @typescript-eslint/no-unused-vars */
-
-      let treeObjectIds: number[] | null = null;
-      if (treePath) {
-        const matched = await matchFilterIds(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
-        if (matched.error) return { csv: null, error: matched.error };
-        treeObjectIds = matched.ids;
-      }
-
       const { data: rows, error: rpcError } = await paginateRpcKeyset<ObjectsCsvRow>(
-        supabase, 'get_csv_export_objects', { ...objectsParams, ...measurementColumnParams(filters, 'objects'), p_object_ids: treeObjectIds },
+        supabase, 'get_csv_export_objects', { ...selection.params, ...displayParams(filters, root), p_object_ids: selection.ids },
         { cursorParam: 'p_after_object_id', getCursor: r => r.object_id, maxRows: CSV_EXPORT_ROW_LIMIT },
       );
 
@@ -239,14 +229,8 @@ export async function generateCSV(
     }
 
     // Spectra mode: one row per spectrum (target_id, grating, filter).
-    let spectrumIds: number[] | null = null;
-    if (treePath) {
-      const matched = await matchFilterIds(supabase, 'spectra', filters, accessibleProgramSlugs, user.id);
-      if (matched.error) return { csv: null, error: matched.error };
-      spectrumIds = matched.ids;
-    }
     const { data: rows, error: rpcError } = await paginateRpcKeyset<SpectraCsvRow>(
-      supabase, 'get_csv_export_spectra', { ...rpcParams, ...measurementColumnParams(filters, 'spectra'), p_spectrum_ids: spectrumIds },
+      supabase, 'get_csv_export_spectra', { ...selection.params, ...displayParams(filters, root), p_spectrum_ids: selection.ids },
       { cursorParam: 'p_after_id', getCursor: r => r.id, maxRows: CSV_EXPORT_ROW_LIMIT },
     );
 
@@ -877,7 +861,7 @@ export async function generateObjectFitsDownloadUrls(
  * keyed by canonical storage key (file_path).
  *
  * Client-supplied keys are never trusted: the authorized set is re-derived
- * server-side by querying `nircam_images` under the caller's RLS session. Because
+ * server-side by querying `mosaics` under the caller's RLS session. Because
  * the table's RLS returns only published mosaics to non-admins (and all rows to
  * admins), the intersection of the requested paths with what the query returns is
  * exactly the set the caller may download — a draft/revoked or forged key simply
@@ -911,11 +895,11 @@ export async function generateNircamMosaicDownloadUrls(
     // query (see authorizeKeysInChunks).
     const supabase = await createClient();
     const dr = await requestDrTag();
-    // cat_nircam_images: the live table, or the release's frozen mosaics.
+    // cat_mosaics: the live table, or the release's frozen mosaics.
     const { keys: authorized, error: queryError } = await authorizeKeysInChunks(
       filePaths,
       'file_path',
-      (chunk) => supabase.from('cat_nircam_images').select('file_path').in('file_path', chunk),
+      (chunk) => supabase.from('cat_mosaics').select('file_path').in('file_path', chunk),
     );
 
     if (queryError) {
@@ -950,12 +934,12 @@ export async function generateNircamMosaicDownloadUrls(
 }
 
 /**
- * Authorize NIRCam exposure-map downloads and return ready-to-fetch Worker proxy
+ * Authorize exposure-map downloads (any imaging instrument) and return ready-to-fetch Worker proxy
  * URLs, keyed by canonical storage key.
  *
  * Same trust model as `generateNircamMosaicDownloadUrls`: client-supplied keys are
  * never trusted. The authorized set is re-derived server-side from `storage_objects`
- * (product_type `nircam_expmap`, active) under the caller's RLS session, so
+ * (product_type `<instrument>_expmap`, active) under the caller's RLS session, so
  * `select_storage_objects_by_access` returns only published (or, for admins, all)
  * rows — a draft/revoked or forged key is simply never presigned. Each authorized
  * key is presigned against its home backend (dual-read: OSN or R2) and HMAC-signed
@@ -987,7 +971,7 @@ export async function generateNircamExpmapDownloadUrls(
       // Under a release the manifest IS the authorization (RLS: a visible
       // tag's field-level rows), and the bytes are the archived copies.
       const members = await resolveReleaseMembers(supabase, dr, storageKeys);
-      for (const [k, m] of members) if (m && m.productType !== 'nircam_expmap') members.set(k, null);
+      for (const [k, m] of members) if (m && !EXPMAP_TYPES.includes(m.productType)) members.set(k, null);
       const byKey = await releaseDownloadUrls(members, PRESIGN_TTL_SECONDS, {
         attachment: true,
         version: await releaseVersionLabel(supabase, dr),
@@ -1001,7 +985,7 @@ export async function generateNircamExpmapDownloadUrls(
         (chunk) => supabase
           .from('storage_objects')
           .select('storage_key')
-          .eq('product_type', 'nircam_expmap')
+          .in('product_type', EXPMAP_TYPES)
           .eq('status', 'active')
           .in('storage_key', chunk),
       );

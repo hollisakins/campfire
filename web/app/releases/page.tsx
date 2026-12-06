@@ -5,7 +5,8 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { formatArea, formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
 import type { DrReleaseRow } from '@/lib/server/dr-exports';
 import { listReleaseMembers, releaseDownloadUrls } from '@/lib/server/dr-files';
-import { fetchNircamShapes, listReleases, type NircamShape, type ReleaseViewer } from '@/lib/server/dr-releases';
+import { fetchImagingShapes, listReleases, type ImagingShape, type ReleaseViewer } from '@/lib/server/dr-releases';
+import { imagingInstrumentLabel, parseImagingComponent, sortImagingInstruments } from '@/lib/imaging-instruments';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesViewer } from './gate';
 
@@ -16,15 +17,15 @@ export const metadata: Metadata = {
   description: 'Stable, citable snapshots of CAMPFIRE data.',
 };
 
-type Scope = 'nirspec' | 'nircam';
-const SCOPE_TITLE: Record<Scope, string> = { nirspec: 'NIRSpec releases', nircam: 'NIRCam releases' };
+type Scope = 'nirspec' | 'imaging';
+const SCOPE_TITLE: Record<Scope, string> = { nirspec: 'NIRSpec releases', imaging: 'Imaging releases' };
 
-/** `/releases` lists every release; `?scope=nircam|nirspec` (the instrument
- * menus) lists one instrument's. */
+/** `/releases` lists every release; `?scope=imaging|nirspec` (the menus)
+ * lists one kind. */
 export default async function ReleasesPage({ searchParams }: { searchParams: Promise<{ scope?: string | string[] }> }) {
   const viewer = await releasePagesViewer();
   const raw = (await searchParams).scope;
-  const scope: Scope | null = raw === 'nirspec' || raw === 'nircam' ? raw : null;
+  const scope: Scope | null = raw === 'nirspec' || raw === 'imaging' ? raw : null;
 
   return (
     <div className="container mx-auto px-4 py-12">
@@ -68,21 +69,21 @@ async function ReleaseList({ viewer, scope }: { viewer: ReleaseViewer; scope: Sc
     );
   }
 
-  // A release has one scope: the spectroscopic catalog, or one NIRCam field.
+  // A release has one scope: the spectroscopic catalog, or one field's imaging.
   // The page reads scope first, version second: one block per scope, its
   // newest release on top and the earlier ones as lines beneath it.
   const nirspec = releases.filter((r) => releaseScope(r) === 'nirspec');
   const byField = new Map<string, DrReleaseRow[]>();
   for (const r of releases) {
-    if (releaseScope(r) !== 'nircam') continue;
-    const field = r.field ?? releaseSummary(r.components, r.counts).nircam?.fields[0]?.field ?? r.tag;
+    if (releaseScope(r) !== 'imaging') continue;
+    const field = r.field ?? releaseSummary(r.components, r.counts).imaging[0]?.fields[0]?.field ?? r.tag;
     byField.set(field, [...(byField.get(field) ?? []), r]);
   }
   const fields = [...byField.keys()].sort((a, b) => a.localeCompare(b));
   const [shapes, layouts] = await Promise.all([
-    fetchNircamShapes(viewer.supabase, fields.map((f) => byField.get(f)![0].tag))
-      .catch(() => new Map<string, NircamShape>()),
-    fieldLayoutUrls(viewer.supabase, fields.map((f) => ({ field: f, tag: byField.get(f)![0].tag }))),
+    fetchImagingShapes(viewer.supabase, fields.map((f) => byField.get(f)![0].tag))
+      .catch(() => new Map<string, ImagingShape>()),
+    fieldLayoutUrls(viewer.supabase, fields.map((f) => ({ field: f, release: byField.get(f)![0] }))),
   ]);
 
   return (
@@ -95,7 +96,7 @@ async function ReleaseList({ viewer, scope }: { viewer: ReleaseViewer; scope: Sc
       )}
       {fields.length > 0 && (
         <section>
-          {!scope && <GroupTitle>NIRCam</GroupTitle>}
+          {!scope && <GroupTitle>Imaging</GroupTitle>}
           <div className="space-y-4">
             {fields.map((f) => {
               const versions = byField.get(f)!;
@@ -103,7 +104,7 @@ async function ReleaseList({ viewer, scope }: { viewer: ReleaseViewer; scope: Sc
                 <ScopeBlock
                   key={f}
                   releases={versions}
-                  facts={nircamFacts(versions[0], shapes.get(versions[0].tag))}
+                  facts={imagingFacts(versions[0], shapes.get(versions[0].tag))}
                   image={layouts.get(f) ?? null}
                 />
               );
@@ -122,16 +123,26 @@ async function ReleaseList({ viewer, scope }: { viewer: ReleaseViewer; scope: Sc
  */
 async function fieldLayoutUrls(
   supabase: ReleaseViewer['supabase'],
-  latest: { field: string; tag: string }[],
+  latest: { field: string; release: DrReleaseRow }[],
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  await Promise.all(latest.map(async ({ field, tag }) => {
+  await Promise.all(latest.map(async ({ field, release }) => {
     try {
-      const members = await listReleaseMembers(supabase, tag, { component: `nircam/${field}`, productTypes: ['nircam_layout'] });
-      if (members.length === 0) return;
-      const urls = await releaseDownloadUrls(new Map([[members[0].storageKey, members[0]]]), 3600);
-      const url = urls.get(members[0].storageKey);
-      if (url) out.set(field, url);
+      // the first instrument (in display order) whose component has a layout
+      const components = Array.isArray(release.components) ? release.components.filter((c): c is string => typeof c === 'string') : [];
+      const instruments = sortImagingInstruments(components.flatMap((c) => parseImagingComponent(c)?.instrument ?? []));
+      for (const instrument of instruments) {
+        const members = await listReleaseMembers(supabase, release.tag, {
+          component: `${instrument}/${field}`, productTypes: [`${instrument}_layout`],
+        });
+        if (members.length === 0) continue;
+        const urls = await releaseDownloadUrls(new Map([[members[0].storageKey, members[0]]]), 3600);
+        const url = urls.get(members[0].storageKey);
+        if (url) {
+          out.set(field, url);
+          return;
+        }
+      }
     } catch {
       /* no picture */
     }
@@ -157,14 +168,17 @@ function nirspecFacts(r: DrReleaseRow): string[] {
   ].filter((x): x is string => !!x);
 }
 
-function nircamFacts(r: DrReleaseRow, shape: NircamShape | undefined): string[] {
-  const s = releaseSummary(r.components, r.counts).nircam;
-  if (!s) return [];
+function imagingFacts(r: DrReleaseRow, shape: ImagingShape | undefined): string[] {
+  const s = releaseSummary(r.components, r.counts).imaging;
+  if (s.length === 0) return [];
+  const bytes = s.every((im) => im.bytes != null) ? s.reduce((sum, im) => sum + (im.bytes ?? 0), 0) : null;
+  const area = s.reduce<number | null>((max, im) => (im.area_arcmin2 != null && (max == null || im.area_arcmin2 > max) ? im.area_arcmin2 : max), null);
   return [
+    s.map((im) => imagingInstrumentLabel(im.instrument)).join(' + '),
     count(shape?.filters, 'filter', 'filters'),
     count(shape?.tiles, 'tile', 'tiles'),
-    s.area_arcmin2 ? formatArea(s.area_arcmin2) : null,
-    s.bytes ? formatBytes(s.bytes) : null,
+    area ? formatArea(area) : null,
+    bytes ? formatBytes(bytes) : null,
   ].filter((x): x is string => !!x);
 }
 

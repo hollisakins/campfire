@@ -69,7 +69,9 @@ catalogs, which is the quickest check for a frame offset.
 ## Choosing the external catalog
 
 - **Legacy Surveys DR10** is a good default at high galactic latitude. It has holes
-  at low latitude (PG004 has no DR10 sources at all).
+  at low latitude (PG004 has no DR10 sources at all). If the query hangs or
+  returns a 502 (Data Lab's TAP service), add `--ls-source bricks` to read the
+  same catalog from the survey's brick files.
 - **Gaia** for fields with stellar proper motion (low latitude, toward the bulge),
   because a catalog without proper motions can't follow the drift. Cut to
   G ≈ 17–21: brighter stars have masked cores and give ~60 mas residuals, and

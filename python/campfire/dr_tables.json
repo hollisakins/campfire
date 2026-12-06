@@ -1,5 +1,5 @@
 {
- "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to and 'sum' columns added up. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs, observations and shutters have none either: the bundle builds their rows from the program, observation and shutter records of the release's public spectra (dr_draft.program_tables, dr_draft.shutter_rows). photometry_bands has none: the bundle builds its rows from the bands of the photometry rows (dr_pz.band_rows). photometry_pz has none: the bundle builds its rows from the P(z) files of the release's public photometry matches (dr_pz.pz_rows); its list columns hold numbers. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to, 'first' columns taken from the group's first row and 'sum' columns added up; with 'over', a row stands for each entry of its list at that key (a mosaic's file lists the mosaics it is) and a row without the list is left out. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs, observations and shutters have none either: the bundle builds their rows from the program, observation and shutter records of the release's public spectra (dr_draft.program_tables, dr_draft.shutter_rows). photometry_bands has none: the bundle builds its rows from the bands of the photometry rows (dr_pz.band_rows). photometry_pz has none: the bundle builds its rows from the P(z) files of the release's public photometry matches (dr_pz.pz_rows); its list columns hold numbers. python/tests/test_dr_ecsv.py fails on a column without a description.",
  "_models": {
   "spectroscopy": {
    "version": 1,
@@ -1259,7 +1259,13 @@
     "name": "product_type",
     "type": "string",
     "unit": null,
-    "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic)."
+    "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; <instrument>_mosaic: a mosaic; <instrument>_mosaic_manifest: what a mosaic was built from)."
+   },
+   {
+    "name": "instrument",
+    "type": "string",
+    "unit": null,
+    "description": "Instrument the file is from: nirspec, or the imaging instrument (nircam, miri, ...). Empty for a file of no instrument."
    },
    {
     "name": "spectrum_name",
@@ -1284,7 +1290,7 @@
     "name": "component",
     "type": "string",
     "unit": null,
-    "description": "Part of the release the file belongs to (nirspec, or nircam/<field>)."
+    "description": "Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field)."
    },
    {
     "name": "science_hash",
@@ -1309,18 +1315,15 @@
    "stamped_hash",
    "delivered_hash",
    "delivered_size_bytes",
-   "tile",
-   "filter",
-   "pixel_scale",
-   "extension",
-   "epoch"
+   "mosaics"
   ]
  },
  "mosaics": {
   "name": "mosaics",
   "from": "manifest",
-  "description": "One row per mosaic: one filter of one tile at one pixel scale (and epoch), with the path of each of its images in the files table.",
+  "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
   "key": [
+   "instrument",
    "field",
    "tile",
    "filter",
@@ -1328,15 +1331,17 @@
    "epoch"
   ],
   "group": {
-   "where": {
-    "product_type": "nircam_mosaic"
-   },
+   "over": "mosaics",
    "by": [
+    "instrument",
     "field",
     "tile",
     "filter",
     "pixel_scale",
     "epoch"
+   ],
+   "first": [
+    "telescope"
    ],
    "spread": "extension",
    "fields": [
@@ -1347,6 +1352,18 @@
    ]
   },
   "columns": [
+   {
+    "name": "instrument",
+    "type": "string",
+    "unit": null,
+    "description": "Instrument of the mosaic (nircam, miri, ...)."
+   },
+   {
+    "name": "telescope",
+    "type": "string",
+    "unit": null,
+    "description": "Telescope the instrument is on (JWST, HST)."
+   },
    {
     "name": "field",
     "type": "string",
@@ -1411,8 +1428,9 @@
  },
  "mosaic_inputs": {
   "name": "mosaic_inputs",
-  "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the MAST exposure name.",
+  "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the archive's exposure name.",
   "key": [
+   "instrument",
    "field",
    "tile",
    "filter",
@@ -1421,6 +1439,12 @@
    "exposure"
   ],
   "columns": [
+   {
+    "name": "instrument",
+    "type": "string",
+    "unit": null,
+    "description": "Instrument of the mosaic (mosaics.instrument)."
+   },
    {
     "name": "field",
     "type": "string",
@@ -1462,7 +1486,7 @@
     "name": "visit",
     "type": "string",
     "unit": null,
-    "description": "JWST visit of the exposure (the first part of its name: program, observation, visit)."
+    "description": "Visit of the exposure (for JWST, the first part of its name: program, observation, visit). Empty when the telescope has no such unit."
    },
    {
     "name": "detector",
@@ -1477,24 +1501,25 @@
     "description": "Date of the exposure (UTC), from its header."
    },
    {
-    "name": "jwst_program_id",
+    "name": "program_id",
     "from": "program",
     "type": "string",
     "unit": null,
-    "description": "JWST program of the exposure, from its header."
+    "description": "Program of the exposure as its archive numbers it (a JWST or HST program ID), from its header."
    },
    {
-    "name": "cal_ver",
+    "name": "calibration_software_version",
+    "from": "cal_ver",
     "type": "string",
     "unit": null,
-    "description": "Version of the JWST calibration software the exposure was processed with."
+    "description": "Version of the observatory's calibration software the exposure was processed with."
    },
    {
-    "name": "crds_context",
+    "name": "calibration_context",
     "from": "crds_ctx",
     "type": "string",
     "unit": null,
-    "description": "CRDS context (reference-file set) the exposure was calibrated with."
+    "description": "Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none."
    },
    {
     "name": "mosaic_pipeline_version",

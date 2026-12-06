@@ -2029,23 +2029,23 @@ UPDATE public.fields SET latest_deployment_id = 537 WHERE name = 'a2744';
 -- 6c. NIRCam mosaics (one real field; published + one draft)
 -- ============================================
 
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1613, 'a2744', 'full', 'f200w', '30mas', 'sci', '', 'data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_sci.fits.gz', 5033626560, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1614, 'a2744', 'full', 'f200w', '30mas', 'err', '', 'data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_err.fits.gz', 5033626560, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1615, 'a2744', 'full', 'f200w', '30mas', 'wht', '', 'data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_wht.fits.gz', 5033626560, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1616, 'a2744', 'full', 'f200w', '30mas', 'srcmask', '', 'data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_srcmask.fits.gz', 1258413120, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1617, 'a2744', 'full', 'f277w', '30mas', 'sci', '', 'data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_sci.fits.gz', 5033626560, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1618, 'a2744', 'full', 'f277w', '30mas', 'err', '', 'data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_err.fits.gz', 5033626560, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1619, 'a2744', 'full', 'f277w', '30mas', 'wht', '', 'data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_wht.fits.gz', 5033626560, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (1620, 'a2744', 'full', 'f277w', '30mas', 'srcmask', '', 'data/products/nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_srcmask.fits.gz', 1258413120, 'published', 536, '2026-07-29T16:31:02.1594');
-INSERT INTO public.nircam_images (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
+INSERT INTO public.mosaics (id, field, tile, filter, pixel_scale, extension, epoch, file_path, file_size, deploy_status, deployment_id, created_at)
 VALUES (3153, 'a2744', 'full', 'f070w', '30mas', 'sci', 'ep04', 'data/products/nircam/a2744/f070w/mosaic_nircam_f070w_a2744_30mas_full_ep04_sci.fits.gz', 5033626560, 'draft', 537, '2026-09-12T17:02:26.547384');
 
 -- ============================================
@@ -5542,18 +5542,22 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- A release has one scope, so each seeded NIRCam field is its own release
--- (<field>-v0.1), frozen by the same real freeze.
+-- A release has one scope, so each seeded imaging field is its own release
+-- (<field>-v0.1), with every instrument that has published mosaics of it,
+-- frozen by the same real freeze.
 DO $$
 DECLARE
   f text;
   t text;
 BEGIN
-  FOR f IN SELECT DISTINCT field FROM public.nircam_images WHERE deploy_status = 'published' ORDER BY 1 LOOP
+  FOR f IN SELECT DISTINCT field FROM public.mosaics WHERE deploy_status = 'published' ORDER BY 1 LOOP
     t := f || '-v0.1';
     INSERT INTO public.dr_releases (tag, state, components, scope, field, version_label, created_by, freeze_started_at, notes)
-    VALUES (t, 'freezing', jsonb_build_array('nircam/' || f), 'nircam', f, 'v0.1',
-            '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded NIRCam field frozen as a published release.');
+    VALUES (t, 'freezing',
+            (SELECT jsonb_agg(c ORDER BY c) FROM (SELECT DISTINCT instrument || '/' || f AS c FROM public.mosaics
+                                                  WHERE field = f AND deploy_status = 'published') x),
+            'imaging', f, 'v0.1',
+            '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded imaging field frozen as a published release.');
     PERFORM public.dr_freeze_job(t);
     UPDATE public.dr_releases SET state = 'published', published_at = now(),
            published_by = '11111111-1111-1111-1111-111111111111' WHERE tag = t AND state = 'frozen';
@@ -5573,7 +5577,7 @@ SELECT setval('public.spectra_id_seq', 145561, false);
 SELECT setval('public.comments_id_seq', 188, false);
 SELECT setval('public.flag_audit_log_id_seq', 18018, false);
 SELECT setval('public.deployments_id_seq', 900007, false);
-SELECT setval('public.nircam_images_id_seq', 3154, false);
+SELECT setval('public.mosaics_id_seq', 3154, false);
 SELECT setval('public.catalog_matches_id_seq', 141017, false);
 SELECT setval('public.object_lists_id_seq', COALESCE((SELECT MAX(id) FROM public.object_lists), 0) + 1, false);
 SELECT setval('public.object_list_members_id_seq', COALESCE((SELECT MAX(id) FROM public.object_list_members), 0) + 1, false);

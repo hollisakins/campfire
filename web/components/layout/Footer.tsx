@@ -27,7 +27,7 @@ export function Footer() {
     {
       title: 'Data',
       links: [
-        { href: '/nircam', label: 'NIRCam fields' },
+        { href: '/imaging', label: 'Imaging fields' },
         { href: '/nirspec', label: 'NIRSpec catalog' },
         { href: '/nirspec/metadata', label: 'NIRSpec metadata' },
         { href: '/map', label: 'Map' },
@@ -38,7 +38,7 @@ export function Footer() {
           title: 'Releases',
           links: [
             { href: '/releases', label: 'All releases' },
-            { href: '/releases?scope=nircam', label: 'NIRCam releases' },
+            { href: '/releases?scope=imaging', label: 'Imaging releases' },
             { href: '/releases?scope=nirspec', label: 'NIRSpec releases' },
           ],
         }]

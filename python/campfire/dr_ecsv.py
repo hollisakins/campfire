@@ -67,22 +67,32 @@ def _explode(spec: dict, rows: list[dict]) -> list[dict]:
 
 
 def _group(spec: dict, rows: list[dict]) -> list[dict]:
-    """One row per distinct ``group.by`` values of the rows matching
-    ``group.where``: the ``by`` columns, ``<spread value>_<field>`` for each
-    row of the group, and the ``sum`` columns added up. Sorted by the ``by``
-    values (missing first)."""
+    """One row per distinct ``group.by`` values: the ``by`` columns, the
+    ``first`` columns as the group's first row has them, ``<spread value>_<field>``
+    for each row of the group, and the ``sum`` columns added up. Sorted by the
+    ``by`` values (missing first).
+
+    With ``group.over``, a row stands for each entry of its list at that
+    column (the entry's fields over the row's), and a row without one is left
+    out: a mosaic's file names every mosaic it is, since an epoch that is the
+    full mosaic under another name is a second mosaic on the same file.
+    Without it, the rows are those matching ``group.where``."""
     g = spec['group']
     out: dict[tuple, dict] = {}
-    for r in rows:
-        if any(r.get(k) != v for k, v in (g.get('where') or {}).items()):
-            continue
-        key = tuple(r.get(c) if r.get(c) != '' else None for c in g['by'])      # '' is a missing value
-        row = out.setdefault(key, {**dict(zip(g['by'], key)), **{c: 0 for c in g.get('sum') or []}})
-        if r.get(g['spread']) is not None:
-            for f in g['fields']:
-                row[f"{r[g['spread']]}_{f}"] = r.get(f)
-        for c in g.get('sum') or []:
-            row[c] += int(r.get(c) or 0)
+    for parent in rows:
+        if g.get('over'):
+            members = [{**parent, **e} for e in parent.get(g['over']) or [] if isinstance(e, dict)]
+        else:
+            members = [] if any(parent.get(k) != v for k, v in (g.get('where') or {}).items()) else [parent]
+        for r in members:
+            key = tuple(r.get(c) if r.get(c) != '' else None for c in g['by'])      # '' is a missing value
+            row = out.setdefault(key, {**dict(zip(g['by'], key)), **{c: r.get(c) for c in g.get('first') or []},
+                                       **{c: 0 for c in g.get('sum') or []}})
+            if r.get(g['spread']) is not None:
+                for f in g['fields']:
+                    row[f"{r[g['spread']]}_{f}"] = r.get(f)
+            for c in g.get('sum') or []:
+                row[c] += int(r.get(c) or 0)
     return [out[k] for k in sorted(out, key=lambda k: tuple((v is not None, v or '') for v in k))]
 
 

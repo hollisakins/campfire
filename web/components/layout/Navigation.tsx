@@ -135,10 +135,10 @@ export const Navigation: React.FC = () => {
   const drTag = useDrTag();
   const drScope = useDrRelease()?.scope ?? null;
   // A release has one scope: the NIRSpec links stay in a NIRSpec release (a
-  // field release holds no spectra). The NIRCam link goes to the field list,
+  // field release holds no spectra). The Imaging link goes to the field list,
   // which is always live. An unknown scope (a release that predates the rule)
   // keeps the NIRSpec links in it.
-  const nirspecTag = drScope === 'nircam' ? null : drTag;
+  const nirspecTag = drScope === 'imaging' ? null : drTag;
   const pathname = usePathname();
   const router = useRouter();
   const { user, userProfile, signOut, isLinkAccount } = useAuth();
@@ -171,20 +171,20 @@ export const Navigation: React.FC = () => {
     isLinkAccount,
   });
 
-  // Two instruments, the map, the docs. A release has one scope, so each
-  // instrument's menu holds its own releases; the page of every release, like
+  // Imaging, spectroscopy, the map, the docs. A release has one scope, so each
+  // menu holds its own releases; the page of every release, like
   // everything else that is not a primary destination, is in the footer. The
   // wordmark is the home link. Release browsing (P6c-1): the NIRSpec catalog
   // entries keep `?dr=`; everything else is live-only and drops it.
   const navLinks: NavLink[] = [
     releases
       ? {
-          href: '/nircam', label: 'NIRCam', children: [
-            { href: '/nircam', label: 'Fields' },
-            { href: '/releases?scope=nircam', label: 'Releases' },
+          href: '/imaging', label: 'Imaging', children: [
+            { href: '/imaging', label: 'Fields' },
+            { href: '/releases?scope=imaging', label: 'Releases' },
           ],
         }
-      : { href: '/nircam', label: 'NIRCam' },
+      : { href: '/imaging', label: 'Imaging' },
     {
       href: withDr('/nirspec', nirspecTag), label: 'NIRSpec', children: [
         { href: withDr('/nirspec', nirspecTag), label: 'Catalog' },

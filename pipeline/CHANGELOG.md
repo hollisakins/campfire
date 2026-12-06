@@ -14,29 +14,36 @@ by scientific impact:
   internal refactors, tests). Triggers a **PATCH** bump.
 
 Versions are git tags of the form `pipeline-vX.Y.Z` (resolved by
-`setuptools-scm`). Install a specific release — `campfire-layout` is a sibling
-package in the same repository that isn't on PyPI, so install it alongside:
+`setuptools-scm`), and each is published to PyPI. Install a specific release:
 
 ```
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=layout" \
-  "campfire-pipeline @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=pipeline"
+pip install campfire-pipeline==X.Y.Z
 ```
 
-Release procedure: edit the `## Unreleased` section below, then run
-`scripts/release-pipeline.sh X.Y.Z` (or the `/pipeline-release` slash command).
+Release procedure: entries accumulate under `## Unreleased` below; run
+`scripts/release-pr.sh --pipeline X.Y.Z` (or the `/release` slash command) to
+release them with everything on `dev`. The tag is created and the release
+published to PyPI when that PR merges.
 
 ## Unreleased
 
 ### Algorithm
-- **NIRCam step config hashes, and mosaic manifest schema 2.** No pixel changes for the
-  same input and config; categorized Algorithm (not Infrastructure) because `combine` can
-  now refuse and `process` can now reprocess.
+- **Step config hashes for the imaging instruments, and mosaic manifest schema 2.** No
+  pixel changes for the same input and config; categorized Algorithm (not Infrastructure)
+  because `combine` can now refuse and `process` can now reprocess.
+  - *Per instrument.* Which steps are hashed is a table per instrument
+    (`config.HASHED_STEPS`); the hashing, the checks and the manifest read the table, the
+    config section and the key chain of the field they are given. NIRCam's table is the
+    list below. MIRI's is detector1, image2, edge, superbg (with the source mask of
+    `[miri.bkg]` it runs with), bkg and outlier, so `cfpipe miri process` stamps and
+    reprocesses, and `cfpipe miri combine` / `resample` / `run` check, with the same
+    `--allow-unhashed` / `--allow-config-mismatch` overrides. **Every existing MIRI
+    reduction needs `--allow-unhashed` until it is reprocessed**, like NIRCam's.
   - *Config hashes.* Each pixel-affecting step (detector1, jackknife, persistence, wisp,
     image2, edge, bkg, diag_striping, spike_mask, bad_pixel, outlier) writes a 12-character
     hash of its resolved config beside its step card (`CFH_<step>` next to `CFP_<step>`).
     `plot` keys are excluded; everything else in the step's section counts
-    (`config.nircam_config_hashes`, classification pinned by
+    (`config.step_config_hashes`, classification pinned by
     `tests/test_nircam_config_hash.py`). The astrometry steps (wcs_shift, jhat, align) keep
     their existing mechanisms (the WCS hash and the align card's catalog hash); resample
     keeps its manifest `config_hash`. The cards are written by `cfp.format`, so no step
@@ -66,11 +73,14 @@ Release procedure: edit the `## Unreleased` section below, then run
   - *Mixed CRDS contexts or `jwst` versions* among a combine's inputs are reported as a
     warning, never refused, and neither is part of the config hashes: whether a difference
     matters for NIRCam imaging is the reducer's call. The manifest records both per input.
-  - *Manifest schema 2* (additive; `"schema": 2`). Per input: the exposure identity the
+  - *Manifest schema 2* (additive; `"schema": 2`), the same for every imaging
+    instrument, which it names (`instrument`). A filter aligned with another filter's
+    visit corrections records that filter's catalogs and `alignment.borrowed_from`. An
+    epoch alias's manifest lists its own files and its epoch definition. Per input: the exposure identity the
     deploy uses (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE; `file_hash` stays SCI+DQ),
     `program`, `cal_ver`, `crds_ctx`. Per
     mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
-    NIRCam `config` and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
+    `config` of the instrument and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
     it was drizzled onto), `software` versions, the `alignment` catalogs (name, sha256
     and, for align, `role`: the `reference` catalog when the field names one, and the
     `absolute` one; the solved-against catalog is the one that mosaic's own input
@@ -81,6 +91,260 @@ Release procedure: edit the `## Unreleased` section below, then run
     load. `pipeline_version` now honours the `[pipeline].version` override, like
     `CMPFRVER`. Manifests are written atomically, through a hidden temporary file that
     is not read as a product if a crash leaves it behind.
+- **MIRI imaging reduction: `cfpipe miri`.** A new arm for full-frame MIRI
+  imaging, with the same three phases and the same per-exposure files as
+  NIRCam. A field's MIRI filters live in `[<field>.miri]` of `fields.toml`
+  (tangent point and tiles are the field's, shared with NIRCam) and its
+  settings in `[miri.*]`.
+  - *process*: `detector1` and `image2` (stock, with cosmic-ray showers
+    corrected at F560W to F1000W), `edge` (flags everything outside the imager
+    and Lyot fields, the LRS slit included, and a configurable margin of
+    rows), `superbg`, `bkg`, `preview`.
+  - `superbg` is the step with no NIRCam counterpart: per filter, the median
+    of the field's own exposures with sources masked and the exposure itself
+    left out, subtracted from each exposure and stored with it. Each visit's
+    template uses the exposures nearest to it in time (`max_days = 5`, up to
+    `max_pool = 48`), because the detector pattern changes over days; a visit
+    with fewer than `min_pool = 12` takes the nearest 12 anyway and is
+    reported. Pixels that stand out of a visit's stack are flagged. F2100W
+    and F2550W add the fine structure of the exposure's own visit.
+  - A field with too few exposures of its own can borrow from others:
+    `auxiliary = [...]` in `[<field>.miri]` lists exposures taken elsewhere
+    within a few days, which are reduced through `superbg` only (under
+    `products/miri_work/`) and join the pools inside the time limit only.
+    `cfpipe miri auxiliary` lists the candidates in the archive. Experimental:
+    it helped slightly in one test (SMILES F770W with PRIMER-COSMOS) and hurt
+    with extended targets or mismatched background levels.
+  - `bkg` runs the shared background chain with a level per region (imager,
+    Lyot), a 2-D mesh and one median per column and per row, and rescales all
+    three variance arrays.
+  - *align* and *combine* are NIRCam's, run one filter at a time so that
+    matching radii and the mosaic background settings scale with the PSF.
+    `[<field>.miri.align.reference_by_filter]` gives a filter a reference
+    catalog of its own, and `[<field>.miri.align.borrow]` lets a filter with
+    too few sources (F2550W) take the per-visit corrections of another filter
+    (`nircam/align/borrow.py`).
+  - Mosaics are `mosaic_miri_<filter>_<field>_60mas_<tile>`; `campfire-layout`
+    gains the MIRI exposure, mosaic, mask and super-background products.
+  - Checked on SMILES (PID 1207, eight filters) against the SMILES DR1
+    mosaics on the same pixel grid: 5-sigma depth 0.87 to 0.99 of SMILES',
+    5-arcsec sky scatter 0.63 to 0.79 of SMILES', bright-source fluxes within
+    3%. Not yet handled: persistence, subarrays beyond their own level and
+    template, publishing (`campfire deploy` does not read `[<field>.miri]`).
+  - NIRCam output is unchanged. Shared code that became instrument-aware:
+    `Field` (an `instrument` and its table of `fields.toml`), the step-config
+    getter, `StepStatus` (a keyset), the exposure association (`MIR_IMAGE`,
+    `mirimage`) and the tile-overlap test (array shape from the header).
+- **A pointing folded from visits either side of PA 0 gets the right angle.**
+  Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
+  got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
+  angles that don't straddle 0 keep their previous values.
+
+### Infrastructure
+- **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
+  catalogs its exposures were aligned to (the align step's `reference` and `absolute`
+  catalogs, or jhat's) are each
+  copied into the field's products root as `astrom_cat_<sha12>_<catalog filename>` (the
+  first 12 hex digits of its content hash, so a catalog edited in place gets a new copy and
+  the one earlier mosaics name is kept; new layout kinds
+  `nircam_align_catalog` / `miri_align_catalog`, each in its instrument's own products
+  tree; rewritten only when missing or different), and the mosaic
+  manifest's `alignment.catalogs[]` entry names it (`copy`). The catalog in the reference
+  tree stays the input and is never deployed; the copy is what `campfire deploy --field`
+  uploads and a field release freezes. The mosaic manifest is now its own layout kind
+  (`nircam_mosaic_manifest` / `miri_mosaic_manifest`; it used to parse as the mosaic).
+  Manifests and catalog copies form a product kind of their own (`provenance`), which the
+  client pulls with mosaics and does not mirror. No pixel changes.
+- **`cfpipe miri expmap`.** Per-filter exposure maps, the field layout plot and
+  its coverage summary for a MIRI field, under `products/miri/<field>/`. It is
+  NIRCam's command and code, with one difference: the footprint of a
+  calibrated exposure is its science pixels (not flagged `NON_SCIENCE`,
+  `NO_FLAT_FIELD` or `REFERENCE_PIXEL`, inside the imager and Lyot fields less
+  the `edge` margin), placed through the exposure's WCS (`miri/footprint.py`).
+  The `S_REGION` outline of the whole array overstated exposure time × area by
+  about 50% on SMACS 0723; the pixel footprint agrees with the mosaics'
+  exposure-time planes to under 0.3% there. Maps carry a `FOOTPRNT` card
+  (`sregion` or `pixels`); NIRCam maps are unchanged apart from that card.
+- **A mosaic's pixel-scale label is rounded, not truncated.** A numeric
+  `pixel_scale` such as 0.0599894 was labelled `59mas` in file names and tile
+  keys; it is now `60mas`. Scales that are whole numbers of mas are unchanged.
+- **`scripts/release-pr.sh` takes `--pipeline X.Y.Z`** (and `--client A.B.C`
+  for the Python client) instead of a bare version; the release branch is
+  `release/<date>`.
+- **zfit downloads its template grids instead of building them.** The
+  default grids are published as GitHub Release assets and fetched on first
+  use, checked against SHA-256 sums shipped in the package
+  (`data/template_grids.json`); a machine builds a grid only when none with
+  its fingerprint is published. bagpipes and pyneb are no longer
+  dependencies: building needs the hollisakins/bagpipes fork with its BPASS
+  stellar grids, and refuses a bagpipes configured with other stellar models,
+  which before silently built different templates. The stellar grid file is
+  now part of the fingerprint, so existing grids are replaced once, by
+  identical ones (checked: the published grids equal those built before).
+- **Releases are published to PyPI:** `pip install campfire-pipeline==X.Y.Z`
+  installs a tagged release with `cfpipe`, replacing installs from git URLs.
+  The pipeline requires `campfire-layout` at least at the version its release
+  leaves on `main`.
+
+## v1.0.5 — 2026-12-04
+
+### Calibration
+- **The per-exposure bkg source mask uses seeded detection by default**
+  (`[nircam.bkg.mask].tier_seed_nsigma = [1.5, 1.5, 1.5, 1.5]`, was `[]`).
+  Each tier still cuts at 0.5 sigma but keeps only regions that hold a
+  1.5-sigma seed. On MACS0647 (16 exposures beside bright stars, all bkg
+  settings otherwise equal), compared with the 0.5-sigma single cut it leaves
+  about a third as many amp-row streaks (rows above 5 sigma: 118 vs 394 SW,
+  21 vs 62 LW) and a flatter large-scale background; compared with the
+  pre-2026-11 1.5-sigma mask it leaves fewer troughs beside diffraction spikes
+  (6% vs 28% of SW star-exposures with a trough deeper than the 0.5-sigma
+  mask's). Troughs remain beside the extended halos of the brightest stars.
+  Changes SCI of every reprocessed exposure; set `tier_seed_nsigma = []` for
+  the previous mask.
+
+### Algorithm
+- **The NIRSpec pointings table has one row per MSA mask.**
+  `{obs}_pointings.ecsv` grouped exposures by MSAMETID alone, but each visit's
+  MSA metafile numbers its configurations from 1, so a multi-visit observation
+  merged masks at different positions into one row whose center and footprint
+  were the average of positions never observed (program 8018 obs 001: two masks
+  6' apart became one row between them), while one mask observed again (a
+  repeat, or another grating) appeared as several rows. Exposures are now
+  grouped by (VISIT_ID, MSAMETID), and groups that are the same mask (the same
+  open shutters in the original MSA metafiles, at the same pointing) fold into
+  one row, across visits too; without a visit's metafile nothing is folded.
+  Rows gain a `visit_ids` column; `msametid` is the smallest of a folded group.
+  Spectra and shutters are unchanged. `scripts/backfill_pointings.py` rebuilds
+  deployed observations' pointings.
+- **An epoch mosaic with the full-field mosaic's inputs links to it instead
+  of duplicating it.** When `combine --epoch <name>` finds that a tile's epoch
+  exposures are exactly those of the current full-field mosaic (for example a
+  filter only one program observed), it writes the epoch's files as symlinks to
+  the full mosaic's and an epoch manifest with `alias_of`, rather than drizzling
+  identical pixels a second time. The full-field mosaic has to be combined
+  first; if it is missing or stale the tile is skipped with a message. Once the
+  epoch's inputs differ, the links are removed and the epoch is drizzled as
+  before. `campfire deploy` indexes an alias as its own epoch row on the full
+  mosaic's stored object, so the epoch stays listed without a second upload.
+- **Seeded detection for the bkg source mask** (`[nircam.bkg.mask]`
+  `tier_seed_nsigma`, `tier_grow_max_factor`). The 0.5-sigma single cut
+  introduced in 2026-11 masks faint amp-row 1/f stripes as sources, so the
+  1/f fit never removes them and they reach the mosaic as streaks. With a seed
+  threshold, a tier keeps only the low-threshold regions that contain a real
+  source. On by default at 1.5 sigma (see Calibration).
+
+### Infrastructure
+- **Releases are cut with `scripts/release-pr.sh X.Y.Z`.** It opens one PR
+  into `main` with everything on `dev` and the renamed changelog; when it merges,
+  `release-tag.yml` creates the `pipeline-vX.Y.Z` tag and GitHub Release.
+  `scripts/release-pipeline.sh` is removed.
+- **The per-exposure background loop moved to `imaging/bkg_chain.py`.** The
+  NIRCam `bkg` step now hands its pedestal and 1/f estimators to a shared
+  `run_chain`, so another imaging instrument can run the same loop with its own
+  regions and readout terms. NIRCam output is unchanged (checked bit-identical
+  on a synthetic exposure for the default, `subtract_2d` and median arms).
+- **`cfpipe download --instrument miri` fetches MIRI imaging.** Uncal files of
+  `MIR_IMAGE` exposures go to `raw/miri/{PID}/{filter}/` with a `manifest.ecsv`
+  per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
+  gains the `miri` instrument and the `raw_miri` product. Download only: there
+  is no MIRI reduction yet.
+- **zfit never uses a missing or out-of-date template grid** (#746). Each grid
+  file now records a fingerprint of the code and config that built it (the
+  continuum SEDs, `dv`, the redshift range and bins, and `SFHZ_GRID_VERSION`).
+  `zfit` checks every grid it needs before fitting anything and rebuilds one
+  that is missing or stale; if the rebuild fails, the run stops with the cause.
+  Before, a missing grid was logged and skipped while the command still
+  succeeded, and a grid built by older code (for example, without the
+  post-starburst template) was used as is. Grids built before this change carry
+  no fingerprint and are rebuilt on first use. `make-templates` now skips
+  current grids (`--overwrite` rebuilds them), writes each grid atomically so a
+  failed build leaves the old file in place, and reports a missing bagpipes or
+  missing bagpipes stellar grids directly rather than as an `AttributeError`.
+  `pyneb`, which the bagpipes fork imports but doesn't declare, is now a
+  pipeline dependency. The unused observed-frame ("legacy") template generator
+  is removed.
+- **Golden-pixel test of the combine path.** A synthetic four-exposure scene
+  goes through the per-visit outlier step and the tile drizzle and is compared
+  with a stored reference (`tests/test_nircam_mosaic_golden.py`): within
+  tolerance on any platform, bit-identical on the platform that wrote it.
+  `scripts/mosaic_baseline.py` snapshots and compares the arrays of real
+  combine runs. Both guard the move of the mosaic machinery into a package
+  shared by other imaging instruments.
+- **New `campfire_pipeline.imaging` package for instrument-neutral imaging
+  code.** `geometry`, `manifest`, `mosaic_exp`, `bkgsub` (with
+  `_bkg_kernels`), `flags`, `drizzle`, the `refcat` library and
+  `align/{detect,footprint,histmatch}` move out of `nircam/` unchanged. Each
+  old `campfire_pipeline.nircam.<name>` path stays importable as an alias of
+  the same module object. No logic change: the golden-pixel test is
+  bit-identical. The refcat CLI, `refcat/reference.py` and
+  `align/{solve,apply,dva,tie,tiemap}` stay under `nircam/`.
+- **`refcat query --backend ls_dr10 --ls-source bricks` reads the DR10 brick
+  files instead of Data Lab.** NOIRLab Data Lab's TAP service has been
+  accepting queries without running them, so `ls_dr10` queries hung. The new
+  source downloads the per-brick tractor files from NERSC (through astropy's
+  cache) and applies the same cuts locally; it rebuilds the A2744 catalog row
+  for row. `tap` stays the default. `--ls-source bricks-dr9-north` reads
+  DR9's northern (BASS/MzLS) bricks the same way, for fields north of the
+  DECam footprint that DR10 does not cover (NEP); it has no i band, so use
+  `--mag-band z`. `--star-snr-min` sets the S/N above which a point source
+  with no proper motion is dropped as a star (default 20).
+- `cfpipe version` prints the version string stamped into output headers (bare, for
+  scripting).
+- The `[pipeline].version` config override is removed: the stamped version always
+  comes from the git tag, and a config that still sets it now fails to load with a
+  message. Use `clean-version-string` (below) to relabel products from an unreleased
+  commit.
+- Hidden `cfpipe nirspec clean-version-string --obs X --to 1.0.5 [--apply]` rewrites
+  `+dev`/`+local` `CMPFRVER` cards on spectra and line fits to a tagged release,
+  keeps line fits in sync with their edited spectra (no refit) and regenerates the
+  summary. `cfpipe nircam clean-version-string --field F` does the same for
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`; 
+  refuses to relabel real releases or products newer than the target. For products 
+  whose reduction the unreleased changes did not affect.
+  exposure and mosaic headers and mosaic manifests. Dry run unless `--apply`. A
+  product can be relabeled to the release it was built from or a later one
+  (`1.0.5.dev14+g…` is 1.0.4 plus 14 commits, so `--to 1.0.4` or `--to 1.0.5`),
+  never to an older one; real releases are never relabeled. For products whose
+  reduction the unreleased changes did not affect.
+- Stage 2a no longer crashes when the stuck-shutter re-run turns a source into a
+  nodata marker (every usable shutter stuck): the final `CFEXPGRP` stamping now
+  rediscovers the canonicals after the re-run instead of opening the deleted file.
+  Output unchanged.
+
+## v1.0.4 — 2026-12-01
+
+### Algorithm
+- **Reference catalogs take their stars from Gaia, so they hold at any epoch.**
+  A catalog extracted from a mosaic, or queried from Legacy Surveys, lists each
+  star where it was at the date of that imaging; an exposure from another date
+  aligned to it is pulled toward positions the stars no longer have. Three
+  `cfpipe nircam refcat` commands now build catalogs by one rule
+  (`nircam/refcat/motion.py::use_gaia_for_stars`): a source matched to a Gaia star
+  with a proper motion takes Gaia's position, epoch and proper motion (the align
+  step already moves such stars to each exposure's date); a point source without
+  a proper motion is dropped, since it moves by an unknown amount; extended
+  sources stay where they are listed.
+  - `refcat extract`: `--stars gaia` is the new default (`--stars keep` gives the
+    previous catalog). Compact means as small as the matched Gaia stars in the
+    new `rhalf` column (half-light radius, arcsec). Gaia is queried unless
+    `--gaia-catalog` names a table on disk. Measured on `pg004` across nine
+    years: galaxies landed 25 mas from their catalog positions with the catalog
+    as extracted and 4 mas with the new one.
+  - `refcat query --backend ls_dr10`: `--stars gaia` is the new default. DR10
+    lists the stars it takes from Gaia at their 2016.0 positions; the query now
+    fetches their proper motions. Dropped: Gaia point sources without a motion,
+    and `PSF` sources Gaia does not list with a signal-to-noise of 20 or more in
+    the band (`star_snr_min`); fainter `PSF` sources stay, since at that depth
+    they sit with the galaxies. Measured in COSMOS against COSMOS2025: Gaia stars
+    moved to the date scatter 10 to 15 mas, against 35 mas at their listed
+    positions.
+  - New `refcat add-gaia`: the same for a catalog that already exists (a survey
+    catalog, an older reference catalog), from any table file astropy reads, with
+    `--size-column` naming its size column.
+
+  Existing catalogs and the align step are unchanged: a field's alignment changes
+  only when its catalog is rebuilt. `tests/test_refcat_motion.py`,
+  `tests/test_refcat_query.py`, `tests/test_refcat_add_gaia.py`.
 - **NIRCam: align is a phase of its own, and it ties the visits of a field
   to each other.** The phases are now process, align, combine (`run --all`
   runs all three; `cfpipe nircam align`, `run --align`). Process no longer
@@ -182,17 +446,6 @@ Release procedure: edit the `## Unreleased` section below, then run
   solutions are the same to 0.1 mas. Brought over from `hst-feasibility`.
 
 ### Infrastructure
-- **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
-  catalogs its exposures were aligned to (the align step's `reference` and `absolute`
-  catalogs, or jhat's) are each
-  copied into the field's products root as `astrom_cat_<sha12>_<catalog filename>` (the
-  first 12 hex digits of its content hash, so a catalog edited in place gets a new copy and
-  the one earlier mosaics name is kept; new layout kind
-  `nircam_align_catalog`; rewritten only when missing or different), and the mosaic
-  manifest's `alignment.catalogs[]` entry names it (`copy`). The catalog in the reference
-  tree stays the input and is never deployed; the copy is what `campfire deploy --field`
-  uploads and a field release freezes. The mosaic manifest is now its own layout kind
-  (`nircam_mosaic_manifest`; it used to parse as `nircam_mosaic`). No pixel changes.
 - **macOS: pool workers run on jemalloc when the environment has it**
   (`common/parallel.py`; conda-forge `jemalloc`, added by the installer on
   macOS). The system allocator made half of each worker's CPU time kernel

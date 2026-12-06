@@ -3,7 +3,7 @@ import { getRequestPrincipal } from '@/lib/auth/identity';
 /** One release as the selectors and the navigation need it. */
 export interface ReleaseOption {
   tag: string;
-  scope: 'nirspec' | 'nircam' | null;
+  scope: 'nirspec' | 'imaging' | null;
   field: string | null;
   version_label: string | null;
   state: string;
@@ -52,7 +52,7 @@ export async function GET() {
   const releases: ReleaseOption[] = ((data as Row[] | null) ?? [])
     .map((r): ReleaseOption => ({
       tag: r.tag,
-      scope: r.scope === 'nirspec' || r.scope === 'nircam' ? r.scope : null,
+      scope: r.scope === 'nirspec' || r.scope === 'imaging' ? r.scope : null,
       field: r.field,
       version_label: r.version_label,
       state: r.state,

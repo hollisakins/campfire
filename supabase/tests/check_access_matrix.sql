@@ -42,7 +42,7 @@ BEGIN
     -- the release pages, signed out: SELECT under the reader's rule
     -- (check_reader_role.sql, 4b), the public registry of releases, and
     -- nothing else
-    AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_fields', 'dr_manifest',
+    AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_mosaics', 'dr_fields', 'dr_manifest',
                                                            'releases'));    -- the public registry view (check_dr_index.sql)
   IF n > 0 THEN
     RAISE EXCEPTION 'LINT 2: anon holds privileges on % relation grant(s) in public: %', n, bad;

@@ -26,7 +26,7 @@ BEGIN;
 
 INSERT INTO dr_releases (tag, state, scope, field, components, version_label, published_at)
 VALUES ('DR-zzz-sn-empty', 'published', 'nirspec', NULL, '["nirspec"]', 'v9.7', now()),
-       ('zzz-snf-v1', 'published', 'nircam', 'zzz_snf', '["nircam/zzz_snf"]', 'v1', now());
+       ('zzz-snf-v1', 'published', 'imaging', 'zzz_snf', '["nircam/zzz_snf"]', 'v1', now());
 
 CREATE FUNCTION pg_temp.zzz_as(p_role text, p_uid uuid, p_sql text) RETURNS text
 LANGUAGE plpgsql AS $$

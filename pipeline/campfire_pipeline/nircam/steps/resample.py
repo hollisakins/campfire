@@ -25,6 +25,7 @@ basename is version-free (epic #261, N2 / D3) — one canonical name per
 ``(field, filter, tile, pixel_scale)`` — so there is no ``_latest_`` alias.
 """
 
+import json
 import os
 import shutil
 
@@ -40,9 +41,79 @@ def _resolve_pixel_scale(value):
     if isinstance(value, str):
         assert value.endswith('mas')
         return float(value[:-3]) / 1000, str(value)
+    # The label is the scale to the nearest mas: 0.0599894" is "60mas".
     if value > 1:
-        return float(value) / 1000, f'{int(value)}mas'
-    return float(value), f'{int(value * 1000)}mas'
+        return float(value) / 1000, f'{int(round(value))}mas'
+    return float(value), f'{int(round(value * 1000))}mas'
+
+
+# An epoch tile whose inputs are exactly the full-field mosaic's would drizzle
+# to the same pixels, so instead of a second copy it is written as an *alias*:
+# each product file below is a relative symlink to the full mosaic's file, and
+# the epoch manifest is a copy of the full one carrying ``alias_of``. Deploy
+# indexes the alias under the full mosaic's storage key (one object, two
+# nircam_images rows), so the epoch stays listed without duplicating data.
+# The pre-bkgsub snapshot and the bkgsub diagnostic are reducer-side files and
+# are not linked.
+ALIAS_SUFFIXES = ('_i2d.fits', '_sci.fits', '_err.fits', '_wht.fits',
+                  '_srcmask.fits', '_exp.fits', '_thumb.png', '_quicklook.png')
+_UNLINKED_SUFFIXES = ('_i2d_before_bkgsub.fits', '_bkgsub.png')
+
+
+def _clear_alias(outdir, name):
+    """Remove an epoch alias (its symlinks and alias manifest), if any.
+
+    Must run before drizzling into ``name``: writing through a symlinked i2d
+    would overwrite the full-field mosaic. Real files are left alone.
+    """
+    from campfire_pipeline.nircam.manifest import load_manifest
+
+    for suffix in ALIAS_SUFFIXES:
+        path = os.path.join(outdir, f'{name}{suffix}')
+        if os.path.islink(path):
+            os.remove(path)
+    manifest_path = os.path.join(outdir, f'{name}_manifest.json')
+    m = load_manifest(manifest_path)
+    if m is not None and m.get('alias_of'):
+        os.remove(manifest_path)
+
+
+def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
+    """Point epoch mosaic ``name`` at the full-field mosaic ``full_name``.
+
+    Replaces whatever the epoch slot held (a previous alias, or an epoch
+    mosaic drizzled from the same inputs before aliasing existed).
+
+    The alias manifest is the full mosaic's with its own name, ``epoch`` and
+    ``alias_of``. Under schema 2 it also names its own files (``outputs``: the
+    links, with the sizes of what they point at) and carries the epoch's
+    definition (``epoch_def``) in ``tile_def``; ``identity`` stays the full
+    mosaic's, since the two are one mosaic.
+    """
+    from campfire_pipeline.nircam.manifest import load_manifest, write_manifest
+
+    for suffix in ALIAS_SUFFIXES + _UNLINKED_SUFFIXES:
+        path = os.path.join(outdir, f'{name}{suffix}')
+        if os.path.lexists(path):
+            os.remove(path)
+        target = f'{full_name}{suffix}'
+        if (suffix in ALIAS_SUFFIXES
+                and os.path.exists(os.path.join(outdir, target))):
+            os.symlink(target, path)
+    manifest = load_manifest(os.path.join(outdir, f'{full_name}_manifest.json'))
+    manifest.update({'mosaic_name': name, 'epoch': epoch, 'alias_of': full_name})
+    if manifest.get('schema', 1) >= 2:
+        manifest['outputs'] = [
+            {**out, 'filename': name + out['filename'][len(full_name):]}
+            for out in manifest.get('outputs') or []
+            if out.get('filename', '').startswith(full_name)
+            and os.path.lexists(os.path.join(
+                outdir, name + out['filename'][len(full_name):]))]
+        if epoch_def is not None:
+            manifest['tile_def'] = {**(manifest.get('tile_def') or {}),
+                                    'epoch': json.loads(json.dumps(
+                                        epoch_def, default=str))}
+    write_manifest(manifest, os.path.join(outdir, f'{name}_manifest.json'))
 
 
 def _drizzle_tile_via_campfire(
@@ -129,7 +200,7 @@ def resample_step(filtname, exposure_files, field, step_config,
     from campfire_pipeline.nircam.manifest import (
         BKGSUB_PIXEL_DEFAULTS, MOSAIC_BKGSUB_KEY, bkgsub_stamp_value,
         build_mosaic_name, check_config_changed, check_inputs_changed,
-        create_manifest, record_outputs, write_manifest,
+        create_manifest, load_manifest, record_outputs, write_manifest,
     )
 
     pixel_scale, pixel_scale_str = _resolve_pixel_scale(
@@ -166,6 +237,38 @@ def resample_step(filtname, exposure_files, field, step_config,
         if not selected:
             log(f"  no exposures overlap {tile}; skipping")
             continue
+
+        if epoch:
+            full_name = build_mosaic_name(
+                filtname, field.name, pixel_scale_str, tile,
+                template=step_config.get('mosaic_name'),
+            )
+            full_manifest = os.path.join(
+                mosaic_outdir, f'{full_name}_manifest.json')
+            # Compare by name first: on a partial epoch check_inputs_changed
+            # would hash every input only to report the difference.
+            full_inputs = (load_manifest(full_manifest) or {}).get('inputs', [])
+            same_names = ({i['filename'] for i in full_inputs}
+                          == {os.path.basename(f) for f in selected})
+            if same_names:
+                stale, _ = check_inputs_changed(
+                    full_manifest, selected, flags_dir=flags_dir)
+                stale = stale or check_config_changed(
+                    full_manifest, {'resample': step_config}, pixel_scale_str)
+                if stale or not os.path.exists(
+                        os.path.join(mosaic_outdir, f'{full_name}_i2d.fits')):
+                    log(f"  epoch {epoch} has every {tile} exposure, but the "
+                        f"full-field mosaic is missing or stale; run combine "
+                        f"without --epoch first. Skipping")
+                    continue
+                _write_alias(mosaic_outdir, mosaic_name, full_name, epoch,
+                             epoch_def=getattr(field, 'epochs', {}).get(epoch))
+                log(f"  epoch {epoch} has every {tile} exposure; linked to "
+                    f"{full_name}")
+                continue
+            # Not (or no longer) an alias: drop the links before drizzling,
+            # so the drizzle can't write through them into the full mosaic.
+            _clear_alias(mosaic_outdir, mosaic_name)
 
         # Decide if we need to rebuild
         needs_rebuild = overwrite

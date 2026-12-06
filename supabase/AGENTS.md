@@ -11,8 +11,9 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   current definition of anything.
 - **Migrations are the deployment mechanism.** Generate them from the schema
   files with pg-delta (`supabase db schema declarative sync -f <name> --no-apply`)
-  and commit both together. `ops/scripts/deploy.sh` applies them to production
-  when the PR merges to `main`.
+  and commit both together. `ops/scripts/deploy-dev.sh` applies them to staging
+  (a nightly copy of production's database) when the PR merges to `dev`, and
+  `ops/scripts/deploy.sh` to production when the release reaches `main`.
 - Every new migration starts with exactly these two lines (CI checks the first two
   non-comment lines):
   ```sql
@@ -38,6 +39,13 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `seed.sql` (`scripts/generate_seed.py`, then `scripts/check_seed_privacy.py`).
   `seed_admin_fixtures.sql` is hand-maintained and builds on the rows `seed.sql` inserts.
 
+- **Imaging tables carry an instrument.** `exposures` (the per-exposure review
+  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`, source view
+  `cat_mosaics`) hold every imaging instrument, with `instrument` in the row
+  identity; a field deployment has `deployments.instrument`. A query for one
+  instrument's rows of a field filters on it. A new instrument's token goes
+  into the instrument CHECKs and its product types into the `storage_objects`
+  CHECK together with its layout.
 ## Release schemas
 
 A published spectroscopy release has a schema of its own, `rel_<tag>`, created

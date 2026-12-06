@@ -61,10 +61,10 @@ describe('app/template.tsx', () => {
   it('names the release from the server row while it still matches', async () => {
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
     drTag = 'cosmos-v1.3';
-    drRelease = { tag: 'cosmos-v1.3', scope: 'nircam', field: 'cosmos', version_label: 'v1.3' };
-    path = '/nircam/cosmos';
+    drRelease = { tag: 'cosmos-v1.3', scope: 'imaging', field: 'cosmos', version_label: 'v1.3' };
+    path = '/imaging/cosmos';
     search = 'dr=cosmos-v1.3';
-    expect(await render(<ScopeProbe />)).toContain('<b>nircam:v1.3</b>');
+    expect(await render(<ScopeProbe />)).toContain('<b>imaging:v1.3</b>');
   });
   it('applies the rule middleware applies: no release on a live-only path or with the pages off', async () => {
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');

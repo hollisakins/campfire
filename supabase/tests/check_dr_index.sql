@@ -24,7 +24,7 @@ BEGIN;
 INSERT INTO dr_releases (tag, state, scope, field, components, version_label, published_at, bundle)
 VALUES ('DR-zzz-ix', 'published', 'nirspec', NULL, '["nirspec"]', 'v9.9', now(), '{"storage_key": "dr/DR-zzz-ix/bundle/x/b.tar.gz"}'),
        ('DR-zzz-ix-nb', 'published', 'nirspec', NULL, '["nirspec"]', 'v9.8', now(), NULL),
-       ('zzz-ixf-v1', 'published', 'nircam', 'zzz_ixf', '["nircam/zzz_ixf"]', 'v1', now(), '{"storage_key": "dr/zzz-ixf-v1/bundle/x/b.tar.gz"}');
+       ('zzz-ixf-v1', 'published', 'imaging', 'zzz_ixf', '["nircam/zzz_ixf"]', 'v1', now(), '{"storage_key": "dr/zzz-ixf-v1/bundle/x/b.tar.gz"}');
 
 CREATE FUNCTION pg_temp.zzz_as(p_role text, p_uid uuid, p_sql text) RETURNS text
 LANGUAGE plpgsql AS $$

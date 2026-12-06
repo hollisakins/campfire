@@ -22,17 +22,32 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .dr import release_label
+from .dr import IMAGING_INSTRUMENTS, instrument_label, release_label
 
 #: The site docs a release copies, per scope: (path under the docs content
 #: directory, file name in the draft's docs/). The numeric prefix orders them.
+#: An imaging release copies the reduction page of each instrument it holds
+#: (:func:`release_docs`); an instrument without a page yet copies nothing.
 RELEASE_DOCS = {
-    'nircam': (('reduction/nircam.md', '01-reduction.md'),),
     'nirspec': (('reduction/nirspec.md', '01-reduction.md'),
                 ('data-products/fits-columns.md', '02-files.md'),
                 ('inspection/redshift-quality.md', '03-redshift-quality.md'),
                 ('inspection/flags.md', '04-flags.md')),
 }
+
+
+def release_instruments(release: dict) -> list[str]:
+    """The imaging instruments of a field release, from its components
+    (``<instrument>/<field>``), in the vocabulary's order."""
+    held = {str(c).split('/', 1)[0] for c in release.get('components') or [] if '/' in str(c)}
+    return [i for i in IMAGING_INSTRUMENTS if i in held]
+
+
+def release_docs(scope: str, instruments: list[str] = ()) -> tuple:
+    """The docs a release of *scope* copies: ``((path, name), ...)``."""
+    if scope != 'imaging':
+        return RELEASE_DOCS.get(scope, ())
+    return tuple((f'reduction/{inst}.md', f'{n:02d}-reduction-{inst}.md') for n, inst in enumerate(instruments, 1))
 _PAGE = 1000
 
 
@@ -190,38 +205,49 @@ def _nirspec_sections(client, release: dict) -> list[str]:
     return lines
 
 
-def _nircam_sections(client, release: dict) -> list[str]:
+def _imaging_sections(client, release: dict) -> list[str]:
+    """What a field release holds: one table per instrument it has."""
     tag, field = release['tag'], release.get('field')
-    images = _rows(client, 'dr_nircam_images', 'filter,tile,pixel_scale,extension,epoch', tag)
-    filters = sorted({i['filter'] for i in images})
-    tiles = sorted({i['tile'] for i in images})
-    comp = ((release.get('counts') or {}).get('by_component') or {}).get(f'nircam/{field}') or {}
-    area = comp.get('area_arcmin2')
-    lines = ['## What is in this release', '',
-             f"Mosaics of {str(field).upper()} in **{len(filters)} filter{'s' if len(filters) != 1 else ''}** on "
-             f"**{len(tiles)} tile{'s' if len(tiles) != 1 else ''}**"
-             + (f", covering {float(area):.0f} arcmin²" if area else '') + '.', '']
-    groups: dict[tuple, set] = {}
-    for i in images:
-        groups.setdefault((i['filter'], i['tile'], i.get('pixel_scale') or '', i.get('epoch') or ''), set()).add(
-            i.get('extension') or '')
-    has_epoch = any(k[3] for k in groups)
-    header = ['Filter', 'Tile', 'Pixel scale'] + (['Epoch'] if has_epoch else []) + ['Files']
-    rows = [[k[0].upper(), k[1], k[2]] + ([k[3] or '—'] if has_epoch else []) + [', '.join(sorted(v))]
-            for k, v in sorted(groups.items())]
-    lines += _table(header, rows) + ['']
+    images = _rows(client, 'dr_mosaics', 'instrument,filter,tile,pixel_scale,extension,epoch', tag)
+    by_component = (release.get('counts') or {}).get('by_component') or {}
+    present = [i for i in IMAGING_INSTRUMENTS if any((r.get('instrument') or 'nircam') == i for r in images)]
+    lines = ['## What is in this release', '']
+    for inst in present:
+        mine = [i for i in images if (i.get('instrument') or 'nircam') == inst]
+        filters = sorted({i['filter'] for i in mine})
+        tiles = sorted({i['tile'] for i in mine})
+        area = (by_component.get(f'{inst}/{field}') or {}).get('area_arcmin2')
+        if len(present) > 1:
+            lines += [f'### {instrument_label(inst)}', '']
+        lines += [f"{instrument_label(inst)} mosaics of {str(field).upper()} in **{len(filters)} "
+                  f"filter{'s' if len(filters) != 1 else ''}** on "
+                  f"**{len(tiles)} tile{'s' if len(tiles) != 1 else ''}**"
+                  + (f", covering {float(area):.0f} arcmin²" if area else '') + '.', '']
+        groups: dict[tuple, set] = {}
+        for i in mine:
+            groups.setdefault((i['filter'], i['tile'], i.get('pixel_scale') or '', i.get('epoch') or ''), set()).add(
+                i.get('extension') or '')
+        has_epoch = any(k[3] for k in groups)
+        header = ['Filter', 'Tile', 'Pixel scale'] + (['Epoch'] if has_epoch else []) + ['Files']
+        rows = [[k[0].upper(), k[1], k[2]] + ([k[3] or '—'] if has_epoch else []) + [', '.join(sorted(v))]
+                for k, v in sorted(groups.items())]
+        lines += _table(header, rows) + ['']
     return lines
 
 
 def _reduction_section(release: dict, docs: list[str]) -> list[str]:
-    comp = {}
-    if release.get('scope') == 'nircam':
-        comp = ((release.get('counts') or {}).get('by_component') or {}).get(f"nircam/{release.get('field')}") or {}
+    """The software each part of the release was reduced with: a line per
+    instrument of a field release (``counts.by_component``)."""
+    by_component = (release.get('counts') or {}).get('by_component') or {}
+    instruments = release_instruments(release) if release.get('scope') == 'imaging' else []
     lines = ['## Reduction', '']
-    software = [(label, comp.get(key)) for label, key in
-                (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'jwst_version'), ('CRDS context', 'crds_context'))]
-    if any(v for _, v in software):
-        lines += ['- ' + ', '.join(f"{label} `{v}`" for label, v in software if v) + '.']
+    for inst in instruments:
+        comp = by_component.get(f"{inst}/{release.get('field')}") or {}
+        software = [(label, comp.get(key)) for label, key in
+                    (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'jwst_version'), ('CRDS context', 'crds_context'))]
+        if any(v for _, v in software):
+            lead = f"{instrument_label(inst)}: " if len(instruments) > 1 else ''
+            lines += ['- ' + lead + ', '.join(f"{label} `{v}`" for label, v in software if v) + '.']
     lines += ['- TODO: one or two sentences on what is specific to this reduction.', '']
     if docs:
         lines += ['The method as of this release: '
@@ -233,18 +259,20 @@ def draft_page(client, release: dict, *, what_changed: str | None = None, docs: 
     """The draft ``README.md`` of *release* (its ``dr_releases`` row).
     *what_changed* is the release's notes (or the deploy changelog they came
     from); *docs* lists ``(slug, title)`` of the docs pages copied beside it."""
-    scope = release.get('scope') or ('nircam' if release.get('field') else 'nirspec')
+    scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
     lines = [f"<!-- Draft written by `campfire dr release` for {release_label(release)}. "
              f"Edit freely: this is the release's public page. Delete this comment. -->", '']
-    lines += _nircam_sections(client, release) if scope == 'nircam' else _nirspec_sections(client, release)
+    lines += _imaging_sections(client, release) if scope == 'imaging' else _nirspec_sections(client, release)
     lines += ['## What changed', '', (what_changed or '').strip() or 'TODO: what changed since the previous release.', '']
     lines += _reduction_section({**release, 'scope': scope}, list(docs))
     lines += ['## Known limitations', '', '- TODO, or delete this section.', '']
     return '\n'.join(lines)
 
 
-def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None) -> list[tuple[str, str]]:
-    """Copy the site docs a *scope* release keeps into ``directory/docs``.
+def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,
+                   instruments: list[str] = ()) -> list[tuple[str, str]]:
+    """Copy the site docs a *scope* release keeps into ``directory/docs``
+    (an imaging release: the reduction page of each of its *instruments*).
     Returns ``[(slug, title)]`` of what was copied (empty without a checkout,
     or when none of the pages exist)."""
     from .dr_page import DOCS_DIR, doc_slug, doc_title
@@ -252,7 +280,7 @@ def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None) -
     if source is None:
         return []
     copied = []
-    for rel, name in RELEASE_DOCS.get(scope, ()):
+    for rel, name in release_docs(scope, list(instruments)):
         src = source / rel
         if not src.is_file():
             continue
@@ -277,7 +305,7 @@ def write_draft(client, release: dict, directory: str | Path, *, what_changed: s
     if readme.exists():
         return {'directory': d, 'created': False, 'docs': []}
     d.mkdir(parents=True, exist_ok=True)
-    scope = release.get('scope') or ('nircam' if release.get('field') else 'nirspec')
-    docs = copy_site_docs(scope, d, source=docs_source)
+    scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
+    docs = copy_site_docs(scope, d, source=docs_source, instruments=release_instruments(release))
     readme.write_text(draft_page(client, release, what_changed=what_changed, docs=docs), encoding='utf-8')
     return {'directory': d, 'created': True, 'docs': docs}

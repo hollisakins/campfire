@@ -47,6 +47,7 @@ from .paths import (
     is_dr_tag,
     local_path,
     local_relpath,
+    imaging_work_dir,
     nircam_work_dir,
     raw_dir,
     raw_path,
@@ -71,7 +72,7 @@ __all__ = [
     "ALIGN_CATALOG_PREFIX", "MOSAIC_MANIFEST_SUFFIX",
     # paths
     "Roots", "roots", "campfire_root", "dir_for", "local_path", "local_relpath",
-    "nircam_work_dir", "dr_dir", "dr_relpath", "is_dr_tag",
+    "nircam_work_dir", "imaging_work_dir", "dr_dir", "dr_relpath", "is_dr_tag",
     "reference_dir", "shared_reference_dir", "raw_dir", "raw_path", "cache_path",
     "glob_pattern",
     # keys

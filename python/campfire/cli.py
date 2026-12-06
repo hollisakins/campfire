@@ -165,14 +165,10 @@ def _check_client_version(base_url: str) -> None:
         minimum = Version(data.get("minimum", "0.0.0"))
 
         # Two supported install paths, and the CLI can't tell which one it came
-        # from: a repo checkout updates via install.py, while a pip-from-git
-        # install must supply campfire-layout alongside the client (it isn't on
-        # PyPI, so the single-package form can never resolve).
+        # from: a repo checkout updates via install.py, a pip install from PyPI.
         upgrade_lines = (
             "  repo checkout:  git pull && python3 install.py\n"
-            "  pip install:    pip install -U "
-            '"campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" '
-            '"campfire @ git+https://github.com/hollisakins/campfire.git#subdirectory=python"'
+            "  pip install:    pip install -U campfire-jwst"
         )
         if current < minimum:
             click.echo(f"\n⚠ campfire v{__version__} is no longer supported "
@@ -244,20 +240,20 @@ def _register_deploy_group():
     except ImportError:
         @cli.command('deploy', hidden=False)
         def deploy_stub():
-            """Deploy CAMPFIRE pipeline products to Supabase + OSN. (Requires: pip install campfire[deploy])"""
-            click.echo("Deploy dependencies not installed. Run: pip install campfire[deploy]")
+            """Deploy CAMPFIRE pipeline products to Supabase + OSN. (Requires: pip install 'campfire-jwst[deploy]')"""
+            click.echo("Deploy dependencies not installed. Run: pip install 'campfire-jwst[deploy]'")
             sys.exit(1)
 
         @cli.command('push', hidden=False)
         def push_stub():
-            """Push local products to cloud storage. (Requires: pip install campfire[deploy])"""
-            click.echo("Deploy dependencies not installed. Run: pip install campfire[deploy]")
+            """Push local products to cloud storage. (Requires: pip install 'campfire-jwst[deploy]')"""
+            click.echo("Deploy dependencies not installed. Run: pip install 'campfire-jwst[deploy]'")
             sys.exit(1)
 
         @cli.command('config', hidden=False)
         def config_stub():
-            """Sync data-management config with the cloud. (Requires: pip install campfire[deploy])"""
-            click.echo("Deploy dependencies not installed. Run: pip install campfire[deploy]")
+            """Sync data-management config with the cloud. (Requires: pip install 'campfire-jwst[deploy]')"""
+            click.echo("Deploy dependencies not installed. Run: pip install 'campfire-jwst[deploy]'")
             sys.exit(1)
 
 
@@ -271,8 +267,8 @@ def _register_fitsgl_group():
     except ImportError:
         @cli.command('fitsgl', hidden=False)
         def fitsgl_stub():
-            """Build & deploy FitsGL tile-pyramid datasets. (Requires: pip install campfire[fitsgl])"""
-            click.echo("FitsGL dependencies not installed. Run: pip install campfire[fitsgl]")
+            """Build & deploy FitsGL tile-pyramid datasets. (Requires: pip install 'campfire-jwst[fitsgl]')"""
+            click.echo("FitsGL dependencies not installed. Run: pip install 'campfire-jwst[fitsgl]'")
             sys.exit(1)
 
 
@@ -1056,14 +1052,16 @@ def _list_spectroscopy(store, *, tag: Optional[str] = None) -> None:
 
 
 def _list_imaging(store, *, tag: Optional[str] = None) -> None:
+    from .modality import mosaic_types
     from .sync import format_size
     rows = store._conn.execute(
         """SELECT field, COUNT(DISTINCT LOWER(filter)) AS n_filters,
                   COUNT(*) AS n, SUM(size_bytes) AS bytes,
                   SUM(local_file_hash IS NOT NULL) AS local
            FROM storage_objects
-           WHERE product_type = 'nircam_mosaic' AND status = 'active' AND field IS NOT NULL
-           GROUP BY field ORDER BY field""").fetchall()
+           WHERE product_type IN (%s) AND status = 'active' AND field IS NOT NULL
+           GROUP BY field ORDER BY field""" % ",".join("?" * len(mosaic_types())),
+        list(mosaic_types())).fetchall()
     head = f"Release {tag}: imaging" if tag else "Available imaging (mosaics):"
     lines = ["", head, "", f"  {'FIELD':<14} {'FILTERS':>7} {'MOSAIC FILES':>13} {'SIZE':>10}   LOCAL"]
     for r in rows:
@@ -1147,11 +1145,14 @@ def _check_narrowers(sel, store, target_obs, target_fields) -> None:
                            f"available: {', '.join(sorted(have)) or 'none'}.", err=True)
                 sys.exit(1)
         if sel.tiles:
-            from .modality import mosaic_tile
+            from .modality import mosaic_tile, mosaic_types
+            tiled = [t for t in types if t in mosaic_types()]
+            tph = ",".join("?" * len(tiled)) or "NULL"
             have = set()
             for r in store._conn.execute(
                     f"SELECT field, storage_key FROM storage_objects WHERE field IN ({fph}) "
-                    f"AND product_type = 'nircam_mosaic' AND status = 'active'", list(target_fields)):
+                    f"AND product_type IN ({tph}) AND status = 'active'",
+                    [*target_fields, *tiled]):
                 t = mosaic_tile(r["field"], r["storage_key"].rsplit("/", 1)[-1])
                 if t:
                     have.add(t)
@@ -1261,7 +1262,8 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
             names = [p for p in sel.products if p not in sel.modality.finals(sel.instruments)]
             # a final product can carry companions that are not mirrored (a
             # mosaic's manifest and alignment catalog)
-            if any(t in ("nircam_mosaic_manifest", "nircam_align_catalog") for t in to_index):
+            from .modality import mosaic_companion_types
+            if any(t in mosaic_companion_types() for t in to_index):
                 names.append("mosaic manifests")
             click.echo(f"Indexing {', '.join(names)} for this selection...")
             # Imaging --all takes its fields from the index, which holds the
@@ -1780,7 +1782,7 @@ def _maybe_pull_redshifts(obs_names, config) -> None:
             click.echo(f"  (redshifts for {obs} skipped: {e})")
 
 
-def _maybe_pull_annotations(obs_names, nircam_fields, disabled: bool) -> None:
+def _maybe_pull_annotations(obs_names, imaging_fields, disabled: bool) -> None:
     """Regenerate review annotations for a scoped pull (admins, deploy extra).
 
     The annotation half of `campfire pull`: web-authored review state (masks,
@@ -1791,7 +1793,7 @@ def _maybe_pull_annotations(obs_names, nircam_fields, disabled: bool) -> None:
     without admin) skip silently; a real failure prints a note but never fails
     the pull.
     """
-    if disabled or (not obs_names and not nircam_fields):
+    if disabled or (not obs_names and not imaging_fields):
         return
     try:
         from campfire.deploy.annotations import (
@@ -1818,7 +1820,7 @@ def _maybe_pull_annotations(obs_names, nircam_fields, disabled: bool) -> None:
             return
         for obs in obs_names:
             pull_observation_annotations(obs, config)
-        for field in nircam_fields:
+        for field in imaging_fields:
             pull_field_annotations(field, config)
     except Exception as e:
         click.echo(f"  (annotations skipped: {e})")
@@ -1938,7 +1940,7 @@ def _verify(observations, fields, modality, *, cloud, deep, as_json, local):
             from campfire.deploy.registry import cloud_reconcile_report
             from campfire.deploy.supabase import get_supabase_client
         except ImportError:
-            click.echo("✗ --cloud requires the deploy extra: pip install campfire[deploy]")
+            click.echo("✗ --cloud requires the deploy extra: pip install 'campfire-jwst[deploy]'")
             sys.exit(2)
         config = load_config(None, local=local)
         sb = get_supabase_client(config)
@@ -2006,7 +2008,8 @@ def dr_group():
                    known issues; review `dr diff` first)
 
     \b
-    A release has one scope: the NIRSpec catalog, or one NIRCam field.
+    A release has one scope: the NIRSpec catalog, or one imaging field with
+    every instrument of it.
     `campfire dr release --field F --tag v1.3 --notes "..."` (or `--nirspec`)
     runs all four steps for one scope, named by its version alone.
 
@@ -2094,7 +2097,7 @@ def dr_status(as_json, local):
         from campfire.deploy.config import load_config
         from campfire.deploy.supabase import get_supabase_client
     except ImportError:
-        click.echo("✗ `campfire dr` needs the deploy extra: pip install campfire[deploy]")
+        click.echo("✗ `campfire dr` needs the deploy extra: pip install 'campfire-jwst[deploy]'")
         sys.exit(2)
     try:
         config = load_config(None, local=local)
@@ -2124,7 +2127,7 @@ def _dr_client(local: bool, *, what: str):
         from campfire.deploy.config import load_config
         from campfire.deploy.supabase import get_supabase_client
     except ImportError:
-        click.echo("✗ `campfire dr` needs the deploy extra: pip install campfire[deploy]")
+        click.echo("✗ `campfire dr` needs the deploy extra: pip install 'campfire-jwst[deploy]'")
         sys.exit(2)
     config = load_config(None, local=local)
     _gate_admin(config, what=what)
@@ -2136,7 +2139,7 @@ def _dr_client(local: bool, *, what: str):
               help="Release tag, e.g. DR2026.1 (letters, digits, . _ -)")
 @click.option("--nirspec", is_flag=True, help="Include the NIRSpec catalog component")
 @click.option("--field", "fields", multiple=True, metavar="FIELD",
-              help="Include the published NIRCam mosaics of FIELD (repeatable)")
+              help="Include the published mosaics of FIELD, of every instrument")
 @click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
               help="Include a photometry catalog component, e.g. cosmos/'COSMOS v1.2' (repeatable)")
 @click.option("--notes", default=None, help="Free-text notes stored on the release row")
@@ -2155,7 +2158,7 @@ def dr_freeze(tag, nirspec, fields, photometry, notes, inline, no_wait, poll, ti
 
     Writes the frozen tables for TAG in one snapshot (P4a; full-row copies
     since P6b): dr_spectra, dr_targets, dr_objects, dr_line_fits,
-    dr_lines, dr_catalog_matches, dr_photometry, dr_nircam_images,
+    dr_lines, dr_catalog_matches, dr_photometry, dr_mosaics,
     dr_fields, dr_filter_options and dr_manifest. Refused while a deploy
     lease is live or TAG is already published; re-freezing an unpublished
     tag rewrites it. Nothing is visible to non-admins until `dr publish`.
@@ -2365,7 +2368,9 @@ def dr_export(tag, as_json, local):
 @dr_group.command(name="archive")
 @click.option("--tag", required=True, metavar="TAG", help="Release tag whose member bytes to archive")
 @click.option("--obs", default=None, metavar="OBS", help="Only the NIRSpec members of one observation (the staged first run)")
-@click.option("--field", default=None, metavar="FIELD", help="Only the NIRCam mosaic members of one field")
+@click.option("--field", default=None, metavar="FIELD", help="Only the imaging members of one field (one instrument: see --instrument)")
+@click.option("--instrument", type=click.Choice(list(IMAGING.instruments)), default="nircam", show_default=True,
+              help="With --field: which instrument's members of that field")
 @click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers")
 @click.option("--limit", type=int, default=None, help="Process at most N members this run")
 @click.option("--retry-failed", is_flag=True, help="Take up members a previous run marked failed")
@@ -2373,7 +2378,7 @@ def dr_export(tag, as_json, local):
 @click.option("--status", "status_only", is_flag=True, help="Only print the byte-pass progress")
 @click.option("--json", "as_json", is_flag=True, help="Print the report as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
-def dr_archive(tag, obs, field, workers, limit, retry_failed, dry_run, status_only, as_json, local):
+def dr_archive(tag, obs, field, instrument, workers, limit, retry_failed, dry_run, status_only, as_json, local):
     """Archive the files of a frozen release (P4c): its manifest, under archive/
     (under public/, the pool served signed out, for a file public at the freeze).
 
@@ -2406,7 +2411,7 @@ def dr_archive(tag, obs, field, workers, limit, retry_failed, dry_run, status_on
     if obs:
         prefix = key_prefix('nirspec_spec', Scope(obs=obs), scheme=KeyScheme.CANONICAL) + '/'
     elif field:
-        prefix = key_prefix('nircam_mosaic', Scope(field=field, filt='x'), scheme=KeyScheme.CANONICAL).rsplit('/', 1)[0] + '/'
+        prefix = key_prefix(f'{instrument}_mosaic', Scope(field=field, filt='x'), scheme=KeyScheme.CANONICAL).rsplit('/', 1)[0] + '/'
 
     if status_only:
         try:
@@ -2475,7 +2480,7 @@ def dr_archive(tag, obs, field, workers, limit, retry_failed, dry_run, status_on
 @click.option("--tag", required=True, metavar="TAG", help="Release tag, e.g. DR2026.1")
 @click.option("--nirspec", is_flag=True, help="Freeze with the NIRSpec catalog component (first run only)")
 @click.option("--field", "fields", multiple=True, metavar="FIELD",
-              help="Freeze with the published NIRCam mosaics of FIELD (repeatable; first run only)")
+              help="Freeze with the published mosaics of FIELD, of every instrument (first run only)")
 @click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
               help="Freeze with a photometry catalog component (repeatable; first run only)")
 @click.option("--notes", default=None, help="Free-text notes stored on the release row (first run only)")
@@ -2641,7 +2646,7 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--tag", "version", required=True, metavar="VERSION",
               help="The version alone, e.g. v1.3 (the scope names the rest)")
 @click.option("--field", default=None, metavar="FIELD",
-              help="Release the published NIRCam mosaics of FIELD")
+              help="Release the published mosaics of FIELD, of every instrument")
 @click.option("--nirspec", is_flag=True, help="Release the NIRSpec catalog")
 @click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
               help="With --nirspec: a photometry catalog to include (repeatable)")
@@ -2659,16 +2664,20 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     """Cut a release of one scope: freeze, archive, export, publish.
 
     A release is the NIRSpec catalog (--nirspec, with its --photometry
-    catalogs) or one NIRCam field (--field). It is named by its version alone
+    catalogs) or one imaging field with every instrument that has published
+    mosaics of it (--field). It is named by its version alone
     (--tag v1.3) and stored as <field>-<version> or nirspec-<version>.
 
     Resumable: re-running the same command picks up where it stopped. A deploy
     or another freeze in progress is waited for.
 
-    For a field, the frozen files are compared with the field's previous
-    release before anything is archived: the release is refused when nothing
-    changed, and a changed tile definition without a new major version asks
-    for confirmation (files of one major are meant to share a pixel grid).
+    For a field, every mosaic needs a current manifest (re-combine a field
+    reduced before manifests named their inputs). The frozen files are compared
+    with the field's previous release, instrument by instrument, before
+    anything is archived: the release is refused when nothing changed, and a
+    changed tile definition or alignment catalog in any instrument without a
+    new major version asks for confirmation (files of one major are meant to
+    share a pixel grid).
 
     Before publishing, the release gets its written page: a draft of what it
     contains (programs, observations and photometry catalogs, or filters and
@@ -2676,12 +2685,12 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     a copy of the docs that describe it, for you to edit. The page stays
     editable after publication (`campfire dr page push`).
     """
-    from .dr import (alignment_catalogs, diff_manifests, fetch_release, field_changelog_since,
-                     format_manifest_diff, format_release,
-                     frozen_field_config, manifest_hashes, notes_from_changelog,
-                     previous_field_release,
-                     publish_release, purge_release, release_key, release_label, tiling_of,
-                     version_major)
+    from .dr import (compare_components, fetch_release, field_changelog_since,
+                     format_component_changes, format_release,
+                     frozen_field_config, instrument_label, manifest_files, mosaics_without_manifest,
+                     notes_from_changelog, previous_field_release,
+                     publish_release, purge_release, realigned_components, release_key, release_label,
+                     set_changes, tiling_of, unreleased_instruments, version_major)
 
     if bool(field) == bool(nirspec):
         click.echo("✗ a release has one scope: pass --nirspec or --field FIELD (not both).")
@@ -2698,7 +2707,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     except ValueError as e:
         click.echo(f"✗ {e}")
         sys.exit(2)
-    scope = {'scope': 'nircam' if field else 'nirspec', 'field': field, 'version_label': version}
+    scope = {'scope': 'imaging' if field else 'nirspec', 'field': field, 'version_label': version}
     label = release_label({'tag': tag, **scope})
 
     config, sb = _dr_client(False, what="`campfire dr release`")
@@ -2741,10 +2750,10 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         if prev is None:
             click.echo(f"  first release of {field}.")
             return
-        old_files, new_files = manifest_hashes(sb, prev['tag']), manifest_hashes(sb, tag)
-        diff = diff_manifests(old_files, new_files)
+        old_files, new_files = manifest_files(sb, prev['tag']), manifest_files(sb, tag)
+        changes = compare_components(old_files, new_files)
         prev_label = release_label(prev, short=True)
-        if not any(diff.values()):
+        if not any(c['changed'] for c in changes.values()):
             click.echo(f"✗ nothing changed since {prev_label}: every file is identical. "
                        f"Removing the unpublished {tag}.")
             try:
@@ -2754,25 +2763,51 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
                            f"`campfire dr purge {tag}`)")
             sys.exit(1)
         click.echo(f"  since {prev_label}:")
-        for line in format_manifest_diff(diff):
+        for line in format_component_changes(changes):
             click.echo(line)
+        try:      # what the release page says changed, instrument by instrument
+            set_changes(sb, tag, changes, since=prev['tag'], components=list(row.get('components') or []))
+        except Exception as e:  # noqa: BLE001 - a server without dr_set_changes: the page goes without the line
+            click.echo(f"  (the per-instrument summary was not recorded: {getattr(e, 'message', None) or e})")
         same_major = version_major(version) == version_major(prev.get('version_label'))
         regridded = (tiling_of(frozen_field_config(sb, tag, field))
                      != tiling_of(frozen_field_config(sb, prev['tag'], field)))
         # A new astrometric frame is the other thing files of one major must
-        # share. Only judged when both releases carry their alignment catalog
-        # (a release cut before the catalog was a member has none).
-        old_cats, new_cats = alignment_catalogs(old_files), alignment_catalogs(new_files)
-        realigned = bool(old_cats) and bool(new_cats) and old_cats != new_cats
+        # share, judged per instrument: any instrument's makes the field's
+        # version a major.
+        realigned = realigned_components(old_files, new_files)
         if (regridded or realigned) and same_major:
-            what = ' and '.join(w for w, hit in (('tile definitions', regridded),
-                                                 ('alignment catalog', realigned)) if hit)
+            what = ' and '.join(w for w, hit in (
+                ('tile definitions', regridded),
+                ('alignment catalog (' + ', '.join(instrument_label(c.split('/', 1)[0]) for c in realigned) + ')',
+                 bool(realigned))) if hit)
             click.echo(f"⚠  The {what} of {field} changed since {prev_label}, but "
                        f"{version} keeps the same major version. Files of one major are meant "
                        f"to share a pixel grid and an astrometric frame.")
             if not yes and not click.confirm("Release it as a minor anyway?", default=False):
                 click.echo(f"Aborted. `campfire dr purge {tag}` removes the frozen rows.")
                 sys.exit(1)
+
+    def _check_field_before_freeze():
+        """What a field release needs of the field as it stands, before the
+        freeze: a current manifest for every published mosaic (refused
+        otherwise), and a word on any instrument that is left out."""
+        for u in unreleased_instruments(sb, field):
+            click.echo(f"  {instrument_label(u['instrument'])}: {u['drafts']:,} draft mosaic"
+                       f"{'' if u['drafts'] == 1 else 's'}, not released")
+        bad = mosaics_without_manifest(sb, s3, bucket, field)
+        if bad:
+            click.echo(f"✗ {len(bad):,} mosaic(s) of {field} cannot be released: a release lists the "
+                       f"exposures behind each mosaic from its manifest.")
+            for m in bad[:20]:
+                name = ' '.join(str(x) for x in (instrument_label(m['instrument']), m['filter'], m['tile'],
+                                                 m['pixel_scale'], m['epoch']) if x)
+                click.echo(f"    {name}: {m['reason']}")
+            if len(bad) > 20:
+                click.echo(f"    … and {len(bad) - 20:,} more")
+            click.echo(f"  Re-combine the field (cfpipe <instrument> combine --field {field}) and deploy it, "
+                       f"then run this again.")
+            sys.exit(1)
 
     existing = fetch_release(sb, tag)
     if existing is not None and existing.get('state') == 'published':
@@ -2790,6 +2825,9 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
                    f"finish it as it is with `campfire dr build --tag {tag}` and "
                    f"`campfire dr publish {tag}`.")
         sys.exit(1)
+
+    if field and (existing is None or existing.get('state') in ('failed', 'withdrawn', 'retired', 'draft')):
+        _check_field_before_freeze()
 
     rerun = (f"campfire dr release --field {field} --tag {version} --notes ..." if field
              else f"campfire dr release --nirspec --tag {version} --notes ...")
@@ -3196,7 +3234,7 @@ def dr_withdraw(tag, reason, yes, as_json, local):
               help="Retire without deleting the files now (`campfire dr retire TAG` again, or `campfire archive gc`, deletes them)")
 @click.option("--local", is_flag=True, help="Against local Supabase; the files are left alone (the bucket is the shared one)")
 def dr_retire(tag, yes, keep_archive, local):
-    """Retire a published NIRCam field release: keep the record, delete the files.
+    """Retire a published imaging field release: keep the record, delete the files.
 
     The release stays listed with its notes, the list of files it contained,
     its preview images, mosaic manifests and alignment catalog. Its mosaics
@@ -3219,8 +3257,8 @@ def dr_retire(tag, yes, keep_archive, local):
     if row is None:
         click.echo(f"✗ No release {tag}.")
         sys.exit(1)
-    if row.get('scope') != 'nircam':
-        click.echo(f"✗ {tag} is not a NIRCam field release; only a field release is retired.")
+    if row.get('scope') != 'imaging':
+        click.echo(f"✗ {tag} is not an imaging field release; only a field release is retired.")
         sys.exit(1)
     if row.get('state') not in ('published', 'retired'):
         click.echo(f"✗ {tag} is {row.get('state')}; only a published release is retired "
@@ -3458,7 +3496,7 @@ def archive_gc(dry_run, yes, limit, as_json, local):
         from campfire.deploy.config import load_config
         from campfire.deploy.supabase import get_supabase_client
     except ImportError:
-        click.echo("✗ `campfire archive` needs the deploy extra: pip install campfire[deploy]")
+        click.echo("✗ `campfire archive` needs the deploy extra: pip install 'campfire-jwst[deploy]'")
         sys.exit(2)
     if local and not dry_run:
         click.echo("  --local: listing only (the bucket is the shared one)")

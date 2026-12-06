@@ -15,6 +15,7 @@ from campfire.deploy.reconcile import (
     Insert,
     Orphan,
     Proposals,
+    Rename,
     Split,
     Update,
     apply_proposals,
@@ -570,3 +571,135 @@ def test_independent_split_and_merge_both_apply():
     assert len(p.splits) == 1
     assert p.splits[0].object['id'] == 100
     assert len(p.merges) == 1
+
+
+# ---------------------------------------------------------------------------
+# IAU-name collisions with inactive objects
+# ---------------------------------------------------------------------------
+
+
+def test_update_taking_an_inactive_objects_name_renames_the_inactive_one():
+    # GOODS-S incident: a new member shifts A's centroid so its IAU name
+    # becomes the one held by an inactive, memberless ghost. objects.object_id
+    # is unique, so the ghost moves to <name>_1 and A takes the clean name.
+    from campfire.deploy.objects import generate_iau_name
+    new_name = generate_iau_name(150.0, 2.0)
+    targets = [
+        _target(1, 't1', 150.0, 2.0, 100),
+        _target(2, 't2', 150.0, 2.0, None),
+    ]
+    existing = [
+        _obj(100, 'OBJ-A', 150.00001, 2.00001),
+        _obj(200, new_name, 150.0, 2.0, active=False),
+    ]
+
+    p = classify(
+        groups=[[0, 1]], targets=targets, existing_objects=existing,
+        members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
+    )
+
+    assert [u.object['id'] for u in p.updates] == [100]
+    assert p.updates[0].aggregates.object_id == new_name
+    assert [(r.object['id'], r.new_object_id) for r in p.renames] == [
+        (200, f'{new_name}_1'),
+    ]
+
+
+def test_rename_suffix_skips_names_already_taken():
+    from campfire.deploy.objects import generate_iau_name
+    new_name = generate_iau_name(150.0, 2.0)
+    targets = [_target(1, 't1', 150.0, 2.0, 100)]
+    existing = [
+        _obj(100, 'OBJ-A', 150.00001, 2.00001),
+        _obj(200, new_name, 150.0, 2.0, active=False),
+        _obj(201, f'{new_name}_1', 150.0, 2.0, active=False),
+    ]
+
+    p = classify(
+        groups=[[0]], targets=targets, existing_objects=existing,
+        members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
+    )
+
+    assert [(r.object['id'], r.new_object_id) for r in p.renames] == [
+        (200, f'{new_name}_2'),
+    ]
+
+
+def test_orphan_holding_the_name_is_renamed():
+    # An orphan is soft-deleted in the same apply, so it also ends inactive.
+    from campfire.deploy.objects import generate_iau_name
+    new_name = generate_iau_name(150.0, 2.0)
+    targets = [_target(1, 't1', 150.0, 2.0, 100)]
+    existing = [
+        _obj(100, 'OBJ-A', 150.00001, 2.00001),
+        _obj(300, new_name, 150.0, 2.0),  # active, no members left
+    ]
+
+    p = classify(
+        groups=[[0]], targets=targets, existing_objects=existing,
+        members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
+    )
+
+    assert [o.object['id'] for o in p.orphans] == [300]
+    assert [(r.object['id'], r.new_object_id) for r in p.renames] == [
+        (300, f'{new_name}_1'),
+    ]
+
+
+def test_insert_matching_an_inactive_name_is_not_renamed():
+    # Inserts re-adopt the holder row via the RPC's ON CONFLICT upsert
+    # (ghost recovery); renaming the holder would defeat that.
+    from campfire.deploy.objects import generate_iau_name
+    name = generate_iau_name(150.0, 2.0)
+    targets = [_target(1, 't1', 150.0, 2.0, None)]
+    existing = [_obj(200, name, 151.0, 3.0, active=False)]  # too far to revive
+
+    p = classify(
+        groups=[[0]], targets=targets, existing_objects=existing,
+        members_by_obj={}, spectra_map={}, changed_hashes=set(),
+    )
+
+    assert len(p.inserts) == 1
+    assert p.renames == []
+
+
+def test_apply_proposals_renames_before_the_rpc():
+    proposals = Proposals(
+        updates=[Update(cluster_idx=0, object={'id': 100, 'is_active': True},
+                        aggregates=_agg('JNEW'))],
+        renames=[Rename(object={'id': 200, 'object_id': 'JNEW'},
+                        new_object_id='JNEW_1')],
+    )
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = MagicMock(data={
+        'insert_id_map': {}, 'revived_ids': [], 'updated_ids': [100],
+    })
+
+    apply_proposals(client, 'goods-s', proposals)
+
+    upd = client.table.return_value.update
+    assert upd.call_args[0][0]['object_id'] == 'JNEW_1'
+    upd.return_value.eq.assert_called_with('id', 200)
+    names = [c[0] for c in client.mock_calls if c[0] in ('table().update().eq().execute', 'rpc')]
+    assert names.index('table().update().eq().execute') < names.index('rpc')
+
+
+def test_last_bit_centroid_difference_is_unchanged():
+    # Float round-trip noise in the stored centroid must not cause a rewrite.
+    from campfire.deploy.objects import generate_iau_name
+    targets = [_target(1, 't1', 53.1804862, -27.805654, 100)]
+    obj = _obj(100, generate_iau_name(53.1804862, -27.805654),
+               53.180486200000004, -27.805653999995)
+    obj.update({
+        'n_targets': 1, 'n_spectra': 0,
+        'programs': ['prog'], 'gratings': [], 'observations': ['obs'],
+        'max_snr': None, 'max_exposure_time': None,
+    })
+
+    p = classify(
+        groups=[[0]], targets=targets, existing_objects=[obj],
+        members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
+    )
+
+    assert p.unchanged == 1
+    assert p.updates == []

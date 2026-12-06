@@ -192,21 +192,38 @@ def test_download_sh_reads_the_first_four_columns_of_the_file_list():
 
 
 def test_the_mosaics_table_has_one_row_per_mosaic_with_the_path_of_each_image():
-    """Built from the file list: the files of one filter, tile, pixel scale and
-    epoch are one mosaic, each image's path in its own column."""
+    """Built from the file list: a mosaic's file names the mosaics it is, and
+    the files of one instrument, filter, tile, pixel scale and epoch are one
+    mosaic, each image's path in its own column."""
     assert dr_ecsv.derived_tables('manifest', 'imaging-field') == ['mosaics']
     assert dr_ecsv.derived_tables('manifest', 'spectroscopy') == [] and dr_ecsv.data_model_of('mosaics') == 'imaging-field/1'
     columns, cells = dr_ecsv.flatten('mosaics', _rows('mosaics'))
     names = [c['name'] for c in columns]
-    assert names == ['field', 'tile', 'filter', 'pixel_scale', 'epoch', 'sci_path', 'err_path', 'wht_path', 'srcmask_path', 'size_bytes']
+    assert names == ['instrument', 'telescope', 'field', 'tile', 'filter', 'pixel_scale', 'epoch',
+                     'sci_path', 'err_path', 'wht_path', 'srcmask_path', 'size_bytes']
     rows = [dict(zip(names, r)) for r in cells]
     assert [(r['filter'], r['epoch']) for r in rows] == [('f444w', ''), ('f444w', 'ep04')]      # a spectrum's files are not mosaics
     stack = rows[0]
     assert stack['sci_path'].endswith('_full_sci.fits.gz') and stack['wht_path'].endswith('_full_wht.fits.gz')
     assert stack['err_path'] == '' and stack['size_bytes'] == str(4200000000 + 1200000000)
     assert rows[1]['sci_path'].endswith('_ep04_sci.fits.gz') and rows[1]['wht_path'] == ''
+    assert (stack['instrument'], stack['telescope']) == ('nircam', 'JWST')
     # an empty epoch string is the same missing value
-    again = dr_ecsv.flatten('mosaics', [dict(r, epoch='' if r.get('epoch') is None else r['epoch']) for r in _rows('mosaics')])
+    again = dr_ecsv.flatten('mosaics', [dict(r, mosaics=[dict(m, epoch='' if m.get('epoch') is None else m['epoch'])
+                                                         for m in r.get('mosaics') or []]) for r in _rows('mosaics')])
     assert again[1] == cells
-    # the file list itself stays the declared columns
-    assert 'extension' not in [c['name'] for c in dr_ecsv.flatten('manifest', _rows('manifest'))[0]]
+    # the file list itself stays the declared columns, with each file's instrument
+    file_names = [c['name'] for c in dr_ecsv.flatten('manifest', _rows('manifest'))[0]]
+    assert 'mosaics' not in file_names and 'extension' not in file_names and 'instrument' in file_names
+
+
+def test_an_epoch_that_is_the_full_mosaic_under_another_name_keeps_its_row():
+    """One file, two mosaics: the file list has it once, the mosaics table twice."""
+    rows = [dict(r, mosaics=[*r['mosaics'], dict(r['mosaics'][0], epoch='ep09')]) if r.get('mosaics') and
+            r['mosaics'][0]['epoch'] is None else r for r in _rows('mosaics')]
+    columns, cells = dr_ecsv.flatten('mosaics', rows)
+    names = [c['name'] for c in columns]
+    got = [dict(zip(names, r)) for r in cells]
+    assert [r['epoch'] for r in got] == ['', 'ep04', 'ep09']
+    assert got[2]['sci_path'] == got[0]['sci_path'] and got[2]['wht_path'] == got[0]['wht_path']
+    assert len(dr_ecsv.flatten('manifest', rows)[1]) == len(rows)

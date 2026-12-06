@@ -84,7 +84,7 @@ Live catalog, the rows a signed-out reader of the portal sees:
 | `lines` | one row per visible spectrum × line (`line`, `component`, `flux`, `snr`, `ew_rest`, kinematics); `object_id` is the owning object |
 | `catalog_matches` | the photometry cross-match of each visible object |
 | `photometry` | one row per match × band (`band`, `flux`, `flux_err` in µJy, `mag`, `snr`); `object_id` is the owning object |
-| `nircam_images` | published mosaics |
+| `mosaics` | published mosaics of every imaging instrument (`instrument`; one row per instrument, field, tile, filter, pixel scale, extension and epoch; `file_path` is the storage key). Named `nircam_images` until December 2026 |
 | `fields` | fields with a published mosaic |
 
 `objects` resolves to a view in the `reader` schema (the role's `search_path`
@@ -109,7 +109,8 @@ release's data model (`\d+ rel_nirspec_v1_0.objects` shows them). The tables
 are read-only, the same for every reader, and never change: a query against a
 release schema returns the same rows for as long as the release exists.
 
-An imaging release has no schema. Its mosaics are in `dr_nircam_images`, its
+An imaging release has no schema. Its mosaics are in `dr_mosaics` (one row per
+instrument, tile, filter, pixel scale, extension and epoch), its
 field in `dr_fields` and its files in `dr_manifest`, each keyed by `tag`.
 `dr_releases` and `dr_docs` hold a release's page text and documentation.
 

@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "campfire"
+name = "campfire-jwst"
 version = "0.8.0"
 description = "Python client and deployment tools for CAMPFIRE — COSMOS Archive of MultiPle-Field Internal Reductions & Extractions"
 readme = "README.md"
@@ -24,11 +24,10 @@ classifiers = [
 ]
 
 dependencies = [
-    # Shared directory/key contract (#213). Not on PyPI: kept as a plain name so
-    # the editable dev workflow (pip install -e ./layout) resolves it locally.
-    # Installing this package from git therefore needs campfire-layout supplied
-    # alongside it — see the install snippet in python/README.md / the docs.
-    "campfire-layout",
+    # Shared directory/key contract (#213). Released with the client at the same
+    # version, so pinned exactly; scripts/release-pr.sh --client writes the pin.
+    # In a checkout, install ./layout first so the editable copy satisfies it.
+    "campfire-layout==0.8.0",
     # Core (auth, API client, CLI)
     "click>=8.0",
     "requests>=2.28.0",
@@ -61,15 +60,11 @@ specutils = [
     "specutils>=1.13",
 ]
 deploy = [
-    # Deploy machines always carry the pipeline — there's no use deploying data
-    # you can't reduce. The annotation round-trips (stuck-shutter TOML writer,
-    # skip-glob Field loader, .reg→DB mask import via jwst WCS) reuse pipeline
-    # code directly, and campfire-pipeline transitively provides jwst + regions.
-    # Like campfire-layout above, campfire-pipeline is not on PyPI: a plain name
-    # so the editable dev workflow (pip install -e ./layout ./pipeline) resolves
-    # it locally. See the repo-root install.py, which installs this profile in
-    # the right order.
-    "campfire-pipeline",
+    # Deploy machines also need campfire-pipeline: the annotation round-trips
+    # (stuck-shutter TOML writer, skip-glob Field loader, .reg→DB mask import
+    # via jwst WCS) reuse pipeline code directly. It isn't listed here because
+    # it isn't on PyPI, and a name listed here could be registered there by
+    # anyone; install.py installs it editable for the deploy profile.
     # Deploy DB operations. Base-install code paths that touch these (e.g. the
     # annotation half of `campfire pull`) already degrade gracefully when the
     # import fails, so consumers never need them.
@@ -82,15 +77,9 @@ deploy = [
 ]
 fitsgl = [
     # FitsGL producer (build + deploy the FITS tile-pyramid datasets that back
-    # the map/cutout service — epic #337). Not on PyPI and lives in the
-    # `fitsgl-py` subdirectory of a separate repo, so this extra pins the git
-    # dependency as the reproducible fallback. For local co-development, install
-    # the package editable from a side-by-side checkout FIRST, then the base
-    # client (which leaves this URL untriggered):
-    #     pip install -e ../fitsgl/fitsgl-py[deploy]
-    #     pip install -e .
-    # See python/README.md and AGENTS.md for the convention.
-    "fitsgl[deploy] @ git+https://github.com/hollisakins/fitsgl@main#subdirectory=fitsgl-py",
+    # the map/cutout service — epic #337). For local co-development, install
+    # it editable from a side-by-side checkout first (see python/README.md).
+    "fitsgl[deploy]>=0.2.0",
 ]
 dev = [
     "pytest>=7.0",
@@ -104,12 +93,14 @@ dev = [
 # Client-side extras only — [deploy] is an operator concern and drags in the
 # full pipeline, so it is deliberately not part of [all].
 all = [
-    "campfire[plotting,specutils]",
+    "campfire-jwst[plotting,specutils]",
 ]
 
 [project.urls]
-Homepage = "https://github.com/hollisakins/campfire"
+Homepage = "https://campfire-jwst.org"
+Documentation = "https://campfire-jwst.org/docs/api/getting-started"
 Repository = "https://github.com/hollisakins/campfire"
+Changelog = "https://github.com/hollisakins/campfire/blob/main/python/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 include = ["campfire*"]

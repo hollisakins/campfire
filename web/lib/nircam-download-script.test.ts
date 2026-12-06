@@ -33,6 +33,7 @@ const ORIGIN = 'https://campfire.example.org';
 function mosaic(field: string, filt: string, name: string, size?: number): NircamProductRow {
   return {
     kind: 'mosaic',
+    instrument: 'nircam',
     field,
     filter: filt,
     tile: 'tile1',
@@ -48,6 +49,7 @@ function mosaic(field: string, filt: string, name: string, size?: number): Nirca
 function expmap(field: string, filt: string, name: string, size?: number): NircamProductRow {
   return {
     kind: 'expmap',
+    instrument: 'nircam',
     field,
     filter: filt,
     tile: null,
@@ -80,6 +82,13 @@ describe('buildNircamDownloadScript (text)', () => {
     // The header accounts for the transfer (stored/gzipped) bytes, not logical.
     expect(script).toContain('# Files: 3');
     expect(script).toContain('# Total size: 4.1 KB');
+  });
+
+  it('fetches a file shared by an epoch alias row once', () => {
+    const alias = { ...rows[0], epoch: 'ep01' };
+    const script = buildNircamDownloadScript([rows[0], alias], ORIGIN);
+    expect(script.split('\n').filter((l) => l.startsWith('fetch '))).toHaveLength(1);
+    expect(script).toContain('# Files: 1');
   });
 
   it('downloads through the API route at the given origin and carries no presigned url', () => {
@@ -503,7 +512,7 @@ describe.skipIf(!haveTools)('generated script, end to end', () => {
 
 describe('a release script', () => {
   const rows: NircamProductRow[] = [{
-    kind: 'mosaic', field: 'cosmos', filter: 'f444w', tile: 'A1', pixel_scale: '30mas', extension: 'sci',
+    kind: 'mosaic', instrument: 'nircam', field: 'cosmos', filter: 'f444w', tile: 'A1', pixel_scale: '30mas', extension: 'sci',
     file_path: 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz',
     file_size: 1000, file_size_stored: 400,
   }];

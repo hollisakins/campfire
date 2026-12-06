@@ -6,6 +6,7 @@ Resolves paths in order:
 2. $CAMPFIRE_ROOT/{raw,products,cache} (defaults to ~/campfire if unset)
 """
 
+import dataclasses
 import os
 from pathlib import Path
 
@@ -93,6 +94,11 @@ def load_config(config_path=None):
     if user_path is not None:
         with open(user_path, 'r') as f:
             user_config = toml.load(f)
+        if 'version' in (user_config.get('pipeline') or {}):
+            raise ValueError(
+                f"{user_path}: [pipeline].version is no longer supported (the version "
+                "string always comes from the git tag). Remove it; to relabel products "
+                "built from an unreleased commit, use `clean-version-string`.")
         return deep_merge(defaults, user_config)
 
     return defaults
@@ -368,66 +374,137 @@ def get_nircam_step_config(step_name, config, field):
 
     Reads from the flat ``[nircam.<step>]`` layout in
     ``config_default.toml`` and the matching flat ``[<field>.<step>]``
-    layout in ``fields.toml``.
+    layout in ``fields.toml``. A field of another imaging instrument
+    (``field.instrument``, e.g. ``miri``) reads ``[<instrument>.<step>]``
+    and its own overrides the same way.
 
     Merges (highest priority wins):
         1. Field-specific step overrides  (fields.toml [<field>.<step>])
         2. Config defaults + user overrides (already merged in load_config)
     """
-    base = config.get('nircam', {}).get(step_name, {})
+    instrument = getattr(field, 'instrument', 'nircam')
+    base = config.get(instrument, {}).get(step_name, {})
+    if instrument != 'nircam' and step_name == 'align':
+        # The align phase is NIRCam's; another instrument's table only names
+        # what differs.
+        base = deep_merge(config.get('nircam', {}).get('align', {}), base)
     return deep_merge(base, field.step_overrides.get(step_name, {}))
 
 
 # ---------------------------------------------------------------------------
-# NIRCam config hashes
+# Imaging config hashes
 # ---------------------------------------------------------------------------
-# Each of these steps stamps a short hash of its pixel-affecting config on the
+# Each hashed step stamps a short hash of its pixel-affecting config on the
 # exposures it touches (``CFH_<step>`` beside ``CFP_<step>``, see
 # ``common/cfp.py``). Combine compares the stamps with the current config, so
 # the one resolved config a mosaic manifest records is true for every input;
 # process reprocesses an exposure whose stamps no longer match.
 #
-# Not here on purpose: the steps that only move the astrometry (wcs_shift,
-# jhat, align) are covered by the WCS hash and the align card's catalog hash;
-# preview and apply_mask have no pixel-affecting config; resample has its own
-# ``config_hash`` in the mosaic manifest.
-NIRCAM_PROCESS_HASHED = {
-    'detector1': 'CFP_DET1',
-    'jackknife': 'CFP_JACK',
-    'persistence': 'CFP_PERS',
-    'wisp': 'CFP_WISP',
-    'image2': 'CFP_IMG2',
-    'edge': 'CFP_EDGE',
-    'bkg': 'CFP_BKG',
-    'diag_striping': 'CFP_DIAG',
+# Which steps are hashed is a table per instrument (:data:`HASHED_STEPS`, by
+# ``field.instrument``); everything below reads the table, the config section
+# and the key chain of the field it is given and names no instrument.
+#
+# Not in a table on purpose: the steps that only move the astrometry
+# (wcs_shift, jhat, align) are covered by the WCS hash and the align card's
+# catalog hash; preview and apply_mask have no pixel-affecting config;
+# resample has its own ``config_hash`` in the mosaic manifest.
+@dataclasses.dataclass(frozen=True)
+class HashedSteps:
+    """One instrument's hashed steps: ``{step name: CFP key}`` for the process
+    phase and for the combine phase, and the steps a config can switch off
+    with the default each runner applies."""
+    process: dict
+    combine: dict
+    enabled_default: dict = dataclasses.field(default_factory=dict)
+
+    @property
+    def steps(self):
+        return {**self.process, **self.combine}
+
+    @property
+    def switchable_keys(self):
+        """The CFP keys of the steps a config can switch on or off."""
+        return frozenset(self.steps[name] for name in self.enabled_default)
+
+
+HASHED_STEPS = {
+    'nircam': HashedSteps(
+        process={
+            'detector1': 'CFP_DET1',
+            'jackknife': 'CFP_JACK',
+            'persistence': 'CFP_PERS',
+            'wisp': 'CFP_WISP',
+            'image2': 'CFP_IMG2',
+            'edge': 'CFP_EDGE',
+            'bkg': 'CFP_BKG',
+            'diag_striping': 'CFP_DIAG',
+        },
+        combine={
+            'spike_mask': 'CFP_SPKE',
+            'bad_pixel': 'CFP_BPIX',
+            'outlier': 'CFP_OUT',
+        },
+        enabled_default={
+            'jackknife': True,
+            'diag_striping': False,
+            'spike_mask': False,
+            'bad_pixel': False,
+        },
+    ),
+    # MIRI's process chain (miri/orchestrate.py). Its combine is NIRCam's with
+    # spike_mask and bad_pixel off, so only outlier stamps there. The superbg
+    # step also reads the source mask of ``[miri.bkg]``; see
+    # :func:`step_hash_config`.
+    'miri': HashedSteps(
+        process={
+            'detector1': 'CFP_DET1',
+            'image2': 'CFP_IMG2',
+            'edge': 'CFP_EDGE',
+            'superbg': 'CFP_SBKG',
+            'bkg': 'CFP_BKG',
+        },
+        combine={
+            'outlier': 'CFP_OUT',
+        },
+    ),
 }
-NIRCAM_COMBINE_HASHED = {
-    'spike_mask': 'CFP_SPKE',
-    'bad_pixel': 'CFP_BPIX',
-    'outlier': 'CFP_OUT',
+
+# Config of another step that a hashed step also runs with:
+# ``{instrument: {step: [(other step, key of its section), ...]}}``.
+_HASH_EXTRA = {
+    'miri': {'superbg': [('bkg', 'mask')]},
 }
-NIRCAM_HASHED_STEPS = {**NIRCAM_PROCESS_HASHED, **NIRCAM_COMBINE_HASHED}
+
+# NIRCam's table under its earlier names.
+NIRCAM_PROCESS_HASHED = HASHED_STEPS['nircam'].process
+NIRCAM_COMBINE_HASHED = HASHED_STEPS['nircam'].combine
+NIRCAM_HASHED_STEPS = HASHED_STEPS['nircam'].steps
+_NIRCAM_STEP_ENABLED_DEFAULT = HASHED_STEPS['nircam'].enabled_default
 
 # Keys that never change a pixel, at any nesting level. Everything else in a
 # hashed step's section counts. Adding a key here stops a change to it from
 # reprocessing exposures; leaving a cosmetic key out makes a change to it
 # reprocess them. tests/test_nircam_config_hash.py pins the classification.
-_NIRCAM_NON_PIXEL_KEYS = frozenset({'plot'})
+_NON_PIXEL_KEYS = frozenset({'plot'})
+_NIRCAM_NON_PIXEL_KEYS = _NON_PIXEL_KEYS
 
-# Steps a config can switch off, with the default each runner applies.
-_NIRCAM_STEP_ENABLED_DEFAULT = {
-    'jackknife': True,
-    'diag_striping': False,
-    'spike_mask': False,
-    'bad_pixel': False,
-}
+
+def hashed_steps(field):
+    """The :class:`HashedSteps` table of *field*'s instrument."""
+    instrument = getattr(field, 'instrument', 'nircam')
+    try:
+        return HASHED_STEPS[instrument]
+    except KeyError:
+        raise ValueError(
+            f"no table of hashed steps for instrument {instrument!r}; add one "
+            f"to config.HASHED_STEPS") from None
 
 
 def _pixel_config(value):
     """*value* without the non-pixel and private (``_``-prefixed) keys."""
     if isinstance(value, dict):
         return {k: _pixel_config(v) for k, v in value.items()
-                if k not in _NIRCAM_NON_PIXEL_KEYS and not str(k).startswith('_')}
+                if k not in _NON_PIXEL_KEYS and not str(k).startswith('_')}
     if isinstance(value, (list, tuple)):
         return [_pixel_config(v) for v in value]
     return value
@@ -445,45 +522,68 @@ def config_digest(value, length=12):
     return hashlib.sha256(canonical_json(value).encode()).hexdigest()[:length]
 
 
-def nircam_step_enabled(step_name, config, field):
+def step_enabled(step_name, config, field):
     """False when the config switches *step_name* off; True otherwise."""
-    if step_name not in _NIRCAM_STEP_ENABLED_DEFAULT:
+    defaults = hashed_steps(field).enabled_default
+    if step_name not in defaults:
         return True
     cfg = get_nircam_step_config(step_name, config, field)
-    return bool(cfg.get('enabled', _NIRCAM_STEP_ENABLED_DEFAULT[step_name]))
+    return bool(cfg.get('enabled', defaults[step_name]))
 
 
-def nircam_config_hashes(config, field):
-    """``{CFP key: hash}`` of every hashed step's pixel-affecting config.
+def step_hash_config(step_name, config, field):
+    """What a hashed step's hash is taken over: its own section, and the parts
+    of other sections it runs with (``_HASH_EXTRA``), pixel-affecting keys
+    only."""
+    own = _pixel_config(get_nircam_step_config(step_name, config, field))
+    extra = _HASH_EXTRA.get(getattr(field, 'instrument', 'nircam'), {}).get(
+        step_name)
+    if not extra:
+        return own
+    return {'step': own, 'with': {
+        f'{other}.{key}': _pixel_config(
+            get_nircam_step_config(other, config, field).get(key, {}))
+        for other, key in extra}}
+
+
+def step_config_hashes(config, field):
+    """``{CFP key: hash}`` of every hashed step's pixel-affecting config, for
+    *field*'s instrument.
 
     A step the config switches off maps to ``None``: an exposure that still
     carries its hash card was processed with the step on, which no longer
     matches.
     """
     hashes = {}
-    for step, key in NIRCAM_HASHED_STEPS.items():
-        if not nircam_step_enabled(step, config, field):
+    for step, key in hashed_steps(field).steps.items():
+        if not step_enabled(step, config, field):
             hashes[key] = None
             continue
-        hashes[key] = config_digest(
-            _pixel_config(get_nircam_step_config(step, config, field)))
+        hashes[key] = config_digest(step_hash_config(step, config, field))
     return hashes
 
 
-def resolve_nircam_config(config, field):
-    """The NIRCam config as resolved for *field*: every step section with the
-    field's overrides merged in, plus the field's wcs_shift rules. This is the
-    one config a mosaic manifest records."""
-    steps = set(config.get('nircam', {})) | set(field.step_overrides)
+def resolve_imaging_config(config, field):
+    """The config of *field*'s instrument as resolved for it: every step
+    section with the field's overrides merged in, plus the field's wcs_shift
+    rules. This is the one config a mosaic manifest records."""
+    section = config.get(getattr(field, 'instrument', 'nircam'), {})
+    steps = set(section) | set(field.step_overrides)
     resolved = {
         step: get_nircam_step_config(step, config, field)
         for step in sorted(steps)
-        if isinstance(config.get('nircam', {}).get(step, {}), dict)
+        if isinstance(section.get(step, {}), dict)
     }
     rules = getattr(field, 'wcs_shift_rules', None)
     if rules:
         resolved['wcs_shift_rules'] = rules
     return resolved
+
+
+# Earlier names (NIRCam was the only imaging instrument).
+nircam_step_enabled = step_enabled
+nircam_config_hashes = step_config_hashes
+resolve_nircam_config = resolve_imaging_config
 
 
 # ---------------------------------------------------------------------------

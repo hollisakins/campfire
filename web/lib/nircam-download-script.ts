@@ -88,10 +88,12 @@ export interface BuildScriptOptions {
  * Empty when there is nothing to download.
  */
 export function buildNircamDownloadScript(
-  rows: NircamProductRow[],
+  selected: NircamProductRow[],
   origin: string,
   opts: BuildScriptOptions = {},
 ): string {
+  // An epoch alias row shares its file with the full-field mosaic; fetch it once.
+  const rows = [...new Map(selected.map((r) => [r.file_path, r])).values()];
   if (rows.length === 0) return '';
 
   const now = opts.now ?? new Date();
@@ -138,7 +140,7 @@ fi`;
       : `Check it at $BASE_URL${API_KEYS_PATH}`;
 
   let out = `#!/bin/bash
-# CAMPFIRE NIRCam data download
+# CAMPFIRE imaging data download
 # Generated: ${now.toISOString()}${release ? `\n# Release: ${release.label ?? release.tag} (a fixed set of files; names carry the version)` : ''}
 # Files: ${rows.length}
 # Total size: ${formatFileSize(totalBytes)}
@@ -300,7 +302,7 @@ fetch() {
 }
 
 echo "============================="
-echo "CAMPFIRE NIRCam Data Download"
+echo "CAMPFIRE Imaging Data Download"
 echo "============================="
 echo ""
 echo "$TOTAL files (${formatFileSize(totalBytes)} total) -> $OUT_DIR/"

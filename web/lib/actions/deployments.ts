@@ -1,6 +1,7 @@
 'use server';
 
 import { requireAdmin as requireAdminIdentity } from '@/lib/auth/identity';
+import type { ImagingInstrument } from '@/lib/imaging-instruments';
 
 // ---------------------------------------------------------------------------
 // Intermediate-product lifecycle admin actions (epic #210, B3 / #219).
@@ -18,13 +19,16 @@ async function requireAdmin() {
 
 export type DeployStatus = 'draft' | 'published' | 'revoked';
 
-// Scope: exactly one of observation (NIRSpec) / field (NIRCam) is set,
-// mirroring the deployments_scope_check constraint. For NIRCam rows,
-// n_targets carries the exposure count (no n_spectra).
+// Scope: exactly one of observation (NIRSpec) / field (imaging) is set,
+// mirroring the deployments_scope_check constraint. A field deployment is one
+// imaging instrument's (`instrument`, a lib/imaging-instruments.ts token; null
+// for an observation). For field rows, n_targets carries the exposure count (no
+// n_spectra).
 export interface DeploymentRow {
   id: number;
   observation: string | null;
   field: string | null;
+  instrument: string | null;
   status: DeployStatus;
   n_targets: number | null;
   n_spectra: number | null;
@@ -56,7 +60,7 @@ export interface DeploymentsResult {
 
 export async function getDeployments(params?: {
   status?: DeployStatus;
-  instrument?: 'nirspec' | 'nircam';
+  instrument?: 'nirspec' | ImagingInstrument;
   sortColumn?: string;
   sortDirection?: 'asc' | 'desc';
   page?: number;      // 1-based
@@ -98,7 +102,7 @@ export interface DeployEventRow {
   id: string;
   action: string;
   observation: string | null;
-  // NIRCam scope. First-class deploy_events.field column (Phase 3), surfaced by
+  // Imaging (field) scope. First-class deploy_events.field column (Phase 3), surfaced by
   // the get_admin_deploy_events RPC; NULL for NIRSpec (observation) events.
   field: string | null;
   deployment_id: number | null;
@@ -115,7 +119,7 @@ export interface DeployEventsResult {
   error?: string;
 }
 
-// Backed by get_admin_deploy_events: the NIRCam scope extraction and the
+// Backed by get_admin_deploy_events: the field scope extraction and the
 // actor-name join happen in SQL (one scan), replacing two extra round-trips.
 export async function getDeployEvents(params?: {
   action?: string;
@@ -190,10 +194,12 @@ export async function setDeploymentLifecycle(
     });
 
     if (error) return { success: false, error: error.message };
-    // The RPC's result shape is instrument-dependent: NIRSpec deployments
-    // report {spectra: {updated}}, NIRCam deployments {nircam_images: {updated}}.
+    // The RPC's result shape depends on the scope: an observation deployment
+    // reports {spectra: {updated}}, a field deployment (any imaging
+    // instrument) {mosaics: {updated}}: the mosaic rows it flipped. A database
+    // that predates the 2026-11 rename answers under `nircam_images`.
     const spectraUpdated = data?.spectra?.updated as number | undefined;
-    const imagesUpdated = data?.nircam_images?.updated as number | undefined;
+    const imagesUpdated = (data?.mosaics?.updated ?? data?.nircam_images?.updated) as number | undefined;
     const updated = spectraUpdated ?? imagesUpdated ?? 0;
     const updatedKind = spectraUpdated != null ? 'spectra' as const : 'images' as const;
     return { success: true, updated, updatedKind };

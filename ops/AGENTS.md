@@ -5,7 +5,9 @@ that serves the portal and API hostnames (`.env`: WEB_HOST, API_HOST) runs from
 here with Docker Compose. If you are on the VM, read `README.md` here first; the
 repo-wide `AGENTS.md` describes the application, not the host. If you are
 editing these files from a laptop checkout, they reach the VM through its git
-checkout, which `scripts/deploy.sh` moves to a commit on `main`.
+checkout, which `scripts/deploy.sh` moves to a commit on `main`. Changes reach
+`main` through a release from `dev`; merging into `dev` deploys staging first
+(`README.md`, "Staging").
 
 ## Layout
 
@@ -18,6 +20,7 @@ checkout, which `scripts/deploy.sh` moves to a commit on `main`.
 | `/srv/campfire/certs` | Cloudflare origin certificates: `origin.*` primary zone, `alt.*` alternate zone (README, "Domain move") |
 | `/srv/campfire/auth-templates` | GoTrue email templates |
 | `ops/deploys.log` | one line per successful deploy |
+| `/srv/campfire/repo-dev`, `/srv/campfire/dev` | staging (`docker-compose.dev.yml`, project `campfire-dev`): its checkout, secrets and database (README, "Staging") |
 
 Containers: `campfire-db`, `campfire-kong`, `campfire-auth`, `campfire-rest`,
 `campfire-meta`, `campfire-studio`, `campfire-web`, `campfire-caddy`.
@@ -39,6 +42,11 @@ Containers: `campfire-db`, `campfire-kong`, `campfire-auth`, `campfire-rest`,
   publish container ports on `0.0.0.0`; only Caddy listens publicly, plus the
   `pgbouncer` service of the `reader` profile on 5432 (README, "Public
   read-only SQL"): the `campfire_reader` login, public rows only.
+- Staging never gets production's secrets or write keys: write
+  `/srv/campfire/dev/*.env` from the `*.example` templates, never from
+  `.env`/`web.env`. `check_dev_env` (`scripts/lib.sh`) enforces this; extend
+  its allow-list in a PR rather than working around it. Never remove the
+  `campfire-edge` network (production's Caddy needs it once attached).
 - Read-only investigation is always fine: logs, `psql`, `EXPLAIN`, `docker stats`.
 
 ## Common commands

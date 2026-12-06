@@ -418,25 +418,25 @@ CREATE INDEX IF NOT EXISTS idx_download_log_user_id
 
 
 -- =============================================================================
--- nircam_images
+-- mosaics
 -- =============================================================================
 
-CREATE INDEX IF NOT EXISTS idx_images_field
-    ON public.nircam_images USING btree (field);
+CREATE INDEX IF NOT EXISTS idx_mosaics_field
+    ON public.mosaics USING btree (field);
 
-CREATE INDEX IF NOT EXISTS idx_images_filter
-    ON public.nircam_images USING btree (filter);
+CREATE INDEX IF NOT EXISTS idx_mosaics_filter
+    ON public.mosaics USING btree (filter);
 
 
 -- =============================================================================
--- nircam_exposures
+-- exposures
 -- =============================================================================
 
-CREATE INDEX IF NOT EXISTS idx_nircam_exposures_field_filter
-    ON public.nircam_exposures USING btree (field, filter);
+CREATE INDEX IF NOT EXISTS idx_exposures_field_filter
+    ON public.exposures USING btree (field, filter);
 
-CREATE INDEX IF NOT EXISTS idx_nircam_exposures_review
-    ON public.nircam_exposures USING btree (review_status)
+CREATE INDEX IF NOT EXISTS idx_exposures_review
+    ON public.exposures USING btree (review_status)
     WHERE review_status != 'approved';
 
 
@@ -851,9 +851,9 @@ CREATE INDEX IF NOT EXISTS idx_dr_releases_field_published
     ON public.dr_releases USING btree (field, published_at)
     WHERE (field IS NOT NULL);
 
--- dr_nircam_images
-CREATE INDEX IF NOT EXISTS idx_dr_nircam_images_tag_field
-    ON public.dr_nircam_images USING btree (tag, field);
+-- dr_mosaics
+CREATE INDEX IF NOT EXISTS idx_dr_mosaics_tag_field
+    ON public.dr_mosaics USING btree (tag, field);
 -- P6b-2: the remaining live twins the catalog RPCs sort or filter on
 -- (idx_spectra_grating / _snr / _exposure_time / _dq_flags,
 -- idx_objects_redshift_quality, idx_targets_target_id_trgm), plus a tag-less

@@ -1,0 +1,179 @@
+"""bkg: per-exposure background of a MIRI exposure, after ``superbg``.
+
+Per-exposure step: the shared chain (``imaging/bkg_chain.run_chain``, the loop
+NIRCam's ``bkg`` runs) with MIRI's regions and readout terms. With the
+detector pattern gone, what is left in an exposure and differs from the next
+is:
+
+* its level, one per region: the imager field and the Lyot field are
+  separate apertures and do not share one (the chain's pedestal);
+* the smooth 2-D background (``subtract_2d``, a mesh of ``bkg2d.box_size``
+  pixels): sky gradients and what cosmic-ray showers leave behind. The mesh
+  values are median-filtered over ``bkg2d.filter_size`` cells before they are
+  interpolated;
+* a level per column and per row (``miri/readout.py``).
+
+The published recipe (SMILES) does these once, in this order, on a
+source-masked frame; the chain iterates them with one mask, rebuilt on the
+flattened frame. ``bkg2d.fit_order = "first"`` keeps that order: the smooth
+model is fit before the row and column medians, so extended flux a row median
+would spread along the row is claimed by the model that can follow it.
+
+Pixels outside the two regions are left as they are. The three variance
+arrays and ``ERR`` are rescaled by one factor so that their total matches the
+measured sky scatter (the pipeline's error model runs 16% low at F2100W and
+37% low at F2550W on SMILES). NIRCam's step puts the whole correction on
+``VAR_RNOISE``; a MIRI exposure is background-limited, its read noise a small
+part of the total, so here the factor is measured against the total and
+applied to every term. Writes ``SRCMASK`` and stamps ``CFP_BKG``.
+"""
+
+import os
+from datetime import datetime
+
+import numpy as np
+from astropy.io import fits
+
+from campfire_pipeline.common import cfp
+from campfire_pipeline.common.io import atomic_save, log
+from campfire_pipeline.imaging import bkg_chain
+from campfire_pipeline.miri import constants, masks, readout
+
+
+def reduce_frame(sci, err, dq, var_total, filt, subarray, step_config,
+                 components_out=None):
+    """Run the chain on one frame's arrays.
+
+    Returns ``(correction, srcmask, good, var_factor, level)``: the image to
+    subtract (0 outside the fitted regions), the final source mask, the
+    fit-eligible pixels, the factor that brings ``var_total`` (the sum of the
+    variance arrays) to the measured sky variance, and the mean level removed.
+    """
+    cfg = step_config
+    mask_cfg = dict(cfg.get('mask', {}))
+    b2d_cfg = cfg.get('bkg2d', {})
+    strp_cfg = cfg.get('striping', {})
+    ped_cfg = cfg.get('pedestal', {})
+    subtract_2d = bool(cfg.get('subtract_2d', True))
+    b2d_order = str(b2d_cfg.get('fit_order', 'first'))
+    if b2d_order not in ('first', 'last'):
+        raise ValueError(
+            f"[miri.bkg.bkg2d].fit_order={b2d_order!r} not in "
+            f"('first', 'last')")
+
+    extra = {}
+    if subtract_2d:
+        filter_size = b2d_cfg.get('filter_size', 3)
+        extra = dict(
+            bg_box_size=int(b2d_cfg.get('box_size', 32)),
+            bg_filter_size=(tuple(filter_size)
+                            if isinstance(filter_size, list) else filter_size),
+            bg_sigma=b2d_cfg.get('sigma', 3.0),
+            bg_exclude_percentile=b2d_cfg.get('exclude_percentile', 90),
+            bg_reject=bool(b2d_cfg.get('reject', False)),
+        )
+    sb, f = masks.mask_builder(filt, mask_cfg, extra=extra)
+
+    regs = constants.regions(sci.shape, subarray)
+    region = constants.region_mask(sci.shape, subarray)
+    good = masks.good_pixels(sci, dq, region)
+    dq_fit = ~good
+    seed_dq = np.where(good, 0, 1).astype(np.uint32)
+    frame = np.where(good, sci, 0.0)
+
+    # Rows are measured over the first region (the imager field of a FULL
+    # array) and applied to the whole row.
+    row_cols = regs[0][1]
+
+    def _pedestal(image, mask):
+        return bkg_chain.region_pedestal(
+            image, mask, regs, sigma=ped_cfg.get('sigma', 3.0),
+            maxiters=int(ped_cfg.get('maxiters', 3)))[0]
+
+    def _striping(meas, fitmask, det_struct):
+        return readout.striping(
+            meas, fitmask, row_cols=row_cols,
+            row_smooth=int(strp_cfg.get('row_smooth', 1)),
+            columns=bool(strp_cfg.get('columns', True)),
+            rows=bool(strp_cfg.get('rows', True)))
+
+    chain = bkg_chain.run_chain(
+        frame, err, seed_dq, dq_fit, sb=sb, sb_det=None,
+        n_iter=int(cfg.get('n_iterations', 3)),
+        remask=bool(strp_cfg.get('remask_each_iter', True)),
+        pedestal_fn=_pedestal, striping_fn=_striping,
+        subtract_2d=subtract_2d, b2d_order=b2d_order,
+        b2d_extra_dilate=(float(b2d_cfg.get('extra_dilate', 20.0)) * f
+                          if subtract_2d else 0.0),
+        components_out=components_out)
+
+    correction = np.where(region, chain['correction'], 0.0)
+    srcmask = chain['srcmask']
+    sky = good & ~srcmask
+    var_cfg = cfg.get('variance', {})
+    factor = 1.0
+    if bool(var_cfg.get('rescale', True)) and sky.any():
+        factor = bkg_chain.variance_rescale(
+            np.where(good, chain['resid'], 0.0),
+            np.where(good, var_total, 0.0), srcmask | ~good,
+            int(var_cfg.get('block_size', 7)))
+        if not np.isfinite(factor) or factor <= 0:
+            factor = 1.0
+    level = float(np.mean(correction[sky])) if sky.any() else 0.0
+    return correction, srcmask, good, factor, level
+
+
+def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
+             components_out=None):
+    """Run the background step on one canonical exposure."""
+    rootname = os.path.basename(exposure_file).removesuffix('.fits')
+    if cfp.should_skip(exposure_file, 'CFP_BKG', rootname,
+                       'bkg', status, overwrite):
+        return
+
+    log(f"Running bkg on {rootname}")
+    from jwst.datamodels import ImageModel, dqflags
+
+    with ImageModel(exposure_file) as model:
+        sci0 = model.data.copy()
+        filt = str(model.meta.instrument.filter).lower()
+        subarray = model.meta.subarray.name
+        var_total = model.var_rnoise + model.var_poisson + model.var_flat
+        correction, srcmask, good, factor, level = reduce_frame(
+            sci0, model.err, model.dq, var_total, filt, subarray,
+            step_config, components_out=components_out)
+
+        out = sci0 - correction
+        bad = ~np.isfinite(out)
+        out[bad] = 0
+        model.dq[bad] = np.bitwise_or(model.dq[bad],
+                                      dqflags.pixel['DO_NOT_USE'])
+        model.data = out.astype(sci0.dtype)
+        model.meta.background.level = level
+        model.meta.background.subtracted = True
+        model.meta.background.method = 'local'
+
+        for name in ('var_rnoise', 'var_poisson', 'var_flat'):
+            arr = factor * getattr(model, name)
+            arr[arr == 0] = np.inf
+            setattr(model, name, arr)
+        model.err = np.sqrt(factor) * model.err
+
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        model.add_history_entry(
+            f'MIRI bkg (pedestal + rows/columns + 2-D + variance) {now}')
+        b2d = step_config.get('bkg2d', {})
+        strp = step_config.get('striping', {})
+        stamp = (f"n_iter={int(step_config.get('n_iterations', 3))}, "
+                 f"level={level:.5e}, var_factor={factor:.3f}, "
+                 f"subtract_2d={bool(step_config.get('subtract_2d', True))}, "
+                 f"bkg2d_box={int(b2d.get('box_size', 32))}, "
+                 f"bkg2d_order={b2d.get('fit_order', 'first')}, "
+                 f"row_smooth={int(strp.get('row_smooth', 1))}")
+        atomic_save(
+            model, exposure_file,
+            header_updates=cfp.format(keyset=cfp.MIRI, CFP_BKG=stamp),
+            extra_hdus=[fits.ImageHDU(srcmask.astype('uint8'),
+                                      name='SRCMASK')])
+        log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "
+            f"{rootname}")

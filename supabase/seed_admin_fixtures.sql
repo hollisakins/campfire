@@ -14,7 +14,7 @@
 -- are the synthetic seed accounts only.
 
 -- --- NIRCam exposure review queue (2 fields x 2 filters x 4 detectors x 8) ---
-INSERT INTO public.nircam_exposures (field, filter, detector, filename, visit, stage,
+INSERT INTO public.exposures (field, filter, detector, filename, visit, stage,
                                      review_status, correction, mask_regions, notes,
                                      review_decided_at, date_obs)
 SELECT f.name, flt.f, det.d,
@@ -41,6 +41,41 @@ FROM (SELECT name, row_number() OVER (ORDER BY name) AS rn
       FROM public.fields ORDER BY name LIMIT 2) f
 CROSS JOIN (VALUES ('f277w'), ('f444w')) AS flt(f)
 CROSS JOIN (VALUES ('nrca1'), ('nrca2'), ('nrcb1'), ('nrcb2')) AS det(d)
+CROSS JOIN generate_series(0, 7) AS n(i);
+
+-- --- HST exposure review queue (the first field: ACS/WFC and WFC3/IR) ---
+-- The same table, told apart by `instrument`. File names are HST's
+-- (<rootname>_flc / _flt, the rootname being ipppssoot), the detector column
+-- holds the instrument token, and one exposure in four carries what a deploy
+-- seeds from the pipeline's trail finder: a preliminary mask, one polygon
+-- labeled "satellite trail", for a reviewer to keep, reshape or delete.
+INSERT INTO public.exposures (instrument, field, filter, detector, filename, visit, stage,
+                              review_status, correction, mask_regions,
+                              image_width, image_height, date_obs)
+SELECT inst.token, f.name, inst.filt, inst.token,
+       format('%stst0%sa%sq_%s', inst.letter, 1 + n.i / 4, n.i % 4, inst.suffix),
+       format('%stst0%s', inst.letter, 1 + n.i / 4),
+       'align',
+       CASE WHEN n.i % 4 = 0 THEN 'approved' ELSE 'pending' END,
+       'none',
+       CASE WHEN n.i % 4 = 1 THEN jsonb_build_object(
+         'version', 1,
+         'polygons', jsonb_build_array(jsonb_build_object(
+           'id', format('seed-trail-%s-%s', inst.token, n.i),
+           'vertices', jsonb_build_array(
+             jsonb_build_array(0.5, 300.0), jsonb_build_array(inst.side + 0.5, 420.0),
+             jsonb_build_array(inst.side + 0.5, 450.0), jsonb_build_array(0.5, 330.0)),
+           'label', 'satellite trail',
+           'source', 'imported',
+           'original_frame', 'image',
+           'imported_from', format('%stst0%sa%sq_%s.reg', inst.letter, 1 + n.i / 4,
+                                   n.i % 4, inst.suffix)))) END,
+       inst.side, inst.side,
+       (now() AT TIME ZONE 'utc') - interval '900 days' + (n.i * interval '20 minutes')
+FROM (SELECT name FROM public.fields ORDER BY name LIMIT 1) f
+CROSS JOIN (VALUES ('acswfc', 'j', 'flc', 'f814w', 4096),
+                   ('wfc3ir', 'i', 'flt', 'f160w', 1014))
+     AS inst(token, letter, suffix, filt, side)
 CROSS JOIN generate_series(0, 7) AS n(i);
 
 -- --- Deploy events (audit log derived from the seeded deployments) ----------
@@ -137,7 +172,7 @@ UPDATE public.deployments d
  WHERE d.id = (
    SELECT d2.id
      FROM public.deployments d2
-     JOIN public.dr_releases r ON r.scope = 'nircam' AND r.field = d2.field AND r.state = 'published'
+     JOIN public.dr_releases r ON r.scope = 'imaging' AND r.field = d2.field AND r.state = 'published'
     WHERE d2.status = 'published'
     ORDER BY d2.id DESC
     LIMIT 1);
@@ -153,8 +188,8 @@ SELECT 'osn', 'data',
        regexp_replace(ni.file_path, '_sci\.fits(\.gz)?$', '_manifest.json'),
        'sha256:' || md5(ni.file_path) || md5('manifest'), 20000, 'application/json',
        'nircam_mosaic_manifest', 'nircam', 'active', ni.field, ni.filter, ni.deployment_id
-  FROM public.nircam_images ni
- WHERE ni.extension = 'sci' AND ni.deploy_status = 'published' AND ni.deployment_id IS NOT NULL
+  FROM public.mosaics ni
+ WHERE ni.instrument = 'nircam' AND ni.extension = 'sci' AND ni.deploy_status = 'published' AND ni.deployment_id IS NOT NULL
    AND ni.file_path ~ '_sci\.fits(\.gz)?$'
 ON CONFLICT DO NOTHING;
 
@@ -164,7 +199,124 @@ SELECT 'osn', 'data', 'data/products/nircam/' || f.field || '/astrom_cat_gaia_' 
        'sha256:' || md5(f.field) || md5('astrom'), 3000000, 'application/fits',
        'nircam_align_catalog', 'nircam', 'active', f.field, f.deployment_id
   FROM (SELECT ni.field, max(ni.deployment_id) AS deployment_id
-          FROM public.nircam_images ni
-         WHERE ni.deploy_status = 'published' AND ni.deployment_id IS NOT NULL
+          FROM public.mosaics ni
+         WHERE ni.instrument = 'nircam' AND ni.deploy_status = 'published' AND ni.deployment_id IS NOT NULL
          GROUP BY ni.field) f
 ON CONFLICT DO NOTHING;
+
+-- --- A field with two instruments, and three releases of it --------------------
+-- The first seeded field gains MIRI: a published MIRI deployment with two
+-- mosaics (one of them also listed as an epoch that is the same file), their
+-- exposure map, layout plot, manifests and alignment catalog. Then two more
+-- releases of the field, frozen by the real freeze like <field>-v0.1:
+--   <field>-v0.2  NIRCam with its manifests and alignment catalog, and MIRI
+--   <field>-v0.3  MIRI F770W re-reduced, NIRCam untouched
+-- so the field page shows two instruments, the release list three versions,
+-- and v0.3 says that only MIRI changed. Registry rows only (the seed has no
+-- bytes).
+DO $$
+DECLARE
+  f text := (SELECT r.field FROM public.dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published' ORDER BY r.tag LIMIT 1);
+  admin uuid := '11111111-1111-1111-1111-111111111111';
+  d1 integer; d2 integer; t text; prev text; v text;
+  base text;
+BEGIN
+  IF f IS NULL THEN RAISE EXCEPTION 'seed: no published field release to build on'; END IF;
+  base := 'data/products/miri/' || f || '/';
+
+  INSERT INTO public.deployments (field, instrument, status, deployed_by, deployed_at, published_at, completed_at,
+                                  cfpipe_version, jwst_version, crds_context, changelog)
+  VALUES (f, 'miri', 'published', admin, now(), now(), now(), '1.0.5', '1.20.2', 'jwst_1413.pmap',
+          'Seed fixture: first MIRI mosaics of the field (F770W, F1000W).')
+  RETURNING id INTO d1;
+
+  INSERT INTO public.mosaics (instrument, field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status, deployment_id)
+  SELECT 'miri', f, 'full', x.filter, '60mas', x.ext, x.epoch,
+         base || x.filter || '/mosaic_miri_' || x.filter || '_' || f || '_60mas_full_' || x.ext || '.fits.gz', 'published', d1
+    FROM (VALUES ('f770w', 'sci', ''), ('f770w', 'wht', ''), ('f1000w', 'sci', ''), ('f1000w', 'wht', ''),
+                 -- an epoch that is the full F770W mosaic under another name: the same file
+                 ('f770w', 'sci', 'ep01'), ('f770w', 'wht', 'ep01')) x(filter, ext, epoch);
+
+  INSERT INTO public.storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
+                                      product_type, instrument, status, field, filter, deployment_id)
+  SELECT DISTINCT 'osn', 'data', m.file_path, 'sha256:' || md5(m.file_path) || md5('miri-v1'), 180000000, 'application/gzip',
+         'miri_mosaic', 'miri', 'active', f, m.filter, d1
+    FROM public.mosaics m WHERE m.instrument = 'miri' AND m.field = f;
+
+  INSERT INTO public.storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
+                                      product_type, instrument, status, field, filter, deployment_id)
+  SELECT 'osn', 'data', base || x.rel, 'sha256:' || md5(base || x.rel) || md5('miri-v1'), x.size, x.ctype,
+         x.ptype, 'miri', 'active', f, x.filter, d1
+    FROM (VALUES
+      ('f770w/mosaic_miri_f770w_' || f || '_60mas_full_manifest.json',  'miri_mosaic_manifest',  'f770w',  20000,   'application/json'),
+      ('f1000w/mosaic_miri_f1000w_' || f || '_60mas_full_manifest.json','miri_mosaic_manifest',  'f1000w', 20000,   'application/json'),
+      ('f770w/expmap_' || f || '_f770w.fits',                           'miri_expmap',           'f770w',  4000000, 'application/fits'),
+      ('f770w/expmap_' || f || '_f770w.png',                            'miri_expmap_plot',      'f770w',  300000,  'image/png'),
+      (f || '_layout.png',                                              'miri_layout',           NULL,     250000,  'image/png'),
+      ('astrom_cat_gaia_' || f || '.fits',                              'miri_align_catalog',    NULL,     3000000, 'application/fits')
+    ) x(rel, ptype, filter, size, ctype);
+
+  -- v0.2: both instruments (NIRCam now with the manifests and catalog above)
+  FOR v IN SELECT unnest(ARRAY['v0.2', 'v0.3']) LOOP
+    t := f || '-' || v;
+    prev := f || '-' || CASE v WHEN 'v0.2' THEN 'v0.1' ELSE 'v0.2' END;
+    IF v = 'v0.3' THEN
+      -- MIRI F770W re-reduced under a new deployment: new bytes for its
+      -- mosaics, nothing of NIRCam's touched
+      INSERT INTO public.deployments (field, instrument, status, deployed_by, deployed_at, published_at, completed_at,
+                                      cfpipe_version, jwst_version, crds_context, changelog)
+      VALUES (f, 'miri', 'published', admin, clock_timestamp(), clock_timestamp(), clock_timestamp(), '1.0.5', '1.20.2', 'jwst_1413.pmap',
+              'Seed fixture: F770W re-reduced with the updated super-background.')
+      RETURNING id INTO d2;
+      UPDATE public.storage_objects so
+         SET content_hash = 'sha256:' || md5(so.storage_key) || md5('miri-v2'), deployment_id = d2
+       WHERE so.field = f AND so.instrument = 'miri' AND so.filter = 'f770w' AND so.root = 'live'
+         AND so.product_type IN ('miri_mosaic', 'miri_mosaic_manifest');
+      UPDATE public.mosaics m SET deployment_id = d2
+       WHERE m.instrument = 'miri' AND m.field = f AND m.filter = 'f770w';
+    END IF;
+    INSERT INTO public.dr_releases (tag, state, components, scope, field, version_label, created_by, freeze_started_at, notes)
+    VALUES (t, 'freezing',
+            (SELECT jsonb_agg(c ORDER BY c) FROM (SELECT DISTINCT instrument || '/' || f AS c FROM public.mosaics
+                                                  WHERE field = f AND deploy_status = 'published') x),
+            'imaging', f, v, admin, now(),
+            CASE v WHEN 'v0.2' THEN 'Seed fixture: the field with NIRCam and MIRI.'
+                   ELSE 'Seed fixture: MIRI F770W re-reduced; NIRCam as in v0.2.' END);
+    PERFORM public.dr_freeze_job(t);
+    IF (SELECT state FROM public.dr_releases WHERE tag = t) <> 'frozen' THEN
+      RAISE EXCEPTION 'seed: % freeze failed: %', t, (SELECT error FROM public.dr_releases WHERE tag = t);
+    END IF;
+    -- what changed since the release before it, per instrument (what
+    -- `campfire dr release` records with dr_set_changes): files compared by
+    -- content hash; a mosaic manifest alone does not make an instrument changed
+    UPDATE public.dr_releases r
+       SET counts = r.counts || jsonb_build_object('changes',
+             (SELECT jsonb_object_agg(c.component, jsonb_build_object(
+                       'changed', (c.added + c.removed + c.modified) > 0,
+                       'added', c.added, 'removed', c.removed, 'modified', c.modified, 'unchanged', c.unchanged))
+                FROM (SELECT comp.component,
+                             count(*) FILTER (WHERE o.storage_key IS NULL AND NOT n.is_manifest) AS added,
+                             count(*) FILTER (WHERE n.storage_key IS NULL AND NOT o.is_manifest) AS removed,
+                             count(*) FILTER (WHERE n.content_hash <> o.content_hash AND NOT n.is_manifest) AS modified,
+                             count(*) FILTER (WHERE n.content_hash = o.content_hash) AS unchanged
+                        FROM (SELECT jsonb_array_elements_text(r.components) AS component) comp
+                        LEFT JOIN LATERAL (
+                          SELECT COALESCE(n.storage_key, o.storage_key) AS k, n.storage_key, n.content_hash, n.is_manifest,
+                                 o.storage_key AS o_key, o.content_hash AS o_hash, o.is_manifest AS o_manifest
+                            FROM (SELECT m.storage_key, m.content_hash, m.product_type LIKE '%\_mosaic\_manifest' AS is_manifest
+                                    FROM public.dr_manifest m WHERE m.tag = t AND m.component = comp.component) n
+                            FULL JOIN (SELECT m.storage_key, m.content_hash, m.product_type LIKE '%\_mosaic\_manifest' AS is_manifest
+                                         FROM public.dr_manifest m WHERE m.tag = prev AND m.component = comp.component) o
+                              ON o.storage_key = n.storage_key) j ON true
+                        CROSS JOIN LATERAL (SELECT j.storage_key, j.content_hash, COALESCE(j.is_manifest, false) AS is_manifest) n
+                        CROSS JOIN LATERAL (SELECT j.o_key AS storage_key, j.o_hash AS content_hash, COALESCE(j.o_manifest, false) AS is_manifest) o
+                       GROUP BY comp.component) c)
+             || jsonb_build_object('since', prev))
+     WHERE r.tag = t;
+    UPDATE public.dr_releases SET state = 'published', published_at = clock_timestamp(), published_by = admin WHERE tag = t;
+  END LOOP;
+
+  -- the live changelog entry above stays newer than the latest release
+  UPDATE public.deployments d SET published_at = clock_timestamp() + interval '1 second'
+   WHERE d.field = f AND d.changelog LIKE 'Seed fixture: F277W re-reduced%';
+END $$;

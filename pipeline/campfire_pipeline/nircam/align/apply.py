@@ -391,7 +391,7 @@ _PIXEL_STEPS = ('CFP_DET1', 'CFP_JACK', 'CFP_PERS', 'CFP_WISP', 'CFP_IMG2',
                 'CFP_EDGE', 'CFP_BKG')
 # Optional steps that also change the pixels. They enter the fingerprint only
 # when they have run, so exposures without them keep the fingerprint they had.
-_OPTIONAL_PIXEL_STEPS = ('CFP_DIAG',)
+_OPTIONAL_PIXEL_STEPS = ('CFP_DIAG', 'CFP_SBKG')
 
 
 def _detect_fingerprint(header, detect_cfg):
@@ -613,8 +613,7 @@ def align_exposure_group(members, refcat, *, key=None, config=None,
         key = exposure_key(members[0].path)
     config = dict(config or {})
     refcat_hash = config.get('_refcat_hash')   # provenance/staleness (orchestration)
-    # The orchestration resolves the version once per run (honoring a
-    # [pipeline].version override) and hands it to every worker, so no worker
+    # The orchestration resolves the version once per run and hands it to every worker, so no worker
     # shells out to git; a direct call resolves it here (cached per process).
     version = config.get('_reduction_version')
     if not version:

@@ -42,3 +42,9 @@ export function alignCatalogName(storageKey: string): string {
   // astrom_cat_<12 hex of the content hash>_<catalog filename>; older copies carry no hash
   return storageKey.slice(storageKey.lastIndexOf('/') + 1).replace(/^astrom_cat_(?:[0-9a-f]{12}_)?/, '');
 }
+
+/** Key of a filter's exposure-map plot in the field page's plot map. A filter
+ *  is an (instrument, filter) pair, so the instrument is part of the key. */
+export function expmapPlotKey(instrument: string, filter: string): string {
+  return `${instrument}/${filter}`;
+}

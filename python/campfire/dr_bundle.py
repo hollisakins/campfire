@@ -48,7 +48,7 @@ import tarfile
 from datetime import datetime, timezone
 
 from .cite import release_citation
-from .dr import release_label
+from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
 from .dr_draft import program_tables, public_programs, shutter_rows
 from .dr_pz import band_rows, pz_rows
 from .dr_ecsv import (data_model_json, data_model_markdown, data_model_version, derived_tables, parse_json_lines,
@@ -62,11 +62,18 @@ LICENSE_URL = 'https://creativecommons.org/licenses/by/4.0/'
 #: Where a release's files download from, signed out: ``<base>/<the release's
 #: copy's key>``, a key of the archive's public pool (``public/<sha256>/<relpath>``).
 DOWNLOAD_BASE = 'https://download.campfire-jwst.org'
-#: How the client is installed today: from the repository (it is not on PyPI,
-#: and neither is campfire-layout, which it needs).
-_REPO = 'git+https://github.com/hollisakins/campfire.git'
-INSTALL = (f'pip install "campfire-layout @ {_REPO}#subdirectory=layout" '
-           f'"campfire @ {_REPO}#subdirectory=python"')
+#: The first client version that reads each data model. A release names it in
+#: its install line, so the line is a fact of the release's data model and not
+#: of the client that happened to build the bundle (the bundle's bytes do not
+#: change with a client release).
+CLIENT_VERSION = {'spectroscopy': '1.0.0', 'imaging-field': '1.0.0'}
+
+
+def install_line(model: str) -> str:
+    """How a reader installs a client that opens a release of *model*."""
+    return f"pip install campfire-jwst=={CLIENT_VERSION[model]}"
+
+
 _COLUMNS = ('tag,state,components,counts,frozen_at,published_at,doi,notes,known_issues,page_md,'
             'scope,field,version_label,authors,dr_format_version,bundle')
 
@@ -91,13 +98,16 @@ def fetch_bundle_release(client, tag: str) -> dict:
 
 
 def bundle_tables(client, release: dict) -> list[dict]:
-    """The export files the bundle carries: ``[{stream, name, storage_key,
-    sha256, rows}]``. The ``public`` file of each table for the NIRSpec
-    catalog; the field's file list for a field release."""
+    """The export files the bundle carries: ``[{stream, name, parts, rows}]``,
+    ``parts`` the files a table is read from (``[{storage_key, sha256}]``).
+    The ``public`` file of each table for the NIRSpec catalog; for a field
+    release the file list of each of its components (one per instrument),
+    which make one table."""
     ledger = (client.table('dr_exports').select('stream,partition,storage_key,sha256,rows,state')
               .eq('tag', release['tag']).execute().data) or []
     field = release.get('field')
-    want = (lambda r: r['stream'] == 'manifest' and r['partition'] == f'nircam/{field}') if field else \
+    components = {c for c in release.get('components') or [] if c.split('/', 1)[0] in IMAGING_INSTRUMENTS}
+    want = (lambda r: r['stream'] == 'manifest' and r['partition'] in components) if field else \
            (lambda r: r['partition'] == PUBLIC_SCOPE)
     kept = [r for r in ledger if want(r)]
     not_ready = [r['stream'] for r in kept if r.get('state') != 'ready' or not r.get('storage_key')]
@@ -106,9 +116,16 @@ def bundle_tables(client, release: dict) -> list[dict]:
                           f"finish `campfire dr export` first")
     if not kept:
         raise BundleError(f"{release['tag']} has no export file to bundle (run `campfire dr export` first)")
-    return [{'stream': r['stream'], 'name': f"tables/{table_name(r['stream'])}.ecsv",
-             'storage_key': r['storage_key'], 'sha256': r.get('sha256'), 'rows': r.get('rows')}
-            for r in sorted(kept, key=lambda r: r['stream'])]
+    missing = sorted(components - {r['partition'] for r in kept}) if field else []
+    if missing:
+        raise BundleError(f"{release['tag']} has no file list for {', '.join(missing)} (run `campfire dr export` first)")
+    out: dict[str, dict] = {}
+    for r in sorted(kept, key=lambda r: (r['stream'], r['partition'])):
+        t = out.setdefault(r['stream'], {'stream': r['stream'], 'name': f"tables/{table_name(r['stream'])}.ecsv",
+                                         'parts': [], 'rows': 0})
+        t['parts'].append({'storage_key': r['storage_key'], 'sha256': r.get('sha256')})
+        t['rows'] += int(r.get('rows') or 0)
+    return list(out.values())
 
 
 def download_base() -> str:
@@ -126,7 +143,12 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     is stored gzipped while its frozen hash is of the uncompressed image, so
     its download checksum is the one the byte pass recorded
     (``delivered_hash``), or empty. A file whose copy is not made yet has
-    neither address nor checksum."""
+    neither address nor checksum.
+
+    Each row also names its instrument (from its component: ``nirspec``, or
+    the imaging instrument of ``<instrument>/<field>``), and a mosaic's file
+    says of each mosaic it is (``mosaics``; an epoch that is the full mosaic
+    under another name is a second entry) which telescope it is from."""
     base = (base or download_base()).rstrip('/')
     out = []
     for r in rows:
@@ -137,7 +159,12 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
         sha = r.get('delivered_hash') or (r.get('stamped_hash') if stamped else
                                           r.get('content_hash') if archived and not compressed else None)
         size = r.get('delivered_size_bytes')
-        out.append({**r,
+        head = str(r.get('component') or '').split('/', 1)[0]
+        instrument = head if head == 'nirspec' or head in IMAGING_INSTRUMENTS else None
+        mosaics = [{**m, 'field': m.get('field') or r.get('field'),
+                    'telescope': IMAGING_INSTRUMENTS.get(m.get('instrument') or '', {}).get('telescope')}
+                   for m in r.get('mosaics') or []]
+        out.append({**r, 'instrument': instrument, **({'mosaics': mosaics} if mosaics else {}),
                     'path': key.removeprefix('data/products/'),
                     # only the public pool is served signed out
                     'url': f"{base}/{r['archive_key']}" if (r.get('archive_key') or '').startswith('public/') else None,
@@ -147,9 +174,6 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     return sorted(out, key=lambda r: r['path'])
 
 
-MOSAIC_MANIFEST = 'nircam_mosaic_manifest'
-
-
 def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
     """The rows of ``mosaic_inputs``: one per exposure of each mosaic, read
     from the release's copy of every mosaic manifest in *file_list* (the rows
@@ -157,7 +181,7 @@ def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
     A manifest whose copy is not made is an error: the table would be short."""
     out = []
     for f in file_list:
-        if f.get('product_type') != MOSAIC_MANIFEST:
+        if not is_mosaic_manifest(f.get('product_type')):      # every instrument's: <instrument>_mosaic_manifest
             continue
         if not f.get('archive_key') or not f.get('sha256'):
             raise BundleError(f"the release's copy of {f['path']} is not made (finish `campfire dr archive` first)")
@@ -168,11 +192,12 @@ def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
         for e in m.get('inputs') or []:
             # the declared facts of an input only: a manifest also keeps the pipeline's own bookkeeping
             e = {k: e.get(k) for k in ('filename', 'visit', 'detector', 'date_obs', 'program', 'cal_ver', 'crds_ctx')}
-            out.append({**e, 'field': m.get('field') or f.get('field'), 'tile': m.get('tile'), 'filter': m.get('filter'),
+            out.append({**e, 'instrument': m.get('instrument') or f.get('instrument'),
+                        'field': m.get('field') or f.get('field'), 'tile': m.get('tile'), 'filter': m.get('filter'),
                         'pixel_scale': m.get('pixel_scale'), 'epoch': m.get('epoch') or None,
                         'mosaic_pipeline_version': m.get('pipeline_version'), 'manifest_path': f['path']})
     return sorted(out, key=lambda r: tuple(str(r.get(k) or '') for k in
-                                           ('field', 'tile', 'filter', 'pixel_scale', 'epoch', 'filename')))
+                                           ('instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'filename')))
 
 
 def download_script(release: dict) -> str:
@@ -256,7 +281,10 @@ def release_record(release: dict, tables: list[dict], programs: list[dict] = (),
     of its file list."""
     counts = release.get('counts') or {}
     field = release.get('field')
-    facts = (counts.get('by_component') or {}).get(f'nircam/{field}') if field else counts.get('public')
+    by_component = counts.get('by_component') or {}
+    # a field release: the facts of each instrument it holds, under its component
+    facts = ({c: by_component[c] for c in release.get('components') or [] if c in by_component}
+             if field else counts.get('public'))
     return {
         'tag': release['tag'], 'name': release_label(release), 'scope': release.get('scope'),
         'field': field, 'version': release.get('version_label'),
@@ -265,6 +293,8 @@ def release_record(release: dict, tables: list[dict], programs: list[dict] = (),
         'license': LICENSE_ID, 'license_url': LICENSE_URL,
         'format_version': release.get('dr_format_version'),
         'data_model': (lambda m: f"{m}/{data_model_version(m)}")('imaging-field' if field else 'spectroscopy'),
+        # the client that opens this release (the first version that reads its data model)
+        'install': install_line('imaging-field' if field else 'spectroscopy'),
         'contents': facts or {},
         'programs': list(programs),
         'jwst_program_ids': sorted({i for p in programs for i in p.get('jwst_program_ids') or []}),
@@ -314,11 +344,13 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     file_facts: dict = {}
     streams: dict[str, list[dict]] = {}      # the export rows, for the tables built from them
     for t in tables:      # each export file (JSON Lines), written as the tables a reader opens
-        data = s3.get_object(Bucket=bucket, Key=t['storage_key'])['Body'].read()
-        want = (t.get('sha256') or '').removeprefix('sha256:')
-        if want and hashlib.sha256(data).hexdigest() != want:
-            raise BundleError(f"{t['storage_key']} does not match the hash the ledger records")
-        rows = parse_json_lines(gzip.decompress(data))
+        rows = []
+        for part in t.pop('parts'):
+            data = s3.get_object(Bucket=bucket, Key=part['storage_key'])['Body'].read()
+            want = (part.get('sha256') or '').removeprefix('sha256:')
+            if want and hashlib.sha256(data).hexdigest() != want:
+                raise BundleError(f"{part['storage_key']} does not match the hash the ledger records")
+            rows += parse_json_lines(gzip.decompress(data))
         if t['stream'] == 'manifest':      # the file list a reader gets: path, address, checksum as delivered
             rows = file_rows(rows)
             file_facts = {'count': len(rows), 'size_bytes': sum(int(r.get('size_bytes') or 0) for r in rows),

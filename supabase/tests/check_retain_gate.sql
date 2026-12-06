@@ -156,13 +156,14 @@ DECLARE
   ftag text; fld text; mkey text; mhash text; msize bigint; akey text; got text[]; r record;
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
-  SELECT rel.tag, rel.field INTO ftag, fld FROM dr_releases rel WHERE rel.scope = 'nircam' ORDER BY rel.tag LIMIT 1;
+  SELECT rel.tag, rel.field INTO ftag, fld FROM dr_releases rel WHERE rel.scope = 'imaging' ORDER BY rel.tag LIMIT 1;
   SELECT m.storage_key, m.content_hash, m.size_bytes INTO mkey, mhash, msize FROM dr_manifest m
    WHERE m.tag = ftag AND m.product_type = 'nircam_mosaic' AND m.content_hash ~ '^sha256:[0-9a-f]{64}$'
    ORDER BY m.storage_key LIMIT 1;
   IF mkey IS NULL THEN RAISE EXCEPTION 'seed: no field release with a hashed mosaic member'; END IF;
 
-  UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE tag = ftag AND storage_key = mkey;
+  -- (every release of the field that names the file: the seed has several)
+  UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE storage_key = mkey;
   got := retain_required_hashes(ARRAY[mhash]);
   IF got <> ARRAY[mhash] THEN RAISE EXCEPTION 'a frozen, unarchived mosaic should be required, got %', got; END IF;
 
@@ -175,7 +176,7 @@ BEGIN
     RAISE EXCEPTION 'the retained mosaic row should keep its field and filter: %', to_jsonb(r);
   END IF;
 
-  UPDATE dr_manifest SET byte_state = 'copied', archive_key = akey WHERE tag = ftag AND storage_key = mkey;
+  UPDATE dr_manifest SET byte_state = 'copied', archive_key = akey WHERE storage_key = mkey;
   IF retain_required_hashes(ARRAY[mhash]) <> '{}'::text[] THEN
     RAISE EXCEPTION 'an archived mosaic is no longer required';
   END IF;

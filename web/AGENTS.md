@@ -76,17 +76,28 @@ content-addressed URL with `frontUrlFor()` / `frontUrlsFor()`
 
 **Catalog filters are a predicate tree.** The filter state is `conditions:
 TreeNode[]`, carried in the URL as `?q=` JSON and compiled in SQL by
-`catalog_tree_sql`. Every server boundary calls `normalizeFilters(filters, root)`,
-then `needsTreePath` to choose between the legacy list RPCs and the tree path.
+`catalog_tree_sql`. Every server boundary calls `normalizeFilters(filters, root)`.
 A new filter dimension is a whitelist entry in the database plus a vocabulary
 entry in `lib/catalog-query/vocabulary.ts`, not a new RPC parameter. Read the
 headers of `lib/catalog-query/tree.ts` and `vocabulary.ts` before changing anything
 in `lib/catalog-query/` or `components/filters/`.
 
-**Line and band filters send parameters only while set.** `buildFilterParams`
-sends `p_line*` / `p_band*` only when a line or band is chosen. Measurement
-columns (`p_line_columns` / `p_band_columns`) are derived from the tree with
-`columnKeys`, never stored separately.
+**Every consumer selects through the tree.** The table, inspection queue, map,
+CSV exports, prev/next and the `/api/v1` lists get their rows from the tree of
+the whole filter state (`lib/server/catalog-query.ts`; the API's query
+parameters become tree nodes in `lib/catalog-query/api-params.ts`). Never send
+a filter parameter (`p_fields`, `p_gratings`, ...) to a catalog RPC: send the
+ids, the scope and searches (`selectionParams`) and the display knobs
+(`displayParams`, or `sortParams` for a consumer that shows no measurement
+column). Measurement columns (`p_line_columns` / `p_band_columns`) are derived
+from the tree with `columnKeys`, never stored separately.
+
+**Plot layouts describe the home view.** Plotly writes user edits into the
+objects it is given and only remembers the ranges of its first draw, so the
+spectrum plots keep the zoom in React (`components/plot/usePlotView.ts`, applied
+by `ResizablePlot`). Don't put `uirevision` on an axis or handle zoom in
+`onRelayout`. After changing plot interaction, run `npm run plot-check`
+(`prototypes/plot-harness/`: the real components in headless Chrome, synthetic data).
 
 **API pagination is keyset.** `/api/v1/objects` and `/api/v1/spectra/list` return
 an opaque cursor (`lib/api-cursor.ts`, fingerprinted against the filter + sort). The

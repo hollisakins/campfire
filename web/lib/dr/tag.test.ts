@@ -40,21 +40,21 @@ describe('drRequestDecision (the one place ?dr= is parsed)', () => {
   it('strips the parameter from every live-only surface', () => {
     expect(drRequestDecision('http://x/map?field=cosmos&dr=DR1&z=8', 'admin'))
       .toEqual({ kind: 'strip', location: '/map?field=cosmos&z=8' });
-    for (const p of ['/map', '/nirspec/tags', '/nirspec/tags/mine', '/inspect', '/profile', '/admin/releases', '/login', '/', '/docs', '/nircam/cosmos/cutouts', '/mapping', '/api/lists/membership', '/api/users/u1']) {
+    for (const p of ['/map', '/nirspec/tags', '/nirspec/tags/mine', '/inspect', '/profile', '/admin/releases', '/login', '/', '/docs', '/imaging/cosmos/cutouts', '/mapping', '/api/lists/membership', '/api/users/u1']) {
       expect(drRequestDecision(`http://x${p}?dr=DR1`, 'admin').kind, p).toBe('strip');
     }
     expect(drRequestDecision('http://x/map', 'admin')).toEqual({ kind: 'live' });
   });
   it('browses on the release-capable paths', () => {
-    for (const p of ['/nirspec', '/nirspec/objects/J1', '/nirspec/metadata', '/nircam/cosmos', '/releases/DR1', '/api/objects/near', '/api/objects/adjacent', '/api/spectrum/sidecars', '/api/filter-options', '/api/metadata/observations', '/api/download', '/api/line-fit', '/api/redshift-fit', '/api/shutters', '/api/photometry-pz', '/api/dr/x']) {
+    for (const p of ['/nirspec', '/nirspec/objects/J1', '/nirspec/metadata', '/imaging/cosmos', '/releases/DR1', '/api/objects/near', '/api/objects/adjacent', '/api/spectrum/sidecars', '/api/filter-options', '/api/metadata/observations', '/api/download', '/api/line-fit', '/api/redshift-fit', '/api/shutters', '/api/photometry-pz', '/api/dr/x']) {
       expect(drRequestDecision(`http://x${p}?dr=DR1`, 'admin'), p).toEqual({ kind: 'release', tag: 'DR1' });
     }
     expect(isReleasePath('/api/v1/objects')).toBe(false); // the bearer gate owns /api/v1; never stamped
-    // the NIRCam field list spans every field; a NIRCam release is one field's
-    expect(drRequestDecision('http://x/nircam?dr=cosmos-v1.3', 'admin')).toEqual({ kind: 'strip', location: '/nircam' });
-    expect(withDr('/nircam', 'cosmos-v1.3')).toBe('/nircam');
+    // the imaging field list spans every field; an imaging release is one field's
+    expect(drRequestDecision('http://x/imaging?dr=cosmos-v1.3', 'admin')).toEqual({ kind: 'strip', location: '/imaging' });
+    expect(withDr('/imaging', 'cosmos-v1.3')).toBe('/imaging');
     expect(withDr('/map?field=cosmos', 'cosmos-v1.3')).toBe('/map?field=cosmos');
-    expect(withDr('/nircam/cosmos', 'cosmos-v1.3')).toBe('/nircam/cosmos?dr=cosmos-v1.3');
+    expect(withDr('/imaging/cosmos', 'cosmos-v1.3')).toBe('/imaging/cosmos?dr=cosmos-v1.3');
   });
   it('refuses an API write under a release, before its handler', () => {
     expect(drRequestDecision('http://x/api/objects/1/inspect?dr=DR1', 'admin', 'PATCH')).toEqual({ kind: 'read-only' });
@@ -85,7 +85,7 @@ describe('withDr', () => {
     const tag = 'DR2026.1';
     expect(withDr('/nirspec/objects/J1234%2B5678?view=objects&sort=redshift', tag))
       .toBe('/nirspec/objects/J1234%2B5678?view=objects&sort=redshift&dr=DR2026.1');
-    expect(withDr('/nircam/cosmos', tag)).toBe('/nircam/cosmos?dr=DR2026.1');
+    expect(withDr('/imaging/cosmos', tag)).toBe('/imaging/cosmos?dr=DR2026.1');
     expect(withDr('/nirspec/metadata', tag)).toBe('/nirspec/metadata?dr=DR2026.1');
     expect(withDr('/nirspec?programs=a,b', tag)).toBe('/nirspec?programs=a%2Cb&dr=DR2026.1');
   });

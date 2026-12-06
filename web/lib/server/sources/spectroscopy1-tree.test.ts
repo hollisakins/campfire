@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { legacyNodes } from '@/lib/catalog-query/legacy';
+import { legacyNodes, selectionNodes } from '@/lib/catalog-query/legacy';
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
@@ -61,6 +61,26 @@ describe('the portal filters over a spectroscopy/1 release', () => {
     // fainter than 26 is excluded: flux at least that of mag 26
     const flux = tree.where.find((n) => n.col === 'f444w_flux' && n.op === 'gte');
     expect(flux?.v as number).toBeCloseTo(10 ** ((23.9 - 26) / 2.5), 9);
+  });
+
+  it('bounds a line or band pill by the row\'s best value, as the live catalog selects', () => {
+    const selected = (filters: Partial<typeof DEFAULT_FILTERS>) =>
+      (releaseTree(treeOf(selectionNodes({ ...DEFAULT_FILTERS, ...filters }, 'objects')) as TreeNode | null, 'objects') as { and: TreeNode[] }).and;
+    // S/N at most 10: a line inside the window, and none above it
+    const fresh = { exists: 'line_fits', where: [{ col: 'stale_redshift', op: 'eq', v: false }] };
+    expect(selected({ line: 'Halpha', line_snr_max: 10 })).toEqual([
+      { exists: 'lines', where: [{ col: 'line', op: 'eq', v: 'Halpha' }, { col: 'snr', op: 'lte', v: 10 }, fresh] },
+      { exists: 'lines', not: true, where: [{ col: 'line', op: 'eq', v: 'Halpha' }, fresh, { col: 'snr', op: 'gt', v: 10 }] },
+    ]);
+    // a lower S/N bound alone needs no second condition
+    expect(selected({ line: 'Halpha', line_snr_min: 5 })).toHaveLength(1);
+    // fainter than 24: a match inside the window, and no match brighter than 24
+    const [inside, none] = selected({ band: 'f444w', band_mag_min: 24, band_mag_max: 26 }) as { exists: string; not?: boolean; where: { col: string; op: string; v?: unknown }[] }[];
+    expect(inside.not).toBeUndefined();
+    expect(none.exists).toBe('photometry');
+    expect(none.not).toBe(true);
+    const brighter = none.where.find((n) => n.col === 'f444w_flux' && n.op === 'gt');
+    expect(brighter?.v as number).toBeCloseTo(10 ** ((23.9 - 24) / 2.5), 9);
   });
 
   it('drops conditions that every row of a release meets, and empties the opposite', () => {

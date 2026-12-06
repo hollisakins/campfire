@@ -369,8 +369,19 @@ $$;
 --
 --       sync_spectra_target_scope            spectra  BEFORE INSERT / UPDATE OF target_id, program_slug, observation
 --       propagate_target_scope_to_spectra    targets  AFTER  UPDATE OF program_slug, observation
+--       sync_line_fit_spectrum_scope         line_fits BEFORE INSERT / UPDATE OF spectrum_id, program_slug, observation
+--       propagate_spectrum_scope_to_line_fits  spectra AFTER UPDATE OF target_id, program_slug, observation
 --       sync_shutter_publication             shutters BEFORE INSERT / UPDATE OF object_id, has_published_spectrum
 --       propagate_target_publication_to_shutters  targets AFTER UPDATE OF has_published_spectrum
+--
+--     line_fits.program_slug gates the line filter, the Line S/N columns and
+--     line sync (object_line_values, object_line_columns,
+--     get_line_fits_for_sync). It once came from the deploying machine's
+--     summary ECSV, and a summary written before the jades_inprep -> jades
+--     merge stamped every JADES fit with the retired private slug, hiding
+--     them from non-admins (#730). It now follows the spectrum, and through
+--     it the target, so a program rename cascades targets -> spectra ->
+--     line_fits.
 --
 --     shutters.object_id is the target_id namespace (both come from the
 --     observation's ECSV object_id), so a shutter follows its TARGET's
@@ -422,6 +433,41 @@ BEGIN
      WHERE s.target_id = NEW.target_id
        AND (s.program_slug IS DISTINCT FROM NEW.program_slug
             OR s.observation IS DISTINCT FROM NEW.observation);
+    RETURN NULL;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.sync_line_fit_spectrum_scope CASCADE;
+
+CREATE OR REPLACE FUNCTION public.sync_line_fit_spectrum_scope() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    SELECT s.program_slug, s.observation
+      INTO NEW.program_slug, NEW.observation
+      FROM spectra s
+     WHERE s.id = NEW.spectrum_id
+       FOR SHARE;  -- see the concurrency note above
+    -- No parent spectrum: both land NULL and the NOT NULL constraints reject
+    -- the row (as does the spectrum_id FK).
+    RETURN NEW;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.propagate_spectrum_scope_to_line_fits CASCADE;
+
+CREATE OR REPLACE FUNCTION public.propagate_spectrum_scope_to_line_fits() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    UPDATE line_fits f
+       SET program_slug = NEW.program_slug,
+           observation  = NEW.observation
+     WHERE f.spectrum_id = NEW.id
+       AND (f.program_slug IS DISTINCT FROM NEW.program_slug
+            OR f.observation IS DISTINCT FROM NEW.observation);
     RETURN NULL;
 END;
 $$;
@@ -919,6 +965,26 @@ CREATE TRIGGER propagate_target_scope_to_spectra_trigger
   WHEN (OLD.program_slug IS DISTINCT FROM NEW.program_slug
         OR OLD.observation IS DISTINCT FROM NEW.observation)
   EXECUTE FUNCTION public.propagate_target_scope_to_spectra();
+
+-- line_fits.program_slug / observation follow the parent spectrum (#730) ...
+DROP TRIGGER IF EXISTS sync_line_fit_spectrum_scope_trigger ON public.line_fits;
+CREATE TRIGGER sync_line_fit_spectrum_scope_trigger
+  BEFORE INSERT OR UPDATE OF spectrum_id, program_slug, observation ON public.line_fits
+  FOR EACH ROW EXECUTE FUNCTION public.sync_line_fit_spectrum_scope();
+
+-- ... and cascade when the spectrum's scope moves: cascaded from the target
+-- by propagate_target_scope_to_spectra, or the spectrum moved to another
+-- target. target_id is in the event list because a column-specific trigger
+-- fires on the UPDATE's SET list only, and a `SET target_id` move changes
+-- program_slug / observation inside sync_spectra_target_scope, which an
+-- `UPDATE OF program_slug, observation` trigger never sees.
+DROP TRIGGER IF EXISTS propagate_spectrum_scope_to_line_fits_trigger ON public.spectra;
+CREATE TRIGGER propagate_spectrum_scope_to_line_fits_trigger
+  AFTER UPDATE OF target_id, program_slug, observation ON public.spectra
+  FOR EACH ROW
+  WHEN (OLD.program_slug IS DISTINCT FROM NEW.program_slug
+        OR OLD.observation IS DISTINCT FROM NEW.observation)
+  EXECUTE FUNCTION public.propagate_spectrum_scope_to_line_fits();
 
 -- shutters.has_published_spectrum follows the target on insert ...
 DROP TRIGGER IF EXISTS sync_shutter_publication_trigger ON public.shutters;
@@ -1481,3 +1547,29 @@ DROP TRIGGER IF EXISTS relink_photometry_from_matches_trigger ON public.catalog_
 CREATE TRIGGER relink_photometry_from_matches_trigger
   AFTER UPDATE OF object_id ON public.catalog_matches
   FOR EACH ROW EXECUTE FUNCTION public.relink_photometry_from_matches();
+
+
+-- =============================================================================
+-- deployments.instrument
+-- =============================================================================
+-- A field deployment belongs to one imaging instrument. A writer that predates
+-- the column (an older client, the seed) inserts a field row without one; that
+-- row is NIRCam's, as every field deployment was before the HST instruments.
+-- BEFORE INSERT, so deployments_instrument_check sees the filled value.
+CREATE OR REPLACE FUNCTION public.deployments_set_instrument()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.field IS NOT NULL AND NEW.instrument IS NULL THEN
+    NEW.instrument := 'nircam';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS deployments_set_instrument_trigger ON public.deployments;
+CREATE TRIGGER deployments_set_instrument_trigger
+  BEFORE INSERT ON public.deployments
+  FOR EACH ROW EXECUTE FUNCTION public.deployments_set_instrument();

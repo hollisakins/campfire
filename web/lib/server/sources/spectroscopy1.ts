@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { distanceReferenceOf, filterNodes, normalizeFilters } from '@/lib/catalog-query/legacy';
+import { distanceReferenceOf, normalizeFilters, selectionNodes } from '@/lib/catalog-query/legacy';
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import { archivePool, PUBLIC_ROOT } from '@/lib/layout';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
@@ -137,7 +137,9 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     let tree: TreeNode | null;
     try {
       if (filters.search.trim() && filters.search_scope !== 'target_id') throw new UnsupportedFilter('A release has no comments to search.');
-      tree = releaseTree(treeOf(filterNodes(filters, root)) as TreeNode | null, root);
+      // the tree the live catalog selects with (the line / band pill bounds the
+      // row's aggregate, see `aggregateForm`), in the release's terms
+      tree = releaseTree(treeOf(selectionNodes(filters, root)) as TreeNode | null, root);
     } catch (err) {
       if (err instanceof UnsupportedFilter) return { error: err.message };
       throw err;

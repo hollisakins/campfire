@@ -2,9 +2,10 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { changedInVersions, releaseReadable, type ReleaseFileHash } from '@/lib/dr-releases';
+import { IMAGING_INSTRUMENTS } from '@/lib/imaging-instruments';
 
 /**
- * The releases of one NIRCam field, for its page: each release with its notes
+ * The releases of one imaging field (every instrument of it), for its page: each release with its notes
  * (the field's public changelog), and for one of them the release in which
  * each of its files last changed. Read under the viewer's RLS: `dr_releases`
  * shows published releases to every non-link account (every state to
@@ -48,6 +49,8 @@ export interface FieldLiveChange {
   /** When it was published. */
   at: string;
   text: string;
+  /** The instrument the deploy was of (a deploy is one instrument's). */
+  instrument?: string | null;
 }
 
 const CHANGELOG_PAGE = 1000;
@@ -61,7 +64,7 @@ export async function loadFieldLiveChanges(
   field: string,
   since: string | null,
 ): Promise<FieldLiveChange[]> {
-  type D = { id: number; deployed_at: string | null; published_at: string | null; changelog: string };
+  type D = { id: number; instrument: string | null; deployed_at: string | null; published_at: string | null; changelog: string };
   // Every entry, then the cutoff: an entry counts from its publication, which
   // for a draft published later is not its place in id order, so a row limit
   // applied before the cutoff could drop the newest changes.
@@ -69,7 +72,7 @@ export async function loadFieldLiveChanges(
   for (let from = 0; ; from += CHANGELOG_PAGE) {
     const { data, error } = await supabase
       .from('deployments')
-      .select('id, deployed_at, published_at, changelog')
+      .select('id, instrument, deployed_at, published_at, changelog')
       .eq('field', field)
       .eq('status', 'published')
       .not('changelog', 'is', null)
@@ -85,12 +88,15 @@ export async function loadFieldLiveChanges(
 
 /** Pure half of `loadFieldLiveChanges`: filter to after `since`, newest first. */
 export function liveChangesSince(
-  rows: { id: number; deployed_at: string | null; published_at: string | null; changelog: string | null }[],
+  rows: { id: number; instrument?: string | null; deployed_at: string | null; published_at: string | null; changelog: string | null }[],
   since: string | null,
 ): FieldLiveChange[] {
   const cutoff = since ? Date.parse(since) : null;
   return rows
-    .map((r) => ({ id: r.id, at: r.published_at ?? r.deployed_at ?? '', text: (r.changelog ?? '').trim() }))
+    .map((r) => ({
+      id: r.id, at: r.published_at ?? r.deployed_at ?? '', text: (r.changelog ?? '').trim(),
+      ...(r.instrument ? { instrument: r.instrument } : {}),
+    }))
     .filter((e) => e.text && e.at && (cutoff === null || Date.parse(e.at) > cutoff))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id - a.id);
 }
@@ -118,7 +124,7 @@ export async function loadFieldReleases(
   const { data, error } = await supabase
     .from('dr_releases')
     .select('tag, version_label, state, published_at, frozen_at, retired_at, notes, known_issues, doi, counts')
-    .eq('scope', 'nircam')
+    .eq('scope', 'imaging')
     .eq('field', field);
   if (error) throw new Error(`dr_releases lookup failed: ${error.message}`);
   // Published and retired releases, plus the one being browsed (an admin
@@ -137,7 +143,7 @@ export async function loadFieldReleases(
         .from('dr_manifest')
         .select('tag, storage_key, content_hash')
         .in('tag', upTo.map((r) => r.tag))
-        .eq('component', `nircam/${field}`)
+        .in('component', IMAGING_INSTRUMENTS.map((i) => `${i}/${field}`))
         .order('tag')
         .order('storage_key')
         .range(from, from + PAGE - 1);

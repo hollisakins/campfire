@@ -17,10 +17,10 @@ The same verbs carry the per-observation NIRSpec reducer-decision lists
 (``reference/nirspec/<obs>/stuck_closed_shutters.toml`` and
 ``nodded_background_overrides.toml``, the ``--flags`` kind; admin only), by
 the same three-way rule applied to each (exposure root, source) entry instead
-of a section — see :mod:`campfire.deploy.nirspec_flags`. The NIRCam reviewer
-masks and exposure triage status (``reference/nircam/<field>/``, the ``--masks``
-kind; admin only) sync by the same rule, per exposure — see
-:mod:`campfire.deploy.nircam_review`.
+of a section — see :mod:`campfire.deploy.nirspec_flags`. The imaging reviewer
+masks and exposure triage status (``reference/<instrument>/<field>/``, the
+``--masks`` kind; admin only) sync by the same rule, per exposure, for every
+imaging instrument of a field — see :mod:`campfire.deploy.nircam_review`.
 
 `campfire deploy` keeps its narrow automatic upsert of the config it deploys
 (programs + observation, or field); this group is the explicit/bulk path. The
@@ -57,7 +57,7 @@ def _scope_options(f):
                      help='Only the NIRSpec stuck-shutter / background-override '
                           'lists (admin).')(f)
     f = click.option('--masks', 'kind_masks', is_flag=True,
-                     help='Only the NIRCam reviewer masks and exposure triage '
+                     help='Only the imaging reviewer masks and exposure triage '
                           'status (admin).')(f)
     f = click.option('--obs', multiple=True,
                      help='Specific observation(s): their observations.toml '
@@ -109,7 +109,7 @@ def _resolve_scope(kind_programs, kind_observations, kind_fields, obs, field,
 
 def _resolve_masks(kind_programs, kind_observations, kind_fields, obs, field,
                    kind_flags=False, kind_masks=False):
-    """The scope of the NIRCam masks / triage status: ``_NO_FLAGS`` (not selected),
+    """The scope of the imaging masks / triage status: ``_NO_FLAGS`` (not selected),
     None (every field) or a list of fields. ``--field X`` selects X's fields.toml
     section and X's masks; ``--masks`` alone every field's; no selector at all
     selects everything, masks included."""
@@ -123,15 +123,15 @@ def _resolve_masks(kind_programs, kind_observations, kind_fields, obs, field,
 
 
 def _masks_ready(config, sb, masks, explicit: bool) -> bool:
-    """Whether the NIRCam masks / triage status take part in this command: admin
-    only (nircam_exposures is admin-only), and reading ``.reg`` files needs
+    """Whether the imaging masks / triage status take part in this command: admin
+    only (the exposures table is admin-only), and reading ``.reg`` files needs
     ``regions`` (the deploy profile)."""
     if masks is _NO_FLAGS:
         return False
     from . import nircam_review as nr
     if not nr.can_sync(config, sb):
         if explicit:
-            print("masks: skipped — the NIRCam masks and triage status are admin-only")
+            print("masks: skipped — the imaging masks and triage status are admin-only")
         return False
     try:
         import regions  # noqa: F401
@@ -208,7 +208,7 @@ def push_cmd(config_path, kind_programs, kind_observations, kind_fields,
     section (or list entry) that changed since your last sync is refused, not
     clobbered — pull or diff first, or --force. An entry you removed from a
     list is removed from the cloud only when you confirm it (or --prune), and a
-    detection is never sent over an entry a person wrote. The NIRCam masks and
+    detection is never sent over an entry a person wrote. The imaging masks and
     triage status (--masks) follow the same rules, per exposure.
     """
     sel = (kind_programs, kind_observations, kind_fields, obs, field, kind_flags, kind_masks)
@@ -338,8 +338,8 @@ def pull_cmd(config_path, kind_programs, kind_observations, kind_fields,
     Admins also get the NIRSpec stuck-shutter / background-override lists
     (reference/nirspec/<obs>/), entry by entry under the same rule. An entry
     a person wrote that your file lost is put back; an entry removed in the
-    cloud is removed here only when you confirm it (or --prune). The NIRCam
-    masks and triage status (--masks; reference/nircam/<field>/) follow the
+    cloud is removed here only when you confirm it (or --prune). The imaging
+    masks and triage status (--masks; reference/<instrument>/<field>/) follow the
     same rules, per exposure.
     """
     sel = (kind_programs, kind_observations, kind_fields, obs, field, kind_flags, kind_masks)
@@ -468,7 +468,7 @@ def diff_cmd(config_path, kind_programs, kind_observations, kind_fields,
     `<` means pull would apply the cloud's version, `>` means push would
     publish yours, `!` means both sides changed since your last sync. For
     the NIRSpec lists (admins) each line is one (root, source) entry; for the
-    NIRCam masks and triage status, one exposure's mask or status.
+    imaging masks and triage status, one exposure's mask or status.
     """
     sel = (kind_programs, kind_observations, kind_fields, obs, field, kind_flags, kind_masks)
     scope, flags = _resolve_scope(*sel)

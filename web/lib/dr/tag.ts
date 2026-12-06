@@ -25,14 +25,14 @@ export const DR_HEADER = 'x-campfire-dr';
  * stamps them.
  */
 const RELEASE_PATHS = [
-  '/nirspec', '/nircam', '/releases',
+  '/nirspec', '/imaging', '/releases',
   '/api/objects', '/api/spectrum', '/api/filter-options', '/api/metadata', '/api/download',
   '/api/line-fit', '/api/redshift-fit', '/api/shutters', '/api/photometry-pz', '/api/dr',
 ];
-const LIVE_ONLY_UNDER_RELEASE_PATHS = ['/nirspec/tags', '/nircam/*/cutouts'];
-/** Live-only as exact paths. The NIRCam field list spans every field, and a
- * NIRCam release is one field's: there is no release of the list. */
-const LIVE_ONLY_EXACT_PATHS = ['/nircam'];
+const LIVE_ONLY_UNDER_RELEASE_PATHS = ['/nirspec/tags', '/imaging/*/cutouts'];
+/** Live-only as exact paths. The imaging field list spans every field, and an
+ * imaging release is one field's: there is no release of the list. */
+const LIVE_ONLY_EXACT_PATHS = ['/imaging'];
 
 function matches(pathname: string, prefix: string): boolean {
   if (prefix.includes('*')) {
@@ -108,7 +108,7 @@ export function drRequestDecision(url: URL | string, mode: 'off' | 'admin' | 'al
  * `href` with `?dr=<tag>` carried along (kept when the href already names a
  * release; untouched when no release is selected). Relative and absolute
  * hrefs alike; the hash is preserved. A site path that cannot browse a
- * release (the NIRCam field list, the map) is returned as it is, so no link
+ * release (the imaging field list, the map) is returned as it is, so no link
  * carries a release somewhere it does not apply.
  */
 export function withDr(href: string, tag: string | null | undefined): string {

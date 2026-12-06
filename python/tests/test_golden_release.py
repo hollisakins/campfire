@@ -30,7 +30,7 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
     read = {p.stem: Table.read(p, format='ascii.ecsv') for p in sorted((tree / 'tables').glob('*.ecsv'))}
     files = read['files']
     assert all(str(u).startswith('https://download.campfire-jwst.org/public/') for u in files['url'])
-    assert len(set(files['path'])) == len(files) and not any(files['sha256'].mask) if hasattr(files['sha256'], 'mask') else True
+    assert len(set(files['path'])) == len(files)
     if model == 'spectroscopy':
         assert set(read) == {'objects', 'spectra', 'line_fits', 'lines', 'photometry', 'photometry_bands', 'photometry_pz', 'programs', 'observations', 'shutters', 'files'}
         # every band with a flux column has its wavelength
@@ -66,8 +66,21 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
         assert sum(files['stamped']) == len(spectra)          # each spectrum's FITS carries the release stamp
     else:
         assert set(read) == {'files', 'mosaics', 'mosaic_inputs'}
-        mosaics = read['mosaics']
-        assert len(mosaics) == 2 and set(mosaics['sci_path']) <= set(files['path'])
-        assert {tuple(r) for r in read['mosaic_inputs']['field', 'tile', 'filter', 'pixel_scale']} == \
-               {tuple(r) for r in mosaics['field', 'tile', 'filter', 'pixel_scale']}
-        assert set(read['mosaic_inputs']['manifest_path']) <= set(files['path'])
+        mosaics, inputs = read['mosaics'], read['mosaic_inputs']
+        key = ['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch']
+        # two instruments of one field in one release, each mosaic and file under its own
+        assert set(mosaics['instrument']) == {'nircam', 'miri'} == set(inputs['instrument'])
+        assert set(mosaics['telescope']) == {'JWST'}
+        assert {str(i) for i in files['instrument']} == {'nircam', 'miri'}
+        assert all(str(p).startswith(f'{i}/') for p, i in zip(files['path'], files['instrument']))
+        assert len(mosaics) == 4 and set(mosaics['sci_path']) <= set(files['path'])
+        assert len({tuple(str(v) for v in r) for r in mosaics[key]}) == len(mosaics)      # the key is a key
+        # an epoch that is the full mosaic under another name: its own row, the same files,
+        # and the exposures of that epoch from its own manifest
+        alias = [r for r in mosaics if str(r['epoch']) == '2022nov']
+        full = [r for r in mosaics if r['instrument'] == 'nircam' and r['filter'] == 'f200w' and str(r['epoch']) != '2022nov']
+        assert len(alias) == 1 and len(full) == 1 and alias[0]['sci_path'] == full[0]['sci_path']
+        assert sum(str(e) == '2022nov' for e in inputs['epoch']) == 3
+        assert {tuple(str(v) for v in r) for r in inputs[key]} == {tuple(str(v) for v in r) for r in mosaics[key]}
+        assert set(inputs['manifest_path']) <= set(files['path'])
+        assert {'program_id', 'calibration_context', 'calibration_software_version'} <= set(inputs.colnames)

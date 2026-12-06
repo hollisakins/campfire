@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from campfire.modality import client_product_types
+
 
 # Schema version — bump when tables change. Existing DBs at a lower version
 # will raise SchemaMismatchError and must be deleted + re-synced.
@@ -31,12 +33,18 @@ SCHEMA_VERSION = 13  # 13: spectra.filter (#683); 12: line_fits / catalog_matche
 # default download set; --intermediate adds the canonical spectrum-exposures.
 # Both are layout-mirrored (have a local relpath), so the same engine places
 # them. Widen these tuples as more product types become client-fetchable.
-FINAL_PRODUCT_TYPES = ("nirspec_spec", "nircam_mosaic")
-INTERMEDIATE_PRODUCT_TYPES = (
-    "nirspec_spectrum_exposure", "nircam_exposure", "nircam_expmap",
-    # what a mosaic was built from; pulled with the mosaics
-    "nircam_mosaic_manifest", "nircam_align_catalog",
-)
+#
+# Both are read from the product vocabulary (campfire.modality), so an
+# instrument added there is mirrored and fetchable with no edit here: today
+# ("nirspec_spec", "nircam_mosaic", "miri_mosaic") are the finals. The mosaics
+# of every imaging instrument are finals; what a mosaic was built from (its
+# manifest, the alignment catalog) is pulled with it but is an intermediate,
+# so the catalog sync never mirrors it. When a kind joins the finals, an
+# existing local index walks it once in full on its next sync
+# (sync._newly_mirrored_types); the server's snapshot builder keeps the same
+# list (web/app/api/cron/sync-snapshot/route.ts).
+FINAL_PRODUCT_TYPES = client_product_types(final=True)
+INTERMEDIATE_PRODUCT_TYPES = client_product_types(final=False)
 DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
 
 
@@ -1591,14 +1599,16 @@ class LocalStore:
         ).fetchall()
 
         tile_set = set(tiles) if tiles else None
+        from ..modality import tile_keeps
         result: Dict[str, List[dict]] = {}
         for row in rows:
             d = dict(row)
-            # a mosaic's manifest carries the mosaic's name, so the same tile
-            if tile_set is not None and d["product_type"] in ("nircam_mosaic", "nircam_mosaic_manifest"):
-                from ..modality import mosaic_tile
-                if mosaic_tile(d.get("field") or "", d["storage_key"].rsplit("/", 1)[-1]) not in tile_set:
-                    continue
+            # a mosaic's manifest carries the mosaic's name, so the same tile;
+            # a field's alignment catalog names none and is always kept
+            if tile_set is not None and not tile_keeps(
+                    d["product_type"], d.get("field") or "",
+                    d["storage_key"].rsplit("/", 1)[-1], tile_set):
+                continue
             d["status"] = "new" if d["local_file_hash"] is None else "updated"
             # NIRSpec rows key on observation; field-scoped NIRCam rows
             # (observation NULL) key on field.

@@ -44,15 +44,25 @@ from typing import Iterable, Optional
 
 from campfire_layout import LayoutError, archive_key, key_for_parsed, parse_key
 
+from campfire.modality import IMAGING
+
+# The products of one imaging instrument that a field release holds
+# (dr_freeze_job's field members: the mosaics, and dr_field_product_types()).
+# Named per instrument as ``<instrument>_<product>``.
+FIELD_RELEASE_PRODUCTS = (
+    'mosaic', 'expmap', 'expmap_plot', 'layout',
+    'mosaic_thumbnail', 'mosaic_quicklook',
+    'mosaic_manifest', 'align_catalog',
+)
+
 RETAINED_PRODUCT_TYPES = frozenset({
     # the NIRSpec finals and sidecars
     'nirspec_spec', 'spectrum_json', 'spectrum_1d_json',
     'zfit', 'nirspec_lines', 'nirspec_lines_json',
-    # the files of a NIRCam field release (dr_freeze_job's field members)
-    'nircam_mosaic', 'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
-    'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook',
-    'nircam_mosaic_manifest', 'nircam_align_catalog',
-})
+}) | frozenset(
+    # the files of a field release, for every imaging instrument of the vocabulary
+    f'{instrument}_{product}'
+    for instrument in IMAGING.instruments for product in FIELD_RELEASE_PRODUCTS)
 
 _ROW_COLUMNS = (
     'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, '

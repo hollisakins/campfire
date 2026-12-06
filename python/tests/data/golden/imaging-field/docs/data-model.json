@@ -37,7 +37,13 @@
      "name": "product_type",
      "type": "string",
      "unit": null,
-     "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic)."
+     "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; <instrument>_mosaic: a mosaic; <instrument>_mosaic_manifest: what a mosaic was built from)."
+    },
+    {
+     "name": "instrument",
+     "type": "string",
+     "unit": null,
+     "description": "Instrument the file is from: nirspec, or the imaging instrument (nircam, miri, ...). Empty for a file of no instrument."
     },
     {
      "name": "spectrum_name",
@@ -62,7 +68,7 @@
      "name": "component",
      "type": "string",
      "unit": null,
-     "description": "Part of the release the file belongs to (nirspec, or nircam/<field>)."
+     "description": "Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field)."
     },
     {
      "name": "science_hash",
@@ -87,18 +93,15 @@
     "stamped_hash",
     "delivered_hash",
     "delivered_size_bytes",
-    "tile",
-    "filter",
-    "pixel_scale",
-    "extension",
-    "epoch"
+    "mosaics"
    ]
   },
   "mosaics": {
    "name": "mosaics",
    "from": "manifest",
-   "description": "One row per mosaic: one filter of one tile at one pixel scale (and epoch), with the path of each of its images in the files table.",
+   "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
    "key": [
+    "instrument",
     "field",
     "tile",
     "filter",
@@ -106,15 +109,17 @@
     "epoch"
    ],
    "group": {
-    "where": {
-     "product_type": "nircam_mosaic"
-    },
+    "over": "mosaics",
     "by": [
+     "instrument",
      "field",
      "tile",
      "filter",
      "pixel_scale",
      "epoch"
+    ],
+    "first": [
+     "telescope"
     ],
     "spread": "extension",
     "fields": [
@@ -125,6 +130,18 @@
     ]
    },
    "columns": [
+    {
+     "name": "instrument",
+     "type": "string",
+     "unit": null,
+     "description": "Instrument of the mosaic (nircam, miri, ...)."
+    },
+    {
+     "name": "telescope",
+     "type": "string",
+     "unit": null,
+     "description": "Telescope the instrument is on (JWST, HST)."
+    },
     {
      "name": "field",
      "type": "string",
@@ -189,8 +206,9 @@
   },
   "mosaic_inputs": {
    "name": "mosaic_inputs",
-   "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the MAST exposure name.",
+   "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the archive's exposure name.",
    "key": [
+    "instrument",
     "field",
     "tile",
     "filter",
@@ -199,6 +217,12 @@
     "exposure"
    ],
    "columns": [
+    {
+     "name": "instrument",
+     "type": "string",
+     "unit": null,
+     "description": "Instrument of the mosaic (mosaics.instrument)."
+    },
     {
      "name": "field",
      "type": "string",
@@ -240,7 +264,7 @@
      "name": "visit",
      "type": "string",
      "unit": null,
-     "description": "JWST visit of the exposure (the first part of its name: program, observation, visit)."
+     "description": "Visit of the exposure (for JWST, the first part of its name: program, observation, visit). Empty when the telescope has no such unit."
     },
     {
      "name": "detector",
@@ -255,24 +279,25 @@
      "description": "Date of the exposure (UTC), from its header."
     },
     {
-     "name": "jwst_program_id",
+     "name": "program_id",
      "from": "program",
      "type": "string",
      "unit": null,
-     "description": "JWST program of the exposure, from its header."
+     "description": "Program of the exposure as its archive numbers it (a JWST or HST program ID), from its header."
     },
     {
-     "name": "cal_ver",
+     "name": "calibration_software_version",
+     "from": "cal_ver",
      "type": "string",
      "unit": null,
-     "description": "Version of the JWST calibration software the exposure was processed with."
+     "description": "Version of the observatory's calibration software the exposure was processed with."
     },
     {
-     "name": "crds_context",
+     "name": "calibration_context",
      "from": "crds_ctx",
      "type": "string",
      "unit": null,
-     "description": "CRDS context (reference-file set) the exposure was calibrated with."
+     "description": "Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none."
     },
     {
      "name": "mosaic_pipeline_version",

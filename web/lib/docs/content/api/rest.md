@@ -131,7 +131,7 @@ Get a signed URL for downloading a FITS file.
 
 ### GET /storage/download
 
-Download any product by its storage key — the primitive behind the NIRCam bulk-download script generated on each field page. Authorizes the key under your program access, then answers with a `302` to a fresh presigned URL on the object store, so a plain `curl -L` fetches the bytes directly. Ask for each file as you go: the link is minted at request time, so a long download never outlives it. Byte-range requests pass through to the store, so `curl -C -` resumes a partial file.
+Download any product by its storage key — the primitive behind the bulk-download script generated on each imaging field page. Authorizes the key under your program access, then answers with a `302` to a fresh presigned URL on the object store, so a plain `curl -L` fetches the bytes directly. Ask for each file as you go: the link is minted at request time, so a long download never outlives it. Byte-range requests pass through to the store, so `curl -C -` resumes a partial file.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -144,7 +144,7 @@ curl -L -C - -o mosaic_sci.fits.gz \
   "https://campfire-jwst.org/api/v1/storage/download?key=data%2Fproducts%2Fnircam%2Fcosmos%2Ff444w%2Fmosaic_..._sci.fits.gz"
 ```
 
-Keys you may not read, and keys that do not exist, both answer `404`. This is also the only endpoint that accepts the *download token* embedded in a generated NIRCam bulk-download script: a 30-day credential that can download what your account can download and nothing else (the script's `CAMPFIRE_API_KEY` override uses an ordinary API key instead). For bulk transfers prefer `campfire pull` (the CLI) — it plans against the local mirror and skips what you already have.
+Keys you may not read, and keys that do not exist, both answer `404`. This is also the only endpoint that accepts the *download token* embedded in a generated bulk-download script: a 30-day credential that can download what your account can download and nothing else (the script's `CAMPFIRE_API_KEY` override uses an ordinary API key instead). For bulk transfers prefer `campfire pull` (the CLI) — it plans against the local mirror and skips what you already have.
 
 ### GET /spectrum
 

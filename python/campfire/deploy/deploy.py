@@ -527,7 +527,7 @@ def _build_nirspec_plan(
         warnings.append(
             "Non-release pipeline version: " + ', '.join(non_release) + "\n"
             "Kept verbatim in spectra.cfpipe_version / line_fits.cfpipe_version;\n"
-            "prefer deploying from a tagged release (see /pipeline-release).")
+            "prefer deploying from a tagged release (see /release).")
     crds = _collect_crds_contexts(spectra)
     if len(crds) > 1:
         warnings.append(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -17,8 +17,17 @@ describe('parseReleaseComponents', () => {
   it('names each component kind', () => {
     expect(parseReleaseComponents(['nirspec', 'nircam/cosmos', 'photometry/cosmos/COSMOS v1.2'])).toEqual([
       { kind: 'nirspec', label: 'NIRSpec', raw: 'nirspec' },
-      { kind: 'nircam', label: 'NIRCam · cosmos', raw: 'nircam/cosmos' },
+      { kind: 'imaging', label: 'NIRCam · cosmos', raw: 'nircam/cosmos', instrument: 'nircam' },
       { kind: 'photometry', label: 'Photometry · cosmos · COSMOS v1.2', raw: 'photometry/cosmos/COSMOS v1.2' },
+    ]);
+  });
+  it('names every imaging component by instrument', () => {
+    expect(parseReleaseComponents(['acswfc/cosmos', 'wfc3ir/goods-n', 'miri/cosmos', 'niriss/cosmos', 'acswfc/'])).toEqual([
+      { kind: 'imaging', label: 'ACS/WFC · cosmos', raw: 'acswfc/cosmos', instrument: 'acswfc' },
+      { kind: 'imaging', label: 'WFC3/IR · goods-n', raw: 'wfc3ir/goods-n', instrument: 'wfc3ir' },
+      { kind: 'imaging', label: 'MIRI · cosmos', raw: 'miri/cosmos', instrument: 'miri' },
+      { kind: 'other', label: 'niriss/cosmos', raw: 'niriss/cosmos' },
+      { kind: 'other', label: 'acswfc/', raw: 'acswfc/' },
     ]);
   });
   it('tolerates a malformed value', () => {
@@ -99,28 +108,58 @@ describe('releaseSummary', () => {
     spectra: 163, objects: 101, nirspec_programs: 31, nirspec_fields: 14,
     by_component: { nirspec: { files: 671, bytes: 235_222_115 }, 'nircam/a2744': { files: 11, mosaics: 8, bytes: 32_718_585_600, area_arcmin2: 148.4 }, 'nircam/cosmos': { files: 2, bytes: 1000 } },
   };
+  const nircamOf = (x: ReturnType<typeof releaseSummary>) => x.imaging.find((i) => i.instrument === 'nircam');
   it('rolls components and counts up per instrument', () => {
     const s = releaseSummary(['nirspec', 'nircam/cosmos', 'nircam/a2744'], counts);
     expect(s.nirspec).toEqual({ spectra: 163, objects: 101, programs: 31, fields: 14, bytes: 235_222_115 });
-    expect(s.nircam?.fields.map((f) => f.field)).toEqual(['a2744', 'cosmos']);
-    expect(s.nircam?.mosaics).toBe(10); // 8 mosaics + a pre-P6b-3 component counted by files
-    expect(s.nircam?.bytes).toBe(32_718_586_600);
+    expect(s.imaging.map((i) => i.instrument)).toEqual(['nircam']);
+    const nircam = nircamOf(s);
+    expect(nircam?.label).toBe('NIRCam');
+    expect(nircam?.fields.map((f) => f.field)).toEqual(['a2744', 'cosmos']);
+    expect(nircam?.mosaics).toBe(10); // 8 mosaics + a pre-P6b-3 component counted by files
+    expect(nircam?.bytes).toBe(32_718_586_600);
     // cosmos has no recorded area: the total is unknown, never the partial sum
-    expect(s.nircam?.area_arcmin2).toBeNull();
-    expect(s.nircam?.fields.find((f) => f.field === 'a2744')?.area_arcmin2).toBe(148.4);
+    expect(nircam?.area_arcmin2).toBeNull();
+    expect(nircam?.fields.find((f) => f.field === 'a2744')?.area_arcmin2).toBe(148.4);
     expect(s.photometry).toBeNull();
   });
   it('totals the sky area only when every field has one', () => {
     const s = releaseSummary(['nircam/a2744', 'nircam/cosmos'], {
       by_component: { 'nircam/a2744': { files: 8, bytes: 10, area_arcmin2: 148.4 }, 'nircam/cosmos': { files: 2, bytes: 5, area_arcmin2: 1.6 } },
     });
-    expect(s.nircam?.area_arcmin2).toBeCloseTo(150);
-    expect(s.nircam?.mosaics).toBe(10);
+    expect(nircamOf(s)?.area_arcmin2).toBeCloseTo(150);
+    expect(nircamOf(s)?.mosaics).toBe(10);
+  });
+  it('keeps the instruments apart, in display order, one component per instrument and field', () => {
+    const s = releaseSummary(['wfc3ir/cosmos', 'acswfc/egs', 'miri/cosmos', 'nircam/cosmos', 'acswfc/cosmos'], {
+      by_component: {
+        'nircam/cosmos': { files: 4, mosaics: 3, bytes: 100 },
+        'miri/cosmos': { files: 5, mosaics: 4, bytes: 40, area_arcmin2: 12 },
+        'acswfc/cosmos': { files: 7, mosaics: 5, bytes: 50 },
+        'wfc3ir/cosmos': { files: 3, mosaics: 2, bytes: 20 },
+        'acswfc/egs': { files: 6, mosaics: 5, bytes: 30 },
+      },
+    });
+    expect(s.imaging.map((i) => i.label)).toEqual(['NIRCam', 'MIRI', 'ACS/WFC', 'WFC3/IR']);
+    // NIRCam's card counts NIRCam alone
+    expect(nircamOf(s)?.fields.map((f) => f.field)).toEqual(['cosmos']);
+    expect(nircamOf(s)?.mosaics).toBe(3);
+    const [, miri, acs] = s.imaging;
+    expect(miri).toEqual({
+      instrument: 'miri', label: 'MIRI', mosaics: 4, bytes: 40, area_arcmin2: 12,
+      fields: [{ field: 'cosmos', mosaics: 4, bytes: 40, area_arcmin2: 12 }],
+    });
+    expect(acs.fields.map((f) => f.field)).toEqual(['cosmos', 'egs']);
+    expect(acs.mosaics).toBe(10);
+    expect(acs.bytes).toBe(80);
+    // a token that is no imaging instrument is not taken for an imaging component
+    expect(releaseSummary(['niriss/cosmos'], {}).imaging).toEqual([]);
+    expect(releaseSummary(['nirspec'], {}).imaging).toEqual([]);
   });
   it('leaves out absent components and tolerates missing sizes', () => {
     const s = releaseSummary(['nircam/a2744'], { spectra: 5 });
     expect(s.nirspec).toBeNull();
-    expect(s.nircam).toEqual({ fields: [{ field: 'a2744', mosaics: null, bytes: null, area_arcmin2: null }], mosaics: null, bytes: null, area_arcmin2: null });
+    expect(s.imaging).toEqual([{ instrument: 'nircam', label: 'NIRCam', fields: [{ field: 'a2744', mosaics: null, bytes: null, area_arcmin2: null }], mosaics: null, bytes: null, area_arcmin2: null }]);
   });
   it('lists photometry catalogs', () => {
     const s = releaseSummary(['nirspec', 'photometry/cosmos/COSMOS v1.2'], { photometry: 7 });
@@ -137,11 +176,11 @@ describe('formatArea', () => {
 });
 
 describe('release names', () => {
-  const field = { tag: 'goods-n-v1.3', scope: 'nircam', field: 'goods-n', version_label: 'v1.3' };
+  const field = { tag: 'goods-n-v1.3', scope: 'imaging', field: 'goods-n', version_label: 'v1.3' };
   const nirspec = { tag: 'nirspec-v1.0', scope: 'nirspec', field: null, version_label: 'v1.0' };
 
   it('names a release by its scope and version, never a bare version', () => {
-    expect(releaseLabel(field)).toBe('NIRCam / GOODS-N: Release v1.3');
+    expect(releaseLabel(field)).toBe('GOODS-N imaging: Release v1.3');
     expect(releaseLabel(field, 'list')).toBe('GOODS-N-v1.3');
     expect(releaseLabel(nirspec)).toBe('NIRSpec data release v1.0');
     expect(releaseLabel(nirspec, 'list')).toBe('NIRSpec-v1.0');
@@ -158,9 +197,35 @@ describe('release names', () => {
     expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging v1.3}},');
   });
   it('groups by the scope column, or the components of an older row', () => {
-    expect(releaseScope(field)).toBe('nircam');
+    expect(releaseScope(field)).toBe('imaging');
     expect(releaseScope({ tag: 'x', components: ['nirspec', 'photometry/a/b'] })).toBe('nirspec');
-    expect(releaseScope({ tag: 'x', components: ['nircam/cosmos'] })).toBe('nircam');
+    expect(releaseScope({ tag: 'x', components: ['nircam/cosmos', 'miri/cosmos'] })).toBe('imaging');
+  });
+  it('says per instrument what changed since the previous release, in display order', () => {
+    const counts = { changes: {
+      'miri/cosmos': { changed: true, added: 2, removed: 0, modified: 1, unchanged: 0 },
+      'nircam/cosmos': { changed: false, added: 0, removed: 0, modified: 0, unchanged: 40 },
+      nirspec: { changed: true },
+    } };
+    expect(releaseChanges(counts)).toEqual([
+      { instrument: 'nircam', label: 'NIRCam', changed: false },
+      { instrument: 'miri', label: 'MIRI', changed: true },
+    ]);
+    // a first release, or one frozen before the comparison was recorded
+    expect(releaseChanges({})).toEqual([]);
+    expect(releaseChanges(null)).toEqual([]);
+  });
+  it('reads each instrument\'s reduction software from the freeze\'s record of its component', () => {
+    const counts = { by_component: {
+      'nircam/cosmos': { files: 3, cfpipe_version: '1.0.5', jwst_version: '2.0.1', crds_context: 'jwst_1500.pmap' },
+      'miri/cosmos': { files: 2, cfpipe_version: '1.0.6' },
+      'miri/egs': { cfpipe_version: '9' },
+      'acswfc/cosmos': { files: 1 },
+    } };
+    expect(releaseProvenanceByInstrument(counts, 'cosmos')).toEqual({
+      nircam: { cfpipe_version: '1.0.5', jwst_version: '2.0.1', crds_context: 'jwst_1500.pmap' },
+      miri: { cfpipe_version: '1.0.6', jwst_version: null, crds_context: null },
+    });
   });
 });
 

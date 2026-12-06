@@ -7,7 +7,7 @@ from campfire import dr_draft, dr_page
 
 from .fakes import FakePostgrest
 
-FIELD = {'tag': 'cosmos-v1.3', 'scope': 'nircam', 'field': 'cosmos', 'version_label': 'v1.3', 'state': 'ready',
+FIELD = {'tag': 'cosmos-v1.3', 'scope': 'imaging', 'field': 'cosmos', 'version_label': 'v1.3', 'state': 'ready',
          'components': ['nircam/cosmos'],
          'counts': {'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4, 'cfpipe_version': '1.0.3',
                                                       'jwst_version': '2.0.1', 'crds_context': 'jwst_1464.pmap'}}}}
@@ -26,18 +26,39 @@ def _client():
     observations = [{'name': 'obs1', 'jwst_program_id': 1324}, {'name': 'obs2', 'jwst_program_id': 3073},
                     {'name': 'obs3', 'jwst_program_id': 1210}, {'name': 'obs4', 'jwst_program_id': 7076}]
     programs = [{'slug': 'glass', 'program_name': 'GLASS'}, {'slug': 'jades', 'program_name': 'JADES'}]
-    return FakePostgrest(tables={'dr_nircam_images': images, 'dr_spectra': spectra,
+    return FakePostgrest(tables={'dr_mosaics': images, 'dr_spectra': spectra,
                                  'observations': observations, 'programs': programs})
 
 
 def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
     text = dr_draft.draft_page(_client(), FIELD, what_changed='Added F200W.', docs=[('reduction', 'NIRCam Pipeline')])
-    assert 'Mosaics of COSMOS in **2 filters** on **1 tile**, covering 148 arcmin²' in text
+    assert 'NIRCam mosaics of COSMOS in **2 filters** on **1 tile**, covering 148 arcmin²' in text
     assert '| F200W | A1 | 30mas | err, sci |' in text and '| F444W | A1 | 30mas | err, sci |' in text
     assert 'Added F200W.' in text
     assert 'campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`' in text
     assert '[NIRCam Pipeline](docs/reduction)' in text
-    assert 'NIRCam / COSMOS: Release v1.3' in text            # named by its label, never the bare tag
+    assert 'COSMOS imaging: Release v1.3' in text            # named by its label, never the bare tag
+    assert '### NIRCam' not in text                          # one instrument: no heading of its own
+
+
+def test_a_field_draft_has_a_part_for_each_instrument():
+    client = _client()
+    for row in client.tables['dr_mosaics']:
+        row['instrument'] = 'nircam'
+    client.tables['dr_mosaics'] += [{'tag': 'cosmos-v1.3', 'instrument': 'miri', 'filter': 'f770w', 'tile': 'B2',
+                                     'pixel_scale': '60mas', 'extension': 'sci', 'epoch': ''}]
+    both = {**FIELD, 'components': ['miri/cosmos', 'nircam/cosmos'],
+            'counts': {'by_component': {**FIELD['counts']['by_component'],
+                                        'miri/cosmos': {'area_arcmin2': 40.2, 'cfpipe_version': '1.0.5'}}}}
+    text = dr_draft.draft_page(client, both)
+    assert text.index('### NIRCam') < text.index('### MIRI')
+    assert 'MIRI mosaics of COSMOS in **1 filter** on **1 tile**, covering 40 arcmin²' in text
+    assert '| F770W | B2 | 60mas | sci |' in text
+    assert '- NIRCam: campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`.' in text
+    assert '- MIRI: campfire-pipeline `1.0.5`.' in text
+    # each instrument's reduction page is copied; one without a page yet copies nothing
+    assert dr_draft.release_docs('imaging', dr_draft.release_instruments(both)) == (
+        ('reduction/nircam.md', '01-reduction-nircam.md'), ('reduction/miri.md', '02-reduction-miri.md'))
 
 
 def test_the_program_and_observation_tables_hold_the_public_programs_only():
@@ -74,11 +95,11 @@ def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):
     out = tmp_path / 'cosmos-v1.3-page'
 
     made = dr_draft.write_draft(_client(), FIELD, out, what_changed='x', docs_source=site)
-    assert made['created'] and made['docs'] == [('reduction', 'NIRCam Pipeline')]
-    assert (out / 'docs' / '01-reduction.md').read_text(encoding='utf-8').startswith('# NIRCam Pipeline')
+    assert made['created'] and made['docs'] == [('reduction-nircam', 'NIRCam Pipeline')]
+    assert (out / 'docs' / '01-reduction-nircam.md').read_text(encoding='utf-8').startswith('# NIRCam Pipeline')
     # what was written is exactly what `dr page push` accepts
     doc = dr_page.collect_page_dir(out)
-    assert [d['slug'] for d in doc.docs] == ['reduction'] and doc.assets == []
+    assert [d['slug'] for d in doc.docs] == ['reduction-nircam'] and doc.assets == []
 
     (out / 'README.md').write_text('# mine\n', encoding='utf-8')
     again = dr_draft.write_draft(_client(), FIELD, out, docs_source=site)

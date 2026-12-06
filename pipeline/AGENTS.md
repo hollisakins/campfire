@@ -1,10 +1,11 @@
 # pipeline/ — `campfire-pipeline` (`cfpipe`)
 
-JWST reduction for NIRSpec MSA spectroscopy (`campfire_pipeline/nirspec/`) and NIRCam imaging (`campfire_pipeline/nircam/`), with shared code in `common/`. The pipeline code runs locally and doesn't talk to the cloud: it reads and writes `$CAMPFIRE_ROOT`. Its products are published separately by the `campfire` CLI (`python/`). Usage, the data-directory layout and the package structure are in `README.md`.
+JWST reduction for NIRSpec MSA spectroscopy (`campfire_pipeline/nirspec/`), NIRCam imaging (`campfire_pipeline/nircam/`) and MIRI imaging (`campfire_pipeline/miri/`), with shared code in `common/` and, for the imaging instruments, `imaging/`. The pipeline code runs locally and doesn't talk to the cloud: it reads and writes `$CAMPFIRE_ROOT`. Its products are published separately by the `campfire` CLI (`python/`). Usage, the data-directory layout and the package structure are in `README.md`.
 
 ```bash
 cfpipe nirspec run --obs <obs_name> --all --processes 4
 cfpipe nircam run --field <field_name> --all --processes 4
+cfpipe miri run --field <field_name> --all --processes 8
 cfpipe download --program 6585 --instrument nirspec
 cfpipe config > my_config.toml          # export the defaults
 pytest pipeline/tests -q
@@ -21,6 +22,10 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 
 ## Rules
 
+**MIRI reuses NIRCam's align and combine; change them with both in mind.** `cfpipe miri` runs `nircam.orchestrate.run_align` / `run_combine` on a `MiriField`, one filter at a time with settings scaled to the PSF (`miri/orchestrate.py`). Code under `nircam/` that those phases reach must follow `field.instrument` and the field's keyset (`cfp.MIRI`), not assume NIRCam: detector names, array shape, `[nircam.*]` config. MIRI settings are `[miri.*]`, per field `[<field>.miri.<step>]`.
+
+**A step that changes pixels is in its instrument's table of hashed steps** (`config.HASHED_STEPS`). Each such step stamps a hash of its config beside its `CFP_*` card; combine refuses exposures made under another config, and the mosaic manifest records the one config that is then true of every input. A new pixel-affecting step, or one that starts reading another step's section, is added to the table (`_HASH_EXTRA` for the borrowed section); the shared code reads the table, config section and key chain of the field it is given and names no instrument.
+
 **Tests use the current model.** When a reference table or model is superseded, update the test to the current one and restate what it checks. Don't pin a failing test to the old table.
 
 **The emission-line fitter runs only at inspected redshifts.** `cfpipe nirspec linefit` is not part of `run --all`:
@@ -29,6 +34,8 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 3. `campfire deploy lines --obs X` publishes them.
 
 Fits at the automatic redshift are opt-in end to end (`--allow-auto`). Line names come from `nirspec/linelist.py`. After editing it, run `python scripts/sync_linelist.py` so the web mirror matches. Why the fitter is a separate post-inspection step: the `linefit_stage.py` docstring.
+
+**zfit's template grids are published, not built per machine.** A change that alters a default grid's fingerprint (`_SFHZ_CONTINUUM_PARAMS`, `SFHZ_GRID_VERSION`, `SFHZ_STELLAR_FILE` or a `[nirspec.template_grids.*]` default in `nirspec/templates.py` / `config_default.toml`) needs `python scripts/publish_template_grids.py` in the same PR, then the rewritten `data/template_grids.json` committed; `test_zfit_templates.py` fails until it is. Building needs the bagpipes fork (branch `custom`) with its BPASS grids; bagpipes is deliberately not a dependency. Bump `SFHZ_GRID_VERSION` when changing the build code in a way the fingerprint doesn't see.
 
 ## Versioning and releases
 
@@ -41,4 +48,4 @@ The version comes from git tags `pipeline-vX.Y.Z` via `setuptools-scm`. Never ed
 | PATCH | No change to scientific output: CLI, plots, performance, refactors, tests | Infrastructure |
 
 - A PR touching `pipeline/**` carries one categorized entry under `## Unreleased` in `pipeline/CHANGELOG.md`, covering that PR's pipeline changes (pure refactors included). Write it when the PR is about to open, not after every task; several commits can share one entry. If unsure of the category, pick the closest one and say so in the entry.
-- PRs don't bump versions. Tags are cut after merge with `/pipeline-release` or `scripts/release-pipeline.sh X.Y.Z`, which require `main`, a clean up-to-date tree, a non-empty Unreleased section and an unused tag.
+- PRs don't bump versions. A version is cut with a release to `main`: `scripts/release-pr.sh --pipeline X.Y.Z` (or `/release --pipeline X.Y.Z`) renames the Unreleased section on a `release/<date>` branch and opens the PR; when it merges, `release-tag.yml` creates the tag and the GitHub Release and publishes `campfire-pipeline` to PyPI. It refuses an empty Unreleased section, a tag that exists or isn't newer than the latest, and a pipeline release whose `campfire-layout` no client release has published (add `--client`: the layout reaches PyPI only with the client).

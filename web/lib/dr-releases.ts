@@ -4,11 +4,14 @@
  * the tests and later client components share them. The reads live in
  * `lib/server/dr-releases.ts`.
  */
+import {
+  imagingInstrumentLabel, parseImagingComponent, sortImagingInstruments, type ImagingInstrument,
+} from '@/lib/imaging-instruments';
 
 /** The columns that name a release: its key and its scope / field / version. */
 export interface ReleaseName {
   tag: string;
-  scope?: 'nirspec' | 'nircam' | string | null;
+  scope?: 'nirspec' | 'imaging' | string | null;
   field?: string | null;
   version_label?: string | null;
 }
@@ -32,17 +35,17 @@ export function releaseAuthors(authors: unknown): string[] {
 
 /**
  * How a release is named to people. A release has one scope (the NIRSpec
- * catalog, or one NIRCam field) and is named by it and its version, never by
- * a bare version: "NIRCam / COSMOS: Release v1.3" and "NIRSpec data release
- * v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
+ * catalog, or the imaging of one field, every instrument of it) and is named
+ * by it and its version, never by a bare version: "COSMOS imaging: Release
+ * v1.3" and "NIRSpec data release v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
  * the key (urls, `?dr=`, the CLI) and is shown only for a release that
  * predates the labels. Mirrors `campfire.dr.release_label`.
  */
 export function releaseLabel(r: ReleaseName, form: 'heading' | 'list' = 'heading'): string {
   if (!r.version_label) return r.tag;
-  if (r.scope === 'nircam' && r.field) {
+  if (r.scope === 'imaging' && r.field) {
     const name = r.field.toUpperCase();
-    return form === 'list' ? `${name}-${r.version_label}` : `NIRCam / ${name}: Release ${r.version_label}`;
+    return form === 'list' ? `${name}-${r.version_label}` : `${name} imaging: Release ${r.version_label}`;
   }
   if (r.scope === 'nirspec') {
     return form === 'list' ? `NIRSpec-${r.version_label}` : `NIRSpec data release ${r.version_label}`;
@@ -76,15 +79,15 @@ export function versionedFilename(basename: string, version: string | null | und
 /** What a release is called in a citation, after "CAMPFIRE" (mirrors `campfire.cite.cite_name`). */
 export function releaseCiteName(r: ReleaseName): string {
   if (r.version_label && r.scope === 'nirspec') return `NIRSpec data release ${r.version_label}`;
-  if (r.version_label && r.scope === 'nircam' && r.field) return `${r.field.toUpperCase()} imaging ${r.version_label}`;
+  if (r.version_label && r.scope === 'imaging' && r.field) return `${r.field.toUpperCase()} imaging ${r.version_label}`;
   return `Data Release ${r.tag}`;
 }
 
 /** The scope of a release for grouping: its column, or its components for a row that predates it. */
-export function releaseScope(r: ReleaseName & { components?: unknown }): 'nirspec' | 'nircam' {
-  if (r.scope === 'nircam' || r.scope === 'nirspec') return r.scope;
+export function releaseScope(r: ReleaseName & { components?: unknown }): 'nirspec' | 'imaging' {
+  if (r.scope === 'imaging' || r.scope === 'nirspec') return r.scope;
   const list = Array.isArray(r.components) ? r.components : [];
-  return list.includes('nirspec') || list.length === 0 ? 'nirspec' : 'nircam';
+  return list.includes('nirspec') || list.length === 0 ? 'nirspec' : 'imaging';
 }
 
 /**
@@ -133,17 +136,22 @@ export function releaseNextStep(state: string, tag: string): string | null {
 }
 
 export interface ReleaseComponent {
-  kind: 'nirspec' | 'nircam' | 'photometry' | 'other';
+  /** 'imaging' is one instrument of one field (`instrument` says which). */
+  kind: 'nirspec' | 'imaging' | 'photometry' | 'other';
   label: string;
   raw: string;
+  instrument?: ImagingInstrument;
 }
 
-/** `dr_releases.components` (["nirspec", "nircam/<field>", "photometry/<field>/<catalog>"]) for display. */
+/** `dr_releases.components` (["nirspec", "<instrument>/<field>", "photometry/<field>/<catalog>"]) for display. */
 export function parseReleaseComponents(components: unknown): ReleaseComponent[] {
   const list = Array.isArray(components) ? components.filter((c): c is string => typeof c === 'string') : [];
   return list.map((raw) => {
     if (raw === 'nirspec') return { kind: 'nirspec', label: 'NIRSpec', raw };
-    if (raw.startsWith('nircam/')) return { kind: 'nircam', label: `NIRCam · ${raw.slice(7)}`, raw };
+    const imaging = parseImagingComponent(raw);
+    if (imaging) {
+      return { kind: 'imaging', label: `${imagingInstrumentLabel(imaging.instrument)} · ${imaging.field}`, raw, instrument: imaging.instrument };
+    }
     if (raw.startsWith('photometry/')) {
       const [, field, ...catalog] = raw.split('/');
       return { kind: 'photometry', label: `Photometry · ${field} · ${catalog.join('/')}`, raw };
@@ -160,7 +168,7 @@ export function releaseCount(counts: Record<string, unknown> | null | undefined,
 
 interface ComponentFacts {
   files: number | null;
-  /** nircam_mosaic members only (P6b-3 adds expmaps, renders and plots to the component's files). */
+  /** `<instrument>_mosaic` members only (P6b-3 adds expmaps, renders and plots to the component's files). */
   mosaics: number | null;
   bytes: number | null;
   area_arcmin2: number | null;
@@ -186,9 +194,20 @@ function sumComplete(values: (number | null)[]): number | null {
   return values.reduce<number>((a, b) => a + (b as number), 0);
 }
 
+/** One imaging instrument's part of a release: its fields, and their totals. */
+export interface ReleaseImagingSummary {
+  instrument: ImagingInstrument;
+  label: string;
+  fields: { field: string; mosaics: number | null; bytes: number | null; area_arcmin2: number | null }[];
+  mosaics: number | null;
+  bytes: number | null;
+  area_arcmin2: number | null;
+}
+
 export interface ReleaseSummary {
   nirspec: { spectra: number | null; objects: number | null; programs: number | null; fields: number | null; bytes: number | null } | null;
-  nircam: { fields: { field: string; mosaics: number | null; bytes: number | null; area_arcmin2: number | null }[]; mosaics: number | null; bytes: number | null; area_arcmin2: number | null } | null;
+  /** One entry per imaging instrument the release holds, in display order. */
+  imaging: ReleaseImagingSummary[];
   photometry: { catalogs: { field: string; catalog: string }[]; rows: number | null } | null;
 }
 
@@ -215,21 +234,24 @@ export function releaseSummary(components: unknown, counts: Record<string, unkno
         bytes: pub ? releaseCount(pub, 'bytes') : componentFacts(counts, 'nirspec').bytes,
       }
     : null;
-  const nircamFields = parsed
-    .filter((c) => c.kind === 'nircam')
-    .map((c) => {
-      const facts = componentFacts(counts, c.raw);
-      return { field: c.raw.slice(7), mosaics: facts.mosaics, bytes: facts.bytes, area_arcmin2: facts.area_arcmin2 };
-    })
-    .sort((a, b) => a.field.localeCompare(b.field));
-  const nircam = nircamFields.length > 0
-    ? {
-        fields: nircamFields,
-        mosaics: sumComplete(nircamFields.map((f) => f.mosaics)),
-        bytes: sumComplete(nircamFields.map((f) => f.bytes)),
-        area_arcmin2: sumComplete(nircamFields.map((f) => f.area_arcmin2)),
-      }
-    : null;
+  const imaging: ReleaseImagingSummary[] = [];
+  for (const instrument of sortImagingInstruments(parsed.flatMap((c) => (c.instrument ? [c.instrument] : [])))) {
+    const fields = parsed
+      .filter((c) => c.kind === 'imaging' && c.instrument === instrument)
+      .map((c) => {
+        const facts = componentFacts(counts, c.raw);
+        return { field: c.raw.slice(instrument.length + 1), mosaics: facts.mosaics, bytes: facts.bytes, area_arcmin2: facts.area_arcmin2 };
+      })
+      .sort((x, y) => x.field.localeCompare(y.field));
+    imaging.push({
+      instrument,
+      label: imagingInstrumentLabel(instrument),
+      fields,
+      mosaics: sumComplete(fields.map((f) => f.mosaics)),
+      bytes: sumComplete(fields.map((f) => f.bytes)),
+      area_arcmin2: sumComplete(fields.map((f) => f.area_arcmin2)),
+    });
+  }
   const catalogs = parsed
     .filter((c) => c.kind === 'photometry')
     .map((c) => {
@@ -237,7 +259,63 @@ export function releaseSummary(components: unknown, counts: Record<string, unkno
       return { field, catalog: catalog.join('/') };
     });
   const photometry = catalogs.length > 0 ? { catalogs, rows: releaseCount(counts, 'photometry') } : null;
-  return { nirspec, nircam, photometry };
+  return { nirspec, imaging, photometry };
+}
+
+/** One instrument's part of the comparison with the field's previous release. */
+export interface ReleaseChange {
+  instrument: ImagingInstrument;
+  label: string;
+  changed: boolean;
+}
+
+/**
+ * What changed since the field's previous release, per instrument
+ * (`counts.changes`, keyed by component), in display order. Empty for a first
+ * release and for one frozen before the comparison was recorded.
+ */
+export function releaseChanges(counts: Record<string, unknown> | null | undefined): ReleaseChange[] {
+  const changes = counts?.changes;
+  if (!changes || typeof changes !== 'object') return [];
+  const out: ReleaseChange[] = [];
+  for (const [component, value] of Object.entries(changes as Record<string, unknown>)) {
+    const parsed = parseImagingComponent(component);
+    if (!parsed || !value || typeof value !== 'object') continue;
+    const changed = (value as { changed?: unknown }).changed;
+    if (typeof changed !== 'boolean') continue;
+    out.push({ instrument: parsed.instrument, label: imagingInstrumentLabel(parsed.instrument), changed });
+  }
+  const order = sortImagingInstruments(out.map((c) => c.instrument));
+  return out.sort((a, b) => order.indexOf(a.instrument) - order.indexOf(b.instrument));
+}
+
+/** The reduction software of one instrument of a field release. */
+export interface ReleaseProvenance {
+  cfpipe_version: string | null;
+  jwst_version: string | null;
+  crds_context: string | null;
+}
+
+/**
+ * The reduction software the freeze recorded for each instrument of a field
+ * (`counts.by_component['<instrument>/<field>']`), by instrument token. An
+ * instrument the freeze recorded nothing for is absent.
+ */
+export function releaseProvenanceByInstrument(
+  counts: Record<string, unknown> | null | undefined, field: string,
+): Record<string, ReleaseProvenance> {
+  const by = counts?.by_component;
+  const out: Record<string, ReleaseProvenance> = {};
+  if (!by || typeof by !== 'object') return out;
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  for (const [component, value] of Object.entries(by as Record<string, unknown>)) {
+    const parsed = parseImagingComponent(component);
+    if (!parsed || parsed.field !== field || !value || typeof value !== 'object') continue;
+    const rec = value as Record<string, unknown>;
+    const p = { cfpipe_version: str(rec.cfpipe_version), jwst_version: str(rec.jwst_version), crds_context: str(rec.crds_context) };
+    if (p.cfpipe_version || p.jwst_version || p.crds_context) out[parsed.instrument] = p;
+  }
+  return out;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

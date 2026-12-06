@@ -19,6 +19,15 @@ describe('the same page in another source', () => {
     expect(samePageIn('/nirspec/etc', '', LIVE_SOURCE, rel)).toBe('/releases/nirspec-v1.0/browse');
   });
 
+  it('goes to the program list when the other source has no such program', () => {
+    // a program frozen under one name and live under another
+    const live = new Set(['glass-1324']);
+    expect(samePageIn('/releases/nirspec-v1.0/browse/metadata/programs/glass', 'x=1', rel, LIVE_SOURCE, live)).toBe('/nirspec/metadata?x=1');
+    expect(samePageIn('/releases/nirspec-v1.0/browse/metadata/programs/glass-1324', '', rel, LIVE_SOURCE, live)).toBe('/nirspec/metadata/programs/glass-1324');
+    // not known yet: the program page, which says when it has none
+    expect(samePageIn('/releases/nirspec-v1.0/browse/metadata/programs/glass', '', rel, LIVE_SOURCE, null)).toBe('/nirspec/metadata/programs/glass');
+  });
+
   it('never carries the old dr parameter to an address that names its release', () => {
     expect(samePageIn('/nirspec', 'dr=DR-old&sort=ra', LIVE_SOURCE, rel)).toBe('/releases/nirspec-v1.0/browse?sort=ra');
   });

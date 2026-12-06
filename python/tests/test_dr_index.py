@@ -192,7 +192,7 @@ def test_build_index_reuses_an_index_sealed_from_the_same_tables():
     with pytest.raises(IndexBuildError, match='does not match'):
         dr_index.build_index(FakeClient(None, {**release, 'bundle': {**release['bundle'], 'sha256': 'sha256:no'}}), s3, 'data', 't')
     with pytest.raises(IndexBuildError, match='imaging release'):
-        dr_index.build_index(FakeClient(None, {**release, 'scope': 'nircam'}), s3, 'data', 't')
+        dr_index.build_index(FakeClient(None, {**release, 'scope': 'imaging'}), s3, 'data', 't')
     with pytest.raises(IndexBuildError, match='no bundle'):
         dr_index.build_index(FakeClient(None, {**release, 'bundle': None}), s3, 'data', 't')
 

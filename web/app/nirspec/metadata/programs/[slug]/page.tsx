@@ -388,6 +388,7 @@ function PointingsSubtable({ pointings, onDownloadCsv, onDownloadDs9 }: Pointing
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border/60 text-text-secondary">
+              <th className="text-left px-2 py-2 font-medium">Visits</th>
               <th className="text-left px-2 py-2 font-medium">MSA Design</th>
               <th className="text-right px-2 py-2 font-medium">RA</th>
               <th className="text-right px-2 py-2 font-medium">Dec</th>
@@ -400,7 +401,10 @@ function PointingsSubtable({ pointings, onDownloadCsv, onDownloadDs9 }: Pointing
           </thead>
           <tbody>
             {pointings.map((p) => (
-              <tr key={p.msametid} className="border-b border-border/30 last:border-b-0">
+              <tr key={`${p.visit_ids?.[0] ?? ''}_${p.msametid}`} className="border-b border-border/30 last:border-b-0">
+                <td className="px-2 py-1.5 text-text-primary font-mono">
+                  {p.visit_ids?.join(', ') ?? '—'}
+                </td>
                 <td className="px-2 py-1.5 text-text-primary font-mono">
                   {p.msametid}
                 </td>

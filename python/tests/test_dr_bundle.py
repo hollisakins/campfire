@@ -164,14 +164,25 @@ def test_the_bundle_is_deterministic_and_replaces_the_previous_one():
 def test_a_field_bundle_holds_the_fields_file_list():
     client, s3, _ = _fixture()
     rel = client.tables['dr_releases'][0]
-    rel.update(tag='cosmos-v1.3', scope='nircam', field='cosmos', version_label='v1.3', page_md=None,
-               counts={'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4}}})
+    rel.update(tag='cosmos-v1.3', scope='imaging', field='cosmos', version_label='v1.3', page_md=None,
+               components=['miri/cosmos', 'nircam/cosmos'],
+               counts={'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4}, 'miri/cosmos': {'mosaics': 1}}})
     key = 'dr/cosmos-v1.3/exports/manifest/nircam_cosmos.jsonl.gz'
     mosaic = {'storage_key': 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz',
               'component': 'nircam/cosmos', 'field': 'cosmos', 'product_type': 'nircam_mosaic', 'content_hash': 'sha256:' + 'd' * 64,
               'size_bytes': 100, 'byte_state': 'copied', 'archive_key': 'public/' + 'd' * 64 + '/products/nircam/cosmos/f444w/m_sci.fits.gz',
               'delivered_hash': 'sha256:' + 'e' * 64, 'delivered_size_bytes': 40,
-              'tile': 'full', 'filter': 'f444w', 'pixel_scale': '30mas', 'extension': 'sci', 'epoch': None}
+              'mosaics': [{'instrument': 'nircam', 'tile': 'full', 'filter': 'f444w', 'pixel_scale': '30mas',
+                           'extension': 'sci', 'epoch': None}]}
+    # the other instrument of the field: its own export file, the same tables
+    key_miri = 'dr/cosmos-v1.3/exports/manifest/miri_cosmos.jsonl.gz'
+    miri = {'storage_key': 'data/products/miri/cosmos/f770w/mosaic_miri_f770w_cosmos_60mas_full_sci.fits.gz',
+            'component': 'miri/cosmos', 'field': 'cosmos', 'product_type': 'miri_mosaic', 'content_hash': 'sha256:' + 'b' * 64,
+            'size_bytes': 80, 'byte_state': 'copied', 'archive_key': 'public/' + 'b' * 64 + '/products/miri/cosmos/f770w/m_sci.fits.gz',
+            'delivered_hash': 'sha256:' + 'c' * 64, 'delivered_size_bytes': 30,
+            'mosaics': [{'instrument': 'miri', 'tile': 'full', 'filter': 'f770w', 'pixel_scale': '60mas',
+                         'extension': 'sci', 'epoch': None}]}
+    s3.objects[key_miri] = _gz([miri])
     manifest = json.dumps({'field': 'cosmos', 'filter': 'f444w', 'tile': 'full', 'pixel_scale': '30mas', 'epoch': '',
                            'pipeline_version': '2.3.0', 'inputs': [
                                {'filename': 'jw01727002001_02101_00002_nrcalong_crf.fits', 'visit': 'jw01727002001', 'detector': 'nrcalong',
@@ -188,7 +199,9 @@ def test_a_field_bundle_holds_the_fields_file_list():
                                     'field': 'cosmos', 'product_type': 'nircam_layout', 'content_hash': 'sha256:' + 'a' * 64,
                                     'size_bytes': 5, 'byte_state': 'copied', 'archive_key': 'public/' + 'a' * 64 + '/products/nircam/cosmos/cosmos_layout.png'}])
     client.tables['dr_exports'][:] = [{'tag': 'cosmos-v1.3', 'stream': 'manifest', 'partition': 'nircam/cosmos',
-                                       'storage_key': key, 'sha256': None, 'rows': 1, 'state': 'ready'}]
+                                       'storage_key': key, 'sha256': None, 'rows': 3, 'state': 'ready'},
+                                      {'tag': 'cosmos-v1.3', 'stream': 'manifest', 'partition': 'miri/cosmos',
+                                       'storage_key': key_miri, 'sha256': None, 'rows': 1, 'state': 'ready'}]
     client.tables['dr_docs'][:] = []
     client.tables['dr_manifest'][:] = []
     got = _members(B.assemble(rel, B.collect_members(client, s3, 'data', rel)))
@@ -197,14 +210,20 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert root + 'tables/files.fits' in got and b'"data_model":"imaging-field/1"' in got[root + 'tables/files.ecsv']
     record = json.loads(got[root + 'release.json'])
     assert record['data_model'] == 'imaging-field/1' and record['files'] == {
-        'count': 3, 'size_bytes': 45 + len(manifest), 'download_base': 'https://download.campfire-jwst.org'}
+        'count': 4, 'size_bytes': 75 + len(manifest), 'download_base': 'https://download.campfire-jwst.org'}
+    assert record['install'] == 'pip install campfire-jwst==1.0.0'
+    # one file list of both instruments, each file naming its own
+    files = got[root + 'tables/files.ecsv'].decode().splitlines()
+    assert files[-4].startswith('miri/cosmos/f770w/') and ',miri_mosaic,miri,' in files[-4]
+    assert ',nircam_layout,nircam,' in files[-3]
     # the mosaics table: one row per mosaic, built from the file list, in both formats
     assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv', 'tables/mosaic_inputs.ecsv']
-    assert record['tables'][1]['rows'] == 1 and record['tables'][2]['rows'] == 2
+    assert record['tables'][1]['rows'] == 2 and record['tables'][2]['rows'] == 2
     # the exposures behind each mosaic, read from the release's copy of its manifest file
     inputs = got[root + 'tables/mosaic_inputs.ecsv'].decode().splitlines()
-    assert inputs[-3].startswith('field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,jwst_program_id,')
-    assert inputs[-2] == ('cosmos,full,f444w,30mas,,jw01727002001_02101_00001_nrcalong_crf.fits,jw01727002001,nrcalong,,,,,2.3.0,'
+    assert inputs[-3].startswith('instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,'
+                                 'calibration_software_version,calibration_context,')
+    assert inputs[-2] == ('nircam,cosmos,full,f444w,30mas,,jw01727002001_02101_00001_nrcalong_crf.fits,jw01727002001,nrcalong,,,,,2.3.0,'
                           'nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_manifest.json')
     assert ',2023-01-05,01727,1.14.0,jwst_1210.pmap,2.3.0,' in inputs[-1] and root + 'tables/mosaic_inputs.fits' in got
     # a manifest that is not the frozen bytes, or not archived, stops the bundle
@@ -216,11 +235,16 @@ def test_a_field_bundle_holds_the_fields_file_list():
     with pytest.raises(B.BundleError, match='is not made'):
         B.collect_members(client, s3, 'data', rel)
     mosaics = got[root + 'tables/mosaics.ecsv'].decode().splitlines()
-    assert mosaics[-1] == 'cosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,,,40'
+    assert mosaics[-1] == 'nircam,JWST,cosmos,full,f444w,30mas,,nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_full_sci.fits.gz,,,,40'
+    assert mosaics[-2] == 'miri,JWST,cosmos,full,f770w,60mas,,miri/cosmos/f770w/mosaic_miri_f770w_cosmos_60mas_full_sci.fits.gz,,,,30'
     assert root + 'tables/mosaics.fits' in got and b'## mosaics' in got[root + 'docs/data-model.md']
     assert b'# Data model: imaging-field/1' in got[root + 'docs/data-model.md']
-    assert got[root + 'README.md'] == b'# NIRCam / COSMOS: Release v1.3\n'
-    assert record['contents'] == {'area_arcmin2': 148.4}
+    assert got[root + 'README.md'] == b'# COSMOS imaging: Release v1.3\n'
+    assert record['contents'] == {'miri/cosmos': {'mosaics': 1}, 'nircam/cosmos': {'area_arcmin2': 148.4}}
+    # an instrument of the release without its file list stops the bundle
+    client.tables['dr_exports'].pop()
+    with pytest.raises(B.BundleError, match='no file list for miri/cosmos'):
+        B.collect_members(client, s3, 'data', rel)
 
 
 def test_no_bundle_before_the_export_is_complete():

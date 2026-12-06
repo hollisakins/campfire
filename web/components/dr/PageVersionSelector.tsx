@@ -3,7 +3,10 @@
 import React, { Suspense, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { fetchJson } from '@/lib/fetch-json';
+import type { ProgramsOverviewResponse } from '@/app/api/metadata/programs/route';
 import { useDrRelease, useDrTag, useReleases } from '@/lib/dr/client';
 import { DR_PARAM, isReleasePath } from '@/lib/dr/tag';
 import { releaseReadable } from '@/lib/dr-releases';
@@ -11,23 +14,38 @@ import { useCatalogSource } from '@/lib/sources/client';
 import { LIVE_SOURCE, releaseSource, snapshotSource, type CatalogSource } from '@/lib/sources/source';
 import { ReleaseSelector, type VersionOption } from './ReleaseSelector';
 
-/** `/nircam/<field>` (and below) names its field; the field list does not. */
+/** `/imaging/<field>` (and below) names its field; the field list does not. */
 function fieldOf(pathname: string): string | null {
-  const m = /^\/nircam\/([^/]+)/.exec(pathname);
+  const m = /^\/imaging\/([^/]+)/.exec(pathname);
   return m ? decodeURIComponent(m[1]) : null;
 }
 
 /** The pages every catalog source has, as the part of the path after its base. */
 const SHARED_PAGES = [/^\/objects\/[^/]+$/, /^\/metadata$/, /^\/metadata\/programs\/[^/]+$/];
+const PROGRAM_PAGE = /^\/metadata\/programs\/([^/]+)$/;
+
+/** The program a page under `source` is about, or null. */
+function programOf(pathname: string, source: CatalogSource): string | null {
+  const rest = pathname.startsWith(source.base) ? pathname.slice(source.base.length).replace(/\/+$/, '') : '';
+  const m = PROGRAM_PAGE.exec(rest);
+  return m ? decodeURIComponent(m[1]) : null;
+}
 
 /**
  * The same page in another source: the part of the path below the source's
  * base, when the other source has that page, else its list page. The query
- * (filters, sort) travels; the old `dr` parameter does not.
+ * (filters, sort) travels; the old `dr` parameter does not. A program page
+ * goes to the other source's program list when `programs` (the other
+ * source's, when known) lacks it: a program frozen under one name may be
+ * live under another.
  */
-export function samePageIn(pathname: string, query: string, from: CatalogSource, to: CatalogSource): string {
+export function samePageIn(
+  pathname: string, query: string, from: CatalogSource, to: CatalogSource, programs?: ReadonlySet<string> | null,
+): string {
   const rest = pathname.startsWith(from.base) ? pathname.slice(from.base.length).replace(/\/+$/, '') : '';
-  const page = SHARED_PAGES.some((re) => re.test(rest)) ? rest : '';
+  const program = PROGRAM_PAGE.exec(rest);
+  const missing = !!program && !!programs && !programs.has(decodeURIComponent(program[1]));
+  const page = missing ? '/metadata' : SHARED_PAGES.some((re) => re.test(rest)) ? rest : '';
   const params = new URLSearchParams(query);
   params.delete(DR_PARAM);
   const qs = params.toString();
@@ -47,12 +65,26 @@ function Selector() {
   const releases = useMemo(() => data?.releases ?? [], [data]);
   const here = source.tag ? releases.find((r) => r.tag === source.tag) ?? null : null;
 
-  // What this page can be a version of: the NIRSpec catalog, or one NIRCam
-  // field (the page's own, else the field of the release being browsed).
+  // What this page can be a version of: the NIRSpec catalog, or one field's
+  // imaging (the page's own, else the field of the release being browsed).
   const scope = source.kind !== 'live'
     ? here?.scope ?? null
-    : pathname.startsWith('/nirspec') ? 'nirspec' : pathname.startsWith('/nircam') ? 'nircam' : null;
-  const field = scope === 'nircam' ? here?.field ?? fieldOf(pathname) ?? browsed?.field ?? null : null;
+    : pathname.startsWith('/nirspec') ? 'nirspec' : pathname.startsWith('/imaging') ? 'imaging' : null;
+  const field = scope === 'imaging' ? here?.field ?? fieldOf(pathname) ?? browsed?.field ?? null : null;
+
+  // The live program list, asked for only on a release or snapshot program
+  // page: the link back to live needs to know the program is still there.
+  const program = source.kind !== 'live' ? programOf(pathname, source) : null;
+  const { data: livePrograms } = useQuery<ProgramsOverviewResponse>({
+    queryKey: ['programsOverview', null],
+    queryFn: ({ signal }) => fetchJson<ProgramsOverviewResponse>('/api/metadata/programs', { signal }),
+    staleTime: 10 * 60 * 1000,
+    enabled: !!user && !!program,
+  });
+  const liveSlugs = useMemo(
+    () => (livePrograms && !livePrograms.error ? new Set(livePrograms.programs.map((p) => p.slug)) : null),
+    [livePrograms],
+  );
   const current = source.tag ?? drTag;
 
   const options = useMemo<VersionOption[]>(
@@ -68,10 +100,12 @@ function Selector() {
 
   // The same page on the version chosen: a release has its own address.
   const hrefFor = (next: string | null) => {
-    if (scope === 'nircam') {
-      return next ? releaseSource(next).base : field ? `/nircam/${encodeURIComponent(field)}` : '/nircam';
+    if (scope === 'imaging') {
+      return next ? releaseSource(next).base : field ? `/imaging/${encodeURIComponent(field)}` : '/imaging';
     }
-    return samePageIn(pathname, query, source, next ? releaseSource(next) : LIVE_SOURCE);
+    return next
+      ? samePageIn(pathname, query, source, releaseSource(next))
+      : samePageIn(pathname, query, source, LIVE_SOURCE, liveSlugs);
   };
 
   // A member can switch a release to its snapshot: the frozen catalog of

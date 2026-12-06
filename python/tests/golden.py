@@ -1,9 +1,11 @@
 """The golden fixture: a tiny release of each data model, checked in as files.
 
 ``tests/data/golden/<model>/`` is the unpacked bundle of a three-object
-spectroscopy release and of a two-mosaic imaging release, built by the real
-builder (``dr_bundle.collect_members``) from ``tests/data/golden/inputs.json``
-(export rows cut from the seed releases, and the two mosaic manifest files).
+spectroscopy release and of an imaging release of one field with two
+instruments (two NIRCam mosaics, one of them also an epoch under another name,
+and one MIRI mosaic), built by the real builder
+(``dr_bundle.collect_members``) from ``tests/data/golden/inputs.json`` (export
+rows cut from the seed releases, and the mosaic manifest files).
 Whatever reads a release as files (an index loader, a browser adapter, a
 reader's script) is tested against these trees.
 
@@ -35,12 +37,13 @@ RELEASES = {
         'known_issues': None,
         'page_md': '# Golden spectroscopy release\n\nThree objects of the seed, for tests. Not a data release.'},
     'imaging-field': {
-        'tag': 'a2744-v0.1', 'state': 'published', 'scope': 'nircam', 'field': 'a2744', 'version_label': 'v0.1',
-        'components': ['nircam/a2744'], 'counts': {'by_component': {'nircam/a2744': {'mosaics': 2}}},
+        'tag': 'a2744-v0.1', 'state': 'published', 'scope': 'imaging', 'field': 'a2744', 'version_label': 'v0.1',
+        'components': ['miri/a2744', 'nircam/a2744'],
+        'counts': {'by_component': {'nircam/a2744': {'mosaics': 2}, 'miri/a2744': {'mosaics': 1}}},
         'frozen_at': '2026-12-01T00:00:00Z', 'published_at': '2026-12-02T00:00:00Z', 'doi': None,
         'authors': [{'name': 'CAMPFIRE Collaboration'}], 'dr_format_version': 1, 'bundle': None, 'notes': None,
         'known_issues': None,
-        'page_md': '# Golden imaging release\n\nTwo mosaics of the seed field, for tests. Not a data release.'},
+        'page_md': '# Golden imaging release\n\nThree mosaics of the seed field, of two instruments, for tests. Not a data release.'},
 }
 
 
@@ -56,14 +59,19 @@ def build(model: str) -> dict[str, bytes]:
     """The files of the golden release of *model*: ``{path within the tree: bytes}``."""
     inputs = json.loads((ROOT / 'inputs.json').read_text(encoding='utf-8'))[model]
     release = dict(RELEASES[model])
-    tag, partition = release['tag'], f"nircam/{release['field']}" if release['field'] else 'public'
+    tag = release['tag']
     objects = {k: v.encode('utf-8') for k, v in (inputs.get('objects') or {}).items()}
     ledger = []
     for stream, rows in inputs['streams'].items():
-        key = f"dr/{tag}/exports/{stream}/golden.jsonl.gz"
-        objects[key] = gzip.compress(('\n'.join(json.dumps(r) for r in rows) + '\n').encode('utf-8'), mtime=0)
-        ledger.append({'tag': tag, 'stream': stream, 'partition': partition, 'storage_key': key, 'sha256': None,
-                       'rows': len(rows), 'state': 'ready'})
+        # a field release exports its file list per component (one per instrument)
+        parts: dict[str, list] = {}
+        for r in rows:
+            parts.setdefault(r['component'] if release['field'] else 'public', []).append(r)
+        for partition, mine in sorted(parts.items()):
+            key = f"dr/{tag}/exports/{stream}/golden-{partition.replace('/', '_')}.jsonl.gz"
+            objects[key] = gzip.compress(('\n'.join(json.dumps(r) for r in mine) + '\n').encode('utf-8'), mtime=0)
+            ledger.append({'tag': tag, 'stream': stream, 'partition': partition, 'storage_key': key, 'sha256': None,
+                           'rows': len(mine), 'state': 'ready'})
     tables = {'dr_releases': [release], 'dr_exports': ledger, 'dr_docs': [], 'dr_manifest': [],
               'dr_spectra': [], 'observations': [], 'programs': [], 'shutters': [], **(inputs.get('tables') or {})}
     base = os.environ.pop('CAMPFIRE_DR_DOWNLOAD_BASE', None)      # the trees name the real download host

@@ -3,7 +3,7 @@
 DB-backed integration test: runs ``sql/nircam_exposure_admin_only.sql`` against
 the local Supabase Postgres via psql (Docker container or native stack, see ``_localdb.py``) and asserts the harness
 reaches its PASS marker. The SQL inserts a canonical NIRCam exposure storage
-object (spectrum_id=NULL, deployment_id=NULL) plus a nircam_exposures triage row
+object (spectrum_id=NULL, deployment_id=NULL) plus an exposures triage row
 (inside a rolled-back transaction) and asserts a non-admin sees ZERO of them
 through RLS, get_storage_objects_for_sync, and filter_accessible_storage_keys —
 while an admin does. This is the exit criterion for deploying NIRCam canonical

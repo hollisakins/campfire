@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { bandFilterRpcParams, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseIntCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
+import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
+import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
-import { convertRadiusToDegrees } from '@/lib/utils/coordinate-parser';
 import {
   cursorFingerprint,
   cursorRpcParams,
@@ -15,21 +15,6 @@ import {
   type CursorPayload,
   type ListPagination,
 } from '@/lib/api-cursor';
-
-function parseFlagMode(
-  params: URLSearchParams,
-  prefix: string,
-): { any: number | null; all: number | null; none: number | null } {
-  const includeAny = params.get(`${prefix}_include_any`);
-  const includeAll = params.get(`${prefix}_include_all`);
-  const exclude = params.get(`${prefix}_exclude`);
-  const legacy = params.get(prefix);
-  if (includeAll) return { any: null, all: parseInt(includeAll, 10), none: null };
-  if (exclude) return { any: null, all: null, none: parseInt(exclude, 10) };
-  const anyVal = includeAny || legacy;
-  if (anyVal) return { any: parseInt(anyVal, 10), all: null, none: null };
-  return { any: null, all: null, none: null };
-}
 
 /**
  * GET /api/v1/spectra/list
@@ -77,37 +62,6 @@ export async function GET(request: NextRequest) {
       ? programsParam.filter(p => accessibleProgramSlugs.includes(p))
       : null;
 
-    const ra = searchParams.get('ra');
-    const dec = searchParams.get('dec');
-    const radius = searchParams.get('radius');
-    let coordRa: number | null = null;
-    let coordDec: number | null = null;
-    let radiusDegrees: number | null = null;
-    if (ra && dec && radius) {
-      coordRa = parseFloat(ra);
-      coordDec = parseFloat(dec);
-      radiusDegrees = convertRadiusToDegrees(parseFloat(radius), 'arcsec');
-    }
-
-    const listIds = await resolveListIds(supabase, parseCSV(searchParams.get('lists')), userId);
-
-    const inspectedOnlyParam = searchParams.get('inspected_only');
-    const inspectedOnly = inspectedOnlyParam
-      ? inspectedOnlyParam.toLowerCase() === 'true'
-      : null;
-
-    const needsReviewParam = searchParams.get('needs_review');
-    const needsReview = needsReviewParam
-      ? needsReviewParam.toLowerCase() === 'true'
-      : null;
-
-    const hasPhotometryParam = searchParams.get('has_photometry');
-    const hasPhotometry = hasPhotometryParam
-      ? hasPhotometryParam.toLowerCase() === 'true'
-      : null;
-
-    const dq = parseFlagMode(searchParams, 'dq_flags');
-
     // Pagination (limit 1..10000 so limit=0 can't produce NaN pages and a
     // single request can't ask for an unbounded page). `cursor` and a
     // non-zero `offset` are mutually exclusive.
@@ -153,81 +107,48 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: lineError }, { status: 400 });
     }
 
-    // `q=`: a predicate tree rooted at spectra (Catalog Read Model phase 3)
-    // selects the spectra in place of the filter parameters; sort, paging,
-    // `search` and the `line` / `band` display columns still apply.
-    const tree = parseTreeParam(searchParams);
+    // One selection path (lib/server/catalog-query.ts): the filter parameters
+    // as tree nodes rooted at spectra, ANDed with `q=` (Catalog Read Model
+    // phase 3). Sort, paging, `search` and the `line` / `band` display
+    // columns apply on top.
+    const q = parseTreeParam(searchParams);
+    if (q.error) {
+      return NextResponse.json({ error: q.error }, { status: 400 });
+    }
+    const tree = apiFilterTree(searchParams, 'spectra', q.tree, {
+      programs: filterPrograms,
+      listIds: await resolveListIds(supabase, parseCSV(searchParams.get('lists')), userId),
+    });
     if (tree.error) {
       return NextResponse.json({ error: tree.error }, { status: 400 });
     }
 
-    const rpcParams = {
+    const common = {
       p_program_slugs: accessibleProgramSlugs,
-      p_filter_programs: filterPrograms && filterPrograms.length > 0 ? filterPrograms : null,
-      p_fields: parseCSV(searchParams.get('fields')),
-      p_gratings: parseCSV(searchParams.get('gratings')),
-      p_gratings_mode: searchParams.get('gratings_mode') || 'any',
-      p_observations: parseCSV(searchParams.get('observations')),
-      p_redshift_quality: parseIntCSV(searchParams.get('redshift_quality')),
-      p_redshift_min: searchParams.get('redshift_min') ? parseFloat(searchParams.get('redshift_min')!) : null,
-      p_redshift_max: searchParams.get('redshift_max') ? parseFloat(searchParams.get('redshift_max')!) : null,
-      p_max_snr_min: searchParams.get('max_snr_min') ? parseFloat(searchParams.get('max_snr_min')!) : null,
-      p_max_snr_max: searchParams.get('max_snr_max') ? parseFloat(searchParams.get('max_snr_max')!) : null,
-      p_max_exposure_time_min: searchParams.get('max_exposure_time_min') ? parseFloat(searchParams.get('max_exposure_time_min')!) : null,
-      p_max_exposure_time_max: searchParams.get('max_exposure_time_max') ? parseFloat(searchParams.get('max_exposure_time_max')!) : null,
-      p_dq_flags_include_any: dq.any,
-      p_dq_flags_include_all: dq.all,
-      p_dq_flags_exclude: dq.none,
-      p_list_ids: listIds,
-      p_list_ids_mode: searchParams.get('list_ids_mode') || 'any',
+      p_include_unpublished: includeUnpublished,
       p_search: searchParams.get('search') || null,
-      p_inspected_only: inspectedOnly,
-      p_needs_review: needsReview,
-      p_has_photometry: hasPhotometry,
-      p_comment_search: null,
-      p_comment_search_scope: null,
-      p_comment_user_id: null,
-      p_coord_ra: coordRa,
-      p_coord_dec: coordDec,
-      p_radius_degrees: radiusDegrees,
       p_sort_column: finalSortColumn,
       p_sort_direction: sortDirection,
       p_page: page,
       p_page_size: limit,
       p_include_thumbnails: false,
-      p_include_unpublished: includeUnpublished,
       p_include_count: includeCount,
+      ...cursorRpcParams(cursor),
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-      ...cursorRpcParams(cursor),
     };
-
+    const reference = distanceReference(searchParams);
     const { data, error } = tree.tree
       ? await supabase.rpc('catalog_query_spectra', {
           p_tree: tree.tree,
-          p_program_slugs: accessibleProgramSlugs,
-          p_include_unpublished: includeUnpublished,
-          p_search: searchParams.get('search') || null,
-          p_sort_column: finalSortColumn,
-          p_sort_direction: sortDirection,
-          p_page: page,
-          p_page_size: limit,
-          p_include_thumbnails: false,
-          p_include_count: includeCount,
-          ...cursorRpcParams(cursor),
-          ...lineFilterRpcParams(searchParams),
-          ...bandFilterRpcParams(searchParams),
-          ...measurementColumnsRpcParams(searchParams),
-          // ra / dec alone are the distance reference (the distance column and
-          // sort); the tree's cone does the selecting
-          p_coord_ra: ra && dec ? parseFloat(ra) : null,
-          p_coord_dec: ra && dec ? parseFloat(dec) : null,
+          ...common,
+          ...reference,
           // the tree runs on the service-role client: the key's user is the
           // explicit scope for lists (programs + publication go as above)
           p_viewer_id: userId,
         })
-      : await supabase.rpc('get_filtered_spectra_paginated', rpcParams);
+      : await supabase.rpc('get_filtered_spectra_paginated', common);
     const rejected = treeRejection(error);
     if (rejected) {
       return NextResponse.json({ error: rejected }, { status: 400 });

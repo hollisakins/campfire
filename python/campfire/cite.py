@@ -140,7 +140,7 @@ def cite_name(release: dict) -> str:
     version, scope = release.get('version_label'), release.get('scope')
     if version and scope == 'nirspec':
         return f"NIRSpec data release {version}"
-    if version and scope == 'nircam' and release.get('field'):
+    if version and scope == 'imaging' and release.get('field'):
         return f"{str(release['field']).upper()} imaging {version}"
     return release.get('tag') or '?'
 
@@ -214,7 +214,7 @@ def write_readme(root: Path, release: dict, *, versions_of: Optional[Callable[[l
         lines.append(f"DOI: {release['doi']}")
     lines += [f"Frozen: {_day(release.get('frozen_at'))}. Published: {_day(release.get('published_at'))}. "
               f"Release format v{release.get('format_version') or 1}.",
-              f"Loaded here: {_day(release.get('loaded_at'))} by campfire-python {__version__}.", ""]
+              f"Loaded here: {_day(release.get('loaded_at'))} by campfire-jwst {__version__}.", ""]
     if held:
         lines.append(f"Programs held in this copy: {', '.join(held)}.")
         if public or private:

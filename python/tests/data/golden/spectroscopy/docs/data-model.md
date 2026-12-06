@@ -302,11 +302,12 @@ Key: `path`.
 | `url` | string |  | Address the file downloads from, signed out. Empty while the release's copy is not made. |
 | `size_bytes` | int64 | byte | Size of the file as it downloads. |
 | `sha256` | string |  | sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded. |
-| `product_type` | string |  | Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic). |
+| `product_type` | string |  | Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; <instrument>_mosaic: a mosaic; <instrument>_mosaic_manifest: what a mosaic was built from). |
+| `instrument` | string |  | Instrument the file is from: nirspec, or the imaging instrument (nircam, miri, ...). Empty for a file of no instrument. |
 | `spectrum_name` | string |  | Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files. |
 | `program_slug` | string |  | Program the file comes from. Empty for field-level files. |
 | `field` | string |  | Field of the file, for imaging products. |
-| `component` | string |  | Part of the release the file belongs to (nirspec, or nircam/<field>). |
+| `component` | string |  | Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field). |
 | `science_hash` | string |  | sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash). |
 | `stamped` | bool |  | True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card. |
 

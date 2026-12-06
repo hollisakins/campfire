@@ -16,7 +16,7 @@ from glob import glob
 from datetime import date
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
-from typing import List, Optional
+from typing import ClassVar, List, Optional
 
 import toml
 import numpy as np
@@ -25,7 +25,7 @@ from astropy.io import fits
 from campfire_layout import (
     Scope,
     dir_for,
-    nircam_work_dir as layout_nircam_work_dir,
+    imaging_work_dir as layout_imaging_work_dir,
     raw_dir as layout_raw_dir,
     reference_dir as layout_reference_dir,
     roots,
@@ -292,8 +292,32 @@ def _parse_epochs(field_name, raw):
     return epochs
 
 
+# Per-step tables of the NIRCam canonical-exposure pipeline: recognized as
+# per-field step overrides, and never mistaken for a tile.
+KNOWN_STEPS = frozenset({
+    'detector1', 'jackknife', 'persistence', 'wisp', 'image2',
+    'edge', 'bkg', 'diag_striping',
+    'wcs_shift', 'jhat', 'align',
+    'apply_mask', 'spike_mask', 'bad_pixel', 'outlier', 'resample',
+})
+
+# Top-level keys of a field table that are not tiles. Instrument names are
+# reserved: ``[<field>.miri]`` is that instrument's table (its own ``filters``,
+# ``files``, ``skip``, ``epochs`` and step overrides), read by its Field class.
+RESERVED_KEYS = frozenset({
+    'filters', 'files', 'skip', 'tangent_point', 'rgb', 'epochs',
+    'fiducial_tiles', 'miri',
+}) | KNOWN_STEPS
+
+
 @dataclass
 class Field:
+    # The instrument this class reduces: names its config tree
+    # (``[<instrument>.<step>]``) and its directories. Subclasses override it
+    # together with ``known_steps`` and :meth:`_instrument_table`.
+    instrument: ClassVar[str] = 'nircam'
+    known_steps: ClassVar[frozenset] = KNOWN_STEPS
+
     name: str
     filters: List[str]
     files: List[str]           # glob patterns, e.g. ['jw01727*', 'jw05893*']
@@ -365,12 +389,16 @@ class Field:
             )
 
         fc = fields_config[name]
+        # `fc` is the field's table: it owns the tangent point and the tiles,
+        # which every instrument shares. `ic` is this instrument's table: the
+        # field table itself for NIRCam, a sub-table for the others.
+        ic = cls._instrument_table(name, fc)
 
-        filters = fc['filters']
+        filters = ic['filters']
         if isinstance(filters, str):
             filters = [filters]
 
-        file_patterns = fc['files']
+        file_patterns = ic['files']
         if isinstance(file_patterns, str):
             file_patterns = [file_patterns]
         # Expand bash-style brace lists, e.g. 'jw01234{001,002}*' → two patterns.
@@ -388,7 +416,7 @@ class Field:
 
         # Field-level skip list: applied to every step that resolves files via
         # get_uncal_files / get_exposure_files. Stacks with caller-passed skip.
-        skip_patterns = fc.get('skip', [])
+        skip_patterns = ic.get('skip', [])
         if isinstance(skip_patterns, str):
             skip_patterns = [skip_patterns]
         skip_patterns = [p for raw in skip_patterns for p in _expand_braces(raw)]
@@ -402,23 +430,14 @@ class Field:
 
         tangent_point = tuple(fc['tangent_point'])
 
-        # Known per-step keys for the canonical-exposure pipeline. Used both
-        # to recognize per-field step overrides and to exclude them from the
-        # tile-detection loop below.
-        known_steps = {
-            'detector1', 'jackknife', 'persistence', 'wisp', 'image2',
-            'edge', 'bkg', 'diag_striping',
-            'wcs_shift', 'jhat', 'align',
-            'apply_mask', 'spike_mask', 'bad_pixel', 'outlier', 'resample',
-        }
+        known_steps = cls.known_steps
 
         # Parse tile WCS definitions. A tile is any non-reserved sub-table
         # that either declares explicit sky `corners` (legacy / override) or
         # provides at least one `<scale>mas` subsection with `crpix`+`naxis`
         # — in the latter case corners are derived on demand from the WCS.
         tiles = {}
-        reserved_keys = ({'filters', 'files', 'skip', 'tangent_point', 'rgb',
-                          'epochs', 'fiducial_tiles'} | known_steps)
+        reserved_keys = RESERVED_KEYS
         for key, value in fc.items():
             if key in reserved_keys:
                 continue
@@ -430,7 +449,7 @@ class Field:
         # Optional [<field>.rgb] block, consumed only by `cfpipe nircam rgb`.
         # Validation of channel filters against `filters` happens at use-site
         # so a stale RGB block doesn't block other commands.
-        rgb_cfg = fc.get('rgb')
+        rgb_cfg = ic.get('rgb')
         if rgb_cfg is not None and not isinstance(rgb_cfg, dict):
             raise ValueError(
                 f"Field '{name}': [{name}.rgb] must be a table, got {type(rgb_cfg).__name__}"
@@ -439,16 +458,16 @@ class Field:
         # Capture per-field step config overrides (flat layout)
         step_overrides = {}
         for key in known_steps:
-            if key in fc and isinstance(fc[key], dict):
-                step_overrides[key] = fc[key]
+            if key in ic and isinstance(ic[key], dict):
+                step_overrides[key] = ic[key]
 
         # Parse [[<field>.wcs_shift]] array-of-tables (TOML parses these as
         # a list under fc['wcs_shift']) into a normalized rule list.
-        wcs_shift_rules = _parse_wcs_shift_rules(name, fc.get('wcs_shift'),
+        wcs_shift_rules = _parse_wcs_shift_rules(name, ic.get('wcs_shift'),
                                                  filters)
 
         # Parse [<field>.epochs.<name>] tables (combine-time exposure subsets).
-        epochs = _parse_epochs(name, fc.get('epochs'))
+        epochs = _parse_epochs(name, ic.get('epochs'))
 
         # Field-level fiducial tile set (FitsGL field-composite view, epic #337).
         # A list of already-declared tile names; validated against `tiles` so a
@@ -483,6 +502,13 @@ class Field:
             fiducial_tiles=list(raw_fiducial),
         )
 
+    @classmethod
+    def _instrument_table(cls, name, fc):
+        """The table of field *name* holding this instrument's ``filters``,
+        ``files``, ``skip``, ``epochs`` and step overrides. For NIRCam that is
+        the field table itself."""
+        return fc
+
     @property
     def pids(self):
         """Unique JWST program IDs referenced by this field's `files` patterns."""
@@ -504,11 +530,22 @@ class Field:
         # contract (campfire_layout), the single authority shared with deploy.
         self.campfire_root = campfire_root
         scope = Scope(field=self.name)
-        self.raw_root = str(layout_raw_dir('nircam', root=campfire_root))
-        self.products_dir = str(roots(campfire_root).products / 'nircam' / self.name)
-        self.reference_dir = str(layout_reference_dir('nircam', scope, root=campfire_root))
+        self.raw_root = str(layout_raw_dir(self.instrument, root=campfire_root))
+        self.products_dir = str(roots(campfire_root).products / self.instrument / self.name)
+        self.reference_dir = str(layout_reference_dir(self.instrument, scope, root=campfire_root))
         self.excluded_exposures = self._load_excluded_exposures()
+        self._setup_reference_dirs(scope, campfire_root)
 
+        # One flat directory per filter holds everything for that filter:
+        # canonical exposures, drizzled mosaic tiles, split extensions,
+        # diagnostics PDFs, and outlier/mosaic manifests.
+        for filt in self.filters:
+            os.makedirs(os.path.join(self.products_dir, filt), exist_ok=True)
+
+        log(f"Workspace ready for field '{self.name}' at {self.products_dir}")
+
+    def _setup_reference_dirs(self, scope, campfire_root):
+        """Resolve and create this instrument's reference directories."""
         # Reducer-decision reference state is per-field.
         self.bad_pixel_dir = str(dir_for('nircam_bad_pixel', scope, root=campfire_root))
         self.refcat_dir = str(dir_for('nircam_astrom_cat', scope, root=campfire_root))
@@ -530,16 +567,9 @@ class Field:
         self.wisp_dir = str(dir_for('nircam_wisp', Scope(), root=campfire_root))
         self.flats_dir = str(dir_for('nircam_flat', Scope(), root=campfire_root))
 
-        # One flat directory per filter holds everything for that filter:
-        # canonical exposures, drizzled mosaic tiles, split extensions,
-        # diagnostics PDFs, and outlier/mosaic manifests.
-        for filt in self.filters:
-            os.makedirs(os.path.join(self.products_dir, filt), exist_ok=True)
         for d in [self.bad_pixel_dir, self.refcat_dir,
                   self.wisp_dir, self.mask_dir, self.flats_dir]:
             os.makedirs(d, exist_ok=True)
-
-        log(f"Workspace ready for field '{self.name}' at {self.products_dir}")
 
     def filter_dir(self, filter_name, work=False):
         """Return the flat per-filter products directory for this field.
@@ -563,8 +593,10 @@ class Field:
                                 'work' if work else 'exposures', filter_name)
         scope = Scope(field=self.name, filt=filter_name)
         if work:
-            return str(layout_nircam_work_dir(scope, root=self.campfire_root))
-        return str(dir_for('nircam_exposure', scope, root=self.campfire_root))
+            return str(layout_imaging_work_dir(self.instrument, scope,
+                                               root=self.campfire_root))
+        return str(dir_for(f'{self.instrument}_exposure', scope,
+                           root=self.campfire_root))
 
     def scratch_view(self, scratch_dir, filters):
         """A copy of this field whose per-filter trees live under *scratch_dir*,

@@ -1,30 +1,32 @@
 # CAMPFIRE Pipeline
 
-JWST data reduction pipeline for NIRSpec MSA spectroscopy and NIRCam imaging. 
+JWST data reduction pipeline for NIRSpec MSA spectroscopy, NIRCam imaging and MIRI imaging. 
 Essentially a wrapper around the official STScI [`jwst`](https://github.com/spacetelescope/jwst) calibration pipeline,
 but with several custom stages for improved background subtraction, 1/f noise subtraction, spectral extraction, and redshift fitting.
 
 ## Installation
 
-`campfire-pipeline` depends on `campfire-layout` — a zero-dependency sibling
-package in the same repository that isn't on PyPI. From the repo root, install
-it first, then the pipeline (editable):
-
 ```bash
-pip install -e ./layout      # campfire-layout — not on PyPI, must come first
-cd pipeline
-pip install -e .
+pip install campfire-pipeline            # the latest release
+pip install campfire-pipeline==X.Y.Z     # a specific one (see CHANGELOG.md)
 ```
 
-To install a tagged release straight from GitHub without cloning, see the
-install snippet at the top of [`CHANGELOG.md`](./CHANGELOG.md).
+This installs the `cfpipe` command. Each release pins its `jwst` stack exactly
+(another version is another calibration), so give it its own environment.
+
+From a checkout, install `campfire-layout` (a zero-dependency sibling package)
+first, then the pipeline, both editable; or use the repo-root `install.py`:
+
+```bash
+pip install -e ./layout -e ./pipeline
+```
 
 Requires Python 3.12+ and the following environment:
 - A [CRDS](https://jwst-crds.stsci.edu/) cache (`CRDS_PATH` and `CRDS_SERVER_URL` env vars)
 - Raw JWST data downloaded from MAST
 
 Key dependencies: `jwst`, `astropy`, `numpy`, `scipy`, `matplotlib`, `click`
-- For redshift fitting: `numba`, `spectres`, `bagpipes`,
+- For redshift fitting: `numba`, `spectres`. The template grids are downloaded on first use; building them yourself (`cfpipe nirspec make-templates`) needs the [bagpipes fork](https://github.com/hollisakins/bagpipes) (branch `custom`) with the BPASS stellar grids, which is not installed with the pipeline
 - For NIRCam processing: `jhat`, `snowblind`, `photutils`
 
 ## CLI Usage
@@ -53,7 +55,7 @@ cfpipe nirspec mask apply    --obs <obs>                   # Restore + re-bkgsub
 cfpipe nirspec mask validate --obs <obs>                   # Parse and report pixel counts
 cfpipe nirspec mask clear    --obs <obs> --exposure <basename>  # Remove a mask entry
 
-# Template grid generation (one-time)
+# Build missing or stale redshift-fitting template grids (zfit also does this itself)
 cfpipe nirspec make-templates
 ```
 
@@ -146,6 +148,47 @@ cfpipe nircam stage2 --field <field> --filters f444w --processes 4
 cfpipe nircam stage3 --field <field> --filters f444w
 ```
 
+### MIRI
+
+Full-frame MIRI imaging, with the phases of the NIRCam arm. A field's MIRI
+filters go in `[<field>.miri]` of `fields.toml`; settings are `[miri.*]`.
+
+```bash
+# Full reduction
+cfpipe miri run --field <field_name> --all --processes 8
+
+# One phase, or one step
+cfpipe miri process --field <field> --filters f770w f2100w --processes 8
+cfpipe miri align   --field <field>
+cfpipe miri combine --field <field> --filters f770w
+cfpipe miri superbg --field <field> --filters f770w --overwrite
+cfpipe miri status  --field <field>
+```
+
+`process` is `detector1 -> image2 -> edge -> superbg -> bkg -> preview`.
+`superbg` works on all of a filter's exposures at once, so it waits until
+every exposure of the filter has reached it, and adding exposures to a field
+re-runs it for the whole filter.
+
+Each visit's template needs about a dozen dithered exposures taken within a
+few days. A field with a single pointing does not have them; `superbg` warns,
+and other MIRI imaging from the same days can fill in:
+
+```bash
+cfpipe miri auxiliary --field <field>     # list what the archive has
+cfpipe download --program 2732 --instrument miri --obs-id 2 --filters f770w
+```
+
+List the chosen exposures as `auxiliary = ["jw02732002*"]` in
+`[<field>.miri]`. They are reduced through `superbg` only, under
+`products/miri_work/`, and never reach the mosaics.
+
+This is experimental: reduce the field with and without them and compare.
+Exposures of a blank field with large dithers helped slightly at F770W;
+exposures of bright extended targets, or with a background level 10% away at
+F1800W, made the mosaic worse. The `spread` column of the search (how far an
+observation's pointings move) is the first thing to look at.
+
 ### General Commands
 
 ```bash
@@ -161,6 +204,10 @@ cfpipe download --program 6585 --instrument nirspec
 cfpipe download --program 1727 --instrument nircam
 cfpipe download --program 1727 --instrument nircam --filters f444w --filters f150w
 cfpipe download --program 1727 --instrument nircam --obs-id 1 --obs-id 2
+
+# MIRI imaging → $CAMPFIRE_ROOT/raw/miri/{PID}/{filter}/*_uncal.fits
+#           (plus manifest.ecsv per PID directory)
+cfpipe download --program 1207 --instrument miri --filters f770w
 
 # Files are found through MAST's CAOM TAP catalog (one query, seconds). The
 # JWST Search API path is kept as a fallback; --target always uses it.
@@ -182,10 +229,11 @@ $CAMPFIRE_ROOT/
 ├── config/
 │   ├── config.toml          # Pipeline configuration overrides
 │   ├── observations.toml    # NIRSpec observation definitions
-│   └── fields.toml          # NIRCam field definitions
+│   └── fields.toml          # Imaging field definitions (NIRCam, MIRI)
 ├── raw/                     # Raw uncalibrated FITS from MAST
 │   ├── {PID}/               #   NIRSpec: flat per-PID
-│   └── nircam/{PID}/{filter}/   #   NIRCam: per-PID + per-filter, plus manifest.ecsv
+│   ├── nircam/{PID}/{filter}/   #   NIRCam: per-PID + per-filter, plus manifest.ecsv
+│   └── miri/{PID}/{filter}/     #   MIRI imaging: same shape as NIRCam
 ├── products/                # Pipeline outputs (per-observation/field)
 └── cache/                   # Cached pipeline data
     ├── crds/                # CRDS cache, set by $CRDS_PATH
@@ -201,7 +249,8 @@ defined as an entry in `observations.toml` with a glob pattern pointing to raw d
 reduction configuration. A single JWST program may produce multiple observations (e.g., different pointings).
 
 NIRCam uses **fields** as the analogous, though somewhat less compilcated, concept — a defined region with 
-associated filters and tile geometry, defined in `fields.toml`.
+associated filters and tile geometry, defined in `fields.toml`. MIRI imaging of the same region is part of the
+same field: its filters and files go in a `[<field>.miri]` table, and the tangent point and tiles are shared.
 
 See `observations.example.toml` and `fields.example.toml` in the `pipeline/` directory for the format.
 
@@ -233,7 +282,7 @@ The package ships with calibration reference data in `campfire_pipeline/data/`:
 
 ```
 campfire_pipeline/
-├── cli.py                  # cfpipe unified CLI (mounts nirspec + nircam)
+├── cli.py                  # cfpipe unified CLI (mounts nirspec, nircam, miri)
 ├── config.py               # Config loading, env setup
 ├── common/                 # Instrument-agnostic utilities
 │   ├── io.py               #   Logging, file discovery
@@ -264,8 +313,26 @@ campfire_pipeline/
 │   ├── constants.py        #   Filter lists, detector geometry
 │   ├── stage1.py           #   Detector1Pipeline + snowball/wisp/striping
 │   ├── stage2.py           #   Image2Pipeline + edge/sky/variance/masks
-│   ├── stage3.py           #   JHAT alignment + skymatch + resample
-│   └── bkgsub.py           #   Tiered background subtraction
+│   └── stage3.py           #   JHAT alignment + skymatch + resample
+├── miri/                   # MIRI imaging
+│   ├── cli.py              #   Click CLI
+│   ├── orchestrate.py      #   Process phase; align/combine per filter
+│   ├── field.py            #   MiriField ([<field>.miri] of fields.toml)
+│   ├── constants.py        #   Filters, PSF widths, detector regions
+│   ├── superbg.py          #   Super-background templates (numerics)
+│   ├── readout.py          #   Row and column medians
+│   ├── masks.py            #   Source-mask scaling
+│   └── steps/              #   detector1, image2, edge, superbg, bkg
+├── imaging/                # Shared by every imaging instrument
+│   ├── geometry.py         #   Footprint and tile overlap
+│   ├── drizzle.py          #   Tile drizzle
+│   ├── flags.py            #   Combine flag files
+│   ├── manifest.py         #   Mosaic manifests, staleness, naming
+│   ├── mosaic_exp.py       #   Exposure-time and count maps
+│   ├── bkgsub.py           #   Tiered background subtraction
+│   ├── bkg_chain.py        #   Per-exposure background loop
+│   ├── refcat/             #   Reference catalogs (query, extract, merge)
+│   └── align/              #   Source detection, footprint clip, matcher
 └── metadata/               # Product metadata
     ├── reader.py           #   FITS metadata extraction
     ├── summary.py          #   Observation summary tables (ECSV)

@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { READABLE_RELEASE_STATES, releaseReadable } from '@/lib/dr-releases';
+import { parseImagingComponent } from '@/lib/imaging-instruments';
 
 /**
  * Data-release exports (P4b, python/dr-format-v1.md).
@@ -51,9 +52,10 @@ export interface DrReleaseRow {
   doi: string | null;
   notes: string | null;
   known_issues: string | null;
-  /** One scope per release: the NIRSpec catalog, or one NIRCam field (named in
-   * `field`). Null only on a row that predates the rule. */
-  scope?: 'nirspec' | 'nircam' | null;
+  /** One scope per release: the NIRSpec catalog, or the imaging of one field
+   * (named in `field`), every instrument of it. Null only on a row that
+   * predates the rule. */
+  scope?: 'nirspec' | 'imaging' | null;
   field?: string | null;
   /** The version shown to users ("v1.3"); the tag is the key and is never
    * parsed back into its parts. */
@@ -71,9 +73,10 @@ export interface DrReleaseRow {
 const RELEASE_COLUMNS =
   'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors';
 
-/** A field-level component name (nircam/<field>, photometry/<field>/<catalog>). */
+/** A field-level component name: an imaging component, one instrument of one
+ *  field (`<instrument>/<field>`), or photometry/<field>/<catalog>. */
 export function isComponentScope(scope: string): boolean {
-  return scope.startsWith('nircam/') || scope.startsWith('photometry/');
+  return parseImagingComponent(scope) !== null || scope.startsWith('photometry/');
 }
 
 /**

@@ -1235,7 +1235,13 @@
      "name": "product_type",
      "type": "string",
      "unit": null,
-     "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; nircam_mosaic: a mosaic)."
+     "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; <instrument>_mosaic: a mosaic; <instrument>_mosaic_manifest: what a mosaic was built from)."
+    },
+    {
+     "name": "instrument",
+     "type": "string",
+     "unit": null,
+     "description": "Instrument the file is from: nirspec, or the imaging instrument (nircam, miri, ...). Empty for a file of no instrument."
     },
     {
      "name": "spectrum_name",
@@ -1260,7 +1266,7 @@
      "name": "component",
      "type": "string",
      "unit": null,
-     "description": "Part of the release the file belongs to (nirspec, or nircam/<field>)."
+     "description": "Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field)."
     },
     {
      "name": "science_hash",
@@ -1285,11 +1291,7 @@
     "stamped_hash",
     "delivered_hash",
     "delivered_size_bytes",
-    "tile",
-    "filter",
-    "pixel_scale",
-    "extension",
-    "epoch"
+    "mosaics"
    ]
   }
  }

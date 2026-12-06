@@ -40,7 +40,7 @@ whatever `CAMPFIRE_ROOT` resolves to (another reason to run them against a scrat
 freeze refuses while any lease is live, and a lease refuses while a freeze runs,
 so a freeze never snapshots a half-written multi-request catalog write. A command
 that writes, over several requests, anything the freeze reads (spectra, objects,
-line fits, photometry, registry rows of release members, `nircam_images`) goes
+line fits, photometry, registry rows of release members, `mosaics`) goes
 through `_under_scope_lease` (`deploy/cli.py`). `tests/test_deploy_freeze_contract.py`
 classifies every deploy command, so a new command fails it until you classify it.
 
@@ -59,6 +59,13 @@ resend after a lost answer would be refused as another run's.
   live registry rows itself. Never make it depend on the local mirror being complete:
   the mirror holds finals only.
 - New instruments are vocabulary entries in `modality.py`, not new CLI flags.
+  An imaging instrument is two entries and nothing else: its vocabulary in
+  `modality.IMAGING` and an `ImagingProfile` in `deploy/nircam.py`
+  (`IMAGING_PROFILES`), plus its layout kinds in `campfire_layout`. Field
+  deploys, `push im`, the review loop (`deploy/nircam_review.py`) and the
+  product-type lists all loop over those registries; don't name an instrument
+  anywhere else. Rows of `exposures`, `mosaics` and field `deployments` carry
+  the instrument, and it is part of their identity.
 
 **The local mirror schema is versioned.** Bumping `SCHEMA_VERSION` in
 `db/store.py` forces every user into a full resync, so batch shape changes into one bump.
@@ -90,16 +97,33 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - Never store per-program rosters on `dr_releases`: every account and the public
   SQL login read that table whole.
 - Import the pipeline's `science_hash` (`campfire_pipeline.metadata`); never copy it.
-- A release has one scope: the NIRSpec catalog, or one NIRCam field. Its stored
-  tag is `<field>-<version>` / `nirspec-<version>`; name it from `scope` / `field` /
-  `version_label` (`dr.release_label`), never by parsing the tag.
+- A release has one scope: the NIRSpec catalog (`nirspec`), or one imaging
+  field with every instrument that has published mosaics of it (`imaging`).
+  Its stored tag is `<field>-<version>` / `nirspec-<version>`, with no
+  instrument in it; name it from `scope` / `field` / `version_label`
+  (`dr.release_label`), never by parsing the tag. The client sends
+  `imaging/<field>` and the server expands it to one `<instrument>/<field>`
+  component per instrument; never freeze, compare or bundle one instrument of
+  a field alone. What is per instrument (the comparison with the previous
+  release, the notes seeded from the deploy changelog, the software lines,
+  the reduction doc copied) loops over the release's components; the
+  instruments a release can name are `dr.IMAGING_INSTRUMENTS`.
+- A field release is compared with the field's previous one per component, on
+  content hashes, mosaic manifests left out (`dr.compare_components`): what
+  changed per instrument is stored on the release (`dr_set_changes`), and an
+  unchanged instrument's files resolve to the copies the archive already
+  holds. A release in which nothing changed is refused.
 - The archive has two pools, `public/<sha256>/…` and `archive/<sha256>/…`.
   `public/` is served signed out: only the byte pass writes there, only a file
   public at the freeze (`dr_member_pool`; `dr_bytes_mark` refuses anything
   else), and a public file's copy is nowhere else. Never write under `public/`
   from another path, and never move a file out of it.
 - A mosaic manifest is never uploaded on its own hash (its timestamp changes on
-  every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule.
+  every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule. For
+  the same reason it never decides whether a release changed. A field is
+  released only when every published mosaic of every instrument has a manifest
+  of schema 2 or later (`dr.mosaics_without_manifest`, checked by `dr release`
+  before the freeze): `mosaic_inputs` is read from the manifests.
 - `dr retire` collects archive objects with no tag. Passing the tag would leave
   the release `purging`.
 - A release freezes data, not words. Its written page, its own copy of the docs
@@ -121,8 +145,14 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   (`path`, `url`, `size_bytes`, `sha256`): keep them first.
 - `dr_tables.json` is the release's data model. Every column needs a
   description and an explicit `unit` (`null` when dimensionless); a test and
-  the bundle build fail otherwise. Changing what a column means, a key, or a
-  table's row grain is a new data-model version, not an edit.
+  the bundle build fail otherwise. Once a release of a data model is
+  published, changing what a column means, a key, or a table's row grain is a
+  new data-model version, not an edit. The imaging tables name nothing after
+  one telescope (`program_id`, `calibration_context`): keep it so.
+- The bundle's install line names a fixed client version per data model
+  (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
+  the client building the bundle, so a bundle's bytes do not change with a
+  client release.
 - Five tables of a spectroscopy release have no export stream: `programs`,
   `observations`, `shutters`, `photometry_bands` and `photometry_pz` are built
   when the bundle is built, from the records and P(z) files of the release's
@@ -151,7 +181,24 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 
 **API compatibility.** The server floors the client at the version in
 `/api/v1/version` (`minimum`). A client change that needs a new endpoint shape must
-keep working against the deployed server, or move the floor deliberately.
+keep working against the deployed server, or move the floor deliberately: the PR
+sets `minimum` to the version that will carry the change, and the release must
+then pass that version to `release-pr.sh --client` (the script refuses a floor
+above the released version).
+
+**Versions are set at release, not in PRs.** A PR that changes the client adds an
+entry under `## Unreleased` in `CHANGELOG.md` and leaves the version strings
+alone: `pyproject.toml` (version and the `campfire-layout==` pin),
+`layout/pyproject.toml`, `campfire/_version.py` and `latest` in
+`/api/v1/version`. `scripts/release-pr.sh --client X.Y.Z` writes them all, and
+the merged release is published to PyPI (`campfire-jwst`, `campfire-layout`).
+
+**Nothing the client's metadata names may be missing from PyPI.** The package
+is published as `campfire-jwst`, so every dependency and extra must resolve
+there: no git URLs (PyPI refuses them) and no unpublished names such as
+`campfire-pipeline` (anyone could register one). A self-reference is
+`campfire-jwst[...]`, never `campfire[...]`, which on PyPI is an unrelated
+2013 package.
 
 ## Pointers
 

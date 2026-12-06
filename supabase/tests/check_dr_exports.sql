@@ -58,7 +58,7 @@ BEGIN
   SELECT program_slug INTO prog FROM dr_spectra WHERE tag = 'DR-seed' GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
   -- (a release has one scope: the field's mosaics are their own release)
   SELECT r.tag, r.field INTO ftag, fld FROM dr_releases r
-   WHERE r.scope = 'nircam' AND EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = r.tag AND m.component = 'nircam/' || r.field)
+   WHERE r.scope = 'imaging' AND EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = r.tag AND m.component = 'nircam/' || r.field)
    ORDER BY r.tag LIMIT 1;
   IF prog IS NULL OR fld IS NULL THEN RAISE EXCEPTION 'seed: DR-seed lacks spectra (%) or there is no NIRCam field release (%)', prog, fld; END IF;
   IF EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.component LIKE 'nircam/%')
@@ -178,19 +178,23 @@ BEGIN
     RAISE EXCEPTION 'manifest partition for % has % rows', prog, n;
   END IF;
   SELECT count(*) INTO n FROM dr_export_rows(ftag, 'manifest', 'nircam/' || fld, NULL, 10000) r;
-  IF n <> (SELECT count(*) FROM nircam_images WHERE field = fld AND deploy_status = 'published') OR n = 0 THEN
+  IF n <> (SELECT count(DISTINCT file_path) FROM mosaics WHERE instrument = 'nircam' AND field = fld AND deploy_status = 'published') OR n = 0 THEN
     RAISE EXCEPTION 'nircam member partition has % rows', n;
   END IF;
-  -- a mosaic's file says which mosaic it is (the mosaics table is built from these); no other file does
+  -- a mosaic's file says which mosaics it is (the mosaics table is built
+  -- from these): every frozen mosaic row on that file, the instrument
+  -- included; no other file does. One row per file, however many mosaics.
   SELECT count(*) INTO bad FROM dr_export_rows(ftag, 'manifest', 'nircam/' || fld, NULL, 10000) r
-    LEFT JOIN dr_nircam_images i ON i.tag = ftag AND i.file_path = r.row_json->>'storage_key'
-   WHERE (i.id IS NULL) <> NOT (r.row_json ? 'extension')
-      OR (i.id IS NOT NULL AND (r.row_json->>'tile' IS DISTINCT FROM i.tile OR r.row_json->>'filter' IS DISTINCT FROM i.filter
-                                OR r.row_json->>'pixel_scale' IS DISTINCT FROM i.pixel_scale
-                                OR r.row_json->>'extension' IS DISTINCT FROM i.extension
-                                OR r.row_json->>'epoch' IS DISTINCT FROM i.epoch));
+   WHERE COALESCE(r.row_json->'mosaics', '[]'::jsonb) IS DISTINCT FROM
+         COALESCE((SELECT jsonb_agg(jsonb_build_object('instrument', i.instrument, 'tile', i.tile, 'filter', i.filter,
+                                                       'pixel_scale', i.pixel_scale, 'extension', i.extension, 'epoch', i.epoch)
+                                    ORDER BY i.instrument, i.tile, i.filter, i.pixel_scale, i.extension, i.epoch NULLS FIRST)
+                   FROM dr_mosaics i WHERE i.tag = ftag AND i.file_path = r.row_json->>'storage_key'), '[]'::jsonb)
+      OR (r.row_json ? 'mosaics') <> EXISTS (SELECT 1 FROM dr_mosaics i WHERE i.tag = ftag AND i.file_path = r.row_json->>'storage_key');
   IF bad <> 0 THEN RAISE EXCEPTION '% manifest rows carry the wrong mosaic identity', bad; END IF;
-  IF EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'manifest', 'public', NULL, 10000) r WHERE r.row_json ? 'extension') THEN
+  SELECT count(*) - count(DISTINCT r.row_json->>'storage_key') INTO bad FROM dr_export_rows(ftag, 'manifest', 'nircam/' || fld, NULL, 10000) r;
+  IF bad <> 0 THEN RAISE EXCEPTION 'the manifest partition repeats % file(s)', bad; END IF;
+  IF EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'manifest', 'public', NULL, 10000) r WHERE r.row_json ? 'mosaics') THEN
     RAISE EXCEPTION 'a spectrum file carries a mosaic identity';
   END IF;
   -- The 'public' partition is what a reader holding every public program

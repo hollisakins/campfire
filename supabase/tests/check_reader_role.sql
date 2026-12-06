@@ -49,9 +49,9 @@ DECLARE
   -- (the member aggregates left out) and read through reader.objects /
   -- which carries them scoped; public.releases is the registry view of
   -- releases (check_dr_index.sql)
-  allow text[] := ARRAY['programs','observations','fields','nircam_images','targets','spectra',
+  allow text[] := ARRAY['programs','observations','fields','mosaics','targets','spectra',
                         'line_fits','lines','catalog_matches','photometry',
-                        'dr_releases','dr_nircam_images','dr_fields','dr_manifest','dr_docs'];
+                        'dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs'];
   aggregates text[] := ARRAY['programs','observations','gratings','n_targets','n_spectra','max_snr','max_exposure_time','search_text'];
   got text[]; extra text[]; missing text[]; n int; bad text;
 BEGIN
@@ -176,7 +176,7 @@ INSERT INTO catalog_matches (object_id, field, ra, dec, catalog_name)
 SELECT o.id, 'zzz_rr_field', o.ra, o.dec, 'zzz_rr_cat' FROM objects o WHERE o.object_id LIKE 'ZZZ-RR-%';
 INSERT INTO photometry (match_id, band, flux, flux_err, wav)
 SELECT m.id, 'f444w', 1.0, 0.1, 4.4 FROM catalog_matches m WHERE m.catalog_name = 'zzz_rr_cat';
-INSERT INTO nircam_images (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
+INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_rr_field', 'a', 'f444w', 0.03, 'sci', 'e1', '/tmp/zzz_rr_pub.fits', 'published'),
   ('zzz_rr_field', 'a', 'f200w', 0.03, 'sci', 'e1', '/tmp/zzz_rr_draft.fits', 'draft');
 
@@ -213,7 +213,7 @@ DECLARE
     ['programs:private',$q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_rr_%' AND NOT is_public$q$,           '0'],
     ['observations',    $q$SELECT count(*) FROM observations WHERE name LIKE 'zzz_rr_%'$q$,                          '1'],
     ['fields',          $q$SELECT count(*) FROM fields WHERE name = 'zzz_rr_field'$q$,                               '1'],
-    ['nircam_images',   $q$SELECT count(*) FROM nircam_images WHERE field = 'zzz_rr_field'$q$,                       '1'],
+    ['mosaics',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field'$q$,                       '1'],
     ['objects',         $q$SELECT count(*) FROM objects WHERE object_id LIKE 'ZZZ-RR-%'$q$,                          '3'],
     ['objects:hidden',  $q$SELECT count(*) FROM objects WHERE object_id LIKE 'ZZZ-RR-%' AND (NOT is_public OR NOT is_active OR NOT has_published_spectrum)$q$, '0'],
     ['targets',         $q$SELECT count(*) FROM targets WHERE target_id LIKE 'zzz-rr-%'$q$,                          '3'],
@@ -258,7 +258,7 @@ DECLARE
   tag_pub text; tag_field text; want int; got int; t text;
 BEGIN
   SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' AND scope = 'nirspec' ORDER BY tag LIMIT 1;
-  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'nircam' ORDER BY tag LIMIT 1;
+  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'imaging' ORDER BY tag LIMIT 1;
   IF tag_pub IS NULL OR tag_field IS NULL THEN
     RAISE EXCEPTION 'READER 4: the seed should carry a published NIRSpec release (DR-seed) and a field release, got % / %', tag_pub, tag_field;
   END IF;
@@ -283,9 +283,9 @@ BEGIN
     IF got <> want THEN RAISE EXCEPTION 'READER 4 dr_manifest %: reader % vs program-less %', t, got, want; END IF;
   END LOOP;
   -- the field release: its published mosaic rows, its field row and its files
-  SELECT count(*) INTO want FROM dr_nircam_images WHERE tag = tag_field AND deploy_status = 'published';
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_nircam_images WHERE tag = %L$q$, tag_field));
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_nircam_images: reader % vs frozen published %', got, want; END IF;
+  SELECT count(*) INTO want FROM dr_mosaics WHERE tag = tag_field AND deploy_status = 'published';
+  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_mosaics WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_mosaics: reader % vs frozen published %', got, want; END IF;
   IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_fields WHERE tag = %L$q$, tag_field)) <> 1 THEN
     RAISE EXCEPTION 'READER 4 dr_fields: the field release should show its one field row';
   END IF;
@@ -294,7 +294,7 @@ BEGIN
   IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_manifest (field): reader % vs frozen %', got, want; END IF;
   -- a release readers cannot see is invisible
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
-  FOREACH t IN ARRAY ARRAY['dr_releases', 'releases', 'dr_docs', 'dr_nircam_images', 'dr_fields', 'dr_manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'releases', 'dr_docs', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
     got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
     IF got <> 0 THEN RAISE EXCEPTION 'READER 4 %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;
@@ -326,7 +326,7 @@ DECLARE
   tag_pub text; tag_field text; want int; got int; t text;
 BEGIN
   SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' AND scope = 'nirspec' ORDER BY tag LIMIT 1;
-  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'nircam' ORDER BY tag LIMIT 1;
+  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'imaging' ORDER BY tag LIMIT 1;
   INSERT INTO dr_docs (tag, slug, title, markdown, position) VALUES (tag_pub, 'zzz-anon', 'zzz', 'zzz', 99);
   -- exactly the readable releases are listed
   SELECT count(*) INTO want FROM dr_releases WHERE state IN ('published', 'retired');
@@ -335,12 +335,12 @@ BEGIN
   SELECT count(*) INTO want FROM dr_docs WHERE tag = tag_pub;
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_docs WHERE tag = %L$q$, tag_pub));
   IF got <> want THEN RAISE EXCEPTION 'ANON dr_docs: anon % vs %', got, want; END IF;
-  SELECT count(*) INTO want FROM dr_nircam_images WHERE tag = tag_field AND deploy_status = 'published';
-  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_nircam_images WHERE tag = %L$q$, tag_field));
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_nircam_images: anon % vs frozen published %', got, want; END IF;
+  SELECT count(*) INTO want FROM dr_mosaics WHERE tag = tag_field AND deploy_status = 'published';
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_mosaics WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_mosaics: anon % vs frozen published %', got, want; END IF;
   -- the field record of a release with a published mosaic of that field
   SELECT count(*) INTO want FROM dr_fields f WHERE f.tag = tag_field
-    AND EXISTS (SELECT 1 FROM dr_nircam_images ni WHERE ni.tag = f.tag AND ni.field = f.name AND ni.deploy_status = 'published');
+    AND EXISTS (SELECT 1 FROM dr_mosaics ni WHERE ni.tag = f.tag AND ni.field = f.name AND ni.deploy_status = 'published');
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_fields WHERE tag = %L$q$, tag_field));
   IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_fields: anon % vs fields with a published mosaic %', got, want; END IF;
   -- the manifest: rows no program owns, never a spectrum's
@@ -361,7 +361,7 @@ BEGIN
   END LOOP;
   -- a release readers cannot see is invisible to anon
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
-  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_nircam_images', 'dr_fields', 'dr_manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
     got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
     IF got <> 0 THEN RAISE EXCEPTION 'ANON %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;

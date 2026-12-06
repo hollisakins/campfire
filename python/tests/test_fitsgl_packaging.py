@@ -1,8 +1,8 @@
 """FitsGL packaging smoke test (epic #337, Phase 1 / #338).
 
-The `campfire[fitsgl]` extra wires in FitsGL's `fitsgl-py` producer as a library.
-FitsGL isn't on PyPI, so it's only importable when the extra (or a side-by-side
-editable checkout) is installed — the test skips otherwise. When it *is* present,
+The `campfire-jwst[fitsgl]` extra wires in FitsGL's `fitsgl-py` producer (the
+`fitsgl` package on PyPI) as a library. It's only importable when the extra (or
+a side-by-side editable checkout) is installed — the test skips otherwise. When it *is* present,
 it pins the exact public entrypoints CAMPFIRE calls as a library so a breaking
 rename in FitsGL surfaces here rather than deep in a deploy run.
 """

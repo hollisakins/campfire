@@ -25,6 +25,7 @@ export async function GET() {
       const { data: programs, error } = await supabase
         .from('programs')
         .select('slug, program_name')
+        .is('retired_at', null)
         .order('program_name', { ascending: true });
 
       if (error) {

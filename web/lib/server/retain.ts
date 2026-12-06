@@ -5,13 +5,14 @@ import {
   type S3Client,
 } from '@aws-sdk/client-s3';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { imagingProductTypes } from '@/lib/imaging-instruments';
 import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
 
 /**
  * Retain-on-supersede (data releases).
  *
  * The archive holds exactly the files that releases reference. Before a
- * redeploy overwrites a live NIRSpec final or sidecar, or a file of a NIRCam
+ * redeploy overwrites a live NIRSpec final or sidecar, or a file of an imaging
  * field release (a mosaic or field product), whose current bytes a
  * release has frozen but not yet archived (`retain_required_hashes`), those
  * bytes are copied, server side, into the content-addressed archive
@@ -34,11 +35,17 @@ import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
  * planned against, since nothing depends on its old bytes.
  */
 
+/** The products of an imaging field release, per instrument
+ * (`<instrument>_<product>`): the field members `dr_freeze_job` lists. */
+const FIELD_RELEASE_PRODUCTS = [
+  'mosaic', 'expmap', 'expmap_plot', 'layout', 'mosaic_thumbnail', 'mosaic_quicklook', 'mosaic_manifest', 'align_catalog',
+];
+
 /** Product types retained on redeploy: the six NIRSpec finals/sidecars
- * (decision D-P2-1) and the files of a NIRCam field release, the field members
- * `dr_freeze_job` lists. A field release is frozen, archived and published in
- * one command; a deploy of the field in between must not destroy a frozen
- * file. Mirrors `campfire/deploy/retain.py`. */
+ * (decision D-P2-1) and the files of an imaging field release, every
+ * instrument's. A field release is frozen, archived and published in one
+ * command; a deploy of the field in between must not destroy a frozen file.
+ * Mirrors `campfire/deploy/retain.py`. */
 export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'nirspec_spec',
   'spectrum_json',
@@ -46,14 +53,7 @@ export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'zfit',
   'nirspec_lines',
   'nirspec_lines_json',
-  'nircam_mosaic',
-  'nircam_expmap',
-  'nircam_expmap_plot',
-  'nircam_layout',
-  'nircam_mosaic_thumbnail',
-  'nircam_mosaic_quicklook',
-  'nircam_mosaic_manifest',
-  'nircam_align_catalog',
+  ...FIELD_RELEASE_PRODUCTS.flatMap((product) => imagingProductTypes(product)),
 ]);
 
 export interface RetainCandidate {

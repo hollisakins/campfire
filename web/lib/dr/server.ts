@@ -39,7 +39,7 @@ export async function requestDrRelease(tag: string | null): Promise<DrRelease | 
     const row = data as { tag: string; scope: string | null; field: string | null; version_label: string | null };
     return {
       tag: row.tag,
-      scope: row.scope === 'nirspec' || row.scope === 'nircam' ? row.scope : null,
+      scope: row.scope === 'nirspec' || row.scope === 'imaging' ? row.scope : null,
       field: row.field,
       version_label: row.version_label,
     };

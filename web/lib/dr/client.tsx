@@ -20,12 +20,12 @@ const DrContext = React.createContext<string | null>(null);
 
 /**
  * What the browsed release is, beyond its tag: a release has one scope (the
- * NIRSpec catalog, or one NIRCam field) and a version label. Null for the
+ * NIRSpec catalog, or one field's imaging) and a version label. Null for the
  * live catalog, and when the server could not read the release row.
  */
 export interface DrRelease {
   tag: string;
-  scope: 'nirspec' | 'nircam' | null;
+  scope: 'nirspec' | 'imaging' | null;
   field: string | null;
   version_label: string | null;
 }

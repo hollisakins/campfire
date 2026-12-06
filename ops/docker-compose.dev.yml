@@ -1,0 +1,270 @@
+# CAMPFIRE staging stack (dev.campfire-jwst.org): a capped second copy of the
+# Supabase services plus the web portal, following the `dev` branch.
+# Runbook: ops/README.md, "Staging". Production's stack is docker-compose.yml;
+# nothing here may name its containers, paths or network.
+#
+# Run only through ops/scripts/deploy-dev.sh and ops/scripts/dev-refresh.sh
+# (both live in the PRODUCTION checkout and call this file from the staging
+# checkout, /srv/campfire/repo-dev), i.e. effectively:
+#   docker compose -p campfire-dev -f /srv/campfire/repo-dev/ops/docker-compose.dev.yml \
+#     --env-file /srv/campfire/dev/dev.env ...
+#
+# Isolation (ops/tests/test-dev-compose.sh checks the mechanical parts):
+#   - every container is campfire-dev-*; the project network is its own
+#   - db, auth and rest sit only on the project network; kong-dev and web-dev
+#     also join the external `campfire-edge` network, where production's Caddy
+#     reaches them. Their service names carry -dev so that no name on that
+#     network can resolve to a production upstream (`web`, `kong`)
+#   - the database lives under $DEV_ROOT, never under /srv/campfire/db; the
+#     backups directory is mounted read-only (the nightly refresh reads it)
+#   - host ports are loopback only, and differ from production's
+#   - its secrets ($DEV_ROOT/dev.env, web-dev.env) are checked against
+#     production's by check_dev_env (scripts/lib.sh) before anything starts
+#
+# Images match docker-compose.yml (the test enforces it), so staging is also
+# where an image upgrade gets rehearsed: bump both files in the same PR.
+# Caps come from the capacity estimate (about 2-2.5 GiB used, 4.7 GiB capped).
+
+name: campfire-dev
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+
+  db:
+    container_name: campfire-dev-db
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 3g
+    memswap_limit: 3g
+    cpus: 2.0
+    shm_size: 256m
+    ports:
+      # Loopback, for supabase db push from deploy-dev.sh / dev-refresh.sh.
+      - "127.0.0.1:${DEV_POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - ./volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:Z
+      - ./volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:Z
+      - ${DEV_ROOT:-/srv/campfire/dev}/db/data:/var/lib/postgresql/data:Z
+      - db-config:/etc/postgresql-custom
+      - ${BACKUPS_DIR:-/srv/campfire/backups}:/backups:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_EXP: ${JWT_EXPIRY:-3600}
+    # pg_cron stays loaded (the restored schema references it), but the
+    # refresh deactivates every job after each restore.
+    command:
+      [
+        "postgres",
+        "-c", "config_file=/etc/postgresql/postgresql.conf",
+        "-c", "cron.database_name=postgres",
+        "-c", "shared_buffers=768MB",
+        "-c", "effective_cache_size=2GB",
+        "-c", "work_mem=16MB",
+        "-c", "maintenance_work_mem=256MB",
+        "-c", "max_connections=40",
+        "-c", "log_min_duration_statement=1000",
+        "-c", "log_min_messages=warning",
+      ]
+
+  auth:
+    container_name: campfire-dev-auth
+    image: supabase/gotrue:v2.197.0
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 128m
+    cpus: 0.25
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9999/health"]
+      timeout: 5s
+      interval: 5s
+      retries: 3
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: ${API_EXTERNAL_URL}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_SITE_URL: ${SITE_URL}
+      GOTRUE_URI_ALLOW_LIST: ${ADDITIONAL_REDIRECT_URLS:-}
+      # The accounts come from production's copy and are wiped nightly; a new
+      # sign-up on staging would vanish the next morning.
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: ${JWT_EXPIRY:-3600}
+      # Staging's own secret: production tokens are invalid here and vice versa.
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_ISSUER: ${API_EXTERNAL_URL}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_SMS_AUTOCONFIRM: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED: "true"
+      GOTRUE_SECURITY_UPDATE_PASSWORD_REQUIRE_REAUTHENTICATION: "false"
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
+      GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: "10"
+      GOTRUE_PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-6}
+      GOTRUE_MAILER_OTP_LENGTH: "6"
+      GOTRUE_MAILER_OTP_EXP: "3600"
+      GOTRUE_SMTP_MAX_FREQUENCY: ${SMTP_MAX_FREQUENCY:-1s}
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: ${RATE_LIMIT_EMAIL_SENT:-30}
+      GOTRUE_RATE_LIMIT_SMS_SENT: ${RATE_LIMIT_SMS_SENT:-30}
+      GOTRUE_RATE_LIMIT_ANONYMOUS_USERS: ${RATE_LIMIT_ANONYMOUS_USERS:-30}
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: ${RATE_LIMIT_TOKEN_REFRESH:-150}
+      GOTRUE_RATE_LIMIT_OTP: ${RATE_LIMIT_SIGN_IN_SIGN_UPS:-30}
+      GOTRUE_RATE_LIMIT_VERIFY: ${RATE_LIMIT_TOKEN_VERIFICATIONS:-30}
+      # Real mail (password resets can be tested), marked as staging.
+      GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_ADMIN_EMAIL}
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:-smtp.resend.com}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:-465}
+      GOTRUE_SMTP_USER: ${SMTP_USER:-resend}
+      GOTRUE_SMTP_PASS: ${SMTP_PASS}
+      GOTRUE_SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-CAMPFIRE (staging)}
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+      # Production's public template URLs work here too (plain GETs).
+      GOTRUE_MAILER_TEMPLATES_INVITE: ${MAILER_TEMPLATES_INVITE:-}
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: ${MAILER_TEMPLATES_CONFIRMATION:-}
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: ${MAILER_TEMPLATES_RECOVERY:-}
+      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: ${MAILER_TEMPLATES_MAGIC_LINK:-}
+      GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: ${MAILER_TEMPLATES_EMAIL_CHANGE:-}
+      GOTRUE_MAILER_SUBJECTS_INVITE: "[staging] You have been invited"
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "[staging] Confirm your signup"
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: "[staging] Reset your password"
+      GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: "[staging] Your magic link"
+      GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGE: "[staging] Confirm email change"
+
+  rest:
+    container_name: campfire-dev-rest
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: ${PGRST_DB_SCHEMAS:-public,graphql_public}
+      PGRST_DB_MAX_ROWS: ${PGRST_DB_MAX_ROWS:-1000}
+      PGRST_DB_EXTRA_SEARCH_PATH: ${PGRST_DB_EXTRA_SEARCH_PATH:-public,extensions}
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_POOL: "5"
+      PGRST_ADMIN_SERVER_PORT: 3001
+      PGRST_ADMIN_SERVER_HOST: localhost
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_APP_SETTINGS_JWT_SECRET: ${JWT_SECRET}
+      PGRST_APP_SETTINGS_JWT_EXP: ${JWT_EXPIRY:-3600}
+    command: ["postgrest"]
+
+  # Upstream for dev-api.campfire-jwst.org (production's Caddy, over
+  # campfire-edge). kong.yml routes to `auth` and `rest`, which resolve on this
+  # project's own network only.
+  kong-dev:
+    container_name: campfire-dev-kong
+    image: kong/kong:3.9.3
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 512m
+    cpus: 0.5
+    depends_on:
+      auth:
+        condition: service_healthy
+      rest:
+        condition: service_healthy
+    networks: [default, edge]
+    volumes:
+      - ./volumes/api/kong.yml:/home/kong/temp.yml:ro,z
+      - ./volumes/api/kong-entrypoint.sh:/home/kong/kong-entrypoint.sh:ro,z
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /usr/local/kong/kong.yml
+      KONG_ROUTER_FLAVOR: expressions
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_DNS_NOT_FOUND_TTL: 1
+      KONG_DNS_VALID_TTL: 5
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth,request-termination,ip-restriction,post-function
+      KONG_NGINX_PROXY_PROXY_BUFFER_SIZE: 160k
+      KONG_NGINX_PROXY_PROXY_BUFFERS: 64 160k
+      KONG_NGINX_HTTP_LARGE_CLIENT_HEADER_BUFFERS: 4 64k
+      # Production's Kong holds ~1 GiB, one nginx worker per CPU; one is plenty here.
+      KONG_NGINX_WORKER_PROCESSES: "1"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout combined
+      KONG_TRUSTED_IPS: 0.0.0.0/0,::/0
+      KONG_REAL_IP_HEADER: X-Forwarded-For
+      KONG_REAL_IP_RECURSIVE: "on"
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      SUPABASE_PUBLISHABLE_KEY: ""
+      SUPABASE_SECRET_KEY: ""
+      ANON_KEY_ASYMMETRIC: ""
+      SERVICE_ROLE_KEY_ASYMMETRIC: ""
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
+    entrypoint: ["/bin/sh", "/home/kong/kong-entrypoint.sh"]
+
+  # Upstream for dev.campfire-jwst.org. Built by .github/workflows/deploy-staging.yml
+  # with staging's NEXT_PUBLIC_* values; deploy-dev.sh sets WEB_TAG=dev-<sha>.
+  web-dev:
+    container_name: campfire-dev-web
+    image: ${WEB_IMAGE:-ghcr.io/hollisakins/campfire-web}:${WEB_TAG:-dev}
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 768m
+    cpus: 1.0
+    depends_on:
+      kong-dev:
+        condition: service_healthy
+    networks: [default, edge]
+    ports:
+      - "127.0.0.1:${DEV_WEB_PORT:-3100}:3000"
+    env_file:
+      # Allow-listed by check_dev_env: no write keys, no Resend, own secrets.
+      - ${DEV_ROOT:-/srv/campfire/dev}/web-dev.env
+
+networks:
+  default: {}
+  # Created once by hand (`docker network create campfire-edge`); production's
+  # Caddy joins it in a later step. Never remove it while Caddy is attached.
+  edge:
+    external: true
+    name: campfire-edge
+
+volumes:
+  db-config:
