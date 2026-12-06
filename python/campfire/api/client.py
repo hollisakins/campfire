@@ -507,9 +507,10 @@ class APIClient:
         ``"remove"``; one request holds at most :data:`TAG_EDIT_BATCH` ids.
 
         Returns ``{"list": {"slug", "name"}, "action", "changed", "unchanged",
-        "not_found"}``; the three lists partition the ids sent. The server
-        refuses a tag the caller does not own, and names one the caller cannot
-        see like an unknown one.
+        "conflict", "not_found"}``; the four lists partition the ids sent
+        (``conflict``: not tagged, another object at the same position holds
+        the tag). The server refuses a tag the caller does not own, and names
+        one the caller cannot see like an unknown one.
         """
         response = self._session.post(
             "/lists/members",

@@ -236,12 +236,12 @@ Tag and untag objects on tags you created:
 sample = cf.query_objects(redshift_range=(6, 9), redshift_quality=[3, 4])
 result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of IDs, or one ID
 # {'tag': 'yourname/high-z', 'action': 'add',
-#  'changed': [...], 'unchanged': [...], 'not_found': [...]}
+#  'changed': [...], 'unchanged': [...], 'conflict': [...], 'not_found': [...]}
 
 cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
 ```
 
-`changed` lists the objects this call tagged (or untagged), `unchanged` the ones already in that state, and `not_found` the IDs that are unknown or outside your access. Tags are created in the [web portal](/nirspec/tags), and only your own tags can be edited from Python: shared and community tags (`lrd`, `blagn`, ...) are edited in the portal.
+`changed` lists the objects this call tagged (or untagged), `unchanged` the ones already in that state, and `not_found` the IDs that are unknown or outside your access. `conflict` is normally empty: it lists objects that were not tagged because another object at exactly the same position already carries the tag. Tags are created in the [web portal](/nirspec/tags), and only your own tags can be edited from Python: shared and community tags (`lrd`, `blagn`, ...) are edited in the portal.
 
 ---
 

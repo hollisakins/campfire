@@ -80,13 +80,16 @@ def cf(tmp_path):
     client._api = Mock()
 
     def answer(tag, action, ids):
-        # the server knows o0..o4; o1 already carries the tag
+        # the server knows o0..o4; o1 already carries the tag; o4 cannot take
+        # it (another object at its position holds the tag)
         known = [i for i in ids if i in {f'o{n}' for n in range(5)}]
         already = [i for i in known if i == 'o1']
+        conflict = [i for i in known if i == 'o4'] if action == 'add' else []
         if action == 'remove':
             already = [i for i in known if i != 'o1']
         return {'list': {'slug': tag, 'name': 'My LRDs'}, 'action': action,
-                'changed': [i for i in known if i not in already], 'unchanged': already,
+                'changed': [i for i in known if i not in already and i not in conflict],
+                'unchanged': already, 'conflict': conflict,
                 'not_found': [i for i in ids if i not in known]}
 
     client._api.edit_tag_members.side_effect = answer
@@ -101,13 +104,21 @@ def _tagged(client, slug=SLUG):
 def test_tag_objects_reports_and_mirrors_the_edit(cf):
     result = cf.tag_objects(SLUG, ['o0', 'o1', 'o0', 'nope'])
     cf._api.edit_tag_members.assert_called_once_with(SLUG, 'add', ['o0', 'o1', 'nope'])
-    assert result == {'tag': SLUG, 'action': 'add', 'changed': ['o0'], 'unchanged': ['o1'], 'not_found': ['nope']}
+    assert result == {'tag': SLUG, 'action': 'add', 'changed': ['o0'], 'unchanged': ['o1'],
+                      'conflict': [], 'not_found': ['nope']}
     # the mirror answers a tag query at once; an id it does not hold gets no row
     assert _tagged(cf) == ['o0', 'o1']
     assert _tagged(cf, 'other') == ['o0']
     tags = {t['slug']: t['member_count'] for t in cf.get_tags()}
     assert tags[SLUG] == 1  # one newly tagged
     assert cf.get_object('o0').tags == ['me/lrds', 'other']
+
+
+def test_a_conflict_is_reported_and_never_mirrored(cf):
+    result = cf.tag_objects(SLUG, ['o3', 'o4'])
+    assert result['changed'] == ['o3'] and result['conflict'] == ['o4']
+    # the server holds no membership for o4, so neither does the mirror
+    assert _tagged(cf) == ['o3']
 
 
 def test_untag_objects_removes_from_the_mirror(cf):
@@ -175,9 +186,9 @@ def test_tagging_works_without_a_mirror(tmp_path):
 def cli_client():
     client = Mock()
     client.tag_objects.return_value = {'tag': SLUG, 'action': 'add', 'changed': ['a', 'b'],
-                                       'unchanged': ['c'], 'not_found': ['zzz']}
+                                       'unchanged': ['c'], 'conflict': ['twin'], 'not_found': ['zzz']}
     client.untag_objects.return_value = {'tag': SLUG, 'action': 'remove', 'changed': ['a'],
-                                         'unchanged': [], 'not_found': []}
+                                         'unchanged': [], 'conflict': [], 'not_found': []}
     with patch('campfire.client.Campfire', return_value=client):
         yield client
 
@@ -191,6 +202,7 @@ def test_cli_tag_add_reads_arguments_and_a_file(cli_client, tmp_path):
     cli_client.tag_objects.assert_called_once_with(SLUG, ['a', 'b', 'c'])
     assert 'Tagged 2 objects with me/lrds (1 already tagged)' in out.output
     assert '1 not found' in out.output and 'zzz' in out.output
+    assert '1 not tagged' in out.output and 'twin' in out.output
 
 
 def test_cli_tag_remove(cli_client):

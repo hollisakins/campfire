@@ -948,10 +948,12 @@ class Campfire:
         Returns
         -------
         dict
-            ``{"tag", "action", "changed", "unchanged", "not_found"}``.
-            ``changed`` are the ids newly tagged, ``unchanged`` the ones that
-            already were, ``not_found`` the ids that are unknown or outside
-            your access. Tagging twice is harmless.
+            ``{"tag", "action", "changed", "unchanged", "conflict",
+            "not_found"}``. ``changed`` are the ids newly tagged,
+            ``unchanged`` the ones that already were, ``not_found`` the ids
+            that are unknown or outside your access. ``conflict`` are ids that
+            were *not* tagged because another object at exactly the same
+            position already carries the tag (rare). Tagging twice is harmless.
         """
         return self._edit_tag(tag, "add", objects)
 
@@ -991,7 +993,8 @@ class Campfire:
             raise ValidationError("tag must be a tag slug")
         tag = tag.strip()
         ids = self._object_ids(objects)
-        result = {"tag": tag, "action": action, "changed": [], "unchanged": [], "not_found": []}
+        result = {"tag": tag, "action": action, "changed": [], "unchanged": [],
+                  "conflict": [], "not_found": []}
         if not ids:
             return result
 
@@ -1003,8 +1006,10 @@ class Campfire:
             unchanged = list(answer.get("unchanged") or [])
             result["changed"].extend(changed)
             result["unchanged"].extend(unchanged)
+            result["conflict"].extend(answer.get("conflict") or [])
             result["not_found"].extend(answer.get("not_found") or [])
             if self._local is not None:
+                # Only changed + unchanged are memberships on the server.
                 # The server holds the edit; a mirror that cannot take it now
                 # (another process is syncing) catches up at the next sync.
                 try:

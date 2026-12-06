@@ -3966,10 +3966,26 @@ GRANT EXECUTE ON FUNCTION public.get_lists_for_sync(UUID, BOOLEAN) TO service_ro
 -- one they can see but do not own is 'not_owner'.
 --
 -- Returns facts, the client phrases them: {error} on a refusal, otherwise
--- {list, action, changed, unchanged, not_found} with the three arrays
--- partitioning the distinct requested object_ids. `unchanged` is "already a
--- member" for add and "was not a member" for remove, so a repeated call is a
--- no-op.
+-- {list, action, changed, unchanged, conflict, not_found}, four arrays that
+-- partition the distinct requested object_ids:
+--   changed    tagged (add) or untagged (remove) by this call;
+--   unchanged  already a member (add) / was not a member (remove), so a
+--              repeated call is a no-op;
+--   conflict   add only: NOT tagged, because the object's position already
+--              holds this list's member row for another object (members are
+--              unique on (list_id, ra, dec); see below);
+--   not_found  unknown, or outside the caller's scope.
+-- `unchanged` is read back from the table after the write, never inferred
+-- from "found but not written": a client mirrors changed + unchanged as
+-- memberships, so an id may only be there if the row exists.
+--
+-- Members are keyed on position. A coordinate-only row (object_id NULL, left
+-- by an objects rebuild that lost the match) at an object's position IS that
+-- object's membership waiting to be re-linked, so add re-links it. A re-link
+-- is an UPDATE, which the audit triggers (AFTER INSERT / DELETE) do not see,
+-- so this function writes the audit row and bumps objects.updated_at itself:
+-- without the bump no mirror would pick the membership up on an incremental
+-- sync.
 --
 -- The audit trigger (log_list_membership_change) reads the acting user from
 -- auth.uid(), which is NULL here; campfire.list_actor hands it the user for
@@ -3987,10 +4003,12 @@ LANGUAGE plpgsql
 SET search_path = public
 AS $$
 DECLARE
-  v_list     object_lists%ROWTYPE;
-  v_wanted   TEXT[];
-  v_found    TEXT[];
-  v_changed  TEXT[];
+  v_list      object_lists%ROWTYPE;
+  v_wanted    TEXT[];
+  v_ids       INTEGER[];   -- objects.id of the requested objects in scope
+  v_changed   INTEGER[];
+  v_relinked  INTEGER[];
+  v_members   INTEGER[];   -- of v_ids, the members once the write is done
 BEGIN
   IF p_action IS NULL OR p_action NOT IN ('add', 'remove') THEN
     RETURN jsonb_build_object('error', 'bad_action');
@@ -4019,72 +4037,91 @@ BEGIN
   v_wanted := ARRAY(SELECT DISTINCT x FROM unnest(COALESCE(p_object_ids, '{}')) AS x
                     WHERE x IS NOT NULL ORDER BY 1);
 
+  v_ids := ARRAY(
+    SELECT o.id
+    FROM objects o
+    WHERE o.object_id = ANY(v_wanted)
+      AND o.programs && p_program_slugs
+      AND (p_include_unpublished OR o.has_published_spectrum)
+      AND o.is_active);
+
   IF p_action = 'add' THEN
-    WITH visible AS (
-      SELECT o.id, o.object_id, o.ra, o.dec
+    -- 1) Re-link coordinate-only rows. Two requested objects at one position
+    --    match the same row; it goes to one of them and the other is a
+    --    conflict.
+    WITH relinked AS (
+      UPDATE object_list_members m
+      SET object_id = o.id
       FROM objects o
-      WHERE o.object_id = ANY(v_wanted)
-        AND o.programs && p_program_slugs
-        AND (p_include_unpublished OR o.has_published_spectrum)
-        AND o.is_active
+      WHERE m.list_id = v_list.id
+        AND m.object_id IS NULL
+        AND o.id = ANY(v_ids)
+        AND m.ra = o.ra AND m.dec = o.dec
+        AND NOT EXISTS (SELECT 1 FROM object_list_members x
+                        WHERE x.list_id = v_list.id AND x.object_id = o.id)
+      RETURNING m.object_id, m.ra, m.dec
     ),
-    ins AS (
-      -- Members are keyed on (list_id, ra, dec). A coordinate-only row left by
-      -- an objects rebuild (object_id NULL) is re-linked, as the portal's
-      -- upsert does; a row already linked to another object is left alone.
-      -- DISTINCT ON: two objects at one position can hold only one member row
-      -- between them, and proposing both would abort the whole statement.
+    audited AS (
+      INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
+      SELECT v_list.id, r.object_id, p_user_id, 'add', r.ra, r.dec FROM relinked r
+    )
+    SELECT COALESCE(array_agg(r.object_id), '{}') INTO v_relinked FROM relinked r;
+
+    UPDATE objects SET updated_at = NOW() WHERE id = ANY(v_relinked);
+
+    -- 2) Insert the rest. A position taken by another object's row (or by a
+    --    second requested object: DISTINCT ON, since one statement cannot
+    --    propose a key twice) is skipped and reported as a conflict below.
+    WITH ins AS (
       INSERT INTO object_list_members (list_id, object_id, ra, dec, added_by)
-      SELECT DISTINCT ON (v.ra, v.dec) v_list.id, v.id, v.ra, v.dec, p_user_id
-      FROM visible v
-      WHERE NOT EXISTS (SELECT 1 FROM object_list_members m
-                        WHERE m.list_id = v_list.id AND m.object_id = v.id)
-      ORDER BY v.ra, v.dec, v.id
-      ON CONFLICT (list_id, ra, dec) DO UPDATE
-        SET object_id = EXCLUDED.object_id
-        WHERE object_list_members.object_id IS NULL
+      SELECT DISTINCT ON (o.ra, o.dec) v_list.id, o.id, o.ra, o.dec, p_user_id
+      FROM objects o
+      WHERE o.id = ANY(v_ids)
+        AND NOT EXISTS (SELECT 1 FROM object_list_members m
+                        WHERE m.list_id = v_list.id AND m.object_id = o.id)
+      ORDER BY o.ra, o.dec, o.id
+      ON CONFLICT (list_id, ra, dec) DO NOTHING
       RETURNING object_id
     )
-    SELECT COALESCE(array_agg(v.object_id ORDER BY v.object_id), '{}'),
-           COALESCE(array_agg(v.object_id ORDER BY v.object_id)
-                      FILTER (WHERE v.id IN (SELECT object_id FROM ins)), '{}')
-    INTO v_found, v_changed
-    FROM visible v;
+    SELECT v_relinked || COALESCE(array_agg(i.object_id), '{}') INTO v_changed FROM ins i;
+
+    -- Read back: this also counts a row a concurrent call committed meanwhile.
+    v_members := ARRAY(SELECT m.object_id FROM object_list_members m
+                       WHERE m.list_id = v_list.id AND m.object_id = ANY(v_ids));
   ELSE
-    WITH visible AS (
-      SELECT o.id, o.object_id
-      FROM objects o
-      WHERE o.object_id = ANY(v_wanted)
-        AND o.programs && p_program_slugs
-        AND (p_include_unpublished OR o.has_published_spectrum)
-        AND o.is_active
-    ),
-    del AS (
+    WITH del AS (
       DELETE FROM object_list_members m
-      USING visible v
-      WHERE m.list_id = v_list.id AND m.object_id = v.id
+      WHERE m.list_id = v_list.id AND m.object_id = ANY(v_ids)
       RETURNING m.object_id
     )
-    SELECT COALESCE(array_agg(v.object_id ORDER BY v.object_id), '{}'),
-           COALESCE(array_agg(v.object_id ORDER BY v.object_id)
-                      FILTER (WHERE v.id IN (SELECT object_id FROM del)), '{}')
-    INTO v_found, v_changed
-    FROM visible v;
+    SELECT COALESCE(array_agg(d.object_id), '{}') INTO v_changed FROM del d;
+
+    -- Every object in scope is now "not a member": changed or unchanged.
+    v_members := v_ids;
   END IF;
 
-  RETURN jsonb_build_object(
-    'list', jsonb_build_object('id', v_list.id, 'slug', v_list.slug, 'name', v_list.name),
-    'action', p_action,
-    'changed', to_jsonb(v_changed),
-    'unchanged', to_jsonb(ARRAY(SELECT x FROM unnest(v_found) AS x
-                                WHERE x <> ALL(v_changed) ORDER BY 1)),
-    'not_found', to_jsonb(ARRAY(SELECT x FROM unnest(v_wanted) AS x
-                                WHERE x <> ALL(v_found) ORDER BY 1))
+  RETURN (
+    SELECT jsonb_build_object(
+      'list', jsonb_build_object('id', v_list.id, 'slug', v_list.slug, 'name', v_list.name),
+      'action', p_action,
+      'changed', COALESCE(jsonb_agg(o.object_id ORDER BY o.object_id)
+                   FILTER (WHERE o.id = ANY(v_changed)), '[]'::jsonb),
+      'unchanged', COALESCE(jsonb_agg(o.object_id ORDER BY o.object_id)
+                     FILTER (WHERE o.id = ANY(v_members) AND o.id <> ALL(v_changed)), '[]'::jsonb),
+      'conflict', COALESCE(jsonb_agg(o.object_id ORDER BY o.object_id)
+                    FILTER (WHERE o.id <> ALL(v_members) AND o.id <> ALL(v_changed)), '[]'::jsonb),
+      'not_found', to_jsonb(ARRAY(
+        SELECT x FROM unnest(v_wanted) AS x
+        WHERE x NOT IN (SELECT o2.object_id FROM objects o2 WHERE o2.id = ANY(v_ids))
+        ORDER BY 1))
+    )
+    FROM objects o
+    WHERE o.id = ANY(v_ids)
   );
 END;
 $$;
 
-COMMENT ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) IS 'Add or remove objects (by objects.object_id) on one of the user''s own lists, for POST /api/v1/lists/members. Service role only: checks can_comment, ownership and the caller''s program scope on the explicit user, and names that user to the audit trigger. Returns {error} or {list, action, changed, unchanged, not_found}.';
+COMMENT ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) IS 'Add or remove objects (by objects.object_id) on one of the user''s own lists, for POST /api/v1/lists/members. Service role only: checks can_comment, ownership and the caller''s program scope on the explicit user, and names that user to the audit trigger. Returns {error} or {list, action, changed, unchanged, conflict, not_found}.';
 
 REVOKE ALL ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.list_members_edit(UUID, TEXT, TEXT, TEXT[], TEXT[], BOOLEAN) TO service_role;

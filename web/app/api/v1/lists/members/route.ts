@@ -15,9 +15,12 @@ import { createServiceClient } from '@/lib/supabase/service';
  * a `dr` parameter is a 400.
  *
  * Body:     { list: "<slug>", action: "add" | "remove", object_ids: ["..."] }  (≤ 1000)
- * Response: { list: { slug, name }, action, changed: [...], unchanged: [...], not_found: [...] }
- *           The three arrays partition the distinct ids sent. `not_found`
+ * Response: { list: { slug, name }, action, changed: [...], unchanged: [...],
+ *             conflict: [...], not_found: [...] }
+ *           The four arrays partition the distinct ids sent. `not_found`
  *           covers unknown ids and ids outside the caller's access alike.
+ *           `conflict` (add only) are ids NOT tagged because another object
+ *           at the same position already holds the tag.
  * Errors:   { error, code } with code one of bad_request (400),
  *           cannot_comment | not_owner (403), list_not_found (404).
  */
@@ -87,6 +90,7 @@ export async function POST(request: NextRequest) {
         action,
         changed: data?.changed ?? [],
         unchanged: data?.unchanged ?? [],
+        conflict: data?.conflict ?? [],
         not_found: data?.not_found ?? [],
       },
       { headers: noStore },

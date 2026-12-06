@@ -13,6 +13,10 @@
 --     p_include_unpublished) and soft-deleted ones read as unknown ids;
 --   * the audit log names the user (campfire.list_actor), and a session's own
 --     identity still wins over that setting;
+--   * `unchanged` holds only real members: an object whose position holds
+--     another object's member row is a `conflict`, never "already tagged";
+--   * a re-linked coordinate-only member is audited and bumps its object, as
+--     an inserted one is;
 --   * only the service role may execute it.
 --
 -- Run locally:
@@ -113,6 +117,7 @@ BEGIN
     c_pub, false);
   IF v_res -> 'changed' <> '["TEST-LM-A", "TEST-LM-B"]'::jsonb
      OR v_res -> 'unchanged' <> '[]'::jsonb
+     OR v_res -> 'conflict' <> '[]'::jsonb
      OR v_res -> 'not_found' <> '["TEST-LM-DRAFT", "TEST-LM-INACTIVE", "TEST-LM-NOPE", "TEST-LM-PRIV"]'::jsonb
      OR v_res -> 'list' ->> 'slug' <> 'zzz-lm-owner/own' THEN
     RAISE EXCEPTION 'add: got %', v_res;
@@ -162,9 +167,14 @@ BEGIN
   END IF;
 
   -- 5) A coordinate-only member (left by an objects rebuild) is re-linked, not
-  --    duplicated ---------------------------------------------------------------
+  --    duplicated. The re-link is an UPDATE the audit triggers do not see, so
+  --    the function audits it and bumps the object for incremental sync -------
   PERFORM set_config('role', 'postgres', true);
   INSERT INTO object_list_members (list_id, object_id, ra, dec) VALUES (v_own, NULL, 151.01, 2.51);
+  UPDATE objects SET updated_at = '2000-01-01' WHERE object_id = 'TEST-LM-A';
+  IF (SELECT updated_at FROM objects WHERE object_id = 'TEST-LM-A') <> '2000-01-01' THEN
+    RAISE EXCEPTION 'fixture: could not backdate objects.updated_at';
+  END IF;
   PERFORM set_config('role', 'service_role', true);
   v_res := public.list_members_edit(c_owner, 'zzz-lm-owner/own', 'add', ARRAY['TEST-LM-A'], c_pub, false);
   SELECT count(*) INTO v_n FROM object_list_members m JOIN objects o ON o.id = m.object_id
@@ -176,17 +186,59 @@ BEGIN
   IF v_n <> 4 THEN
     RAISE EXCEPTION 're-link duplicated a member: % rows (want 4)', v_n;
   END IF;
+  SELECT count(*) INTO v_n FROM list_audit_log a JOIN objects o ON o.id = a.object_id
+   WHERE a.list_id = v_own AND a.action = 'add' AND a.user_id = c_owner AND o.object_id = 'TEST-LM-A';
+  IF v_n <> 2 THEN  -- the first add (section 2) and this re-link
+    RAISE EXCEPTION 're-link: % add audit rows for the object (want 2)', v_n;
+  END IF;
+  IF (SELECT updated_at FROM objects WHERE object_id = 'TEST-LM-A') <= '2000-01-01' THEN
+    RAISE EXCEPTION 're-link did not bump objects.updated_at: incremental sync would miss the membership';
+  END IF;
 
-  -- 6) Two objects at one position: one member row, no aborted statement ------
+  -- 6) Two objects at one position share one member row: one is tagged, the
+  --    other is a conflict, never "unchanged" (a client mirrors unchanged ids
+  --    as memberships). No aborted statement either --------------------------
   PERFORM set_config('role', 'postgres', true);
   INSERT INTO objects (object_id, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
     ('TEST-LM-TWIN-1', 'zzz_lm_field', 151.09, 2.59, '{zzz_lm_pub}', true, true),
     ('TEST-LM-TWIN-2', 'zzz_lm_field', 151.09, 2.59, '{zzz_lm_pub}', true, true);
   PERFORM set_config('role', 'service_role', true);
   v_res := public.list_members_edit(c_owner, 'zzz-lm-owner/own', 'add',
-    ARRAY['TEST-LM-TWIN-1', 'TEST-LM-TWIN-2'], c_pub, false);
-  IF jsonb_array_length(v_res -> 'changed') <> 1 OR jsonb_array_length(v_res -> 'unchanged') <> 1 THEN
+    ARRAY['TEST-LM-TWIN-1', 'TEST-LM-TWIN-2', 'TEST-LM-A'], c_pub, false);
+  IF jsonb_array_length(v_res -> 'changed') <> 1
+     OR jsonb_array_length(v_res -> 'conflict') <> 1
+     OR v_res -> 'unchanged' <> '["TEST-LM-A"]'::jsonb
+     OR v_res -> 'not_found' <> '[]'::jsonb THEN
     RAISE EXCEPTION 'two objects at one position: got %', v_res;
+  END IF;
+  -- The twin that lost, asked for alone, meets the other twin's row: still a
+  -- conflict, and still not a member.
+  v_res := public.list_members_edit(c_owner, 'zzz-lm-owner/own', 'add',
+    ARRAY[v_res -> 'conflict' ->> 0], c_pub, false);
+  IF jsonb_array_length(v_res -> 'conflict') <> 1 OR v_res -> 'changed' <> '[]'::jsonb
+     OR v_res -> 'unchanged' <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'position held by another object: got %', v_res;
+  END IF;
+  SELECT count(*) INTO v_n FROM object_list_members WHERE list_id = v_own AND ra = 151.09 AND dec = 2.59;
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'two objects at one position: % member rows (want 1)', v_n;
+  END IF;
+  -- A coordinate-only row at that position goes to one twin; the other is a conflict.
+  PERFORM set_config('role', 'postgres', true);
+  DELETE FROM object_list_members WHERE list_id = v_own AND ra = 151.09 AND dec = 2.59;
+  INSERT INTO object_list_members (list_id, object_id, ra, dec) VALUES (v_own, NULL, 151.09, 2.59);
+  PERFORM set_config('role', 'service_role', true);
+  v_res := public.list_members_edit(c_owner, 'zzz-lm-owner/own', 'add',
+    ARRAY['TEST-LM-TWIN-1', 'TEST-LM-TWIN-2'], c_pub, false);
+  IF jsonb_array_length(v_res -> 'changed') <> 1 OR jsonb_array_length(v_res -> 'conflict') <> 1 THEN
+    RAISE EXCEPTION 're-link with two objects at the position: got %', v_res;
+  END IF;
+  -- Remove has no conflicts: every id in scope is changed or unchanged.
+  v_res := public.list_members_edit(c_owner, 'zzz-lm-owner/own', 'remove',
+    ARRAY['TEST-LM-TWIN-1', 'TEST-LM-TWIN-2'], c_pub, false);
+  IF jsonb_array_length(v_res -> 'changed') <> 1 OR jsonb_array_length(v_res -> 'unchanged') <> 1
+     OR v_res -> 'conflict' <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'remove with two objects at one position: got %', v_res;
   END IF;
 
   -- 7) Portal path: a session's own identity wins over campfire.list_actor -----
@@ -201,9 +253,10 @@ BEGIN
   IF v_n <> 0 THEN
     RAISE EXCEPTION 'campfire.list_actor reattributed a session edit (% audit rows)', v_n;
   END IF;
-  SELECT count(*) INTO v_n FROM list_audit_log WHERE list_id = v_own AND action = 'remove' AND user_id = c_owner;
-  IF v_n <> 2 THEN
-    RAISE EXCEPTION 'session delete: % remove audit rows for the owner (want 2)', v_n;
+  SELECT count(*) INTO v_n FROM list_audit_log a JOIN objects o ON o.id = a.object_id
+   WHERE a.list_id = v_own AND a.action = 'remove' AND a.user_id = c_owner AND o.object_id = 'TEST-LM-B';
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'session delete: % remove audit rows naming the session user (want 1)', v_n;
   END IF;
 
   PERFORM set_config('request.jwt.claims', '', true);

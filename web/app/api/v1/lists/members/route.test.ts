@@ -30,6 +30,7 @@ const OK = {
   action: 'add',
   changed: ['obj-1'],
   unchanged: ['obj-2'],
+  conflict: ['obj-4'],
   not_found: ['obj-3'],
 };
 
@@ -102,6 +103,7 @@ describe('POST /api/v1/lists/members', () => {
       action: 'add',
       changed: ['obj-1'],
       unchanged: ['obj-2'],
+      conflict: ['obj-4'],
       not_found: ['obj-3'],
     });
   });

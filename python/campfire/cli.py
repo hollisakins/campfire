@@ -1618,15 +1618,21 @@ def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base
         if unchanged:
             line += f" ({len(unchanged)} did not carry it)"
     click.echo(line)
+    def shown(ids) -> str:
+        return ", ".join(ids[:10]) + (", ..." if len(ids) > 10 else "")
+
+    conflict = result.get("conflict") or []
+    if conflict:
+        click.echo(f"  {len(conflict)} not tagged (another object at the same position "
+                   f"carries the tag): {shown(conflict)}")
     if missing:
-        shown = ", ".join(missing[:10]) + (", ..." if len(missing) > 10 else "")
-        click.echo(f"  {len(missing)} not found (unknown, or outside your access): {shown}")
+        click.echo(f"  {len(missing)} not found (unknown, or outside your access): {shown(missing)}")
 
 
 def _tag_edit_options(f):
     f = click.option("--base-url", default=None, help="API base URL")(f)
     f = click.option("--json", "as_json", is_flag=True,
-                     help="Machine-readable: the ids changed, unchanged and not found")(f)
+                     help="Machine-readable: the ids changed, unchanged, in conflict and not found")(f)
     f = click.option("--from-file", type=click.File("r"), default=None, metavar="FILE",
                      help="Read object ids from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
     f = click.argument("object_ids", nargs=-1)(f)

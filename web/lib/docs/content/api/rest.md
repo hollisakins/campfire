@@ -259,11 +259,12 @@ Add objects to, or remove them from, one of your own tags. Only tags you created
   "action": "add",
   "changed": ["CAMPFIRE-J095850.12+021234.5"],
   "unchanged": [],
+  "conflict": [],
   "not_found": ["CAMPFIRE-J100012.34+022345.6"]
 }
 ```
 
-Every ID sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
+Every ID sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
 
 Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment` (403, the account cannot edit tags), `list_not_found` (404), `bad_request` (400).
 
