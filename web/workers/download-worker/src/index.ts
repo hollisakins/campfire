@@ -36,6 +36,9 @@ export interface Env {
   ALLOWED_ORIGINS: string; // comma-separated browser origins allowed to read responses
   ALLOWED_FETCH_HOSTS: string; // comma-separated object-store hosts the proxy may fetch
   PUBLIC_FILE_ORIGIN?: string; // the portal that resolves public-pool files (default: campfire-jwst.org)
+  // `<this Worker's hostname>=<portal origin>` pairs, comma-separated: the
+  // portal a request that came in on an alias hostname is sent to
+  PUBLIC_FILE_ORIGIN_ALIASES?: string;
 }
 
 /** `/public/<64 hex>/<relpath>`: a key of the archive's public pool, safe path segments only. */
@@ -47,7 +50,12 @@ export function handlePublic(request: Request, url: URL, env: Env): Response {
     return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
   if (!PUBLIC_KEY.test(url.pathname)) return new Response('Not found', { status: 404 });
-  const origin = (env.PUBLIC_FILE_ORIGIN || 'https://campfire-jwst.org').replace(/\/+$/, '');
+  // A visitor who reached the Worker on an alias hostname is on a network
+  // that may block the primary domain: send them to the portal's alias.
+  const alias = (env.PUBLIC_FILE_ORIGIN_ALIASES || '').split(',')
+    .map((pair) => pair.split('=').map((x) => x.trim()))
+    .find(([host]) => host && host.toLowerCase() === url.hostname.toLowerCase())?.[1];
+  const origin = (alias || env.PUBLIC_FILE_ORIGIN || 'https://campfire-jwst.org').replace(/\/+$/, '');
   return new Response(null, {
     status: 302,
     headers: { Location: `${origin}/api/dr/file${url.pathname}`, 'Cache-Control': 'public, max-age=300' },

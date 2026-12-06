@@ -9,6 +9,10 @@ for rows inspected before the column held a name.
 This fills the name from ``user_profiles`` (full name, else username) and
 never overwrites one. An account without a profile keeps NULL.
 
+Live rows only. A release copies the name when it freezes, and its frozen rows
+(``dr_objects``) are not rewritten: run this before the first release is
+frozen. Rows frozen earlier (rehearsals) keep no name; purge and re-freeze them.
+
 Every written row's ``updated_at`` moves, so incremental-sync clients see each
 backfilled object as changed once and pick the name up; run it in one pass.
 Resumable: a rerun only touches rows still without a name.

@@ -531,3 +531,213 @@ def test_dispatch_carries_the_active_hashes_into_workers(n_processes):
     seen = orchestrate.dispatch(cfp.config_hashes, [(), ()],
                                 n_processes=n_processes, use_starmap=True)
     assert seen == [{'CFP_BKG': 'abc123abc123'}] * 2
+
+
+# --- review fixes: hashes the combine steps leave, and held exposures --------
+
+def test_in_memory_does_not_move_the_outlier_hash(config, tmp_path):
+    # where the median's arrays are held changes no pixel
+    field = _make_field(tmp_path)
+    before = nircam_config_hashes(config, field)
+    changed = copy.deepcopy(config)
+    changed['nircam']['outlier']['in_memory'] = True
+    assert nircam_config_hashes(changed, field) == before
+
+
+def _unhashed_flags_field(config, tmp_path, **overrides):
+    """One exposure admitted to the combine whose outlier stamp carries no
+    config hash (flags made before the hashes existed)."""
+    field = _make_field(tmp_path, **overrides)
+    expected = nircam_config_hashes(config, field)
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    hashes=_process_hashes(expected))
+    (path,) = field.prepare_flags('f444w')
+    cfp.set_config_hashes(None)
+    flags.write_plane(field.filter_dir('f444w', work=True), path, 'OUT',
+                      np.zeros((4, 4), np.uint32), 'done')
+    return field, path, expected
+
+
+def test_flags_with_no_config_hash_are_derived_again(config, tmp_path):
+    # the config they were made under is unknown, and the manifest records the
+    # current one: combine resets them, so outlier runs under it
+    field, path, expected = _unhashed_flags_field(config, tmp_path)
+    name = os.path.basename(path)
+    assert orchestrate._flag_config_state(field, 'f444w', expected) == (set(), {name})
+    assert orchestrate._stale_flags(field, 'f444w', expected) == {name}
+    field.prepare_flags('f444w', reset={name})
+    assert 'CFP_OUT' not in _flag_header(field, path)
+
+
+def test_a_standalone_resample_refuses_unhashed_flags(config, tmp_path, monkeypatch):
+    field, path, _ = _unhashed_flags_field(config, tmp_path)
+    ran = []
+    monkeypatch.setattr(orchestrate, '_run_resample',
+                        lambda *a, **kw: ran.append(kw.get('flags')))
+    with pytest.raises(orchestrate.ConfigMismatchError, match='no config hash'):
+        orchestrate.run_step('resample', field, config, filters=['f444w'])
+    # the mismatch override does not cover them
+    with pytest.raises(orchestrate.ConfigMismatchError, match='--allow-unhashed'):
+        orchestrate.run_step('resample', field, config, filters=['f444w'],
+                             allow_config_mismatch=True)
+    assert not ran and 'CFP_OUT' in _flag_header(field, path)
+    orchestrate.run_step('resample', field, config, filters=['f444w'],
+                         allow_unhashed=True)
+    assert ran == [{'allow_unhashed': True, 'allow_config_mismatch': False}]
+    assert 'CFP_OUT' in _flag_header(field, path)        # resampled as they are
+
+
+def _spike_field(config, tmp_path, *, spike, fused):
+    """One exposure of a field with the spike mask on, admitted to the
+    combine with current bad_pixel-free / outlier flags. *spike* is the
+    canonical's CFP_SPKE: 'current', 'other', 'unhashed' or None (never
+    made); *fused* is the setting its flag file was made with."""
+    field = _make_field(tmp_path, spike_mask={'enabled': True})
+    expected = nircam_config_hashes(config, field)
+    assert expected['CFP_SPKE']
+    hashes, stamps = dict(_process_hashes(expected)), []
+    if spike == 'current':
+        hashes['CFP_SPKE'] = expected['CFP_SPKE']
+    elif spike == 'other':
+        hashes['CFP_SPKE'] = '0' * 12
+    elif spike == 'unhashed':
+        stamps.append('CFP_SPKE')
+    _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                    hashes=hashes, stamps=stamps)
+    (path,) = field.prepare_flags('f444w', fuse_spike=fused)
+    _stamp_flags(field, path, out=expected['CFP_OUT'])
+    return field, path
+
+
+@pytest.mark.parametrize('spike, fused, option, match', [
+    ('other', True, 'allow_config_mismatch', 'spike mask of 1 exposure'),
+    (None, True, 'allow_config_mismatch', 'spike mask of 1 exposure'),
+    ('unhashed', True, 'allow_unhashed', 'carries no config hash'),
+    # the flags were made with the mask off and the config now applies it:
+    # bringing them to the current setting would reset them
+    ('current', False, 'allow_config_mismatch', 'made with the spike mask off'),
+])
+def test_a_standalone_resample_checks_the_spike_mask(config, tmp_path, monkeypatch,
+                                                     spike, fused, option, match):
+    field, path = _spike_field(config, tmp_path, spike=spike, fused=fused)
+    ran = []
+    monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: ran.append(1))
+    with pytest.raises(orchestrate.ConfigMismatchError, match=match):
+        orchestrate.run_step('resample', field, config, filters=['f444w'])
+    hdr = _flag_header(field, path)
+    assert not ran and 'CFP_OUT' in hdr and bool(hdr['SPKFUSED']) is fused
+    # under the override it is resampled as it is: no flag file is reset
+    orchestrate.run_step('resample', field, config, filters=['f444w'], **{option: True})
+    hdr = _flag_header(field, path)
+    assert ran == [1] and 'CFP_OUT' in hdr and bool(hdr['SPKFUSED']) is fused
+
+
+def test_a_standalone_resample_accepts_a_current_spike_mask(config, tmp_path, monkeypatch):
+    field, path = _spike_field(config, tmp_path, spike='current', fused=True)
+    ran = []
+    monkeypatch.setattr(orchestrate, '_run_resample', lambda *a, **kw: ran.append(1))
+    orchestrate.run_step('resample', field, config, filters=['f444w'])
+    assert ran == [1] and 'CFP_OUT' in _flag_header(field, path)
+
+
+@pytest.mark.parametrize('recorded, recomputed', [
+    ('current', False), ('other', True), ('unhashed', True)])
+def test_a_spike_mask_without_the_current_hash_is_recomputed(config, tmp_path, monkeypatch,
+                                                            recorded, recomputed):
+    from campfire_pipeline.nircam.steps import spike_mask as SM
+
+    field = _make_field(tmp_path, spike_mask={'enabled': True})
+    expected = nircam_config_hashes(config, field)
+    hashes, stamps = dict(_process_hashes(expected)), []
+    if recorded == 'unhashed':
+        stamps.append('CFP_SPKE')
+    else:
+        hashes['CFP_SPKE'] = expected['CFP_SPKE'] if recorded == 'current' else '0' * 12
+    path = _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                           hashes=hashes, stamps=stamps)
+    calls = []
+    monkeypatch.setattr(SM, 'spike_mask_filter', lambda *a, **kw: calls.append(a[1]))
+    cfp.set_config_hashes(expected)
+    orchestrate._run_spike_mask(field, config, 'f444w', 1, False, StepStatus.scan([path]))
+    assert bool(calls) is recomputed
+
+
+def _held_pair(config, tmp_path):
+    """A fresh exposure that has not reached persistence, and a finished one
+    whose persistence was run under another config (no uncal to remake it
+    from, so the process phase left it)."""
+    field = _make_field(tmp_path)
+    expected = nircam_config_hashes(config, field)
+    done = _process_hashes(expected)
+    early = {k: done[k] for k in ('CFP_DET1', 'CFP_JACK')}
+    fresh = _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
+                            hashes=early)
+    left = _write_exposure(os.path.join(field.filter_dir('f444w'), f'{_ROOT2}.fits'),
+                           hashes=dict(done, CFP_PERS='0' * 12))
+    return field, expected, fresh, left
+
+
+def test_exposures_left_under_another_config_are_held(config, tmp_path):
+    field, expected, fresh, left = _held_pair(config, tmp_path)
+    status = StepStatus.scan([fresh, left])
+    # nothing is held with no hashes registered, or under --overwrite
+    assert orchestrate._held_exposures(field, [fresh, left], status) == []
+    cfp.set_config_hashes(expected)
+    assert orchestrate._held_exposures(field, [fresh, left], status) == [left]
+    assert orchestrate._held_exposures(field, [fresh, left], status, overwrite=True) == []
+    # one queued for reprocessing is not held: every step runs on it again
+    status.forget(left)
+    assert orchestrate._held_exposures(field, [fresh, left], status) == []
+
+
+def test_persistence_does_not_rewrite_a_held_exposure(config, tmp_path, monkeypatch):
+    # The batch step used to rewrite every member with the current hash, so
+    # the held exposure passed the combine check with flags from both configs.
+    from campfire_pipeline.nircam.steps import persistence as P
+
+    field, expected, fresh, left = _held_pair(config, tmp_path)
+    cfp.set_config_hashes(expected)
+    status = StepStatus.scan([fresh, left])
+    seen = {}
+
+    def fake_step(exposures, field, cfg, overwrite=False, status=None, hold=()):
+        seen.update(exposures=list(exposures), hold=list(hold))
+        return [f for f in exposures if f not in hold]
+
+    monkeypatch.setattr(P, 'persistence_step', fake_step)
+    orchestrate._run_persistence(field, config, 'f444w', 1, False, status)
+    assert seen == {'exposures': [fresh, left], 'hold': [left]}   # in the batch, not written
+    assert status.has(fresh, 'CFP_PERS')
+    assert status.hash(left, 'CFP_PERS') == '0' * 12
+    # combine still refuses it
+    with pytest.raises(orchestrate.ConfigMismatchError):
+        orchestrate._check_combine_config(field, ['f444w'], StepStatus.scan([fresh, left]),
+                                          expected)
+
+    # with only the held exposure outstanding there is nothing to do
+    seen.clear()
+    orchestrate._run_persistence(field, config, 'f444w', 1, False, status)
+    assert seen == {}
+
+
+def test_the_persistence_worker_writes_every_member_but_the_held(monkeypatch):
+    from campfire_pipeline.nircam.steps import persistence as P
+
+    class Model:
+        def __init__(self, path):
+            self.path = path
+
+        def close(self):
+            pass
+
+    class Step:
+        @staticmethod
+        def call(images, time=None, save_results=False):
+            return images          # flagged in memory, in the order given
+
+    saved = []
+    monkeypatch.setattr(P, 'atomic_save', lambda model, path, header_updates=None: saved.append(path))
+    snowblind = type('S', (), {'PersistenceFlagStep': Step})
+    out = P._run_one_detector('nrcalong', ['a.fits', 'b.fits', 'c.fits'], Model, list,
+                              snowblind, hold=['b.fits'])
+    assert out == saved == ['a.fits', 'c.fits']

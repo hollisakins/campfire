@@ -47,6 +47,8 @@ import os
 import tarfile
 from datetime import datetime, timezone
 
+from campfire_layout import LayoutError, is_compressed_key, parse_key
+
 from .cite import release_citation
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
 from .dr_draft import program_tables, public_programs, shutter_rows
@@ -134,6 +136,21 @@ def download_base() -> str:
     return (os.environ.get('CAMPFIRE_DR_DOWNLOAD_BASE') or DOWNLOAD_BASE).rstrip('/')
 
 
+def _stored_gzipped(key: str) -> bool:
+    """True when the frozen hash of *key* is not the hash of its download: a
+    file the layout stores gzipped (a mosaic). A file that is a ``.gz`` itself
+    (a gzipped reference catalog) is stored as frozen. A ``.gz`` key the
+    layout does not know is taken as gzipped: its frozen hash is never
+    offered as a checksum."""
+    if not key.endswith('.gz'):
+        return False
+    try:
+        parse_key(key)
+    except (LayoutError, ValueError):
+        return True
+    return is_compressed_key(key)
+
+
 def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     """The file list a reader gets, from the manifest's export rows: each
     file's path within the release, its address, and the size and sha256 of
@@ -142,7 +159,8 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     A stamped FITS downloads as its stamped copy (``stamped_hash``). A mosaic
     is stored gzipped while its frozen hash is of the uncompressed image, so
     its download checksum is the one the byte pass recorded
-    (``delivered_hash``), or empty. A file whose copy is not made yet has
+    (``delivered_hash``), or empty; a file that is itself a ``.gz`` (a gzipped
+    reference catalog) downloads as frozen. A file whose copy is not made yet has
     neither address nor checksum.
 
     Each row also names its instrument (from its component: ``nirspec``, or
@@ -154,7 +172,7 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     for r in rows:
         key = r.get('storage_key') or ''
         stamped = r.get('byte_state') == 'stamped'
-        compressed = key.endswith('.gz')
+        compressed = _stored_gzipped(key)
         archived = r.get('byte_state') in ('copied', 'stamped')      # before the copy exists, nothing downloads
         sha = r.get('delivered_hash') or (r.get('stamped_hash') if stamped else
                                           r.get('content_hash') if archived and not compressed else None)

@@ -10,6 +10,7 @@ import { resolveFieldCutoutSourceResult, sourceMatchesDatasetVersion } from '@/l
 import { renderDisplayCutoutPng } from '@/lib/cutout/display';
 import { getAssetVersions } from '@/lib/asset-version';
 import { localizeUrl } from '@/lib/host-aliases';
+import { drPagesMode } from '@/lib/dr-pages';
 import { cutoutStoreFor, cutoutStoreHas, snapFov, storeCutoutInBackground, storeSizeFor } from '@/lib/cutout/store';
 import { catalogIsPublic, publicProgramSlugs } from '@/lib/server/public-programs';
 
@@ -87,12 +88,14 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const targetId = params.get('target_id');
 
-  // A cutout at a position (`field`, `ra`, `dec`): what a release page asks
-  // for. It names no catalog row, so it needs no account: the map imagery is
-  // public, and only a field's public imagery is rendered this way.
+  // A cutout at a position (`field`, `ra`, `dec`): what a release or
+  // snapshot page asks for. It names no catalog row, and only a field's
+  // public imagery is rendered this way, so it needs no account once the
+  // release pages are public (NEXT_PUBLIC_DR_PAGES); until then, as for any
+  // other cutout, the visitor signs in.
   const at = targetId ? null : positionOf(params);
   const identity = await getRequestIdentity();
-  if (!at && !identity.user) {
+  if (!identity.user && (!at || drPagesMode() !== 'public')) {
     return new Response(TRANSPARENT_GIF, {
       status: 401,
       headers: { 'Content-Type': 'image/gif' },
@@ -152,11 +155,18 @@ export async function GET(request: NextRequest) {
     // FitsGL path: render from the field's FITS pyramid when one is deployed
     // (RLS scopes draft-backed datasets to admins). Falls through to the
     // legacy PNG tiles on any render failure while both stacks coexist.
-    const [{ source: fitsglSrc, failed: fitsglUnresolved }, versions, publicSlugs] = await Promise.all([
+    const [{ source: fitsglSrc, failed: fitsglUnresolved, withheld }, versions, publicSlugs] = await Promise.all([
       resolveFieldCutoutSourceResult(supabase, obj.field, at ? { requirePublic: true } : {}),
       getAssetVersions(),
       publicProgramSlugs(),
     ]);
+
+    // A position shows public imagery only. A field whose pyramid is held
+    // back (it is backed by unpublished mosaics) has no cutout here: the
+    // legacy tiles below are not a stand-in for it.
+    if (at && withheld) {
+      return new Response(TRANSPARENT_GIF, { status: 404, headers: { 'Content-Type': 'image/gif' } });
+    }
 
     // Store lookup: only renders from public imagery OF A PUBLIC TARGET are
     // stored or served from the store. A draft-backed dataset stays a

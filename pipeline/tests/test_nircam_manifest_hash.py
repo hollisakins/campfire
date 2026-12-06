@@ -77,3 +77,43 @@ def test_defaults_dict_matches_subtract_background_fields():
         if key in ('ring_downsample', 'bg_guard'):
             continue
         assert dc_default == default, key
+
+
+def test_drizzle_weighting_and_dq_bits_change_the_hash():
+    # the resample step reads both; a mosaic drizzled with other weights or
+    # other DQ bits has other pixels, and its tile was not marked stale
+    base = _h({})
+    assert _h({'weight_type': 'exptime'}) != base
+    assert _h({'good_bits': '~DO_NOT_USE+NON_SCIENCE'}) != base
+    # spelled out at their defaults, the hash is the one existing manifests hold
+    assert _h({'weight_type': 'ivm', 'good_bits': '~DO_NOT_USE'}) == base
+
+
+def test_every_resample_key_is_hashed_or_listed_as_not_changing_pixels():
+    import re
+    from pathlib import Path
+
+    from campfire_pipeline.config import _load_package_defaults
+    from campfire_pipeline.imaging import manifest as M
+    from campfire_pipeline.nircam.steps import resample
+
+    hashed = ({'pixfrac', 'kernel', 'pixel_scale', 'background_subtract', 'wht_aware'}
+              | set(M.BKGSUB_PIXEL_DEFAULTS) | set(M.RESAMPLE_DRIZZLE_DEFAULTS))
+    assert not hashed & set(M.RESAMPLE_NON_PIXEL_KEYS)
+    known = hashed | set(M.RESAMPLE_NON_PIXEL_KEYS)
+    config = _load_package_defaults()
+    for instrument in ('nircam', 'miri', 'romanwfi'):
+        assert set(config[instrument]['resample']) <= known, instrument
+    # ... and every key the step itself reads, whether or not a packaged
+    # section carries it
+    read = set(re.findall(r"(?:resample_cfg|step_config)\.get\(\s*'(\w+)'",
+                          Path(resample.__file__).read_text()))
+    assert read and read <= known, read - known
+    # each hashed key moves the hash
+    probe = {'pixfrac': 0.5, 'kernel': 'point', 'background_subtract': False,
+             'wht_aware': False, 'weight_type': 'exptime', 'good_bits': '0'}
+    for key, value in probe.items():
+        assert _h({key: value}) != _h({}), key
+    assert _resample_config_hash({}, '30mas') != _h({})
+    for key in M.RESAMPLE_NON_PIXEL_KEYS:
+        assert _h({key: 'x'}) == _h({}), key

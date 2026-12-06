@@ -335,6 +335,26 @@ export async function releaseFrontUrls(
 }
 
 /**
+ * Delivery-front urls for files of the archive's public pool, by key
+ * (`public/<sha256>/...`); null when the front is off or a mint failed. A
+ * release names its files by their public address, a redirect on the
+ * download host that a page's `fetch` cannot follow to the object store
+ * (the store sends no CORS header), so what a release page reads in the
+ * browser is minted here, as for a snapshot's archived copies.
+ */
+export async function publicFrontUrls(keys: readonly string[]): Promise<Map<string, string | null>> {
+  const members = new Map<string, ReleaseMember | null>();
+  for (const key of keys) {
+    const hash = /^public\/([0-9a-f]{64})\//.exec(key)?.[1];
+    members.set(key, hash ? {
+      storageKey: key, productType: '', component: '', programSlug: null, archiveKey: key,
+      contentHash: `sha256:${hash}`, sizeBytes: null, backend: 'osn', bucket: '',
+    } : null);
+  }
+  return releaseFrontUrls(members);
+}
+
+/**
  * Presigned download urls for archived members, keyed like the input map
  * (null for an unavailable member). The archive key is OSN-only in every
  * resolution path of lib/r2, so this never signs a live key.

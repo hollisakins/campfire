@@ -58,7 +58,8 @@ END $$;
 -- What an account counts in the seven catalog tables and the file list: in
 -- the snapshot (p_snapshot), or the reference. The reference is the frozen
 -- rows of the release counted as the table owner under the live tables' read
--- rules (policies.sql: select_spectra_by_access and its siblings), stated
+-- rules (policies.sql: select_spectra_by_access and its siblings; an object
+-- by the programs of its frozen spectra, evidence_programs), stated
 -- here on their own and fed with what the account's session answers for
 -- "not a share link", "the programs I may read" and "an admin". The frozen
 -- spectroscopy tables are admin-only, so no account's own read of them can
@@ -82,7 +83,7 @@ BEGIN
   v_slugs := ARRAY(SELECT jsonb_array_elements_text(
     pg_temp.zzz_as('authenticated', p_uid, 'SELECT to_jsonb(public.accessible_program_slugs())::text')::jsonb));
   c_spec := format('(NOT %L::boolean AND s.program_slug = ANY(%L::text[]) AND (s.deploy_status = ''published'' OR %L::boolean))', v_link, v_slugs, v_admin);
-  c_obj := format('(NOT %L::boolean AND o.programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
+  c_obj := format('(NOT %L::boolean AND o.evidence_programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
   c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.id = m.object_id AND %s))', v_link, c_obj);
   FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry'] LOOP
     q := CASE t
@@ -121,6 +122,7 @@ DECLARE
   vwr uuid := (SELECT id FROM auth.users WHERE email = 'viewer@campfire.dev');
   lnk uuid := (SELECT user_id FROM user_profiles WHERE is_link_account ORDER BY user_id LIMIT 1);
   priv text[]; got text; t text; n int; n_priv int; before text; describe jsonb; d jsonb; pg int;
+  lone_id integer; pub_slug text;
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   -- the proprietary programs frozen in DR-seed that user@ holds and viewer@ does not
@@ -147,6 +149,16 @@ BEGIN
     RAISE EXCEPTION 'anon can execute a snapshot function, or authenticated an internal one';
   END IF;
   RAISE NOTICE 'OK 1: admin only; a spectroscopy release with frozen rows only';
+
+  -- an object whose frozen spectra are all of programs viewer@ lacks, while
+  -- its live `programs` also named a public program (that program's spectra
+  -- of it were unpublished at the freeze, so none is frozen)
+  SELECT o.id INTO lone_id FROM dr_objects o WHERE o.tag = 'DR-seed' AND o.evidence_programs <@ priv ORDER BY o.id LIMIT 1;
+  SELECT p.slug INTO pub_slug FROM programs p WHERE p.is_public AND NOT (p.slug = ANY (priv)) ORDER BY p.slug LIMIT 1;
+  IF lone_id IS NULL OR pub_slug IS NULL THEN RAISE EXCEPTION 'the seed should freeze an object of proprietary programs alone'; END IF;
+  ALTER TABLE dr_objects DISABLE TRIGGER USER;
+  UPDATE dr_objects SET programs = programs || pub_slug WHERE tag = 'DR-seed' AND id = lone_id;
+  ALTER TABLE dr_objects ENABLE TRIGGER USER;
 
   -- 2. build
   got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
@@ -217,6 +229,13 @@ BEGIN
      OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.programs WHERE slug = ANY (%L)', priv)) <> '0'
      OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.lines l JOIN snap_dr_seed.spectra s ON s.id = l.spectrum_id WHERE s.program_slug = ANY (%L)', priv)) <> '0' THEN
     RAISE EXCEPTION 'the proprietary rows are not scoped to their members';
+  END IF;
+  -- an object is read by the programs of its frozen spectra, not by every
+  -- program its live row named
+  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE id = %s', lone_id)) <> '0'
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.catalog_matches WHERE object_id = %s', lone_id)) <> '0'
+     OR pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE id = %s', lone_id)) <> '1' THEN
+    RAISE EXCEPTION 'an object whose frozen spectra are all proprietary is read through a program with no frozen spectrum of it';
   END IF;
   IF pg_temp.zzz_as('authenticated', lnk, 'SELECT (SELECT count(*) FROM snap_dr_seed.objects) + (SELECT count(*) FROM snap_dr_seed.spectra) + (SELECT count(*) FROM snap_dr_seed.manifest) + (SELECT count(*) FROM snap_dr_seed.programs) + (SELECT count(*) FROM snap_dr_seed.observations)') <> '0' THEN
     RAISE EXCEPTION 'a share-link account reads the snapshot';

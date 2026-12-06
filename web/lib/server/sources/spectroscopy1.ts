@@ -2,7 +2,6 @@ import 'server-only';
 
 import { distanceReferenceOf, normalizeFilters, selectionNodes } from '@/lib/catalog-query/legacy';
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
-import { archivePool, PUBLIC_ROOT } from '@/lib/layout';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
 import { measurementSort } from '@/lib/actions/spectra-types';
 import type { ObjectLineFit, ObjectLineRecord } from '@/app/api/objects/lines/route';
@@ -15,6 +14,9 @@ import {
   type CatalogAdapter, type ListArgs, type ObjectPayload, type SidecarKind,
 } from './adapter';
 import { QueryRejection, type Row, type SchemaReader } from './reader';
+import { cdnFrontBase } from '@/lib/server/cdn-front';
+import { publicFrontUrls } from '@/lib/server/dr-files';
+import { publicPoolKey } from './bulk';
 import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
 
 /**
@@ -63,24 +65,37 @@ function fitsPathOf(s: Row, files: SpectrumFiles | undefined): string {
   return str(files?.fits?.path) ?? `nirspec/${str(s.observation) ?? ''}/${str(s.spectrum_name) ?? ''}_spec.fits`;
 }
 
-function sidecarUrls(files: SpectrumFiles | undefined): SpectrumSidecarUrls {
-  const url = (f: Row | undefined) => str(f?.url);
-  return {
-    front: true,
-    spectrum: url(files?.spectrum), spectrum_1d: url(files?.spectrum_1d), zfit: url(files?.zfit), lines: url(files?.lines),
-    has_spectrum: !!files?.spectrum, has_1d: !!files?.spectrum_1d, has_zfit: !!files?.zfit, has_lines: !!files?.lines,
+/**
+ * Where the browser reads each spectrum's JSON files: the delivery front
+ * (CORS-readable), minted from the public key behind each file's address.
+ * With the front off every read goes through the source's own routes.
+ */
+async function sidecarUrls(byPath: Map<string, SpectrumFiles | undefined>): Promise<Map<string, SpectrumSidecarUrls>> {
+  const front = cdnFrontBase() !== null;
+  const KINDS = ['spectrum', 'spectrum_1d', 'zfit', 'lines'] as const;
+  const keyOf = (f: Row | undefined) => publicKeyOf(str(f?.url));
+  const keys = front
+    ? [...byPath.values()].flatMap((files) => KINDS.map((k) => keyOf(files?.[k])).filter((k): k is string => k !== null))
+    : [];
+  const minted = keys.length > 0 ? await publicFrontUrls([...new Set(keys)]) : new Map<string, string | null>();
+  const url = (f: Row | undefined) => {
+    const key = front ? keyOf(f) : null;
+    return key ? minted.get(key) ?? null : null;
   };
+  const out = new Map<string, SpectrumSidecarUrls>();
+  for (const [path, files] of byPath) {
+    out.set(path, {
+      front,
+      spectrum: url(files?.spectrum), spectrum_1d: url(files?.spectrum_1d), zfit: url(files?.zfit), lines: url(files?.lines),
+      has_spectrum: !!files?.spectrum, has_1d: !!files?.spectrum_1d, has_zfit: !!files?.zfit, has_lines: !!files?.lines,
+    });
+  }
+  return out;
 }
 
 /** The object-store key behind a public file address (`<host>/public/<sha256>/...`), or null. */
 export function publicKeyOf(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const key = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
-    return archivePool(key) === PUBLIC_ROOT ? key : null;
-  } catch {
-    return null;
-  }
+  return url ? publicPoolKey(url) : null;
 }
 
 function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
@@ -382,14 +397,17 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       member_targets: memberTargets,
     };
 
-    const sidecars: Record<string, SpectrumSidecarUrls> = {};
+    const filesByPath = new Map(spectra.map((s) => {
+      const files = byName.get(String(s.spectrum_name));
+      return [fitsPathOf(s, files), files] as const;
+    }));
+    const sidecars: Record<string, SpectrumSidecarUrls> = Object.fromEntries(await sidecarUrls(filesByPath));
     const plottable: string[] = [];
     const downloadable: string[] = [];
     const downloads: Record<string, string> = {};
     for (const s of spectra) {
       const files = byName.get(String(s.spectrum_name));
       const path = fitsPathOf(s, files);
-      sidecars[path] = sidecarUrls(files);
       if (files?.spectrum || files?.spectrum_1d) plottable.push(path);
       const fits = str(files?.fits?.url);
       if (fits) {
@@ -425,7 +443,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     },
     async sidecars(fitsPath) {
       const files = await filesOfPath(fitsPath);
-      return files ? sidecarUrls(files) : null;
+      return files ? (await sidecarUrls(new Map([[fitsPath, files]]))).get(fitsPath) ?? null : null;
     },
     async sidecarKey(fitsPath, kind) {
       const files = await filesOfPath(fitsPath);

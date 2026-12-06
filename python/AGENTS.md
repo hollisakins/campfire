@@ -117,7 +117,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   `public/` is served signed out: only the byte pass writes there, only a file
   public at the freeze (`dr_member_pool`; `dr_bytes_mark` refuses anything
   else), and a public file's copy is nowhere else. Never write under `public/`
-  from another path, and never move a file out of it.
+  from another path, and never move a file out of it. A member that is not
+  public at its freeze never points into `public/`, even when an earlier
+  release left the same bytes there: the byte pass makes it a private copy.
 - A mosaic manifest is never uploaded on its own hash (its timestamp changes on
   every rebuild): `deploy/nircam.py::_manifests_to_send` holds the rule. For
   the same reason it never decides whether a release changed. A field is

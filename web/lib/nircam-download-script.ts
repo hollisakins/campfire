@@ -381,7 +381,7 @@ failed=0
 
 # fetch <url> <path under OUT_DIR>
 fetch() {
-  local url="$1" out="$OUT_DIR/$2" try=0
+  local url="$1" out="$OUT_DIR/$2" try=0 code rc
   n=$((n + 1))
   if [ -f "$out" ]; then
     echo "[$n/$TOTAL] have $2"
@@ -391,7 +391,17 @@ fetch() {
   while [ "$try" -lt "$ATTEMPTS" ]; do
     try=$((try + 1))
     echo "[$n/$TOTAL] $2"
-    if curl -fL --retry 3 -C - -o "$out.part" "$url"; then
+    code=$(curl -fL --retry 3 -C - -o "$out.part" -w '%{http_code}' "$url")
+    rc=$?
+    # 416: the store refused the resume. The partial file is as long as the
+    # file or longer, so it may be an older copy; curl reports that as
+    # success or as an error depending on its version. Either way it cannot
+    # be trusted or resumed: fetch the file again from the beginning.
+    if [ "$code" = "416" ]; then
+      rm -f "$out.part"
+      continue
+    fi
+    if [ "$rc" -eq 0 ]; then
       mv "$out.part" "$out"
       return 0
     fi

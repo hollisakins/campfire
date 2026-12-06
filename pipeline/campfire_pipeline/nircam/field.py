@@ -897,7 +897,7 @@ class Field:
 
     def prepare_flags(self, filter_name, status=None, overwrite=False,
                       exclude_not_aligned=False, fuse_spike=False,
-                      wcs_maps=None, reset=()):
+                      wcs_maps=None, reset=(), keep_spike_setting=False):
         """Bring a filter's combine flag files up to date; return the admitted
         canonical exposure paths.
 
@@ -931,6 +931,11 @@ class Field:
         ``reset`` names exposures (basenames) whose flag files are reset even
         though they look current: the combine phase passes the ones whose
         bad_pixel / outlier config hashes no longer match the config.
+
+        With ``keep_spike_setting`` an existing flag file keeps the spike-mask
+        setting it was made with, whatever ``fuse_spike`` says: a standalone
+        resample runs no step that could derive the flags again, so it must
+        not reset them (it checks the setting itself and refuses a change).
         """
         from campfire_pipeline.nircam import flags as _flags
 
@@ -944,7 +949,12 @@ class Field:
         wanted = set()
         for src in canon:
             wanted.add(os.path.basename(_flags.flag_path(work_dir, src)))
-            _flags.ensure(work_dir, src, fuse_spike=fuse_spike,
+            fuse = fuse_spike
+            if keep_spike_setting:
+                made = _flags.read_header(work_dir, src)
+                if made is not None:
+                    fuse = bool(made.get('SPKFUSED', False))
+            _flags.ensure(work_dir, src, fuse_spike=fuse,
                           overwrite=overwrite or os.path.basename(src) in reset,
                           wcs_map=(wcs_maps or {}).get(os.path.basename(src)))
         for name in os.listdir(work_dir):

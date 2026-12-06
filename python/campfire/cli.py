@@ -2314,7 +2314,7 @@ def _dr_osn_s3(config, *, max_pool_connections: int = 10):
 @click.argument("tag")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
 @click.option("--keep-exports", is_flag=True,
-              help="Leave the files under dr/TAG/exports/ and dr/TAG/page/")
+              help="Leave the files under dr/TAG/ (exports, page figures, bundle, snapshot dump)")
 @click.option("--keep-archive", is_flag=True,
               help="Leave the archive objects only this release references (they become collectable by `campfire archive gc`)")
 @click.option("--local", is_flag=True, help="Against local Supabase")
@@ -2326,7 +2326,8 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
     the archive objects only this release references (its byte-pass copies,
     its stamped FITS, the copies the deploy gate retained for its members;
     bytes deleted, registry rows marked collected), then the frozen rows,
-    then the export and page files under dr/TAG/. The archive and the files
+    then the files under dr/TAG/ (exports, page figures, the bundle and the
+    snapshot dump). The archive and the files
     live on the OSN data bucket, so those steps need OSN credentials
     (CAMPFIRE_S3_OSN_* or [r2_osn] in deploy.toml); --keep-archive and
     --keep-exports skip them. With --local nothing in the bucket is touched:
@@ -2390,22 +2391,34 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
     deleted = result.get('deleted') or {}
     parts = [f"{int(v):,} {k}" for k, v in deleted.items() if v]
     click.echo(f"Purged {tag} (was {result.get('state_before')}): " + (' · '.join(parts) or 'no rows'))
-    if s3 is not None:
+    if s3 is not None and not keep_exports:
         # only after the purge succeeded: a refused purge (published tag) keeps its files
-        from campfire.deploy.tiles import delete_r2_prefix
-        try:
-            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/exports/")
-        except Exception as e:  # noqa: BLE001
-            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/exports/ failed: {e}")
+        failed = _purge_release_files(s3, bucket, tag, say=click.echo)
+        if failed:
+            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/{failed[0]}/ failed: {failed[1]}\n"
+                       f"  Run the purge again to finish.")
             sys.exit(1)
-        click.echo(f"  deleted {n:,} export file(s) under dr/{tag}/exports/")
+
+
+# What a release keeps under dr/<tag>/ beside the archive: its export files,
+# the figures of its page, its bundle with the standalone tables, and the dump
+# of its snapshot (which holds proprietary rows: it must not outlive the tag).
+_RELEASE_FILE_AREAS = (('exports', 'export file(s)'), ('page', 'page file(s)'),
+                       ('bundle', 'bundle file(s)'), ('snapshot', 'snapshot file(s)'))
+
+
+def _purge_release_files(s3, bucket, tag, *, say):
+    """Delete every file a purged release left under ``dr/<tag>/``. Returns
+    None, or ``(area, error)`` for the first area that could not be deleted."""
+    from campfire.deploy.tiles import delete_r2_prefix
+    for area, noun in _RELEASE_FILE_AREAS:
         try:
-            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/page/")
+            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/{area}/")
         except Exception as e:  # noqa: BLE001
-            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/page/ failed: {e}")
-            sys.exit(1)
-        if n:
-            click.echo(f"  deleted {n:,} page file(s) under dr/{tag}/page/")
+            return area, e
+        if n or area == 'exports':
+            say(f"  deleted {n:,} {noun} under dr/{tag}/{area}/")
+    return None
 
 
 @dr_group.command(name="export")
@@ -2942,6 +2955,10 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     except Exception as e:  # noqa: BLE001
         click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
         sys.exit(1)
+    # The bundle built above was needed before publication (the database index
+    # is loaded from it) and says "not published, no DOI". Build it again now:
+    # release.json and the citation files carry the publication date and the DOI.
+    _release_bundle_step(sb, s3, bucket, tag)
     click.echo(format_release({**scope, **row}))
 
 
@@ -3281,6 +3298,15 @@ def dr_publish(tag, doi, known_issues, yes, as_json, local):
         click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}", err=as_json)
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
+    # the bundle carries the publication date and the DOI (release.json, the
+    # citation files): build it again now that the release has them
+    say = (lambda m: click.echo(m, err=True)) if as_json else click.echo
+    s3, bucket = _dr_osn_s3(config)
+    if s3 is None:
+        say(f"  (the release bundle was not rebuilt: no OSN credentials. `campfire dr bundle {tag}` "
+            f"puts the publication date and the DOI in it)")
+    else:
+        _release_bundle_step(sb, s3, bucket, tag, say=say)
     _dr_hint(sb, tag, (lambda m: click.echo(m, err=True)) if as_json else click.echo)
 
 

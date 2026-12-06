@@ -508,7 +508,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   sort: `${sortColumn}_${sortDirection}`,
                   pageStart: pageIndex * ps,
                   total,
-                });
+                }, source.key);
               }}
             >
               {row.original.target_id}
@@ -550,7 +550,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                 sort: `${sortColumn}_${sortDirection}`,
                 pageStart: pageIndex * ps,
                 total,
-              })}
+              }, source.key)}
               className="text-sm font-mono text-primary hover:underline"
               title={fitsPath}
             >
@@ -1127,7 +1127,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                   sort: `${sortColumn}_${sortDirection}`,
                   pageStart: pageIndex * ps,
                   total,
-                });
+                }, source.key);
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-primary hover:bg-primary-hover text-on-primary transition-colors"
               title="Streamlined fullscreen view for rapid quality inspection. Auto-filters to uninspected objects and supports keyboard shortcuts for efficient review."

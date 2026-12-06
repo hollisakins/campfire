@@ -4552,6 +4552,14 @@ BEGIN
       RETURN format('(%s)::double precision', p_v #>> '{}');
     WHEN 'int', 'bits' THEN
       IF t <> 'number' OR (p_v #>> '{}') !~ '^-?[0-9]+$' THEN RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: expected an integer, got %s', p_v); END IF;
+      -- a value past 32 bits is a bigint (a file size over 2 GB in a
+      -- release's files table); every 'int' column compares with either
+      IF abs((p_v #>> '{}')::numeric) > 2147483647 THEN
+        IF abs((p_v #>> '{}')::numeric) > 9223372036854775807 THEN
+          RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: integer out of range: %s', p_v);
+        END IF;
+        RETURN format('(%s)::bigint', p_v #>> '{}');
+      END IF;
       RETURN format('(%s)::integer', p_v #>> '{}');
     WHEN 'text' THEN
       IF t <> 'string' THEN RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: expected a string, got %s', t); END IF;
@@ -4586,6 +4594,10 @@ BEGIN
   FOR e IN SELECT jsonb_array_elements(p_v) LOOP
     parts := array_append(parts, public.catalog_query_literal(e, p_elem_type));
   END LOOP;
+  -- (an integer array holding a value past 32 bits is a bigint array)
+  IF p_elem_type IN ('int', 'bits') AND EXISTS (SELECT 1 FROM unnest(parts) x WHERE x LIKE '%::bigint') THEN
+    RETURN format('ARRAY[%s]::bigint[]', array_to_string(parts, ', '));
+  END IF;
   RETURN format('ARRAY[%s]::%s[]', array_to_string(parts, ', '),
                 CASE p_elem_type WHEN 'num' THEN 'double precision' WHEN 'int' THEN 'integer' WHEN 'bits' THEN 'integer'
                                  WHEN 'text' THEN 'text' WHEN 'bool' THEN 'boolean' WHEN 'ts' THEN 'timestamptz' END);
@@ -14165,8 +14177,10 @@ BEGIN
     SELECT so.* FROM storage_objects so
     WHERE so.root = 'archive' AND so.status = 'archived'
       AND so.content_hash = pg.content_hash AND so.archived_from_key = pg.storage_key
-    -- the copy already in the member's pool first; a public member is copied
-    -- there from a private copy, a private member may point at a public one
+    -- the copy already in the member's pool first; one in the other pool is
+    -- the source the pass copies from (a public member from a private copy,
+    -- and a member no longer public from a public one: dr_bytes_mark takes a
+    -- member's copy in its own pool only)
     ORDER BY (so.storage_key LIKE pg.pool || '/%') DESC, so.id
     LIMIT 1
   ) ret ON true
@@ -15703,7 +15717,7 @@ BEGIN
       EXECUTE format('CREATE INDEX ON %I.%I (%I)', i.schema_name, v_table, v_col);
     END LOOP;
     IF v_table = 'objects' THEN
-      EXECUTE format('CREATE INDEX ON %I.objects USING gin (programs)', i.schema_name);
+      EXECUTE format('CREATE INDEX ON %I.objects USING gin (evidence_programs)', i.schema_name);
     END IF;
   END LOOP;
 
@@ -15714,7 +15728,13 @@ BEGIN
     SELECT * FROM (VALUES
       ('spectra',   format('%s AND program_slug = ANY(%s::text[]) AND (deploy_status = ''published'' OR %s)', c_member, c_slugs, c_admin)),
       ('targets',   format('%s AND program_slug = ANY(%s::text[]) AND (has_published_spectrum OR %s)', c_member, c_slugs, c_admin)),
-      ('objects',   format('%s AND programs && %s AND (has_published_spectrum OR %s)', c_member, c_slugs, c_admin)),
+      -- the live rule tests `programs`; here it is the programs of the object's
+      -- FROZEN spectra (evidence_programs). The live column also names a
+      -- program whose spectra of the object were all unpublished at the
+      -- freeze, none of which is in the snapshot: an account holding only
+      -- that program would read an object whose every frozen spectrum is
+      -- another program's.
+      ('objects',   format('%s AND evidence_programs && %s AND (has_published_spectrum OR %s)', c_member, c_slugs, c_admin)),
       ('manifest',  format('%s AND (program_slug IS NULL OR program_slug = ANY(%s::text[]))', c_member, c_slugs)),
       ('line_fits', format('EXISTS (SELECT 1 FROM %I.spectra s WHERE s.id = line_fits.spectrum_id)', i.schema_name)),
       ('lines',     format('EXISTS (SELECT 1 FROM %I.spectra s WHERE s.id = lines.spectrum_id)', i.schema_name)),
@@ -16044,6 +16064,10 @@ AS $$
     JOIN pg_namespace ns ON ns.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
     WHERE ns.nspname = p_schema AND p_schema ~ '^(rel|snap)_[a-z0-9_]+$' AND c.relkind = 'r'
+      -- only a schema the registry lists as readable: any signed-in account
+      -- can call this, and an unpublished or withdrawn release's schema must
+      -- not answer with its tables
+      AND public.dr_query_schema_listed(p_schema)
       AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype, 'double precision'::regtype,
                          'real'::regtype, 'numeric'::regtype, 'boolean'::regtype, 'timestamptz'::regtype,
                          'text'::regtype, 'text[]'::regtype)
@@ -16077,7 +16101,9 @@ RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT CASE (SELECT i.data_model FROM dr_index_schemas i WHERE i.schema_name = p_schema)
+  -- (a schema that is not readable answers as an unknown one: {})
+  SELECT CASE (SELECT i.data_model FROM dr_index_schemas i JOIN dr_releases r ON r.tag = i.tag
+               WHERE i.schema_name = p_schema AND i.state = 'sealed' AND r.state IN ('published', 'retired'))
     WHEN 'spectroscopy/1' THEN $j${
       "objects": {
         "spectra":    "{T:spectra} {c} WHERE {c}.object_id = {p}.object_id",
@@ -17008,7 +17034,10 @@ BEGIN
              m.archive_key, m.byte_state, m.stamped_hash, m.content_hash, m.science_hash,
              ds.id AS spectrum_db_id, ds.science_hash AS frozen_science_hash, ds.file_hash AS frozen_file_hash,
              CASE WHEN v_sha IS NOT NULL AND m.stamped_hash = v_sha THEN 'stamped'
-                  WHEN v_sha IS NOT NULL AND (m.content_hash = v_sha OR ds.file_hash = v_sha) THEN 'file'
+                  -- delivered_hash: the bytes as a release serves them (a
+                  -- mosaic is stored gzipped; its content_hash is of the
+                  -- image inside), which is what a reader of download.sh hashes
+                  WHEN v_sha IS NOT NULL AND (m.content_hash = v_sha OR m.delivered_hash = v_sha OR ds.file_hash = v_sha) THEN 'file'
                   ELSE 'science' END AS match
         FROM visible v
         JOIN dr_manifest m ON m.tag = v.tag
@@ -17017,7 +17046,7 @@ BEGIN
         -- bytes, matched by their own manifest hashes (local Codex)
         LEFT JOIN dr_spectra ds ON ds.tag = m.tag AND ds.spectrum_id = m.spectrum_id
                                 AND m.product_type = 'nirspec_spec'
-       WHERE ((v_sha IS NOT NULL AND (m.stamped_hash = v_sha OR m.content_hash = v_sha OR ds.file_hash = v_sha))
+       WHERE ((v_sha IS NOT NULL AND (m.stamped_hash = v_sha OR m.content_hash = v_sha OR m.delivered_hash = v_sha OR ds.file_hash = v_sha))
               OR (v_sci IS NOT NULL AND (m.science_hash = v_sci OR ds.science_hash = v_sci)))
          AND (m.program_slug IS NULL OR m.program_slug = ANY (p_program_slugs))
     )

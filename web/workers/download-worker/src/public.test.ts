@@ -32,6 +32,14 @@ describe('public pool', () => {
     expect(res.headers.get('Location')).toBe(`http://localhost:3000/api/dr/file/public/${HEX}/products/a.json`);
   });
 
+  it('sends a request on an alias hostname to the portal alias', async () => {
+    const env = { ...ENV, PUBLIC_FILE_ORIGIN_ALIASES: 'campfire-download.hollisakins.com=https://campfire.hollisakins.com/' };
+    const path = `/public/${HEX}/products/a.json`;
+    const onAlias = await worker.fetch(new Request(`https://campfire-download.hollisakins.com${path}`), env);
+    expect(onAlias.headers.get('Location')).toBe(`https://campfire.hollisakins.com/api/dr/file${path}`);
+    expect((await worker.fetch(get(path), env)).headers.get('Location')).toBe(`https://campfire-jwst.org/api/dr/file${path}`);
+  });
+
   it('answers nothing but a well-formed public key', async () => {
     for (const path of [
       `/public/${HEX}`,                                    // no file

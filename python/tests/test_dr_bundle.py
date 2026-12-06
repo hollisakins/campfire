@@ -278,6 +278,11 @@ def test_the_file_list_gives_each_file_a_path_an_address_and_the_checksum_it_dow
     recorded = B.file_rows([{**rows[0], 'storage_key': 'data/products/nircam/cosmos/f444w/m_sci.fits.gz',
                              'delivered_hash': 'sha256:' + 'e' * 64, 'delivered_size_bytes': 4}])[0]
     assert recorded['sha256'] == 'e' * 64 and recorded['size_bytes'] == 4
+    # a file that is itself a .gz (a gzipped reference catalog) is stored as frozen: its frozen hash is the download's
+    cat = B.file_rows([{'storage_key': 'data/products/nircam/cosmos/astrom_cat_0123456789ab_ref.fits.gz', 'component': 'nircam/cosmos',
+                        'product_type': 'nircam_align_catalog', 'content_hash': 'sha256:' + 'f' * 64, 'size_bytes': 7,
+                        'byte_state': 'copied', 'archive_key': 'public/' + 'f' * 64 + '/products/nircam/cosmos/astrom_cat_0123456789ab_ref.fits.gz'}])[0]
+    assert cat['sha256'] == 'f' * 64 and cat['size_bytes'] == 7
 
 
 def test_download_sh_fetches_verifies_resumes_and_takes_a_subset(tmp_path, monkeypatch):

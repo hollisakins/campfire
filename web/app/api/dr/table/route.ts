@@ -13,7 +13,10 @@ export const runtime = 'nodejs';
  * name asked for; `manifest` is the file list's stream name. */
 const TABLE_NAME: Record<string, string> = {
   objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines', photometry: 'photometry', photometry_bands: 'photometry_bands', photometry_pz: 'photometry_pz',
-  programs: 'programs', observations: 'observations', shutters: 'shutters', files: 'files', manifest: 'files',
+  programs: 'programs', observations: 'observations', pointings: 'pointings', shutters: 'shutters',
+  // an imaging field release
+  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs',
+  files: 'files', manifest: 'files',
 };
 
 /**

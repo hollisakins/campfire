@@ -8,10 +8,12 @@ same key shape: ``public/<sha256>/<relpath>`` for a file public at the freeze
 (the only prefix served signed out, where a public release's file list
 points) and ``archive/<sha256>/<relpath>`` for everything else.
 ``dr_bytes_pending`` names each member's pool and ``dr_bytes_mark`` enforces
-it. A file that became public since an earlier release archived it is copied
-into the public pool byte for byte (a stamped FITS keeps its stamp); a
-proprietary member may point at a copy already in the public pool. Below,
-``archive/`` stands for the member's pool:
+it. A copy another release left in the other pool is copied into the
+member's own, byte for byte (a stamped FITS keeps its stamp): a file that
+became public is copied into the public pool, and a proprietary member never
+points into it (a file public at an earlier freeze and not at this one gets
+a private copy, so the public one can go when the release that put it there
+is purged). Below, ``archive/`` stands for the member's pool:
 
 * **NIRSpec FITS finals** (``nirspec_spec``, ``nirspec_lines``) are downloaded,
   verified against the frozen content hash, stamped (``CMPFRDR = '<tag>'`` in
@@ -39,7 +41,10 @@ proprietary member may point at a copy already in the public pool. Below,
   hash and archive key name the uncompressed image. The mosaic's is taken in
   the read that verifies it; for an object already archived it is the one a
   published release recorded, or the object is read once. The release's file
-  list publishes these.
+  list publishes these. A file that is itself a ``.gz`` (a gzipped reference
+  catalog, kept as it is) downloads as its frozen bytes: its frozen hash is
+  recorded, with no extra read (``dr_bytes_mark`` wants one for every
+  ``.gz`` key).
 * **Reuse (D-P4-2)**: a FITS another release already stamped from the same
   science is reused (the first release to archive a file owns its stamp; two
   passes racing on the same file may each stamp their own copy, which costs one
@@ -71,7 +76,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional
 
-from campfire_layout import ARCHIVE_ROOT, PUBLIC_ROOT, LayoutError, archive_key, archive_pool, parse_key, repool_key
+from campfire_layout import ARCHIVE_ROOT, LayoutError, archive_key, archive_pool, parse_key, repool_key
 
 from campfire.transient import retry_transient
 
@@ -330,6 +335,11 @@ def _delivered(row: dict, s3, bucket: str, target: str, *, stored: Optional[byte
     hash another published release recorded for the same object is taken
     (``known_delivered_hash``), or the object is read once."""
     if not _stored_compressed(row['storage_key']):
+        if str(row.get('storage_key') or '').endswith('.gz'):
+            # a file that is a .gz itself (not one the layout compresses for
+            # transport): it is stored as frozen, so its frozen hash is the
+            # hash of the download
+            return {'delivered_hash': row['content_hash'], 'delivered_size_bytes': row.get('size_bytes')}
         return {}
     if known is not None:
         return {'delivered_hash': known[0], 'delivered_size_bytes': known[1]}
@@ -410,10 +420,9 @@ def plan_action(row: dict) -> str:
         target = _copy_target(row)
     except LayoutError:
         return 'error'
-    if row.get('source_root') == 'archive' and (
-            row['source_key'] == target
-            # a proprietary member whose bytes are already in the public pool points there
-            or (_pool(row) == ARCHIVE_ROOT and row['source_key'] == repool_key(target, PUBLIC_ROOT))):
+    # a copy in the member's own pool is reused where it is; one in the other
+    # pool (a file that became public, or stopped being so) is copied across
+    if row.get('source_root') == 'archive' and row['source_key'] == target:
         return 'reuse-copy'
     return 'copy'
 
@@ -428,16 +437,16 @@ def _copy_target(row: dict) -> str:
     return archive_key(pk.product_type, pk.scope, pk.filename, content_hash=row['content_hash'], pool=_pool(row))
 
 
-def _into_public(s3, bucket: str, key: str) -> tuple[Optional[str], Optional[int], Optional[str]]:
-    """Copy the archive object *key* into the public pool, byte for byte:
-    ``(public key, size, None)``, or ``(None, None, what is wrong)``. An
+def _into_pool(s3, bucket: str, key: str, pool: str) -> tuple[Optional[str], Optional[int], Optional[str]]:
+    """Copy the archive object *key* into *pool*, byte for byte:
+    ``(its key there, size, None)``, or ``(None, None, what is wrong)``. An
     object already there with the same size is the same object (the key is
     the hash of its bytes)."""
     head = _head(s3, bucket, key)
     if head is None:
         return None, None, f'{key} is registered but missing from the bucket'
     size = int(head.get('ContentLength') or 0)
-    target = repool_key(key, PUBLIC_ROOT)
+    target = repool_key(key, pool)
     there = _head(s3, bucket, target)
     if there is not None:
         if int(there.get('ContentLength', -1)) != size:
@@ -491,10 +500,11 @@ def _process_member(row: dict, key: str, action: str, *, tag: str, s3, bucket: s
         problems = []
         for c in cands:
             problem = _check_existing(s3, bucket, c['archive_key'], c.get('size_bytes'))
-            if problem is None and _pool(row) == PUBLIC_ROOT and archive_pool(c['archive_key']) != PUBLIC_ROOT:
-                # stamped while proprietary, public now: the same bytes, copied
-                # into the public pool (the stamp of its first release stays)
-                target, size, problem = _into_public(s3, bucket, c['archive_key'])
+            if problem is None and archive_pool(c['archive_key']) != _pool(row):
+                # stamped in the other pool (proprietary then and public now,
+                # or the reverse): the same bytes, copied into the member's
+                # pool (the stamp of its first release stays)
+                target, size, problem = _into_pool(s3, bucket, c['archive_key'], _pool(row))
                 if problem is None:
                     return Outcome(key, 'stamped', 'reuse-stamp', archive_key=target, stamped_hash=c['stamped_hash'],
                                    delivered_hash=c['stamped_hash'], delivered_size_bytes=size,

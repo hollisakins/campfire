@@ -47,7 +47,8 @@ published to PyPI when that PR merges.
   - *Config hashes.* Each pixel-affecting step (detector1, jackknife, persistence, wisp,
     image2, edge, bkg, diag_striping, spike_mask, bad_pixel, outlier) writes a 12-character
     hash of its resolved config beside its step card (`CFH_<step>` next to `CFP_<step>`).
-    `plot` keys are excluded; everything else in the step's section counts
+    `plot` keys and outlier's `in_memory` are excluded; everything else in the step's
+    section counts
     (`config.step_config_hashes`, classification pinned by
     `tests/test_nircam_config_hash.py`). The astrometry steps (wcs_shift, jhat, align) keep
     their existing mechanisms (the WCS hash and the align card's catalog hash); resample
@@ -65,15 +66,24 @@ published to PyPI when that PR merges.
   - *`process` (without `--overwrite`) reprocesses* a mismatched exposure from its uncal
     file, so after a refused combine `cfpipe nircam process` redoes exactly what the config
     change touched. An exposure whose uncal is not on disk, or that carries no hashes, is
-    left as it is. `cfpipe nircam check` reports both groups per filter.
+    left as it is. `cfpipe nircam check` reports both groups per filter. A step that
+    works on a whole batch (NIRCam persistence; MIRI superbg, which takes the whole
+    filter whatever `--tiles` says) uses such an exposure as context and does not rewrite
+    it: rewritten, it would carry the current hash over pixels the later steps had
+    already changed, and pass the combine check.
   - *Within combine*, a spike mask from a different config is recomputed. The combine
     flag files (`nircam/flags.py`) record the bad_pixel / outlier config hash beside each
     stamp, and flags made under another config are reset so those steps run again. The
     per-detector bad-pixel masks carry the bad_pixel hash too and are rebuilt under a new
-    one (once for masks that predate it). A standalone `cfpipe nircam resample` does not
-    reset flag files (it would drop their outlier stamps without redoing outlier): it
-    refuses and points at `combine`, or resamples them as they are with
-    `--allow-config-mismatch`. A `--tiles` / `--epoch` run resets only the flag files of
+    one (once for masks that predate it). A spike mask or flags with no hash at all (made
+    before the hashes existed) are derived again once too, with or without
+    `--allow-unhashed`: these steps are the combine's own, and the manifest records the
+    current config for them. A standalone `cfpipe nircam resample` runs none of them, so
+    it does not reset flag files (it would drop their outlier stamps without redoing
+    outlier) and it checks what they left: the flags' hashes, the spike mask's, and the
+    spike-mask setting the flags were made with. It refuses and points at `combine`, or
+    resamples them as they are with `--allow-config-mismatch` (another config) or
+    `--allow-unhashed` (no hash). A `--tiles` / `--epoch` run resets only the flag files of
     its own exposures; the rest keep their stamps until the combine that covers them.
   - *Mixed CRDS contexts or `jwst` versions* among a combine's inputs are reported as a
     warning, never refused, and neither is part of the config hashes: whether a difference
@@ -83,7 +93,10 @@ published to PyPI when that PR merges.
     visit corrections records that filter's catalogs and `alignment.borrowed_from`. An
     epoch alias's manifest lists its own files and its epoch definition. Per input: the exposure identity the
     deploy uses (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE; `file_hash` stays SCI+DQ),
-    `program`, `cal_ver`, `crds_ctx`. Per
+    `program`, `cal_ver`, `crds_ctx`, and `detector` from the exposure's header (it was
+    read from a fixed place in the file name: `nrcalong.fits` for JWST, empty for Roman).
+    The resample `config_hash` now covers the drizzle's `weight_type` and `good_bits`
+    when they are set away from their defaults (no existing tile goes stale). Per
     mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
     `config` of the instrument and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
     it was drizzled onto), `software` versions, the `alignment` catalogs (name, sha256

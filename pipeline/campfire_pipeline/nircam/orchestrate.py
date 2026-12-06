@@ -231,6 +231,28 @@ def _reprocess_mismatched(field, filters, status, expected, tiles=None,
     return n_reprocess
 
 
+def _held_exposures(field, exposures, status, overwrite=False):
+    """The members of *exposures* an ensemble process step must leave as they
+    are: processed under another config, and not queued for reprocessing by
+    :func:`_reprocess_mismatched` (outside the run's tiles, or their source
+    file is not on disk).
+
+    An ensemble step works on a whole batch and rewrites every member, with
+    the current config's hash beside its stamp. Doing that to such an
+    exposure would redo one step on pixels the later steps already changed,
+    and erase the mismatch combine refuses it for. They stay in the batch as
+    context and are not written. Nothing is held under ``overwrite`` (every
+    step runs again from the first) or with no config hashes registered.
+    """
+    expected = cfp.config_hashes()
+    if overwrite or not expected:
+        return []
+    table = hashed_steps(field)
+    keys = list(table.process.values())
+    return [p for p in exposures
+            if _config_state(status, p, expected, keys, table)[0]]
+
+
 def _check_combine_config(field, filters, status, expected, tiles=None,
                           epoch=None, allow_unhashed=False,
                           allow_mismatch=False, exclude_not_aligned=False):
@@ -322,12 +344,15 @@ def _warn_mixed_calibration(calibration):
                 f"one {labels[card]}: {mix}. Combining them as they are.")
 
 
-def _stale_flags(field, filtname, expected, announce=True, tiles=None,
-                 epoch=None):
-    """Basenames of exposures whose combine flag files were made under another
-    bad_pixel / outlier config, so :meth:`Field.prepare_flags` resets them and
-    the ensemble steps run again under the current one. (The flag files record
-    each step's config hash beside its stamp, see ``nircam/flags.py``.)
+def _flag_config_state(field, filtname, expected, tiles=None, epoch=None):
+    """Compare the combine flag files of a filter with the current config.
+
+    Returns ``(mismatched, unhashed)``, two sets of exposure basenames: flag
+    files with a bad_pixel / outlier stamp made under another config (or made
+    with bad_pixel off and now it is on), and ones whose stamp carries no hash
+    at all (made before config hashes existed, or by a step driven directly),
+    so the config they were made under is unknown. (The flag files record each
+    step's config hash beside its stamp, see ``nircam/flags.py``.)
 
     Limited to the run's *tiles* / *epoch* subset, which is all the ensemble
     steps will rerun on. A flag file outside it keeps its stamps and its old
@@ -340,7 +365,7 @@ def _stale_flags(field, filtname, expected, announce=True, tiles=None,
     keys = [k for k in hashed_steps(field).combine.values()
             if k in _flags.FLAG_KEYS]
     flags_dir = field.filter_dir(filtname, work=True)
-    stale = set()
+    mismatched, unhashed = set(), set()
     for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
                                          epoch=epoch):
         hdr = _flags.read_header(flags_dir, path)
@@ -351,13 +376,122 @@ def _stale_flags(field, filtname, expected, announce=True, tiles=None,
         # past the step (outlier ran), so its flags are derived again.
         skipped_bpix = (expected.get('CFP_BPIX') and 'CFP_BPIX' not in hdr
                         and 'CFP_OUT' in hdr)
-        if skipped_bpix or any(k in hashes and hashes[k] != expected.get(k) for k in keys):
-            stale.add(os.path.basename(path))
-    if stale and announce:
-        log(f"combine: the bad_pixel / outlier flags of {len(stale)} "
+        name = os.path.basename(path)
+        if skipped_bpix or any(k in hashes and hashes[k] != expected.get(k)
+                               for k in keys):
+            mismatched.add(name)
+        elif any(k in hdr and k not in hashes for k in keys):
+            unhashed.add(name)
+    return mismatched, unhashed
+
+
+def _stale_flags(field, filtname, expected, announce=True, tiles=None,
+                 epoch=None):
+    """Basenames of exposures whose combine flag files do not reflect the
+    current bad_pixel / outlier config, so :meth:`Field.prepare_flags` resets
+    them and the ensemble steps run again under it: the ones made under
+    another config, and the ones whose stamps carry no hash (the config they
+    were made under is unknown, and the mosaic manifest must not record the
+    current one for them). See :func:`_flag_config_state`.
+    """
+    mismatched, unhashed = _flag_config_state(field, filtname, expected,
+                                              tiles=tiles, epoch=epoch)
+    if mismatched and announce:
+        log(f"combine: the bad_pixel / outlier flags of {len(mismatched)} "
             f"exposure(s) of {filtname} were made under a different config; "
             f"deriving them again")
-    return stale
+    if unhashed and announce:
+        log(f"combine: the bad_pixel / outlier flags of {len(unhashed)} "
+            f"exposure(s) of {filtname} carry no config hash (made before "
+            f"they existed); deriving them again")
+    return mismatched | unhashed
+
+
+def _check_resample_inputs(field, config, filtname, expected, status,
+                           tiles=None, epoch=None, allow_unhashed=False,
+                           allow_mismatch=False):
+    """Refuse a standalone resample whose inputs the combine steps before it
+    left under another config.
+
+    The full combine phase runs apply_mask, spike_mask, bad_pixel and outlier
+    first, each redoing what the current config changed. A standalone
+    resample runs none of them, yet writes a mosaic manifest recording the
+    current config, so it checks what they left instead:
+
+    * the bad_pixel / outlier flags (:func:`_flag_config_state`);
+    * the spike mask on the canonical exposure, when the config applies one:
+      its ``CFP_SPKE`` hash, or its absence;
+    * the spike-mask setting each flag file was made with (``SPKFUSED``):
+      the flags would be reset if it were brought to the current one.
+
+    A different config needs ``allow_mismatch``; a stamp with no config hash
+    (made before they existed) needs ``allow_unhashed``. Under an override the
+    inputs are resampled as they are: nothing is reset.
+    """
+    from campfire_pipeline.nircam import flags as _flags
+    mismatched, unhashed = _flag_config_state(field, filtname, expected,
+                                              tiles=tiles, epoch=epoch)
+    reasons_bad, reasons_none = [], []
+    if mismatched:
+        reasons_bad.append(
+            f"the bad_pixel / outlier flags of {len(mismatched)} exposure(s) "
+            f"were made under a different config")
+    if unhashed:
+        reasons_none.append(
+            f"the bad_pixel / outlier flags of {len(unhashed)} exposure(s) "
+            f"carry no config hash")
+
+    fuse = _spike_fuse(field, config)
+    want = expected.get('CFP_SPKE')
+    spike_keys = [k for k in hashed_steps(field).combine.values()
+                  if k not in _flags.FLAG_KEYS]
+    flags_dir = field.filter_dir(filtname, work=True)
+    n_setting = n_spike_bad = n_spike_none = 0
+    for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
+                                         epoch=epoch):
+        hdr = _flags.read_header(flags_dir, path)
+        if hdr is not None and bool(hdr.get('SPKFUSED', False)) != fuse:
+            n_setting += 1
+        if not (fuse and want and 'CFP_SPKE' in spike_keys):
+            continue
+        if not status.has(path, 'CFP_SPKE'):
+            n_spike_bad += 1          # the mask the config asks for was never made
+        elif status.hash(path, 'CFP_SPKE') is None:
+            n_spike_none += 1
+        elif status.hash(path, 'CFP_SPKE') != want:
+            n_spike_bad += 1
+    if n_setting:
+        reasons_bad.append(
+            f"the flags of {n_setting} exposure(s) were made with the spike "
+            f"mask {'off' if fuse else 'on'} and the config now has it "
+            f"{'on' if fuse else 'off'}")
+    if n_spike_bad:
+        reasons_bad.append(
+            f"the spike mask of {n_spike_bad} exposure(s) was made under a "
+            f"different config, or not at all")
+    if n_spike_none:
+        reasons_none.append(
+            f"the spike mask of {n_spike_none} exposure(s) carries no config "
+            f"hash")
+
+    problems = []
+    for reasons, allowed, option, what in (
+            (reasons_bad, allow_mismatch, '--allow-config-mismatch',
+             'resampling them as they are'),
+            (reasons_none, allow_unhashed, '--allow-unhashed',
+             'resampling them as they are')):
+        if not reasons:
+            continue
+        msg = f"{filtname}: " + '; '.join(reasons)
+        if allowed:
+            log(f"resample: WARNING — {msg}; {what} ({option})")
+        else:
+            problems.append(
+                f"{msg}. Run `cfpipe {_cli_name(field)} combine --field "
+                f"{field.name}` to redo those steps and resample, or pass "
+                f"{option} to resample them as they are.")
+    if problems:
+        raise ConfigMismatchError("resample: " + " ".join(problems))
 
 
 def _detector_sorted(paths):
@@ -614,8 +748,18 @@ def _run_persistence(field, config, filtname, n_processes, overwrite, status,
     # `cfpipe nircam persistence` invocations, interrupted runs).
     jk_cfg = get_nircam_step_config('jackknife', config, field)
     cfg['jackknife_enabled'] = bool(jk_cfg.get('enabled', True))
-    persistence_step(exposures, field, cfg, overwrite=overwrite, status=status)
-    status.mark_all(exposures, 'CFP_PERS')
+    # Exposures left under another config (see _held_exposures) stay in the
+    # batch, since an earlier exposure's saturation flags the ones after it,
+    # and are not rewritten.
+    hold = _held_exposures(field, exposures, status, overwrite=overwrite)
+    if hold:
+        if all(status.has(f, 'CFP_PERS') for f in exposures if f not in hold):
+            return
+        log(f"persistence: {len(hold)} exposure(s) of {filtname} were "
+            f"processed under a different config and are left as they are")
+    written = persistence_step(exposures, field, cfg, overwrite=overwrite,
+                               status=status, hold=hold)
+    status.mark_all(written if hold else exposures, 'CFP_PERS')
 
 
 def _run_per_exposure(step_name, field, config, filtname,
@@ -750,19 +894,24 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
         return
     pending, _ = _filter_pending('spike_mask', exposures, 'CFP_SPKE', status,
                                  overwrite)
-    # A spike mask computed under a different config is recomputed too.
+    # A spike mask computed under a different config is recomputed too, and
+    # one that carries no hash (made before they existed): the config it was
+    # made under is unknown, and the manifest records the current one.
     want = cfp.config_hashes().get('CFP_SPKE')
     pending_set = set(pending)
     restale = [f for f in exposures if f not in pending_set
-               and status.hash(f, 'CFP_SPKE') not in (None, want)]
+               and want is not None and status.hash(f, 'CFP_SPKE') != want]
     if restale:
         log(f"spike_mask: {len(restale)} exposure(s) for {filtname} carry a "
-            f"mask from a different config; recomputing")
+            f"mask from a different config (or with no config hash); "
+            f"recomputing")
     if not pending and not restale:
         return
     from campfire_pipeline.nircam.steps.spike_mask import spike_mask_filter
     spike_mask_filter(filtname, exposures, field, cfg, overwrite=overwrite,
                       status=status)
+    # every exposure was rewritten with a new stamp and hash
+    status.rescan(exposures)
     status.mark_all(exposures, 'CFP_SPKE')
 
 
@@ -2125,6 +2274,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
     expected = _activate_config_hashes(config, field)
+    check_status = status
     if step_name == 'resample':
         # A standalone resample writes mosaic manifests, so it honours the same
         # config check as the full combine phase.
@@ -2151,33 +2301,26 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         # current before it runs. ``--overwrite`` resets them only for
         # bad_pixel, the first step that writes them: a forced outlier or
         # resample redoes its own work on top of the earlier steps' flags.
-        if step_name in _COMBINE_WORK_STEPS:
-            reset = _stale_flags(field, filt, expected,
-                                 announce=step_name != 'resample',
-                                 tiles=tiles, epoch=epoch)
-            if step_name == 'resample' and reset:
-                # Resetting a flag file drops its bad_pixel / outlier flags,
-                # and a standalone resample does not run those steps again: it
-                # would drizzle only the exposures that kept their outlier
-                # stamp (or none). So it never resets here.
-                msg = (f"the bad_pixel / outlier flags of {len(reset)} "
-                       f"exposure(s) of {filt} were made under a different "
-                       f"config")
-                if not allow_config_mismatch:
-                    raise ConfigMismatchError(
-                        f"resample: {msg}. Run `cfpipe {_cli_name(field)} "
-                        f"combine --field {field.name}` to redo those steps "
-                        f"and resample, or "
-                        f"pass --allow-config-mismatch to resample them as "
-                        f"they are.")
-                log(f"resample: WARNING — {msg}; resampling them as they are "
-                    f"(--allow-config-mismatch)")
-                reset = set()
+        if step_name == 'resample':
+            # A standalone resample runs none of the combine steps before it,
+            # so it never resets a flag file (that would drop its outlier
+            # stamp and leave the exposure out of the mosaic) and it refuses
+            # inputs those steps left under another config.
+            _check_resample_inputs(field, config, filt, expected, check_status,
+                                   tiles=tiles, epoch=epoch,
+                                   allow_unhashed=allow_unhashed,
+                                   allow_mismatch=allow_config_mismatch)
+            field.prepare_flags(filt, status=status,
+                                exclude_not_aligned=exclude_not_aligned,
+                                fuse_spike=_spike_fuse(field, config),
+                                keep_spike_setting=True)
+        elif step_name in _COMBINE_WORK_STEPS:
             field.prepare_flags(filt, status=status,
                                 overwrite=overwrite and step_name == 'bad_pixel',
                                 exclude_not_aligned=exclude_not_aligned,
                                 fuse_spike=_spike_fuse(field, config),
-                                reset=reset)
+                                reset=_stale_flags(field, filt, expected,
+                                                   tiles=tiles, epoch=epoch))
         if step_name == 'resample':
             reduction_version = _resolve_reduction_version(config)
             _run_resample(field, config, filt, n_processes, overwrite,

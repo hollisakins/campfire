@@ -580,7 +580,13 @@ def mosaics_without_manifest(client, s3, bucket: str, field: str, *, page: int =
 
     A mosaic is matched to its manifest by what the manifest says it is (an
     epoch that is the full mosaic under another name has a manifest of its
-    own, so no file name says which is whose)."""
+    own, so no file name says which is whose).
+
+    Only a manifest the freeze will take counts (``dr_freeze_job``'s rule for
+    a field's products): on the data bucket, registered under a published
+    deployment of the field. One pushed without a deploy, or under a draft
+    deployment, would pass here and be left out of the release, and
+    ``mosaic_inputs`` would silently lack its mosaic."""
     import json as _json
 
     def paged(build):
@@ -595,14 +601,22 @@ def mosaics_without_manifest(client, s3, bucket: str, field: str, *, page: int =
 
     mosaics = paged(lambda: (client.table('mosaics').select('id,instrument,tile,filter,pixel_scale,epoch')
                              .eq('field', field).eq('deploy_status', 'published').eq('extension', 'sci').order('id')))
-    manifests = paged(lambda: (client.table('storage_objects').select('id,storage_key,product_type')
+    manifests = paged(lambda: (client.table('storage_objects')
+                               .select('id,storage_key,product_type,backend,bucket,deployment_id')
                                .eq('field', field).eq('root', 'live').eq('status', 'active')
                                .like('product_type', '%_mosaic_manifest').order('id')))
+    published = {d['id'] for d in paged(lambda: (client.table('deployments').select('id')
+                                                 .eq('field', field).eq('status', 'published').order('id')))}
+
+    def frozen_with_the_field(row) -> bool:
+        return (row.get('backend') == 'osn' and row.get('bucket') == 'data'
+                and row.get('deployment_id') is not None and row['deployment_id'] in published)
 
     def ident(instrument, tile, filt, scale, epoch):
         return (instrument or 'nircam', tile, filt, scale, epoch or None)
 
     schema_of: dict[tuple, int] = {}
+    undeployed: set[tuple] = set()      # a manifest exists, but not one the freeze takes
     for row in manifests:
         try:
             m = _json.loads(s3.get_object(Bucket=bucket, Key=row['storage_key'])['Body'].read())
@@ -610,6 +624,9 @@ def mosaics_without_manifest(client, s3, bucket: str, field: str, *, page: int =
             continue
         instrument = m.get('instrument') or str(row.get('product_type') or '').split('_', 1)[0]
         key = ident(instrument, m.get('tile'), m.get('filter'), m.get('pixel_scale'), m.get('epoch'))
+        if not frozen_with_the_field(row):
+            undeployed.add(key)
+            continue
         try:
             schema_of[key] = max(schema_of.get(key, 0), int(m.get('schema') or 1))
         except (TypeError, ValueError):
@@ -623,7 +640,9 @@ def mosaics_without_manifest(client, s3, bucket: str, field: str, *, page: int =
         have = schema_of.get(key)
         if have is None or have < MANIFEST_SCHEMA_MIN:
             out.append({'instrument': key[0], 'tile': key[1], 'filter': key[2], 'pixel_scale': key[3], 'epoch': key[4],
-                        'reason': 'no manifest' if have is None else f'manifest schema {have}'})
+                        'reason': (f'manifest schema {have}' if have is not None
+                                   else 'its manifest is not part of a published deploy' if key in undeployed
+                                   else 'no manifest')})
     return sorted(out, key=lambda r: tuple(str(r[k] or '') for k in ('instrument', 'filter', 'tile', 'pixel_scale', 'epoch')))
 
 

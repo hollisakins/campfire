@@ -352,9 +352,10 @@ def test_live_run_is_one_upload_pass(fake_field, remote_stubs, monkeypatch, caps
 
 @pytest.mark.parametrize('fails', [None, 'mosaic', 'manifest', 'partial-tree'])
 def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
-    # 'partial-tree': everything lands, but the cloud holds a filter this
-    # machine does not (a checkout with some of the field's filter directories)
-    cloud_only = {'f770w'} if fails == 'partial-tree' else set()
+    # 'partial-tree': everything lands, but the cloud holds a mosaic this
+    # machine does not (a checkout with every filter and some of the tiles)
+    cloud_only = ({'data/products/nircam/demo/f444w/mosaic_nircam_f444w_demo_30mas_t9_sci.fits.gz'}
+                  if fails == 'partial-tree' else set())
     if fails == 'partial-tree':
         fails = None
     import json
@@ -430,8 +431,8 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
     monkeypatch.setattr(nc, '_upsert_mosaics', lambda client, rows: len(rows))
     monkeypatch.setattr(reg, 'set_active_deployment', lambda client, keys, dep: repointed.extend(keys))
     kept_catalogs, catalog_types = [], []
-    monkeypatch.setattr(reg, 'cloud_mosaic_filters',
-                        lambda client, field, instrument: {m['path'].parent.name for m in fake_field.mosaics} | cloud_only)
+    monkeypatch.setattr(reg, 'cloud_mosaic_keys',
+                        lambda client, field, instrument: {m['storage_key'] for m in fake_field.mosaics} | cloud_only)
     monkeypatch.setattr(reg, 'supersede_unused_align_catalogs',
                         lambda client, field, keep, product_type: (
                             catalog_types.append(product_type), kept_catalogs.append(sorted(keep)), 0)[-1])
@@ -470,8 +471,8 @@ def test_manifests_follow_their_mosaics(fake_field, monkeypatch, capsys, fails):
     # catalog copies the field stopped using are dropped only by a whole-field
     # deploy in which everything landed
     if fails or cloud_only:
-        # ... and that carried every filter the cloud holds: a mosaic of a
-        # filter this machine lacks may still name the old copy
+        # ... and that carried every mosaic the cloud holds: one this
+        # machine lacks (another tile, epoch or filter) may still name the old copy
         assert kept_catalogs == []
     else:
         assert len(kept_catalogs) == 1 and len(kept_catalogs[0]) == 1
@@ -593,3 +594,42 @@ def test_unused_alignment_catalog_copies_are_superseded():
     assert supersede_unused_align_catalogs(client, 'demo', {rows[1]['storage_key']}) == 0
     assert supersede_unused_align_catalogs(client, 'demo', set(), product_type='miri_align_catalog') == 1
     assert rows[4]['status'] == 'superseded'
+
+
+def test_a_catalog_copy_an_unarchived_release_froze_stays_active():
+    """The byte pass reads a member from its live row; a superseded row is
+    no source, so a copy a frozen release has not archived yet is left alone
+    (and nothing is superseded when the server cannot say)."""
+    from campfire.deploy.registry import supersede_unused_align_catalogs
+    from .fakes import FakePostgrest
+
+    def rows():
+        return [{'id': i, 'storage_key': f'nircam/demo/astrom_cat_{c * 12}_gaia.fits', 'field': 'demo', 'root': 'live',
+                 'product_type': 'nircam_align_catalog', 'status': 'active', 'content_hash': f'sha256:{c * 64}'}
+                for i, c in enumerate('abc', start=1)]
+
+    held = rows()
+    client = FakePostgrest({'storage_objects': held},
+                           rpc_handlers={'retain_required_hashes': lambda p: [h for h in p['p_hashes'] if h == 'sha256:' + 'a' * 64]})
+    assert supersede_unused_align_catalogs(client, 'demo', {held[2]['storage_key']}) == 1
+    assert [r['status'] for r in held] == ['active', 'superseded', 'active']      # a: frozen, unarchived; c: in use
+
+    held = rows()
+    client = FakePostgrest({'storage_objects': held})
+    client.inject_error(RuntimeError('admin only'), rpc='retain_required_hashes')
+    assert supersede_unused_align_catalogs(client, 'demo', set()) == 0
+    assert {r['status'] for r in held} == {'active'}
+
+
+def test_the_clouds_mosaics_are_listed_by_key_without_the_revoked_ones():
+    from campfire.deploy.registry import cloud_mosaic_keys
+    from .fakes import FakePostgrest
+
+    def m(i, key, **kw):
+        return {'id': i, 'instrument': 'nircam', 'field': 'demo', 'file_path': key, 'deploy_status': 'published', **kw}
+
+    client = FakePostgrest({'mosaics': [
+        m(1, 'k/t1_sci'), m(2, 'k/t2_sci', deploy_status='draft'), m(3, 'k/t3_sci', deploy_status='revoked'),
+        m(4, 'k/t1_sci', epoch='ep01'),                       # an epoch alias: the same stored object
+        m(5, 'k/miri', instrument='miri'), m(6, 'k/other', field='other')]})
+    assert cloud_mosaic_keys(client, 'demo', 'nircam') == {'k/t1_sci', 'k/t2_sci'}

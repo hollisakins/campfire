@@ -73,6 +73,16 @@ describe('GET /api/dr/table', () => {
     expect(res.headers.get('location')).toContain('nirspec-v1.0_lines.ecsv.gz');
   });
 
+  it("an observation's pointings and a field release's mosaic tables are tables too", async () => {
+    release = { tag: 'nirspec-v1.0', components: ['nirspec'], bundle: { tables: {
+      pointings: table('pointings'), mosaics: table('mosaics'), mosaic_inputs: table('mosaic_inputs') } } };
+    for (const name of ['pointings', 'mosaics', 'mosaic_inputs']) {
+      const res = await get(`tag=nirspec-v1.0&stream=${name}`);
+      expect(res.status, name).toBe(302);
+      expect(res.headers.get('location')).toContain(`nirspec-v1.0_${name}.ecsv.gz`);
+    }
+  });
+
   it('is not found for a table the release was not built with, an unknown table, a bad tag or a hidden release', async () => {
     expect((await get('tag=nirspec-v1.0&stream=spectra')).status).toBe(404);
     expect((await get('tag=nirspec-v1.0&stream=nope')).status).toBe(404);

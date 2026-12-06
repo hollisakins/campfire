@@ -134,7 +134,11 @@ export async function planRetain(
         )
         .in('storage_key', chunk)
         .eq('status', 'active')
-        .eq('root', 'live'),
+        .eq('root', 'live')
+        // the data store only: a key is unique per backend, and a row of the
+        // same key on another backend must never stand in for the copy a
+        // release froze
+        .eq('backend', 'osn'),
     ),
   );
   for (const { data, error } of results) {

@@ -272,12 +272,13 @@ def test_cli_purge(monkeypatch):
     assert 'Purged DR-t (was frozen): 163 spectra · 101 objects' in res.output
     assert [n for n, _ in c.rpc_calls] == ['dr_purge_archive_plan', 'dr_purge_release']
     # the export files go too, after the rows (Codex on #600), then the page document's (P6b-3)
-    assert swept == [('s3', 'campfire-data', 'dr/DR-t/exports/', 2), ('s3', 'campfire-data', 'dr/DR-t/page/', 2)]
+    # every area of the tag: the bundle and the snapshot dump go too
+    assert swept == [('s3', 'campfire-data', f'dr/DR-t/{area}/', 2) for area in ('exports', 'page', 'bundle', 'snapshot')]
     assert 'deleted 4 export file(s) under dr/DR-t/exports/' in res.output
     assert 'deleted 4 page file(s) under dr/DR-t/page/' in res.output
     res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', 'DR-t'], input='n\n')
     assert res.exit_code == 1 and c.rpc_calls.count(('dr_purge_release', {'p_tag': 'DR-t'})) == 1
-    assert len(swept) == 2            # the declined run swept nothing more
+    assert len(swept) == 4            # the declined run swept nothing more
 
 
 def test_cli_purge_without_osn_credentials_refuses_before_the_rows(monkeypatch):

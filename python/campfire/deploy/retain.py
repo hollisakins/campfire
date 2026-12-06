@@ -99,10 +99,16 @@ class RetainDecision:
 
 
 def _fetch_live_rows(client, canonicals: list[str]) -> dict[str, dict]:
+    """The live registry rows of the objects about to be overwritten: the OSN
+    data bucket's, the only place the gate runs and retains. A key is unique
+    per (backend, bucket) only, so a row of the same key on another backend
+    (a legacy R2 twin) must not stand in for it: its hash would decide whether
+    the OSN object is copied."""
     rows: dict[str, dict] = {}
     for chunk in url_batches(canonicals):   # sized by encoded URL length (#657)
         resp = (client.table('storage_objects').select(_ROW_COLUMNS)
                 .in_('storage_key', chunk).eq('status', 'active').eq('root', 'live')
+                .eq('backend', 'osn').eq('bucket', 'data')
                 .execute())
         for r in resp.data or []:
             rows[r['storage_key']] = r

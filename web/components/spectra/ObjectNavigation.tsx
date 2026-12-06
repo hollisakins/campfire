@@ -46,10 +46,10 @@ export function ObjectNavigation({
   // and the first client render agree (both "loading").
   const [cache, setCache] = useState<CacheLookup | null>(null);
   useEffect(() => {
-    const hit = lookupInCache(targetId, filterStr, sortKey);
-    const boundary = hit ? isAtCacheBoundary(targetId) : { atStart: false, atEnd: false };
+    const hit = lookupInCache(targetId, filterStr, sortKey, source.key);
+    const boundary = hit ? isAtCacheBoundary(targetId, source.key) : { atStart: false, atEnd: false };
     setCache({ hit, ...boundary });
-  }, [targetId, filterStr, sortKey]);
+  }, [targetId, filterStr, sortKey, source.key]);
 
   // Server fallback only on a cache miss or at a boundary (a direction the
   // cached page cannot answer). A GET route, not a server action (#506): it

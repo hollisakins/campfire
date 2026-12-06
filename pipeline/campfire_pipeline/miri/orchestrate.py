@@ -309,15 +309,30 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
             f"{filtname} have not reached this step; skipping until the whole "
             f"filter has")
         return
-    if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures):
+    # Exposures left under another config (outside the run's tiles, or with
+    # no uncal on disk to remake them from) are donors and are not rewritten:
+    # bkg already ran on the frame this step made for them, and a new stamp
+    # would hide the mismatch combine refuses them for.
+    hold = _nircam._held_exposures(field, own, status, overwrite=overwrite)
+    if aux is not None:
+        hold += _nircam._held_exposures(aux, auxiliary, status,
+                                        overwrite=overwrite)
+    held = set(hold)
+    if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures
+                             if f not in held):
         log(f"superbg: CFP_SBKG already set on all {len(exposures)} exposures "
             f"for {filtname}; skipping")
         return
+    if hold:
+        log(f"superbg: {len(hold)} exposure(s) of {filtname} were processed "
+            f"under a different config and are left as they are (donors "
+            f"only)")
     from campfire_pipeline.miri.steps.superbg import run_superbg
     cfg = get_step_config('superbg', config, field)
     mask_cfg = dict(get_step_config('bkg', config, field).get('mask', {}))
     written = run_superbg(exposures, field, filtname, cfg, mask_cfg,
-                          n_processes=n_processes, auxiliary=auxiliary)
+                          n_processes=n_processes, auxiliary=auxiliary,
+                          hold=hold)
     status.mark_all(written, 'CFP_SBKG')
 
 

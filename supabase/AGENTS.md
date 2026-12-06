@@ -76,7 +76,9 @@ A release's snapshot, `snap_<tag>`, is the other kind: the whole frozen catalog,
 proprietary programs included, copied from the frozen rows by
 `dr_snapshot_build`. It is sealed the same way but granted to `authenticated`
 and `service_role` only, and every table carries one policy, the live table's
-read rule (`dr_snapshot_seal_internal`). When a live read policy on `spectra`,
+read rule (`dr_snapshot_seal_internal`), with one difference: an object is
+read by the programs of its frozen spectra (`evidence_programs`), not by every
+program its live row named. When a live read policy on `spectra`,
 `targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
 `programs` or `observations` changes, change the snapshot's rule with it; the
 guard `check_dr_snapshot.sql` compares what each account reads in a snapshot

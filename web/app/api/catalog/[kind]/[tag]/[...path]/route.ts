@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { localizeUrl } from '@/lib/host-aliases';
 import { generateDownloadUrl } from '@/lib/r2';
 import { openCatalog, type OpenCatalog } from '@/lib/server/sources';
 import {
@@ -176,7 +177,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       if (!p) return fail(400, 'path is required');
       const fits = await adapter.fits(p);
       if (!fits) return fail(404, 'Not found');
-      const url = 'url' in fits ? fits.url : await generateDownloadUrl(fits.key, 3600);
+      // a release's public address is on the download host: a visitor on an
+      // alias hostname is sent to that host's alias
+      const url = 'url' in fits ? localizeUrl(fits.url, request.headers.get('host')) : await generateDownloadUrl(fits.key, 3600);
       return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': 'private, no-store' } });
     }
     case 'metadata/overview':

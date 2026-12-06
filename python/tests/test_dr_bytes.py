@@ -1096,12 +1096,47 @@ def test_a_file_that_became_public_is_copied_into_the_public_pool_byte_for_byte(
     assert o.archive_key == old and o.registry is None
 
 
-def test_a_proprietary_member_points_at_a_copy_already_in_the_public_pool():
+def test_a_proprietary_member_gets_its_own_copy_of_a_file_in_the_public_pool():
+    """Public at an earlier freeze, not at this one (the earlier release was
+    wrong about the program): the member's copy is made in the private pool.
+    dr_bytes_mark refuses a public/ key for it, and the public object must be
+    free to go with the release that put it there."""
     side = b'{"a": 1}'
     public = B._copy_target(_row(JSON_KEY, side, product_type='spectrum_json', pool='public'))
     row = _row(JSON_KEY, side, product_type='spectrum_json', pool='archive', source_root='archive', source_key=public)
-    assert B.plan_action(row) == 'reuse-copy'
+    assert B.plan_action(row) == 'copy'
     s3 = _s3(**{public: side})
     o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
-    assert (o.state, o.action, o.archive_key) == ('copied', 'reuse-copy', public)
-    assert not any(k.startswith('archive/') for k in s3.keys(BUCKET)) if hasattr(s3, 'keys') else True
+    private = 'archive/' + public.split('/', 1)[1]
+    assert (o.state, o.action, o.archive_key) == ('copied', 'copy', private)
+    assert s3.body(BUCKET, private) == side and s3.body(BUCKET, public) == side and o.registry is not None
+    # a stamped FITS the earlier release put in the public pool: copied across, stamp kept
+    body = _fits_bytes(1)
+    stamped = B.stamp_fits(body, 'DR-first')
+    old = 'public/' + B.sha256_hex(stamped)[7:] + '/products/nirspec/abc_p1/abc_p1_123_prism_spec.fits'
+    row = _row(SPEC_KEY, body, pool='archive', source_key='', reuse_archive_key=old,
+               reuse_stamped_hash=B.sha256_hex(stamped), reuse_size_bytes=len(stamped))
+    s3 = _s3(**{old: stamped})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert (o.state, o.action) == ('stamped', 'reuse-stamp')
+    assert o.archive_key == 'archive/' + old.split('/', 1)[1] and s3.body(BUCKET, o.archive_key) == stamped
+    assert o.registry['size_bytes'] == len(stamped)
+
+
+def test_a_file_that_is_itself_gzip_records_its_frozen_hash_as_the_download():
+    """dr_bytes_mark wants the hash of the stored bytes for every .gz key. A
+    gzipped reference catalog is not compressed by the layout: it is stored
+    as frozen, so the frozen hash is that hash, taken without another read."""
+    import gzip
+    body = gzip.compress(b'catalog rows', mtime=0)
+    key = 'data/products/nircam/cosmos/astrom_cat_0123456789ab_ref.fits.gz'
+    row = _row(key, body, product_type='nircam_align_catalog', component='nircam/cosmos', program_slug=None, pool='public')
+    assert not B._stored_compressed(key)
+    s3 = _s3(**{key: body})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert o.state == 'copied' and o.archive_key.startswith('public/'), o.error
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(body), len(body))
+    assert s3.body(BUCKET, o.archive_key) == body
+    # found already archived (a second run): the same, still with no read of the object
+    again = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert again.action == 'heal' and again.delivered_hash == B.sha256_hex(body)

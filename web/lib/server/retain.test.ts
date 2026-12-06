@@ -37,7 +37,8 @@ function row(over: Partial<LiveRow> = {}): LiveRow {
 }
 
 /**
- * Minimal PostgREST fake: `.from('storage_objects').select().in().eq().eq()` → rows;
+ * Minimal PostgREST fake: `.from('storage_objects').select().in().eq().eq().eq()` → rows
+ * (status, root, and the data store's backend: recorded in `scoped`);
  * `rpc('retain_required_hashes')` → the asked hashes that are in `required` (a frozen,
  * unarchived release member; by default the fixture row's hash so the plan tests
  * exercise the retain path).
@@ -45,12 +46,18 @@ function row(over: Partial<LiveRow> = {}): LiveRow {
 function fakeSupabase(rows: LiveRow[], required: string[] = [SHA_A], collecting: string[] = []) {
   const upserts: Array<{ row: Record<string, unknown>; opts: unknown }> = [];
   const rpcs: Array<{ name: string; args: unknown }> = [];
+  const scoped: string[] = [];
   const client = {
     from: (table: string) => ({
       select: () => ({
         in: (_col: string, keys: string[]) => ({
           eq: () => ({
-            eq: async () => ({ data: rows.filter((r) => keys.includes(r.storage_key)), error: null }),
+            eq: () => ({
+              eq: async (col: string, value: string) => {
+                scoped.push(`${col}=${value}`);
+                return { data: rows.filter((r) => keys.includes(r.storage_key)), error: null };
+              },
+            }),
           }),
         }),
       }),
@@ -78,10 +85,11 @@ function fakeSupabase(rows: LiveRow[], required: string[] = [SHA_A], collecting:
       return { data: null, error: null };
     },
   };
-  const out: { client: never; upserts: typeof upserts; rpcs: typeof rpcs; bucket?: { sent: Array<{ kind: string }> }; bucketCallsAtRegister?: string[] } = {
+  const out: { client: never; upserts: typeof upserts; rpcs: typeof rpcs; scoped: string[]; bucket?: { sent: Array<{ kind: string }> }; bucketCallsAtRegister?: string[] } = {
     client: client as never,
     upserts,
     rpcs,
+    scoped,
   };
   return out;
 }
@@ -114,9 +122,11 @@ function fakeS3(objects: Record<string, { size: number; etag: string }>, opts: {
 
 describe('planRetain', () => {
   it('retains a changed live NIRSpec final, by canonical key, with the archive key of the OLD hash', async () => {
-    const { client } = fakeSupabase([row()]);
+    const { client, scoped } = fakeSupabase([row()]);
     const [d] = await planRetain([{ key: LEGACY_SPEC, newHash: SHA_B }], client);
     expect(d.action).toBe('retain');
+    // only the data store's row is the live copy: a row of the same key on another backend never is
+    expect(scoped).toEqual(['backend=osn']);
     if (d.action === 'retain') {
       expect(d.archiveKey).toBe(ARCHIVE_SPEC);
       expect(d.row.storage_key).toBe(LIVE_SPEC);

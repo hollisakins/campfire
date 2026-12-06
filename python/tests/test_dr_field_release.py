@@ -110,10 +110,14 @@ def test_every_published_mosaic_needs_a_manifest_that_names_its_inputs():
         return {'id': i, 'field': 'cosmos', 'instrument': instrument, 'filter': filt, 'tile': tile, 'pixel_scale': '30mas',
                 'epoch': epoch, 'extension': ext, 'deploy_status': status}
 
-    def manifest(i, instrument, body):
+    def manifest(i, instrument, body, deployment=7, backend='osn'):
         key = f'data/products/{instrument}/cosmos/x/m{i}_manifest.json'
         return ({'id': i, 'field': 'cosmos', 'root': 'live', 'status': 'active', 'storage_key': key,
-                 'product_type': f'{instrument}_mosaic_manifest'}, key, json.dumps(body).encode())
+                 'product_type': f'{instrument}_mosaic_manifest', 'backend': backend, 'bucket': 'data',
+                 'deployment_id': deployment}, key, json.dumps(body).encode())
+
+    deployments = [{'id': 7, 'field': 'cosmos', 'status': 'published'}, {'id': 8, 'field': 'cosmos', 'status': 'draft'},
+                   {'id': 9, 'field': 'egs', 'status': 'published'}]
 
     mosaics = [mosaic(1, 'nircam', 'f444w', 'A1'), mosaic(2, 'nircam', 'f444w', 'A1', ext='wht'),
                mosaic(3, 'nircam', 'f444w', 'A1', epoch='ep04'),          # an epoch: its own manifest
@@ -124,7 +128,7 @@ def test_every_published_mosaic_needs_a_manifest_that_names_its_inputs():
             manifest(2, 'nircam', {'schema': 2, 'tile': 'A1', 'filter': 'f444w', 'pixel_scale': '30mas', 'epoch': 'ep04',
                                    'alias_of': 'mosaic_nircam_f444w_cosmos_30mas_A1'}),
             manifest(3, 'nircam', {'tile': 'A1', 'filter': 'f200w', 'pixel_scale': '30mas'})]
-    sb = FakePostgrest(tables={'mosaics': mosaics, 'storage_objects': [m[0] for m in made]})
+    sb = FakePostgrest(tables={'mosaics': mosaics, 'storage_objects': [m[0] for m in made], 'deployments': deployments})
     s3 = _S3({m[1]: m[2] for m in made})
     bad = D.mosaics_without_manifest(sb, s3, 'data', 'cosmos')
     assert [(b['instrument'], b['filter'], b['epoch'], b['reason']) for b in bad] == [
@@ -132,8 +136,18 @@ def test_every_published_mosaic_needs_a_manifest_that_names_its_inputs():
     # every mosaic described: the field can be released
     made += [manifest(4, 'nircam', {'schema': 3, 'tile': 'A1', 'filter': 'f200w', 'pixel_scale': '30mas'}),
              manifest(5, 'miri', {'schema': 2, 'instrument': 'miri', 'tile': 'B2', 'filter': 'f770w', 'pixel_scale': '30mas'})]
-    sb = FakePostgrest(tables={'mosaics': mosaics, 'storage_objects': [m[0] for m in made]})
+    sb = FakePostgrest(tables={'mosaics': mosaics, 'storage_objects': [m[0] for m in made], 'deployments': deployments})
     assert D.mosaics_without_manifest(sb, _S3({m[1]: m[2] for m in made}), 'data', 'cosmos') == []
+    # only a manifest the freeze takes counts: one pushed without a deploy, under
+    # a draft deployment, under another field's deployment or off the data
+    # bucket is left out of the release, so it does not describe its mosaic
+    miri = {'schema': 2, 'instrument': 'miri', 'tile': 'B2', 'filter': 'f770w', 'pixel_scale': '30mas'}
+    for kw in ({'deployment': None}, {'deployment': 8}, {'deployment': 9}, {'backend': 'r2'}):
+        rows = made[:-1] + [manifest(5, 'miri', miri, **kw)]
+        sb = FakePostgrest(tables={'mosaics': mosaics, 'storage_objects': [m[0] for m in rows], 'deployments': deployments})
+        bad = D.mosaics_without_manifest(sb, _S3({m[1]: m[2] for m in rows}), 'data', 'cosmos')
+        assert [(b['instrument'], b['filter'], b['reason']) for b in bad] == [
+            ('miri', 'f770w', 'its manifest is not part of a published deploy')], kw
 
 
 def test_a_release_is_named_by_its_field_whatever_instruments_it_holds():

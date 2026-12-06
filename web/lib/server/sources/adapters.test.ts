@@ -7,7 +7,9 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/server/cdn-front', () => ({ cdnFrontBase: () => null }));
+// the delivery front is off unless a test turns it on
+const frontState = vi.hoisted(() => ({ base: null as string | null }));
+vi.mock('@/lib/server/cdn-front', () => ({ cdnFrontBase: () => frontState.base }));
 vi.mock('@/lib/server/dr-files', async () => {
   const canonical = (k: string) => (k.startsWith('data/') ? k : `data/products/${k.replace(/^spectra\//, 'nirspec/')}`);
   return {
@@ -15,6 +17,7 @@ vi.mock('@/lib/server/dr-files', async () => {
     archivedMember: (row: Record<string, string | null>) =>
       row.archive_key ? { storageKey: row.storage_key, archiveKey: row.archive_key, contentHash: row.content_hash, backend: 'osn', bucket: 'b', productType: row.product_type, component: 'nirspec', programSlug: row.program_slug, sizeBytes: 1 } : null,
     releaseFrontUrls: async (m: Map<string, unknown>) => new Map([...m.keys()].map((k) => [k, null])),
+    publicFrontUrls: async (keys: string[]) => new Map(keys.map((k) => [k, `https://front.test/o/${k}`])),
   };
 });
 vi.mock('@/lib/layout', () => ({
@@ -100,11 +103,9 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(new Set(object.member_targets.map((m) => m.target_id))).toEqual(new Set(members.map((s) => s.target_name)));
     for (const s of object.member_targets.flatMap((m) => m.spectra)) {
       const u = sidecars[s.fits_path];
-      expect(u.front).toBe(true);
-      // every address is the file's public one, from the release's file list
-      for (const url of [u.spectrum, u.spectrum_1d, u.zfit, u.lines]) {
-        if (url) expect(tables.files.some((f) => f.url === url)).toBe(true);
-      }
+      // the front is off: nothing is addressed, every read goes through the source's routes
+      expect(u.front).toBe(false);
+      expect([u.spectrum, u.spectrum_1d, u.zfit, u.lines]).toEqual([null, null, null, null]);
       expect(u.has_spectrum).toBe(tables.files.some((f) => f.spectrum_name === s.spectrum_id && f.product_type === 'spectrum_json'));
     }
     expect(plottable.length).toBeGreaterThan(0);
@@ -121,6 +122,28 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(await make().object('no-such-object')).toBeNull();
   });
 
+
+  it("addresses a spectrum's JSON files on the delivery front, by the public key behind each file", async () => {
+    frontState.base = 'https://front.test';
+    try {
+      const o = tables.objects.find((x) => Number(x.n_spectra) > 0) ?? tables.objects[0];
+      const { object, sidecars } = (await make().object(String(o.object_name)))!;
+      const urls = object.member_targets.flatMap((m) => m.spectra).flatMap((s) => {
+        const u = sidecars[s.fits_path];
+        expect(u.front).toBe(true);
+        return [u.spectrum, u.spectrum_1d, u.zfit, u.lines].filter((x): x is string => x !== null);
+      });
+      expect(urls.length).toBeGreaterThan(0);
+      // never the public address itself (a redirect the page cannot follow), always its key on the front
+      for (const url of urls) {
+        expect(url.startsWith('https://front.test/o/public/')).toBe(true);
+        const key = url.slice('https://front.test/o/'.length);
+        expect(tables.files.some((f) => String(f.url).endsWith(`/${key}`))).toBe(true);
+      }
+    } finally {
+      frontState.base = null;
+    }
+  });
   it('serves a sidecar only from the public pool', async () => {
     const fits = tables.files.find((f) => f.product_type === 'nirspec_spec') as Row;
     const key = await make().sidecarKey(String(fits.path), 'spectrum');

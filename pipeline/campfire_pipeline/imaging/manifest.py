@@ -358,6 +358,32 @@ def bkgsub_stamp_value(resample_cfg):
     return f'v{_BKGSUB_ALGORITHM_VERSION} cfg={digest}'
 
 
+# Drizzle settings the resample step reads that change mosaic pixels and are
+# hashed only when set away from these defaults (so existing hashes hold).
+RESAMPLE_DRIZZLE_DEFAULTS = {
+    'weight_type': 'ivm',
+    'good_bits': '~DO_NOT_USE',
+}
+
+# Keys of a resample section that do not change a mosaic's pixels, each with
+# the reason. Everything else in the section is hashed.
+RESAMPLE_NON_PIXEL_KEYS = {
+    'mode': "only 'tile' is supported; anything else is an error",
+    'mosaic_name': 'the file name',
+    'compress_context': 'how the CON extension is stored',
+    'write_context': 'whether the CON extension is written',
+    'blendheaders': 'header keywords only',
+    'keep_pre_bkgsub': 'keeps a rollback copy',
+    'crop_to_coverage': 'same pixels as the full-image path',
+    'split_extensions': 'which files are written',
+    'plot': 'plots', 'plot_downsample': 'plots',
+    'thumbnail_max_dim': 'preview images', 'quicklook_max_dim': 'preview images',
+    # scales the background settings of BKGSUB_PIXEL_DEFAULTS per filter
+    # before the hash is taken, so its effect is in the hash through them
+    'bkgsub_psf_scaling': 'resolved into the hashed background settings',
+}
+
+
 def _resample_config_hash(resample_cfg, pixel_scale):
     """Hash the resample config fields that affect mosaic pixels.
 
@@ -372,7 +398,12 @@ def _resample_config_hash(resample_cfg, pixel_scale):
     ``_i2d_before_bkgsub.fits``), so a stale hash is the *only* thing that
     reruns it.
     ``wht_aware`` is folded in only when *disabled* (non-default), keeping
-    historical hashes for the common case.
+    historical hashes for the common case; so are the drizzle's
+    ``weight_type`` and ``good_bits`` (:data:`RESAMPLE_DRIZZLE_DEFAULTS`).
+
+    Every key of a ``[<instrument>.resample]`` section is either folded in
+    here or listed in :data:`RESAMPLE_NON_PIXEL_KEYS`;
+    ``tests/test_nircam_manifest_hash.py`` pins the classification.
     """
     cfg = {
         'pixfrac': resample_cfg.get('pixfrac', 1),
@@ -382,6 +413,11 @@ def _resample_config_hash(resample_cfg, pixel_scale):
     }
     if not resample_cfg.get('wht_aware', True):
         cfg['wht_aware'] = False
+    # The drizzle's weighting and the DQ bits it keeps, when set away from
+    # their defaults (the packaged config does not carry them).
+    for key, default in RESAMPLE_DRIZZLE_DEFAULTS.items():
+        if resample_cfg.get(key, default) != default:
+            cfg[key] = resample_cfg[key]
     if cfg['background_subtract']:
         cfg['bkgsub_algorithm'] = _BKGSUB_ALGORITHM_VERSION
         for key, default in BKGSUB_PIXEL_DEFAULTS.items():
@@ -486,14 +522,19 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
 
     inputs = []
     for f in sorted(input_files):
-        parts = os.path.basename(f).split('_')
+        # ``<visit>_..._<detector>.fits``: the first and the last part of the
+        # name, for every instrument (a Roman exposure name has fewer parts
+        # than a JWST one). The header's DETECTOR wins when it is there.
+        parts = os.path.basename(f).removesuffix('.fits').split('_')
         extra = {
-            'visit': parts[0] if len(parts) > 0 else '',
-            'detector': parts[3] if len(parts) > 3 else '',
+            'visit': parts[0] if len(parts) > 1 else '',
+            'detector': parts[-1].lower() if len(parts) > 1 else '',
         }
         try:
             with fits.open(f, memmap=False) as hdul:
                 hdr = hdul[0].header
+                if hdr.get('DETECTOR'):
+                    extra['detector'] = str(hdr['DETECTOR']).lower()
                 for card, name in (('DATE-OBS', 'date_obs'),
                                    ('PROGRAM', 'program'),
                                    ('CAL_VER', 'cal_ver'),

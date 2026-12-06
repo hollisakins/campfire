@@ -434,7 +434,8 @@ declares its bits; a test holds both bit lists to the client's flag enums.
   `dr_bytes_pending` names the pool, the byte pass writes there, and `dr_bytes_mark` refuses
   a proprietary file under `public/` and a public file anywhere else. A file archived while
   proprietary is copied into `public/` byte for byte when it is public (a stamped FITS keeps
-  its stamp); a proprietary member may point at a public copy. Registry rows keep
+  its stamp); a proprietary member never points at a public copy (changed 2026-12-06: it gets
+  its own copy under `archive/`). Registry rows keep
   `root = 'archive'`, so references and collection work unchanged. The file list gives an
   address only to a key under `public/`. Rehearsal: 567 files under `public/`, 115 under
   `archive/`, a proprietary key refused by a server that serves only `public/`.

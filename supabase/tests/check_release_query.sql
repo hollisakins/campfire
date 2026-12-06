@@ -218,6 +218,21 @@ BEGIN
      OR public.release_summary('no-such-tag') IS NOT NULL THEN
     RAISE EXCEPTION 'release_summary: %', q;
   END IF;
+  -- a value past 32 bits compares as a bigint (a file over 2 GB)
+  IF pg_temp.zzz_keys('files', 'path', '{"col": "size_bytes", "op": "gte", "v": 3000000000}') <> 'd_g140m_spec.fits'
+     OR pg_temp.zzz_keys('files', 'path', '{"col": "size_bytes", "op": "in", "v": [100, 5000000000]}') <> 'a_prism_spec.fits,d_g140m_spec.fits' THEN
+    RAISE EXCEPTION 'a 64-bit integer value does not filter';
+  END IF;
+  -- the helpers any signed-in account can call say nothing of a schema that is not readable
+  UPDATE dr_releases SET state = 'withdrawn' WHERE tag = 'DR-zzz-rq';
+  IF pg_temp.zzz_as('authenticated', $q$SELECT public.release_query_whitelist('rel_dr_zzz_rq')::text$q$) <> '{}'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query_correlations('rel_dr_zzz_rq')::text$q$) <> '{}' THEN
+    RAISE EXCEPTION 'the whitelist or the joins of a withdrawn release are told';
+  END IF;
+  UPDATE dr_releases SET state = 'published' WHERE tag = 'DR-zzz-rq';
+  IF pg_temp.zzz_as('authenticated', $q$SELECT (public.release_query_whitelist('rel_dr_zzz_rq') ? 'objects')::text$q$) <> 'true' THEN
+    RAISE EXCEPTION 'the whitelist of a published release is empty';
+  END IF;
   -- an observation's pointings, in the release's own columns and in order; one without any has an empty list
   IF (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'glass_p1')
        IS DISTINCT FROM '[{"pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]},

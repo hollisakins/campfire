@@ -1071,7 +1071,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
     *changelog* is recorded on the deployment row."""
     from campfire.deploy.push import plan_remote_push, registration_flusher
     from campfire.deploy.registry import (
-        cloud_mosaic_filters, set_active_deployment, supersede_unused_align_catalogs)
+        cloud_mosaic_keys, set_active_deployment, supersede_unused_align_catalogs)
 
     field, draft, instrument = plan.field, plan.draft, plan.instrument
     user_id = get_user_id_from_token(config)
@@ -1267,11 +1267,11 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, chan
         catalog_keys = {t.r2_key for g in plan.file_groups
                         if g.label == 'Alignment catalogs' for t in g.tasks}
         # "Every mosaic" is the field's in the cloud, not this machine's: a
-        # checkout holding some of the filters must not retire the catalog
-        # the others' published mosaics name.
-        local_filters = {m['path'].parent.name for m in plan.mosaics}
+        # checkout holding some of the filters, tiles or epochs must not
+        # retire the catalog the other mosaics name.
+        local_mosaics = {m['storage_key'] for m in plan.mosaics}
         if (plan.whole_field and catalog_keys and not n_failed
-                and cloud_mosaic_filters(client, field, instrument) <= local_filters):
+                and cloud_mosaic_keys(client, field, instrument) <= local_mosaics):
             n_dropped = supersede_unused_align_catalogs(
                 client, field, catalog_keys,
                 product_type=imaging_profile(instrument).kind('align_catalog'))

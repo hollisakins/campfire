@@ -293,3 +293,80 @@ def test_status_scan_follows_the_field(field, tmp_path):
     assert orchestrate._scan_status(n, ['f444w']).keys == cfp.NIRCAM.keys
     assert orchestrate._scan_status(field, ['f770w'], overwrite=True).keys == cfp.MIRI.keys
     assert isinstance(orchestrate._scan_status(field, ['f770w']), StepStatus)
+
+
+# --- superbg leaves a held exposure alone ----------------------------------------
+
+_ROOT_B = 'jw01207001001_05101_00002_mirimage'
+
+
+def _superbg_pair(config, field):
+    """An exposure that has reached superbg, and a finished one whose superbg
+    ran under another config and that the process phase could not remake (no
+    uncal on disk, or outside the run's tiles)."""
+    expected = step_config_hashes(config, field)
+    done = _process_hashes(expected)
+    ready = {k: done[k] for k in ('CFP_DET1', 'CFP_IMG2', 'CFP_EDGE')}
+    fresh = _write_exposure(field.get_exposure_path(_ROOT, 'f770w'), hashes=ready)
+    left = _write_exposure(field.get_exposure_path(_ROOT_B, 'f770w'),
+                           hashes=dict(done, CFP_SBKG='0' * 12))
+    return expected, fresh, left
+
+
+def test_superbg_uses_a_held_exposure_as_a_donor_and_does_not_rewrite_it(
+        config, field, monkeypatch):
+    # superbg is an ensemble over the whole filter and rewrote every member
+    # with the current hash: on an exposure bkg had already run on, that put a
+    # new template under an old bkg fit and hid the mismatch from combine.
+    from campfire_pipeline.miri.steps import superbg as S
+
+    expected, fresh, left = _superbg_pair(config, field)
+    cfp.set_config_hashes(expected)
+    status = miri_orchestrate._scan_status(field, ['f770w'])
+    seen = {}
+
+    def fake(exposures, field, filt, cfg, mask_cfg, n_processes=1, auxiliary=(), hold=()):
+        seen.update(exposures=sorted(exposures), hold=sorted(hold))
+        return [p for p in exposures if p not in hold]
+
+    monkeypatch.setattr(S, 'run_superbg', fake)
+    miri_orchestrate._run_superbg(field, config, 'f770w', 1, False, status)
+    assert seen == {'exposures': sorted([fresh, left]), 'hold': [left]}
+    assert status.has(fresh, 'CFP_SBKG')
+    assert status.hash(left, 'CFP_SBKG') == '0' * 12
+    with pytest.raises(orchestrate.ConfigMismatchError):
+        orchestrate._check_combine_config(
+            field, ['f770w'], miri_orchestrate._scan_status(field, ['f770w']), expected)
+
+    # only the held exposure is outstanding: nothing to do
+    seen.clear()
+    miri_orchestrate._run_superbg(field, config, 'f770w', 1, False, status)
+    assert seen == {}
+    # --overwrite reruns every step from the first, so nothing is held
+    miri_orchestrate._run_superbg(
+        field, config, 'f770w', 1, True,
+        miri_orchestrate._scan_status(field, ['f770w'], overwrite=True))
+    assert seen['hold'] == []
+
+
+def test_run_superbg_writes_nothing_to_a_held_exposure(config, field):
+    from campfire_pipeline.miri.steps import superbg as S
+
+    paths = []
+    for root in (_ROOT, _ROOT_B):
+        path = field.get_exposure_path(root, 'f770w')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        prim = fits.PrimaryHDU()
+        prim.header['EXPMID'] = 60000.0
+        fits.HDUList([prim,
+                      fits.ImageHDU(np.ones((4, 4), np.float32), name='SCI'),
+                      fits.ImageHDU(np.ones((4, 4), np.float32), name='ERR'),
+                      fits.ImageHDU(np.zeros((4, 4), np.uint32), name='DQ')]).writeto(path)
+        paths.append(path)
+    before = os.stat(paths[1]).st_mtime_ns
+    # two exposures are fewer than min_exposures: the step stamps a skip on
+    # each member it writes, and the held one is not one of them
+    written = S.run_superbg(paths, field, 'f770w', {'min_exposures': 4}, {}, hold=[paths[1]])
+    assert written == [paths[0]]
+    assert 'CFP_SBKG' in fits.getheader(paths[0]) and 'CFP_SBKG' not in fits.getheader(paths[1])
+    assert os.stat(paths[1]).st_mtime_ns == before

@@ -165,7 +165,15 @@ programs they may read).
   same flag.
 - `/api/dr/file/<key>` hands out any key under `public/` with no account and
   no database read. That is safe only because nothing but the byte pass
-  writes there (`python/AGENTS.md`); never widen it to another prefix.
+  writes there (`python/AGENTS.md`); never widen it to another prefix. It
+  follows the pages flag: before the pages are public it answers only the
+  accounts the pages admit.
+- A release names its files by their public address (`files.url`, on the
+  download host). That address is for a person or `curl`: it redirects, and
+  the object store sends no CORS header. What the page itself fetches (a
+  spectrum's JSON files, the files of a zipped download) is addressed by the
+  public key behind it: the delivery front (`publicFrontUrls`) or a signed
+  link for the Worker's proxy (`sources/bulk.ts`).
 - Never write "bytes" in public copy about a retired release; its files are
   "no longer available for download".
 - **Published releases stay browsable.** A release freezes data, not the

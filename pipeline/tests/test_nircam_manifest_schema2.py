@@ -299,3 +299,33 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     assert rec == {'method': 'jhat', 'catalogs': [{'name': 'missing.fits', 'sha256': None, 'copy': None}]}
     steps['jhat'] = {}
     assert O._alignment_record(field, {}, 'f444w') is None
+
+
+def _plain_exposure(path, **cards):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    prim = fits.PrimaryHDU()
+    for key, value in cards.items():
+        prim.header[key] = value
+    fits.HDUList([prim, fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI'),
+                  fits.ImageHDU(np.zeros((4, 4), np.uint32), name='DQ')]).writeto(path)
+    return path
+
+
+def test_an_input_names_its_detector_for_every_instrument(tmp_path):
+    # the detector used to be the fourth part of the file name, extension and
+    # all ('nrcalong.fits'), and empty for a Roman name, which has three parts
+    field = _make_field(tmp_path)
+    d = field.filter_dir('f444w')
+    jwst = _plain_exposure(os.path.join(d, f'{_ROOT}.fits'))
+    headed = _plain_exposure(os.path.join(d, 'jw01727028001_04101_00004_nrcalong.fits'),
+                             DETECTOR='NRCALONG')
+    roman = _plain_exposure(os.path.join(d, 'r0003201001001001004_0001_wfi07.fits'))
+    roman_headed = _plain_exposure(os.path.join(d, 'r0003201001001001004_0002_wfi07.fits'),
+                                   DETECTOR='WFI07')
+    m = M.create_manifest(_NAME, field, 'f444w', 'A1', '30mas',
+                          [jwst, headed, roman, roman_headed], {'resample': {}})
+    by_name = {i['filename']: i for i in m['inputs']}
+    assert [by_name[os.path.basename(p)]['detector'] for p in (jwst, headed, roman, roman_headed)] \
+        == ['nrcalong', 'nrcalong', 'wfi07', 'wfi07']
+    assert by_name[os.path.basename(jwst)]['visit'] == 'jw01727028001'
+    assert by_name[os.path.basename(roman)]['visit'] == 'r0003201001001001004'

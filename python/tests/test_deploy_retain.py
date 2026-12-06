@@ -293,3 +293,20 @@ def test_a_retained_mosaic_keeps_its_field_and_filter_on_the_archive_row():
     assert 'field' in R._ROW_COLUMNS and 'filter' in R._ROW_COLUMNS
     assert {'nircam_mosaic', 'nircam_expmap', 'nircam_expmap_plot', 'nircam_layout',
             'nircam_mosaic_thumbnail', 'nircam_mosaic_quicklook'} <= R.RETAINED_PRODUCT_TYPES
+
+
+def test_the_row_of_the_same_key_on_another_backend_never_stands_in_for_the_osn_one():
+    """A key is unique per (backend, bucket). A legacy twin on R2 with another
+    hash must not decide the OSN object's fate: read alone, its hash is not a
+    release's, and the frozen OSN object would be overwritten uncopied."""
+    from .fakes import FakePostgrest
+    osn = dict(_row(), backend='osn', bucket='data', root='live', status='active')
+    twin = dict(_row(id=2, content_hash=SHA_B), backend='r2', bucket='data', root='live', status='active')
+    for rows in ([osn, twin], [twin, osn]):      # whichever the registry happens to return last
+        client = FakePostgrest({'storage_objects': rows},
+                               rpc_handlers={'retain_required_hashes': lambda p: [h for h in p['p_hashes'] if h == SHA_A]})
+        [d] = R.plan_retain([_task(LIVE_SPEC, new='sha256:' + 'c' * 64)], client)
+        assert d.action == 'retain' and d.row['content_hash'] == SHA_A and d.archive_key == ARCHIVE_SPEC
+    # only the twin exists: nothing on OSN to protect
+    [d] = R.plan_retain([_task(LIVE_SPEC, new=SHA_A)], FakePostgrest({'storage_objects': [twin]}))
+    assert d.action == 'skip-new'
