@@ -931,6 +931,96 @@ class Campfire:
             return self._stamp(Table())
         return self._stamp(Table(rows=rows))
 
+    def tag_objects(self, tag: str, objects) -> dict:
+        """Add objects to one of your own tags.
+
+        Parameters
+        ----------
+        tag : str
+            The tag's slug (``cf.get_tags()['slug']``). Only tags you created
+            can be edited through the API; shared and community tags are
+            edited in the portal.
+        objects : str, iterable or Table
+            Object ids: one id, an iterable of ids or :class:`Object`
+            instances, or a table with an ``object_id`` column (what
+            :meth:`query_objects` returns).
+
+        Returns
+        -------
+        dict
+            ``{"tag", "action", "changed", "unchanged", "conflict",
+            "not_found"}``. ``changed`` are the ids newly tagged,
+            ``unchanged`` the ones that already were, ``not_found`` the ids
+            that are unknown or outside your access. ``conflict`` are ids that
+            were *not* tagged because another object at exactly the same
+            position already carries the tag (rare). Tagging twice is harmless.
+        """
+        return self._edit_tag(tag, "add", objects)
+
+    def untag_objects(self, tag: str, objects) -> dict:
+        """Remove objects from one of your own tags. Arguments and the result
+        are those of :meth:`tag_objects`; ``unchanged`` are the ids that did
+        not carry the tag."""
+        return self._edit_tag(tag, "remove", objects)
+
+    @staticmethod
+    def _object_ids(objects) -> List[str]:
+        """The distinct object ids in *objects*, in first-seen order."""
+        if isinstance(objects, (str, Object)):
+            objects = [objects]
+        elif isinstance(objects, Table):
+            if "object_id" not in objects.colnames:
+                raise ValidationError("The table has no 'object_id' column")
+            objects = objects["object_id"]
+        ids: List[str] = []
+        seen = set()
+        for item in objects:
+            oid = item.object_id if isinstance(item, Object) else item
+            if not isinstance(oid, str) or not oid:
+                raise ValidationError(f"Not an object id: {oid!r}")
+            oid = str(oid)  # numpy.str_ from a table column
+            if oid not in seen:
+                seen.add(oid)
+                ids.append(oid)
+        return ids
+
+    def _edit_tag(self, tag: str, action: str, objects) -> dict:
+        if self._dr:
+            raise DRModeError(
+                f"Release {self._dr} is read-only; open Campfire() to edit tags."
+            )
+        if not isinstance(tag, str) or not tag.strip():
+            raise ValidationError("tag must be a tag slug")
+        tag = tag.strip()
+        ids = self._object_ids(objects)
+        result = {"tag": tag, "action": action, "changed": [], "unchanged": [],
+                  "conflict": [], "not_found": []}
+        if not ids:
+            return result
+
+        from .api.client import TAG_EDIT_BATCH
+
+        for start in range(0, len(ids), TAG_EDIT_BATCH):
+            answer = self._api.edit_tag_members(tag, action, ids[start:start + TAG_EDIT_BATCH])
+            changed = list(answer.get("changed") or [])
+            unchanged = list(answer.get("unchanged") or [])
+            result["changed"].extend(changed)
+            result["unchanged"].extend(unchanged)
+            result["conflict"].extend(answer.get("conflict") or [])
+            result["not_found"].extend(answer.get("not_found") or [])
+            if self._local is not None:
+                # Only changed + unchanged are memberships on the server.
+                # The server holds the edit; a mirror that cannot take it now
+                # (another process is syncing) catches up at the next sync.
+                try:
+                    self._local.apply_tag_edit(tag, action, changed + unchanged, n_changed=len(changed))
+                except Exception as exc:  # sqlite3.Error, mostly "database is locked"
+                    logger.warning(
+                        "Tag %r was edited on the server, but the local catalog was not updated (%s); "
+                        "run cf.sync() to pick it up.", tag, exc,
+                    )
+        return result
+
     # -------------------------------------------------------------------------
     # Spectrum data (for plotting)
     # -------------------------------------------------------------------------

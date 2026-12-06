@@ -231,6 +231,43 @@ List observations with stats.
 }
 ```
 
+### POST /lists/members
+
+Add objects to, or remove them from, one of your own tags. Only tags you created can be edited through the API; shared and community tags are edited in the portal.
+
+**Body:**
+
+```json
+{
+  "list": "yourname/lrd-candidates",
+  "action": "add",
+  "object_ids": ["CAMPFIRE-J095850.12+021234.5", "CAMPFIRE-J100012.34+022345.6"]
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `list` | string | Tag slug |
+| `action` | string | `add` or `remove` |
+| `object_ids` | string[] | Object IDs, at most 1000 per request |
+
+**Response:**
+
+```json
+{
+  "list": {"slug": "yourname/lrd-candidates", "name": "LRD candidates"},
+  "action": "add",
+  "changed": ["CAMPFIRE-J095850.12+021234.5"],
+  "unchanged": [],
+  "conflict": [],
+  "not_found": ["CAMPFIRE-J100012.34+022345.6"]
+}
+```
+
+Every ID sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
+
+Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment` (403, the account cannot edit tags), `list_not_found` (404), `bad_request` (400).
+
 ---
 
 ## Auth Endpoints
