@@ -250,6 +250,8 @@ BEGIN
     FROM (VALUES
       ('f770w/mosaic_miri_f770w_' || f || '_60mas_full_manifest.json',  'miri_mosaic_manifest',  'f770w',  20000,   'application/json'),
       ('f1000w/mosaic_miri_f1000w_' || f || '_60mas_full_manifest.json','miri_mosaic_manifest',  'f1000w', 20000,   'application/json'),
+      -- the epoch has no file of its own, but a manifest of its own (as a deploy registers it)
+      ('f770w/mosaic_miri_f770w_' || f || '_60mas_full_ep01_manifest.json', 'miri_mosaic_manifest', 'f770w', 20000, 'application/json'),
       ('f770w/expmap_' || f || '_f770w.fits',                           'miri_expmap',           'f770w',  4000000, 'application/fits'),
       ('f770w/expmap_' || f || '_f770w.png',                            'miri_expmap_plot',      'f770w',  300000,  'image/png'),
       (f || '_layout.png',                                              'miri_layout',           NULL,     250000,  'image/png'),

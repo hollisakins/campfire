@@ -3,6 +3,7 @@ import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { authenticateApiRequest } from '@/lib/api-auth';
+import { drPagesMode } from '@/lib/dr-pages';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 import {
@@ -15,14 +16,16 @@ import {
 } from '@/lib/server/dr-exports';
 
 /**
- * GET /api/v1/dr/<tag>/files   (bearer; `campfire pull spec --dr`)
+ * GET /api/v1/dr/<tag>/files   (`campfire pull spec --dr`)
  *
- * The export files of a data release this caller may read, with presigned
- * urls: per-program files within the caller's accessible programs, and the
- * field-level manifest files (nircam/<field>, photometry/<field>/<catalog>)
- * for every account. A client merges the files of one stream into one table
- * (P5). A release is visible once published, or in any state to admins
- * (the shadow run). Link accounts are refused by authenticateApiRequest.
+ * The export files of a data release, with presigned urls: the `public` file
+ * of each table and the field-level file lists (`fileVisible`). They are the
+ * same for every caller, so where the release pages are public
+ * (NEXT_PUBLIC_DR_PAGES=public) a request with no Authorization header is
+ * answered too, as a reader. A credential that is sent must be valid: a bad
+ * key or a link account (refused by authenticateApiRequest) is 401, never
+ * quietly anonymous. A release is visible once published, or in any state to
+ * admins (the shadow run).
  *
  * Response:
  * {
@@ -45,10 +48,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
   // Live-only by contract (P6c-2): a `dr` parameter is refused, not ignored.
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
-  const principal = await authenticateApiRequest(request);
-  if (!principal) {
+  const anonymous = !request.headers.get('authorization') && drPagesMode() === 'public';
+  const principal = anonymous ? null : await authenticateApiRequest(request);
+  if (!anonymous && !principal) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });
   }
+  const isAdmin = principal?.access.isAdmin ?? false;
   const { tag } = await context.params;
   if (!TAG_RE.test(tag)) {
     return NextResponse.json({ error: 'invalid_tag' }, { status: 400 });
@@ -59,7 +64,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
     const supabase = createServiceClient();
     const release = await fetchRelease(supabase, tag);
     // Unknown and not-yet-visible look the same to a reader.
-    if (!release || !releaseVisible(release, principal.access.isAdmin)) {
+    if (!release || !releaseVisible(release, isAdmin)) {
       return NextResponse.json({ error: 'not_found' }, { status: 404, headers: noStore });
     }
 

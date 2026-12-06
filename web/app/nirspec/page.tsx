@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, Suspense, useTransition } from 'react';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { useSearchParams, useRouter, usePathname } from 'next/navigation';
+import { useSearchParams, usePathname } from 'next/navigation';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { SpectraTable } from '@/components/spectra/SpectraTable';
 import { SpectraFilterBar, AdvancedFilterOptions } from '@/components/spectra/SpectraFilterBar';
@@ -29,7 +29,6 @@ import { DR_PARAM } from '@/lib/dr/tag';
 
 // Inner component that uses useSearchParams (must be wrapped in Suspense)
 function SpectraPageContent() {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   // Release browsing (P6c-1): `?dr=` is not a filter, so it rides beside the
@@ -120,10 +119,15 @@ function SpectraPageContent() {
     const currentSearch = searchParams.toString();
 
     if (newSearch !== currentSearch) {
-      router.replace(`${pathname}${newSearch ? `?${newSearch}` : ''}`, { scroll: false });
+      // Only the address changes, so write it to the history entry. A router
+      // navigation here would discard the spectra action already in flight
+      // (Next drops a pending server action when a navigation starts), and
+      // its query would never settle: an old-style link (`?gratings=PRISM`)
+      // is rewritten on load, at the same moment the first page is fetched.
+      window.history.replaceState(null, '', `${pathname}${newSearch ? `?${newSearch}` : ''}`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedFilters, page, pageSize, sortColumn, sortDirection, viewMode, pathname, router, searchParams, drTag]);
+  }, [debouncedFilters, page, pageSize, sortColumn, sortDirection, viewMode, pathname, searchParams, drTag]);
 
   // Handle filter changes with useTransition for non-blocking updates
   const handleFilterChange = (newFilters: AdvancedFilterOptions) => {

@@ -68,6 +68,28 @@ describe('principals', () => {
     expect((await get()).status).toBe(401);
   });
 
+  it('no credential: answered as a reader only where the release pages are public', async () => {
+    const bare = () =>
+      GET(new NextRequest('http://x/api/v1/dr/DR-t/files'), { params: Promise.resolve({ tag: 'DR-t' }) });
+    principal = null;
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
+    expect((await bare()).status).toBe(401);
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');
+    // an admin principal the route must never consult for a bare request
+    principal = { userId: 'a', access: { isAdmin: true, accessibleSlugs: [] } };
+    const res = await bare();
+    expect(res.status).toBe(200);
+    expect((await res.json()).files.map((p: { stream: string; scope: string }) => `${p.stream}/${p.scope}`)).toEqual(
+      ['objects/public', 'spectra/public', 'manifest/public', 'manifest/nircam/f', 'manifest/photometry/f/CAT v1'],
+    );
+    release = { ...release!, state: 'frozen', published_at: null };
+    expect((await bare()).status).toBe(404);
+    // a credential that is sent must still be valid
+    principal = null;
+    expect((await get()).status).toBe(401);
+    vi.unstubAllEnvs();
+  });
+
   it('every caller gets the public and field-level files, and no program file', async () => {
     const want = ['objects/public', 'spectra/public', 'manifest/public', 'manifest/nircam/f', 'manifest/photometry/f/CAT v1'];
     for (const slugs of [[], ['pub'], ['pub', 'priv']]) {

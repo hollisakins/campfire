@@ -36,7 +36,8 @@ The keys are **not layout products**: never registered in `storage_objects`,
 never presignable through the storage routes. Readers obtain presigned urls from
 `/api/v1/dr/<tag>/files`, which returns the release's files, each with
 `stream`, `scope`, `sha256`, `size` and `rows` to verify against. They are the
-same for every caller.
+same for every caller, and the route needs no key where the release pages are
+public.
 
 `<scope>` in the key is the scope name when it is already key-safe
 (`[A-Za-z0-9._-]+`, as `public` is); any other name (component names carry
