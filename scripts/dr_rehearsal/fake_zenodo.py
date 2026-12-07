@@ -284,6 +284,15 @@ class FakeZenodo:
                 return 204, None
         if rest == '/files' and method == 'GET':
             return 200, self._files_view(dep)
+        if rest == '/files' and method == 'PUT':      # the files' order; the first is the one the page previews
+            if dep['submitted']:
+                return 403, {'status': 403, 'message': 'The files of a published record cannot be changed.'}
+            by_id = {f['id']: f['filename'] for f in self._files_view(dep)}
+            asked = [by_id.get(str(x.get('id'))) for x in (jbody() or [])]
+            if None in asked or sorted(asked) != sorted(by_id.values()):
+                return 400, {'status': 400, 'message': 'The order must name every file once.'}
+            dep['order'] = asked
+            return 200, self._files_view(dep)
         fm = re.fullmatch(r'/files/([0-9a-f]+)', rest)
         if fm and method == 'DELETE':
             if dep['submitted']:

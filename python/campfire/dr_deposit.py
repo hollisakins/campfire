@@ -436,6 +436,10 @@ def record_metadata(release: dict, d: dict, record: Optional[dict] = None, *, um
     return rec.zenodo_metadata(record, fixed, site_url=site_url, update=update)
 
 
+#: The file a record's page shows first.
+PREVIEW_FILE = 'README.md'
+
+
 def _sync_files(zenodo: zn.Zenodo, dep: dict, files: dict[str, bytes],
                 log: Callable[[str], None] = lambda m: None) -> None:
     """Make the draft hold exactly *files*: remove what does not belong (a
@@ -452,7 +456,10 @@ def _sync_files(zenodo: zn.Zenodo, dep: dict, files: dict[str, bytes],
             have[name] = md5
         else:
             zenodo.delete_file(dep_id, str(f.get('id')))
-    for name in sorted(files, key=lambda n: (len(files[n]), n)):
+    # The record's page previews its first file: the README (the release's page), not the
+    # smallest file. It goes up first and the files are then put in that order.
+    order = sorted(files, key=lambda n: (n != PREVIEW_FILE, len(files[n]), n))
+    for name in order:
         if name not in have:
             zenodo.upload(bucket, name, files[name])
             log(f"    uploaded {name} ({len(files[name]):,} bytes)")
@@ -461,6 +468,11 @@ def _sync_files(zenodo: zn.Zenodo, dep: dict, files: dict[str, bytes],
     if got != want:
         odd = sorted(set(got) ^ set(want)) or sorted(n for n in want if got.get(n) != want[n])
         raise DepositError(f"the draft {dep_id} does not hold the release's files as sent ({', '.join(odd[:5])})")
+    try:
+        ids = {(f.get('filename') or f.get('key')): str(f.get('id')) for f in zenodo.files(dep_id)}
+        zenodo.sort_files(dep_id, [ids[n] for n in order if n in ids])
+    except zn.ZenodoError as e:      # how the page looks, not what the record holds: never stops a deposit
+        log(f"    (the files were not put in order: {e})")
 
 
 def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, *, community: str = COMMUNITY,

@@ -387,6 +387,15 @@ def test_without_review_the_proposal_is_deposited(z, tmp_path):
     assert 'record=A2744' in meta['description'] and 'ids=2561' in meta['description']
 
 
+def test_the_readme_is_the_file_the_record_previews(z):
+    db = ReleaseDb('imaging-field')
+    publish(db, z, None, review=False)
+    record = z.published()[0]
+    assert record['order'][0] == 'README.md' and sorted(record['order']) == sorted(record['files'])
+    uploads = [p for m, p in z.requests if m == 'PUT' and '/api/files/' in p]
+    assert uploads[0].endswith('/README.md')                  # and it goes up first
+
+
 def test_a_folder_that_fails_its_checks_stops_before_the_deposit(z, tmp_path):
     db = ReleaseDb('spectroscopy')
     folder = tmp_path / 'r'

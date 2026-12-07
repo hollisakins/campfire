@@ -216,6 +216,12 @@ class Zenodo:
                             retry=True)
         return out if isinstance(out, list) else []
 
+    def sort_files(self, deposition_id: str | int, file_ids: list[str]) -> None:
+        """Put the draft's files in this order (idempotent). The first file
+        is the one the record's page previews."""
+        self._request('PUT', self._dep(deposition_id) + '/files', what=f'order the files of {deposition_id}',
+                      retry=True, json=[{'id': i} for i in file_ids])
+
     def delete_file(self, deposition_id: str | int, file_id: str) -> None:
         """Remove one file of a draft (a new version starts with the previous
         version's files). Idempotent: a file already gone is fine."""
