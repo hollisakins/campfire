@@ -170,7 +170,7 @@ class _Release(_Steps):
         monkeypatch.setattr(D, 'purge_release', lambda sb, tag: self.order.append(('purge', tag)) or {})
 
         # publishing is a sequence of its own (tests/test_dr_deposit.py): here, that it is reached
-        def publish(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None):
+        def publish(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None, **_kw):
             self.order.append(('publish', tag, doi))
             return {'tag': tag, 'state': 'published'}
         monkeypatch.setattr(main_cli, '_dr_publish_sequence', publish)

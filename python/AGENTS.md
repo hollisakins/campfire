@@ -187,9 +187,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - The bundle carries the page, the docs and the citation: rebuild it
   (`dr bundle`) whenever one of them changes, until it is deposited.
 - **Publishing is a recorded sequence tied to one DOI** (`dr_deposit.py`,
-  `zenodo.py`; record in `dr_deposits`): reserve, build, check, deposit,
-  activate. Every step writes what it established and a re-run goes on from
-  the first step not done. Rules:
+  `zenodo.py`; record in `dr_deposits`): reserve, build, check, review,
+  deposit, activate. Every step writes what it established and a re-run goes
+  on from the first step not done. Rules:
   - A release never gets a second DOI. The draft's id and DOI are written
     once (the server refuses another value). Never add a path that makes a
     draft without first reading the record and looking for the draft of a
@@ -212,8 +212,20 @@ docstring of `deploy/nirspec_flags.py` before changing it;
     registered. It is marked wherever it is stored (`doi_rehearsal`) or
     shown, never cited or linked as a real DOI, and a release carries one
     only when published with `--sandbox`. Never test against the real site.
-  - The record's creators are the release's `authors`; `dr authors
-    --suggest` proposes and never sets.
+  - The record's creators are proposed from the release's `authors`
+    (`dr authors --suggest` proposes and never sets) and confirmed at the
+    review.
+  - The deposit sends the record approved at the review
+    (`dr_deposits.record_metadata`, `dr_record.py`) and nothing else: never
+    render the description again after the review, and never deposit
+    without one (the server refuses). The rehearsal marking is added when
+    the metadata is sent, never written into the editable text. The words
+    of a record live in the release's page and in the templates
+    `campfire/data/zenodo_*.md`; don't build description text in code, and
+    don't add a Markdown dependency (the converter covers what pages use).
+    A template's placeholders are listed in its header comment.
+  - A review folder is never overwritten where the owner edited it
+    (`dr_record.edited_files`); a fixed key changed there is an error.
 - To run a release end to end locally with files behind it (byte pass to a
   verified download of the seed releases): `scripts/dr_rehearsal/` (local stack only).
 

@@ -14738,6 +14738,8 @@ GRANT EXECUTE ON FUNCTION public.retain_required_hashes(text[]) TO authenticated
 --   build     the bundle is built with the DOI and the planned date inside;
 --             dr_deposit_set(step built) records its sha256
 --   check     dr_publish_checks_set records the gate's checks for that bundle
+--   review    the owner approves the record's metadata;
+--             dr_deposit_set(step reviewed, record_metadata) saves it
 --   deposit   the bundle is uploaded and the record published;
 --             dr_deposit_set(step deposited / record_published)
 --   activate  dr_publish (the gate reads this record)
@@ -14820,7 +14822,11 @@ GRANT EXECUTE ON FUNCTION public.dr_deposit_begin(text, text, boolean, timestamp
 -- deposition_id, doi, concept_recid, concept_doi, record_url (written once:
 -- a different value is refused, never overwritten), bundle_sha256,
 -- files_sha256, planned_published_at (free until the bundle is deposited),
--- and step: reserved | built | deposited | record_published.
+-- record_metadata (the record's metadata as approved: with the step
+-- reviewed before the deposit, or metadata_updated once the record is
+-- published, also after the release is), and step: reserved | built |
+-- reviewed | deposited | record_published | metadata_updated. A bundle built
+-- again with other bytes takes its review back.
 CREATE OR REPLACE FUNCTION public.dr_deposit_set(p_tag text, p_patch jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -14833,6 +14839,7 @@ DECLARE
   v_new text;
   v_old text;
   v_step text := p_patch->>'step';
+  v_meta jsonb := p_patch->'record_metadata';
 BEGIN
   PERFORM dr_require_admin();
   IF p_patch IS NULL OR jsonb_typeof(p_patch) <> 'object' THEN
@@ -14840,17 +14847,22 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key)
              WHERE x.key NOT IN ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url',
-                                 'bundle_sha256', 'files_sha256', 'planned_published_at', 'step')) THEN
+                                 'bundle_sha256', 'files_sha256', 'planned_published_at', 'record_metadata', 'step')) THEN
     RAISE EXCEPTION 'unknown key in p_patch';
   END IF;
-  IF v_step IS NOT NULL AND v_step NOT IN ('reserved', 'built', 'deposited', 'record_published') THEN
+  IF v_step IS NOT NULL AND v_step NOT IN ('reserved', 'built', 'reviewed', 'deposited', 'record_published',
+                                           'metadata_updated') THEN
     RAISE EXCEPTION 'unknown step %', v_step;
   END IF;
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
   SELECT * INTO d FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'release % has no publish record (dr_deposit_begin)', p_tag; END IF;
-  IF d.activated_at IS NOT NULL THEN
+  -- once the release is published only the record's words change (a
+  -- published record's metadata stays editable; its files and DOI do not)
+  IF d.activated_at IS NOT NULL
+     AND (v_step IS DISTINCT FROM 'metadata_updated'
+          OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key) WHERE x.key NOT IN ('record_metadata', 'step'))) THEN
     RAISE EXCEPTION 'release % is published; its publish record is closed', p_tag;
   END IF;
 
@@ -14864,8 +14876,8 @@ BEGIN
     END IF;
   END LOOP;
   -- provider none: no record of ours; a DOI minted elsewhere may be named
-  IF d.provider = 'none' AND (p_patch ?| ARRAY['deposition_id', 'concept_recid', 'record_url']
-                              OR v_step IN ('reserved', 'deposited', 'record_published')) THEN
+  IF d.provider = 'none' AND (p_patch ?| ARRAY['deposition_id', 'concept_recid', 'record_url', 'record_metadata']
+                              OR v_step IN ('reserved', 'reviewed', 'deposited', 'record_published', 'metadata_updated')) THEN
     RAISE EXCEPTION 'release % is published without a DOI record of its own (provider none)', p_tag;
   END IF;
   v_new := NULLIF(btrim(p_patch->>'doi'), '');
@@ -14892,6 +14904,22 @@ BEGIN
       RAISE EXCEPTION '% must be sha256:<64 hex>', k;
     END IF;
   END LOOP;
+  -- the record's metadata: written by the review, or by an update of the published record
+  IF p_patch ? 'record_metadata' THEN
+    IF v_step IS NULL OR v_step NOT IN ('reviewed', 'metadata_updated') THEN
+      RAISE EXCEPTION 'record_metadata is written with the step reviewed or metadata_updated';
+    END IF;
+    IF jsonb_typeof(v_meta) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(v_meta->'description_md') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(v_meta->'title') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(v_meta->'creators') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_meta->'keywords') IS DISTINCT FROM 'array' THEN
+      RAISE EXCEPTION 'record_metadata names the description (description_md), the title, the creators and the keywords';
+    END IF;
+    IF btrim(v_meta->>'description_md') = '' OR btrim(v_meta->>'title') = '' OR jsonb_array_length(v_meta->'creators') = 0 THEN
+      RAISE EXCEPTION 'record_metadata needs a description, a title and at least one creator';
+    END IF;
+  END IF;
 
   -- steps, in order
   IF v_step = 'reserved' AND (COALESCE(NULLIF(btrim(p_patch->>'deposition_id'), ''), d.deposition_id) IS NULL
@@ -14906,6 +14934,17 @@ BEGIN
       RAISE EXCEPTION 'the built step names the bundle the release has (%)', COALESCE(r.bundle->>'sha256', 'none');
     END IF;
   END IF;
+  IF v_step = 'reviewed' THEN
+    IF d.deposited_at IS NOT NULL THEN
+      RAISE EXCEPTION 'the bundle of % is deposited; its record''s metadata changes once it is published (`campfire dr deposit update`)', p_tag;
+    END IF;
+    IF NOT p_patch ? 'record_metadata' THEN
+      RAISE EXCEPTION 'the reviewed step names the approved record (record_metadata)';
+    END IF;
+    IF d.built_at IS NULL OR d.checks_passed IS NOT TRUE OR d.checks_bundle_sha256 IS DISTINCT FROM d.bundle_sha256 THEN
+      RAISE EXCEPTION 'the record of % is reviewed after its checks passed for its bundle', p_tag;
+    END IF;
+  END IF;
   IF v_step = 'deposited' THEN
     IF d.built_at IS NULL OR d.bundle_sha256 IS NULL THEN
       RAISE EXCEPTION 'the bundle of % is not built with its DOI yet', p_tag;
@@ -14915,6 +14954,17 @@ BEGIN
     END IF;
     IF d.checks_passed IS NOT TRUE OR d.checks_bundle_sha256 IS DISTINCT FROM d.bundle_sha256 THEN
       RAISE EXCEPTION 'release % is deposited only after its checks passed for this bundle', p_tag;
+    END IF;
+    IF d.reviewed_at IS NULL OR d.record_metadata IS NULL THEN
+      RAISE EXCEPTION 'the record of % is deposited after its metadata is reviewed', p_tag;
+    END IF;
+  END IF;
+  IF v_step = 'metadata_updated' THEN
+    IF d.record_published_at IS NULL THEN
+      RAISE EXCEPTION 'the metadata of % is updated once its record is published (before, the review sets it)', p_tag;
+    END IF;
+    IF NOT p_patch ? 'record_metadata' THEN
+      RAISE EXCEPTION 'the metadata_updated step names the record sent (record_metadata)';
     END IF;
   END IF;
   IF v_step = 'record_published' THEN
@@ -14942,6 +14992,13 @@ BEGIN
          deposited_at = CASE WHEN v_step = 'deposited' THEN COALESCE(x.deposited_at, now()) ELSE x.deposited_at END,
          record_published_at = CASE WHEN v_step = 'record_published' THEN COALESCE(x.record_published_at, now())
                                     ELSE x.record_published_at END,
+         record_metadata = CASE WHEN p_patch ? 'record_metadata' THEN v_meta ELSE x.record_metadata END,
+         -- a bundle built again with other bytes is reviewed again (its page may have changed)
+         reviewed_at = CASE WHEN v_step = 'reviewed' THEN now()
+                            WHEN v_step = 'built' AND p_patch->>'bundle_sha256' IS DISTINCT FROM x.bundle_sha256
+                                 AND p_patch ? 'bundle_sha256' THEN NULL
+                            ELSE x.reviewed_at END,
+         metadata_updated_at = CASE WHEN v_step = 'metadata_updated' THEN now() ELSE x.metadata_updated_at END,
          updated_at = now()
    WHERE x.tag = p_tag
   RETURNING * INTO d;
@@ -14968,7 +15025,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_deposit_set(text, jsonb) IS 'Record what a step of a release''s publication established (dr_deposits): the draft and its DOI (reserved), the bundle built with them (built), the upload (deposited), the published record with its concept DOI (record_published). Identities are written once and a different value is refused; the bundle and its date are fixed once deposited; the release row gets the DOIs; a published record becomes the latest of its series. Admin only.';
+COMMENT ON FUNCTION public.dr_deposit_set(text, jsonb) IS 'Record what a step of a release''s publication established (dr_deposits): the draft and its DOI (reserved), the bundle built with them (built), the record''s metadata as approved (reviewed), the upload (deposited), the published record with its concept DOI (record_published), and an edit of the published record''s metadata (metadata_updated, also after publication). Identities are written once and a different value is refused; the bundle and its date are fixed once deposited; the deposit follows the review; the release row gets the DOIs; a published record becomes the latest of its series. Admin only.';
 
 REVOKE ALL ON FUNCTION public.dr_deposit_set(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_deposit_set(text, jsonb) TO authenticated, service_role;

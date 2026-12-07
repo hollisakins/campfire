@@ -2778,9 +2778,13 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--page-dir", "page_dir", default=None, type=click.Path(file_okay=False),
               help="Directory of the release's written page (README.md, figures, docs/). "
                    "Default: ./<tag>-page, drafted there when it does not exist")
+@click.option("--review-dir", "review_dir", default=None, type=click.Path(file_okay=False),
+              help="Folder for the review of the Zenodo record (default: ./<tag>-zenodo)")
+@click.option("--no-review", "no_review", is_flag=True,
+              help="Deposit the proposed Zenodo record without stopping for its review")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompts")
 def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox, community, known_issues, workers,
-               page_dir, yes):
+               page_dir, review_dir, no_review, yes):
     """Cut a release of one scope: freeze, archive, export, publish.
 
     A release is the NIRSpec catalog (--nirspec, with its --photometry
@@ -2807,7 +2811,8 @@ def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox,
 
     Publishing gives the release its DOI: a record on Zenodo (the token in
     CAMPFIRE_ZENODO_TOKEN; --sandbox for a rehearsal), reserved before the
-    bundle is built so the bundle carries it, see `campfire dr publish`.
+    bundle is built so the bundle carries it, and reviewed before it is
+    deposited, see `campfire dr publish`.
     """
     from .dr import (compare_components, fetch_release, field_changelog_since,
                      format_component_changes, format_release,
@@ -2975,7 +2980,10 @@ def dr_release(version, field, nirspec, photometry, notes, doi, no_doi, sandbox,
         click.echo(f"Not published. `campfire dr publish {tag}` publishes it later.")
         sys.exit(1)
     row = _dr_publish_sequence(sb, s3, bucket, tag, zenodo=zenodo, doi=doi, known_issues=known_issues,
-                               community=community, say=click.echo)
+                               community=community, say=click.echo, review=not no_review,
+                               review_dir=review_dir or f"{tag}-zenodo", rerun=rerun)
+    if row is None:      # stopped for the review of the Zenodo record
+        return
     click.echo(format_release({**scope, **row}))
 
 
@@ -3001,10 +3009,12 @@ def _dr_zenodo_or_exit(*, sandbox: bool, no_doi: bool, doi, say=None):
         sys.exit(2)
 
 
-def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None):
+def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None,
+                         review=True, review_dir=None, rerun=None):
     """Run the publication of *tag* (`dr_deposit.run_publish`), saying what
-    to do when it stops; returns the release row. Re-running goes on from the
-    first step that is not done."""
+    to do when it stops; returns the release row, or None when it stopped
+    for the review of the Zenodo record (in *review_dir*). Re-running goes
+    on from the first step that is not done."""
     from .dr_deposit import ChecksFailed, DepositError, run_publish
     from .zenodo import ZenodoError
 
@@ -3013,7 +3023,8 @@ def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, comm
         _release_snapshot_step(sb, s3, bucket, tag, say=say)
     try:
         out = run_publish(sb, s3, bucket, tag, zenodo=zenodo, doi=doi, known_issues=known_issues,
-                          community=community, log=say, after_build=after_build, stop_after=stop_after)
+                          community=community, log=say, after_build=after_build, stop_after=stop_after,
+                          review=review, review_dir=review_dir or f"{tag}-zenodo")
     except ChecksFailed as e:
         say(f"✗ {tag} is not published: {e}")
         say(f"  Fix what failed and run `campfire dr publish {tag}` again; its DOI is kept.")
@@ -3026,6 +3037,12 @@ def _dr_publish_sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, comm
         say(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
         say(f"  `campfire dr publish {tag}` goes on from where it stopped.")
         sys.exit(1)
+    if out.get('stopped') == 'review':
+        where = out['review_dir']
+        say(f"  The Zenodo record of {tag} is in {where}/: description.md, record.json (open preview.html "
+            f"to read it).")
+        say(f"  Edit them if needed, then run `{rerun or f'campfire dr publish {tag}'}` again to deposit it.")
+        return None
     d = out.get('deposit') or {}
     if d.get('doi'):
         from .zenodo import is_rehearsal_doi
@@ -3382,12 +3399,17 @@ def dr_authors(tag, names, path, suggest, local):
 @click.option("--community", default="campfire", show_default=True, help="Zenodo community of the record")
 @click.option("--known-issues", default=None, help="Known-issues text shown with the release")
 @click.option("--stop-after", "stop_after", default=None,
-              type=click.Choice(['reserve', 'build', 'check', 'deposit']),
+              type=click.Choice(['reserve', 'build', 'check', 'review', 'deposit']),
               help="Stop after this step (the next run goes on from it)")
+@click.option("--review-dir", "review_dir", default=None, type=click.Path(file_okay=False),
+              help="Folder for the review of the Zenodo record (default: ./<tag>-zenodo)")
+@click.option("--no-review", "no_review", is_flag=True,
+              help="Deposit the proposed Zenodo record without stopping for its review")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
 @click.option("--json", "as_json", is_flag=True, help="Print the release row as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
-def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, yes, as_json, local):
+def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, review_dir, no_review, yes, as_json,
+               local):
     """Publish a release: ready -> published, with its DOI.
 
     The release must be `ready` (every export file built, every member
@@ -3398,12 +3420,18 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, y
       2. build     the release bundle, with the DOI and the date inside
       3. check     the bundle's checksums and documentation, a public file
                    fetched signed out, the field or index rules
-      4. deposit   the bundle goes into the record, which is published
-      5. activate  the release becomes visible to readers
+      4. review    the proposed Zenodo record is written to --review-dir
+                   and the command stops; edit it, run again to approve it
+      5. deposit   the bundle goes into the record, which is published
+      6. activate  the release becomes visible to readers
 
     Stopped anywhere, the same command goes on from the first step that is
     not done; a release never gets a second DOI, and the bundle that was
-    deposited is the one served.
+    deposited is the one served. The approved record is saved with the
+    release and is what any later run deposits. Its description is the
+    release's page within the template python/campfire/data/
+    zenodo_description.md (`campfire dr deposit preview` shows it); a
+    published record's metadata is edited with `campfire dr deposit update`.
 
     The Zenodo token is read from CAMPFIRE_ZENODO_TOKEN (never from a file).
     --sandbox (or CAMPFIRE_ZENODO_SANDBOX=1) deposits on sandbox.zenodo.org:
@@ -3448,7 +3476,10 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, y
         say("Aborted.")
         sys.exit(1)
     row = _dr_publish_sequence(sb, s3, bucket, tag, zenodo=zenodo, doi=doi, known_issues=known_issues,
-                               community=community, say=say, stop_after=stop_after)
+                               community=community, say=say, stop_after=stop_after, review=not no_review,
+                               review_dir=review_dir or f"{tag}-zenodo")
+    if row is None:      # stopped for the review of the Zenodo record
+        return
     if stop_after:
         say(f"  stopped after {stop_after}; `campfire dr publish {tag}` goes on.")
         return
@@ -3521,6 +3552,99 @@ def dr_deposit_status(tag, local):
     click.echo(tag)
     for line in format_deposit(fetch_deposit(sb, tag)):
         click.echo(line)
+
+
+@dr_deposit_group.command(name="preview")
+@click.argument("tag")
+@click.option("--dir", "directory", default=None, type=click.Path(file_okay=False),
+              help="Folder to write (default: ./<tag>-zenodo-preview)")
+@click.option("--sandbox", is_flag=True, help="Show it as a sandbox record (a rehearsal)")
+@click.option("--community", default="campfire", show_default=True, help="Zenodo community of the record")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_deposit_preview(tag, directory, sandbox, community, local):
+    """Write the Zenodo record of TAG to a folder, to read before publishing.
+
+    description.md, record.json and preview.html (open it in a browser), as
+    `campfire dr publish` would propose them at its review, or as approved
+    once they are. Nothing is sent to Zenodo or recorded. Before the DOI is
+    reserved the record shows a placeholder DOI. Admin only.
+    """
+    from .dr_deposit import DepositError, preview_record
+    from .dr_record import PLACEHOLDER_DOI, PREVIEW_FILE, TemplateError
+
+    _config, sb = _dr_client(local, what="`campfire dr deposit preview`")
+    directory = directory or f"{tag}-zenodo-preview"
+    try:
+        out = preview_record(sb, tag, directory, sandbox=True if sandbox else None, community=community)
+    except (DepositError, TemplateError) as e:
+        click.echo(f"✗ {e}")
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    d = out['directory']
+    if out['kept_edits']:
+        click.echo(f"{tag}: {d}/ keeps your edits; {PREVIEW_FILE} shows them.")
+    else:
+        click.echo(f"{tag}: the {'approved' if out['saved'] else 'proposed'} Zenodo record is in {d}/ "
+                   f"(open {PREVIEW_FILE}).")
+    if out['doi'] == PLACEHOLDER_DOI:
+        click.echo("  The DOI is a placeholder until `campfire dr publish` reserves it.")
+
+
+@dr_deposit_group.command(name="update")
+@click.argument("tag")
+@click.option("--dir", "directory", default=None, type=click.Path(file_okay=False),
+              help="Folder of the record (default: ./<tag>-zenodo)")
+@click.option("--sandbox", is_flag=True, help="The record is on sandbox.zenodo.org")
+@click.option("--community", default="campfire", show_default=True, help="Zenodo community of the record")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_deposit_update(tag, directory, sandbox, community, yes, local):
+    """Edit the metadata of TAG's published Zenodo record.
+
+    The first run writes the record as saved to the folder (description.md,
+    record.json); edit it and run again: the description, title, creators
+    and keywords are sent to the published record and saved with the
+    release. Its files and DOI do not change. An edit that stopped half way
+    is finished by running again. The token is read from
+    CAMPFIRE_ZENODO_TOKEN. Admin only.
+    """
+    from pathlib import Path
+
+    from .dr_deposit import DepositError, fetch_deposit, update_record
+    from .dr_record import matches, read_state
+    from .zenodo import Zenodo, ZenodoConfigError, ZenodoError
+
+    _config, sb = _dr_client(local, what="`campfire dr deposit update`")
+    try:
+        zenodo = Zenodo.from_env(sandbox=True if sandbox else None)
+    except ZenodoConfigError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    directory = directory or f"{tag}-zenodo"
+    d = fetch_deposit(sb, tag) or {}
+    if (not yes and matches(read_state(Path(directory)), tag=tag, doi=d.get('doi'))
+            and not click.confirm(f"Send the record in {directory}/ to the published record of {tag}?",
+                                  default=False)):
+        click.echo("Aborted.")
+        sys.exit(1)
+    try:
+        out = update_record(sb, zenodo, tag, directory, community=community, log=click.echo)
+    except (DepositError, ZenodoError) as e:
+        click.echo(f"✗ {e}")
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        click.echo("  Running the command again finishes the edit.")
+        sys.exit(1)
+    if out.get('written'):
+        click.echo(f"{tag}: the record is in {out['written']}/ (description.md, record.json, preview.html). "
+                   f"Edit it, then run this again to send it.")
+    elif out.get('unchanged'):
+        click.echo(f"{tag}: {out['directory']}/ holds the record as it is; nothing to send.")
+    else:
+        click.echo(f"{tag}: the published record's metadata is updated and saved.")
 
 
 @dr_deposit_group.command(name="discard")

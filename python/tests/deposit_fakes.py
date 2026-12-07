@@ -117,7 +117,7 @@ class ReleaseDb:
                  'planned_published_at': datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
                  'checks': None, 'checks_passed': None, 'checks_bundle_sha256': None, 'checked_at': None,
                  'reserved_at': None, 'built_at': None, 'deposited_at': None, 'record_published_at': None,
-                 'activated_at': None}
+                 'activated_at': None, 'record_metadata': None, 'reviewed_at': None, 'metadata_updated_at': None}
             self.tables['dr_deposits'].append(d)
         elif d['provider'] != provider or d['sandbox'] != sandbox:
             if d['deposition_id'] or d['doi']:
@@ -130,20 +130,44 @@ class ReleaseDb:
         patch, d, r = p['p_patch'], self.deposit(), self.release
         if d is None:
             _refuse(f"release {self.tag} has no publish record (dr_deposit_begin)")
-        if d['activated_at']:
-            _refuse(f"release {self.tag} is published; its publish record is closed")
         step = patch.get('step')
+        if d['activated_at'] and (step != 'metadata_updated' or set(patch) - {'record_metadata', 'step'}):
+            _refuse(f"release {self.tag} is published; its publish record is closed")
         for k in ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url'):
             if patch.get(k) and d[k] and str(d[k]) != str(patch[k]):
                 _refuse(f"release {self.tag} already has {k} {d[k]} (not {patch[k]}); a release keeps one DOI record")
-        if d['provider'] == 'none' and (any(patch.get(k) for k in ('deposition_id', 'concept_recid', 'record_url'))
-                                        or step in ('reserved', 'deposited', 'record_published')):
+        if d['provider'] == 'none' and (any(patch.get(k) for k in ('deposition_id', 'concept_recid', 'record_url',
+                                                                   'record_metadata'))
+                                        or step in ('reserved', 'reviewed', 'deposited', 'record_published',
+                                                    'metadata_updated')):
             _refuse(f"release {self.tag} is published without a DOI record of its own (provider none)")
         if patch.get('doi') and d['provider'] == 'zenodo' and d['sandbox'] != str(patch['doi']).startswith('10.5072/'):
             _refuse(f"{patch['doi']} does not belong to this deposit")
         if d['deposited_at'] and any(k in patch and patch[k] != d[k]
                                      for k in ('bundle_sha256', 'files_sha256', 'planned_published_at')):
             _refuse(f"the bundle of {self.tag} is deposited; it is not replaced")
+        meta = patch.get('record_metadata')
+        if 'record_metadata' in patch:
+            if step not in ('reviewed', 'metadata_updated'):
+                _refuse('record_metadata is written with the step reviewed or metadata_updated')
+            if (not isinstance(meta, dict) or not isinstance(meta.get('description_md'), str)
+                    or not isinstance(meta.get('title'), str) or not isinstance(meta.get('creators'), list)
+                    or not isinstance(meta.get('keywords'), list)):
+                _refuse('record_metadata names the description (description_md), the title, the creators and the keywords')
+            if not meta['description_md'].strip() or not meta['title'].strip() or not meta['creators']:
+                _refuse('record_metadata needs a description, a title and at least one creator')
+        if step == 'reviewed':
+            if d['deposited_at']:
+                _refuse(f"the bundle of {self.tag} is deposited; its record's metadata changes once it is published")
+            if 'record_metadata' not in patch:
+                _refuse('the reviewed step names the approved record (record_metadata)')
+            if not d['built_at'] or d['checks_passed'] is not True or d['checks_bundle_sha256'] != d['bundle_sha256']:
+                _refuse(f"the record of {self.tag} is reviewed after its checks passed for its bundle")
+        if step == 'metadata_updated':
+            if not d['record_published_at']:
+                _refuse(f"the metadata of {self.tag} is updated once its record is published")
+            if 'record_metadata' not in patch:
+                _refuse('the metadata_updated step names the record sent (record_metadata)')
         bundle_sha = (r.get('bundle') or {}).get('sha256')
         if step == 'reserved' and not ((patch.get('deposition_id') or d['deposition_id'])
                                        and (patch.get('doi') or d['doi'])):
@@ -158,6 +182,8 @@ class ReleaseDb:
                 _refuse(f"the bundle of {self.tag} is not the one built for the deposit")
             if d['checks_passed'] is not True or d['checks_bundle_sha256'] != d['bundle_sha256']:
                 _refuse(f"release {self.tag} is deposited only after its checks passed for this bundle")
+            if not d['reviewed_at'] or d['record_metadata'] is None:
+                _refuse(f"the record of {self.tag} is deposited after its metadata is reviewed")
         if step == 'record_published':
             if not d['deposited_at']:
                 _refuse(f"the record of {self.tag} is published after its bundle is deposited")
@@ -166,9 +192,17 @@ class ReleaseDb:
         for k in ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url'):
             if patch.get(k) and not d[k]:
                 d[k] = str(patch[k])
+        if step == 'built' and 'bundle_sha256' in patch and patch['bundle_sha256'] != d['bundle_sha256']:
+            d['reviewed_at'] = None      # a bundle built again with other bytes is reviewed again
         for k in ('bundle_sha256', 'files_sha256'):
             if k in patch:
                 d[k] = patch[k]
+        if 'record_metadata' in patch:
+            d['record_metadata'] = copy.deepcopy(meta)
+        if step == 'reviewed':
+            d['reviewed_at'] = _now()
+        if step == 'metadata_updated':
+            d['metadata_updated_at'] = _now()
         if 'planned_published_at' in patch:
             d['planned_published_at'] = (datetime.fromisoformat(patch['planned_published_at'])
                                          .replace(microsecond=0).isoformat())

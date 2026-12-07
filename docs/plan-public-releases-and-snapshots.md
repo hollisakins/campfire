@@ -34,6 +34,25 @@ read when the bundle is built, not at the freeze.
    for Zenodo (`scripts/dr_rehearsal/fake_zenodo.py`), also end to end on the local stack
    (`rehearse.py run --deposit`: each publication interrupted and resumed).
 
+   **The record's words (owner, 2026-12-06), built.** The description is the release's own
+   page set in an editable template, `python/campfire/data/zenodo_description.md` (summary
+   with the public numbers, the page, getting the data, citing with the JWST program IDs,
+   links; `{{name}}` placeholders listed in its header, an empty one drops its paragraph),
+   converted to HTML by a small converter in `dr_record.py` (links made absolute on the
+   portal, page figures left out); the umbrella has `zenodo_umbrella.md`. A **review step**
+   sits between the checks and the deposit: `dr publish` writes `description.md`,
+   `record.json` (editable: title, creators, keywords; fixed: DOI, version, license, date,
+   related identifiers incl. the umbrella, community, rehearsal) and `preview.html` to
+   `./<tag>-zenodo/`, stops, and on the next run checks the folder and saves the approved
+   record in `dr_deposits.record_metadata` (step `reviewed`; the server refuses a deposit
+   without it, and a bundle rebuilt with other bytes is reviewed again); the deposit sends
+   exactly that. `--no-review` approves the proposal (tests, `rehearse.py`; `rehearse.py
+   sandbox --review` stops). `dr deposit preview` writes the folder at any time (placeholder
+   DOI before the reservation); `dr deposit update` sends edited metadata to a published
+   record (`Zenodo.update_published_metadata`, step `metadata_updated`, allowed after
+   publication) and finishes an edit left open. Stage 8.3 marks a withdrawn release's record
+   with the same call. Not yet run on the sandbox: the review step and `actions/edit`.
+
    **Run on sandbox.zenodo.org, 2026-12-06** (`rehearse.py sandbox`, token injected by
    `op run`): an umbrella record, then `a2744-v0.1` and `a2744-v0.2` as two versions of one
    series, each stopped after the reservation once and resumed onto the same draft. What the
@@ -48,7 +67,7 @@ read when the bundle is built, not at the freeze.
    - The rest held as written: draft creation with a title, uploads and md5s, the metadata
      (related identifiers, license, version, notes), `newversion` with a new reserved DOI
      and the concept DOI shared, the record page public at once.
-   Not exercised on the sandbox: `actions/edit` on a published record (stage 8.3), deleting
+   Not exercised on the sandbox: `actions/edit` on a published record (`dr deposit update`), deleting
    a draft (`dr deposit discard`), a spectroscopy release, and the real site, where
    activation also waits for `https://doi.org/<doi>` to resolve.
 3. *Retirement and withdrawal:* the guideline as a warning (a year old, or two newer versions

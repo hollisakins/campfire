@@ -158,15 +158,30 @@ campfire dr publish nirspec-v1.0             # a DOI record on Zenodo, then publ
 campfire dr publish nirspec-v1.0 --sandbox   # a rehearsal on sandbox.zenodo.org (test DOI, 10.5072/...)
 campfire dr publish nirspec-v1.0 --no-doi    # without a DOI (--doi DOI: one minted elsewhere)
 campfire dr deposit status nirspec-v1.0      # how far the publication is
+campfire dr deposit preview nirspec-v1.0     # the Zenodo record as it would be proposed, to read (preview.html)
+campfire dr deposit update nirspec-v1.0      # edit the metadata of a published record
 campfire dr deposit umbrella [--sandbox]     # once: the record every release is part of
 campfire dr authors nirspec-v1.0 --suggest   # a draft author list (deployers, inspectors); sets nothing
 campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a release that is out
 ```
 
 Publishing is a sequence (reserve the DOI, build the bundle with it, check,
-deposit, activate), recorded step by step: stopped anywhere, the same command
-goes on from the first step that is not done, and a release never gets a second
-DOI. The Zenodo token is read from `CAMPFIRE_ZENODO_TOKEN` in the environment of
+review, deposit, activate), recorded step by step: stopped anywhere, the same
+command goes on from the first step that is not done, and a release never gets
+a second DOI.
+
+At the review the command stops and writes the proposed Zenodo record to
+`./<tag>-zenodo/` (`--review-dir DIR`): `description.md`, the description in
+Markdown, and `record.json`, whose `editable` keys (title, creators, keywords)
+may be changed and whose `fixed` keys may not; `preview.html` shows the result.
+Edit them, then run the same command again: what the folder holds is checked,
+saved with the release and deposited, from whichever machine goes on.
+`--no-review` deposits the proposal without stopping. The description is the
+release's page set in the template `campfire/data/zenodo_description.md` (a
+summary with the release's numbers, how to get the data, how to cite it);
+edit the template to change what every record says. A published record's
+description, title, creators and keywords are changed with `dr deposit update`
+(run once to get the folder, edit, run again to send); its files and DOI stay. The Zenodo token is read from `CAMPFIRE_ZENODO_TOKEN` in the environment of
 that one command (for example `op run --env-file zenodo.env -- campfire dr
 publish ...`); it is never read from a file or printed. The real site and the
 sandbox are separate, with separate accounts and tokens.

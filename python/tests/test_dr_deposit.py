@@ -61,6 +61,7 @@ def honest_fetch(db):
 
 def publish(db, z, *, sandbox=True, **kw):
     kw.setdefault('fetch', honest_fetch(db))
+    kw.setdefault('review', False)      # the review point has tests of its own (test_dr_record.py)
     if not sandbox:
         kw.setdefault('get', lambda url: 200)      # the real site's DOI resolver is not asked in tests
     return dr_deposit.run_publish(db.client, db.s3, 'data', db.tag,
@@ -76,7 +77,7 @@ def served_bundle(db):
 def test_a_release_is_published_with_one_record_and_the_bundle_it_serves(z):
     db = ReleaseDb('spectroscopy')
     out = publish(db, z)
-    assert out['steps'] == ['reserve', 'build', 'check', 'deposit', 'activate']
+    assert out['steps'] == ['reserve', 'build', 'check', 'review', 'deposit', 'activate']
     d, r = db.deposit(), db.release
     # one draft was made, it is the published record, and its DOI is the release's
     assert len(z.depositions) == 1 and len(z.published()) == 1
@@ -163,7 +164,8 @@ def test_an_interrupted_publish_resumes_with_the_same_doi_and_one_record(z, meth
 
 
 @pytest.mark.parametrize('rpc, nth', [('dr_deposit_set', 1), ('dr_deposit_set', 2), ('dr_deposit_set', 3),
-                                      ('dr_deposit_set', 4), ('dr_publish_checks_set', 1), ('dr_publish', 1)])
+                                      ('dr_deposit_set', 4), ('dr_deposit_set', 5), ('dr_publish_checks_set', 1),
+                                      ('dr_publish', 1)])
 def test_a_step_done_but_not_recorded_is_found_again(z, rpc, nth):
     """The database call that records a step fails after the step was done."""
     db = ReleaseDb('spectroscopy')
@@ -184,7 +186,7 @@ def test_a_step_done_but_not_recorded_is_found_again(z, rpc, nth):
     assert db.release['doi'] == z.published()[0]['doi']
 
 
-@pytest.mark.parametrize('step', ['reserve', 'build', 'check', 'deposit'])
+@pytest.mark.parametrize('step', ['reserve', 'build', 'check', 'review', 'deposit'])
 def test_a_publish_stopped_after_a_step_goes_on_from_it(z, step):
     db = ReleaseDb('spectroscopy')
     first = publish(db, z, stop_after=step)
@@ -297,7 +299,7 @@ def test_a_real_deposit_gets_a_real_doi():
 def test_publishing_without_a_doi_is_a_recorded_choice():
     db = ReleaseDb('spectroscopy')
     out = publish(db, None)
-    assert out['steps'] == ['reserve', 'build', 'check', 'deposit', 'activate']
+    assert out['steps'] == ['reserve', 'build', 'check', 'review', 'deposit', 'activate']
     d = db.deposit()
     assert d['provider'] == 'none' and d['checks_passed'] and db.release['state'] == 'published'
     assert db.release['doi'] is None and db.release['published_at'] == d['planned_published_at']

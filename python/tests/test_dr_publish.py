@@ -77,7 +77,7 @@ def _patch_publish(monkeypatch, client, state='ready'):
     client.tables['dr_releases'] = [{'tag': TAG, 'state': state}]
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'data'))
 
-    def sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None):
+    def sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None, **_kw):
         try:
             return dr.publish_release(sb, tag, doi=doi, known_issues=known_issues)
         except Exception as e:  # noqa: BLE001

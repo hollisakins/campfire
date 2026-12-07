@@ -2,7 +2,7 @@
 """LOCAL ONLY: a byte-backed rehearsal of the seed data releases.
 
     python scripts/dr_rehearsal/rehearse.py run [--tags TAG ...] [--out DIR] [--serve-port 8792] [--deposit]
-    python scripts/dr_rehearsal/rehearse.py sandbox [--tags TAG ...] [--stop-after STEP] [--community campfire]
+    python scripts/dr_rehearsal/rehearse.py sandbox [--tags TAG ...] [--stop-after STEP] [--community campfire] [--review]
     python scripts/dr_rehearsal/rehearse.py serve [--serve-port 8792]
     python scripts/dr_rehearsal/rehearse.py web-env --write-env PATH [--serve-port 8792]
 
@@ -16,7 +16,7 @@ With --deposit the releases go out through the real publish sequence
 (python/campfire/dr_deposit.py: DOI reserved, bundle built with it, checked,
 deposited, activated) against an in-process stand-in for Zenodo
 (fake_zenodo.py: no network, no account, test DOIs), each one interrupted
-once and resumed.
+once and resumed. The record is deposited as proposed (no review stop).
 
 `sandbox` is the one command here that leaves this machine: after a `run`, it
 publishes the named releases of the LOCAL database through the same sequence
@@ -24,6 +24,8 @@ against sandbox.zenodo.org (never the real site), with the token in
 CAMPFIRE_ZENODO_TOKEN. It makes real records in that sandbox account: the
 umbrella record once, and one record per release (a field's later release as
 a new version of its series). They carry test DOIs and a rehearsal notice.
+With --review each publication stops at the review of its record (written to
+./<tag>-zenodo/, as `campfire dr publish` does); run again to deposit it.
 
 It rewrites release states and file hashes with triggers disabled, so it only
 runs against the local stack (stack.py refuses any other host), and it leaves
@@ -367,8 +369,13 @@ def sandbox(args) -> None:
                 print(f"{tag}: already published on the sandbox as {state['doi']}")
                 continue
             res = dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, community=args.community, log=print,
-                                         after_build=lambda tag=tag: index_and_snapshot(tag), stop_after=args.stop_after)
+                                         after_build=lambda tag=tag: index_and_snapshot(tag), stop_after=args.stop_after,
+                                         review=args.review, review_dir=Path(f"{tag}-zenodo").resolve())
             d = res['deposit']
+            if res.get('stopped') == 'review':
+                # a later release of the same collection waits for this one's record
+                print(f"{tag}: the record to review is in {res['review_dir']}/ (open preview.html); run again to deposit it")
+                break
             if args.stop_after:
                 # a later release of the same collection waits for this one's record (one deposit per series at a time)
                 print(f"{tag}: stopped after {args.stop_after} (DOI {d.get('doi')}); run again to go on")
@@ -408,7 +415,7 @@ def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapsho
         for tag in tags:
             fake.fail('POST', r'/actions/publish$', mode='lost')
             try:
-                dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, log=quiet,
+                dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, log=quiet, review=False,
                                        after_build=lambda tag=tag: index_and_snapshot(tag))
                 raise SystemExit(f"{tag}: the injected interruption did not interrupt the publication")
             except SystemExit:
@@ -418,7 +425,7 @@ def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapsho
                 if state != 'ready':
                     raise SystemExit(f"{tag}: interrupted, yet {state}") from e
                 print(f"{tag}: publication interrupted ({type(e).__name__}); not published; resuming")
-            out = dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, log=quiet,
+            out = dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, log=quiet, review=False,
                                          after_build=lambda tag=tag: index_and_snapshot(tag))
             row, d = out['release'], out['deposit']
             records = [r for r in fake.published() if f'campfire-{tag}.tar.gz' in r['files']]
@@ -487,8 +494,11 @@ def main(argv=None) -> int:
             p.add_argument('--tags', nargs='+', default=['a2744-v0.1', 'a2744-v0.2'],
                            help='releases to publish on the sandbox, in order (default: two releases of one field)')
             p.add_argument('--community', default='campfire', help='Zenodo community of the records (default: campfire)')
-            p.add_argument('--stop-after', choices=['reserve', 'build', 'check', 'deposit'],
+            p.add_argument('--stop-after', choices=['reserve', 'build', 'check', 'review', 'deposit'],
                            help='stop each publication after this step (run again to go on)')
+            p.add_argument('--review', action='store_true',
+                           help='stop at the review of each record, as `campfire dr publish` does '
+                                '(default: deposit the proposed record)')
         if name == 'web-env':
             p.add_argument('--write-env', required=True, metavar='PATH', help='file to write, outside the repository')
     args = parser.parse_args(argv)

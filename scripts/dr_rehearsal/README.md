@@ -37,7 +37,8 @@ test DOIs (`10.5072/...`). The umbrella record is made first; each release's
 publication is then lost once (the record is published and the answer never
 arrives) and resumed, and the run fails unless every release ends as exactly
 one record holding the very bundle it serves, with the releases of a field as
-versions of one series. The releases are left published with rehearsal DOIs.
+versions of one series. The records are deposited as proposed (no stop for
+their review). The releases are left published with rehearsal DOIs.
 
 ## On the Zenodo sandbox
 
@@ -52,7 +53,9 @@ same sequence on the sandbox account the token belongs to. It makes real
 records there: the umbrella record ("CAMPFIRE data releases") once, and one
 per release, the second as a new version of the first one's series. They
 carry test DOIs (`10.5072/...`) and say they are a rehearsal. `--stop-after
-STEP` stops each publication early; the same command goes on. Give the token
+STEP` stops each publication early; the same command goes on. `--review` stops
+each one at the review of its record, written to `./<tag>-zenodo/` as
+`campfire dr publish` does; run again to deposit it. Give the token
 for that one command (for example through `op run`); it is never read from a
 file or printed.
 

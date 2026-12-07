@@ -300,8 +300,11 @@ class Zenodo:
 
     def update_published_metadata(self, record_id: str | int, metadata: dict) -> dict:
         """Change the metadata of a published record (its files and DOI stay):
-        open it for editing, replace the metadata, publish the edit. Used to
-        mark a withdrawn release and to name a successor."""
+        open it for editing, replace the metadata, publish the edit (the
+        caller reads the record back when the answer does not show it
+        published). Used by ``dr deposit update``, to mark a withdrawn
+        release and to name a successor. An edit left open by an earlier
+        call is found open (400) and finished."""
         try:
             self._request('POST', self._dep(record_id) + '/actions/edit', what=f'edit {record_id}', retry=False,
                           expect=(201, 200))

@@ -2397,13 +2397,19 @@ CREATE TABLE IF NOT EXISTS "public"."dr_deposits" (
     "created_by" "uuid",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    -- the record's metadata as approved at the review point, and as last sent
+    -- by `campfire dr deposit update`: {description_md, title, creators,
+    -- keywords}. The deposit sends exactly this, from any machine.
+    "record_metadata" "jsonb",
+    "reviewed_at" timestamp with time zone,
+    "metadata_updated_at" timestamp with time zone,
     CONSTRAINT "dr_deposits_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_deposits_provider_check" CHECK (("provider" = ANY (ARRAY['zenodo'::"text", 'none'::"text"])))
 );
 
 ALTER TABLE "public"."dr_deposits" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_deposits" IS 'How a data release is published: its DOI record (provider zenodo; sandbox marks a rehearsal) or the recorded choice to publish without one (provider none), the bundle that was deposited, the results of the publish checks, and when each step (reserved, built, deposited, record published, activated) finished, so the sequence resumes anywhere and never takes a second DOI. Written by the dr_deposit_* RPCs and dr_publish; admin-only.';
+COMMENT ON TABLE "public"."dr_deposits" IS 'How a data release is published: its DOI record (provider zenodo; sandbox marks a rehearsal) or the recorded choice to publish without one (provider none), the bundle that was deposited, the results of the publish checks, the record''s metadata as approved at the review, and when each step (reserved, built, reviewed, deposited, record published, activated) finished, so the sequence resumes anywhere and never takes a second DOI. Written by the dr_deposit_* RPCs and dr_publish; admin-only.';
 
 -- dr_deposit_series: the version series of each collection on the DOI
 -- provider (Zenodo mints one "concept" DOI per series): spectroscopy,

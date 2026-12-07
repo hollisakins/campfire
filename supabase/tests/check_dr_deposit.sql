@@ -10,9 +10,13 @@
 --      (the draft, the DOI) is written once and another value is refused; a
 --      sandbox deposit takes a 10.5072 DOI and a real one never does; the
 --      release row gets the DOI, marked as a rehearsal;
---   3. the steps go in order: built names the release's bundle, deposited
---      needs the checks passed for that bundle, record_published needs the
---      concept DOI and makes the record the latest of its series;
+--   3. the steps go in order: built names the release's bundle, reviewed
+--      saves the record's metadata once the checks passed for that bundle (a
+--      bundle built again takes the review back), deposited needs the checks
+--      and the review, record_published needs the concept DOI and makes the
+--      record the latest of its series; the record's metadata is edited once
+--      the record is published, also after the release is, and nothing else
+--      of a published release's record changes;
 --   4. the gate: dr_publish refuses a release with no record, with failed or
 --      stale checks, whose DOI record is not published, whose bundle changed
 --      after the deposit, and a sandbox deposit unless published as a
@@ -95,6 +99,7 @@ DECLARE
   sha_b text := 'sha256:' || repeat('b', 64);
   sha_c text := 'sha256:' || repeat('c', 64);
   ok_checks jsonb := '{"bundle_checksums": {"ok": true, "detail": ""}, "public_files": {"ok": true, "detail": ""}}';
+  meta jsonb := '{"description_md": "A release.", "title": "CAMPFIRE NIRSpec data release vseed", "creators": [{"name": "A"}], "keywords": ["JWST"]}';
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   IF adm IS NULL OR usr IS NULL THEN RAISE EXCEPTION 'fixture: the seed users are missing'; END IF;
@@ -213,7 +218,39 @@ BEGIN
   PERFORM dr_deposit_set('DR-seed', jsonb_build_object('step', 'built', 'bundle_sha256', sha_b));
   PERFORM dr_publish_checks_set('DR-seed', ok_checks, sha_b);
 
+  -- the deposit follows the review, which saves the record's metadata as approved
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "deposited"}')$q$);
+  IF got NOT LIKE 'ERR: the record of DR-seed is deposited after its metadata is reviewed%' THEN RAISE EXCEPTION 'deposited unreviewed: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "reviewed"}')$q$);
+  IF got NOT LIKE 'ERR: the reviewed step names the approved record%' THEN RAISE EXCEPTION 'reviewed with no record: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"record_metadata": {"title": "x"}}')$q$);
+  IF got NOT LIKE 'ERR: record_metadata is written with the step reviewed or metadata_updated%' THEN RAISE EXCEPTION 'metadata with no step: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "reviewed", "record_metadata": {"title": "x"}}')$q$);
+  IF got NOT LIKE 'ERR: record_metadata names the description%' THEN RAISE EXCEPTION 'a partial record: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "reviewed", "record_metadata": {"description_md": " ", "title": "x", "creators": [{"name": "A"}], "keywords": []}}')$q$);
+  IF got NOT LIKE 'ERR: record_metadata needs a description%' THEN RAISE EXCEPTION 'an empty description: %', got; END IF;
+  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('DR-seed', %L)$q$, jsonb_build_object('step', 'metadata_updated', 'record_metadata', meta)));
+  IF got NOT LIKE 'ERR: the metadata of DR-seed is updated once its record is published%' THEN RAISE EXCEPTION 'metadata updated before publication: %', got; END IF;
+  PERFORM dr_deposit_set('DR-seed', jsonb_build_object('step', 'reviewed', 'record_metadata', meta));
+  IF (SELECT reviewed_at IS NULL OR record_metadata <> meta FROM dr_deposits WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'the review was not saved';
+  END IF;
+  -- a bundle built again with other bytes takes the review back, and is reviewed after its own checks
+  PERFORM pg_temp.zzz_make_ready('DR-seed', 'c');
+  PERFORM dr_deposit_set('DR-seed', jsonb_build_object('step', 'built', 'bundle_sha256', sha_c));
+  IF (SELECT reviewed_at FROM dr_deposits WHERE tag = 'DR-seed') IS NOT NULL THEN RAISE EXCEPTION 'a rebuilt bundle kept its review'; END IF;
+  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('DR-seed', %L)$q$, jsonb_build_object('step', 'reviewed', 'record_metadata', meta)));
+  IF got NOT LIKE 'ERR: the record of DR-seed is reviewed after its checks passed%' THEN RAISE EXCEPTION 'reviewed with stale checks: %', got; END IF;
+  PERFORM pg_temp.zzz_make_ready('DR-seed', 'b');
+  PERFORM dr_deposit_set('DR-seed', jsonb_build_object('step', 'built', 'bundle_sha256', sha_b));
+  PERFORM dr_publish_checks_set('DR-seed', ok_checks, sha_b);
+  PERFORM dr_deposit_set('DR-seed', jsonb_build_object('step', 'reviewed', 'record_metadata', meta));
+
   PERFORM dr_deposit_set('DR-seed', '{"step": "deposited"}');
+  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('DR-seed', %L)$q$, jsonb_build_object('step', 'reviewed', 'record_metadata', meta)));
+  IF got NOT LIKE 'ERR: the bundle of DR-seed is deposited; its record''s metadata changes once it is published%' THEN
+    RAISE EXCEPTION 'reviewed after the deposit: %', got;
+  END IF;
   got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "record_published"}')$q$);
   IF got NOT LIKE 'ERR: the record_published step names the concept DOI%' THEN RAISE EXCEPTION 'record published with no concept DOI: %', got; END IF;
 
@@ -256,6 +293,21 @@ BEGIN
   END IF;
   got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "built"}')$q$);
   IF got NOT LIKE 'ERR: release DR-seed is published; its publish record is closed%' THEN RAISE EXCEPTION 'a closed record was written: %', got; END IF;
+  -- its words still change: the metadata of the published record, and nothing beside it
+  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('DR-seed', %L)$q$, jsonb_build_object('step', 'reviewed', 'record_metadata', meta)));
+  IF got NOT LIKE 'ERR: release DR-seed is published; its publish record is closed%' THEN RAISE EXCEPTION 'reviewed after publication: %', got; END IF;
+  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('DR-seed', %L)$q$, jsonb_build_object('step', 'metadata_updated', 'record_metadata', meta, 'files_sha256', sha_c)));
+  IF got NOT LIKE 'ERR: release DR-seed is published; its publish record is closed%' THEN RAISE EXCEPTION 'a fact changed with the metadata: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('DR-seed', '{"step": "metadata_updated"}')$q$);
+  IF got NOT LIKE 'ERR: the metadata_updated step names the record sent%' THEN RAISE EXCEPTION 'metadata updated with no record: %', got; END IF;
+  d := pg_temp.zzz_as('authenticated', adm, format($q$SELECT dr_deposit_set('DR-seed', %L)::text$q$,
+                      jsonb_build_object('step', 'metadata_updated', 'record_metadata', meta || '{"title": "Edited"}')))::jsonb;
+  IF d->'record_metadata'->>'title' <> 'Edited' OR d->>'metadata_updated_at' IS NULL OR d->>'reviewed_at' IS NULL THEN
+    RAISE EXCEPTION 'metadata update: %', d;
+  END IF;
+  got := pg_temp.zzz_as('authenticated', usr, format($q$SELECT dr_deposit_set('DR-seed', %L)::text$q$,
+                        jsonb_build_object('step', 'metadata_updated', 'record_metadata', meta)));
+  IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'a non-admin updated the metadata: %', got; END IF;
   -- signed out: the registry shows the DOIs and says it is a rehearsal; nothing of the record
   IF pg_temp.zzz_as('anon', NULL, $q$SELECT doi || ' ' || concept_doi || ' ' || doi_rehearsal::text FROM public.releases WHERE tag = 'DR-seed'$q$)
        <> '10.5072/zenodo.501 10.5072/zenodo.500 true' THEN

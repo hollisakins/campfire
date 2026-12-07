@@ -96,6 +96,15 @@ pip install campfire-jwst==X.Y.Z
   release` ends with the same sequence and takes `--sandbox`, `--no-doi` and
   `--community`. Every bundle's README now ends with where the data files are
   served from. A publish without a publish record is refused by the server.
+  Before the deposit the publish stops for a review of the Zenodo record: the
+  proposed description (the release's page within the template
+  `campfire/data/zenodo_description.md`) and metadata are written to
+  `./<tag>-zenodo/` (`--review-dir`) to edit, and the next run deposits what
+  the folder holds, saved with the release (`--no-review` skips the stop).
+  `campfire dr deposit preview` writes the record to read at any time, with
+  `preview.html`; `campfire dr deposit update` edits a published record's
+  description, title, creators and keywords. The umbrella record's
+  description is a template too (`zenodo_umbrella.md`).
 
 - `campfire dr status` shows what a freeze held over every program
   (admins) beside the release's public numbers. The numbers a release

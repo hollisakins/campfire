@@ -10,10 +10,14 @@
    date inside.
 3. **check**    the publish gate's checks, recorded for that bundle
    (``dr_publish_checks_set``); ``dr_publish`` refuses without them.
-4. **deposit**  the bundle and its small files go into the draft, the
+4. **review**   the proposed Zenodo record is written to a folder for the
+   owner to read and edit, and the run stops; run again, what the folder
+   holds is checked and saved with the release (``record_metadata``,
+   ``dr_record.py``). The deposit sends what was saved, never a new render.
+5. **deposit**  the bundle and its small files go into the draft, the
    metadata is set, the checksums Zenodo reports are compared, and the record
    is published.
-5. **activate** the record is confirmed public, a public file is fetched
+6. **activate** the record is confirmed public, a public file is fetched
    signed out again, and ``dr_publish`` makes the release visible, stamped
    with the date the bundle carries.
 
@@ -28,6 +32,10 @@ uploaded as the very bytes the data bucket holds, and never built again.
 Without a DOI record (``--no-doi``, or a DOI minted elsewhere) the same record
 is kept with provider ``none``: build, check, activate.
 
+A published record's metadata stays editable on Zenodo (only its files are
+fixed): :func:`update_record` (``campfire dr deposit update``) sends an
+edited description, title, creators or keywords and saves them.
+
 A sandbox deposit (``--sandbox``) is a rehearsal. Its DOI (prefix 10.5072) is
 not registered; it is marked as a rehearsal wherever it is stored or shown,
 and a release carries one only when published as a rehearsal on purpose.
@@ -35,16 +43,17 @@ and a release carries one only when published as a rehearsal on purpose.
 from __future__ import annotations
 
 import hashlib
-import html
 import io
 import json
 import tarfile
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
+from pathlib import Path
+
+from . import dr_record as rec
 from . import zenodo as zn
-from .cite import SITE_URL, cite_name
-from .dr import release_label
+from .cite import SITE_URL
 
 COMMUNITY = 'campfire'
 UMBRELLA = 'umbrella'
@@ -54,10 +63,11 @@ MAX_RECORD_FILES = 60
 #: How many public files the gate fetches signed out, and how large at most.
 SAMPLE_FILES = 3
 SAMPLE_MAX_BYTES = 256 * 1024 * 1024
-STEPS = ('reserve', 'build', 'check', 'deposit', 'activate')
+STEPS = ('reserve', 'build', 'check', 'review', 'deposit', 'activate')
 _DEPOSIT_COLUMNS = ('tag,provider,sandbox,collection,deposition_id,record_url,doi,concept_doi,concept_recid,'
                     'bundle_sha256,files_sha256,planned_published_at,checks,checks_passed,checks_bundle_sha256,'
-                    'checked_at,reserved_at,built_at,deposited_at,record_published_at,activated_at')
+                    'checked_at,reserved_at,built_at,deposited_at,record_published_at,activated_at,'
+                    'record_metadata,reviewed_at,metadata_updated_at')
 
 
 class DepositError(RuntimeError):
@@ -395,77 +405,35 @@ def record_files(tag: str, data: bytes) -> dict[str, bytes]:
     return files
 
 
-def creators(release: dict) -> list[dict]:
-    """The record's creators: the release's authors, in order, with the ORCID
-    iD and affiliation of those who gave one."""
-    out = []
-    for a in release.get('authors') or []:
-        if not isinstance(a, dict) or not str(a.get('name') or '').strip():
-            continue
-        c = {'name': str(a['name']).strip()}
-        if a.get('affiliation'):
-            c['affiliation'] = str(a['affiliation'])
-        if a.get('orcid'):
-            c['orcid'] = str(a['orcid'])
-        out.append(c)
-    return out or [{'name': 'CAMPFIRE collaboration'}]
+#: The record's creators (the release's authors): kept here for callers of this module.
+creators = rec.creators
 
 
-def record_metadata(release: dict, d: dict, *, umbrella_doi: Optional[str] = None, community: str = COMMUNITY,
-                    site_url: str = SITE_URL) -> dict:
-    """The metadata of a release's DOI record."""
-    tag, sandbox = release['tag'], bool(d.get('sandbox'))
-    page = f"{site_url.rstrip('/')}/releases/{tag}"
-    api = f"{site_url.rstrip('/')}/api/v1/dr/{tag}/files"
-    title = f"CAMPFIRE {cite_name(release)}"
-    planned = _parse(d.get('planned_published_at')) or _now()
-    paragraphs = [
-        f"{html.escape(release_label(release))}: a data release of CAMPFIRE, the COSMOS Archive of MultiPle-Field "
-        f"Internal Reductions &amp; Extractions.",
-        f"This record holds the release's tables (ECSV and FITS), documentation, data model, citation and the list "
-        f"of its data files with the checksum of each (<code>tables/files.ecsv</code>), in one archive and, for "
-        f"convenience, beside it. The data files themselves are served by CAMPFIRE: "
-        f"<code>sh download.sh</code> from the archive fetches and verifies them. Large files of an old release "
-        f"may be retired; the tables and checksums here remain.",
-        f"Release page: <a href=\"{page}\">{page}</a>. File list for programs: <a href=\"{api}\">{api}</a>.",
-    ]
-    if (release.get('notes') or '').strip():
-        paragraphs.append(html.escape(release['notes'].strip()).replace('\n', '<br>'))
-    if sandbox:
-        paragraphs.insert(0, '<strong>A rehearsal of the CAMPFIRE release procedure. Not a data release; do not '
-                             'cite.</strong>')
-    related = [
-        {'identifier': page, 'relation': 'isDocumentedBy', 'scheme': 'url'},
-        {'identifier': api, 'relation': 'isSupplementedBy', 'scheme': 'url'},
-    ]
-    if umbrella_doi:
-        related.append({'identifier': umbrella_doi, 'relation': 'isPartOf', 'scheme': 'doi'})
-    notes = []
-    if d.get('files_sha256'):
-        notes.append(f"sha256 of tables/files.ecsv, which lists every data file with its checksum: "
-                     f"{str(d['files_sha256']).removeprefix('sha256:')}")
-    if d.get('bundle_sha256'):
-        notes.append(f"sha256 of campfire-{tag}.tar.gz: {str(d['bundle_sha256']).removeprefix('sha256:')}")
-    meta = {
-        'title': ('[REHEARSAL] ' if sandbox else '') + title,
-        'upload_type': 'dataset',
-        'description': ''.join(f"<p>{p}</p>" for p in paragraphs),
-        'creators': creators(release),
-        'publication_date': planned.astimezone(timezone.utc).strftime('%Y-%m-%d'),
-        'access_right': 'open',
-        'license': 'cc-by-4.0',
-        'keywords': ['JWST', 'CAMPFIRE', 'NIRSpec' if release.get('scope') == 'nirspec' else 'imaging',
-                     'data release'],
-        'related_identifiers': related,
-        'prereserve_doi': True,
-    }
-    if release.get('version_label'):
-        meta['version'] = str(release['version_label'])
-    if notes:
-        meta['notes'] = '<br>'.join(notes)
-    if community:
-        meta['communities'] = [{'identifier': community}]
-    return meta
+def record_proposal(client, release: dict, d: Optional[dict], *, sandbox: Optional[bool] = None,
+                    community: Optional[str] = COMMUNITY, site_url: str = SITE_URL) -> tuple[dict, dict]:
+    """``(proposal, fixed)``: the record CAMPFIRE proposes for *release*
+    (``{description_md, title, creators, keywords}``, from the template and
+    the release's page) and what it sets itself (``dr_record.fixed_values``).
+    The umbrella record is the one recorded for the site."""
+    sandbox = bool((d or {}).get('sandbox')) if sandbox is None else bool(sandbox)
+    facts = rec.record_facts(client, release)
+    umbrella = fetch_series(client, UMBRELLA, sandbox=sandbox) or {}
+    proposal = rec.default_record(release, d, facts, site_url=site_url)
+    fixed = rec.fixed_values(release, d, sandbox=sandbox, umbrella_doi=umbrella.get('concept_doi'),
+                             community=community, site_url=site_url)
+    return proposal, fixed
+
+
+def record_metadata(release: dict, d: dict, record: Optional[dict] = None, *, umbrella_doi: Optional[str] = None,
+                    community: Optional[str] = COMMUNITY, site_url: str = SITE_URL, update: bool = False) -> dict:
+    """The metadata a release's DOI record is sent: *record* (the approved
+    ``{description_md, title, creators, keywords}``; CAMPFIRE's proposal
+    without the facts that need the database when None) with what CAMPFIRE
+    fixes. *update*: for a record already published."""
+    if record is None:
+        record = rec.default_record(release, d, site_url=site_url)
+    fixed = rec.fixed_values(release, d, umbrella_doi=umbrella_doi, community=community, site_url=site_url)
+    return rec.zenodo_metadata(record, fixed, site_url=site_url, update=update)
 
 
 def _sync_files(zenodo: zn.Zenodo, dep: dict, files: dict[str, bytes],
@@ -499,10 +467,14 @@ def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, 
             log: Callable[[str], None] = lambda m: None) -> dict:
     """Upload the bundle to the draft, set its metadata and publish the
     record; returns the publish record. Each half is recorded when done; the
-    publication is never sent twice (the record is read first)."""
+    publication is never sent twice (the record is read first). The metadata
+    is the record approved at the review (``record_metadata``), as saved."""
     tag = release['tag']
     dep = zenodo.get(d['deposition_id'])
     if not d.get('deposited_at'):
+        if not d.get('reviewed_at') or not d.get('record_metadata'):
+            raise DepositError(f"the record of {tag} is not reviewed yet: `campfire dr publish {tag}` stops for "
+                               f"the review before the deposit")
         if not zn.is_published(dep):
             bundle = release.get('bundle') or {}
             if bundle.get('sha256') != d.get('bundle_sha256'):
@@ -512,7 +484,8 @@ def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, 
             umbrella = fetch_series(client, UMBRELLA, sandbox=zenodo.sandbox) or {}
             if not umbrella.get('concept_doi'):
                 log("  (no umbrella record yet: `campfire dr deposit umbrella` makes it; this record is not linked to one)")
-            zenodo.set_metadata(d['deposition_id'], record_metadata(release, d, umbrella_doi=umbrella.get('concept_doi'),
+            zenodo.set_metadata(d['deposition_id'], record_metadata(release, d, d['record_metadata'],
+                                                                    umbrella_doi=umbrella.get('concept_doi'),
                                                                     community=community))
         d = record(client, tag, step='deposited')
     if not d.get('record_published_at'):
@@ -598,14 +571,19 @@ def activate(client, release: dict, d: dict, *, known_issues: Optional[str] = No
 def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo] = None, doi: Optional[str] = None,
                 known_issues: Optional[str] = None, community: str = COMMUNITY,
                 log: Callable[[str], None] = lambda m: None, after_build: Optional[Callable[[], None]] = None,
-                fetch=None, get=None, build_bundle=None, stop_after: Optional[str] = None) -> dict:
+                fetch=None, get=None, build_bundle=None, stop_after: Optional[str] = None,
+                review: bool = True, review_dir=None) -> dict:
     """Publish *tag*, resuming at the first step that is not done. With
     *zenodo* the release gets a DOI record there (its sandbox: a rehearsal);
     without, it is published with no DOI of its own (*doi* names one minted
     elsewhere). *after_build* runs after the bundle is built (the database
     index and the snapshot are loaded from it). *stop_after* ends the run
     after that step (``reserve`` … ``deposit``), for a rehearsal of resuming.
-    Returns ``{release, deposit, steps}``."""
+
+    Before the deposit the proposed record is reviewed (:func:`review_step`):
+    written to *review_dir*, the run stops (``stopped``: ``review``) until it
+    is run again. ``review=False`` approves CAMPFIRE's proposal as it is.
+    Returns ``{release, deposit, steps}`` (and ``stopped``, ``review_dir``)."""
     from .dr_bundle import fetch_bundle_release
     steps: list[str] = []
 
@@ -652,6 +630,14 @@ def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo
     if done('check'):
         return {'release': release, 'deposit': d, 'steps': steps}
 
+    if zenodo is not None and not d.get('deposited_at') and not (d.get('reviewed_at') and d.get('record_metadata')):
+        d = review_step(client, release, d, community=community, review=review, review_dir=review_dir, log=log)
+        if not d.get('reviewed_at'):
+            return {'release': release, 'deposit': d, 'steps': steps, 'stopped': 'review',
+                    'review_dir': str(review_dir)}
+    if done('review'):
+        return {'release': release, 'deposit': d, 'steps': steps}
+
     if zenodo is not None:
         if not d.get('record_published_at'):
             log("  depositing the bundle …")
@@ -666,21 +652,111 @@ def run_publish(client, s3, bucket: str, tag: str, *, zenodo: Optional[zn.Zenodo
     return {'release': row, 'deposit': fetch_deposit(client, tag) or d, 'steps': steps}
 
 
+def review_step(client, release: dict, d: dict, *, community: Optional[str] = COMMUNITY, review: bool = True,
+                review_dir=None, log: Callable[[str], None] = lambda m: None) -> dict:
+    """The review point: the proposed record goes to *review_dir* and the
+    publish record is returned unchanged (not reviewed: the run stops), or
+    the folder written by an earlier run is read back, checked, and saved
+    with the release as the approved record (step ``reviewed``). With
+    ``review=False`` CAMPFIRE's proposal is approved as it is."""
+    proposal, fixed = record_proposal(client, release, d, community=community)
+    if not review:
+        return record(client, release['tag'], step='reviewed', record_metadata=proposal)
+    if review_dir is None:
+        raise ValueError('review_dir names the folder of the review (or pass review=False)')
+    try:
+        approved = rec.review(review_dir, proposal, fixed, log=log)
+    except rec.ReviewError as e:
+        raise DepositError(str(e)) from None
+    if approved is None:
+        return d
+    log(f"  record approved from {Path(review_dir)}/")
+    return record(client, release['tag'], step='reviewed', record_metadata=approved)
+
+
+# -- after publication -----------------------------------------------------------
+def update_record(client, zenodo: zn.Zenodo, tag: str, directory, *, community: Optional[str] = COMMUNITY,
+                  log: Callable[[str], None] = lambda m: None) -> dict:
+    """Edit the metadata of *tag*'s published DOI record (description,
+    title, creators, keywords; its files and DOI stay). The first run writes
+    the record as saved (or, for a record deposited before records were
+    saved, CAMPFIRE's proposal) to *directory*; run again after editing, it
+    is checked, sent (``Zenodo.update_published_metadata``) and saved.
+    Returns ``{written}``, ``{unchanged}`` or ``{updated, deposit}``.
+
+    An edit that stopped half way on Zenodo (the record left open for
+    editing) is finished by running again: the edit is reopened or found
+    open, the metadata replaced and published."""
+    from .dr_bundle import fetch_bundle_release
+    d = fetch_deposit(client, tag)
+    if not d or d.get('provider') != 'zenodo' or not d.get('record_published_at'):
+        raise DepositError(f"{tag} has no published DOI record; `campfire dr publish {tag}` deposits it, "
+                           f"with a review of its record first")
+    if bool(d.get('sandbox')) != zenodo.sandbox:
+        raise DepositError(f"the record of {tag} is on the {'sandbox' if d.get('sandbox') else 'real site'}"
+                           f"{' (pass --sandbox)' if d.get('sandbox') else ''}")
+    release = fetch_bundle_release(client, tag)
+    proposal, fixed = record_proposal(client, release, d, community=community)
+    saved = d.get('record_metadata')
+    folder = Path(directory)
+    state = rec.read_state(folder)
+    if not rec.matches(state, tag=tag, doi=d.get('doi')):
+        try:
+            rec.write_folder(folder, saved or proposal, fixed, kind='update', proposed=proposal)
+        except rec.ReviewError as e:
+            raise DepositError(str(e)) from None
+        return {'written': folder}
+    try:
+        record_now = rec.read_folder(folder, state)
+    except rec.ReviewError as e:
+        raise DepositError(str(e)) from None
+    dep = zenodo.get(d['deposition_id'])
+    unfinished = str(dep.get('state') or '') == 'inprogress'      # an edit that stopped half way
+    if saved is not None and record_now == saved and not unfinished:
+        return {'unchanged': True, 'directory': folder}
+    if unfinished:
+        log(f"  the record {d['deposition_id']} was left open for editing: finishing the edit")
+    meta = rec.zenodo_metadata(record_now, fixed, update=True)
+    out = zenodo.update_published_metadata(d['deposition_id'], meta)
+    if not zn.is_published(out or {}):      # the answer may be the action's echo: read the record
+        out = zenodo.get(d['deposition_id'])
+    if not zn.is_published(out):
+        raise DepositError(f"Zenodo did not publish the edit of the record {d['deposition_id']} of {tag}; "
+                           f"run the command again")
+    d = record(client, tag, step='metadata_updated', record_metadata=record_now)
+    return {'updated': True, 'deposit': d, 'directory': folder}
+
+
+def preview_record(client, tag: str, directory, *, sandbox: Optional[bool] = None,
+                   community: Optional[str] = COMMUNITY) -> dict:
+    """Write the proposed record of *tag* to *directory* for reading, with
+    ``preview.html``; nothing is sent or recorded. Before the DOI is
+    reserved the record shows a placeholder DOI. Returns
+    ``{directory, kept_edits, doi, saved}``."""
+    from .dr_bundle import fetch_bundle_release
+    release = fetch_bundle_release(client, tag)
+    d = fetch_deposit(client, tag)
+    if sandbox is None:
+        sandbox = bool(d.get('sandbox')) if d and d.get('provider') == 'zenodo' else zn.sandbox_default()
+    proposal, fixed = record_proposal(client, release, d, sandbox=sandbox, community=community)
+    shown = (d or {}).get('record_metadata') or proposal       # once approved, the record as it is saved
+    try:
+        out = rec.preview(directory, shown, fixed)
+    except rec.ReviewError as e:
+        raise DepositError(str(e)) from None
+    return {**out, 'doi': fixed['doi'], 'saved': bool((d or {}).get('record_metadata'))}
+
+
 # -- the umbrella record -------------------------------------------------------
 def umbrella_metadata(*, sandbox: bool, community: str = COMMUNITY, authors: Optional[list[dict]] = None,
                       site_url: str = SITE_URL) -> dict:
+    """The metadata of the umbrella record; its description is the template
+    ``data/zenodo_umbrella.md``."""
     page = f"{site_url.rstrip('/')}/releases"
     meta = {
         'title': ('[REHEARSAL] ' if sandbox else '') + UMBRELLA_TITLE,
         'upload_type': 'dataset',
-        'description': (
-            ('<p><strong>A rehearsal of the CAMPFIRE release procedure. Not a data release; do not cite.</strong></p>'
-             if sandbox else '')
-            + '<p>CAMPFIRE (COSMOS Archive of MultiPle-Field Internal Reductions &amp; Extractions) reduces and '
-              'distributes JWST imaging and spectroscopy of extragalactic deep fields. This record stands for its '
-              'data releases as a whole: each release, the NIRSpec catalog and each imaging field, is a record of '
-              'its own with its own versions and DOI, and is part of this one. Cite the release you used.</p>'
-            + f'<p>Releases: <a href="{page}">{page}</a>.</p>'),
+        'description': rec.umbrella_description(sandbox=sandbox, site_url=site_url),
         'creators': [c for c in creators({'authors': authors or []})],
         'access_right': 'open',
         'license': 'cc-by-4.0',
@@ -782,11 +858,12 @@ def format_deposit(d: Optional[dict]) -> list[str]:
     if d.get('record_url'):
         lines.append(f"  record {d['record_url']}")
     for label, key in (('DOI reserved', 'reserved_at'), ('bundle built', 'built_at'), ('checks', 'checked_at'),
-                       ('bundle deposited', 'deposited_at'), ('record published', 'record_published_at'),
-                       ('release published', 'activated_at')):
-        if key == 'reserved_at' and d.get('provider') == 'none':
+                       ('record reviewed', 'reviewed_at'), ('bundle deposited', 'deposited_at'),
+                       ('record published', 'record_published_at'), ('release published', 'activated_at'),
+                       ('record metadata updated', 'metadata_updated_at')):
+        if key in ('reserved_at', 'reviewed_at', 'deposited_at', 'record_published_at') and d.get('provider') == 'none':
             continue
-        if key in ('deposited_at', 'record_published_at') and d.get('provider') == 'none':
+        if key == 'metadata_updated_at' and not d.get(key):
             continue
         mark = '✓' if d.get(key) and (key != 'checked_at' or d.get('checks_passed')) else ('✗' if key == 'checked_at' and d.get(key) else '·')
         lines.append(f"  {mark} {label}" + (f"  {str(d[key])[:19]}" if d.get(key) else ''))
