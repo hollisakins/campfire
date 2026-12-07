@@ -51,7 +51,7 @@ from campfire_layout import LayoutError, is_compressed_key, parse_key
 
 from .cite import release_citation
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
-from .dr_draft import program_tables, public_programs, shutter_rows
+from .dr_draft import RecordsNotFrozen, program_tables, public_programs, shutter_rows
 from .dr_pz import band_rows, pz_rows
 from .dr_ecsv import (data_model_json, data_model_markdown, data_model_version, derived_tables, parse_json_lines,
                       table_name, to_ecsv, undocumented)
@@ -78,6 +78,15 @@ def install_line(model: str) -> str:
 
 _COLUMNS = ('tag,state,components,counts,frozen_at,published_at,doi,notes,known_issues,page_md,'
             'scope,field,version_label,authors,dr_format_version,bundle')
+#: What every bundle's README ends with: where the data files are, and what
+#: outlives them.
+FILES_NOTE = '''## Getting the files
+
+The data files of this release are served by CAMPFIRE. `sh download.sh` fetches
+them from the addresses in `tables/files.ecsv` and checks each against its
+sha256. The large files of an old release may be retired; its tables,
+documentation and checksums remain.
+'''
 
 
 class BundleError(ValueError):
@@ -93,10 +102,32 @@ def bundle_key(tag: str, sha256_hex: str) -> str:
 
 
 def fetch_bundle_release(client, tag: str) -> dict:
-    rows = client.table('dr_releases').select(_COLUMNS).eq('tag', tag).limit(1).execute().data or []
+    """The release as its bundle states it. Before publication the bundle
+    already carries the publication date: the one planned in the release's
+    publish record (``dr_deposits``), which ``dr_publish`` then stamps, so the
+    bundle that is deposited with the DOI is byte for byte the one served
+    afterwards. ``deposit`` is that record when the caller may read it."""
+    try:
+        rows = (client.table('dr_releases').select(_COLUMNS + ',doi_rehearsal').eq('tag', tag).limit(1)
+                .execute().data) or []
+    except Exception as e:  # noqa: BLE001 - a server from before rehearsal DOIs
+        msg = str(getattr(e, 'message', None) or e)
+        if getattr(e, 'code', None) != '42703' and 'does not exist' not in msg:
+            raise
+        rows = client.table('dr_releases').select(_COLUMNS).eq('tag', tag).limit(1).execute().data or []
     if not rows:
         raise BundleError(f"no release {tag}")
-    return rows[0]
+    release = dict(rows[0])
+    try:
+        d = (client.table('dr_deposits').select('provider,sandbox,doi,bundle_sha256,planned_published_at,deposited_at')
+             .eq('tag', tag).limit(1).execute().data) or []
+    except Exception:  # noqa: BLE001 - a server from before publish records, or not an admin
+        d = []
+    if d:
+        release['deposit'] = d[0]
+        if not release.get('published_at') and d[0].get('planned_published_at'):
+            release['published_at'] = d[0]['planned_published_at']
+    return release
 
 
 def bundle_tables(client, release: dict) -> list[dict]:
@@ -218,6 +249,16 @@ def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
                                            ('instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'filename')))
 
 
+def mosaic_program_ids(ecsv: bytes) -> list[str]:
+    """The program IDs of a ``mosaic_inputs`` table (its ``program_id``
+    column), each once, numbers in order and without leading zeros."""
+    import csv
+    lines = [line for line in ecsv.decode('utf-8').split('\n') if line and not line.startswith('#')]
+    found = {(r.get('program_id') or '').strip() for r in csv.DictReader(io.StringIO('\n'.join(lines)))} - {''}
+    found = {str(int(v)) if v.isdigit() else v for v in found}      # "02561" in a header is program 2561
+    return sorted(found, key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v))
+
+
 def download_script(release: dict) -> str:
     """``download.sh``: fetch the release's products with ``curl`` alone, from
     the addresses in ``tables/files.ecsv``, each verified against its sha256.
@@ -292,6 +333,11 @@ CAMPFIRE software is licensed separately (MIT).
 """
 
 
+def is_rehearsal(release: dict) -> bool:
+    """Whether the release's DOI is a rehearsal one (a sandbox deposit)."""
+    return bool(release.get('doi_rehearsal')) or str(release.get('doi') or '').startswith('10.5072/')
+
+
 def release_record(release: dict, tables: list[dict], programs: list[dict] = (), files: dict | None = None) -> dict:
     """``release.json``: the facts of the release, for a reader and a script.
     *programs* (a NIRSpec release): its public programs with their JWST
@@ -308,6 +354,8 @@ def release_record(release: dict, tables: list[dict], programs: list[dict] = (),
         'field': field, 'version': release.get('version_label'),
         'published_at': release.get('published_at'), 'frozen_at': release.get('frozen_at'),
         'doi': release.get('doi'), 'authors': release.get('authors') or [],
+        # a sandbox DOI: a rehearsal, not registered (absent on a real release)
+        **({'doi_rehearsal': True} if is_rehearsal(release) else {}),
         'license': LICENSE_ID, 'license_url': LICENSE_URL,
         'format_version': release.get('dr_format_version'),
         'data_model': (lambda m: f"{m}/{data_model_version(m)}")('imaging-field' if field else 'spectroscopy'),
@@ -397,8 +445,11 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
                                  'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     tables = [x for t in tables for x in (t, *t.pop('derived'))]
     if not release.get('field'):      # who observed what, and where: programs, observations, their pointings, shutters
-        built = dict(zip(('programs', 'observations', 'pointings', 'shutters'),
-                         (*program_tables(client, tag), shutter_rows(client, tag))))
+        try:
+            built = dict(zip(('programs', 'observations', 'pointings', 'shutters'),
+                             (*program_tables(client, tag), shutter_rows(client, tag))))
+        except RecordsNotFrozen as e:
+            raise BundleError(str(e)) from None
         if 'photometry' in streams:      # the P(z) curve and template of each match that has one
             built['photometry_bands'] = band_rows(streams['photometry'])
             built['photometry_pz'] = pz_rows(s3, bucket, streams['photometry'], streams.get('objects') or [])
@@ -411,7 +462,8 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     cite = release_citation(release)
     programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {
-        'README.md': ((release.get('page_md') or f"# {release_label(release)}\n").rstrip('\n') + '\n').encode('utf-8'),
+        'README.md': ((release.get('page_md') or f"# {release_label(release)}\n").rstrip('\n') + '\n\n'
+                      + FILES_NOTE).encode('utf-8'),
         'CITATION.txt': (cite['text'] + '\n').encode('utf-8'),
         'CITATION.bib': (cite['bibtex'] + '\n').encode('utf-8'),
         'release.json': (json.dumps(release_record(release, tables, programs, file_facts), indent=2, sort_keys=True, default=str) + '\n').encode('utf-8'),
@@ -474,11 +526,24 @@ def build_bundle(client, s3, bucket: str, tag: str, *, out_path=None, upload: bo
         standalone[tkey] = raw.getvalue()
         tables[name] = {'storage_key': tkey, 'sha256': f'sha256:{tsha}', 'size_bytes': len(raw.getvalue()),
                         'rows': rows_of.get(path)}
+    if 'mosaic_inputs' in tables:
+        # The programs behind a field release's mosaics, recorded with the table so that
+        # what cites the release (its DOI record) names them without reading the bucket.
+        tables['mosaic_inputs']['program_ids'] = mosaic_program_ids(members['tables/mosaic_inputs.ecsv'])
     result['tables'] = tables
     recorded = release.get('bundle') or {}
-    have = {n: (t or {}).get('storage_key') for n, t in (recorded.get('tables') or {}).items()}
-    if recorded.get('storage_key') == key and have == {n: t['storage_key'] for n, t in tables.items()}:
+    said = lambda ts: {n: ((t or {}).get('storage_key'), (t or {}).get('program_ids')) for n, t in ts.items()}  # noqa: E731
+    if recorded.get('storage_key') == key and said(recorded.get('tables') or {}) == said(tables):
         say(f"  the bundle of {tag} is current ({len(data):,} bytes)")
+        return result
+    # The bundle a DOI record holds is the one the release serves: once it is
+    # deposited it is not replaced (dr_bundle_set refuses too). A page edited
+    # later shows on the site; the deposited bundle keeps the page of its day.
+    deposit = release.get('deposit') or {}
+    if deposit.get('provider') == 'zenodo' and deposit.get('deposited_at') and deposit.get('bundle_sha256') != f'sha256:{sha}':
+        result['kept_deposited'] = True
+        result['storage_key'], result['sha256'] = recorded.get('storage_key'), recorded.get('sha256')
+        say(f"  the bundle of {tag} is deposited with its DOI record and is kept as it is")
         return result
     for tkey, body in standalone.items():
         s3.put_object(Bucket=bucket, Key=tkey, Body=body, ContentType='application/gzip')

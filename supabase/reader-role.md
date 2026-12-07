@@ -98,8 +98,10 @@ plain columns remain readable for joins.
 ## Data releases
 
 `releases` lists the published releases: `tag`, `collection` (`spectroscopy`
-or `imaging`), `field`, `version`, `state`, `doi`, and for a spectroscopy
-release `data_model` and `schema_name`.
+or `imaging`), `field`, `version`, `state`, `doi` (this version's; `concept_doi`
+is the DOI of every version of its collection, and `doi_rehearsal` marks a test
+DOI that does not resolve), and for a spectroscopy release `data_model` and
+`schema_name`.
 
 A spectroscopy release has a schema of its own, named in `schema_name`
 (`rel_nirspec_v1_0` for `nirspec-v1.0`). It holds the release's tables exactly

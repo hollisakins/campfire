@@ -4,7 +4,9 @@
 -- neither) -> schema snap_dr_seed.
 -- =============================================================================
 --   1. admin only; a spectroscopy release with frozen rows only;
---   2. build copies the ten catalog tables without `tag`, every program's
+--   2. build copies the eleven catalog tables without `tag` (programs,
+--      observations and shutters from the rows frozen with the release,
+--      never the live ones), every program's
 --      rows, sealed: owned by campfire_release_owner, every write rejected,
 --      SELECT to authenticated and service_role, nothing to anon or the
 --      public SQL reader;
@@ -20,7 +22,9 @@
 --      and the lists are refused; never a signed-out role;
 --   5. the dump reads every row out (admin only), and a restore from it gives
 --      the same rows under the same rules; a bad dump header is refused;
---   6. a sealed snapshot is not rebuilt in place; drop removes it.
+--   6. a sealed snapshot is not rebuilt in place; drop removes it;
+--   7. a snapshot records the freeze it was copied from, and a re-freeze of
+--      its tag drops it.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_snapshot.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -55,7 +59,7 @@ EXCEPTION WHEN OTHERS THEN
   RETURN 'ERR: ' || SQLERRM;
 END $$;
 
--- What an account counts in the seven catalog tables and the file list: in
+-- What an account counts in the ten catalog tables and the file list: in
 -- the snapshot (p_snapshot), or the reference. The reference is the frozen
 -- rows of the release counted as the table owner under the live tables' read
 -- rules (policies.sql: select_spectra_by_access and its siblings; an object
@@ -73,7 +77,7 @@ DECLARE
   c_spec text; c_obj text; c_match text;
 BEGIN
   IF p_snapshot THEN
-    FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'manifest'] LOOP
+    FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters', 'manifest'] LOOP
       out := out || ' ' || t || '=' || pg_temp.zzz_as('authenticated', p_uid, format('SELECT count(*)::text FROM snap_dr_seed.%I', t));
     END LOOP;
     RETURN out;
@@ -85,7 +89,7 @@ BEGIN
   c_spec := format('(NOT %L::boolean AND s.program_slug = ANY(%L::text[]) AND (s.deploy_status = ''published'' OR %L::boolean))', v_link, v_slugs, v_admin);
   c_obj := format('(NOT %L::boolean AND o.evidence_programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
   c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.id = m.object_id AND %s))', v_link, c_obj);
-  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry'] LOOP
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters'] LOOP
     q := CASE t
       WHEN 'objects' THEN format('SELECT count(*) FROM public.dr_objects o WHERE o.tag = ''DR-seed'' AND %s', c_obj)
       WHEN 'targets' THEN format('SELECT count(*) FROM public.dr_targets x WHERE x.tag = ''DR-seed'' AND NOT %L::boolean AND x.program_slug = ANY(%L::text[]) AND (x.has_published_spectrum OR %L::boolean)', v_link, v_slugs, v_admin)
@@ -94,6 +98,10 @@ BEGIN
       WHEN 'lines' THEN format('SELECT count(*) FROM public.dr_lines l WHERE l.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = l.tag AND s.id = l.spectrum_id AND %s)', c_spec)
       WHEN 'catalog_matches' THEN format('SELECT count(*) FROM public.dr_catalog_matches m WHERE m.tag = ''DR-seed'' AND %s', c_match)
       WHEN 'photometry' THEN format('SELECT count(*) FROM public.dr_photometry b WHERE b.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_catalog_matches m WHERE m.tag = b.tag AND m.id = b.match_id AND %s)', c_match)
+      -- the live rules of programs, observations and shutters (a shutter has no program gate)
+      WHEN 'programs' THEN format('SELECT count(*) FROM public.dr_programs g WHERE g.tag = ''DR-seed'' AND NOT %L::boolean AND g.slug = ANY(%L::text[])', v_link, v_slugs)
+      WHEN 'observations' THEN format('SELECT count(*) FROM public.dr_observations ob WHERE ob.tag = ''DR-seed'' AND NOT %L::boolean AND ob.program_slug = ANY(%L::text[])', v_link, v_slugs)
+      WHEN 'shutters' THEN format('SELECT count(*) FROM public.dr_shutters sh WHERE sh.tag = ''DR-seed'' AND NOT %L::boolean AND (sh.has_published_spectrum OR %L::boolean)', v_link, v_admin)
     END;
     EXECUTE q INTO n;      -- as the owner of the frozen tables
     out := out || ' ' || t || '=' || n;
@@ -160,12 +168,26 @@ BEGIN
   UPDATE dr_objects SET programs = programs || pub_slug WHERE tag = 'DR-seed' AND id = lone_id;
   ALTER TABLE dr_objects ENABLE TRIGGER USER;
 
-  -- 2. build
+  -- 2. build (after the live records changed: the snapshot is the freeze's)
+  UPDATE public.programs SET description = 'zzz edited after the freeze';
+  UPDATE public.observations SET pointings = '[{"zzz": true}]'::jsonb;
+  DELETE FROM public.shutters;
   got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
   IF (got::jsonb)->>'schema' <> 'snap_dr_seed' THEN RAISE EXCEPTION 'build: %', got; END IF;
   IF (SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables WHERE schemaname = 'snap_dr_seed')
-     <> ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations', 'photometry', 'programs', 'spectra', 'targets'] THEN
-    RAISE EXCEPTION 'the snapshot does not hold the ten catalog tables';
+     <> ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations', 'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'the snapshot does not hold the eleven catalog tables';
+  END IF;
+  -- programs, observations and shutters are the frozen ones: the live rows
+  -- were edited and deleted just before the build (below) and the snapshot
+  -- does not show it
+  IF (SELECT count(*) FROM snap_dr_seed.programs WHERE description = 'zzz edited after the freeze') <> 0
+     OR (SELECT count(*) FROM snap_dr_seed.programs) <> (SELECT count(*) FROM dr_programs WHERE tag = 'DR-seed')
+     OR (SELECT count(*) FROM snap_dr_seed.observations WHERE pointings = '[{"zzz": true}]'::jsonb) <> 0
+     OR (SELECT count(*) FROM snap_dr_seed.shutters) <> (SELECT count(*) FROM dr_shutters WHERE tag = 'DR-seed')
+     OR (SELECT count(*) FROM snap_dr_seed.shutters) = 0
+     OR (SELECT count(*) FROM public.shutters) <> 0 THEN
+    RAISE EXCEPTION 'the snapshot''s programs, observations or shutters are not the frozen ones';
   END IF;
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'snap_dr_seed' AND column_name = 'tag') THEN
     RAISE EXCEPTION 'a snapshot table kept the tag column';
@@ -190,7 +212,7 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'snap_dr_seed' AND (tableowner <> 'campfire_release_owner' OR NOT rowsecurity)) THEN
     RAISE EXCEPTION 'a snapshot table is not owned by campfire_release_owner or has no row-level security';
   END IF;
-  IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND cmd = 'SELECT' AND roles = '{authenticated}') <> 10
+  IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND cmd = 'SELECT' AND roles = '{authenticated}') <> 11
      OR EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND (cmd <> 'SELECT' OR roles <> '{authenticated}')) THEN
     RAISE EXCEPTION 'each snapshot table should carry one SELECT policy for authenticated';
   END IF;
@@ -214,7 +236,7 @@ BEGIN
   IF pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM public.releases WHERE schema_name LIKE 'snap%'$q$) <> '0' THEN
     RAISE EXCEPTION 'public.releases lists a snapshot schema';
   END IF;
-  RAISE NOTICE 'OK 2: ten tables, every program''s rows (% proprietary spectra), sealed, SELECT to authenticated and service_role only', n_priv;
+  RAISE NOTICE 'OK 2: eleven tables, every program''s rows (% proprietary spectra), sealed, SELECT to authenticated and service_role only', n_priv;
 
   -- 3. each account reads the frozen rows the live rules give it
   FOREACH t IN ARRAY ARRAY[adm::text, usr::text, vwr::text, lnk::text] LOOP
@@ -324,7 +346,7 @@ BEGIN
   IF got NOT LIKE 'ERR:%already has a sealed snapshot%' THEN RAISE EXCEPTION 'a restore over a sealed snapshot: %', got; END IF;
   PERFORM dr_index_drop('DR-seed', 'snapshot');
   got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed', describe - 0));
-  IF got NOT LIKE 'ERR:%exactly the ten catalog tables%' THEN RAISE EXCEPTION 'a dump missing a table accepted: %', got; END IF;
+  IF got NOT LIKE 'ERR:%exactly the eleven catalog tables%' THEN RAISE EXCEPTION 'a dump missing a table accepted: %', got; END IF;
   got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed',
            jsonb_set(describe, '{0,columns,0,type}', '"integer); DROP TABLE dr_releases; --"')));
   IF got NOT LIKE 'ERR:%bad type%' THEN RAISE EXCEPTION 'a hostile type accepted: %', got; END IF;
@@ -371,6 +393,31 @@ BEGIN
     RAISE EXCEPTION 'drop left the snapshot: %', got;
   END IF;
   RAISE NOTICE 'OK 6: a sealed snapshot is not rebuilt in place; drop removes it';
+
+  -- 7. a re-freeze takes the snapshot of the previous freeze with it: left in
+  -- place it would keep serving the earlier rows (a spectrum revoked since
+  -- then included) under the same tag
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
+  IF got LIKE 'ERR:%' OR NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'snap_dr_seed') THEN
+    RAISE EXCEPTION 'fixture: the snapshot did not rebuild: %', got;
+  END IF;
+  IF (SELECT x.source->>'frozen_at' FROM dr_index_schemas x WHERE x.tag = 'DR-seed' AND x.kind = 'snapshot')::timestamptz
+     IS DISTINCT FROM (SELECT frozen_at FROM dr_releases WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'a snapshot should record the freeze it was copied from';
+  END IF;
+  DELETE FROM dr_exports WHERE tag = 'DR-seed';
+  UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE tag = 'DR-seed' AND component <> 'page';
+  UPDATE dr_releases SET state = 'frozen', published_at = NULL WHERE tag = 'DR-seed';
+  got := pg_temp.zzz_try($q$SELECT (dr_enqueue_freeze('DR-seed', (SELECT components FROM dr_releases WHERE tag = 'DR-seed'), NULL, true))->>'state'$q$);
+  IF got <> 'frozen' THEN RAISE EXCEPTION 'fixture: the re-freeze did not land: % / %', got, (SELECT error FROM dr_releases WHERE tag = 'DR-seed'); END IF;
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'snap_dr_seed')
+     OR EXISTS (SELECT 1 FROM dr_index_schemas WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'a re-freeze left the snapshot of the previous freeze';
+  END IF;
+  IF pg_get_functiondef('public.dr_enqueue_freeze(text,jsonb,text,boolean,text)'::regprocedure) NOT LIKE '%dr_index_drop_internal(p_tag)%' THEN
+    RAISE EXCEPTION 'dr_enqueue_freeze no longer drops the schemas built from the previous freeze';
+  END IF;
+  RAISE NOTICE 'OK 7: a snapshot records its freeze; a re-freeze drops it';
 END $$;
 
 ROLLBACK;

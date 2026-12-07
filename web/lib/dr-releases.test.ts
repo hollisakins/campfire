@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseDois, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -59,6 +59,23 @@ describe('releaseCitation', () => {
     const c = releaseCitation({ ...base, doi: '10.5281/zenodo.1' }, 'https://campfire.example');
     expect(c.text).toMatch(/doi:10\.5281\/zenodo\.1$/);
     expect(c.bibtex).toContain('doi          = {10.5281/zenodo.1},');
+  });
+  it('never cites a rehearsal DOI as a real one', () => {
+    // a sandbox deposit: by its flag, and by its prefix alone
+    for (const r of [{ ...base, doi: '10.5072/zenodo.9', doi_rehearsal: true }, { ...base, doi: '10.5072/zenodo.9' }]) {
+      const c = releaseCitation(r, 'https://campfire.example');
+      expect(c.text).toMatch(/doi:10\.5072\/zenodo\.9 \(rehearsal DOI, not registered\)$/);
+      expect(c.bibtex).not.toContain('doi          =');
+      expect(c.bibtex).toContain('note         = {rehearsal DOI 10.5072/zenodo.9, not registered},');
+    }
+  });
+  it('shows the version DOI as the one cited and the concept DOI as all versions', () => {
+    expect(releaseDois({ doi: '10.5281/zenodo.11', concept_doi: '10.5281/zenodo.10' }))
+      .toEqual({ doi: '10.5281/zenodo.11', conceptDoi: '10.5281/zenodo.10', rehearsal: false, citable: '10.5281/zenodo.11' });
+    // a rehearsal: shown, never linked or given out; its series is not offered either
+    expect(releaseDois({ doi: '10.5072/zenodo.11', concept_doi: '10.5072/zenodo.10', doi_rehearsal: true }))
+      .toEqual({ doi: '10.5072/zenodo.11', conceptDoi: null, rehearsal: true, citable: null });
+    expect(releaseDois({ doi: null })).toEqual({ doi: null, conceptDoi: null, rehearsal: false, citable: null });
   });
   it('falls back to the freeze year, then n.d.', () => {
     expect(releaseCitation({ ...base, published_at: null }, 'x').text).toContain('(October 2026)');
@@ -123,6 +140,20 @@ describe('releaseSummary', () => {
     expect(nircam?.fields.find((f) => f.field === 'a2744')?.area_arcmin2).toBe(148.4);
     expect(s.photometry).toBeNull();
   });
+  it('shows what the row carries: the public numbers, top-level and under `public` alike', () => {
+    // the row a signed-out visitor reads after the freeze: every number is
+    // the public programs' (the freeze keeps its totals elsewhere, for admins)
+    const row = {
+      spectra: 138, objects: 91, nirspec_programs: 29, nirspec_fields: 12, manifest: 556,
+      public: { spectra: 138, objects: 91, programs: 29, bytes: 183_005_268 },
+      by_component: { nirspec: { files: 556, bytes: 183_005_268 } },
+    };
+    const s = releaseSummary(['nirspec'], row).nirspec;
+    expect(s).toEqual({ spectra: 138, objects: 91, programs: 29, fields: 12, bytes: 183_005_268 });
+    // the same whichever keys it reads: the top-level fallback agrees with `public`
+    const { public: _public, ...topLevel } = row;
+    expect(releaseSummary(['nirspec'], topLevel).nirspec).toEqual(s);
+  });
   it('totals the sky area only when every field has one', () => {
     const s = releaseSummary(['nircam/a2744', 'nircam/cosmos'], {
       by_component: { 'nircam/a2744': { files: 8, bytes: 10, area_arcmin2: 148.4 }, 'nircam/cosmos': { files: 2, bytes: 5, area_arcmin2: 1.6 } },
@@ -180,9 +211,9 @@ describe('release names', () => {
   const nirspec = { tag: 'nirspec-v1.0', scope: 'nirspec', field: null, version_label: 'v1.0' };
 
   it('names a release by its scope and version, never a bare version', () => {
-    expect(releaseLabel(field)).toBe('GOODS-N imaging: Release v1.3');
+    expect(releaseLabel(field)).toBe('GOODS-N imaging release v1.3');
     expect(releaseLabel(field, 'list')).toBe('GOODS-N-v1.3');
-    expect(releaseLabel(nirspec)).toBe('NIRSpec data release v1.0');
+    expect(releaseLabel(nirspec)).toBe('NIRSpec release v1.0');
     expect(releaseLabel(nirspec, 'list')).toBe('NIRSpec-v1.0');
   });
   it('falls back to the tag for a release that predates the labels', () => {
@@ -190,11 +221,11 @@ describe('release names', () => {
     expect(releaseLabel({ tag: 'DR2026.1' }, 'list')).toBe('DR2026.1');
   });
   it('cites by scope and version', () => {
-    expect(releaseCiteName(nirspec)).toBe('NIRSpec data release v1.0');
-    expect(releaseCiteName(field)).toBe('GOODS-N imaging v1.3');
+    expect(releaseCiteName(nirspec)).toBe('NIRSpec release v1.0');
+    expect(releaseCiteName(field)).toBe('GOODS-N imaging release v1.3');
     const c = releaseCitation({ ...field, doi: null, published_at: '2027-01-02T00:00:00Z', frozen_at: null }, 'https://campfire.example');
-    expect(c.text).toBe('CAMPFIRE GOODS-N imaging v1.3 (January 2027). https://campfire.example/releases/goods-n-v1.3');
-    expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging v1.3}},');
+    expect(c.text).toBe('CAMPFIRE GOODS-N imaging release v1.3 (January 2027). https://campfire.example/releases/goods-n-v1.3');
+    expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging release v1.3}},');
   });
   it('groups by the scope column, or the components of an older row', () => {
     expect(releaseScope(field)).toBe('imaging');

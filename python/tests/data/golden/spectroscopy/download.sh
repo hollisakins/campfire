@@ -1,5 +1,5 @@
 #!/bin/sh
-# NIRSpec data release v0.1: download the products of the release.
+# NIRSpec release v0.1: download the products of the release.
 #
 #     sh download.sh                         every file
 #     sh download.sh 'nirspec/ceers1/*'      the files whose path matches (shell pattern)

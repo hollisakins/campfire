@@ -106,7 +106,8 @@ Changelog = "https://github.com/hollisakins/campfire/blob/main/python/CHANGELOG.
 include = ["campfire*"]
 
 [tool.setuptools.package-data]
-campfire = ["*.json"]
+# data/: the templates of a release's Zenodo record (dr_record.py)
+campfire = ["*.json", "data/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

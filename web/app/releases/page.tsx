@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Archive } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { formatArea, formatBytes, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
+import { formatArea, formatBytes, releaseDois, releaseLabel, releaseScope, releaseSummary } from '@/lib/dr-releases';
 import type { DrReleaseRow } from '@/lib/server/dr-exports';
 import { listReleaseMembers, releaseDownloadUrls } from '@/lib/server/dr-files';
 import { fetchImagingShapes, listReleases, type ImagingShape, type ReleaseViewer } from '@/lib/server/dr-releases';
@@ -210,7 +210,11 @@ function ScopeBlock({ releases, facts, image }: { releases: DrReleaseRow[]; fact
         {facts.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-secondary">
             {facts.map((f) => <span key={f}>{f}</span>)}
-            {latest.doi && <span className="font-mono">doi:{latest.doi}</span>}
+            {latest.doi && (
+              <span className="font-mono">
+                doi:{latest.doi}{releaseDois(latest).rehearsal ? ' (rehearsal)' : ''}
+              </span>
+            )}
           </div>
         )}
         {latest.notes && <p className="mt-2 text-sm text-text-tertiary line-clamp-2">{latest.notes}</p>}

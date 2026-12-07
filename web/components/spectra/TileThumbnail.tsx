@@ -31,8 +31,6 @@ interface TileThumbnailProps {
   };
   /** Map of target_id → hex color for multi-target shutter coloring (object detail page) */
   memberColors?: Record<string, string>;
-  /** Draw only these targets' shutters (a snapshot's object page: the members the viewer can see). */
-  onlyTargets?: string[];
   className?: string;
 }
 
@@ -55,7 +53,6 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   field,
   linkToMap,
   memberColors,
-  onlyTargets,
   className,
 }) => {
   const cssSize = displaySize ?? size;
@@ -88,11 +85,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
     // fetched only where the overlay is drawn (the list's thumbnails have none)
     field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates && shutters && overlay,
   });
-  const allShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
-  const rawShutters = useMemo(
-    () => (onlyTargets ? allShutters.filter((s) => onlyTargets.includes((s as unknown as { object_id: string }).object_id)) : allShutters),
-    [allShutters, onlyTargets],
-  );
+  const rawShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
 
   // Recompute colored rects when geometry OR colors change (no refetch)
   const shutterRects = useMemo(

@@ -80,7 +80,9 @@ read rule (`dr_snapshot_seal_internal`), with one difference: an object is
 read by the programs of its frozen spectra (`evidence_programs`), not by every
 program its live row named. When a live read policy on `spectra`,
 `targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
-`programs` or `observations` changes, change the snapshot's rule with it; the
+`programs`, `observations` or `shutters` changes, change the snapshot's rule
+with it (all eleven are copied from the rows frozen with the release, `dr_*`,
+never from a live table); the
 guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
 with the frozen tables' policies. Never grant a snapshot schema to `anon` or
 `campfire_reader`.
@@ -103,6 +105,20 @@ so the snapshot's row rules apply to the caller. Never make them SECURITY
 DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
 cut to its columns, so the deploy-time aggregates on `objects` are neither
 filterable nor sortable there either. Guard: `check_dr_snapshot.sql` (4b).
+
+## Publishing a release
+
+`dr_publish` is the publish gate: a ready release goes out only with a
+publish record (`dr_deposits`, written through the `dr_deposit_*` RPCs and
+`dr_publish_checks_set`) whose checks passed for its current bundle and, with
+a DOI record, once that record is published. An identity in the record (the
+draft, the DOI) is written once; a deposited bundle is not replaced
+(`dr_bundle_set`); a sandbox DOI (prefix `10.5072`) publishes only as a
+rehearsal and is flagged on the release row (`doi_rehearsal`). `dr_deposits`
+and `dr_deposit_series` are admin-only: the release row carries the DOIs.
+Don't add a way to publish around the gate; a fixture that needs a published
+release records the choice (`dr_deposit_begin(tag, 'none')` and its checks).
+Guard: `check_dr_deposit.sql`.
 
 ## Tests
 

@@ -16,8 +16,36 @@ export interface ReleaseName {
   version_label?: string | null;
 }
 
+/** The prefix of every DOI the Zenodo sandbox mints: a rehearsal DOI. It is not registered and does not resolve. */
+export const REHEARSAL_DOI_PREFIX = '10.5072/';
+
+/**
+ * A release's DOIs as a page shows them. `doi` is this version's, the one
+ * cited; `conceptDoi` stands for every version of its collection. A rehearsal
+ * DOI (a sandbox deposit) is shown as one and never linked, cited or put in
+ * structured data as a real DOI: `citable` is null for it.
+ */
+export function releaseDois(r: { doi?: string | null; concept_doi?: string | null; doi_rehearsal?: boolean | null }): {
+  doi: string | null;
+  conceptDoi: string | null;
+  rehearsal: boolean;
+  citable: string | null;
+} {
+  const doi = r.doi ?? null;
+  const rehearsal = doi !== null && (r.doi_rehearsal === true || doi.startsWith(REHEARSAL_DOI_PREFIX));
+  const concept = r.concept_doi ?? null;
+  return {
+    doi,
+    conceptDoi: concept !== null && !rehearsal && !concept.startsWith(REHEARSAL_DOI_PREFIX) ? concept : null,
+    rehearsal,
+    citable: rehearsal ? null : doi,
+  };
+}
+
 export interface ReleaseCitationInput extends ReleaseName {
   doi: string | null;
+  /** True for a sandbox deposit's DOI (`dr_releases.doi_rehearsal`). */
+  doi_rehearsal?: boolean | null;
   published_at: string | null;
   frozen_at: string | null;
   /** Who the release is cited as, in order (`dr_releases.authors`). */
@@ -36,8 +64,8 @@ export function releaseAuthors(authors: unknown): string[] {
 /**
  * How a release is named to people. A release has one scope (the NIRSpec
  * catalog, or the imaging of one field, every instrument of it) and is named
- * by it and its version, never by a bare version: "COSMOS imaging: Release
- * v1.3" and "NIRSpec data release v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
+ * by it and its version, never by a bare version: "COSMOS imaging release
+ * v1.3" and "NIRSpec release v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
  * the key (urls, the CLI) and is shown only for a release that
  * predates the labels. Mirrors `campfire.dr.release_label`.
  */
@@ -45,10 +73,10 @@ export function releaseLabel(r: ReleaseName, form: 'heading' | 'list' = 'heading
   if (!r.version_label) return r.tag;
   if (r.scope === 'imaging' && r.field) {
     const name = r.field.toUpperCase();
-    return form === 'list' ? `${name}-${r.version_label}` : `${name} imaging: Release ${r.version_label}`;
+    return form === 'list' ? `${name}-${r.version_label}` : `${name} imaging release ${r.version_label}`;
   }
   if (r.scope === 'nirspec') {
-    return form === 'list' ? `NIRSpec-${r.version_label}` : `NIRSpec data release ${r.version_label}`;
+    return form === 'list' ? `NIRSpec-${r.version_label}` : `NIRSpec release ${r.version_label}`;
   }
   return r.tag;
 }
@@ -78,8 +106,8 @@ export function versionedFilename(basename: string, version: string | null | und
 
 /** What a release is called in a citation, after "CAMPFIRE" (mirrors `campfire.cite.cite_name`). */
 export function releaseCiteName(r: ReleaseName): string {
-  if (r.version_label && r.scope === 'nirspec') return `NIRSpec data release ${r.version_label}`;
-  if (r.version_label && r.scope === 'imaging' && r.field) return `${r.field.toUpperCase()} imaging ${r.version_label}`;
+  if (r.version_label && r.scope === 'nirspec') return `NIRSpec release ${r.version_label}`;
+  if (r.version_label && r.scope === 'imaging' && r.field) return `${r.field.toUpperCase()} imaging release ${r.version_label}`;
   return `Data Release ${r.tag}`;
 }
 
@@ -218,10 +246,12 @@ export interface ReleaseSummary {
  */
 export function releaseSummary(components: unknown, counts: Record<string, unknown> | null | undefined): ReleaseSummary {
   const parsed = parseReleaseComponents(components);
-  // A release is published and cited as its public data: the freeze counts
-  // the programs public at that moment under `public`. The top-level numbers
-  // count every frozen program, proprietary ones included, which only their
-  // members read; they are the fallback for a release frozen before `public`.
+  // A release is published and cited as its public data. Everything on the
+  // row describes the programs public at the freeze: the row is read by
+  // everyone, so the freeze keeps what it held over every program elsewhere,
+  // for admins (dr_release_totals). `public` holds the same numbers under
+  // the names the pages use; the top-level ones are the fallback for a
+  // release frozen before `public`.
   const pub = counts && typeof counts.public === 'object' && counts.public !== null
     ? (counts.public as Record<string, unknown>)
     : null;
@@ -347,7 +377,9 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
   const title = `CAMPFIRE ${releaseCiteName(r)}`;
   const authors = releaseAuthors(r.authors);
   const when = month === null ? year : `${MONTHS[month]} ${year}`;
-  const where = doi ? `doi:${doi}` : url;
+  // a sandbox DOI is a rehearsal: it is not registered and never reads as a real one
+  const rehearsal = releaseDois(r).rehearsal;
+  const where = doi ? (rehearsal ? `doi:${doi} (rehearsal DOI, not registered)` : `doi:${doi}`) : url;
   const text = authors.length > 0
     ? `${authors.join(', ')} (${when}). ${title}. ${where}`
     : `${title} (${when}). ${where}`;
@@ -357,7 +389,7 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
     `  title        = {{${title}}},`,
     `  year         = {${year}},`,
     month === null ? null : `  month        = ${MONTHS[month].slice(0, 3).toLowerCase()},`,
-    doi ? `  doi          = {${doi}},` : null,
+    doi ? (rehearsal ? `  note         = {rehearsal DOI ${doi}, not registered},` : `  doi          = {${doi}},`) : null,
     `  howpublished = {\\url{${url}}}`,
     `}`,
   ].filter((l): l is string => l !== null);

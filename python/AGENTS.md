@@ -40,7 +40,7 @@ whatever `CAMPFIRE_ROOT` resolves to (another reason to run them against a scrat
 freeze refuses while any lease is live, and a lease refuses while a freeze runs,
 so a freeze never snapshots a half-written multi-request catalog write. A command
 that writes, over several requests, anything the freeze reads (spectra, objects,
-line fits, photometry, registry rows of release members, `mosaics`) goes
+line fits, photometry, shutters, registry rows of release members, `mosaics`) goes
 through `_under_scope_lease` (`deploy/cli.py`). `tests/test_deploy_freeze_contract.py`
 classifies every deploy command, so a new command fails it until you classify it.
 
@@ -94,8 +94,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 **Data releases.**
 - Never build user-facing sentences in SQL. RPCs return facts, and Python
   phrases them (`identify.py`, `cite.py`).
-- Never store per-program rosters on `dr_releases`: every account and the public
-  SQL login read that table whole.
+- Never store per-program rosters on `dr_releases`, nor a number that covers
+  proprietary programs: every account, the public SQL login and signed-out
+  visitors read that table whole. Its `counts` are the public programs'
+  (`dr_release_counts_public`); what the freeze held over every program is in
+  the admin-only `dr_release_totals` (`fetch_release(..., totals=True)`).
 - Import the pipeline's `science_hash` (`campfire_pipeline.metadata`); never copy it.
 - A release has one scope: the NIRSpec catalog (`nirspec`), or one imaging
   field with every instrument that has published mosaics of it (`imaging`).
@@ -132,7 +135,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   and its author list stay editable after publication (`dr page push`,
   `dr authors`); never add a check that refuses them for a published release.
   What a release contains is said in its page (drafted by `dr release`,
-  `dr_draft.py`), not in new fields on the release row.
+  `dr_draft.py`), not in new fields on the release row. The default page's
+  words, headings and order are the templates `campfire/data/release_page_*.md`
+  (placeholders in each header comment): `dr_draft.py` supplies values only.
 - A release is published and cited as its **public** data: the programs public
   at the freeze (`dr_public_programs`). Everything prebuilt or cited (the
   `public` export files, the bundle of `dr_bundle.py`, the counts on the
@@ -155,11 +160,14 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
   the client building the bundle, so a bundle's bytes do not change with a
   client release.
-- Six tables of a spectroscopy release have no export stream: `programs`,
-  `observations`, `pointings`, `shutters`, `photometry_bands` and `photometry_pz` are built
-  when the bundle is built, from the records and P(z) files of the release's
-  public rows (`dr_draft.program_tables`, `dr_draft.shutter_rows`,
-  `dr_pz.py`). P(z) files themselves are not release members: the table
+- Six tables of a spectroscopy release have no export stream. `programs`,
+  `observations`, `pointings` and `shutters` are built from the records frozen
+  with the release (`dr_programs`, `dr_observations`, `dr_shutters`;
+  `dr_draft.program_tables`, `dr_draft.shutter_rows`), never from the live
+  tables: a release frozen before those existed is re-frozen.
+  `photometry_bands` and `photometry_pz` are built when the bundle is built,
+  from the photometry rows and the P(z) files of the release's public matches
+  (`dr_pz.py`). P(z) files themselves are not release members: the table
   carries the curve, resampled, and the template at a fixed resolution, each
   as values on an even grid given by two numbers.
 - `tests/data/golden/<model>/` is a tiny release of each data model as files,
@@ -179,7 +187,50 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   never under `public/`, and nothing built for the public release (bundle,
   tables, index schema) may read it.
 - The bundle carries the page, the docs and the citation: rebuild it
-  (`dr bundle`) whenever one of them changes.
+  (`dr bundle`) whenever one of them changes, until it is deposited.
+- **Publishing is a recorded sequence tied to one DOI** (`dr_deposit.py`,
+  `zenodo.py`; record in `dr_deposits`): reserve, build, check, review,
+  deposit, activate. Every step writes what it established and a re-run goes
+  on from the first step not done. Rules:
+  - A release never gets a second DOI. The draft's id and DOI are written
+    once (the server refuses another value). Never add a path that makes a
+    draft without first reading the record and looking for the draft of a
+    lost answer (`Zenodo.find_draft`), and never resend a call that makes
+    something (create, new version, publish) after a lost answer: read what
+    exists.
+  - The deposited bundle is the served bundle. It is built before the
+    deposit with the DOI and the date `dr_publish` will stamp
+    (`dr_deposits.planned_published_at`), uploaded as the bytes the bucket
+    holds, and never built again: `dr_bundle_set` refuses to replace it. A
+    page edited after publication shows on the site only.
+  - `dr_publish` is the gate, not the client: it refuses a release with no
+    publish record, failed or stale checks, an unpublished DOI record or a
+    bundle that changed. A new check is added to `dr_deposit.run_checks`
+    and recorded; never publish around the gate. Without a DOI the record
+    says so (provider `none`).
+  - The Zenodo token comes from `CAMPFIRE_ZENODO_TOKEN` in the environment,
+    never from a file, and is never printed, logged or put in an error.
+  - A sandbox deposit is a rehearsal: its DOI (prefix `10.5072`) is not
+    registered. It is marked wherever it is stored (`doi_rehearsal`) or
+    shown, never cited or linked as a real DOI, and a release carries one
+    only when published with `--sandbox`. Never test against the real site.
+  - The record's creators are proposed from the release's `authors`
+    (`dr authors --suggest` proposes and never sets) and confirmed at the
+    review.
+  - The deposit sends the record approved at the review
+    (`dr_deposits.record_metadata`, `dr_record.py`) and nothing else: never
+    render the description again after the review, and never deposit
+    without one (the server refuses). The rehearsal marking is added when
+    the metadata is sent, never written into the editable text. The words
+    of a record live in the templates `campfire/data/zenodo_*.md` (one
+    per scope; the record does not quote the release's page) and in what
+    the owner writes at the review; code supplies values only
+    (`dr_draft.page_values`, shared with the page templates). Don't build
+    description text in code, and don't add a Markdown dependency (the
+    converter covers what pages use).
+    A template's placeholders are listed in its header comment.
+  - A review folder is never overwritten where the owner edited it
+    (`dr_record.edited_files`); a fixed key changed there is an error.
 - To run a release end to end locally with files behind it (byte pass to a
   verified download of the seed releases): `scripts/dr_rehearsal/` (local stack only).
 

@@ -108,7 +108,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     model = json.loads(got[root + 'docs/data-model.json'])
     assert (model['model'], model['version']) == ('spectroscopy', 1) and model['tables']['files']['key'] == ['path']
     assert b'"data_model":"spectroscopy/1"' in got[root + 'tables/objects.ecsv']
-    assert got[root + 'CITATION.txt'] == b'Ada Lovelace (November 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1\n'
+    assert got[root + 'CITATION.txt'] == b'Ada Lovelace (November 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.1\n'
     assert got[root + 'README.md'].startswith(b'# What is in it') and got[root + 'nz.png'] == b'PNG'
     assert b'creativecommons.org/licenses/by/4.0/' in got[root + 'LICENSE.txt']
     # SHA256SUMS covers every other file of the bundle, the file list among them
@@ -121,7 +121,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     import subprocess
     assert subprocess.run(['sh', '-n'], input=script).returncode == 0
     record = json.loads(got[root + 'release.json'])
-    assert record['name'] == 'NIRSpec data release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
+    assert record['name'] == 'NIRSpec release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
     assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/objects.ecsv', 'tables/spectra.ecsv',
                                                     'tables/programs.ecsv', 'tables/observations.ecsv', 'tables/pointings.ecsv', 'tables/shutters.ecsv']
     assert record['tables'][1]['rows'] == 1 and record['tables'][1]['fits'] == 'tables/objects.fits'
@@ -240,7 +240,9 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert mosaics[-2] == 'miri,JWST,cosmos,full,f770w,60mas,,miri/cosmos/f770w/mosaic_miri_f770w_cosmos_60mas_full_sci.fits.gz,,,,30'
     assert root + 'tables/mosaics.fits' in got and b'## mosaics' in got[root + 'docs/data-model.md']
     assert b'# Data model: imaging-field/1' in got[root + 'docs/data-model.md']
-    assert got[root + 'README.md'] == b'# COSMOS imaging: Release v1.3\n'
+    # the written page (here, the title alone), then where the data files are and what outlives them
+    assert got[root + 'README.md'] == (b'# COSMOS imaging release v1.3\n\n' + B.FILES_NOTE.encode())
+    assert b'may be retired' in got[root + 'README.md']
     assert record['contents'] == {'miri/cosmos': {'mosaics': 1}, 'nircam/cosmos': {'area_arcmin2': 148.4}}
     # an instrument of the release without its file list stops the bundle
     client.tables['dr_exports'].pop()

@@ -50,7 +50,7 @@ def test_proprietary_programs_are_described_with_their_pipeline_versions():
     named.update(scope='nirspec', version_label='v1.0', authors=[{'name': 'Ada Lovelace'}, {'name': 'Grace Hopper'}])
     named['programs']['ember'] = {**named['programs']['ember'], 'name': 'EMBER'}
     assert cite_sentence(named) == (
-        'Ada Lovelace, Grace Hopper (October 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.1\n'
+        'Ada Lovelace, Grace Hopper (October 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.1\n'
         'Additional proprietary data included: EMBER v1.0 (cfpipe 0.7.0, CRDS context jwst_1535.pmap).')
     # the public file stands for every public program of the roster
     held = release('ember')
@@ -162,9 +162,9 @@ def test_a_release_is_cited_by_its_scope_and_version_never_a_bare_version():
     from campfire.cite import cite_name, cite_sentence
     nirspec = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'version_label': 'v1.0', 'doi': '10.1/x'}
     field = {'tag': 'goods-n-v1.3', 'scope': 'imaging', 'field': 'goods-n', 'version_label': 'v1.3'}
-    assert cite_name(nirspec) == 'NIRSpec data release v1.0'
-    assert cite_name(field) == 'GOODS-N imaging v1.3'
-    assert cite_sentence(nirspec) == 'CAMPFIRE NIRSpec data release v1.0 (n.d.). doi:10.1/x'
-    assert cite_sentence(field) == 'CAMPFIRE GOODS-N imaging v1.3 (n.d.). https://campfire-jwst.org/releases/goods-n-v1.3'
+    assert cite_name(nirspec) == 'NIRSpec release v1.0'
+    assert cite_name(field) == 'GOODS-N imaging release v1.3'
+    assert cite_sentence(nirspec) == 'CAMPFIRE NIRSpec release v1.0 (n.d.). doi:10.1/x'
+    assert cite_sentence(field) == 'CAMPFIRE GOODS-N imaging release v1.3 (n.d.). https://campfire-jwst.org/releases/goods-n-v1.3'
     # a release that predates the labels keeps its tag
     assert cite_name({'tag': 'DR2026.1', 'scope': 'nirspec'}) == 'DR2026.1'

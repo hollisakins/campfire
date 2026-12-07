@@ -152,6 +152,6 @@ def test_every_published_mosaic_needs_a_manifest_that_names_its_inputs():
 
 def test_a_release_is_named_by_its_field_whatever_instruments_it_holds():
     row = {'tag': 'cosmos-v1.3', 'scope': 'imaging', 'field': 'cosmos', 'version_label': 'v1.3'}
-    assert D.release_label(row) == 'COSMOS imaging: Release v1.3' and D.release_label(row, short=True) == 'COSMOS-v1.3'
+    assert D.release_label(row) == 'COSMOS imaging release v1.3' and D.release_label(row, short=True) == 'COSMOS-v1.3'
     assert D.instrument_label('miri') == 'MIRI' and D.instrument_label('acswfc') == 'ACS/WFC'
     assert set(D.IMAGING_INSTRUMENTS) >= set(D.IMAGING.instruments)       # every instrument of the vocabulary is named

@@ -84,6 +84,52 @@ pip install campfire-jwst==X.Y.Z
   instrument ("NIRCam: unchanged"), and the release records which instruments
   changed.
 
+- `campfire dr publish` gives a release its DOI: a record on Zenodo
+  (`CAMPFIRE_ZENODO_TOKEN` in the environment; `--sandbox` for a rehearsal
+  with a test DOI), reserved before the bundle is built so the bundle carries
+  it, then checked, deposited and published. Each step is recorded: an
+  interrupted publish goes on where it stopped and never takes a second DOI,
+  and the bundle that was deposited is the one served. `--no-doi` publishes
+  without one, `--doi` names one minted elsewhere. New: `campfire dr deposit
+  status|umbrella|discard`, `campfire dr doi`, `campfire dr authors --suggest`
+  and `--file` (authors with an ORCID iD and affiliation). `campfire dr
+  release` ends with the same sequence and takes `--sandbox`, `--no-doi` and
+  `--community`. Every bundle's README now ends with where the data files are
+  served from. A publish without a publish record is refused by the server.
+  Before the deposit the publish stops for a review of the Zenodo record: the
+  proposed description (written from the template
+  `campfire/data/zenodo_description_spectroscopy.md` or `..._imaging.md`,
+  which name the release's numbers as placeholders) and metadata are written to
+  `./<tag>-zenodo/` (`--review-dir`) to edit, and the next run deposits what
+  the folder holds, saved with the release (`--no-review` skips the stop).
+  `campfire dr deposit preview` writes the record to read at any time, with
+  `preview.html`; `campfire dr deposit update` edits a published record's
+  description, title, creators and keywords. The umbrella record's
+  description is a template too (`zenodo_umbrella.md`).
+
+- The page `campfire dr release` drafts is a Markdown template per scope
+  (`campfire/data/release_page_spectroscopy.md`, `release_page_imaging.md`).
+  A spectroscopy draft now describes the release in prose (spectra, objects,
+  programs, gratings, inspected redshifts) with no table of programs; what
+  changed sits under what the release holds, known limitations under the
+  reduction. An imaging release's record names the program IDs of the
+  exposures behind its mosaics (recorded when the bundle is built).
+
+- `campfire dr status` shows what a freeze held over every program
+  (admins) beside the release's public numbers. The numbers a release
+  carries publicly (`campfire dr list`, `/api/v1/dr`) now count its public
+  programs only; they used to cover proprietary ones too. A release whose
+  files are archived and not yet exported reads `copying`, and can no longer
+  be re-frozen out from under its archive; `campfire dr snapshot` replaces a
+  snapshot left over from an earlier freeze of the tag.
+
+- A spectroscopy release's `programs`, `observations`, `pointings` and
+  `shutters` tables are the records frozen with it: editing a program or
+  re-deploying shutters after the freeze no longer changes what the bundle or
+  the snapshot holds. A release frozen before this is re-frozen before its
+  bundle is built. `campfire deploy shutters` now takes the observation's
+  deploy lease, like the other writers a freeze reads.
+
 ## Before tags (0.5.0 – 0.8.0)
 
 These versions were bumped in feature PRs and have no `campfire-v*` tag.

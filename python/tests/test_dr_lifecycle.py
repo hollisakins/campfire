@@ -51,7 +51,7 @@ class _Steps:
         monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
         monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'bucket'))
         monkeypatch.setattr(main_cli, '_dr_hint', lambda sb, tag, say=None: self.order.append('hint'))
-        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag: self.release)
+        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: self.release)
 
         def enqueue(sb, tag, components, notes=None, inline=False):
             self.order.append(('freeze', tuple(components)))
@@ -169,10 +169,15 @@ class _Release(_Steps):
                             lambda sb, tag, field: (configs or {}).get(tag, {'tangent_point': [1, 2]}))
         monkeypatch.setattr(D, 'purge_release', lambda sb, tag: self.order.append(('purge', tag)) or {})
 
-        def publish(sb, tag, doi=None, known_issues=None):
+        # publishing is a sequence of its own (tests/test_dr_deposit.py): here, that it is reached
+        def publish(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None, **_kw):
             self.order.append(('publish', tag, doi))
             return {'tag': tag, 'state': 'published'}
-        monkeypatch.setattr(D, 'publish_release', publish)
+        monkeypatch.setattr(main_cli, '_dr_publish_sequence', publish)
+        monkeypatch.setattr(main_cli, '_dr_zenodo_or_exit', lambda **kw: None)
+
+
+_ZENODO_OR_EXIT = main_cli._dr_zenodo_or_exit
 
 
 def _release(*args, input=None):
@@ -190,42 +195,41 @@ def test_release_names_the_nirspec_release_by_its_version(monkeypatch):
     assert res.exit_code == 0, res.output
     assert steps.order == [('freeze', 'nirspec-v1.0', ('nirspec',), 'v1.0', 'first'),
                            'archive', 'export', ('publish', 'nirspec-v1.0', '10.1/x')]
-    assert 'NIRSpec data release v1.0' in res.output
+    assert 'NIRSpec release v1.0' in res.output
     assert '1/4 Freezing' in res.output and '4/4 Publishing' in res.output
 
 
-def test_the_bundle_is_built_again_once_the_release_is_published(monkeypatch):
-    """The bundle is needed before publication (the database index is loaded
-    from it), and that one says "not published, no DOI". The one a reader
-    keeps is built after: release.json and the citation carry both."""
+def test_the_release_ends_with_the_publish_sequence(monkeypatch):
+    """The bundle is built inside the publish sequence, once, with the DOI and
+    the date in it: `dr release` builds none before and none after."""
     steps = _Release(monkeypatch)
     monkeypatch.setattr(main_cli, '_release_bundle_step', lambda *a, **k: steps.order.append('bundle'))
     res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', '--yes', '--doi', '10.1/x')
     assert res.exit_code == 0, res.output
-    assert steps.order[-3:] == ['bundle', ('publish', 'nirspec-v1.0', '10.1/x'), 'bundle']
-    # not published (declined): no second bundle
+    assert steps.order[-1] == ('publish', 'nirspec-v1.0', '10.1/x') and 'bundle' not in steps.order
+    # not published (declined): the sequence is not started
     steps = _Release(monkeypatch)
-    monkeypatch.setattr(main_cli, '_release_bundle_step', lambda *a, **k: steps.order.append('bundle'))
     res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', input='n\n')
-    assert res.exit_code == 1 and steps.order[-1] == 'bundle' and steps.order.count('bundle') == 1
+    assert res.exit_code == 1 and not any(isinstance(o, tuple) and o[0] == 'publish' for o in steps.order)
+    assert 'campfire dr publish nirspec-v1.0' in res.output
 
 
-def test_publish_rebuilds_the_bundle_when_it_can_reach_the_bucket(monkeypatch):
-    built = []
+def test_a_release_without_the_zenodo_token_stops_before_it_freezes(monkeypatch):
+    steps = _Release(monkeypatch)
+    monkeypatch.setattr(main_cli, '_dr_zenodo_or_exit', _ZENODO_OR_EXIT)      # the real one
+    monkeypatch.delenv('CAMPFIRE_ZENODO_TOKEN', raising=False)
+    res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', '--yes')
+    assert res.exit_code == 2 and 'CAMPFIRE_ZENODO_TOKEN' in res.output and steps.order == []
+
+
+def test_publish_needs_the_bucket(monkeypatch):
+    """`dr publish` builds and checks the bundle: without the data bucket it does nothing."""
     monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
-    monkeypatch.setattr(main_cli, '_warn_live_moved_on', lambda *a, **k: None)
-    monkeypatch.setattr(main_cli, '_dr_hint', lambda *a, **k: None)
-    monkeypatch.setattr(D, 'publish_release', lambda sb, tag, doi=None, known_issues=None: {'tag': tag, 'state': 'published', 'doi': doi})
-    monkeypatch.setattr(main_cli, '_release_bundle_step', lambda sb, s3, bucket, tag, say=None: built.append((bucket, tag)))
-    monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'data'))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--doi', '10.1/x', '--yes'])
-    assert res.exit_code == 0, res.output
-    assert built == [('data', 'nirspec-v1.0')]
-    # no credentials: published all the same, with the command that finishes it
-    built.clear()
+    monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: {'tag': tag, 'state': 'ready'})
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence', lambda *a, **k: pytest.fail('ran the sequence'))
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: (None, 'no creds'))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--yes'])
-    assert res.exit_code == 0 and built == [] and 'campfire dr bundle nirspec-v1.0' in res.output
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--yes', '--no-doi'])
+    assert res.exit_code == 2 and 'OSN credentials' in res.output
 
 
 def test_release_of_a_field_reports_what_changed_since_the_previous_one(monkeypatch):
@@ -237,7 +241,7 @@ def test_release_of_a_field_reports_what_changed_since_the_previous_one(monkeypa
     assert steps.order[-1] == ('publish', 'cosmos-v1.3', None)
     assert 'since COSMOS-v1.2' in res.output and '1 added  (f410m: 1)' in res.output
     assert 'NIRCam: 0 changed, 1 added, 0 removed, 1 unchanged' in res.output
-    assert 'COSMOS imaging: Release v1.3' in res.output
+    assert 'COSMOS imaging release v1.3' in res.output
     # what changed is recorded on the release, per instrument
     assert steps.changes == [('cosmos-v1.3', 'cosmos-v1.2', {'nircam/cosmos': True})]
 
@@ -365,10 +369,12 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
             self.selects = []
 
         def table(self, name):
+            self.name = name
             return self
 
         def select(self, cols):
-            self.selects.append(cols)
+            if self.name == 'dr_releases':
+                self.selects.append(cols)
             return self
 
         def eq(self, *a):
@@ -378,6 +384,8 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
             return self
 
         def execute(self):
+            if self.name == 'dr_release_totals':      # such a server has no totals table either
+                raise RuntimeError('relation "public.dr_release_totals" does not exist')
             if 'version_label' in self.selects[-1]:
                 raise RuntimeError('column dr_releases.retired_at does not exist')
             return SimpleNamespace(data=[{'tag': TAG, 'state': 'frozen'}])
@@ -385,6 +393,16 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
     old = Old()
     assert D.fetch_release(old, TAG) == {'tag': TAG, 'state': 'frozen'}
     assert len(old.selects) == 2 and 'scope' not in old.selects[1]
+
+    # a current server: an admin's read carries what the freeze held over every program
+    class Now(Old):
+        def execute(self):
+            if self.name == 'dr_release_totals':
+                return SimpleNamespace(data=[{'counts': {'spectra': 163}}])
+            return SimpleNamespace(data=[{'tag': TAG, 'state': 'frozen', 'counts': {'spectra': 138}}])
+    assert D.fetch_release(Now(), TAG) == {'tag': TAG, 'state': 'frozen', 'counts': {'spectra': 138}}
+    assert D.fetch_release(Now(), TAG, totals=True) == {'tag': TAG, 'state': 'frozen', 'counts': {'spectra': 138},
+                                                        'totals': {'spectra': 163}}
 
     class Down(Old):
         def execute(self):
@@ -559,10 +577,10 @@ def test_release_labels_never_show_a_bare_version():
     assert D.release_key('v1.3', field='goods-n') == 'goods-n-v1.3'
     assert D.release_key('v1.0') == 'nirspec-v1.0'
     row = {'tag': 'goods-n-v1.3', 'scope': 'imaging', 'field': 'goods-n', 'version_label': 'v1.3'}
-    assert D.release_label(row) == 'GOODS-N imaging: Release v1.3'
+    assert D.release_label(row) == 'GOODS-N imaging release v1.3'
     assert D.release_label(row, short=True) == 'GOODS-N-v1.3'
     assert D.release_label({'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'version_label': 'v1.0'}) == \
-        'NIRSpec data release v1.0'
+        'NIRSpec release v1.0'
     # a release that predates the labels is named by its tag
     assert D.release_label({'tag': 'DR2026.1', 'scope': 'nirspec'}) == 'DR2026.1'
     assert (D.version_major('v1.3'), D.version_major('v10'), D.version_major('seed')) == ('1', '10', None)
@@ -594,7 +612,7 @@ class _Retire:
         monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
         monkeypatch.setattr(main_cli, '_dr_osn_s3',
                             lambda config, **kw: ('s3', 'bucket') if osn else (None, 'no credentials'))
-        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag: self.release)
+        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: self.release)
 
         def retire(sb, tag):
             self.order.append(('retire', tag))
@@ -630,7 +648,7 @@ def test_retire_asks_first_and_names_the_release(monkeypatch):
     steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN)
     res = _retire('cosmos-v1.2', input='n\n')
     assert res.exit_code == 1 and steps.order == []
-    assert 'COSMOS imaging: Release v1.2' in res.output and 'for good' in res.output
+    assert 'COSMOS imaging release v1.2' in res.output and 'for good' in res.output
 
 
 def test_retire_again_resumes_the_deletion_without_asking(monkeypatch):

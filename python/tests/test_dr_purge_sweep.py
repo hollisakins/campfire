@@ -60,6 +60,20 @@ def test_purge_sweeps_then_purges_in_order(monkeypatch):
             < names.index('dr_archive_collect_finish') < names.index('dr_purge_release'))
 
 
+def test_purge_asks_zenodo_about_an_unpublished_doi_record_before_it_deletes_anything(monkeypatch):
+    """The record may be public on Zenodo with the answer lost: without asking (no token), nothing goes."""
+    rows = [_row(1)]
+    s3 = FakeS3([r['storage_key'] for r in rows])
+    purged = []
+    client, marked = _wire(monkeypatch, plan=rows, s3=s3, purge_log=purged)
+    client.tables['dr_deposits'] = [{'tag': TAG, 'provider': 'zenodo', 'sandbox': True, 'deposition_id': '7',
+                                     'doi': '10.5072/zenodo.7', 'record_published_at': None}]
+    monkeypatch.delenv('CAMPFIRE_ZENODO_TOKEN', raising=False)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG], input='y\n')
+    assert res.exit_code == 1 and f'Nothing of {TAG} was deleted' in res.output
+    assert s3.objects and marked == [] and purged == []
+
+
 def test_purge_declined_touches_nothing(monkeypatch):
     rows = [_row(1)]
     s3 = FakeS3([rows[0]['storage_key']])

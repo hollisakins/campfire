@@ -166,6 +166,13 @@ def test_format_release_block():
     assert 'frozen at 2026-10-12 19:54 UTC in 0.0 s' in text
     assert 'error' not in text
     assert 'error: boom' in format_release({**FROZEN, 'state': 'failed', 'error': 'boom'})
+    # an admin's row carries the totals of the freeze: the diagnostics are
+    # about every frozen file, and the row's own (public) numbers follow
+    both = format_release({**FROZEN, 'counts': {'spectra': 138, 'objects': 91, 'manifest': 414},
+                           'totals': FROZEN['counts']})
+    assert 'frozen: 163 spectra · 101 objects · 19 line_fits · 0 photometry · 489 manifest files' in both
+    assert 'public: 138 spectra · 91 objects · 414 manifest files' in both
+    assert 'public:' not in format_release({**FROZEN, 'totals': FROZEN['counts']})      # nothing proprietary
 
 
 def test_format_releases_section_and_readiness_hook():

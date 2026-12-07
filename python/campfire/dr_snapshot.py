@@ -46,11 +46,38 @@ def snapshot_status(client, tag: str) -> dict | None:
     return rows[0] if rows else None
 
 
+def _same_instant(a, b) -> bool:
+    """Whether two timestamps the database returned name the same moment
+    (their text can differ: `+00:00` or `Z`, trailing zeros)."""
+    from datetime import datetime
+    try:
+        return (datetime.fromisoformat(str(a).replace('Z', '+00:00'))
+                == datetime.fromisoformat(str(b).replace('Z', '+00:00')))
+    except ValueError:
+        return str(a) == str(b)
+
+
+def snapshot_is_stale(client, tag: str, have: dict) -> bool:
+    """Whether a sealed snapshot was copied from an earlier freeze of *tag*
+    than the release's current one. A re-freeze drops the snapshot itself
+    (``dr_enqueue_freeze``); this catches one that outlived it anyway. A
+    snapshot restored from its dump records no freeze and is never stale."""
+    source = have.get('source') or {}
+    if source.get('from') != 'frozen rows' or not source.get('frozen_at'):
+        return False
+    rows = client.table('dr_releases').select('frozen_at').eq('tag', tag).limit(1).execute().data or []
+    frozen_at = rows[0].get('frozen_at') if rows else None
+    return bool(frozen_at) and not _same_instant(source['frozen_at'], frozen_at)
+
+
 def build_snapshot(client, tag: str, *, rebuild: bool = False) -> dict:
     """Copy the frozen rows of *tag* into its snapshot schema and seal it. A
-    sealed snapshot is left alone (``current: True``) unless ``rebuild``."""
+    sealed snapshot is left alone (``current: True``) unless ``rebuild``, or
+    unless it was copied from an earlier freeze of the tag: that one is
+    replaced, since it holds rows the release no longer has."""
     have = snapshot_status(client, tag)
     if have and have.get('state') == 'sealed':
+        rebuild = rebuild or snapshot_is_stale(client, tag, have)
         if not rebuild:
             return {'tag': tag, 'schema': have['schema_name'], 'current': True,
                     'rows': {t['name']: t.get('rows') for t in have.get('tables') or []}}

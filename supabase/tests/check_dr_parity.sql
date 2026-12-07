@@ -23,6 +23,9 @@ DECLARE
     ['photometry', 'dr_photometry', ''],
     ['mosaics',           'dr_mosaics',    ''],
     ['fields',                  'dr_fields',           ''],
+    ['programs',                'dr_programs',         ''],
+    ['observations',            'dr_observations',     ''],
+    ['shutters',                'dr_shutters',         ''],
     ['mv_filter_options',       'dr_filter_options',   '']
   ];
   live text; frozen text; extras text[];

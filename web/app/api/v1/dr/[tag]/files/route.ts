@@ -108,6 +108,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
         frozen_at: release.frozen_at,
         published_at: release.published_at,
         doi: release.doi,
+        concept_doi: release.concept_doi ?? null,
+        doi_rehearsal: release.doi_rehearsal === true,
         // who the release is cited as, in order (`campfire cite`)
         authors: release.authors ?? null,
         notes: release.notes,

@@ -26,15 +26,3 @@ SELECT 9000 + row_number() OVER (ORDER BY f.field), f.field, 'rgb', :'tiles' || 
        48000, 48000, true, 1
 FROM (SELECT field, avg(ra) AS ra, avg(dec) AS dec FROM targets GROUP BY field) f
 WHERE NOT EXISTS (SELECT 1 FROM map_layers m WHERE m.field = f.field);
-
--- 3. Shutters for every seed target (three shutters at three nods), so slit
---    overlays render and the release's shutters table has rows.
-INSERT INTO shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id, shutter_state)
-SELECT 900000 + row_number() OVER (ORDER BY t.target_id, d, i), t.field, t.observation, t.target_id,
-       COALESCE(NULLIF(regexp_replace(t.target_id, '^.*_', ''), '')::bigint % 2000000000, 1)::int,
-       t.ra + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * sin(radians(35)) / cos(radians(t.dec)),
-       t.dec + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * cos(radians(35)),
-       35, i, d, CASE WHEN i = 1 - (d - 1) THEN 'source' ELSE 'open' END
-FROM targets t CROSS JOIN generate_series(0, 2) i CROSS JOIN generate_series(0, 2) d
-WHERE NOT EXISTS (SELECT 1 FROM shutters s WHERE s.object_id = t.target_id)
-  AND t.target_id ~ '_[0-9]+$';

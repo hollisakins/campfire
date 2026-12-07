@@ -65,6 +65,23 @@ def test_build_leaves_a_sealed_snapshot_alone_unless_rebuilding():
     assert [c[0] for c in client.calls] == ['dr_snapshot_build']
 
 
+def test_a_snapshot_of_an_earlier_freeze_is_rebuilt():
+    # the fake answers every table with one row, so it stands for the registry
+    # row (its `source`) and the release row (its `frozen_at`) at once
+    sealed = {'schema_name': 'snap_t', 'state': 'sealed', 'tables': [{'name': 'spectra', 'rows': 3}],
+              'source': {'from': 'frozen rows', 'frozen_at': '2026-12-01T10:00:00+00:00'}}
+    # the same freeze, however the two timestamps are written: left alone
+    client = FakeClient({**sealed, 'frozen_at': '2026-12-01T10:00:00.000000Z'})
+    assert dr_snapshot.build_snapshot(client, 't')['current'] is True and client.calls == []
+    # the release was re-frozen since: the snapshot holds rows it no longer has
+    client = FakeClient({**sealed, 'frozen_at': '2026-12-02T09:00:00+00:00'})
+    assert 'current' not in dr_snapshot.build_snapshot(client, 't')
+    assert [c[0] for c in client.calls] == ['dr_index_drop', 'dr_snapshot_build']
+    # one restored from its dump records no freeze: never judged stale
+    client = FakeClient({**sealed, 'source': {'from': 'dump'}, 'frozen_at': '2026-12-02T09:00:00+00:00'})
+    assert dr_snapshot.build_snapshot(client, 't')['current'] is True and client.calls == []
+
+
 def test_the_dump_holds_every_row_is_deterministic_and_private():
     bucket = Bucket()
     client = FakeClient()
@@ -160,7 +177,7 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
     had = _query(f"SELECT count(*) FROM dr_index_schemas WHERE tag = '{TAG}' AND kind = 'snapshot';") != '0'
     try:
         built = dr_snapshot.build_snapshot(client, TAG, rebuild=True)
-        assert built['schema'] == SCHEMA and len(built['rows']) == 10
+        assert built['schema'] == SCHEMA and len(built['rows']) == 11 and built['rows']['shutters'] > 0
         first = _content()
         assert int(first['spectra'].split()[1]) == int(_query(f"SELECT count(*) FROM dr_spectra WHERE tag = '{TAG}';"))
         record = dr_snapshot.dump_snapshot(client, bucket, 'data', TAG, page_rows=50)
@@ -174,7 +191,7 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
         assert refused.returncode != 0 and 'permission denied' in refused.stderr
         refused = run_sql(f"DELETE FROM {SCHEMA}.spectra;")
         assert refused.returncode != 0 and 'sealed data release' in refused.stderr
-        assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '10'
+        assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '11'
     finally:
         if not had:
             run_sql(CLAIMS + f"SELECT dr_index_drop_internal('{TAG}', 'snapshot');\n")

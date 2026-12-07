@@ -781,6 +781,11 @@ CREATE INDEX IF NOT EXISTS idx_dr_spectra_search_text_trgm
 -- "which DRs is this spectrum in" (provenance line, identify).
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_spectrum
     ON public.dr_spectra USING btree (spectrum_id);
+-- dr_shutters: the snapshot build and the bundle read them by release;
+-- the bundle by the release's observations
+CREATE INDEX IF NOT EXISTS idx_dr_shutters_tag_observation
+    ON public.dr_shutters USING btree (tag, observation);
+
 -- dr_targets
 CREATE INDEX IF NOT EXISTS idx_dr_targets_tag_object
     ON public.dr_targets USING btree (tag, object_id);

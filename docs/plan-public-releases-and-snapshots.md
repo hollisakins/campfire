@@ -1,7 +1,8 @@
 # Implementation plan: public releases and collaboration snapshots
 
-Status: **stages 0 to 7 are built and merged to `dev` (December 2026). Stages 8 to 11 are not
-started.** The design is `design-public-releases-and-snapshots.md`; how the branch was brought
+Status: **stages 0 to 7 are built and merged to `dev` (December 2026). Stages 8.1 and 8.2 are
+built on `feat/dr-lifecycle` (PR against `dev`, 2026-12-07); 8.3 to 8.5 and stages 9 to 11 are
+not started.** The design is `design-public-releases-and-snapshots.md`; how the branch was brought
 onto the instrument-aware `dev` is `plan-releases-onto-dev.md`.
 
 ## Resume here
@@ -21,15 +22,68 @@ read when the bundle is built, not at the freeze.
 
 **Stage 8, in the order to build it** (section 3 has the original wording):
 
-1. *Freeze what is still read at bundle time:* copy `programs`, `observations` (with their
-   pointings) and `shutters` at the freeze, for the release and the snapshot. Needs no decision.
-2. *Publishing as a resumable sequence tied to one DOI:* reserve the DOI (a Zenodo draft
-   deposit), build the bundle with the DOI in its citation files, deposit tables, docs,
-   manifest and checksums with the manifest's own checksum in the record, then activate
-   (signed-out fetch of sample files, DOI resolves, index sealed, state published). Each step
-   records that it finished; a failure resumes, never a second DOI. A publish gate refuses
-   without a DOI, matching checksums, documented columns and a working signed-out fetch.
-   Setting or correcting a DOI on a published release without withdrawing it.
+1. *Freeze what is still read at bundle time:* **done.** `dr_programs`, `dr_observations`
+   (with their pointings) and `dr_shutters` are written by the freeze; the bundle's tables and
+   the snapshot (which gains a `shutters` table) are built from them.
+2. *Publishing as a resumable sequence tied to one DOI:* **built and run on the sandbox.** `campfire dr publish` (`python/campfire/dr_deposit.py`, `zenodo.py`; record in
+   `dr_deposits` / `dr_deposit_series`; gate in `dr_publish`): reserve the DOI, build the
+   bundle once with the DOI and the planned date, record the checks, deposit and publish the
+   record, activate. A re-run goes on from the first step not done; the draft and the DOI are
+   written once; the deposited bundle is the served one and is not replaced. `dr doi` sets a
+   DOI on a release that is out; `dr deposit umbrella` makes the record every release is part
+   of; `dr authors --suggest` drafts the author list. Tested against an in-process stand-in
+   for Zenodo (`scripts/dr_rehearsal/fake_zenodo.py`), also end to end on the local stack
+   (`rehearse.py run --deposit`: each publication interrupted and resumed).
+
+   **As built by 2026-12-07 (owner's decisions on the sandbox):** a record holds the archive and
+   nothing beside it (Zenodo previews the first text file at full size and a default preview
+   it cannot render is ignored); releases are named "NIRSpec release X" / "FIELD imaging
+   release X"; the default release page and the Zenodo description are templates per scope
+   in `python/campfire/data/`, every number its own placeholder, and tests use templates of
+   their own. Run on the sandbox: an imaging series of four versions under an umbrella
+   record. Not yet run there: `dr deposit update`, a spectroscopy release, a draft discard.
+
+   **The record's words (owner, 2026-12-06), built.** (Changed 2026-12-07: the record no
+   longer quotes the page. It has a template per scope, `zenodo_description_spectroscopy.md` /
+   `_imaging.md`, with its own prose and the same placeholders as the default release page,
+   itself a template now, `release_page_*.md`; an imaging record names the program IDs of its
+   mosaics' exposures, recorded in `bundle.tables.mosaic_inputs.program_ids` at the bundle
+   build.) The description was the release's own
+   page set in an editable template, `python/campfire/data/zenodo_description.md` (summary
+   with the public numbers, the page, getting the data, citing with the JWST program IDs,
+   links; `{{name}}` placeholders listed in its header, an empty one drops its paragraph),
+   converted to HTML by a small converter in `dr_record.py` (links made absolute on the
+   portal, page figures left out); the umbrella has `zenodo_umbrella.md`. A **review step**
+   sits between the checks and the deposit: `dr publish` writes `description.md`,
+   `record.json` (editable: title, creators, keywords; fixed: DOI, version, license, date,
+   related identifiers incl. the umbrella, community, rehearsal) and `preview.html` to
+   `./<tag>-zenodo/`, stops, and on the next run checks the folder and saves the approved
+   record in `dr_deposits.record_metadata` (step `reviewed`; the server refuses a deposit
+   without it, and a bundle rebuilt with other bytes is reviewed again); the deposit sends
+   exactly that. `--no-review` approves the proposal (tests, `rehearse.py`; `rehearse.py
+   sandbox --review` stops). `dr deposit preview` writes the folder at any time (placeholder
+   DOI before the reservation); `dr deposit update` sends edited metadata to a published
+   record (`Zenodo.update_published_metadata`, step `metadata_updated`, allowed after
+   publication) and finishes an edit left open. Stage 8.3 marks a withdrawn release's record
+   with the same call. Not yet run on the sandbox: the review step and `actions/edit`.
+
+   **Run on sandbox.zenodo.org, 2026-12-06** (`rehearse.py sandbox`, token injected by
+   `op run`): an umbrella record, then `a2744-v0.1` and `a2744-v0.2` as two versions of one
+   series, each stopped after the reservation once and resumed onto the same draft. What the
+   run showed that the documentation does not say, now handled and tested:
+   - A sandbox draft reports its reserved DOI as `10.5281/zenodo.<id>` and is published as
+     `10.5072/zenodo.<id>`. The client gives a sandbox draft's DOI with the sandbox prefix,
+     and the deposit compares it with the published one.
+   - Naming a community in the metadata opens an inclusion request; the record is not in the
+     community until it is accepted. After publishing, the client accepts the request when
+     the account may curate the community (`Zenodo.ensure_in_community`), and says so when
+     it may not. Accepting one version brought the series in.
+   - The rest held as written: draft creation with a title, uploads and md5s, the metadata
+     (related identifiers, license, version, notes), `newversion` with a new reserved DOI
+     and the concept DOI shared, the record page public at once.
+   Not exercised on the sandbox: `actions/edit` on a published record (`dr deposit update`), deleting
+   a draft (`dr deposit discard`), a spectroscopy release, and the real site, where
+   activation also waits for `https://doi.org/<doi>` to resolve.
 3. *Retirement and withdrawal:* the guideline as a warning (a year old, or two newer versions
    of the collection); count the files a snapshot still points at; allow spectroscopy
    retirement; a public withdrawal page (reason, what is affected, replacement) in place of a
@@ -41,14 +95,17 @@ read when the bundle is built, not at the freeze.
 5. *Exit:* a local rehearsal from freeze to published with an interrupted publish resumed, a
    retirement and a withdrawal, visible on the dev server.
 
-**Decisions stage 8 needs from the owner** (not yet taken):
-
-- A Zenodo account or community and a token; the sandbox (sandbox.zenodo.org) for rehearsal.
-- Whether public 1D spectra are deposited with the DOI (deferred 2026-12-01). Suggested: not
-  for the first release; tables, docs, manifest and checksums only.
-- Version DOI cited, concept DOI shown as "all versions" (Zenodo gives both). Suggested: yes.
-- Creators of the record: the release's `authors`. Suggested: yes.
-- Reduce the twelve internal states to the design's five. Suggested: not now.
+**Decisions taken for stage 8 (owner, 2026-12-06):** the deposit is the bundle only (the
+data files stay on CAMPFIRE; the bundle's file list gives each file's address and checksum);
+one Zenodo version series per collection (NIRSpec, each imaging field), the version DOI cited
+and the concept DOI shown as "all versions"; everything in a `campfire` community; an umbrella
+record ("CAMPFIRE data releases") that each release is part of; the records belong to the
+owner's own Zenodo account, the token read from `CAMPFIRE_ZENODO_TOKEN`; creators are the
+release's `authors`, proposed from deploy and inspection records and confirmed by the owner,
+with ORCID iD and affiliation when given; CC BY 4.0; a withdrawn release's record stays and
+is marked; sandbox first. Still open: the terms of the external photometry (owner to settle
+before a spectroscopy release is deposited); reducing the twelve internal states to five
+(suggested: not now).
 
 **Stage 9 (Python client):** read a public release with no account, from the files
 (`/api/v1/dr/<tag>/files` already answers with no key where the release pages are public; the
@@ -65,6 +122,12 @@ but not, closely, the release-only SQL: the bodies of `dr_freeze_job`, `dr_expor
 `dr_enqueue_freeze`, and the pool and retirement decisions (`dr_member_pool`, `dr_bytes_mark`,
 `dr_retire_archive_plan`, the archive collection functions). Review them at the start of
 stage 8, which reworks freeze and publish anyway.
+*Done 2026-12-06:* the review found no leak into the public pool and no unsafe delete, and
+three defects, fixed with stage 8.1: the release row's counts covered proprietary programs
+(now the public programs' only; totals in the admin-only `dr_release_totals`); an archived,
+not yet exported release derived `frozen` and could be re-frozen; a re-freeze kept the
+previous freeze's snapshot. Still only in the CLI, for the publish gate of 8.2: "a release in
+which nothing changed is refused" and the schema-2 manifest rule.
 
 **Small leftovers, none blocking:**
 

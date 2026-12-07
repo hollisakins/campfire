@@ -211,10 +211,12 @@ BEGIN
     RAISE EXCEPTION 're-freeze changed the member count (% -> %)', n_members, (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-seed');
   END IF;
   -- the page assets are not catalog members: every manifest statistic leaves them out
-  IF (SELECT counts->'manifest_by_type' ? 'dr_page_asset' FROM dr_releases WHERE tag = 'DR-seed')
-     OR (SELECT counts->'by_component' ? 'page' FROM dr_releases WHERE tag = 'DR-seed')
-     OR (SELECT (counts->>'manifest')::int FROM dr_releases WHERE tag = 'DR-seed') <> n_members - 2 THEN
-    RAISE EXCEPTION 'counts must leave the page rows out: %', (SELECT counts FROM dr_releases WHERE tag = 'DR-seed');
+  -- (the totals: the row's own counts are the public programs', check_dr_freeze.sql)
+  IF (SELECT counts->'manifest_by_type' ? 'dr_page_asset' FROM dr_release_totals WHERE tag = 'DR-seed')
+     OR (SELECT counts->'by_component' ? 'page' FROM dr_release_totals WHERE tag = 'DR-seed')
+     OR (SELECT (counts->>'manifest')::int FROM dr_release_totals WHERE tag = 'DR-seed') <> n_members - 2
+     OR (SELECT counts->'manifest_by_type' ? 'dr_page_asset' OR counts->'by_component' ? 'page' FROM dr_releases WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'counts must leave the page rows out: %', (SELECT counts FROM dr_release_totals WHERE tag = 'DR-seed');
   END IF;
   RAISE NOTICE 'OK 3a: re-freeze keeps the page document';
 END $$;
@@ -245,6 +247,11 @@ BEGIN
   IF got <> '0' THEN RAISE EXCEPTION 'reader saw page rows of an unpublished tag: %', got; END IF;
 
   IF pg_temp.zzz_make_ready('DR-seed') <> 'ready' THEN RAISE EXCEPTION 'could not make DR-seed ready'; END IF;
+  -- its publish record (check_dr_deposit.sql): a DOI minted elsewhere, checks passed
+  PERFORM dr_deposit_begin('DR-seed', 'none');
+  PERFORM dr_deposit_set('DR-seed', '{"doi": "10.5281/zenodo.424242"}');
+  PERFORM dr_publish_checks_set('DR-seed', '{"guard": {"ok": true, "detail": "check_dr_page"}}',
+                                (SELECT bundle->>'sha256' FROM dr_releases WHERE tag = 'DR-seed'));
   got := pg_temp.zzz_as('authenticated', adm, $q$SELECT (dr_publish('DR-seed', '10.5281/zenodo.424242'))->>'state'$q$);
   IF got <> 'published' THEN RAISE EXCEPTION 'publish failed: %', got; END IF;
 
