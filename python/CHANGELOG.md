@@ -84,6 +84,13 @@ pip install campfire-jwst==X.Y.Z
   instrument ("NIRCam: unchanged"), and the release records which instruments
   changed.
 
+- A spectroscopy release's `programs`, `observations`, `pointings` and
+  `shutters` tables are the records frozen with it: editing a program or
+  re-deploying shutters after the freeze no longer changes what the bundle or
+  the snapshot holds. A release frozen before this is re-frozen before its
+  bundle is built. `campfire deploy shutters` now takes the observation's
+  deploy lease, like the other writers a freeze reads.
+
 ## Before tags (0.5.0 – 0.8.0)
 
 These versions were bumped in feature PRs and have no `campfire-v*` tag.

@@ -2187,6 +2187,79 @@ CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
 
 ALTER TABLE "public"."dr_filter_options" OWNER TO "postgres";
 
+-- dr_programs, dr_observations, dr_shutters: the program and observation
+-- records and the slit apertures a spectroscopy release was frozen with. A
+-- release's `programs`, `observations`, `pointings` and `shutters` tables and
+-- its snapshot are built from these, so an edit or a re-deploy after the
+-- freeze changes neither.
+CREATE TABLE IF NOT EXISTS "public"."dr_programs" (
+    "tag" "text" NOT NULL,
+    "slug" "text" NOT NULL,
+    "program_name" "text" NOT NULL,
+    "pi_name" "text",
+    "description" "text",
+    "cycle" integer,
+    "is_public" boolean,
+    "created_at" timestamp with time zone,
+    "config" "jsonb",
+    "config_hash" "text",
+    "config_updated_at" timestamp with time zone,
+    "retired_at" timestamp with time zone,
+    CONSTRAINT "dr_programs_pkey" PRIMARY KEY ("tag", "slug")
+);
+
+ALTER TABLE "public"."dr_programs" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_programs" IS 'Frozen copy of programs (every live column, verbatim) for the programs of a data release''s frozen spectra.';
+
+CREATE TABLE IF NOT EXISTS "public"."dr_observations" (
+    "tag" "text" NOT NULL,
+    "name" "text" NOT NULL,
+    "program_slug" "text" NOT NULL,
+    "jwst_program_id" integer NOT NULL,
+    "field" "text" NOT NULL,
+    "created_at" timestamp with time zone,
+    "latest_deployment_id" integer,
+    "file_globs" "text"[] NOT NULL,
+    "gratings" "text"[] NOT NULL,
+    "data_subdir" "text",
+    "pointings" "jsonb",
+    "config" "jsonb",
+    "config_hash" "text",
+    "config_updated_at" timestamp with time zone,
+    "retired_at" timestamp with time zone,
+    CONSTRAINT "dr_observations_pkey" PRIMARY KEY ("tag", "name")
+);
+
+ALTER TABLE "public"."dr_observations" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_observations" IS 'Frozen copy of observations (every live column, verbatim, pointings included) for the observations a data release''s frozen spectra name.';
+
+CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
+    "tag" "text" NOT NULL,
+    "id" integer NOT NULL,
+    "field" "text" NOT NULL,
+    "observation" "text" NOT NULL,
+    "object_id" "text" NOT NULL,
+    "source_id" integer NOT NULL,
+    "center_ra" double precision NOT NULL,
+    "center_dec" double precision NOT NULL,
+    "position_angle" double precision NOT NULL,
+    "shutter_idx" smallint NOT NULL,
+    "dither_id" smallint NOT NULL,
+    "shutter_state" "text" NOT NULL,
+    "aperture_name" "text" NOT NULL,
+    "aperture_width_arcsec" double precision NOT NULL,
+    "aperture_height_arcsec" double precision NOT NULL,
+    "created_at" timestamp with time zone,
+    "has_published_spectrum" boolean NOT NULL,
+    CONSTRAINT "dr_shutters_pkey" PRIMARY KEY ("tag", "id")
+);
+
+ALTER TABLE "public"."dr_shutters" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_shutters" IS 'Frozen copy of shutters (every live column, verbatim) for the targets of a data release''s frozen spectra. object_id is the target''s id (targets.target_id), as on the live table.';
+
 -- dr_index_schemas: the index schemas built for releases (functions.sql,
 -- "The database index of a release"). One row per release and kind: the
 -- schema's name, the data model of its tables, and what it was loaded from
@@ -3655,6 +3728,18 @@ REVOKE ALL ON TABLE "public"."dr_targets" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_targets" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_targets" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_targets" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_programs" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_programs" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_programs" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_programs" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_observations" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_observations" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_observations" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_observations" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_shutters" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_shutters" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_shutters" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_shutters" TO "service_role";
 REVOKE ALL ON TABLE "public"."dr_lines" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_lines" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_lines" TO "authenticated";

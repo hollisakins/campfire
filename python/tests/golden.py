@@ -73,7 +73,10 @@ def build(model: str) -> dict[str, bytes]:
             ledger.append({'tag': tag, 'stream': stream, 'partition': partition, 'storage_key': key, 'sha256': None,
                            'rows': len(mine), 'state': 'ready'})
     tables = {'dr_releases': [release], 'dr_exports': ledger, 'dr_docs': [], 'dr_manifest': [],
-              'dr_spectra': [], 'observations': [], 'programs': [], 'shutters': [], **(inputs.get('tables') or {})}
+              'dr_spectra': [], 'dr_observations': [], 'dr_programs': [], 'dr_shutters': [], **(inputs.get('tables') or {})}
+    # the records frozen with the release are read by its tag (inputs.json leaves it out)
+    for name in ('dr_observations', 'dr_programs', 'dr_shutters'):
+        tables[name] = [{'tag': tag, **r} for r in tables[name]]
     base = os.environ.pop('CAMPFIRE_DR_DOWNLOAD_BASE', None)      # the trees name the real download host
     try:
         return dr_bundle.collect_members(FakePostgrest(tables=tables), _S3(objects), 'data', release)

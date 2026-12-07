@@ -51,7 +51,7 @@ from campfire_layout import LayoutError, is_compressed_key, parse_key
 
 from .cite import release_citation
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
-from .dr_draft import program_tables, public_programs, shutter_rows
+from .dr_draft import RecordsNotFrozen, program_tables, public_programs, shutter_rows
 from .dr_pz import band_rows, pz_rows
 from .dr_ecsv import (data_model_json, data_model_markdown, data_model_version, derived_tables, parse_json_lines,
                       table_name, to_ecsv, undocumented)
@@ -397,8 +397,11 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
                                  'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
     tables = [x for t in tables for x in (t, *t.pop('derived'))]
     if not release.get('field'):      # who observed what, and where: programs, observations, their pointings, shutters
-        built = dict(zip(('programs', 'observations', 'pointings', 'shutters'),
-                         (*program_tables(client, tag), shutter_rows(client, tag))))
+        try:
+            built = dict(zip(('programs', 'observations', 'pointings', 'shutters'),
+                             (*program_tables(client, tag), shutter_rows(client, tag))))
+        except RecordsNotFrozen as e:
+            raise BundleError(str(e)) from None
         if 'photometry' in streams:      # the P(z) curve and template of each match that has one
             built['photometry_bands'] = band_rows(streams['photometry'])
             built['photometry_pz'] = pz_rows(s3, bucket, streams['photometry'], streams.get('objects') or [])

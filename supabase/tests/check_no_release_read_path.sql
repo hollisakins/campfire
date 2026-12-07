@@ -55,7 +55,8 @@ BEGIN
 
   -- 4.
   FOREACH t IN ARRAY ARRAY['dr_spectra', 'dr_targets', 'dr_objects', 'dr_line_fits', 'dr_lines',
-                           'dr_catalog_matches', 'dr_photometry', 'dr_filter_options'] LOOP
+                           'dr_catalog_matches', 'dr_photometry', 'dr_filter_options',
+                           'dr_programs', 'dr_observations', 'dr_shutters'] LOOP
     SELECT string_agg(pol.policyname || ' (' || array_to_string(pol.roles, ',') || '): ' || pol.qual, '; ') INTO bad
     FROM pg_policies pol WHERE pol.schemaname = 'public' AND pol.tablename = t
       AND NOT (pol.cmd = 'SELECT' AND pol.roles = '{authenticated}' AND pol.qual = '( SELECT is_admin() AS is_admin)');

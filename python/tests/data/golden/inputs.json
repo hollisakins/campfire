@@ -2704,7 +2704,7 @@
      "target_id": "go1871_1032"
     }
    ],
-   "observations": [
+   "dr_observations": [
     {
      "field": "a2744",
      "jwst_program_id": 3073,
@@ -2831,7 +2831,7 @@
      "pointings": null
     }
    ],
-   "programs": [
+   "dr_programs": [
     {
      "cycle": 2,
      "description": null,
@@ -2854,7 +2854,7 @@
      "slug": "go_1871"
     }
    ],
-   "shutters": [
+   "dr_shutters": [
     {
      "aperture_height_arcsec": 0.46,
      "aperture_name": "MSA",

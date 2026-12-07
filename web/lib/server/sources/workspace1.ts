@@ -484,10 +484,42 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, nameCol: 'object_id', name });
       return n ? { prev: n.prev, next: n.next, currentIndex: n.index, total: n.total } : { prev: null, next: null, currentIndex: 0, total: 0 };
     },
-    // The snapshot holds no shutters: its pages draw the live overlay, which
-    // every signed-in account may read.
-    async shutters() {
-      return [];
+    // The shutters frozen with the release (the snapshot's own table, under
+    // the live table's read rule): a box around the position, then the
+    // distance. The table keeps the live column names, so there is no cone.
+    async shutters(field, ra, dec, radiusArcsec) {
+      const r = radiusArcsec / 3600;
+      const dRa = r / Math.max(Math.cos((dec * Math.PI) / 180), 1e-6);
+      let rows: Row[];
+      try {
+        rows = await reader.all('shutters', { and: [
+          { col: 'field', op: 'eq', v: field },
+          { col: 'center_dec', op: 'gte', v: dec - r }, { col: 'center_dec', op: 'lte', v: dec + r },
+          { col: 'center_ra', op: 'gte', v: ra - dRa }, { col: 'center_ra', op: 'lte', v: ra + dRa },
+        ] }, 2000);
+      } catch (err) {
+        // a snapshot from before the shutters table has no overlay
+        if (err instanceof QueryRejection) return [];
+        throw err;
+      }
+      const cosDec = Math.cos((dec * Math.PI) / 180);
+      return rows
+        .filter((s) => Math.hypot((Number(s.center_ra) - ra) * cosDec, Number(s.center_dec) - dec) <= r)
+        .map((s) => ({
+          id: Number(s.id),
+          object_id: str(s.object_id) ?? '',
+          source_id: Number(s.source_id),
+          center_ra: Number(s.center_ra),
+          center_dec: Number(s.center_dec),
+          position_angle: Number(s.position_angle),
+          shutter_idx: Number(s.shutter_idx),
+          dither_id: Number(s.dither_id),
+          shutter_state: (str(s.shutter_state) ?? 'open') as 'source' | 'open' | 'stuck_closed',
+          observation: str(s.observation) ?? '',
+          aperture_name: str(s.aperture_name) ?? undefined,
+          aperture_width_arcsec: num(s.aperture_width_arcsec) ?? undefined,
+          aperture_height_arcsec: num(s.aperture_height_arcsec) ?? undefined,
+        }));
     },
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);

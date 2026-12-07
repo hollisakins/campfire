@@ -160,7 +160,7 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
     had = _query(f"SELECT count(*) FROM dr_index_schemas WHERE tag = '{TAG}' AND kind = 'snapshot';") != '0'
     try:
         built = dr_snapshot.build_snapshot(client, TAG, rebuild=True)
-        assert built['schema'] == SCHEMA and len(built['rows']) == 10
+        assert built['schema'] == SCHEMA and len(built['rows']) == 11 and built['rows']['shutters'] > 0
         first = _content()
         assert int(first['spectra'].split()[1]) == int(_query(f"SELECT count(*) FROM dr_spectra WHERE tag = '{TAG}';"))
         record = dr_snapshot.dump_snapshot(client, bucket, 'data', TAG, page_rows=50)
@@ -174,7 +174,7 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
         assert refused.returncode != 0 and 'permission denied' in refused.stderr
         refused = run_sql(f"DELETE FROM {SCHEMA}.spectra;")
         assert refused.returncode != 0 and 'sealed data release' in refused.stderr
-        assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '10'
+        assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '11'
     finally:
         if not had:
             run_sql(CLAIMS + f"SELECT dr_index_drop_internal('{TAG}', 'snapshot');\n")

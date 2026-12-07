@@ -21,8 +21,9 @@ read when the bundle is built, not at the freeze.
 
 **Stage 8, in the order to build it** (section 3 has the original wording):
 
-1. *Freeze what is still read at bundle time:* copy `programs`, `observations` (with their
-   pointings) and `shutters` at the freeze, for the release and the snapshot. Needs no decision.
+1. *Freeze what is still read at bundle time:* **done.** `dr_programs`, `dr_observations`
+   (with their pointings) and `dr_shutters` are written by the freeze; the bundle's tables and
+   the snapshot (which gains a `shutters` table) are built from them.
 2. *Publishing as a resumable sequence tied to one DOI:* reserve the DOI (a Zenodo draft
    deposit), build the bundle with the DOI in its citation files, deposit tables, docs,
    manifest and checksums with the manifest's own checksum in the record, then activate

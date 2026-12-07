@@ -12191,6 +12191,7 @@ DECLARE
   v_t0 timestamptz := clock_timestamp();
   v_n_spectra bigint; v_n_objects bigint; v_n_lines bigint; v_n_phot bigint; v_n_manifest bigint;
   v_n_targets bigint; v_n_slines bigint; v_n_bands bigint; v_n_nircam bigint; v_n_fields bigint;
+  v_n_programs bigint; v_n_observations bigint; v_n_shutters bigint;
   v_mismatch bigint;
   v_xmin bigint;
   v_missing text;
@@ -12271,6 +12272,9 @@ BEGIN
     DELETE FROM dr_objects          WHERE tag = p_tag;
     DELETE FROM dr_mosaics    WHERE tag = p_tag;
     DELETE FROM dr_fields           WHERE tag = p_tag;
+    DELETE FROM dr_programs         WHERE tag = p_tag;
+    DELETE FROM dr_observations     WHERE tag = p_tag;
+    DELETE FROM dr_shutters         WHERE tag = p_tag;
     DELETE FROM dr_filter_options   WHERE tag = p_tag;
     DELETE FROM dr_exports          WHERE tag = p_tag;
 
@@ -12413,6 +12417,31 @@ BEGIN
          OR EXISTS (SELECT 1 FROM pub p WHERE p.target_field = f.name)
       RETURNING 1
     ),
+    -- The records a spectroscopy release's programs, observations, pointings
+    -- and shutters tables (and its snapshot) are built from: the programs
+    -- and observations of the frozen spectra, and the slit apertures of
+    -- their targets (shutters.object_id is the target's id).
+    ins_programs AS (
+      INSERT INTO dr_programs (tag, slug, program_name, pi_name, description, cycle, is_public, created_at, config, config_hash, config_updated_at, retired_at)
+      SELECT p_tag, g.slug, g.program_name, g.pi_name, g.description, g.cycle, g.is_public, g.created_at, g.config, g.config_hash, g.config_updated_at, g.retired_at
+      FROM programs g
+      WHERE EXISTS (SELECT 1 FROM pub p WHERE p.program_slug = g.slug)
+      RETURNING 1
+    ),
+    ins_observations AS (
+      INSERT INTO dr_observations (tag, name, program_slug, jwst_program_id, field, created_at, latest_deployment_id, file_globs, gratings, data_subdir, pointings, config, config_hash, config_updated_at, retired_at)
+      SELECT p_tag, ob.name, ob.program_slug, ob.jwst_program_id, ob.field, ob.created_at, ob.latest_deployment_id, ob.file_globs, ob.gratings, ob.data_subdir, ob.pointings, ob.config, ob.config_hash, ob.config_updated_at, ob.retired_at
+      FROM observations ob
+      WHERE EXISTS (SELECT 1 FROM pub p WHERE p.observation = ob.name)
+      RETURNING 1
+    ),
+    ins_shutters AS (
+      INSERT INTO dr_shutters (tag, id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id, shutter_state, aperture_name, aperture_width_arcsec, aperture_height_arcsec, created_at, has_published_spectrum)
+      SELECT p_tag, sh.id, sh.field, sh.observation, sh.object_id, sh.source_id, sh.center_ra, sh.center_dec, sh.position_angle, sh.shutter_idx, sh.dither_id, sh.shutter_state, sh.aperture_name, sh.aperture_width_arcsec, sh.aperture_height_arcsec, sh.created_at, sh.has_published_spectrum
+      FROM shutters sh
+      WHERE EXISTS (SELECT 1 FROM pub p WHERE p.target_id = sh.object_id)
+      RETURNING 1
+    ),
     ins_members AS (
       INSERT INTO dr_manifest (tag, storage_key, component, program_slug, field, product_type,
                               spectrum_id, backend, bucket, content_hash, science_hash, size_bytes,
@@ -12510,9 +12539,12 @@ BEGIN
            (SELECT count(*) FROM ins_targets), (SELECT count(*) FROM ins_slines),
            (SELECT count(*) FROM ins_bands), (SELECT count(*) FROM ins_nircam),
            (SELECT count(*) FROM ins_fields), (SELECT n FROM mism),
-           pg_snapshot_xmin(pg_current_snapshot())::text::bigint
+           pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
+           (SELECT count(*) FROM ins_programs), (SELECT count(*) FROM ins_observations),
+           (SELECT count(*) FROM ins_shutters)
       INTO v_n_spectra, v_n_objects, v_n_lines, v_n_phot, v_n_manifest,
-           v_n_targets, v_n_slines, v_n_bands, v_n_nircam, v_n_fields, v_mismatch, v_xmin;
+           v_n_targets, v_n_slines, v_n_bands, v_n_nircam, v_n_fields, v_mismatch, v_xmin,
+           v_n_programs, v_n_observations, v_n_shutters;
 
     -- The dropdown options of the release: the mv_filter_options query over
     -- the frozen rows (same transaction; reads the frozen tables only).
@@ -12604,6 +12636,7 @@ BEGIN
              'photometry', v_n_phot, 'manifest', v_n_manifest,
              'targets', v_n_targets, 'spectrum_lines', v_n_slines, 'photometry_bands', v_n_bands,
              'mosaics', v_n_nircam, 'fields', v_n_fields,
+             'frozen_programs', v_n_programs, 'frozen_observations', v_n_observations, 'shutters', v_n_shutters,
              -- objects whose live redshift_auto is not the in-snapshot anchor's
              -- value (informational; the row keeps the live value)
              'redshift_auto_mismatch', v_mismatch,
@@ -12892,6 +12925,9 @@ BEGIN
   DELETE FROM dr_objects          WHERE tag = p_tag; GET DIAGNOSTICS n_objects = ROW_COUNT;
   DELETE FROM dr_mosaics    WHERE tag = p_tag; GET DIAGNOSTICS n_nircam = ROW_COUNT;
   DELETE FROM dr_fields           WHERE tag = p_tag; GET DIAGNOSTICS n_fields = ROW_COUNT;
+  DELETE FROM dr_programs         WHERE tag = p_tag;
+  DELETE FROM dr_observations     WHERE tag = p_tag;
+  DELETE FROM dr_shutters         WHERE tag = p_tag;
   DELETE FROM dr_filter_options   WHERE tag = p_tag;
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
   PERFORM dr_index_drop_internal(p_tag);      -- its index schema goes with it
@@ -15689,8 +15725,8 @@ BEGIN
   END IF;
   IF (SELECT array_agg(x->>'name' ORDER BY x->>'name') FROM jsonb_array_elements(i.tables) x)
      IS DISTINCT FROM ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations',
-                            'photometry', 'programs', 'spectra', 'targets'] THEN
-    RAISE EXCEPTION 'the snapshot of % does not hold the ten catalog tables', p_tag;
+                            'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'the snapshot of % does not hold the eleven catalog tables', p_tag;
   END IF;
 
   FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
@@ -15741,7 +15777,10 @@ BEGIN
       ('catalog_matches', format('%s AND object_id IS NOT NULL AND EXISTS (SELECT 1 FROM %I.objects o WHERE o.id = catalog_matches.object_id)', c_member, i.schema_name)),
       ('photometry', format('EXISTS (SELECT 1 FROM %I.catalog_matches p WHERE p.id = photometry.match_id)', i.schema_name)),
       ('programs',  format('%s AND slug = ANY(%s::text[])', c_member, c_slugs)),
-      ('observations', format('%s AND program_slug = ANY(%s::text[])', c_member, c_slugs))
+      ('observations', format('%s AND program_slug = ANY(%s::text[])', c_member, c_slugs)),
+      -- the live rule: no program gate of its own (every signed-in account
+      -- sees where the slits were), only the publication flag
+      ('shutters',  format('%s AND (has_published_spectrum OR %s)', c_member, c_admin))
     ) AS v(name, rule)
   LOOP
     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', i.schema_name, src.name);
@@ -15789,27 +15828,26 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM dr_spectra WHERE tag = p_tag) THEN
     RAISE EXCEPTION 'release % holds no frozen spectra; a snapshot is copied from the frozen rows (or restored from its dump)', p_tag;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM dr_programs WHERE tag = p_tag) THEN
+    RAISE EXCEPTION 'release % was frozen before programs, observations and shutters were frozen with it; re-freeze it', p_tag;
+  END IF;
   v_schema := dr_snapshot_prepare(p_tag);
 
-  -- the frozen tables, without `tag`; programs and observations as they are
-  -- today for the programs and observations of the frozen spectra
+  -- the frozen tables, without `tag`
   FOR src IN
     SELECT * FROM (VALUES
       (1, 'dr_objects', 'objects'), (2, 'dr_targets', 'targets'), (3, 'dr_spectra', 'spectra'),
       (4, 'dr_line_fits', 'line_fits'), (5, 'dr_lines', 'lines'),
       (6, 'dr_catalog_matches', 'catalog_matches'), (7, 'dr_photometry', 'photometry'),
-      (8, 'dr_manifest', 'manifest'), (9, 'programs', 'programs'), (10, 'observations', 'observations')
+      (8, 'dr_manifest', 'manifest'), (9, 'dr_programs', 'programs'), (10, 'dr_observations', 'observations'),
+      (11, 'dr_shutters', 'shutters')
     ) AS v(ord, source, name) ORDER BY ord
   LOOP
     SELECT string_agg(format('%I', a.attname), ', ' ORDER BY a.attnum) INTO v_cols
     FROM pg_attribute a
     WHERE a.attrelid = ('public.' || src.source)::regclass AND a.attnum > 0 AND NOT a.attisdropped
       AND NOT (src.source LIKE 'dr\_%' AND a.attname = 'tag');
-    EXECUTE format('CREATE TABLE %I.%I AS SELECT %s FROM public.%I t WHERE %s', v_schema, src.name, v_cols, src.source,
-      CASE src.source
-        WHEN 'programs' THEN format('t.slug IN (SELECT DISTINCT s.program_slug FROM %I.spectra s)', v_schema)
-        WHEN 'observations' THEN format('t.name IN (SELECT DISTINCT s.observation FROM %I.spectra s)', v_schema)
-        ELSE format('t.tag = %L', p_tag) END);
+    EXECUTE format('CREATE TABLE %I.%I AS SELECT %s FROM public.%I t WHERE t.tag = %L', v_schema, src.name, v_cols, src.source, p_tag);
     GET DIAGNOSTICS n = ROW_COUNT;
     -- the source's key, without `tag`
     SELECT COALESCE(array_agg(a.attname::text ORDER BY k.ord), '{}') INTO v_key
@@ -15958,8 +15996,8 @@ BEGIN
   END IF;
   IF (SELECT array_agg(x->>'name' ORDER BY x->>'name') FROM jsonb_array_elements(p_tables) x)
      IS DISTINCT FROM ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations',
-                            'photometry', 'programs', 'spectra', 'targets'] THEN
-    RAISE EXCEPTION 'a snapshot holds exactly the ten catalog tables';
+                            'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'a snapshot holds exactly the eleven catalog tables';
   END IF;
   v_schema := dr_snapshot_prepare(p_tag);
   FOR t IN SELECT value FROM jsonb_array_elements(p_tables) LOOP

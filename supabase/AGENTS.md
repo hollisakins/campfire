@@ -80,7 +80,9 @@ read rule (`dr_snapshot_seal_internal`), with one difference: an object is
 read by the programs of its frozen spectra (`evidence_programs`), not by every
 program its live row named. When a live read policy on `spectra`,
 `targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
-`programs` or `observations` changes, change the snapshot's rule with it; the
+`programs`, `observations` or `shutters` changes, change the snapshot's rule
+with it (all eleven are copied from the rows frozen with the release, `dr_*`,
+never from a live table); the
 guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
 with the frozen tables' policies. Never grant a snapshot schema to `anon` or
 `campfire_reader`.

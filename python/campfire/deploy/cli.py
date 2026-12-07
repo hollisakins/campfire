@@ -1040,8 +1040,14 @@ def shutters(ctx, config_path, obs, dry_run, local, skip_astrometry):
     """Deploy shutters ECSV data to Supabase."""
     config = load_config(config_path, local=_resolve_local(ctx, local))
     for obs_name in obs:
-        deploy_shutters(obs_name, config, dry_run=dry_run,
-                        skip_astrometry=skip_astrometry)
+        # a release freezes the shutters of its targets, and this replaces an
+        # observation's over several requests (delete, then batches)
+        _under_observation_lease(
+            config, obs_name, dry_run, deploy_shutters,
+            obs_name, config,
+            dry_run=dry_run,
+            skip_astrometry=skip_astrometry,
+        )
 
 
 @deploy_group.command()

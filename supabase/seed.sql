@@ -5525,6 +5525,18 @@ REFRESH MATERIALIZED VIEW public.mv_observations_overview;
 -- (the browsing-mode harness searches it on both sides)
 SELECT public.recompute_object_search_text();
 
+-- Slit apertures for every seeded target (the sample carries none): three
+-- shutters at three nods each, so cutouts draw an overlay and a release
+-- freezes shutters. Before the release fixtures, which freeze them.
+INSERT INTO public.shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id, shutter_state)
+SELECT 900000 + row_number() OVER (ORDER BY t.target_id, d, i), t.field, t.observation, t.target_id,
+       COALESCE(NULLIF(regexp_replace(t.target_id, '^.*_', ''), '')::bigint % 2000000000, 1)::int,
+       t.ra + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * sin(radians(35)) / cos(radians(t.dec)),
+       t.dec + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * cos(radians(35)),
+       35, i, d, CASE WHEN i = 1 - (d - 1) THEN 'source' ELSE 'open' END
+FROM public.targets t CROSS JOIN generate_series(0, 2) i CROSS JOIN generate_series(0, 2) d
+WHERE t.target_id ~ '_[0-9]+$';
+
 INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
 SELECT 'DR-seed', 'freezing',
        (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL

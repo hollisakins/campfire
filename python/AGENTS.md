@@ -40,7 +40,7 @@ whatever `CAMPFIRE_ROOT` resolves to (another reason to run them against a scrat
 freeze refuses while any lease is live, and a lease refuses while a freeze runs,
 so a freeze never snapshots a half-written multi-request catalog write. A command
 that writes, over several requests, anything the freeze reads (spectra, objects,
-line fits, photometry, registry rows of release members, `mosaics`) goes
+line fits, photometry, shutters, registry rows of release members, `mosaics`) goes
 through `_under_scope_lease` (`deploy/cli.py`). `tests/test_deploy_freeze_contract.py`
 classifies every deploy command, so a new command fails it until you classify it.
 
@@ -155,11 +155,14 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
   the client building the bundle, so a bundle's bytes do not change with a
   client release.
-- Six tables of a spectroscopy release have no export stream: `programs`,
-  `observations`, `pointings`, `shutters`, `photometry_bands` and `photometry_pz` are built
-  when the bundle is built, from the records and P(z) files of the release's
-  public rows (`dr_draft.program_tables`, `dr_draft.shutter_rows`,
-  `dr_pz.py`). P(z) files themselves are not release members: the table
+- Six tables of a spectroscopy release have no export stream. `programs`,
+  `observations`, `pointings` and `shutters` are built from the records frozen
+  with the release (`dr_programs`, `dr_observations`, `dr_shutters`;
+  `dr_draft.program_tables`, `dr_draft.shutter_rows`), never from the live
+  tables: a release frozen before those existed is re-frozen.
+  `photometry_bands` and `photometry_pz` are built when the bundle is built,
+  from the photometry rows and the P(z) files of the release's public matches
+  (`dr_pz.py`). P(z) files themselves are not release members: the table
   carries the curve, resampled, and the template at a fixed resolution, each
   as values on an even grid given by two numbers.
 - `tests/data/golden/<model>/` is a tiny release of each data model as files,

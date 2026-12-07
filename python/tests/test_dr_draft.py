@@ -23,11 +23,14 @@ def _client():
                 'is_public': p != 'ember'}
                for i, (p, o) in enumerate([('glass', 'obs1'), ('glass', 'obs2'), ('jades', 'obs3'),
                                            ('ember', 'obs4'), ('ember', 'obs5')])]
-    observations = [{'name': 'obs1', 'jwst_program_id': 1324}, {'name': 'obs2', 'jwst_program_id': 3073},
-                    {'name': 'obs3', 'jwst_program_id': 1210}, {'name': 'obs4', 'jwst_program_id': 7076}]
-    programs = [{'slug': 'glass', 'program_name': 'GLASS'}, {'slug': 'jades', 'program_name': 'JADES'}]
+    # the records frozen with the release; another release's rows are not read
+    observations = [{'tag': 'nirspec-v1.0', 'name': n, 'jwst_program_id': pid}
+                    for n, pid in (('obs1', 1324), ('obs2', 3073), ('obs3', 1210), ('obs4', 7076))]
+    observations.append({'tag': 'nirspec-v0.9', 'name': 'obs1', 'jwst_program_id': 9999})
+    programs = [{'tag': 'nirspec-v1.0', 'slug': 'glass', 'program_name': 'GLASS'},
+                {'tag': 'nirspec-v1.0', 'slug': 'jades', 'program_name': 'JADES'}]
     return FakePostgrest(tables={'dr_mosaics': images, 'dr_spectra': spectra,
-                                 'observations': observations, 'programs': programs})
+                                 'dr_observations': observations, 'dr_programs': programs})
 
 
 def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
@@ -64,13 +67,13 @@ def test_a_field_draft_has_a_part_for_each_instrument():
 def test_the_program_and_observation_tables_hold_the_public_programs_only():
     client = _client()
     quad = [[1.0, 2.0], [1.1, 2.0], [1.1, 2.1], [1.0, 2.1]]
-    client.tables['observations'][0].update(field='cosmos', pointings=[
+    client.tables['dr_observations'][0].update(field='cosmos', pointings=[
         {'msametid': 1, 'msametfl': 'jw01324001001_01_msa.fits', 'visit_ids': ['01324001001'], 'jwst_program': 1324,
          'jwst_obs_ids': ['001'], 'ra_center': 150.1, 'dec_center': 2.2, 'pa_aper': 251.5, 'gratings': ['PRISM'],
          'filters': ['CLEAR'], 'n_exposures': 3, 'n_dithers': 3, 'exptime_total': 4377.0,
          'date_obs_start': '2023-01-02T03:04:05', 'date_obs_end': '2023-01-02T05:04:05', 'footprint': [quad] * 4},
         {'msametid': 2}])
-    client.tables['programs'][0].update(pi_name='T. Treu', cycle=1)
+    client.tables['dr_programs'][0].update(pi_name='T. Treu', cycle=1)
     programs, observations, pointings = dr_draft.program_tables(client, 'nirspec-v1.0')
     # one row per pointing of a public observation, numbered within it; the outline as 32 numbers
     assert [(p['observation'], p['pointing_id'], p['msametid']) for p in pointings] == [('obs1', 1, 1), ('obs1', 2, 2)]
@@ -157,3 +160,28 @@ def test_authors_are_shown_and_set_in_order(monkeypatch):
     assert res.exit_code == 0 and 'Grace Hopper; Ada Lovelace' in res.output
     assert calls == [{'p_tag': 'cosmos-v1.3', 'p_authors': [{'name': 'Grace Hopper'}, {'name': 'Ada Lovelace'}]}]
     assert D.author_names({'authors': None}) == []
+
+
+def test_the_tables_are_the_frozen_records_and_a_release_without_them_is_refused():
+    import pytest
+    client = _client()
+    # the live tables say something else by now; they are never read
+    client.tables['programs'] = [{'slug': 'glass', 'program_name': 'EDITED AFTER THE FREEZE'}]
+    client.tables['observations'] = [{'name': 'obs1', 'jwst_program_id': 1, 'pointings': [{'msametid': 9}] * 5}]
+    client.tables['shutters'] = []
+    client.tables['dr_shutters'] = [
+        {'tag': 'nirspec-v1.0', 'id': 2, 'object_id': 't-ember', 'observation': 'obs4'},      # a proprietary target's
+        {'tag': 'nirspec-v1.0', 'id': 1, 'object_id': 't-glass', 'observation': 'obs1'},
+        {'tag': 'nirspec-v0.9', 'id': 3, 'object_id': 't-glass', 'observation': 'obs1'}]      # another release's
+    for s, target in zip(client.tables['dr_spectra'], ('t-glass', 't-glass2', 't-jades', 't-ember', 't-ember2')):
+        s['target_id'] = target
+    programs, observations, _ = dr_draft.program_tables(client, 'nirspec-v1.0')
+    assert programs[0]['program_name'] == 'GLASS' and observations[0]['jwst_program_id'] == 1324
+    assert observations[0]['n_pointings'] is None
+    assert [r['id'] for r in dr_draft.shutter_rows(client, 'nirspec-v1.0')] == [1]
+    assert [p['name'] for p in dr_draft.public_programs(client, 'nirspec-v1.0')] == ['GLASS', 'JADES']
+    # frozen before the records were frozen with a release: re-freeze, never the live tables
+    client.tables['dr_programs'] = []
+    for build in (dr_draft.program_tables, dr_draft.public_programs):
+        with pytest.raises(dr_draft.RecordsNotFrozen, match='re-freeze'):
+            build(client, 'nirspec-v1.0')

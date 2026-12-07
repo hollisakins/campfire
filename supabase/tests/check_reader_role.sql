@@ -268,7 +268,8 @@ BEGIN
   END IF;
   -- the frozen catalog tables, the filter options and the export ledger are not the reader's
   FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
-                           'dr_photometry','dr_filter_options','dr_exports','dr_index_schemas'] LOOP
+                           'dr_photometry','dr_filter_options','dr_exports','dr_index_schemas',
+                           'dr_programs','dr_observations','dr_shutters'] LOOP
     IF pg_temp.zzz_rr_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
       RAISE EXCEPTION 'READER 4 %: readable', t;
     END IF;
@@ -354,7 +355,8 @@ BEGIN
   END IF;
   -- the frozen catalog, the options and the export ledger are not anon's
   FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
-                           'dr_photometry','dr_filter_options','dr_exports'] LOOP
+                           'dr_photometry','dr_filter_options','dr_exports',
+                           'dr_programs','dr_observations','dr_shutters'] LOOP
     IF pg_temp.zzz_anon_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
       RAISE EXCEPTION 'ANON %: readable', t;
     END IF;

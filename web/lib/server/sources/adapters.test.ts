@@ -311,6 +311,32 @@ describe('the slit overlay of a release', () => {
   });
 });
 
+describe('the slit overlay of a snapshot', () => {
+  // the snapshot's own table keeps the live column names (center_ra / center_dec)
+  const shutter = (id: number, ra: number, dec: number, field = 'a2744') => ({
+    id, field, observation: 'obs', object_id: `t${id}`, source_id: id, center_ra: ra, center_dec: dec, position_angle: 35,
+    shutter_idx: 0, dither_id: 0, shutter_state: 'open', aperture_name: 'MSA', aperture_width_arcsec: 0.2, aperture_height_arcsec: 0.46,
+  });
+  const arcsec = 1 / 3600;
+  const tables = { shutters: [
+    shutter(1, 3.5, -30.3), shutter(2, 3.5 + 2 * arcsec, -30.3), shutter(3, 3.5 + 4.9 * arcsec, -30.3 + 4.9 * arcsec),
+    shutter(4, 3.5 + 20 * arcsec, -30.3), shutter(5, 3.5, -30.3, 'egs'),
+  ] };
+
+  it('is the shutters frozen with the release near the position: a box, then the distance', async () => {
+    const near = await workspace1(fakeReader('snapshot', tables)).shutters('a2744', 3.5, -30.3, 5);
+    // 3 is inside the box and outside the radius; 4 is outside the box; 5 is another field's
+    expect(near.map((s) => s.id).sort()).toEqual([1, 2]);
+    expect(near[0]).toMatchObject({ object_id: 't1', center_ra: 3.5, center_dec: -30.3, shutter_state: 'open', aperture_name: 'MSA' });
+  });
+
+  it('is empty for a snapshot from before the shutters table', async () => {
+    const reader = fakeReader('snapshot', {});
+    reader.all = async () => { throw new QueryRejection('no table shutters'); };
+    expect(await workspace1(reader).shutters('a2744', 3.5, -30.3, 5)).toEqual([]);
+  });
+});
+
 describe('previous and next in the filtered list', () => {
   it('walks the list in its sort order, on either source', async () => {
     const tables = goldenTables(GOLDEN);

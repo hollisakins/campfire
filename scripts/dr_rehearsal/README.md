@@ -56,5 +56,5 @@ path inside the repository. Sign in as `admin@`, `user@` or `viewer@campfire.dev
   files): `db reset` before running `supabase/tests/check_*.sql` again.
 - The files are synthetic: sizes, plots and spectra mean nothing.
 - The local object store rejects multi-object deletes; the tool deletes one key at a time.
-- Map tiles and shutters are stand-ins added by `fixtures.sql`. The map layers
+- Map tiles are stand-ins added by `fixtures.sql` (the seed has its own shutters). The map layers
   point at the port given to `run`.

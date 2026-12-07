@@ -83,6 +83,12 @@ FROM (VALUES
 ) AS v(tid, fld, ra, prog, obs, oid, pub)
 JOIN objects o ON o.object_id = v.oid;
 
+-- Slit apertures: one of a target with a published spectrum (frozen with the
+-- release), one of the draft-only target (not frozen).
+INSERT INTO shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id)
+VALUES (990000001, 'zzz_drf', 'zzz_dr_obs_pub', 'zzz-dr-t-pub', 1, 170.00, 4.00, 35, 0, 0),
+       (990000002, 'zzz_drf', 'zzz_dr_obs_pub', 'zzz-dr-t-draft', 2, 170.03, 4.03, 35, 0, 0);
+
 -- Spectra. MIX: a PRISM (z=2.50, 1000 s) and a G395M whose auto agrees
 -- (2.505) -> the refined grating anchors z_source; a G140M that disagrees.
 INSERT INTO spectra (target_id, grating, fits_path, deploy_status, redshift_auto, exposure_time, file_hash, science_hash, filter) VALUES
@@ -548,6 +554,25 @@ BEGIN
   IF EXISTS (SELECT 1 FROM dr_fields d JOIN fields f ON f.name = d.name WHERE d.tag IN ('DR-zzz', 'DR-zzz-f') AND to_jsonb(d) - 'tag' <> to_jsonb(f)) THEN
     RAISE EXCEPTION 'frozen field row differs from live';
   END IF;
+  -- the program and observation records and the slit apertures the release
+  -- was frozen with: those of the frozen spectra and their targets, verbatim;
+  -- nothing for a field release
+  IF (SELECT array_agg(slug ORDER BY slug) FROM dr_programs WHERE tag = 'DR-zzz' AND slug LIKE 'zzz\_dr\_%') IS DISTINCT FROM ARRAY['zzz_dr_priv', 'zzz_dr_pub']
+     OR (SELECT array_agg(name ORDER BY name) FROM dr_observations WHERE tag = 'DR-zzz' AND name LIKE 'zzz\_dr\_%') IS DISTINCT FROM ARRAY['zzz_dr_obs_priv', 'zzz_dr_obs_pub']
+     OR EXISTS (SELECT 1 FROM dr_programs d JOIN programs g ON g.slug = d.slug WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(g))
+     OR EXISTS (SELECT 1 FROM dr_observations d JOIN observations ob ON ob.name = d.name WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(ob)) THEN
+    RAISE EXCEPTION 'frozen programs or observations wrong: % / %',
+      (SELECT array_agg(slug) FROM dr_programs WHERE tag = 'DR-zzz'), (SELECT array_agg(name) FROM dr_observations WHERE tag = 'DR-zzz');
+  END IF;
+  -- the published target's shutter, not the draft-only target's
+  IF (SELECT array_agg(object_id ORDER BY object_id) FROM dr_shutters WHERE tag = 'DR-zzz' AND object_id LIKE 'zzz-dr-t-%') IS DISTINCT FROM ARRAY['zzz-dr-t-pub']
+     OR EXISTS (SELECT 1 FROM dr_shutters d JOIN shutters sh ON sh.id = d.id WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' <> to_jsonb(sh)) THEN
+    RAISE EXCEPTION 'frozen shutters wrong: %', (SELECT array_agg(object_id) FROM dr_shutters WHERE tag = 'DR-zzz');
+  END IF;
+  IF EXISTS (SELECT 1 FROM dr_programs WHERE tag = 'DR-zzz-f') OR EXISTS (SELECT 1 FROM dr_observations WHERE tag = 'DR-zzz-f')
+     OR EXISTS (SELECT 1 FROM dr_shutters WHERE tag = 'DR-zzz-f') THEN
+    RAISE EXCEPTION 'a field release froze program, observation or shutter rows';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM dr_filter_options o WHERE o.tag = 'DR-zzz'
                    AND o.fields @> ARRAY['zzz_drf', 'zzz_drf_nomosaic']
                    AND o.gratings @> ARRAY['G140M', 'G395M', 'PRISM']
@@ -821,7 +846,10 @@ DECLARE
     ['dr_mosaics', $q$SELECT count(*)::text FROM dr_mosaics WHERE tag = 'DR-zzz-f' AND field = 'zzz_drf'$q$],
     ['dr_fields',        $q$SELECT count(*)::text FROM dr_fields WHERE tag IN ('DR-zzz', 'DR-zzz-f') AND name LIKE 'zzz_drf%'$q$],
     ['dr_filter_options',$q$SELECT count(*)::text FROM dr_filter_options WHERE tag = 'DR-zzz'$q$],
-    ['dr_exports',       $q$SELECT count(*)::text FROM dr_exports WHERE tag = 'DR-zzz'$q$]
+    ['dr_exports',       $q$SELECT count(*)::text FROM dr_exports WHERE tag = 'DR-zzz'$q$],
+    ['dr_programs',      $q$SELECT count(*)::text FROM dr_programs WHERE tag = 'DR-zzz' AND slug LIKE 'zzz\_dr\_%'$q$],
+    ['dr_observations',  $q$SELECT count(*)::text FROM dr_observations WHERE tag = 'DR-zzz' AND name LIKE 'zzz\_dr\_%'$q$],
+    ['dr_shutters',      $q$SELECT count(*)::text FROM dr_shutters WHERE tag = 'DR-zzz' AND object_id LIKE 'zzz-dr-t-%'$q$]
   ];
   -- frozen (unpublished): [anon, nogrant, grantee, link, admin]. anon is
   -- granted the release row, the manifest, the mosaic index and the field
@@ -838,6 +866,9 @@ DECLARE
     ['0', '0', '0', '0', '2'],
     ['0', '0', '0', '0', '3'],
     ['ERR', '0', '0', '0', '1'],
+    ['ERR', '0', '0', '0', '1'],
+    ['ERR', '0', '0', '0', '2'],
+    ['ERR', '0', '0', '0', '2'],
     ['ERR', '0', '0', '0', '1']
   ];
   -- published: the release row, the file list, an imaging field's mosaics and
@@ -859,7 +890,10 @@ DECLARE
     -- (signed out too: the field record of a published release, for its public page)
     ['1', '1', '1', '0', '3'],
     ['ERR', '0', '0', '0', '1'],     -- filter options
-    ['ERR', '0', '0', '0', '1']      -- exports: admin only
+    ['ERR', '0', '0', '0', '1'],     -- exports: admin only
+    ['ERR', '0', '0', '0', '2'],     -- programs, observations, shutters: staging too
+    ['ERR', '0', '0', '0', '2'],
+    ['ERR', '0', '0', '0', '1']
   ];
   i int; got text; who text; uid uuid; role text; j int;
   principals uuid[] := ARRAY[NULL, nogrant, grantee, link, admin];
@@ -927,7 +961,9 @@ BEGIN
     UNION ALL SELECT tag FROM dr_targets WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_lines WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_photometry WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_mosaics WHERE tag = 'DR-zzz'
     UNION ALL SELECT tag FROM dr_fields WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_filter_options WHERE tag = 'DR-zzz'
-    UNION ALL SELECT tag FROM dr_exports WHERE tag = 'DR-zzz') x;
+    UNION ALL SELECT tag FROM dr_exports WHERE tag = 'DR-zzz'
+    UNION ALL SELECT tag FROM dr_programs WHERE tag = 'DR-zzz' UNION ALL SELECT tag FROM dr_observations WHERE tag = 'DR-zzz'
+    UNION ALL SELECT tag FROM dr_shutters WHERE tag = 'DR-zzz') x;
   IF n <> 0 THEN RAISE EXCEPTION 'purge left % rows', n; END IF;
   IF (SELECT count(*) FROM deploy_events WHERE action = 'delete' AND metadata->>'dr_tag' = 'DR-zzz' AND (metadata->>'purge')::boolean) <> 1 THEN
     RAISE EXCEPTION 'purge event missing';

@@ -1839,6 +1839,9 @@ CREATE POLICY "admin_manage_share_links"
 ALTER TABLE dr_releases ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_spectra ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_programs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_observations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_shutters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_objects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_manifest ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_line_fits ENABLE ROW LEVEL SECURITY;
@@ -1871,6 +1874,21 @@ CREATE POLICY "select_dr_spectra"
 DROP POLICY IF EXISTS "select_dr_targets" ON dr_targets;
 CREATE POLICY "select_dr_targets"
   ON dr_targets FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_programs" ON dr_programs;
+CREATE POLICY "select_dr_programs"
+  ON dr_programs FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_observations" ON dr_observations;
+CREATE POLICY "select_dr_observations"
+  ON dr_observations FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "select_dr_shutters" ON dr_shutters;
+CREATE POLICY "select_dr_shutters"
+  ON dr_shutters FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
 DROP POLICY IF EXISTS "select_dr_objects" ON dr_objects;

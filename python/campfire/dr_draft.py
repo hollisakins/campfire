@@ -68,15 +68,22 @@ def _rows(client, table: str, columns: str, tag: str) -> list[dict]:
             return out
 
 
-def _all(client, table: str, columns: str) -> list[dict]:
-    """Every row of a (small, live) config table (paged)."""
-    out: list[dict] = []
-    while True:
-        chunk = (client.table(table).select(columns).order(columns.split(',')[0])
-                 .range(len(out), len(out) + _PAGE - 1).execute().data) or []
-        out.extend(chunk)
-        if len(chunk) < _PAGE:
-            return out
+class RecordsNotFrozen(ValueError):
+    """The release was frozen before its program, observation and shutter
+    records were frozen with it."""
+
+
+def _frozen_records(client, tag: str, spectra: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The program and observation records frozen with *tag* (``dr_programs``,
+    ``dr_observations``): what the release's tables are built from, so an
+    edit after the freeze changes nothing. A release that holds spectra and no
+    frozen program row predates them: it is re-frozen, never read from the
+    live records."""
+    programs = _rows(client, 'dr_programs', 'slug,program_name,pi_name,cycle,description', tag)
+    if spectra and not programs:
+        raise RecordsNotFrozen(f"release {tag} was frozen before its programs, observations and shutters were "
+                               f"frozen with it; re-freeze it (`campfire dr freeze {tag}`)")
+    return programs, _rows(client, 'dr_observations', 'name,field,jwst_program_id,pointings', tag)
 
 
 def public_programs(client, tag: str) -> list[dict]:
@@ -88,8 +95,9 @@ def public_programs(client, tag: str) -> list[dict]:
     spectra belong to."""
     spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
     proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
-    pid_of = {o['name']: o.get('jwst_program_id') for o in _all(client, 'observations', 'name,jwst_program_id')}
-    name_of = {p['slug']: p.get('program_name') for p in _all(client, 'programs', 'slug,program_name')}
+    frozen_programs, frozen_observations = _frozen_records(client, tag, spectra)
+    pid_of = {o['name']: o.get('jwst_program_id') for o in frozen_observations}
+    name_of = {p['slug']: p.get('program_name') for p in frozen_programs}
     by: dict[str, dict] = {}
     for s in spectra:
         slug = s.get('program_slug') or '(none)'
@@ -110,9 +118,9 @@ def public_programs(client, tag: str) -> list[dict]:
 def program_tables(client, tag: str) -> tuple[list[dict], list[dict], list[dict]]:
     """The rows of a NIRSpec release's ``programs``, ``observations`` and
     ``pointings`` tables (``dr_tables.json``): the program and observation
-    records of the release's public spectra, as they are when the bundle is
-    built. Public programs only, like everything the bundle holds; rows in
-    key order. A pointing is numbered within its observation, in the order
+    records of the release's public spectra, as they were frozen with the
+    release (``dr_programs``, ``dr_observations``). Public programs only, like
+    everything the bundle holds; rows in key order. A pointing is numbered within its observation, in the order
     the observation's record lists them."""
     spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
     proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
@@ -121,7 +129,8 @@ def program_tables(client, tag: str) -> tuple[list[dict], list[dict], list[dict]
         if s.get('program_slug') and s.get('program_slug') not in proprietary and s.get('observation'):
             program_of.setdefault(s['observation'], s['program_slug'])
     slugs = {s['program_slug'] for s in spectra if s.get('program_slug') and s['program_slug'] not in proprietary}
-    record = {o['name']: o for o in _all(client, 'observations', 'name,field,jwst_program_id,pointings')}
+    frozen_programs, frozen_observations = _frozen_records(client, tag, spectra)
+    record = {o['name']: o for o in frozen_observations}
     observations, pointing_rows = [], []
     for name in sorted(program_of):
         o = record.get(name) or {}
@@ -132,7 +141,7 @@ def program_tables(client, tag: str) -> tuple[list[dict], list[dict], list[dict]
         for i, p in enumerate(pointings if isinstance(pointings, list) else [], start=1):
             pointing_rows.append({**{k: p.get(k) for k in _POINTING_KEYS}, 'observation': name, 'pointing_id': i,
                                   'footprint': _flat_footprint(p.get('footprint'))})
-    known = {p['slug']: p for p in _all(client, 'programs', 'slug,program_name,pi_name,cycle,description')}
+    known = {p['slug']: p for p in frozen_programs}
     programs = []
     for slug in sorted(slugs):
         p = known.get(slug) or {}
@@ -166,26 +175,16 @@ _SHUTTER_COLUMNS = ('id,object_id,observation,field,source_id,center_ra,center_d
 def shutter_rows(client, tag: str) -> list[dict]:
     """The rows of a NIRSpec release's ``shutters`` table (``dr_tables.json``):
     the apertures placed on the targets of the release's public spectra, as
-    they are when the bundle is built, in id order. A shutter belongs to a
-    target (``shutters.object_id`` is the target's id); those of a target
-    without a public spectrum in the release are left out."""
+    they were frozen with the release (``dr_shutters``), in id order. A
+    shutter belongs to a target (``shutters.object_id`` is the target's id);
+    those of a target without a public spectrum in the release are left out."""
     spectra = _rows(client, 'dr_spectra', 'spectrum_id,target_id,program_slug,observation,is_public', tag)
     proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
-    targets: dict[str, set] = {}      # observation -> its targets in the release
-    for s in spectra:
-        if s.get('program_slug') not in proprietary and s.get('observation') and s.get('target_id'):
-            targets.setdefault(s['observation'], set()).add(s['target_id'])
-    out: list[dict] = []
-    for observation in sorted(targets):
-        got = 0
-        while True:
-            chunk = (client.table('shutters').select(_SHUTTER_COLUMNS).eq('observation', observation)
-                     .order('id').range(got, got + _PAGE - 1).execute().data) or []
-            got += len(chunk)
-            out.extend(r for r in chunk if r.get('object_id') in targets[observation])
-            if len(chunk) < _PAGE:
-                break
-    return sorted(out, key=lambda r: r['id'])
+    public_targets = {s['target_id'] for s in spectra
+                      if s.get('program_slug') not in proprietary and s.get('target_id')}
+    columns = _SHUTTER_COLUMNS.split(',')
+    return [{k: r.get(k) for k in columns}
+            for r in _rows(client, 'dr_shutters', _SHUTTER_COLUMNS, tag) if r.get('object_id') in public_targets]
 
 
 def _n(v) -> str:

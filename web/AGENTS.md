@@ -140,8 +140,9 @@ programs they may read).
   own rows (`lib/server/sources/imaging.ts`).
 - Cutouts on a release or snapshot page are asked for by position
   (`/api/tile-thumbnail?field&ra&dec`), which needs no account and renders
-  public imagery only; never name a live catalog row there. A release draws
-  its own shutters (its `shutters` table); a snapshot draws the live overlay.
+  public imagery only; never name a live catalog row there. A release and
+  a snapshot each draw their own shutters (their `shutters` table, frozen with
+  the release), never the live overlay.
 - A snapshot object's counts, programs and gratings are recomputed from the
   member rows the viewer can read (`workspace1.ts`), as on the live object
   page: the stored aggregates cover every program.
