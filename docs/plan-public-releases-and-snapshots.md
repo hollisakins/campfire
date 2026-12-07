@@ -1,7 +1,8 @@
 # Implementation plan: public releases and collaboration snapshots
 
-Status: **stages 0 to 7 are built and merged to `dev` (December 2026). Stages 8 to 11 are not
-started.** The design is `design-public-releases-and-snapshots.md`; how the branch was brought
+Status: **stages 0 to 7 are built and merged to `dev` (December 2026). Stages 8.1 and 8.2 are
+built on `feat/dr-lifecycle` (PR against `dev`, 2026-12-07); 8.3 to 8.5 and stages 9 to 11 are
+not started.** The design is `design-public-releases-and-snapshots.md`; how the branch was brought
 onto the instrument-aware `dev` is `plan-releases-onto-dev.md`.
 
 ## Resume here
@@ -33,6 +34,14 @@ read when the bundle is built, not at the freeze.
    of; `dr authors --suggest` drafts the author list. Tested against an in-process stand-in
    for Zenodo (`scripts/dr_rehearsal/fake_zenodo.py`), also end to end on the local stack
    (`rehearse.py run --deposit`: each publication interrupted and resumed).
+
+   **As built by 2026-12-07 (owner's decisions on the sandbox):** a record holds the archive and
+   nothing beside it (Zenodo previews the first text file at full size and a default preview
+   it cannot render is ignored); releases are named "NIRSpec release X" / "FIELD imaging
+   release X"; the default release page and the Zenodo description are templates per scope
+   in `python/campfire/data/`, every number its own placeholder, and tests use templates of
+   their own. Run on the sandbox: an imaging series of four versions under an umbrella
+   record. Not yet run there: `dr deposit update`, a spectroscopy release, a draft discard.
 
    **The record's words (owner, 2026-12-06), built.** (Changed 2026-12-07: the record no
    longer quotes the page. It has a template per scope, `zenodo_description_spectroscopy.md` /
