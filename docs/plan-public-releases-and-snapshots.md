@@ -84,11 +84,19 @@ read when the bundle is built, not at the freeze.
    Not exercised on the sandbox: `actions/edit` on a published record (`dr deposit update`), deleting
    a draft (`dr deposit discard`), a spectroscopy release, and the real site, where
    activation also waits for `https://doi.org/<doi>` to resolve.
-3. *Retirement and withdrawal:* the guideline as a warning (a year old, or two newer versions
-   of the collection); count the files a snapshot still points at; allow spectroscopy
-   retirement; a public withdrawal page (reason, what is affected, replacement) in place of a
-   404; successor link and dated errata on the landing page; purge removes bundle and index
-   files; the browse button hides when the index schema is dropped.
+3. *Retirement and withdrawal:* **built (2026-12-07).** A withdrawn release's page is a notice
+   (`dr_release_notice`: name, dates, DOI, reason, what is affected, replacement, errata,
+   citation) while its row stays hidden; `dr withdraw --reason --affects --replaced-by` stores
+   them and marks the published Zenodo record withdrawn (title and notice, from the fixed
+   values; recorded in `dr_deposits.withdrawal_marked_at`, resumed by running again,
+   taken off when published again). A superseded release names its successor (the
+   replacement, else the next readable release of its collection). Dated errata
+   (`dr_errata`, `dr erratum add|list|remove`) replace `known_issues`, which the migration
+   moved into errata. `dr retire` states the guideline (a year old, or two newer versions)
+   from `dr_retire_facts` and asks. `dr purge` empties `dr/<tag>/` and fails on a file left;
+   the browse button of a spectroscopy release shows only while its schema is sealed.
+   **Deferred (owner, 2026-12-07):** spectroscopy retirement, and with it counting the files
+   a snapshot still points at.
 4. *A scheduled integrity check* of stored files against the manifest, and of the manifest's
    checksum against the DOI record (`scripts/verify_release_tree.py` does the first for a
    downloaded tree). A cron on the VM; tables and manifest always, large files sampled.

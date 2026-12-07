@@ -7,10 +7,13 @@ import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
   formatArea, formatBytes, releaseAuthors, releaseBundle, releaseCitation, releaseDois, releaseLabel,
-  releaseTables, releaseReadable, releaseSummary,
+  releaseTables, releaseReadable, releaseSuccessor, releaseSummary,
+  type ReleaseErratum, type ReleaseName, type ReleaseNotice,
 } from '@/lib/dr-releases';
 import { drPagesMode } from '@/lib/dr-pages';
-import { getReadableRelease, loadReleaseDetail, releaseViewer, type ReleaseDetail } from '@/lib/server/dr-releases';
+import {
+  getReadableRelease, getReleaseNotice, listReleases, loadReleaseDetail, releaseViewer, type ReleaseDetail,
+} from '@/lib/server/dr-releases';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesViewer } from '../gate';
 
@@ -80,9 +83,21 @@ export default async function ReleasePage({ params }: Params) {
   }
 
   // RLS shows an unpublished tag to admins only (they review it here before
-  // publishing); everyone else gets the 404.
+  // publishing); everyone else gets the 404. A withdrawn release's row is
+  // hidden from readers too: its page is the notice (why, what is affected,
+  // its replacement), the same for every viewer.
   const detail = await loadReleaseDetail(viewer, tag);
-  if (!detail) notFound();
+  if (!detail || detail.release.state === 'withdrawn') {
+    const notice = await getReleaseNotice(viewer, tag).catch(() => null);
+    if (!notice) notFound();
+    const readable = await listReleases(viewer.supabase, { publishedOnly: true }).catch(() => []);
+    const replacement = releaseSuccessor({ ...notice, state: 'withdrawn' }, readable);
+    return (
+      <Shell>
+        <WithdrawnBody notice={notice} replacement={replacement} />
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <ReleaseBody detail={detail} />
@@ -166,11 +181,115 @@ function DownloadTables({ tag, prebuilt }: { tag: string; prebuilt: ReturnType<t
   );
 }
 
+function Errata({ errata }: { errata: ReleaseErratum[] }) {
+  return (
+    <Section title="Errata">
+      <ul className="space-y-2 text-sm">
+        {errata.map((e, i) => (
+          <li key={`${e.dated}-${i}`} className="flex gap-4">
+            <span className="shrink-0 tabular-nums text-text-tertiary">{formatUpdateDate(e.dated)}</span>
+            <span className="whitespace-pre-line text-text-primary">{e.body}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function ReleaseLink({ release }: { release: ReleaseName }) {
+  return (
+    <Link href={`/releases/${encodeURIComponent(release.tag)}`} className="text-primary hover:underline">
+      {releaseLabel(release)}
+    </Link>
+  );
+}
+
+function Doi({ release }: { release: Parameters<typeof releaseDois>[0] }) {
+  const dois = releaseDois(release);
+  return (
+    <>
+      {dois.citable && (
+        <a href={`https://doi.org/${dois.citable}`} className="font-mono hover:text-primary" target="_blank" rel="noreferrer">
+          doi:{dois.citable}
+        </a>
+      )}
+      {dois.rehearsal && <span className="font-mono text-warning">doi:{dois.doi} (rehearsal)</span>}
+      {dois.conceptDoi && (
+        <a href={`https://doi.org/${dois.conceptDoi}`} className="hover:text-primary" target="_blank" rel="noreferrer">
+          All versions
+        </a>
+      )}
+    </>
+  );
+}
+
+function Cite({ text, bibtex }: { text: string; bibtex: string }) {
+  return (
+    <Section
+      title="Cite"
+      aside={
+        <a href={LICENSE_URL} className="text-xs text-text-secondary hover:text-primary" target="_blank" rel="license noreferrer">
+          CC BY 4.0
+        </a>
+      }
+    >
+      <div className="space-y-3">
+        <CopyBlock label="citation" text={text} />
+        <CopyBlock label="BibTeX" text={bibtex} />
+      </div>
+    </Section>
+  );
+}
+
+/** A withdrawn release: why, what is affected, its replacement, its errata and how it is cited. */
+function WithdrawnBody({ notice: r, replacement }: { notice: ReleaseNotice; replacement: ReleaseName | null }) {
+  const cite = releaseCitation({ ...r, frozen_at: null }, SITE_URL);
+  return (
+    <div className="space-y-6">
+      <header>
+        <div className="flex flex-wrap items-center gap-3">
+          <Archive className="h-7 w-7 text-text-tertiary" />
+          <h1 className="text-3xl font-bold text-text-primary">{releaseLabel(r)}</h1>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-4 text-sm text-text-secondary">
+          {r.withdrawn_at && <span className="font-medium text-warning">Withdrawn {formatUpdateDate(r.withdrawn_at)}</span>}
+          {r.published_at && <span>Published {formatUpdateDate(r.published_at)}</span>}
+          <Doi release={r} />
+        </div>
+      </header>
+      <section className="rounded-card border border-warning/40 bg-warning/5 p-5">
+        <dl className="space-y-3 text-sm">
+          {r.withdrawn_reason && (
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">Reason</dt>
+              <dd className="mt-1 whitespace-pre-line text-text-primary">{r.withdrawn_reason}</dd>
+            </div>
+          )}
+          {r.withdrawn_affects && (
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">Affected</dt>
+              <dd className="mt-1 whitespace-pre-line text-text-primary">{r.withdrawn_affects}</dd>
+            </div>
+          )}
+          {replacement && (
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">Replaced by</dt>
+              <dd className="mt-1"><ReleaseLink release={replacement} /></dd>
+            </div>
+          )}
+        </dl>
+      </section>
+      {r.errata.length > 0 && <Errata errata={r.errata} />}
+      <Cite text={cite.text} bibtex={cite.bibtex} />
+    </div>
+  );
+}
+
 const n = (v: number | null) => (v == null ? '—' : v.toLocaleString());
 const plural = (v: number | null, one: string, many: string) => (v === 1 ? one : many);
 
 function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
-  const { release: r, files, complete, pageAssets, docs } = detail;
+  const { release: r, files, complete, pageAssets, docs, errata, successor } = detail;
   const s = releaseSummary(r.components, r.counts);
   // An imaging release is one field's, every instrument of it: its numbers are
   // the field's, summed over the instruments (the area is the widest one's).
@@ -184,7 +303,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
-  const dois = releaseDois(r);
   // Browsing is what most readers come to a release to do: the release's
   // own browser (the catalog, or the field's mosaics), open to everyone the
   // page is.
@@ -197,7 +315,8 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const browse = !published
     ? null
     : s.nirspec
-      ? { href: browseHref, label: 'Browse catalog' }
+      // a spectroscopy release is browsed from its own schema: none, no browser
+      ? (detail.browsable ? { href: browseHref, label: 'Browse catalog' } : null)
       : imaging
         ? { href: browseHref, label: 'Browse mosaics' }
         : null;
@@ -233,17 +352,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
           ) : null}
           {r.withdrawn_at && <span>Withdrawn {formatUpdateDate(r.withdrawn_at)}</span>}
           {r.page_updated_at && <span>Text updated {formatUpdateDate(r.page_updated_at)}</span>}
-          {dois.citable && (
-            <a href={`https://doi.org/${dois.citable}`} className="font-mono hover:text-primary" target="_blank" rel="noreferrer">
-              doi:{dois.citable}
-            </a>
-          )}
-          {dois.rehearsal && <span className="font-mono text-warning">doi:{dois.doi} (rehearsal)</span>}
-          {dois.conceptDoi && (
-            <a href={`https://doi.org/${dois.conceptDoi}`} className="hover:text-primary" target="_blank" rel="noreferrer">
-              All versions
-            </a>
-          )}
+          <Doi release={r} />
         </div>
         {retired && (
           <p className="mt-3 text-sm text-warning">
@@ -251,12 +360,14 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             download.
           </p>
         )}
-        {r.known_issues && (
-          <p className="mt-3 text-sm text-warning">
-            <span className="font-semibold">Known issues:</span> {r.known_issues}
+        {successor && (
+          <p className="mt-3 text-sm text-text-secondary">
+            Superseded by <ReleaseLink release={successor} />
           </p>
         )}
       </header>
+
+      {errata.length > 0 && <Errata errata={errata} />}
 
       {s.nirspec && (
         <SummaryStrip
@@ -343,19 +454,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         </details>
       </Section>
 
-      <Section
-        title="Cite"
-        aside={
-          <a href={LICENSE_URL} className="text-xs text-text-secondary hover:text-primary" target="_blank" rel="license noreferrer">
-            CC BY 4.0
-          </a>
-        }
-      >
-        <div className="space-y-3">
-          <CopyBlock label="citation" text={cite.text} />
-          <CopyBlock label="BibTeX" text={cite.bibtex} />
-        </div>
-      </Section>
+      <Cite text={cite.text} bibtex={cite.bibtex} />
 
     </div>
   );

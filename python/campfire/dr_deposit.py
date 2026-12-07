@@ -34,7 +34,10 @@ is kept with provider ``none``: build, check, activate.
 
 A published record's metadata stays editable on Zenodo (only its files are
 fixed): :func:`update_record` (``campfire dr deposit update``) sends an
-edited description, title, creators or keywords and saves them.
+edited description, title, creators or keywords and saves them, and
+:func:`mark_withdrawal` (``campfire dr withdraw``, and ``dr publish`` of a
+withdrawn release) sends the saved record with the withdrawal marking, or
+without it once the release is published again. A record is never deleted.
 
 A sandbox deposit (``--sandbox``) is a rehearsal. Its DOI (prefix 10.5072) is
 not registered; it is marked as a rehearsal wherever it is stored or shown,
@@ -66,6 +69,8 @@ _DEPOSIT_COLUMNS = ('tag,provider,sandbox,collection,deposition_id,record_url,do
                     'bundle_sha256,files_sha256,planned_published_at,checks,checks_passed,checks_bundle_sha256,'
                     'checked_at,reserved_at,built_at,deposited_at,record_published_at,activated_at,'
                     'record_metadata,reviewed_at,metadata_updated_at')
+#: Read when the server has it (a server from before withdrawal marking does not).
+_DEPOSIT_MARK_COLUMN = 'withdrawal_marked_at'
 
 
 class DepositError(RuntimeError):
@@ -101,7 +106,14 @@ def collection_of(release: dict) -> str:
 
 def fetch_deposit(client, tag: str) -> Optional[dict]:
     """The release's publish record (admins), or None."""
-    rows = client.table('dr_deposits').select(_DEPOSIT_COLUMNS).eq('tag', tag).limit(1).execute().data or []
+    try:
+        rows = (client.table('dr_deposits').select(f"{_DEPOSIT_COLUMNS},{_DEPOSIT_MARK_COLUMN}").eq('tag', tag)
+                .limit(1).execute().data) or []
+    except Exception as e:  # noqa: BLE001 - a server from before withdrawal marking
+        msg = str(getattr(e, 'message', None) or e)
+        if getattr(e, 'code', None) != '42703' and 'does not exist' not in msg:
+            raise
+        rows = client.table('dr_deposits').select(_DEPOSIT_COLUMNS).eq('tag', tag).limit(1).execute().data or []
     return dict(rows[0]) if rows else None
 
 
@@ -433,8 +445,9 @@ def record_proposal(client, release: dict, d: Optional[dict], *, sandbox: Option
     facts = rec.record_facts(client, release)
     umbrella = fetch_series(client, UMBRELLA, sandbox=sandbox) or {}
     proposal = rec.default_record(release, d, facts, site_url=site_url)
+    withdrawal = rec.withdrawal_facts(client, release, site_url=site_url) if release.get('state') == 'withdrawn' else None
     fixed = rec.fixed_values(release, d, sandbox=sandbox, umbrella_doi=umbrella.get('concept_doi'),
-                             community=community, site_url=site_url)
+                             community=community, site_url=site_url, withdrawal=withdrawal)
     return proposal, fixed
 
 
@@ -741,6 +754,44 @@ def update_record(client, zenodo: zn.Zenodo, tag: str, directory, *, community: 
     return {'updated': True, 'deposit': d, 'directory': folder}
 
 
+def mark_withdrawal(client, zenodo: zn.Zenodo, tag: str, *, community: Optional[str] = COMMUNITY,
+                    force: bool = False, log: Callable[[str], None] = lambda m: None) -> dict:
+    """Make *tag*'s published DOI record say whether the release is
+    withdrawn: while it is, the record saved at the review (or since) is sent
+    with ``[WITHDRAWN]`` before its title and a notice with the date, the
+    reason and the replacement above its description; once it is published
+    again, without them. Its files and DOI stay, and it is never deleted.
+    Recorded (``dr_deposits.withdrawal_marked_at``), so a run that stopped
+    is finished by running again; *force* sends it although recorded (the
+    reason or the replacement changed).
+
+    Returns ``{no_record}`` (no published DOI record), ``{unchanged}``,
+    ``{marked}`` or ``{unmarked}``."""
+    from .dr_bundle import fetch_bundle_release
+    d = fetch_deposit(client, tag)
+    if not d or d.get('provider') != 'zenodo' or not d.get('record_published_at'):
+        return {'no_record': True}
+    release = fetch_bundle_release(client, tag)
+    withdrawn = release.get('state') == 'withdrawn'
+    if not force and withdrawn == bool(d.get('withdrawal_marked_at')):
+        return {'unchanged': True, 'deposit': d}
+    if bool(d.get('sandbox')) != zenodo.sandbox:
+        raise DepositError(f"the record of {tag} is on the {'sandbox' if d.get('sandbox') else 'real site'}")
+    proposal, fixed = record_proposal(client, release, d, community=community)
+    record_now = d.get('record_metadata') or proposal      # the words as saved; the marking is added when sent
+    dep = zenodo.get(d['deposition_id'])
+    if str(dep.get('state') or '') == 'inprogress':
+        log(f"  the record {d['deposition_id']} was left open for editing: finishing the edit")
+    out = zenodo.update_published_metadata(d['deposition_id'], rec.zenodo_metadata(record_now, fixed, update=True))
+    if not zn.is_published(out or {}):      # the answer may be the action's echo: read the record
+        out = zenodo.get(d['deposition_id'])
+    if not zn.is_published(out):
+        raise DepositError(f"Zenodo did not publish the edit of the record {d['deposition_id']} of {tag}; "
+                           f"run the command again")
+    d = record(client, tag, step='withdrawal_marked' if withdrawn else 'withdrawal_unmarked')
+    return {'marked' if withdrawn else 'unmarked': True, 'deposit': d}
+
+
 def preview_record(client, tag: str, directory, *, sandbox: Optional[bool] = None,
                    community: Optional[str] = COMMUNITY) -> dict:
     """Write the proposed record of *tag* to *directory* for reading, with
@@ -860,8 +911,10 @@ def set_doi(client, tag: str, doi: Optional[str], *, concept_doi: Optional[str] 
     return _rpc(client, 'dr_doi_set', {'p_tag': tag, 'p_doi': doi, 'p_concept_doi': concept_doi})
 
 
-def format_deposit(d: Optional[dict]) -> list[str]:
-    """The publish record, for ``dr deposit status``."""
+def format_deposit(d: Optional[dict], *, release_state: Optional[str] = None) -> list[str]:
+    """The publish record, for ``dr deposit status``. With *release_state*,
+    whether the published record says what the release's state is
+    (withdrawn or not)."""
     if not d:
         return ['  no publish record']
     where = 'no DOI record' if d.get('provider') == 'none' else ('Zenodo sandbox (rehearsal)' if d.get('sandbox') else 'Zenodo')
@@ -884,4 +937,14 @@ def format_deposit(d: Optional[dict]) -> list[str]:
     for name, c in sorted((d.get('checks') or {}).items()):
         if not c.get('ok'):
             lines.append(f"      ✗ {name}: {c.get('detail') or 'failed'}")
+    published_record = d.get('provider') == 'zenodo' and d.get('record_published_at')
+    if published_record and d.get('withdrawal_marked_at'):
+        lines.append(f"  {'✓' if release_state in (None, 'withdrawn') else '✗'} record marked withdrawn"
+                     f"  {str(d['withdrawal_marked_at'])[:19]}")
+        if release_state not in (None, 'withdrawn'):
+            lines.append(f"      the release is {release_state}: `campfire dr publish {d.get('tag')}` takes the "
+                         f"marking off")
+    elif published_record and release_state == 'withdrawn':
+        lines.append(f"  ✗ record not marked withdrawn yet: `campfire dr withdraw {d.get('tag')} --reason ...` "
+                     f"marks it (needs {zn.TOKEN_ENV})")
     return lines

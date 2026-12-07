@@ -181,6 +181,13 @@ programs they may read).
   never linked, cited or put in structured data.
 - Never write "bytes" in public copy about a retired release; its files are
   "no longer available for download".
+- A withdrawn release's page is built from `dr_release_notice` alone
+  (`getReleaseNotice`, as the viewer), for admins too: never read its row
+  for readers or show its counts, files, bundle, browser or JSON-LD. Its
+  replacement and a superseded release's successor come from
+  `releaseSuccessor()`; errata from `dr_errata` (or the notice).
+- A spectroscopy release's browse links show only while `public.releases`
+  names its sealed schema (`releaseBrowsable`).
 - **Published releases stay browsable.** A release freezes data, not the
   site, and old releases are browsed with today's pages. So a page that can be
   browsed under a release branches on the data it is given: a field or table a

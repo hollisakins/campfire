@@ -130,7 +130,12 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   of schema 2 or later (`dr.mosaics_without_manifest`, checked by `dr release`
   before the freeze): `mosaic_inputs` is read from the manifests.
 - `dr retire` collects archive objects with no tag. Passing the tag would leave
-  the release `purging`.
+  the release `purging`. The retirement guideline (a year old, or two newer
+  versions of the collection) warns and asks, never refuses: the facts come
+  from `dr_retire_facts`, the words from `dr.retire_guideline_unmet`.
+- What changes after publication without changing the data is a dated
+  erratum (`dr erratum`, `dr_errata`), outside the bundle. `known_issues` is
+  legacy: never write or read it in new code.
 - A release freezes data, not words. Its written page, its own copy of the docs
   and its author list stay editable after publication (`dr page push`,
   `dr authors`); never add a check that refuses them for a published release.
@@ -221,7 +226,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
     (`dr_deposits.record_metadata`, `dr_record.py`) and nothing else: never
     render the description again after the review, and never deposit
     without one (the server refuses). The rehearsal marking is added when
-    the metadata is sent, never written into the editable text. The words
+    the metadata is sent, never written into the editable text; so is the
+    withdrawal marking (`fixed['withdrawn']`, `dr_record.withdrawal_facts`),
+    sent by `dr_deposit.mark_withdrawal` and recorded in
+    `withdrawal_marked_at` so `dr withdraw` / `dr publish` resume it. A
+    record is never deleted. The words
     of a record live in the templates `campfire/data/zenodo_*.md` (one
     per scope; the record does not quote the release's page) and in what
     the owner writes at the review; code supplies values only

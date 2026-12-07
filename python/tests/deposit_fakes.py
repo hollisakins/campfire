@@ -65,6 +65,7 @@ class ReleaseDb:
         tables['dr_releases'] = [release]
         tables.setdefault('dr_deposits', [])
         tables.setdefault('dr_deposit_series', [])
+        tables.setdefault('dr_errata', [])
         tables['dr_index_schemas'] = [{'tag': release['tag'], 'kind': 'release', 'state': 'sealed'}]
         self.tag = release['tag']
         self.release = release
@@ -75,6 +76,7 @@ class ReleaseDb:
             'dr_publish_checks_set': self._checks, 'dr_publish': self._publish,
             'dr_deposit_discard': self._discard, 'dr_deposit_series_set': self._series_set,
             'dr_bundle_set': self._bundle_set, 'dr_doi_set': self._doi_set,
+            'dr_withdraw': self._withdraw,
         })
 
     # -- helpers ------------------------------------------------------------
@@ -117,7 +119,8 @@ class ReleaseDb:
                  'planned_published_at': datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
                  'checks': None, 'checks_passed': None, 'checks_bundle_sha256': None, 'checked_at': None,
                  'reserved_at': None, 'built_at': None, 'deposited_at': None, 'record_published_at': None,
-                 'activated_at': None, 'record_metadata': None, 'reviewed_at': None, 'metadata_updated_at': None}
+                 'activated_at': None, 'record_metadata': None, 'reviewed_at': None, 'metadata_updated_at': None,
+                 'withdrawal_marked_at': None}
             self.tables['dr_deposits'].append(d)
         elif d['provider'] != provider or d['sandbox'] != sandbox:
             if d['deposition_id'] or d['doi']:
@@ -131,8 +134,18 @@ class ReleaseDb:
         if d is None:
             _refuse(f"release {self.tag} has no publish record (dr_deposit_begin)")
         step = patch.get('step')
-        if d['activated_at'] and (step != 'metadata_updated' or set(patch) - {'record_metadata', 'step'}):
+        marks = ('withdrawal_marked', 'withdrawal_unmarked')
+        if d['activated_at'] and (step not in ('metadata_updated',) + marks or set(patch) - {'record_metadata', 'step'}):
             _refuse(f"release {self.tag} is published; its publish record is closed")
+        if step in marks:
+            if 'record_metadata' in patch:
+                _refuse(f"the step {step} names no record_metadata")
+            if d['provider'] != 'zenodo' or not d['record_published_at']:
+                _refuse(f"release {self.tag} has no published DOI record to mark")
+            if step == 'withdrawal_marked' and r['state'] != 'withdrawn':
+                _refuse(f"release {self.tag} is {r['state']}; only the record of a withdrawn release is marked withdrawn")
+            if step == 'withdrawal_unmarked' and r['state'] == 'withdrawn':
+                _refuse(f"release {self.tag} is withdrawn; its record keeps the marking until it is published again")
         for k in ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url'):
             if patch.get(k) and d[k] and str(d[k]) != str(patch[k]):
                 _refuse(f"release {self.tag} already has {k} {d[k]} (not {patch[k]}); a release keeps one DOI record")
@@ -203,6 +216,11 @@ class ReleaseDb:
             d['reviewed_at'] = _now()
         if step == 'metadata_updated':
             d['metadata_updated_at'] = _now()
+            d['withdrawal_marked_at'] = (d.get('withdrawal_marked_at') or _now()) if r['state'] == 'withdrawn' else None
+        if step == 'withdrawal_marked':
+            d['withdrawal_marked_at'] = _now()
+        if step == 'withdrawal_unmarked':
+            d['withdrawal_marked_at'] = None
         if 'planned_published_at' in patch:
             d['planned_published_at'] = (datetime.fromisoformat(patch['planned_published_at'])
                                          .replace(microsecond=0).isoformat())
@@ -262,9 +280,32 @@ class ReleaseDb:
             d['activated_at'] = _now()
         if doi and doi.startswith('10.5072/') and not p.get('p_rehearsal') and r['state'] != 'withdrawn':
             _refuse(f"{doi} is a rehearsal DOI")
-        r.update(state='published', published_at=when, doi=doi, doi_rehearsal=bool(doi and doi.startswith('10.5072/')))
-        if p.get('p_known_issues'):
-            r['known_issues'] = p['p_known_issues']
+        r.update(state='published', published_at=when, doi=doi, doi_rehearsal=bool(doi and doi.startswith('10.5072/')),
+                 withdrawn_at=None, withdrawn_reason=None, withdrawn_affects=None, replaced_by=None)
+        if (p.get('p_known_issues') or '').strip():
+            self.tables['dr_errata'].append({'id': len(self.tables['dr_errata']) + 1, 'tag': self.tag,
+                                             'dated': when[:10], 'body': p['p_known_issues'].strip()})
+        return dict(r)
+
+    def _withdraw(self, p):
+        r = self.release
+        reason = (p.get('p_reason') or '').strip()
+        if not reason:
+            _refuse("a withdrawal needs a reason (it is shown on the release's page)")
+        if r['state'] not in ('published', 'withdrawn'):
+            _refuse(f"release {self.tag} is {r['state']} (only a published release is withdrawn)")
+        repl = (p.get('p_replaced_by') or '').strip() or None
+        if repl == self.tag:
+            _refuse(f"release {self.tag} cannot replace itself")
+        if repl and not any(x['tag'] == repl for x in self.tables['dr_releases']):
+            _refuse(f"no release {repl} (the replacement names an existing release)")
+        affects = (p.get('p_affects') or '').strip() or None
+        if r['state'] == 'withdrawn':
+            r.update(withdrawn_reason=reason, withdrawn_affects=affects or r.get('withdrawn_affects'),
+                     replaced_by=repl or r.get('replaced_by'))
+        else:
+            r.update(state='withdrawn', withdrawn_at=_now(), withdrawn_reason=reason, withdrawn_affects=affects,
+                     replaced_by=repl)
         return dict(r)
 
     def _discard(self, p):

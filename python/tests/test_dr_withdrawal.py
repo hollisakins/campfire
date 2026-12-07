@@ -1,0 +1,283 @@
+"""A withdrawn release's DOI record, dated errata and the retirement
+guideline (stage 8.3), against the in-process stand-in for Zenodo
+(``scripts/dr_rehearsal/fake_zenodo.py``) and a release held in memory
+(``deposit_fakes.ReleaseDb``).
+
+What is held here: withdrawing a release marks its published DOI record
+(title and a notice with the date, the reason and the replacement) without
+writing the marking into the saved words, so an edit afterwards keeps it;
+the marking is recorded, so a run that stopped half way (the record left
+open for editing) is finished by running again, and a run without the token
+withdraws in the database and says how to finish; publishing the release
+again takes the marking off; a record is never deleted. Errata and the
+retirement guideline go through their RPCs, and the guideline only warns.
+"""
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from campfire import cli as main_cli
+from campfire import dr, dr_deposit
+from campfire import dr_record as rec
+from campfire import zenodo as zn
+
+from .deposit_fakes import ReleaseDb
+from .fakes import FakePostgrest
+from .test_dr_deposit import TOKEN, client_of, fake_zenodo, honest_fetch
+
+
+@pytest.fixture(autouse=True)
+def _no_pause(monkeypatch):
+    monkeypatch.setattr('campfire.transient._sleep', lambda s: None)
+
+
+@pytest.fixture
+def z():
+    with fake_zenodo.FakeZenodo() as server:
+        yield server
+
+
+def published(z, model='imaging-field'):
+    db = ReleaseDb(model)
+    dr_deposit.run_publish(db.client, db.s3, 'data', db.tag, zenodo=client_of(z), fetch=honest_fetch(db), review=False)
+    assert db.release['state'] == 'published' and len(z.published()) == 1
+    return db
+
+
+def add_release(db, tag, **row):
+    """Another release of the same database (a replacement)."""
+    db.tables['dr_releases'].append({'tag': tag, 'state': 'published', 'scope': db.release['scope'],
+                                     'field': db.release.get('field'), 'version_label': 'v9', **row})
+
+
+def record_of(z):
+    return z.published()[0]
+
+
+# -- marking the record -------------------------------------------------------------
+def test_a_withdrawn_release_marks_its_record_and_keeps_the_words(z):
+    db = published(z)
+    saved = json.loads(json.dumps(db.deposit()['record_metadata']))
+    files, doi = dict(record_of(z)['files']), record_of(z)['doi']
+    add_release(db, 'a2744-v9', doi='10.5281/zenodo.999', doi_rehearsal=False)
+    dr.withdraw_release(db.client, db.tag, 'Astrometry <off> by 0.3"', affects='F444W mosaics', replaced_by='a2744-v9')
+    out = dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
+    assert out['marked']
+    meta = record_of(z)['metadata']
+    # a rehearsal record keeps its rehearsal marking, and says it was withdrawn
+    assert meta['title'] == '[REHEARSAL] [WITHDRAWN] ' + saved['title']
+    notice = meta['description'].split(rec.REHEARSAL_NOTICE)[0]
+    assert notice.startswith('<p><strong>This release was withdrawn on ')
+    when = db.release['withdrawn_at'][:10]
+    assert when in notice and 'Astrometry &lt;off&gt; by 0.3&quot;' in notice      # escaped, never raw HTML
+    assert 'https://doi.org/10.5281/zenodo.999' in notice
+    # the record keeps its files and DOI; the saved words carry no marking
+    assert record_of(z)['files'] == files and record_of(z)['doi'] == doi and record_of(z)['state'] == 'done'
+    assert db.deposit()['record_metadata'] == saved and db.deposit()['withdrawal_marked_at']
+    assert len(z.depositions) == 1
+    # marked already: nothing is sent again
+    edits = z.count('POST', r'/actions/edit$')
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['unchanged']
+    assert z.count('POST', r'/actions/edit$') == edits
+
+
+def test_an_edit_after_the_withdrawal_keeps_the_marking(z, tmp_path):
+    db = published(z)
+    dr.withdraw_release(db.client, db.tag, 'Wrong zero point')
+    dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
+    folder = tmp_path / 'u'
+    dr_deposit.update_record(db.client, client_of(z), db.tag, folder)
+    # the fixed values say it is withdrawn; the editable words do not
+    doc = json.loads((folder / 'record.json').read_text())
+    assert doc['fixed']['withdrawn']['reason'] == 'Wrong zero point'
+    assert '[WITHDRAWN]' not in doc['editable']['title']
+    (folder / 'description.md').write_text('A corrected description.\n')
+    assert dr_deposit.update_record(db.client, client_of(z), db.tag, folder)['updated']
+    meta = record_of(z)['metadata']
+    assert meta['title'].startswith('[REHEARSAL] [WITHDRAWN] ')
+    assert meta['description'].startswith('<p><strong>This release was withdrawn on ')
+    assert meta['description'].endswith('<p>A corrected description.</p>')
+    assert db.deposit()['withdrawal_marked_at']
+
+
+def test_a_marking_that_stopped_half_way_is_finished(z):
+    db = published(z)
+    dr.withdraw_release(db.client, db.tag, 'Wrong zero point')
+    z.fail('PUT', r'/deposit/depositions/\d+$', mode='error')        # opened for editing, the metadata refused
+    with pytest.raises(zn.ZenodoError):
+        dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
+    assert record_of(z)['state'] == 'inprogress' and not db.deposit()['withdrawal_marked_at']
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['marked']
+    assert record_of(z)['state'] == 'done' and '[WITHDRAWN]' in record_of(z)['metadata']['title']
+    assert db.deposit()['withdrawal_marked_at'] and len(z.depositions) == 1
+
+
+def test_a_marking_whose_answer_was_lost_is_sent_again_never_a_second_record(z):
+    db = published(z, 'spectroscopy')
+    dr.withdraw_release(db.client, db.tag, 'Wrong redshifts')
+    z.fail('POST', r'/actions/publish$', mode='lost')
+    with pytest.raises(Exception):
+        dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
+    assert not db.deposit()['withdrawal_marked_at']
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['marked']
+    assert len(z.depositions) == 1 and '[WITHDRAWN]' in record_of(z)['metadata']['title']
+
+
+def test_publishing_again_takes_the_marking_off(z):
+    db = published(z)
+    title = record_of(z)['metadata']['title']
+    dr.withdraw_release(db.client, db.tag, 'Wrong zero point')
+    dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
+    dr.publish_release(db.client, db.tag)
+    assert db.release['withdrawn_reason'] is None and db.release['replaced_by'] is None
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['unmarked']
+    meta = record_of(z)['metadata']
+    assert meta['title'] == title and meta['title'].startswith('[REHEARSAL] ')      # the rehearsal marking stays
+    assert 'withdrawn' not in meta['description'] and meta['description'].startswith(rec.REHEARSAL_NOTICE)
+    assert db.deposit()['withdrawal_marked_at'] is None and len(z.depositions) == 1
+
+
+def test_a_replacement_without_a_registered_doi_is_named_by_its_page(z):
+    db = published(z)
+    add_release(db, 'a2744-v9', doi='10.5072/zenodo.5', doi_rehearsal=True)
+    dr.withdraw_release(db.client, db.tag, 'Wrong zero point', replaced_by='a2744-v9')
+    w = rec.withdrawal_facts(db.client, db.release)
+    assert w['replacement'] == 'https://campfire-jwst.org/releases/a2744-v9' and w['reason'] == 'Wrong zero point'
+    assert rec.withdrawal_facts(db.client, {'tag': 'a2744-v9'}) is None      # not withdrawn: nothing to state
+
+
+def test_a_release_without_a_record_has_nothing_to_mark(z):
+    db = ReleaseDb('imaging-field')
+    dr_deposit.run_publish(db.client, db.s3, 'data', db.tag, zenodo=None, fetch=honest_fetch(db), review=False)
+    dr.withdraw_release(db.client, db.tag, 'x')
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag) == {'no_record': True}
+
+
+# -- the command ----------------------------------------------------------------------
+def _cli(db, monkeypatch, *args, input=None):
+    monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, db.client))
+    return CliRunner().invoke(main_cli.cli, ['dr', *args], input=input)
+
+
+def test_withdraw_without_the_token_withdraws_and_says_how_to_finish(z, monkeypatch):
+    db = published(z)
+    monkeypatch.delenv(zn.TOKEN_ENV, raising=False)
+    res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point', '--affects', 'F444W', '--yes')
+    assert res.exit_code == 1, res.output
+    assert db.release['state'] == 'withdrawn' and db.release['withdrawn_affects'] == 'F444W'
+    assert 'not marked withdrawn yet' in res.output and 'CAMPFIRE_ZENODO_TOKEN' in res.output
+    assert f'campfire dr withdraw {db.tag}' in res.output
+    assert '[WITHDRAWN]' not in record_of(z)['metadata']['title']
+    # the status says so too
+    res = _cli(db, monkeypatch, 'deposit', 'status', db.tag)
+    assert 'record not marked withdrawn yet' in res.output
+    # with the token, the same command finishes it, with no second question
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    monkeypatch.setenv(zn.API_ENV, z.api)
+    res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point')
+    assert res.exit_code == 0, res.output
+    assert 'is marked withdrawn' in res.output and '[WITHDRAWN]' in record_of(z)['metadata']['title']
+    assert TOKEN not in res.output
+    res = _cli(db, monkeypatch, 'deposit', 'status', db.tag)
+    assert '✓ record marked withdrawn' in res.output
+    # run again unchanged: nothing is sent; with another reason: the record is sent again
+    edits = z.count('POST', r'/actions/edit$')
+    assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point').exit_code == 0
+    assert z.count('POST', r'/actions/edit$') == edits
+    assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point in F444W').exit_code == 0
+    assert z.count('POST', r'/actions/edit$') == edits + 1
+    assert 'Wrong zero point in F444W' in record_of(z)['metadata']['description']
+
+
+def test_publish_again_takes_the_marking_off_or_says_how_to_finish(z, monkeypatch):
+    db = published(z)
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    monkeypatch.setenv(zn.API_ENV, z.api)
+    assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'x', '--yes').exit_code == 0
+    monkeypatch.delenv(zn.TOKEN_ENV)
+    res = _cli(db, monkeypatch, 'publish', db.tag, '--yes')
+    assert res.exit_code == 1 and db.release['state'] == 'published'
+    assert 'freed of its withdrawal marking' in res.output and f'campfire dr publish {db.tag}' in res.output
+    res = _cli(db, monkeypatch, 'deposit', 'status', db.tag)
+    assert '✗ record marked withdrawn' in res.output and 'takes the marking off' in res.output
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    res = _cli(db, monkeypatch, 'publish', db.tag, '--yes')
+    assert res.exit_code == 0, res.output
+    assert 'no longer says it is withdrawn' in res.output and '[WITHDRAWN]' not in record_of(z)['metadata']['title']
+    assert db.deposit()['withdrawal_marked_at'] is None
+
+
+def test_withdraw_refuses_an_unknown_replacement(z, monkeypatch):
+    db = published(z)
+    res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'x', '--replaced-by', 'nope', '--yes')
+    assert res.exit_code == 1 and 'no release nope' in res.output and db.release['state'] == 'published'
+
+
+# -- errata -----------------------------------------------------------------------------
+def test_erratum_commands_go_through_their_rpcs(monkeypatch):
+    seen = []
+
+    def add(p):
+        seen.append(('add', p))
+        return {'id': 7, 'tag': p['p_tag'], 'dated': p['p_dated'] or '2026-12-07', 'body': p['p_body']}
+
+    def remove(p):
+        seen.append(('remove', p))
+        return {'id': p['p_id'], 'tag': 'a2744-v0.3'}
+    c = FakePostgrest(tables={'dr_errata': [
+        {'id': 1, 'tag': 'a2744-v0.3', 'dated': '2026-01-02', 'body': 'older'},
+        {'id': 2, 'tag': 'a2744-v0.3', 'dated': '2026-03-04', 'body': 'newer'}]},
+        rpc_handlers={'dr_erratum_add': add, 'dr_erratum_remove': remove})
+    monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, c))
+    run = lambda *a, **k: CliRunner().invoke(main_cli.cli, ['dr', 'erratum', *a], **k)      # noqa: E731
+    res = run('add', 'a2744-v0.3', 'A trail in B3', '--date', '2026-12-01')
+    assert res.exit_code == 0 and 'erratum 7 (2026-12-01) added' in res.output
+    assert seen[-1] == ('add', {'p_tag': 'a2744-v0.3', 'p_body': 'A trail in B3', 'p_dated': '2026-12-01'})
+    assert run('add', 'a2744-v0.3', 'x', '--date', '12/01/2026').exit_code == 2
+    res = run('list', 'a2744-v0.3')
+    assert res.output.index('newer') < res.output.index('older')      # newest first
+    res = run('remove', '2', input='n\n')
+    assert res.exit_code == 1 and seen[-1][0] == 'add'
+    res = run('remove', '2', '--yes')
+    assert res.exit_code == 0 and seen[-1] == ('remove', {'p_id': 2})
+
+
+def test_known_issues_given_at_publication_become_an_erratum(z):
+    db = ReleaseDb('imaging-field')
+    dr_deposit.run_publish(db.client, db.s3, 'data', db.tag, zenodo=client_of(z), fetch=honest_fetch(db),
+                           review=False, known_issues='Tile B3 has a trail')
+    assert db.tables['dr_errata'][-1]['body'] == 'Tile B3 has a trail' and not db.release.get('known_issues')
+
+
+# -- the retirement guideline ------------------------------------------------------------
+def test_the_guideline_is_met_by_age_or_two_newer_versions():
+    young = {'tag': 'a2744-v0.2', 'age_days': 200, 'year_old': False, 'newer_tags': ['a2744-v0.3']}
+    why = dr.retire_guideline_unmet(young)
+    assert why and '200 days ago' in why and '1 newer version is out (a2744-v0.3)' in why
+    assert 'no newer version' in dr.retire_guideline_unmet({**young, 'newer_tags': []})
+    assert dr.retire_guideline_unmet({**young, 'year_old': True, 'age_days': 400}) is None
+    assert dr.retire_guideline_unmet({**young, 'newer_tags': ['a2744-v0.3', 'a2744-v0.4']}) is None
+
+
+def test_retire_states_an_unmet_guideline_and_asks_but_never_refuses(monkeypatch):
+    release = {'tag': 'a2744-v0.2', 'scope': 'imaging', 'field': 'a2744', 'version_label': 'v0.2',
+               'state': 'published'}
+    calls = []
+
+    def retire(p):
+        calls.append(p)
+        release['state'] = 'retired'
+        return dict(release)
+    c = FakePostgrest(tables={'dr_releases': [release]}, rpc_handlers={
+        'dr_retire_facts': lambda p: {'tag': 'a2744-v0.2', 'age_days': 30, 'year_old': False, 'newer_tags': [],
+                                      'newer_count': 0},
+        'dr_retire': retire})
+    monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, c))
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'retire', 'a2744-v0.2', '--local'], input='n\n')
+    assert res.exit_code == 1 and not calls
+    assert 'does not meet the retirement guideline' in res.output and '30 days ago' in res.output
+    assert 'all the same' in res.output
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'retire', 'a2744-v0.2', '--local', '--yes'])
+    assert res.exit_code == 0, res.output
+    assert calls and 'does not meet the retirement guideline' in res.output

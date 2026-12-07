@@ -111,9 +111,8 @@ def test_purge_deletes_every_file_area_of_the_tag_and_keep_exports_leaves_them(m
     also when the archive sweep ran (and so had the bucket client)."""
     import campfire.deploy.tiles as tiles
     rows = [_row(1)]
-    for args, want in (([], [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/']),
-                       (['--keep-exports'], []),
-                       (['--keep-archive'], [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/'])):
+    areas = [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/', f'dr/{TAG}/']
+    for args, want in (([], areas), (['--keep-exports'], []), (['--keep-archive'], areas)):
         purged, prefixes = [], []
         s3 = FakeS3([r['storage_key'] for r in rows])
         _wire(monkeypatch, plan=rows, s3=s3, purge_log=purged)
@@ -123,6 +122,30 @@ def test_purge_deletes_every_file_area_of_the_tag_and_keep_exports_leaves_them(m
         assert purged == [TAG] and prefixes == want, (args, prefixes)
         # the archive sweep is its own switch
         assert bool(s3.objects) == ('--keep-archive' in args)
+
+
+def test_purge_leaves_nothing_under_the_tag_and_says_when_a_file_stays(monkeypatch):
+    """Every file under dr/<tag>/ goes, a kind the purge does not name
+    included; a bulk delete that refuses a key is a failure, not a success
+    (S3 answers per key), and running again finishes."""
+    from campfire.deploy import tiles
+    real = tiles.delete_r2_prefix
+    keys = [f'dr/{TAG}/exports/spectra/public.jsonl.gz', f'dr/{TAG}/bundle/0123456789abcdef/{TAG}_objects.ecsv.gz',
+            f'dr/{TAG}/snapshot/0123456789abcdef/objects.jsonl.gz', f'dr/{TAG}/later-kind/x.json',
+            f'dr/{TAG}-other/exports/keep.jsonl.gz']
+    s3 = FakeS3(keys, errors={keys[2]: 'denied'})
+    purged = []
+    _wire(monkeypatch, plan=[], s3=s3, purge_log=purged)
+    monkeypatch.setattr(tiles, 'delete_r2_prefix', real)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes'])
+    assert res.exit_code == 1 and f'dr/{TAG}/snapshot/' in res.output and 'still there' in res.output
+    assert keys[2] in s3.objects and purged == [TAG]
+    s3.errors.clear()
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes'])
+    assert res.exit_code == 0, res.output
+    # the release's prefix is empty; another tag that merely starts with the same letters is untouched
+    assert s3.objects == {f'dr/{TAG}-other/exports/keep.jsonl.gz'}
+    assert f'other file(s) under dr/{TAG}/' in res.output
 
 
 def test_purge_local_never_touches_the_bucket(monkeypatch):

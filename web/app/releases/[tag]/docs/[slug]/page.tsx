@@ -45,7 +45,8 @@ export default async function ReleaseDocPage({ params }: Params) {
   }
 
   const release = await getReadableRelease(viewer, tag);
-  if (!release) notFound();
+  // a withdrawn release's page is its notice; its docs are not shown, to admins either
+  if (!release || release.state === 'withdrawn') notFound();
   const [doc, docs] = await Promise.all([
     getReleaseDoc(viewer.supabase, tag, slug),
     listReleaseDocs(viewer.supabase, tag),

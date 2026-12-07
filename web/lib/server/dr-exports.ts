@@ -61,6 +61,8 @@ export interface DrReleaseRow {
    * predates the rule. */
   scope?: 'nirspec' | 'imaging' | null;
   field?: string | null;
+  /** The release that replaces a withdrawn one (`dr_withdraw`); null otherwise. */
+  replaced_by?: string | null;
   /** The version shown to users ("v1.3"); the tag is the key and is never
    * parsed back into its parts. */
   version_label?: string | null;

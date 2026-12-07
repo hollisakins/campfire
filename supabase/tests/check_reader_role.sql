@@ -51,7 +51,7 @@ DECLARE
   -- releases (check_dr_index.sql)
   allow text[] := ARRAY['programs','observations','fields','mosaics','targets','spectra',
                         'line_fits','lines','catalog_matches','photometry',
-                        'dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs'];
+                        'dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs','dr_errata'];
   aggregates text[] := ARRAY['programs','observations','gratings','n_targets','n_spectra','max_snr','max_exposure_time','search_text'];
   got text[]; extra text[]; missing text[]; n int; bad text;
 BEGIN
@@ -315,7 +315,7 @@ BEGIN
   IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_manifest (field): reader % vs frozen %', got, want; END IF;
   -- a release readers cannot see is invisible
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
-  FOREACH t IN ARRAY ARRAY['dr_releases', 'releases', 'dr_docs', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'releases', 'dr_docs', 'dr_errata', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
     got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
     IF got <> 0 THEN RAISE EXCEPTION 'READER 4 %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;
@@ -383,7 +383,7 @@ BEGIN
   END LOOP;
   -- a release readers cannot see is invisible to anon
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
-  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_errata', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
     got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
     IF got <> 0 THEN RAISE EXCEPTION 'ANON %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;

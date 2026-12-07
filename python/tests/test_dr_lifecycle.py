@@ -392,7 +392,8 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
 
     old = Old()
     assert D.fetch_release(old, TAG) == {'tag': TAG, 'state': 'frozen'}
-    assert len(old.selects) == 2 and 'scope' not in old.selects[1]
+    # newest columns first (a withdrawal's), then the field releases', then the oldest set
+    assert len(old.selects) == 3 and 'replaced_by' in old.selects[0] and 'scope' not in old.selects[2]
 
     # a current server: an admin's read carries what the freeze held over every program
     class Now(Old):

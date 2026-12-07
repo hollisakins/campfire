@@ -330,3 +330,34 @@ BEGIN
   UPDATE public.deployments d SET published_at = clock_timestamp() + interval '1 second'
    WHERE d.field = f AND d.changelog LIKE 'Seed fixture: F277W re-reduced%';
 END $$;
+
+-- --- A withdrawn release, and dated errata -----------------------------------
+-- An earlier NIRSpec release, withdrawn: its page is the notice (why, what is
+-- affected, the release that replaces it, its errata), and its row stays
+-- hidden from readers. A record only: nothing was frozen under it, so the
+-- DR guards and the rehearsal (which take the published seed releases) never
+-- meet it. The field's newest release carries two dated errata; its older
+-- versions name their successor.
+DO $$
+DECLARE
+  admin uuid := '11111111-1111-1111-1111-111111111111';
+  spec text := (SELECT r.tag FROM public.dr_releases r WHERE r.scope = 'nirspec' AND r.state = 'published' ORDER BY r.tag LIMIT 1);
+  latest text := (SELECT r.tag FROM public.dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published'
+                   ORDER BY r.published_at DESC, r.tag DESC LIMIT 1);
+BEGIN
+  IF spec IS NULL OR latest IS NULL THEN RAISE EXCEPTION 'seed: no published releases to build on'; END IF;
+  INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, frozen_at, published_at,
+                                  published_by, withdrawn_at, withdrawn_by, notes, authors, doi, doi_rehearsal,
+                                  withdrawn_reason, withdrawn_affects, replaced_by)
+  VALUES ('nirspec-v0.9', 'withdrawn', '["nirspec"]'::jsonb, 'nirspec', 'v0.9', admin,
+          now() - interval '62 days', now() - interval '60 days', admin, now() - interval '20 days', admin,
+          'Seed fixture: a withdrawn NIRSpec release.', '[{"name": "Admin User"}, {"name": "Regular User"}]'::jsonb,
+          -- a rehearsal DOI: shown as one, never linked or cited
+          '10.5072/zenodo.909', true,
+          'The G395M flux calibration applied a wrong throughput curve.',
+          'G395M/F290LP spectra and their line fluxes.', spec);
+  INSERT INTO public.dr_errata (tag, dated, body, created_by) VALUES
+    ('nirspec-v0.9', (now() - interval '40 days')::date, 'Redshifts of three objects in the UDS field were swapped.', admin),
+    (latest, (now() AT TIME ZONE 'UTC')::date, 'Tile B3 of F150W has a satellite trail near its southern edge.', admin),
+    (latest, (now() AT TIME ZONE 'UTC')::date, 'The F770W weight maps are a factor of two too high; the science images are unaffected.', admin);
+END $$;

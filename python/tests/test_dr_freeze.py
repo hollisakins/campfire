@@ -253,12 +253,19 @@ def test_cli_freeze_needs_a_component(monkeypatch):
     assert 'nothing to freeze' in res.output
 
 
+class _EmptyBucket(str):
+    """The bucket client after the deletes: nothing is left under any prefix."""
+
+    def list_objects_v2(self, **_kw):
+        return {'KeyCount': 0}
+
+
 def _purge_env(monkeypatch, c, *, osn=True):
     import campfire.deploy.tiles as tiles
     swept = []
     _patch(monkeypatch, c)
     monkeypatch.setattr(main_cli, '_dr_osn_s3',
-                        lambda config, **kw: ('s3', 'campfire-data') if osn else (None, 'osn: no credentials'))
+                        lambda config, **kw: (_EmptyBucket('s3'), 'campfire-data') if osn else (None, 'osn: no credentials'))
 
     def fake_delete(client, bucket, prefix):
         swept.append((client, bucket, prefix, len(c.rpc_calls)))
@@ -280,12 +287,14 @@ def test_cli_purge(monkeypatch):
     assert [n for n, _ in c.rpc_calls] == ['dr_purge_archive_plan', 'dr_purge_release']
     # the export files go too, after the rows (Codex on #600), then the page document's (P6b-3)
     # every area of the tag: the bundle and the snapshot dump go too
-    assert swept == [('s3', 'campfire-data', f'dr/DR-t/{area}/', 2) for area in ('exports', 'page', 'bundle', 'snapshot')]
+    # ... and then anything else under the tag's prefix
+    assert swept == [('s3', 'campfire-data', f'dr/DR-t/{area}', 2)
+                     for area in ('exports/', 'page/', 'bundle/', 'snapshot/', '')]
     assert 'deleted 4 export file(s) under dr/DR-t/exports/' in res.output
     assert 'deleted 4 page file(s) under dr/DR-t/page/' in res.output
     res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', 'DR-t'], input='n\n')
     assert res.exit_code == 1 and c.rpc_calls.count(('dr_purge_release', {'p_tag': 'DR-t'})) == 1
-    assert len(swept) == 4            # the declined run swept nothing more
+    assert len(swept) == 5            # the declined run swept nothing more
 
 
 def test_cli_purge_without_osn_credentials_refuses_before_the_rows(monkeypatch):

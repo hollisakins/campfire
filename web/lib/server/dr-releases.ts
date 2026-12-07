@@ -4,7 +4,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RequestPrincipal } from '@/lib/auth/identity';
 import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/service';
-import { READABLE_RELEASE_STATES } from '@/lib/dr-releases';
+import {
+  READABLE_RELEASE_STATES, parseReleaseNotice, releaseErrata, releaseReadable, releaseScope, releaseSuccessor,
+  type ReleaseErratum, type ReleaseNotice,
+} from '@/lib/dr-releases';
 import { sortImagingInstruments } from '@/lib/imaging-instruments';
 import { listReleaseMembers } from '@/lib/server/dr-files';
 import {
@@ -51,7 +54,7 @@ export async function getReadableRelease(viewer: ReleaseViewer, tag: string): Pr
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at, bundle, concept_doi, doi_rehearsal';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at, bundle, concept_doi, doi_rehearsal, replaced_by';
 
 /**
  * Releases visible to this client. The public pages pass `publishedOnly`
@@ -153,8 +156,46 @@ export async function getReleaseDoc(
   return (data as (ReleaseDoc & { markdown: string; updated_at: string | null }) | null) ?? null;
 }
 
+/**
+ * What a withdrawn release's page shows, read as the viewer through
+ * `dr_release_notice`; null for any release that is not withdrawn. The
+ * release's row stays unreadable to readers (its counts, page and bundle
+ * are not shown).
+ */
+export async function getReleaseNotice(viewer: ReleaseViewer, tag: string): Promise<ReleaseNotice | null> {
+  const { data, error } = await viewer.supabase.rpc('dr_release_notice', { p_tag: tag });
+  if (error) throw new Error(`dr_release_notice failed: ${error.message}`);
+  return parseReleaseNotice(data);
+}
+
+/** The release's dated errata, newest first, read as the viewer. */
+export async function listReleaseErrata(supabase: SupabaseClient, tag: string): Promise<ReleaseErratum[]> {
+  const { data, error } = await supabase
+    .from('dr_errata').select('dated, body').eq('tag', tag)
+    .order('dated', { ascending: false }).order('id', { ascending: false });
+  if (error) throw new Error(`dr_errata lookup failed: ${error.message}`);
+  return releaseErrata(data);
+}
+
+/**
+ * Whether a spectroscopy release can be browsed: its schema (`rel_<tag>`) is
+ * loaded and sealed. Read from the public registry (`public.releases`), which
+ * names the sealed schema of a published or retired release, as the viewer.
+ */
+export async function releaseBrowsable(supabase: SupabaseClient, tag: string): Promise<boolean> {
+  const { data, error } = await supabase.from('releases').select('schema_name').eq('tag', tag).maybeSingle();
+  if (error) throw new Error(`releases lookup failed: ${error.message}`);
+  return typeof (data as { schema_name?: unknown } | null)?.schema_name === 'string';
+}
+
 export interface ReleaseDetail {
   release: DrReleaseRow;
+  /** Dated errata, newest first (empty when there are none). */
+  errata: ReleaseErratum[];
+  /** The release that supersedes this one (`releaseSuccessor`), when there is one. */
+  successor: DrReleaseRow | null;
+  /** A spectroscopy release's browser is there (its schema is sealed). */
+  browsable: boolean;
   /** The docs pages the release keeps as its own copy (empty for a release without). */
   docs: ReleaseDoc[];
   /** Filters and tiles of a field release (null for NIRSpec, or when unknown). */
@@ -182,15 +223,22 @@ export async function loadReleaseDetail(viewer: ReleaseViewer, tag: string): Pro
   if (!release) return null;
 
   const service = createServiceClient();
-  const [ledger, pageMembers, shapes, docs] = await Promise.all([
+  const readable = releaseReadable(release.state);
+  const [ledger, pageMembers, shapes, docs, errata, others, browsable] = await Promise.all([
     fetchLedger(service, tag),
     listReleaseMembers(viewer.supabase, tag, { component: 'page' }).catch(() => []),
     fetchImagingShapes(viewer.supabase, [tag]).catch(() => new Map<string, ImagingShape>()),
     // a database from before release docs has no such table: no docs
     listReleaseDocs(viewer.supabase, tag).catch(() => [] as ReleaseDoc[]),
+    listReleaseErrata(viewer.supabase, tag).catch(() => [] as ReleaseErratum[]),
+    readable ? listReleases(viewer.supabase, { publishedOnly: true }).catch(() => [] as DrReleaseRow[]) : [],
+    releaseScope(release) === 'nirspec' && readable ? releaseBrowsable(viewer.supabase, tag).catch(() => false) : true,
   ]);
   return {
     release,
+    errata,
+    successor: readable ? releaseSuccessor(release, others) : null,
+    browsable,
     docs,
     imaging: shapes.get(tag) ?? null,
     pageAssets: pageMembers.map((m) => ({ name: pageAssetName(m.storageKey) })).filter((a) => a.name),

@@ -13070,7 +13070,8 @@ BEGIN
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
   DELETE FROM dr_release_totals   WHERE tag = p_tag;
   DELETE FROM dr_deposits         WHERE tag = p_tag;
-  PERFORM dr_index_drop_internal(p_tag);      -- its index schema goes with it
+  DELETE FROM dr_errata           WHERE tag = p_tag;
+  PERFORM dr_index_drop_internal(p_tag);      -- its index and snapshot schemas go with it
   DELETE FROM dr_releases         WHERE tag = p_tag;
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'delete', n_spectra::int,
@@ -14761,9 +14762,10 @@ GRANT EXECUTE ON FUNCTION public.retain_required_hashes(text[]) TO authenticated
 --       what makes a release visible to its programs' readers. The state is
 --       re-derived first, so a release whose bytes or files regressed since it
 --       read `ready` is refused;
---   dr_withdraw(tag, reason)
---       published -> withdrawn: hidden from everyone but admins, every row and
---       archive object kept (a DR is never deleted once published);
+--   dr_withdraw(tag, reason, affects, replaced_by)
+--       published -> withdrawn: the row hidden from everyone but admins (its
+--       page shows dr_release_notice instead), every row and archive object
+--       kept (a DR is never deleted once published);
 --   dr_diff(tag, limit)
 --       what changed in live since the freeze: spectra whose science (bytes)
 --       changed, that left the published set, or that are new; objects whose
@@ -14894,7 +14896,7 @@ BEGIN
     RAISE EXCEPTION 'unknown key in p_patch';
   END IF;
   IF v_step IS NOT NULL AND v_step NOT IN ('reserved', 'built', 'reviewed', 'deposited', 'record_published',
-                                           'metadata_updated') THEN
+                                           'metadata_updated', 'withdrawal_marked', 'withdrawal_unmarked') THEN
     RAISE EXCEPTION 'unknown step %', v_step;
   END IF;
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
@@ -14902,11 +14904,27 @@ BEGIN
   SELECT * INTO d FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'release % has no publish record (dr_deposit_begin)', p_tag; END IF;
   -- once the release is published only the record's words change (a
-  -- published record's metadata stays editable; its files and DOI do not)
+  -- published record's metadata stays editable; its files and DOI do not),
+  -- among them the marking of a withdrawal
   IF d.activated_at IS NOT NULL
-     AND (v_step IS DISTINCT FROM 'metadata_updated'
+     AND (v_step IS NULL OR v_step NOT IN ('metadata_updated', 'withdrawal_marked', 'withdrawal_unmarked')
           OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key) WHERE x.key NOT IN ('record_metadata', 'step'))) THEN
     RAISE EXCEPTION 'release % is published; its publish record is closed', p_tag;
+  END IF;
+  -- the marking is sent with the record's metadata as it is, never with new words
+  IF v_step IN ('withdrawal_marked', 'withdrawal_unmarked') THEN
+    IF p_patch ? 'record_metadata' THEN
+      RAISE EXCEPTION 'the step % names no record_metadata', v_step;
+    END IF;
+    IF d.provider <> 'zenodo' OR d.record_published_at IS NULL THEN
+      RAISE EXCEPTION 'release % has no published DOI record to mark', p_tag;
+    END IF;
+    IF v_step = 'withdrawal_marked' AND r.state <> 'withdrawn' THEN
+      RAISE EXCEPTION 'release % is %; only the record of a withdrawn release is marked withdrawn', p_tag, r.state;
+    END IF;
+    IF v_step = 'withdrawal_unmarked' AND r.state = 'withdrawn' THEN
+      RAISE EXCEPTION 'release % is withdrawn; its record keeps the marking until it is published again', p_tag;
+    END IF;
   END IF;
 
   -- identities: written once
@@ -15042,6 +15060,13 @@ BEGIN
                                  AND p_patch ? 'bundle_sha256' THEN NULL
                             ELSE x.reviewed_at END,
          metadata_updated_at = CASE WHEN v_step = 'metadata_updated' THEN now() ELSE x.metadata_updated_at END,
+         -- the metadata a step sends carries the marking exactly while the release is withdrawn
+         withdrawal_marked_at = CASE WHEN v_step = 'withdrawal_marked' THEN now()
+                                     WHEN v_step = 'withdrawal_unmarked' THEN NULL
+                                     WHEN v_step = 'metadata_updated' AND r.state = 'withdrawn'
+                                       THEN COALESCE(x.withdrawal_marked_at, now())
+                                     WHEN v_step = 'metadata_updated' THEN NULL
+                                     ELSE x.withdrawal_marked_at END,
          updated_at = now()
    WHERE x.tag = p_tag
   RETURNING * INTO d;
@@ -15068,7 +15093,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_deposit_set(text, jsonb) IS 'Record what a step of a release''s publication established (dr_deposits): the draft and its DOI (reserved), the bundle built with them (built), the record''s metadata as approved (reviewed), the upload (deposited), the published record with its concept DOI (record_published), and an edit of the published record''s metadata (metadata_updated, also after publication). Identities are written once and a different value is refused; the bundle and its date are fixed once deposited; the deposit follows the review; the release row gets the DOIs; a published record becomes the latest of its series. Admin only.';
+COMMENT ON FUNCTION public.dr_deposit_set(text, jsonb) IS 'Record what a step of a release''s publication established (dr_deposits): the draft and its DOI (reserved), the bundle built with them (built), the record''s metadata as approved (reviewed), the upload (deposited), the published record with its concept DOI (record_published), an edit of the published record''s metadata (metadata_updated, also after publication), and the record marked withdrawn or no longer (withdrawal_marked / withdrawal_unmarked, after publication; withdrawal_marked_at). Identities are written once and a different value is refused; the bundle and its date are fixed once deposited; the deposit follows the review; the release row gets the DOIs; a published record becomes the latest of its series. Admin only.';
 
 REVOKE ALL ON FUNCTION public.dr_deposit_set(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_deposit_set(text, jsonb) TO authenticated, service_role;
@@ -15372,9 +15397,15 @@ BEGIN
   UPDATE dr_releases
      SET state = 'published', published_at = v_when, published_by = auth.uid(),
          doi = v_doi, doi_rehearsal = COALESCE(v_doi LIKE '10.5072/%', false),
-         known_issues = COALESCE(p_known_issues, known_issues),
-         withdrawn_at = NULL, withdrawn_by = NULL, updated_at = now()
+         withdrawn_at = NULL, withdrawn_by = NULL,
+         withdrawn_reason = NULL, withdrawn_affects = NULL, replaced_by = NULL,
+         updated_at = now()
    WHERE tag = p_tag;
+  -- known issues are dated errata now (dr_errata); the parameter stays for
+  -- clients that still send it
+  IF p_known_issues IS NOT NULL AND length(btrim(p_known_issues)) > 0 THEN
+    INSERT INTO dr_errata (tag, body, created_by) VALUES (p_tag, btrim(p_known_issues), auth.uid());
+  END IF;
   -- an index built before publication opens to the public roles now
   PERFORM dr_index_reader_grants(p_tag);
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
@@ -15384,47 +15415,154 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published; a publish_dr deploy event. A ready release passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. Admin or service_role.';
+COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published (a withdrawal''s reason, affected text and replacement are cleared); a publish_dr deploy event. A ready release passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. p_known_issues, when given, is recorded as an erratum (dr_errata). Admin or service_role.';
 
 REVOKE ALL ON FUNCTION public.dr_publish(text, text, text, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_publish(text, text, text, boolean) TO authenticated, service_role;
 
 
-CREATE OR REPLACE FUNCTION public.dr_withdraw(p_tag text, p_reason text)
+CREATE OR REPLACE FUNCTION public.dr_withdraw(p_tag text, p_reason text, p_affects text DEFAULT NULL, p_replaced_by text DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
   r dr_releases%ROWTYPE;
+  v_affects text := NULLIF(btrim(p_affects), '');
+  v_replaced_by text := NULLIF(btrim(p_replaced_by), '');
 BEGIN
   PERFORM dr_require_admin();
   IF p_reason IS NULL OR length(btrim(p_reason)) = 0 THEN
-    RAISE EXCEPTION 'a withdrawal needs a reason (it is recorded in known_issues)';
+    RAISE EXCEPTION 'a withdrawal needs a reason (it is shown on the release''s page)';
   END IF;
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
-  IF r.state <> 'published' THEN
+  IF r.state NOT IN ('published', 'withdrawn') THEN
     RAISE EXCEPTION 'release % is % (only a published release is withdrawn; dr purge removes an unpublished one)', p_tag, r.state;
+  END IF;
+  IF v_replaced_by IS NOT NULL THEN
+    IF v_replaced_by = p_tag THEN
+      RAISE EXCEPTION 'release % cannot replace itself', p_tag;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM dr_releases x WHERE x.tag = v_replaced_by) THEN
+      RAISE EXCEPTION 'no release % (the replacement names an existing release)', v_replaced_by;
+    END IF;
+  END IF;
+  IF r.state = 'withdrawn' THEN
+    -- withdrawn already (a run that goes on, or a correction): its date stays;
+    -- what is given replaces what it said, what is not given is kept
+    UPDATE dr_releases
+       SET withdrawn_reason = btrim(p_reason),
+           withdrawn_affects = COALESCE(v_affects, withdrawn_affects),
+           replaced_by = COALESCE(v_replaced_by, replaced_by),
+           updated_at = now()
+     WHERE tag = p_tag;
+    RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
   END IF;
   UPDATE dr_releases
      SET state = 'withdrawn', withdrawn_at = now(), withdrawn_by = auth.uid(),
-         known_issues = concat_ws(E'\n', known_issues,
-                                  'Withdrawn ' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') || ': ' || btrim(p_reason)),
+         withdrawn_reason = btrim(p_reason), withdrawn_affects = v_affects, replaced_by = v_replaced_by,
          updated_at = now()
    WHERE tag = p_tag;
   -- the public roles lose the release's index schema with the release
   PERFORM dr_index_reader_grants(p_tag);
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
-  VALUES (auth.uid(), 'withdraw_dr', 0, jsonb_build_object('dr_tag', p_tag, 'reason', btrim(p_reason)));
+  VALUES (auth.uid(), 'withdraw_dr', 0, jsonb_build_object('dr_tag', p_tag, 'reason', btrim(p_reason),
+                                                          'replaced_by', v_replaced_by));
   RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_withdraw(text, text) IS 'Withdraw a published data release (P4d): published -> withdrawn, hidden from non-admins; rows and archive objects kept; the reason is appended to known_issues; a withdraw_dr deploy event. Admin or service_role.';
+COMMENT ON FUNCTION public.dr_withdraw(text, text, text, text) IS 'Withdraw a published data release (P4d): published -> withdrawn, its row hidden from non-admins (dr_release_notice tells readers it was withdrawn); rows and archive objects kept; the reason, what is affected and the replacing release (an existing tag) are stored on the row; a withdraw_dr deploy event. On a release withdrawn already it replaces the reason and, when given, the affected text and the replacement, and keeps the date. Admin or service_role.';
 
-REVOKE ALL ON FUNCTION public.dr_withdraw(text, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.dr_withdraw(text, text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.dr_withdraw(text, text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_withdraw(text, text, text, text) TO authenticated, service_role;
+
+
+-- What a reader is told about a withdrawn release. Its row stays hidden from
+-- non-admins (its counts, page and bundle are not shown), so its page asks
+-- this: the release's name and dates, its DOIs, its authors (for the
+-- citation), why it was withdrawn, what is affected, the replacement when
+-- that release is readable, and its errata. NULL for any other state.
+CREATE OR REPLACE FUNCTION public.dr_release_notice(p_tag text)
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT jsonb_build_object(
+           'tag', r.tag, 'scope', r.scope, 'field', r.field, 'version_label', r.version_label,
+           'published_at', r.published_at, 'withdrawn_at', r.withdrawn_at,
+           'doi', r.doi, 'concept_doi', r.concept_doi, 'doi_rehearsal', r.doi_rehearsal,
+           'authors', r.authors,
+           'withdrawn_reason', r.withdrawn_reason, 'withdrawn_affects', r.withdrawn_affects,
+           'replaced_by', (SELECT x.tag FROM dr_releases x
+                            WHERE x.tag = r.replaced_by AND x.state IN ('published', 'retired')),
+           'errata', COALESCE((SELECT jsonb_agg(jsonb_build_object('dated', e.dated, 'body', e.body)
+                                                ORDER BY e.dated DESC, e.id DESC)
+                                 FROM dr_errata e WHERE e.tag = r.tag), '[]'::jsonb))
+  FROM dr_releases r
+  WHERE r.tag = p_tag AND r.state = 'withdrawn';
+$$;
+
+COMMENT ON FUNCTION public.dr_release_notice(text) IS 'The public notice of a WITHDRAWN data release: tag, scope, field, version_label, published_at, withdrawn_at, doi, concept_doi, doi_rehearsal, authors, withdrawn_reason, withdrawn_affects, replaced_by (only when that release is published or retired) and its errata (dated, body). NULL for any other state or tag. The release''s row stays unreadable to non-admins. Public.';
+
+REVOKE ALL ON FUNCTION public.dr_release_notice(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.dr_release_notice(text) TO anon, authenticated, service_role;
+
+
+-- `campfire dr erratum add/remove`: dated errata of a release that is out
+-- (published, retired or withdrawn). They are shown on its page and are not
+-- part of what the release holds.
+CREATE OR REPLACE FUNCTION public.dr_erratum_add(p_tag text, p_body text, p_dated date DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  e dr_errata%ROWTYPE;
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_body IS NULL OR length(btrim(p_body)) = 0 THEN
+    RAISE EXCEPTION 'an erratum needs a text';
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state NOT IN ('published', 'retired', 'withdrawn') THEN
+    RAISE EXCEPTION 'release % is % (errata are added once a release is published)', p_tag, r.state;
+  END IF;
+  INSERT INTO dr_errata (tag, dated, body, created_by)
+  VALUES (p_tag, COALESCE(p_dated, (now() AT TIME ZONE 'UTC')::date), btrim(p_body), auth.uid())
+  RETURNING * INTO e;
+  RETURN to_jsonb(e);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_erratum_add(text, text, date) IS 'Add a dated erratum to a published, retired or withdrawn data release (dr_errata; the date defaults to today, UTC). Returns the row. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_erratum_add(text, text, date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_erratum_add(text, text, date) TO authenticated, service_role;
+
+
+CREATE OR REPLACE FUNCTION public.dr_erratum_remove(p_id bigint)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  e dr_errata%ROWTYPE;
+BEGIN
+  PERFORM dr_require_admin();
+  DELETE FROM dr_errata WHERE id = p_id RETURNING * INTO e;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no erratum %', p_id; END IF;
+  RETURN to_jsonb(e);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_erratum_remove(bigint) IS 'Remove an erratum of a data release by its id (dr_errata); returns the removed row. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_erratum_remove(bigint) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_erratum_remove(bigint) TO authenticated, service_role;
 
 
 -- `campfire dr retire <tag>`: a published FIELD release gives up its mosaics
@@ -15478,6 +15616,46 @@ COMMENT ON FUNCTION public.dr_retire(text) IS 'Retire a published imaging field 
 
 REVOKE ALL ON FUNCTION public.dr_retire(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_retire(text) TO authenticated, service_role;
+
+
+-- `campfire dr retire <tag>`: the facts the retirement guideline weighs (a
+-- release is retired once it is a year old, or once two newer versions of
+-- its collection are out). The client states them and asks; nothing here
+-- refuses on them.
+CREATE OR REPLACE FUNCTION public.dr_retire_facts(p_tag text)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  v_newer text[];
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  -- the newer versions of its collection that went out (a retired one did)
+  SELECT COALESCE(array_agg(x.tag ORDER BY x.published_at, x.tag), '{}'::text[]) INTO v_newer
+    FROM dr_releases x
+   WHERE x.tag <> r.tag AND x.state IN ('published', 'retired')
+     AND x.scope IS NOT DISTINCT FROM r.scope
+     AND (r.scope IS DISTINCT FROM 'imaging' OR x.field IS NOT DISTINCT FROM r.field)
+     AND r.published_at IS NOT NULL AND x.published_at > r.published_at;
+  RETURN jsonb_build_object(
+    'tag', r.tag, 'scope', r.scope, 'field', r.field, 'version_label', r.version_label, 'state', r.state,
+    'published_at', r.published_at,
+    'age_days', CASE WHEN r.published_at IS NULL THEN NULL
+                     ELSE floor(extract(epoch FROM now() - r.published_at) / 86400)::int END,
+    'year_old', COALESCE(r.published_at <= now() - interval '1 year', false),
+    'newer_tags', to_jsonb(v_newer),
+    'newer_count', cardinality(v_newer));
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_retire_facts(text) IS 'The facts of the retirement guideline for a data release: its published_at, its age in days, whether it is at least a year old (year_old), and the newer published or retired versions of its collection (same scope; same field for imaging) as newer_tags / newer_count. The guideline (a year old, or two newer versions) is a warning stated by `campfire dr retire`; nothing refuses on it. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_retire_facts(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_retire_facts(text) TO authenticated, service_role;
 
 
 -- `campfire dr retire <tag>`, step 2: the archive objects the retired release
@@ -17911,7 +18089,7 @@ REVOKE ALL ON FUNCTION public.dr_archive_claim(p_tag text, p_claim uuid) FROM PU
 REVOKE ALL ON FUNCTION public.dr_archive_release(p_tag text, p_claim uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_bytes_summary(p_tag text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_publish(p_tag text, p_doi text, p_known_issues text, p_rehearsal boolean) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.dr_withdraw(p_tag text, p_reason text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.dr_withdraw(p_tag text, p_reason text, p_affects text, p_replaced_by text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_diff(p_tag text, p_limit integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_observation_references(p_observation text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_page_set(p_tag text, p_markdown text, p_assets jsonb) FROM PUBLIC, anon;

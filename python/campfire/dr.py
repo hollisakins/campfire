@@ -303,15 +303,16 @@ def fetch_release(client, tag: str, *, totals: bool = False) -> dict | None:
     them, so the older commands (`dr build`, `dr status`) keep working."""
     base = ('tag,state,components,counts,error,freeze_started_at,frozen_at,'
             'freeze_duration_ms,published_at,withdrawn_at,notes')
-    try:
-        resp = (client.table('dr_releases')
-                .select(base + ',retired_at,scope,field,version_label,authors,page_md')
-                .eq('tag', tag).limit(1).execute())
-    except Exception as e:  # noqa: BLE001
-        msg = str(getattr(e, 'message', None) or e)
-        if getattr(e, 'code', None) != '42703' and 'does not exist' not in msg:
-            raise
-        resp = client.table('dr_releases').select(base).eq('tag', tag).limit(1).execute()
+    fields = base + ',retired_at,scope,field,version_label,authors,page_md'
+    # newest server first: a withdrawal's reason, what it affects, its replacement
+    for columns in (fields + ',withdrawn_reason,withdrawn_affects,replaced_by', fields, base):
+        try:
+            resp = client.table('dr_releases').select(columns).eq('tag', tag).limit(1).execute()
+            break
+        except Exception as e:  # noqa: BLE001
+            msg = str(getattr(e, 'message', None) or e)
+            if (getattr(e, 'code', None) != '42703' and 'does not exist' not in msg) or columns == base:
+                raise
     rows = resp.data or []
     if not rows:
         return None
@@ -801,6 +802,12 @@ def format_release(row: dict) -> str:
         lines.append(f"  published at {_when(row.get('published_at'))}")
     if row.get('withdrawn_at'):
         lines.append(f"  withdrawn at {_when(row.get('withdrawn_at'))}")
+    if row.get('withdrawn_reason'):
+        lines.append(f"  reason: {row['withdrawn_reason']}")
+    if row.get('withdrawn_affects'):
+        lines.append(f"  affects: {row['withdrawn_affects']}")
+    if row.get('replaced_by'):
+        lines.append(f"  replaced by {row['replaced_by']}")
     if row.get('retired_at'):
         lines.append(f"  retired at {_when(row.get('retired_at'))}")
     if row.get('error'):
@@ -876,9 +883,64 @@ def publish_release(client, tag: str, *, doi: str | None = None, known_issues: s
     return _rpc_dict(client, 'dr_publish', {'p_tag': tag, 'p_doi': doi, 'p_known_issues': known_issues})
 
 
-def withdraw_release(client, tag: str, reason: str) -> dict:
-    """``dr_withdraw``: published → withdrawn (rows and bytes kept); returns the release row."""
-    return _rpc_dict(client, 'dr_withdraw', {'p_tag': tag, 'p_reason': reason})
+def withdraw_release(client, tag: str, reason: str, *, affects: str | None = None,
+                     replaced_by: str | None = None) -> dict:
+    """``dr_withdraw``: published → withdrawn (rows and bytes kept), with the
+    reason, what is affected and the replacing release shown on its page;
+    on a release withdrawn already, the reason (and what is given) replaces
+    what it said. Returns the release row."""
+    params = {'p_tag': tag, 'p_reason': reason}
+    if affects:
+        params['p_affects'] = affects
+    if replaced_by:
+        params['p_replaced_by'] = replaced_by
+    return _rpc_dict(client, 'dr_withdraw', params)
+
+
+# -- errata ----------------------------------------------------------------------
+def add_erratum(client, tag: str, body: str, *, dated: str | None = None) -> dict:
+    """``dr_erratum_add``: a dated erratum of a release that is out; returns the row."""
+    return _rpc_dict(client, 'dr_erratum_add', {'p_tag': tag, 'p_body': body, 'p_dated': dated})
+
+
+def list_errata(client, tag: str) -> list[dict]:
+    """The errata of *tag*, newest first (``[{id, dated, body, created_at}]``)."""
+    return list(client.table('dr_errata').select('id,tag,dated,body,created_at').eq('tag', tag)
+                .order('dated', desc=True).order('id', desc=True).execute().data or [])
+
+
+def remove_erratum(client, erratum_id: int) -> dict:
+    """``dr_erratum_remove``: returns the removed row."""
+    return _rpc_dict(client, 'dr_erratum_remove', {'p_id': int(erratum_id)})
+
+
+# -- the retirement guideline ------------------------------------------------------
+#: A release is retired once it is this old, or once this many newer versions
+#: of its collection are out (the owner's guideline: a warning, never a refusal).
+RETIRE_MIN_AGE_DAYS = 365
+RETIRE_MIN_NEWER = 2
+
+
+def retire_facts(client, tag: str) -> dict:
+    """``dr_retire_facts``: the release's age and the newer versions of its collection that went out."""
+    return _rpc_dict(client, 'dr_retire_facts', {'p_tag': tag})
+
+
+def retire_guideline_unmet(facts: dict) -> str | None:
+    """Why a release does not meet the retirement guideline (at least a year
+    old, or at least two newer versions of its collection published), in
+    words with the facts; None when it does."""
+    newer = list(facts.get('newer_tags') or [])
+    if facts.get('year_old') or len(newer) >= RETIRE_MIN_NEWER:
+        return None
+    age = facts.get('age_days')
+    old = (f"published {age:,} day{'' if age == 1 else 's'} ago" if isinstance(age, int) else 'not published')
+    if newer:
+        later = f"{len(newer)} newer version is out ({', '.join(newer)})"
+    else:
+        later = 'no newer version is out'
+    return (f"{facts.get('tag')} does not meet the retirement guideline (a year old, or {RETIRE_MIN_NEWER} newer "
+            f"versions of its collection published): it was {old}, and {later}.")
 
 
 def retire_release(client, tag: str) -> dict:

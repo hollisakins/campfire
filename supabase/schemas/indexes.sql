@@ -785,6 +785,9 @@ CREATE INDEX IF NOT EXISTS idx_dr_spectra_spectrum
 -- the bundle by the release's observations
 CREATE INDEX IF NOT EXISTS idx_dr_shutters_tag_observation
     ON public.dr_shutters USING btree (tag, observation);
+-- dr_errata: a release's page lists them, newest first
+CREATE INDEX IF NOT EXISTS idx_dr_errata_tag_dated
+    ON public.dr_errata USING btree (tag, dated DESC, id DESC);
 
 -- dr_targets
 CREATE INDEX IF NOT EXISTS idx_dr_targets_tag_object

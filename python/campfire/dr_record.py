@@ -37,7 +37,10 @@ umbrella record, community, rehearsal marking) is set by CAMPFIRE when the
 record is sent; a fixed key changed in the folder is an error. A sandbox
 record's ``[REHEARSAL]`` title prefix and its notice are added when the
 metadata is sent, not written into the editable text, so an edit cannot
-remove them.
+remove them. The record of a withdrawn release is marked the same way
+(``[WITHDRAWN]`` and a notice with the date, the reason and the
+replacement: the fixed key ``withdrawn``, :func:`withdrawal_facts`), and
+loses the marking when the release is published again.
 
 A folder remembers what CAMPFIRE wrote in it (``.zenodo-record.json``: the
 release, the DOI, a checksum of each file). A file whose checksum no longer
@@ -71,6 +74,7 @@ UMBRELLA_FIELDS = ('releases_url',)
 REHEARSAL_TITLE = '[REHEARSAL] '
 REHEARSAL_NOTICE = ('<p><strong>A rehearsal of the CAMPFIRE release procedure. Not a data release; do not '
                     'cite.</strong></p>')
+WITHDRAWN_TITLE = '[WITHDRAWN] '
 #: Shown by a preview made before the release's DOI is reserved.
 PLACEHOLDER_DOI = '10.XXXX/zenodo.XXXXXXX'
 LICENSE = 'cc-by-4.0'
@@ -91,6 +95,7 @@ ABOUT = [
     "Keys under 'editable' may be changed. Keys under 'fixed' are set by CAMPFIRE when the record is sent; "
     "changing one is an error.",
     "A sandbox record (rehearsal) gets '[REHEARSAL] ' before its title and a notice above its description.",
+    "The record of a withdrawn release gets '[WITHDRAWN] ' before its title and a notice above its description.",
 ]
 
 
@@ -545,10 +550,47 @@ def _parse(when) -> Optional[datetime]:
         return None
 
 
+def withdrawal_facts(client, release: dict, *, site_url: str = SITE_URL) -> Optional[dict]:
+    """The withdrawal a release's record states while the release is
+    withdrawn (``{date, reason, replacement}``: the replacing release's DOI
+    as a link, or its page when it has no registered DOI), else None."""
+    tag = release['tag']
+    rows = (client.table('dr_releases').select('tag,state,withdrawn_at,withdrawn_reason,replaced_by')
+            .eq('tag', tag).limit(1).execute().data) or []
+    row = rows[0] if rows else {}
+    if row.get('state') != 'withdrawn':
+        return None
+    when = _parse(row.get('withdrawn_at')) or datetime.now(timezone.utc)
+    replacement = None
+    if row.get('replaced_by'):
+        repl = (client.table('dr_releases').select('tag,doi,doi_rehearsal').eq('tag', row['replaced_by'])
+                .limit(1).execute().data) or []
+        doi = (repl[0].get('doi') if repl else None) or None
+        rehearsal = bool(repl and (repl[0].get('doi_rehearsal') or str(doi or '').startswith('10.5072/')))
+        replacement = (f"https://doi.org/{doi}" if doi and not rehearsal
+                       else urls(row['replaced_by'], site_url)[0])
+    return {'date': when.astimezone(timezone.utc).strftime('%Y-%m-%d'),
+            'reason': str(row.get('withdrawn_reason') or '').strip() or None,
+            'replacement': replacement}
+
+
+def withdrawn_notice(withdrawn: dict) -> str:
+    """The notice above the description of a withdrawn release's record."""
+    parts = [f"<strong>This release was withdrawn on {html.escape(str(withdrawn.get('date') or ''))}.</strong>"]
+    if withdrawn.get('reason'):
+        parts.append(f"Reason: {html.escape(str(withdrawn['reason']))}")
+    if withdrawn.get('replacement'):
+        url = html.escape(str(withdrawn['replacement']), quote=True)
+        parts.append(f'Replaced by: <a href="{url}">{url}</a>')
+    return '<p>' + '<br>'.join(parts) + '</p>'
+
+
 def fixed_values(release: dict, d: Optional[dict], *, sandbox: Optional[bool] = None,
                  umbrella_doi: Optional[str] = None, community: Optional[str] = None,
-                 site_url: str = SITE_URL) -> dict:
-    """What CAMPFIRE sets in a release's record and nobody edits."""
+                 site_url: str = SITE_URL, withdrawal: Optional[dict] = None) -> dict:
+    """What CAMPFIRE sets in a release's record and nobody edits. A
+    withdrawn release's (*withdrawal*, :func:`withdrawal_facts`) adds the
+    key ``withdrawn``."""
     d = d or {}
     tag = release['tag']
     page_url, api_url = urls(tag, site_url)
@@ -563,7 +605,7 @@ def fixed_values(release: dict, d: Optional[dict], *, sandbox: Optional[bool] = 
                      f"{str(d['files_sha256']).removeprefix('sha256:')}")
     if d.get('bundle_sha256'):
         notes.append(f"sha256 of campfire-{tag}.tar.gz: {str(d['bundle_sha256']).removeprefix('sha256:')}")
-    return {
+    out = {
         'tag': tag,
         'doi': d.get('doi') or release.get('doi') or PLACEHOLDER_DOI,
         'version': str(release['version_label']) if release.get('version_label') else None,
@@ -576,22 +618,29 @@ def fixed_values(release: dict, d: Optional[dict], *, sandbox: Optional[bool] = 
         'rehearsal': bool(d.get('sandbox')) if sandbox is None else bool(sandbox),
         'notes': '<br>'.join(notes) or None,
     }
+    if withdrawal:
+        out['withdrawn'] = dict(withdrawal)
+    return out
 
 
 def zenodo_metadata(record: dict, fixed: dict, *, site_url: str = SITE_URL, update: bool = False) -> dict:
     """The metadata Zenodo is sent: the approved *record* (its description
-    converted to HTML) with the *fixed* values, and on a sandbox record the
-    rehearsal marking. *update*: for a published record (its DOI named, none
-    to reserve)."""
+    converted to HTML) with the *fixed* values, the rehearsal marking on a
+    sandbox record and the withdrawal marking on a withdrawn release's.
+    *update*: for a published record (its DOI named, none to reserve)."""
     rehearsal = bool(fixed.get('rehearsal'))
+    withdrawn = fixed.get('withdrawn') or None
     title = str(record['title']).strip()
+    if withdrawn and not title.startswith(WITHDRAWN_TITLE.strip()):
+        title = WITHDRAWN_TITLE + title
     if rehearsal and not title.startswith(REHEARSAL_TITLE.strip()):
         title = REHEARSAL_TITLE + title
     body = markdown_to_html(record['description_md'], site_url=site_url, tag=fixed.get('tag'))
     meta = {
         'title': title,
         'upload_type': fixed['upload_type'],
-        'description': (REHEARSAL_NOTICE if rehearsal else '') + body,
+        'description': ((withdrawn_notice(withdrawn) if withdrawn else '') + (REHEARSAL_NOTICE if rehearsal else '')
+                        + body),
         'creators': [{k: c[k] for k in _CREATOR_KEYS if c.get(k)} for c in record['creators']],
         'publication_date': fixed['publication_date'],
         'access_right': fixed['access_right'],
