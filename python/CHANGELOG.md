@@ -106,6 +106,13 @@ pip install campfire-jwst==X.Y.Z
   description, title, creators and keywords. The umbrella record's
   description is a template too (`zenodo_umbrella.md`).
 
+- The page `campfire dr release` drafts is a Markdown template per scope
+  (`campfire/data/release_page_spectroscopy.md`, `release_page_imaging.md`).
+  A spectroscopy draft now describes the release in prose (spectra, objects,
+  programs, gratings, inspected redshifts) with no table of programs; what
+  changed sits under what the release holds, known limitations under the
+  reduction.
+
 - `campfire dr status` shows what a freeze held over every program
   (admins) beside the release's public numbers. The numbers a release
   carries publicly (`campfire dr list`, `/api/v1/dr`) now count its public

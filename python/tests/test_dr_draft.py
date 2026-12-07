@@ -20,22 +20,26 @@ def _client():
     images = [{'tag': 'cosmos-v1.3', 'filter': f, 'tile': 'A1', 'pixel_scale': '30mas', 'extension': e, 'epoch': ''}
               for f in ('f444w', 'f200w') for e in ('sci', 'err')]
     spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': f's{i}', 'program_slug': p, 'observation': o,
-                'is_public': p != 'ember'}
-               for i, (p, o) in enumerate([('glass', 'obs1'), ('glass', 'obs2'), ('jades', 'obs3'),
-                                           ('ember', 'obs4'), ('ember', 'obs5')])]
+                'is_public': p != 'ember', 'grating': g, 'cfpipe_version': '1.0.3', 'jwst_version': '2.0.1',
+                'crds_context': 'jwst_1464.pmap'}
+               for i, (p, o, g) in enumerate([('glass', 'obs1', 'PRISM'), ('glass', 'obs2', 'PRISM'),
+                                              ('jades', 'obs3', 'G395M'), ('ember', 'obs4', 'G140M'),
+                                              ('ember', 'obs5', 'PRISM')])]
+    objects = [{'tag': 'nirspec-v1.0', 'object_id': f'o{i}', 'is_public': pub, 'redshift_quality': q}
+               for i, (pub, q) in enumerate([(True, 4), (True, 0), (False, 4)])]
     # the records frozen with the release; another release's rows are not read
     observations = [{'tag': 'nirspec-v1.0', 'name': n, 'jwst_program_id': pid}
                     for n, pid in (('obs1', 1324), ('obs2', 3073), ('obs3', 1210), ('obs4', 7076))]
     observations.append({'tag': 'nirspec-v0.9', 'name': 'obs1', 'jwst_program_id': 9999})
     programs = [{'tag': 'nirspec-v1.0', 'slug': 'glass', 'program_name': 'GLASS'},
                 {'tag': 'nirspec-v1.0', 'slug': 'jades', 'program_name': 'JADES'}]
-    return FakePostgrest(tables={'dr_mosaics': images, 'dr_spectra': spectra,
+    return FakePostgrest(tables={'dr_mosaics': images, 'dr_spectra': spectra, 'dr_objects': objects,
                                  'dr_observations': observations, 'dr_programs': programs})
 
 
 def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
     text = dr_draft.draft_page(_client(), FIELD, what_changed='Added F200W.', docs=[('reduction', 'NIRCam Pipeline')])
-    assert 'NIRCam mosaics of COSMOS in **2 filters** on **1 tile**, covering 148 arcmin²' in text
+    assert 'COSMOS imaging v1.3 holds NIRCam mosaics in 2 filters on 1 tile covering 148 arcmin².' in text
     assert '| F200W | A1 | 30mas | err, sci |' in text and '| F444W | A1 | 30mas | err, sci |' in text
     assert 'Added F200W.' in text
     assert 'campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`' in text
@@ -55,7 +59,7 @@ def test_a_field_draft_has_a_part_for_each_instrument():
                                         'miri/cosmos': {'area_arcmin2': 40.2, 'cfpipe_version': '1.0.5'}}}}
     text = dr_draft.draft_page(client, both)
     assert text.index('### NIRCam') < text.index('### MIRI')
-    assert 'MIRI mosaics of COSMOS in **1 filter** on **1 tile**, covering 40 arcmin²' in text
+    assert 'and MIRI mosaics in 1 filter on 1 tile covering 40 arcmin².' in text
     assert '| F770W | B2 | 60mas | sci |' in text
     assert '- NIRCam: campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`.' in text
     assert '- MIRI: campfire-pipeline `1.0.5`.' in text
@@ -89,16 +93,33 @@ def test_the_program_and_observation_tables_hold_the_public_programs_only():
     assert observations[2] == {'name': 'obs3', 'program_slug': 'jades', 'field': None, 'jwst_program_id': 1210, 'n_pointings': None}
 
 
-def test_a_nirspec_draft_lists_programs_observations_and_photometry_in_words():
-    text = dr_draft.draft_page(_client(), NIRSPEC)
-    assert '3 spectra of 2 objects from **2 programs** and 3 observations.' in text
-    assert '| [GLASS](/releases/nirspec-v1.0/browse/metadata/programs/glass) | 1324, 3073 | 2 | 2 |' in text
-    assert '| [JADES](/releases/nirspec-v1.0/browse/metadata/programs/jades) | 1210 | 1 | 1 |' in text
-    assert '1210, 1324, 3073.' in text and '7076' not in text       # every JWST program ID, to acknowledge; public only
+def test_a_nirspec_draft_describes_the_public_data_in_prose():
+    text = dr_draft.draft_page(_client(), NIRSPEC, docs=[('reduction', 'NIRSpec Pipeline')])
+    assert ('NIRSpec data release v1.0 holds 3 spectra of 2 objects, from 2 programs and 3 observations. '
+            'By grating: 2 PRISM and 1 G395M.') in text
+    assert '1 of the objects have a visually inspected redshift: 1 secure, 0 probable, 0 tentative and 0 impossible' in text
     assert '[metadata](/releases/nirspec-v1.0/browse/metadata)' in text   # the release's view, not the live page
-    assert 'ember' not in text and 'obs4' not in text               # the page is public: no proprietary program
-    assert '- COSMOS v1.2 (cosmos)' in text
+    # the page is public: nothing of a proprietary program, in words or in numbers
+    assert 'ember' not in text and 'obs4' not in text and 'G140M' not in text
+    # no table of programs, no list of program IDs or photometry catalogs: the citation carries the IDs
+    assert '| Program' not in text and '## JWST programs' not in text and '## Photometry' not in text
+    # what changed sits under what the release holds, the limitations under the reduction
+    order = [text.index(h) for h in ('## What is in this release', '### What changed', '## Reduction', '### Known limitations')]
+    assert order == sorted(order) and text.count('\n## ') == 2
     assert 'TODO: what changed since the previous release.' in text
+    assert '- campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`.' in text
+    assert 'The method as of this release: [NIRSpec Pipeline](docs/reduction).' in text
+
+
+def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use():
+    values = dr_draft.page_values(_client(), NIRSPEC)
+    assert values['program_ids'] == '1210, 1324, 3073' and values['photometry'] == 'COSMOS v1.2 (cosmos)'
+    text = dr_draft.draft_page(_client(), NIRSPEC, template='<!-- mine -->\n## Data\n\nMatched to {{photometry}}.\n\n'
+                                                            'Method: {{method_docs}}.\n')
+    assert '## Data\n\nMatched to COSMOS v1.2 (cosmos).' in text and 'Method' not in text and 'mine' not in text
+    # each scope's template names only placeholders the draft fills
+    for scope, release in (('nirspec', NIRSPEC), ('imaging', FIELD)):
+        assert dr_draft.PAGE_TEMPLATES[scope] and dr_draft.draft_page(_client(), release)
 
 
 def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):

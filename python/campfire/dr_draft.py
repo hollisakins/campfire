@@ -1,12 +1,16 @@
 """The first draft of a release's written page (``campfire dr release``).
 
 What a release contains, in words, belongs in its text and not in cards on the
-web page: which programs and observations, which photometry catalogs, which
-filters and tiles, what changed, how it was reduced. Most of that can be read
-off the frozen rows, so ``dr release`` writes a draft once the freeze has
-landed, the reducer edits it, and it is pushed as the release's page
-(``dr_page.py``). The draft is a starting point: every section is meant to be
-rewritten, and the page stays editable after publication.
+web page: how many spectra of how many objects, which filters and tiles, what
+changed, how it was reduced. Most of that can be read off the frozen rows, so
+``dr release`` writes a draft once the freeze has landed, the reducer edits
+it, and it is pushed as the release's page (``dr_page.py``). The draft is a
+starting point: every section is meant to be rewritten, and the page stays
+editable after publication.
+
+The draft's words, headings and order are a Markdown template per scope
+(``campfire/data/release_page_*.md``, placeholders listed in its header
+comment); this module supplies the numbers. Change the default page there.
 
 A draft directory holds::
 
@@ -86,14 +90,15 @@ def _frozen_records(client, tag: str, spectra: list[dict]) -> tuple[list[dict], 
     return programs, _rows(client, 'dr_observations', 'name,field,jwst_program_id,pointings', tag)
 
 
-def public_programs(client, tag: str) -> list[dict]:
+def public_programs(client, tag: str, spectra: list[dict] | None = None) -> list[dict]:
     """The programs a NIRSpec release is published with, largest first:
     ``[{slug, name, jwst_program_ids, spectra, observations}]``. Public
     programs only: the page and the bundle are public, and a release is
     published as the programs public at its freeze. The JWST program ids (the
     STScI numbers a paper acknowledges) come from the observations the frozen
     spectra belong to."""
-    spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
+    if spectra is None:
+        spectra = _rows(client, 'dr_spectra', 'spectrum_id,program_slug,observation,is_public', tag)
     proprietary = {s.get('program_slug') for s in spectra if s.get('is_public') is False}
     frozen_programs, frozen_observations = _frozen_records(client, tag, spectra)
     pid_of = {o['name']: o.get('jwst_program_id') for o in frozen_observations}
@@ -196,53 +201,72 @@ def _table(header: list[str], rows: list[list[str]]) -> list[str]:
             + ['| ' + ' | '.join(r) + ' |' for r in rows])
 
 
-def _nirspec_sections(client, release: dict) -> list[str]:
+def _join(parts: list[str]) -> str:
+    parts = [p for p in parts if p]
+    return '' if not parts else parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
+
+
+#: The draft's template per scope (``campfire/data/``). The words, the headings
+#: and their order are the template's; this module supplies the values.
+PAGE_TEMPLATES = {'nirspec': 'release_page_spectroscopy.md', 'imaging': 'release_page_imaging.md'}
+
+_SOFTWARE = (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'jwst_version'), ('CRDS context', 'crds_context'))
+_GRADES = (('n_secure', 4), ('n_probable', 3), ('n_tentative', 2), ('n_impossible', 1))
+
+
+def _nirspec_values(client, release: dict) -> dict:
+    """What a spectroscopy draft names, from the rows frozen with the release.
+    Public programs only: the page is public."""
     tag = release['tag']
-    programs = public_programs(client, tag)
-    counts = (release.get('counts') or {}).get('public') or {'spectra': sum(p['spectra'] for p in programs)}
-    objects = f" of {_n(counts['objects'])} objects" if counts.get('objects') is not None else ''
-    lines = ['## What is in this release', '',
-             f"{_n(counts.get('spectra'))} spectra{objects} from "
-             f"**{len(programs)} programs** and {sum(p['observations'] for p in programs)} observations.", '']
-    # links open the release's own metadata pages, not the live ones
-    rows = [[f"[{p['name']}](/releases/{tag}/browse/metadata/programs/{p['slug']})",
-             ', '.join(str(i) for i in p['jwst_program_ids']) or '—', _n(p['spectra']), _n(p['observations'])]
-            for p in programs]
-    lines += _table(['Program', 'JWST program ID', 'Spectra', 'Observations'], rows) + ['']
-    lines += [f"Every program and observation of the release: [metadata](/releases/{tag}/browse/metadata).", '']
-    ids = sorted({i for p in programs for i in p['jwst_program_ids']})
-    if ids:
-        lines += ['## JWST programs', '',
-                  'To acknowledge the observations in this release, the JWST program IDs are:', '',
-                  ', '.join(str(i) for i in ids) + '.', '']
-    photometry = [c[len('photometry/'):] for c in (release.get('components') or [])
-                  if isinstance(c, str) and c.startswith('photometry/')]
-    if photometry:
-        lines += ['## Photometry', '',
-                  'Objects are cross-matched to these photometric catalogs, frozen with the release:', '']
-        lines += [f"- {p.split('/', 1)[1]} ({p.split('/', 1)[0]})" if '/' in p else f"- {p}" for p in sorted(photometry)]
-        lines += ['']
-    return lines
+    spectra = _rows(client, 'dr_spectra',
+                    'spectrum_id,program_slug,observation,is_public,grating,cfpipe_version,jwst_version,crds_context', tag)
+    programs = public_programs(client, tag, spectra)
+    held = {p['slug'] for p in programs}
+    public = [s for s in spectra if (s.get('program_slug') or '(none)') in held]
+    objects = [o for o in _rows(client, 'dr_objects', 'object_id,is_public,redshift_quality', tag) if o.get('is_public')]
+    counts = (release.get('counts') or {}).get('public') or {}
+    gratings: dict[str, int] = {}
+    for s in public:
+        if s.get('grating'):
+            gratings[str(s['grating']).upper()] = gratings.get(str(s['grating']).upper(), 0) + 1
+    grade = [int(o.get('redshift_quality') or 0) for o in objects]
+    def versions(key):      # a release is normally one reduction; many versions are counted, not listed
+        found = sorted({str(s[key]) for s in public if s.get(key)})
+        return ', '.join(f"`{v}`" for v in found) if len(found) <= 3 else f"{len(found)} versions"
+    software = ', '.join(f"{label} {versions(key)}" for label, key in _SOFTWARE if any(s.get(key) for s in public))
+    photometry = sorted(c[len('photometry/'):] for c in (release.get('components') or [])
+                        if isinstance(c, str) and c.startswith('photometry/'))
+    return {
+        'n_spectra': _n(counts.get('spectra', len(public))),
+        'n_objects': _n(counts.get('objects', len(objects))),
+        'n_programs': _n(len(programs)),
+        'n_observations': _n(len({s['observation'] for s in public if s.get('observation')})),
+        'gratings': _join([f"{n:,} {g}" for g, n in sorted(gratings.items(), key=lambda kv: (-kv[1], kv[0]))]),
+        'n_inspected': _n(sum(1 for g in grade if g > 0)),
+        **{name: _n(sum(1 for g in grade if g == value)) for name, value in _GRADES},
+        'program_ids': ', '.join(str(i) for i in sorted({i for p in programs for i in p['jwst_program_ids']})),
+        'photometry': _join([f"{p.split('/', 1)[1]} ({p.split('/', 1)[0]})" if '/' in p else p for p in photometry]),
+        'software': f"- {software}." if software else '',
+        # the release's own metadata pages, not the live ones
+        'metadata_url': f"/releases/{tag}/browse/metadata",
+    }
 
 
-def _imaging_sections(client, release: dict) -> list[str]:
-    """What a field release holds: one table per instrument it has."""
+def _imaging_values(client, release: dict) -> dict:
+    """What a field draft names: a phrase over every instrument, a table of
+    mosaics per instrument, and the software each was reduced with
+    (``counts.by_component``)."""
+    from .dr_record import summary
     tag, field = release['tag'], release.get('field')
     images = _rows(client, 'dr_mosaics', 'instrument,filter,tile,pixel_scale,extension,epoch', tag)
     by_component = (release.get('counts') or {}).get('by_component') or {}
     present = [i for i in IMAGING_INSTRUMENTS if any((r.get('instrument') or 'nircam') == i for r in images)]
-    lines = ['## What is in this release', '']
+    facts, lines, software = {}, [], []
     for inst in present:
         mine = [i for i in images if (i.get('instrument') or 'nircam') == inst]
-        filters = sorted({i['filter'] for i in mine})
-        tiles = sorted({i['tile'] for i in mine})
-        area = (by_component.get(f'{inst}/{field}') or {}).get('area_arcmin2')
+        facts[inst] = {'filters': len({i['filter'] for i in mine}), 'tiles': len({i['tile'] for i in mine})}
         if len(present) > 1:
             lines += [f'### {instrument_label(inst)}', '']
-        lines += [f"{instrument_label(inst)} mosaics of {str(field).upper()} in **{len(filters)} "
-                  f"filter{'s' if len(filters) != 1 else ''}** on "
-                  f"**{len(tiles)} tile{'s' if len(tiles) != 1 else ''}**"
-                  + (f", covering {float(area):.0f} arcmin²" if area else '') + '.', '']
         groups: dict[tuple, set] = {}
         for i in mine:
             groups.setdefault((i['filter'], i['tile'], i.get('pixel_scale') or '', i.get('epoch') or ''), set()).add(
@@ -252,41 +276,46 @@ def _imaging_sections(client, release: dict) -> list[str]:
         rows = [[k[0].upper(), k[1], k[2]] + ([k[3] or '—'] if has_epoch else []) + [', '.join(sorted(v))]
                 for k, v in sorted(groups.items())]
         lines += _table(header, rows) + ['']
-    return lines
-
-
-def _reduction_section(release: dict, docs: list[str]) -> list[str]:
-    """The software each part of the release was reduced with: a line per
-    instrument of a field release (``counts.by_component``)."""
-    by_component = (release.get('counts') or {}).get('by_component') or {}
-    instruments = release_instruments(release) if release.get('scope') == 'imaging' else []
-    lines = ['## Reduction', '']
+    instruments = release_instruments(release)
     for inst in instruments:
-        comp = by_component.get(f"{inst}/{release.get('field')}") or {}
-        software = [(label, comp.get(key)) for label, key in
-                    (('campfire-pipeline', 'cfpipe_version'), ('jwst', 'jwst_version'), ('CRDS context', 'crds_context'))]
-        if any(v for _, v in software):
+        comp = by_component.get(f"{inst}/{field}") or {}
+        if any(comp.get(key) for _, key in _SOFTWARE):
             lead = f"{instrument_label(inst)}: " if len(instruments) > 1 else ''
-            lines += ['- ' + lead + ', '.join(f"{label} `{v}`" for label, v in software if v) + '.']
-    lines += ['- TODO: one or two sentences on what is specific to this reduction.', '']
-    if docs:
-        lines += ['The method as of this release: '
-                  + ', '.join(f"[{title}](docs/{slug})" for slug, title in docs) + '.', '']
-    return lines
+            software += ['- ' + lead + ', '.join(f"{label} `{comp[key]}`" for label, key in _SOFTWARE if comp.get(key)) + '.']
+    return {
+        'field': str(field or '').upper(),
+        'summary': summary({**release, 'scope': 'imaging'}, {'mosaics': facts}),
+        'mosaic_tables': '\n'.join(lines).strip(),
+        'software': '\n'.join(software),
+    }
 
 
-def draft_page(client, release: dict, *, what_changed: str | None = None, docs: list[tuple[str, str]] = ()) -> str:
-    """The draft ``README.md`` of *release* (its ``dr_releases`` row).
-    *what_changed* is the release's notes (or the deploy changelog they came
-    from); *docs* lists ``(slug, title)`` of the docs pages copied beside it."""
+def page_values(client, release: dict, *, what_changed: str | None = None, docs: list[tuple[str, str]] = ()) -> dict:
+    """The values of the page template's placeholders for *release*."""
+    from .cite import cite_name
     scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
-    lines = [f"<!-- Draft written by `campfire dr release` for {release_label(release)}. "
-             f"Edit freely: this is the release's public page. Delete this comment. -->", '']
-    lines += _imaging_sections(client, release) if scope == 'imaging' else _nirspec_sections(client, release)
-    lines += ['## What changed', '', (what_changed or '').strip() or 'TODO: what changed since the previous release.', '']
-    lines += _reduction_section({**release, 'scope': scope}, list(docs))
-    lines += ['## Known limitations', '', '- TODO, or delete this section.', '']
-    return '\n'.join(lines)
+    values = _imaging_values(client, release) if scope == 'imaging' else _nirspec_values(client, release)
+    return {
+        'release_name': cite_name({**release, 'scope': scope}),
+        'tag': release['tag'],
+        **values,
+        'what_changed': (what_changed or '').strip() or 'TODO: what changed since the previous release.',
+        'method_docs': ', '.join(f"[{title}](docs/{slug})" for slug, title in docs),
+    }
+
+
+def draft_page(client, release: dict, *, what_changed: str | None = None, docs: list[tuple[str, str]] = (),
+               template: str | None = None) -> str:
+    """The draft ``README.md`` of *release* (its ``dr_releases`` row): the
+    page template of its scope, filled in. *what_changed* is the release's
+    notes (or the deploy changelog they came from); *docs* lists
+    ``(slug, title)`` of the docs pages copied beside it."""
+    from .dr_record import load_template, render_template
+    scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
+    body = render_template(template if template is not None else load_template(PAGE_TEMPLATES[scope]),
+                           page_values(client, release, what_changed=what_changed, docs=docs))
+    return (f"<!-- Draft written by `campfire dr release` for {release_label(release)}. "
+            f"Edit freely: this is the release's public page. Delete this comment. -->\n\n" + body)
 
 
 def copy_site_docs(scope: str, directory: Path, *, source: Path | None = None,

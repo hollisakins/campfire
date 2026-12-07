@@ -13,13 +13,13 @@ Placeholders, written {{name}}:
                         "COSMOS imaging v1.3"
   {{tag}}               its tag, e.g. "nirspec-v1.0"
   {{summary}}           its headline numbers, e.g. "1,234 spectra of 1,100
-                        objects from 12 programs" (public data only)
+                        objects from 12 programs" (public data only; not used
+                        below: the page opens with them)
   {{page}}              the release's written page, the text its release page
                         shows and its archive's README carries
   {{citation}}          how to cite it: authors, date, title, DOI
   {{program_ids}}       the JWST program IDs of its public spectra (empty for
-                        an imaging release); not used below, because a
-                        spectroscopy release's page lists them
+                        an imaging release)
   {{doi}}               the DOI of this record
   {{release_page_url}}  the release's page on the portal
   {{files_api_url}}     the API route that lists its files
@@ -29,7 +29,7 @@ so is a heading left with nothing under it. An unknown placeholder is an
 error. The rehearsal notice of a sandbox record is added by CAMPFIRE, not by
 this file.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This data release, {{release_name}}, holds {{summary}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is the data release {{release_name}}.
 
 {{page}}
 
@@ -42,6 +42,8 @@ This record holds the release's tables (ECSV and FITS), its documentation and da
 Cite this release as:
 
 > {{citation}}
+
+To acknowledge the JWST observations in this release, the program IDs are: {{program_ids}}.
 
 ## Links
 

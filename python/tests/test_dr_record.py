@@ -62,19 +62,19 @@ FIELD = {'tag': 'a2744-v0.3', 'scope': 'imaging', 'field': 'a2744', 'version_lab
 def test_a_spectroscopy_record_says_what_the_release_is():
     record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, {'program_ids': [1345, 2565]})
     text = record['description_md']
+    assert 'This record is the data release NIRSpec data release v1.0.' in text
     # the summary: the public numbers, never the totals over every program
-    assert 'This data release, NIRSpec data release v1.0, holds 1,234 spectra' in text
-    assert '1,234 spectra of 1,100 objects from 12 programs, cross-matched to 1 photometric catalog' in text
+    summary = rec.description_values(SPEC, None)['summary']
+    assert summary == '1,234 spectra of 1,100 objects from 12 programs, cross-matched to 1 photometric catalog'
     assert '9,999' not in text
     # the page, without its draft comment, then the fixed sections in order
     assert '<!--' not in text and '## What is in this release' in text
-    order = [text.index(s) for s in ('This data release', '## What is in this release',
+    order = [text.index(s) for s in ('This record is', '## What is in this release',
                                      '## Getting the data', '## Citing', '## Links')]
     assert order == sorted(order)
     assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'may be retired' in text
     assert '> Akins, Hollis, Casey, Caitlin (December 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.123' in text
-    # the page lists the program IDs; the template does not say them a second time
-    assert '1345, 2565' not in text
+    assert 'the program IDs are: 1345, 2565.' in text
     assert 'https://campfire-jwst.org/releases/nirspec-v1.0' in text
     assert 'https://campfire-jwst.org/api/v1/dr/nirspec-v1.0/files' in text
     assert record['title'] == 'CAMPFIRE NIRSpec data release v1.0'
@@ -86,8 +86,9 @@ def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
     facts = {'mosaics': {'nircam': {'filters': 8, 'tiles': 2}, 'miri': {'filters': 4, 'tiles': 1}}}
     record = rec.default_record(FIELD, None, facts)
     text = record['description_md']
-    assert ('This data release, A2744 imaging v0.3, holds NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics in 4 filters '
-            'on 1 tile covering 21 arcmin².') in text
+    assert 'This record is the data release A2744 imaging v0.3.' in text
+    assert rec.summary(FIELD, facts) == ('NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics in 4 filters '
+                                         'on 1 tile covering 21 arcmin²')
     assert 'program IDs' not in text                      # no programs: the paragraph goes, the section stays
     assert '## Citing' in text and 'Cite this release as:' in text
     assert '\n\n\n' not in text                           # the empty page left no gap
@@ -293,7 +294,7 @@ def test_a_publish_stops_for_the_review_and_deposits_what_was_approved(z, tmp_pa
     assert z.count('PUT', r'/api/files/') == 0 and not z.published() and db.release['state'] == 'ready'
     proposed = (folder / 'description.md').read_text()
     assert db.release['page_md'].split('\n\n', 1)[1] in proposed and d['doi'] in proposed
-    assert '3 programs' in proposed
+    assert '1345, 1871, 3073' in proposed
     # the owner edits the text and the title, and removes what marks a rehearsal: it comes back
     (folder / 'description.md').write_text('# Our release\n\nWords the owner wrote.\n')
     doc = json.loads((folder / 'record.json').read_text())
@@ -351,7 +352,7 @@ def test_without_review_the_proposal_is_deposited(z, tmp_path):
                                        db.deposit(), rec.record_facts(db.client, db.release))
     meta = z.published()[0]['metadata']
     assert meta['keywords'] == ['JWST', 'CAMPFIRE', 'imaging', 'data release', 'A2744', 'NIRCam', 'MIRI']
-    assert 'MIRI' in meta['description'] and 'program IDs' not in meta['description']
+    assert 'A2744 imaging' in meta['description'] and 'program IDs' not in meta['description']
 
 
 def test_a_folder_that_fails_its_checks_stops_before_the_deposit(z, tmp_path):
@@ -464,7 +465,7 @@ def test_a_record_deposited_before_records_were_saved_gets_the_proposal(z, tmp_p
     folder = tmp_path / 'u'
     dr_deposit.update_record(db.client, client_of(z), db.tag, folder)
     assert dr_deposit.update_record(db.client, client_of(z), db.tag, folder)['updated']      # sent although unedited
-    assert 'MIRI' in z.published()[0]['metadata']['description'] and db.deposit()['record_metadata']
+    assert 'A2744 imaging' in z.published()[0]['metadata']['description'] and db.deposit()['record_metadata']
 
 
 def test_update_published_metadata_edits_then_publishes(z):

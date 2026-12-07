@@ -135,7 +135,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   and its author list stay editable after publication (`dr page push`,
   `dr authors`); never add a check that refuses them for a published release.
   What a release contains is said in its page (drafted by `dr release`,
-  `dr_draft.py`), not in new fields on the release row.
+  `dr_draft.py`), not in new fields on the release row. The default page's
+  words, headings and order are the templates `campfire/data/release_page_*.md`
+  (placeholders in each header comment): `dr_draft.py` supplies values only.
 - A release is published and cited as its **public** data: the programs public
   at the freeze (`dr_public_programs`). Everything prebuilt or cited (the
   `public` export files, the bundle of `dr_bundle.py`, the counts on the
