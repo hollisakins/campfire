@@ -154,12 +154,24 @@ def _delete_live_objects(sb: Client, config: dict, obs_name: str,
     dropped only for keys the bucket did not refuse. Returns how many rows
     were removed.
     """
+    return delete_registered_objects(sb, config, obs_name, _fetch_live_objects(sb, obs_name),
+                                     check=check)
+
+
+def delete_registered_objects(sb: Client, config: dict, obs_name: str, rows: list[dict],
+                              check=lambda step: None) -> int:
+    """Delete these live registry rows of *obs_name*: bytes, then rows, per batch.
+
+    *rows* carry ``storage_key``, ``backend`` and ``bucket``. Shared by
+    ``deploy remove`` (every live row of the observation) and the deploy's
+    prune of targets a re-reduction no longer has (``deploy/prune.py``).
+    """
     from campfire.deploy.backend import make_client_for, resolve_backend
 
     # the row's backend + logical bucket ('data' | 'tiles') name the storage
     # purpose; the physical bucket comes from that purpose's config
     groups: dict[str, list[str]] = {}
-    for r in _fetch_live_objects(sb, obs_name):
+    for r in rows:
         purpose = 'osn' if r['backend'] == 'osn' else ('tiles' if r['bucket'] == 'tiles' else 'data')
         groups.setdefault(purpose, []).append(r['storage_key'])
     removed = 0

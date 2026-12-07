@@ -204,6 +204,7 @@ class NirspecDeployPlan:
     existing_targets: Optional[int] = None
     n_published_redraft: Optional[int] = None
     push: object = None  # campfire.storage.plan.PushPlan
+    prune: object = None  # campfire.deploy.prune.PrunePlan; None = not checked / --source-ids
 
     @property
     def upload_tasks(self) -> list:
@@ -242,6 +243,15 @@ def render_nirspec_plan(plan: NirspecDeployPlan, *, dry_run: bool) -> str:
                   else "; inspection kept")
     rows.append(("Targets (source × observation)", f"{len(plan.targets):,}", tnote))
     rows.append(("Spectra (target × grating)", f"{len(plan.spectra):,}", ''))
+    pr = plan.prune
+    if pr is not None and not pr.refused and not pr.empty:
+        note = f"{len(pr.targets):,} targets, {len(pr.spectra):,} spectra"
+        extra = [f"{len(pr.files):,} files"] if pr.files else []
+        if pr.grid_ids:
+            extra.append(f"{len(pr.grid_ids):,} grid rows")
+        if extra:
+            note += f"; deletes {', '.join(extra)}"
+        rows.append(("Pruned (not in this reduction)", f"{len(pr.targets) + len(pr.spectra):,}", note))
     if plan.n_line_fits:
         rows.append(("Line fits", f"{plan.n_line_fits:,}", "inspected-redshift fits only"))
     if plan.pointings is not None:
