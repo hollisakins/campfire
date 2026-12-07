@@ -10454,7 +10454,10 @@ BEGIN
       'freeze_started_at', r.freeze_started_at,
       'frozen_at', r.frozen_at, 'published_at', r.published_at,
       'withdrawn_at', r.withdrawn_at, 'retired_at', r.retired_at,
-      'counts', r.counts, 'error', r.error)
+      'counts', r.counts,
+      -- what the freeze held over every program (admins only, as this report is)
+      'totals', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = r.tag),
+      'error', r.error)
     ORDER BY r.created_at DESC), '[]'::jsonb)
   INTO v_releases
   FROM dr_releases r;
@@ -12170,6 +12173,75 @@ REVOKE ALL ON FUNCTION public.dr_parse_components(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_parse_components(jsonb) TO authenticated, service_role;
 
 
+-- What the release row says of a release's size. dr_releases is readable
+-- whole by every account, the public SQL login and signed-out visitors once
+-- a release is published, so its counts describe the public data only: the
+-- programs public at the freeze (dr_public_programs). A number that covers
+-- every frozen program would give away, by subtraction, how many proprietary
+-- programs, spectra, objects and files the freeze held. The totals stay in
+-- dr_release_totals, for admins. An imaging release freezes nothing
+-- program-scoped (a published mosaic is public): its totals are its public
+-- numbers. Called by the freeze with the totals it just computed.
+CREATE OR REPLACE FUNCTION public.dr_release_counts_public(p_tag text, p_totals jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  pp text[];
+  v jsonb := COALESCE(p_totals, '{}'::jsonb);
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = p_tag) THEN
+    RETURN v;
+  END IF;
+  pp := dr_public_programs(p_tag);
+  -- counts with no public meaning: how many programs, observations and
+  -- shutters were frozen, and a freeze diagnostic
+  v := v - 'frozen_programs' - 'frozen_observations' - 'shutters' - 'redshift_auto_mismatch';
+  RETURN v || jsonb_build_object(
+    'spectra', (SELECT count(*) FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = ANY (pp)),
+    'targets', (SELECT count(*) FROM dr_targets t WHERE t.tag = p_tag AND t.program_slug = ANY (pp)),
+    'objects', (SELECT count(*) FROM dr_objects o WHERE o.tag = p_tag AND o.evidence_programs && pp),
+    'line_fits', (SELECT count(*) FROM dr_line_fits f WHERE f.tag = p_tag AND f.program_slug = ANY (pp)),
+    'spectrum_lines', (SELECT count(*) FROM dr_lines l
+                       JOIN dr_spectra s ON s.tag = l.tag AND s.id = l.spectrum_id
+                       WHERE l.tag = p_tag AND s.program_slug = ANY (pp)),
+    'photometry', (SELECT count(*) FROM dr_catalog_matches ph
+                   JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id
+                   WHERE ph.tag = p_tag AND o.evidence_programs && pp),
+    'photometry_bands', (SELECT count(*) FROM dr_photometry b
+                         JOIN dr_objects o ON o.tag = b.tag AND o.id = b.object_id
+                         WHERE b.tag = p_tag AND o.evidence_programs && pp),
+    'manifest', (SELECT count(*) FROM dr_manifest m
+                 WHERE m.tag = p_tag AND m.component <> 'page' AND (m.program_slug IS NULL OR m.program_slug = ANY (pp))),
+    'manifest_by_type', (SELECT COALESCE(jsonb_object_agg(t.product_type, t.n), '{}'::jsonb)
+                         FROM (SELECT m.product_type, count(*) AS n FROM dr_manifest m
+                               WHERE m.tag = p_tag AND m.component <> 'page'
+                                 AND (m.program_slug IS NULL OR m.program_slug = ANY (pp))
+                               GROUP BY m.product_type) t),
+    'by_component', COALESCE(v -> 'by_component', '{}'::jsonb)
+                    || (SELECT COALESCE(jsonb_object_agg(t.component, COALESCE(v -> 'by_component' -> t.component, '{}'::jsonb)
+                                                         || jsonb_build_object('files', t.n, 'bytes', t.b)), '{}'::jsonb)
+                        FROM (SELECT c.component,
+                                     count(m.storage_key) AS n, COALESCE(sum(m.size_bytes), 0) AS b
+                              FROM (SELECT DISTINCT x.component FROM dr_manifest x
+                                    WHERE x.tag = p_tag AND x.component <> 'page' AND x.program_slug IS NOT NULL) c
+                              LEFT JOIN dr_manifest m ON m.tag = p_tag AND m.component = c.component
+                                                     AND (m.program_slug IS NULL OR m.program_slug = ANY (pp))
+                              GROUP BY c.component) t),
+    'nirspec_programs', cardinality(pp),
+    'nirspec_fields', (SELECT count(DISTINCT t.field) FROM dr_spectra s
+                       JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
+                       WHERE s.tag = p_tag AND s.program_slug = ANY (pp)));
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_release_counts_public(text, jsonb) IS 'The counts a data release''s row carries: the freeze''s totals with every number that covers proprietary programs replaced by the number for the programs public at the freeze, and the frozen-row diagnostics left out. An imaging release''s totals are returned as they are. Internal.';
+
+REVOKE ALL ON FUNCTION public.dr_release_counts_public(text, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_release_counts_public(text, jsonb) TO service_role;
+
+
 -- The freeze. Runs as postgres (pg_cron / seed / inline from
 -- dr_enqueue_freeze, which is SECURITY DEFINER). Idempotent per tag: partial
 -- rows of the tag are deleted before the one-statement rewrite, so a killed or
@@ -12196,6 +12268,7 @@ DECLARE
   v_xmin bigint;
   v_missing text;
   v_err text;
+  v_totals jsonb;
 BEGIN
   -- Only the cron runner / seed (postgres) or an admin / service caller.
   IF NOT (session_user = 'postgres' OR current_user = 'postgres'
@@ -12277,6 +12350,7 @@ BEGIN
     DELETE FROM dr_shutters         WHERE tag = p_tag;
     DELETE FROM dr_filter_options   WHERE tag = p_tag;
     DELETE FROM dr_exports          WHERE tag = p_tag;
+    DELETE FROM dr_release_totals   WHERE tag = p_tag;
 
     -- ONE statement: every sub-statement sees the same snapshot. Every
     -- frozen catalog table is `tag` + the live row verbatim (P6b), copied
@@ -12624,14 +12698,10 @@ BEGIN
         left(v_missing, 1500);
     END IF;
 
-    UPDATE dr_releases
-       SET state = 'frozen',
-           frozen_at = now(),
-           -- The requester of THIS freeze (a refreeze by another admin is theirs).
-           frozen_by = COALESCE(auth.uid(), r.freeze_requested_by, r.created_by),
-           freeze_duration_ms = (extract(epoch FROM clock_timestamp() - v_t0) * 1000)::int,
-           snapshot_xmin = v_xmin,
-           counts = jsonb_build_object(
+    -- Every frozen program, proprietary ones included: the totals. Admins
+    -- read them from dr_release_totals; the release row gets what describes
+    -- its public data only.
+    v_totals := jsonb_build_object(
              'spectra', v_n_spectra, 'objects', v_n_objects, 'line_fits', v_n_lines,
              'photometry', v_n_phot, 'manifest', v_n_manifest,
              'targets', v_n_targets, 'spectrum_lines', v_n_slines, 'photometry_bands', v_n_bands,
@@ -12690,8 +12760,10 @@ BEGIN
              'nirspec_programs', (SELECT count(DISTINCT s.program_slug) FROM dr_spectra s WHERE s.tag = p_tag),
              -- The release as it is published and cited: its public programs
              -- (dr_public_programs). The numbers above count every frozen
-             -- program, proprietary ones included, which only their members
-             -- can read; the release page shows these.
+             -- program, proprietary ones included: they are the totals, kept
+             -- in dr_release_totals for admins. The release row is readable
+             -- by everyone once published, so it gets the public numbers
+             -- only (dr_release_counts_public, below).
              'public', (SELECT jsonb_build_object(
                           'programs', cardinality(pp.slugs),
                           'spectra', (SELECT count(*) FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = ANY (pp.slugs)),
@@ -12701,7 +12773,18 @@ BEGIN
                         FROM (SELECT dr_public_programs(p_tag) AS slugs) pp),
              'nirspec_fields', (SELECT count(DISTINCT t.field) FROM dr_spectra s
                                 JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-                                WHERE s.tag = p_tag)),
+                                WHERE s.tag = p_tag));
+    INSERT INTO dr_release_totals (tag, counts) VALUES (p_tag, v_totals)
+    ON CONFLICT (tag) DO UPDATE SET counts = EXCLUDED.counts, updated_at = now();
+
+    UPDATE dr_releases
+       SET state = 'frozen',
+           frozen_at = now(),
+           -- The requester of THIS freeze (a refreeze by another admin is theirs).
+           frozen_by = COALESCE(auth.uid(), r.freeze_requested_by, r.created_by),
+           freeze_duration_ms = (extract(epoch FROM clock_timestamp() - v_t0) * 1000)::int,
+           snapshot_xmin = v_xmin,
+           counts = dr_release_counts_public(p_tag, v_totals),
            error = NULL,
            updated_at = now()
      WHERE tag = p_tag;
@@ -12829,9 +12912,20 @@ BEGIN
       RAISE EXCEPTION 'release % is already freezing (started %)', p_tag, r.freeze_started_at;
     ELSIF r.state = 'purging' THEN
       RAISE EXCEPTION 'release % is being purged; finish it first (campfire dr purge %)', p_tag, p_tag;
-    ELSIF r.state IN ('exporting', 'exported', 'copying', 'ready') THEN
+    ELSIF r.state IN ('exporting', 'exported', 'copying', 'ready')
+          -- the facts, not only the state's name: a state can lag them (a
+          -- failed re-freeze keeps the earlier rows under `failed`)
+          OR EXISTS (SELECT 1 FROM dr_exports x WHERE x.tag = p_tag)
+          OR EXISTS (SELECT 1 FROM dr_manifest m
+                     WHERE m.tag = p_tag AND m.component <> 'page'
+                       AND (m.byte_state IN ('copied', 'stamped') OR m.archive_key IS NOT NULL)) THEN
       RAISE EXCEPTION 'release % already has exports or archive bytes (state %); purge it first (campfire dr purge %)', p_tag, r.state, p_tag;
     END IF;
+    -- What was built from the previous freeze of this tag goes with it: its
+    -- snapshot (and an index schema, were there one) would otherwise keep
+    -- serving the earlier rows, a spectrum revoked since then included.
+    PERFORM dr_index_drop_internal(p_tag);
+    DELETE FROM dr_release_totals WHERE tag = p_tag;
     UPDATE dr_releases
        SET state = 'freezing', components = v_components, notes = COALESCE(p_notes, notes),
            scope = v_scope, field = v_field,
@@ -12930,6 +13024,7 @@ BEGIN
   DELETE FROM dr_shutters         WHERE tag = p_tag;
   DELETE FROM dr_filter_options   WHERE tag = p_tag;
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
+  DELETE FROM dr_release_totals   WHERE tag = p_tag;
   PERFORM dr_index_drop_internal(p_tag);      -- its index schema goes with it
   DELETE FROM dr_releases         WHERE tag = p_tag;
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
@@ -13786,7 +13881,11 @@ GRANT EXECUTE ON FUNCTION public.dr_export_rows(text, text, text, text, integer)
 --   frozen     no ledger rows and no archive bytes yet
 --   exporting  ledger rows exist and some are not ready
 --   exported   every ledger row ready, byte pass not finished
---   copying    byte pass under way (some members copied/stamped/failed, some pending)
+--   copying    archive bytes exist and the exports are not done: the byte
+--              pass is under way (some members copied or stamped, some
+--              pending or failed), or finished before any export began (a
+--              build archives first). Never `frozen`: a frozen release is
+--              one a re-freeze may still replace.
 --   ready      every ledger row ready AND every member copied or stamped
 CREATE OR REPLACE FUNCTION public.dr_derive_state(p_tag text)
 RETURNS text
@@ -13816,6 +13915,7 @@ BEGIN
     WHEN n_members_done > 0 AND n_members_open > 0 THEN 'copying'
     WHEN n_ledger > 0 AND n_ledger_open = 0 THEN 'exported'
     WHEN n_ledger > 0 THEN 'exporting'
+    WHEN n_members_done > 0 THEN 'copying'
     ELSE 'frozen' END;
   IF v_new <> v_cur THEN
     UPDATE dr_releases SET state = v_new, updated_at = now() WHERE tag = p_tag;

@@ -51,7 +51,7 @@ class _Steps:
         monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
         monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'bucket'))
         monkeypatch.setattr(main_cli, '_dr_hint', lambda sb, tag, say=None: self.order.append('hint'))
-        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag: self.release)
+        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: self.release)
 
         def enqueue(sb, tag, components, notes=None, inline=False):
             self.order.append(('freeze', tuple(components)))
@@ -365,10 +365,12 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
             self.selects = []
 
         def table(self, name):
+            self.name = name
             return self
 
         def select(self, cols):
-            self.selects.append(cols)
+            if self.name == 'dr_releases':
+                self.selects.append(cols)
             return self
 
         def eq(self, *a):
@@ -378,6 +380,8 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
             return self
 
         def execute(self):
+            if self.name == 'dr_release_totals':      # such a server has no totals table either
+                raise RuntimeError('relation "public.dr_release_totals" does not exist')
             if 'version_label' in self.selects[-1]:
                 raise RuntimeError('column dr_releases.retired_at does not exist')
             return SimpleNamespace(data=[{'tag': TAG, 'state': 'frozen'}])
@@ -385,6 +389,16 @@ def test_fetch_release_reads_a_server_from_before_field_releases():
     old = Old()
     assert D.fetch_release(old, TAG) == {'tag': TAG, 'state': 'frozen'}
     assert len(old.selects) == 2 and 'scope' not in old.selects[1]
+
+    # a current server: an admin's read carries what the freeze held over every program
+    class Now(Old):
+        def execute(self):
+            if self.name == 'dr_release_totals':
+                return SimpleNamespace(data=[{'counts': {'spectra': 163}}])
+            return SimpleNamespace(data=[{'tag': TAG, 'state': 'frozen', 'counts': {'spectra': 138}}])
+    assert D.fetch_release(Now(), TAG) == {'tag': TAG, 'state': 'frozen', 'counts': {'spectra': 138}}
+    assert D.fetch_release(Now(), TAG, totals=True) == {'tag': TAG, 'state': 'frozen', 'counts': {'spectra': 138},
+                                                        'totals': {'spectra': 163}}
 
     class Down(Old):
         def execute(self):
@@ -594,7 +608,7 @@ class _Retire:
         monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
         monkeypatch.setattr(main_cli, '_dr_osn_s3',
                             lambda config, **kw: ('s3', 'bucket') if osn else (None, 'no credentials'))
-        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag: self.release)
+        monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: self.release)
 
         def retire(sb, tag):
             self.order.append(('retire', tag))

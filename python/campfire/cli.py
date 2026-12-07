@@ -2679,7 +2679,7 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
     rerun = rerun or f"campfire dr build --tag {tag}"
 
     # 1. freeze (unless TAG is already frozen)
-    row = fetch_release(sb, tag)
+    row = fetch_release(sb, tag, totals=True)
     if row is not None and row.get('state') in ('published', 'withdrawn', 'retired'):
         click.echo(f"✗ {tag} is {row['state']}; a published release is never rebuilt (make a new tag).")
         sys.exit(1)
@@ -2908,7 +2908,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
                        f"then run this again.")
             sys.exit(1)
 
-    existing = fetch_release(sb, tag)
+    existing = fetch_release(sb, tag, totals=True)
     if existing is not None and existing.get('state') == 'published':
         # a re-run after the release went out has nothing left to do
         click.echo(f"✓ {label} is already published.")
@@ -2936,7 +2936,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
         after_freeze=_compare_with_previous, rerun=rerun)
 
     # The written page, before the release goes out. Editable afterwards too.
-    row = fetch_release(sb, tag) or {}
+    row = fetch_release(sb, tag, totals=True) or {}
     _release_page_step(sb, s3, bucket, {**scope, **row, 'tag': tag}, page_dir or f"{tag}-page", yes=yes)
 
     # The bundle: the one small archive of the release a reader keeps (tables,
@@ -2944,7 +2944,7 @@ def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, wo
     _release_bundle_step(sb, s3, bucket, tag)
 
     # 4. publish
-    row = fetch_release(sb, tag) or {}
+    row = fetch_release(sb, tag, totals=True) or {}
     click.echo(f"4/4 Publishing {tag} …")
     _warn_live_moved_on(sb, tag)
     if not yes and not click.confirm(f"Publish {label}?", default=False):
@@ -3259,7 +3259,7 @@ def dr_authors(tag, names, local):
         click.echo(f"{tag}: " + ('; '.join(stored) if stored else '(no authors)'))
         click.echo(f"  The release bundle carries the citation: `campfire dr bundle {tag}` rebuilds it.")
         return
-    row = fetch_release(sb, tag)
+    row = fetch_release(sb, tag, totals=True)
     if row is None:
         click.echo(f"✗ no release {tag}")
         sys.exit(1)
@@ -3365,7 +3365,7 @@ def dr_retire(tag, yes, keep_archive, local):
     if local and not keep_archive:
         click.echo("  --local: the archived files are left alone (the bucket is the shared one)")
         keep_archive = True
-    row = fetch_release(sb, tag)
+    row = fetch_release(sb, tag, totals=True)
     if row is None:
         click.echo(f"✗ No release {tag}.")
         sys.exit(1)

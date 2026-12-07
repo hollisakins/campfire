@@ -1853,6 +1853,7 @@ ALTER TABLE dr_fields ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_docs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_exports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_release_totals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_index_schemas ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "select_dr_releases" ON dr_releases;
@@ -1980,6 +1981,12 @@ CREATE POLICY "select_dr_docs"
 DROP POLICY IF EXISTS "admin_select_dr_exports" ON dr_exports;
 CREATE POLICY "admin_select_dr_exports"
   ON dr_exports FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- A freeze's totals cover proprietary programs: admins only.
+DROP POLICY IF EXISTS "admin_select_dr_release_totals" ON dr_release_totals;
+CREATE POLICY "admin_select_dr_release_totals"
+  ON dr_release_totals FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
 -- Index schemas are operational state; readers find them through public.releases.

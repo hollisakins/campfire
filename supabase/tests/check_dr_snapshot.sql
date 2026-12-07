@@ -22,7 +22,9 @@
 --      and the lists are refused; never a signed-out role;
 --   5. the dump reads every row out (admin only), and a restore from it gives
 --      the same rows under the same rules; a bad dump header is refused;
---   6. a sealed snapshot is not rebuilt in place; drop removes it.
+--   6. a sealed snapshot is not rebuilt in place; drop removes it;
+--   7. a snapshot records the freeze it was copied from, and a re-freeze of
+--      its tag drops it.
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_snapshot.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -391,6 +393,31 @@ BEGIN
     RAISE EXCEPTION 'drop left the snapshot: %', got;
   END IF;
   RAISE NOTICE 'OK 6: a sealed snapshot is not rebuilt in place; drop removes it';
+
+  -- 7. a re-freeze takes the snapshot of the previous freeze with it: left in
+  -- place it would keep serving the earlier rows (a spectrum revoked since
+  -- then included) under the same tag
+  got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
+  IF got LIKE 'ERR:%' OR NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'snap_dr_seed') THEN
+    RAISE EXCEPTION 'fixture: the snapshot did not rebuild: %', got;
+  END IF;
+  IF (SELECT x.source->>'frozen_at' FROM dr_index_schemas x WHERE x.tag = 'DR-seed' AND x.kind = 'snapshot')::timestamptz
+     IS DISTINCT FROM (SELECT frozen_at FROM dr_releases WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'a snapshot should record the freeze it was copied from';
+  END IF;
+  DELETE FROM dr_exports WHERE tag = 'DR-seed';
+  UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE tag = 'DR-seed' AND component <> 'page';
+  UPDATE dr_releases SET state = 'frozen', published_at = NULL WHERE tag = 'DR-seed';
+  got := pg_temp.zzz_try($q$SELECT (dr_enqueue_freeze('DR-seed', (SELECT components FROM dr_releases WHERE tag = 'DR-seed'), NULL, true))->>'state'$q$);
+  IF got <> 'frozen' THEN RAISE EXCEPTION 'fixture: the re-freeze did not land: % / %', got, (SELECT error FROM dr_releases WHERE tag = 'DR-seed'); END IF;
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'snap_dr_seed')
+     OR EXISTS (SELECT 1 FROM dr_index_schemas WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'a re-freeze left the snapshot of the previous freeze';
+  END IF;
+  IF pg_get_functiondef('public.dr_enqueue_freeze(text,jsonb,text,boolean,text)'::regprocedure) NOT LIKE '%dr_index_drop_internal(p_tag)%' THEN
+    RAISE EXCEPTION 'dr_enqueue_freeze no longer drops the schemas built from the previous freeze';
+  END IF;
+  RAISE NOTICE 'OK 7: a snapshot records its freeze; a re-freeze drops it';
 END $$;
 
 ROLLBACK;

@@ -2337,6 +2337,21 @@ ALTER TABLE "public"."dr_exports" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_exports" IS 'Export ledger of a data release (P4b): one JSONL.gz per (stream, scope: program or component) under dr/<tag>/exports/, with sha256, size and row count once built. Admin-only; built by `campfire dr export`, read through /api/v1/dr/<tag>/files.';
 
+-- dr_release_totals: what a freeze held over every program, proprietary ones
+-- included (the counts the freeze computes). Admin-only: dr_releases is read
+-- by everyone once a release is published, so its `counts` carry the public
+-- numbers only (dr_release_counts_public).
+CREATE TABLE IF NOT EXISTS "public"."dr_release_totals" (
+    "tag" "text" NOT NULL,
+    "counts" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_release_totals_pkey" PRIMARY KEY ("tag")
+);
+
+ALTER TABLE "public"."dr_release_totals" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_release_totals" IS 'The counts of a data release''s freeze over every frozen program, proprietary ones included: rows per table, files per product type and per component. Written by dr_freeze_job, cleared by a re-freeze and a purge. Admin-only; the release row''s own counts describe the public data.';
+
 
 
 
@@ -3785,6 +3800,10 @@ REVOKE ALL ON TABLE "public"."dr_exports" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_exports" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_exports" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_exports" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_release_totals" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_release_totals" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_release_totals" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_release_totals" TO "service_role";
 
 
 

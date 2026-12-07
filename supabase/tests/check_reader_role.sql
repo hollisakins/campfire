@@ -269,11 +269,31 @@ BEGIN
   -- the frozen catalog tables, the filter options and the export ledger are not the reader's
   FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
                            'dr_photometry','dr_filter_options','dr_exports','dr_index_schemas',
-                           'dr_programs','dr_observations','dr_shutters'] LOOP
+                           'dr_programs','dr_observations','dr_shutters','dr_release_totals'] LOOP
     IF pg_temp.zzz_rr_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
       RAISE EXCEPTION 'READER 4 %: readable', t;
     END IF;
   END LOOP;
+  -- the release row's counts, as the reader gets them, are the public
+  -- programs': the seed release freezes proprietary programs too, and no
+  -- number on the row may cover them (the totals are admin-only)
+  IF NOT EXISTS (SELECT 1 FROM dr_spectra WHERE tag = tag_pub AND NOT is_public) THEN
+    RAISE EXCEPTION 'READER 4: the seed release should freeze a proprietary program';
+  END IF;
+  SELECT count(*) INTO want FROM dr_spectra WHERE tag = tag_pub AND program_slug = ANY (public.dr_public_programs(tag_pub));
+  IF pg_temp.zzz_rr_count(format($q$SELECT (counts->>'spectra')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR pg_temp.zzz_rr_count(format($q$SELECT (counts->'public'->>'spectra')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR want >= (SELECT count(*) FROM dr_spectra WHERE tag = tag_pub) THEN
+    RAISE EXCEPTION 'READER 4: the release row''s spectra count is not the public programs'' (%)', want;
+  END IF;
+  SELECT count(*) INTO want FROM dr_manifest WHERE tag = tag_pub AND program_slug = ANY (public.dr_public_programs(tag_pub));
+  IF pg_temp.zzz_rr_count(format($q$SELECT (counts->>'manifest')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR pg_temp.zzz_rr_count(format($q$SELECT (counts->'by_component'->'nirspec'->>'files')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR pg_temp.zzz_rr_count(format($q$SELECT (counts->>'nirspec_programs')::int FROM dr_releases WHERE tag = %L$q$, tag_pub))
+        <> cardinality(public.dr_public_programs(tag_pub))
+     OR pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_releases WHERE tag = %L AND counts ?| ARRAY['frozen_programs','frozen_observations','shutters','redshift_auto_mismatch']$q$, tag_pub)) <> 0 THEN
+    RAISE EXCEPTION 'READER 4: the release row carries a count that covers proprietary programs';
+  END IF;
   -- the manifest: rows no program owns (page figures, field products), never a spectrum's
   IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_id IS NOT NULL) THEN
     RAISE EXCEPTION 'READER 4: the seed release should freeze spectra';

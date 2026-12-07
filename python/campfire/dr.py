@@ -293,8 +293,10 @@ def enqueue_freeze(client, tag: str, components: list[str], *, notes: str | None
     return data
 
 
-def fetch_release(client, tag: str) -> dict | None:
+def fetch_release(client, tag: str, *, totals: bool = False) -> dict | None:
     """The ``dr_releases`` row for *tag* (admins see every state), or None.
+    With ``totals``, an admin's row also carries ``totals``: what the freeze
+    held over every program (the row's own ``counts`` are the public ones).
 
     A server from before field releases has no scope / version / retire
     columns and rejects a query that names them; the row is then read without
@@ -311,7 +313,22 @@ def fetch_release(client, tag: str) -> dict | None:
             raise
         resp = client.table('dr_releases').select(base).eq('tag', tag).limit(1).execute()
     rows = resp.data or []
-    return rows[0] if rows else None
+    if not rows:
+        return None
+    row = dict(rows[0])
+    if not totals:
+        return row
+    # The row's `counts` describe the public programs only (the row is read by
+    # everyone). What the freeze held over every program is admin-only, in
+    # `dr_release_totals`: attached as `totals` when this caller may read it
+    # (and the server has it), for the status and freeze diagnostics.
+    try:
+        t = client.table('dr_release_totals').select('counts').eq('tag', tag).limit(1).execute().data or []
+        if t and t[0].get('counts'):
+            row['totals'] = t[0]['counts']
+    except Exception:  # noqa: BLE001 - an older server, or not an admin: the public counts stand
+        pass
+    return row
 
 
 def wait_for_freeze(client, tag: str, *, poll_seconds: float = 5.0, timeout_seconds: float = 3600.0,
@@ -750,7 +767,12 @@ def purge_release(client, tag: str) -> dict:
 
 def format_release(row: dict) -> str:
     """One readable block for a ``dr_releases`` row / enqueue summary."""
-    counts = row.get('counts') or {}
+    # The row's own counts are the public programs' (everyone reads the row);
+    # what the freeze held over every program is `totals`, which only an
+    # admin's read returns (dr_release_totals). The freeze diagnostics below
+    # are about every frozen file, so they use the totals when there are any.
+    public = row.get('counts') or {}
+    counts = row.get('totals') or public
     named = release_label(row)
     named = f" ({named})" if named != str(row.get('tag')) else ''
     lines = [f"{row.get('tag')}{named}: {row.get('state')}"]
@@ -759,12 +781,15 @@ def format_release(row: dict) -> str:
         lines.append(f"  components: {', '.join(str(c) for c in comps)}")
     if counts:
         label = {'manifest': 'manifest files'}
-        parts = [f"{_n(counts.get(k))} {label.get(k, k)}" for k in ('spectra', 'objects', 'line_fits', 'photometry', 'manifest')
-                 if counts.get(k) is not None]
+        keys = ('spectra', 'objects', 'line_fits', 'photometry', 'manifest')
+        parts = [f"{_n(counts.get(k))} {label.get(k, k)}" for k in keys if counts.get(k) is not None]
         lines.append('  frozen: ' + ' · '.join(parts))
         by_type = counts.get('manifest_by_type') or {}
         if by_type:
             lines.append('  manifest: ' + ' · '.join(f"{_n(v)} {k}" for k, v in sorted(by_type.items())))
+        if counts is not public and any(public.get(k) != counts.get(k) for k in keys):
+            lines.append('  public: ' + ' · '.join(f"{_n(public.get(k))} {label.get(k, k)}"
+                                                   for k in keys if public.get(k) is not None))
     if row.get('state') == 'freezing' and row.get('freeze_started_at'):
         # a freeze that never lands (the pg_cron job did not run) is visible as such
         lines.append(f"  freezing since {_when(row.get('freeze_started_at'))}")
@@ -792,7 +817,7 @@ def format_releases(report: dict) -> list[str]:
     if releases:
         rows = []
         for r in releases:
-            counts = r.get('counts') or {}
+            counts = r.get('totals') or r.get('counts') or {}      # every frozen program: an admin's report
             rows.append([str(r.get('tag')), str(r.get('state')),
                          _n(counts.get('spectra'), '-'), _n(counts.get('objects'), '-'),
                          _n(counts.get('manifest'), '-'),

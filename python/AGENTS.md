@@ -94,8 +94,11 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 **Data releases.**
 - Never build user-facing sentences in SQL. RPCs return facts, and Python
   phrases them (`identify.py`, `cite.py`).
-- Never store per-program rosters on `dr_releases`: every account and the public
-  SQL login read that table whole.
+- Never store per-program rosters on `dr_releases`, nor a number that covers
+  proprietary programs: every account, the public SQL login and signed-out
+  visitors read that table whole. Its `counts` are the public programs'
+  (`dr_release_counts_public`); what the freeze held over every program is in
+  the admin-only `dr_release_totals` (`fetch_release(..., totals=True)`).
 - Import the pipeline's `science_hash` (`campfire_pipeline.metadata`); never copy it.
 - A release has one scope: the NIRSpec catalog (`nirspec`), or one imaging
   field with every instrument that has published mosaics of it (`imaging`).

@@ -211,10 +211,12 @@ BEGIN
     RAISE EXCEPTION 're-freeze changed the member count (% -> %)', n_members, (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-seed');
   END IF;
   -- the page assets are not catalog members: every manifest statistic leaves them out
-  IF (SELECT counts->'manifest_by_type' ? 'dr_page_asset' FROM dr_releases WHERE tag = 'DR-seed')
-     OR (SELECT counts->'by_component' ? 'page' FROM dr_releases WHERE tag = 'DR-seed')
-     OR (SELECT (counts->>'manifest')::int FROM dr_releases WHERE tag = 'DR-seed') <> n_members - 2 THEN
-    RAISE EXCEPTION 'counts must leave the page rows out: %', (SELECT counts FROM dr_releases WHERE tag = 'DR-seed');
+  -- (the totals: the row's own counts are the public programs', check_dr_freeze.sql)
+  IF (SELECT counts->'manifest_by_type' ? 'dr_page_asset' FROM dr_release_totals WHERE tag = 'DR-seed')
+     OR (SELECT counts->'by_component' ? 'page' FROM dr_release_totals WHERE tag = 'DR-seed')
+     OR (SELECT (counts->>'manifest')::int FROM dr_release_totals WHERE tag = 'DR-seed') <> n_members - 2
+     OR (SELECT counts->'manifest_by_type' ? 'dr_page_asset' OR counts->'by_component' ? 'page' FROM dr_releases WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'counts must leave the page rows out: %', (SELECT counts FROM dr_release_totals WHERE tag = 'DR-seed');
   END IF;
   RAISE NOTICE 'OK 3a: re-freeze keeps the page document';
 END $$;

@@ -65,6 +65,23 @@ def test_build_leaves_a_sealed_snapshot_alone_unless_rebuilding():
     assert [c[0] for c in client.calls] == ['dr_snapshot_build']
 
 
+def test_a_snapshot_of_an_earlier_freeze_is_rebuilt():
+    # the fake answers every table with one row, so it stands for the registry
+    # row (its `source`) and the release row (its `frozen_at`) at once
+    sealed = {'schema_name': 'snap_t', 'state': 'sealed', 'tables': [{'name': 'spectra', 'rows': 3}],
+              'source': {'from': 'frozen rows', 'frozen_at': '2026-12-01T10:00:00+00:00'}}
+    # the same freeze, however the two timestamps are written: left alone
+    client = FakeClient({**sealed, 'frozen_at': '2026-12-01T10:00:00.000000Z'})
+    assert dr_snapshot.build_snapshot(client, 't')['current'] is True and client.calls == []
+    # the release was re-frozen since: the snapshot holds rows it no longer has
+    client = FakeClient({**sealed, 'frozen_at': '2026-12-02T09:00:00+00:00'})
+    assert 'current' not in dr_snapshot.build_snapshot(client, 't')
+    assert [c[0] for c in client.calls] == ['dr_index_drop', 'dr_snapshot_build']
+    # one restored from its dump records no freeze: never judged stale
+    client = FakeClient({**sealed, 'source': {'from': 'dump'}, 'frozen_at': '2026-12-02T09:00:00+00:00'})
+    assert dr_snapshot.build_snapshot(client, 't')['current'] is True and client.calls == []
+
+
 def test_the_dump_holds_every_row_is_deterministic_and_private():
     bucket = Bucket()
     client = FakeClient()

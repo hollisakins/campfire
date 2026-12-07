@@ -66,6 +66,12 @@ but not, closely, the release-only SQL: the bodies of `dr_freeze_job`, `dr_expor
 `dr_enqueue_freeze`, and the pool and retirement decisions (`dr_member_pool`, `dr_bytes_mark`,
 `dr_retire_archive_plan`, the archive collection functions). Review them at the start of
 stage 8, which reworks freeze and publish anyway.
+*Done 2026-12-06:* the review found no leak into the public pool and no unsafe delete, and
+three defects, fixed with stage 8.1: the release row's counts covered proprietary programs
+(now the public programs' only; totals in the admin-only `dr_release_totals`); an archived,
+not yet exported release derived `frozen` and could be re-frozen; a re-freeze kept the
+previous freeze's snapshot. Still only in the CLI, for the publish gate of 8.2: "a release in
+which nothing changed is refused" and the schema-2 manifest rule.
 
 **Small leftovers, none blocking:**
 

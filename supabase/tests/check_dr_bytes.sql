@@ -526,4 +526,46 @@ BEGIN
   RAISE NOTICE 'OK 6: one archive run per release (claim, heartbeat, takeover, release, purge waits)';
 END $$;
 
+-- ------------------------------------------------------------------ 7.
+-- A build archives before it exports, so a release passes through "every
+-- member archived, no export yet". That is not `frozen`: a frozen release may
+-- be re-frozen, which would throw the archived file list away.
+DO $$
+DECLARE
+  got text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-seed' AND component <> 'page' AND byte_state NOT IN ('copied', 'stamped')) THEN
+    RAISE EXCEPTION 'fixture: every member of DR-seed should be archived by now';
+  END IF;
+  DELETE FROM dr_exports WHERE tag = 'DR-seed';
+  UPDATE dr_releases SET state = 'frozen', published_at = NULL WHERE tag = 'DR-seed';
+  got := dr_derive_state('DR-seed');
+  IF got <> 'copying' OR (SELECT state FROM dr_releases WHERE tag = 'DR-seed') <> 'copying' THEN
+    RAISE EXCEPTION 'archived with no export should derive copying, got %', got;
+  END IF;
+  -- the refusal rests on the facts: a state name that lags them (frozen,
+  -- failed) does not let a re-freeze through
+  FOREACH got IN ARRAY ARRAY['frozen', 'failed'] LOOP
+    UPDATE dr_releases SET state = got WHERE tag = 'DR-seed';
+    got := pg_temp.zzz_try($q$SELECT dr_enqueue_freeze('DR-seed', (SELECT components FROM dr_releases WHERE tag = 'DR-seed'), NULL, true)::text$q$);
+    IF got NOT LIKE 'ERR: release DR-seed already has exports or archive bytes%' THEN
+      RAISE EXCEPTION 'a re-freeze over archived members was accepted: %', left(got, 200);
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-seed' AND component <> 'page' AND byte_state NOT IN ('copied', 'stamped')) THEN
+    RAISE EXCEPTION 'the refused re-freeze touched the archived members';
+  END IF;
+  -- one export ledger row alone refuses it too
+  UPDATE dr_manifest SET byte_state = 'pending', archive_key = NULL WHERE tag = 'DR-zzz-later';
+  UPDATE dr_releases SET state = 'frozen' WHERE tag = 'DR-zzz-later';
+  DELETE FROM dr_exports WHERE tag = 'DR-zzz-later';
+  INSERT INTO dr_exports (tag, stream, partition, state) VALUES ('DR-zzz-later', 'spectra', 'public', 'pending');
+  got := pg_temp.zzz_try($q$SELECT dr_enqueue_freeze('DR-zzz-later', (SELECT components FROM dr_releases WHERE tag = 'DR-zzz-later'), NULL, true)::text$q$);
+  IF got NOT LIKE 'ERR: release DR-zzz-later already has exports or archive bytes%' THEN
+    RAISE EXCEPTION 'a re-freeze over an export ledger was accepted: %', left(got, 200);
+  END IF;
+  RAISE NOTICE 'OK 7: archived-not-exported derives copying; a re-freeze is refused on archived members or a ledger row, whatever the state says';
+END $$;
+
 ROLLBACK;

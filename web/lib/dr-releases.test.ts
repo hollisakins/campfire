@@ -123,6 +123,20 @@ describe('releaseSummary', () => {
     expect(nircam?.fields.find((f) => f.field === 'a2744')?.area_arcmin2).toBe(148.4);
     expect(s.photometry).toBeNull();
   });
+  it('shows what the row carries: the public numbers, top-level and under `public` alike', () => {
+    // the row a signed-out visitor reads after the freeze: every number is
+    // the public programs' (the freeze keeps its totals elsewhere, for admins)
+    const row = {
+      spectra: 138, objects: 91, nirspec_programs: 29, nirspec_fields: 12, manifest: 556,
+      public: { spectra: 138, objects: 91, programs: 29, bytes: 183_005_268 },
+      by_component: { nirspec: { files: 556, bytes: 183_005_268 } },
+    };
+    const s = releaseSummary(['nirspec'], row).nirspec;
+    expect(s).toEqual({ spectra: 138, objects: 91, programs: 29, fields: 12, bytes: 183_005_268 });
+    // the same whichever keys it reads: the top-level fallback agrees with `public`
+    const { public: _public, ...topLevel } = row;
+    expect(releaseSummary(['nirspec'], topLevel).nirspec).toEqual(s);
+  });
   it('totals the sky area only when every field has one', () => {
     const s = releaseSummary(['nircam/a2744', 'nircam/cosmos'], {
       by_component: { 'nircam/a2744': { files: 8, bytes: 10, area_arcmin2: 148.4 }, 'nircam/cosmos': { files: 2, bytes: 5, area_arcmin2: 1.6 } },

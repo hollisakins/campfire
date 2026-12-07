@@ -218,10 +218,12 @@ export interface ReleaseSummary {
  */
 export function releaseSummary(components: unknown, counts: Record<string, unknown> | null | undefined): ReleaseSummary {
   const parsed = parseReleaseComponents(components);
-  // A release is published and cited as its public data: the freeze counts
-  // the programs public at that moment under `public`. The top-level numbers
-  // count every frozen program, proprietary ones included, which only their
-  // members read; they are the fallback for a release frozen before `public`.
+  // A release is published and cited as its public data. Everything on the
+  // row describes the programs public at the freeze: the row is read by
+  // everyone, so the freeze keeps what it held over every program elsewhere,
+  // for admins (dr_release_totals). `public` holds the same numbers under
+  // the names the pages use; the top-level ones are the fallback for a
+  // release frozen before `public`.
   const pub = counts && typeof counts.public === 'object' && counts.public !== null
     ? (counts.public as Record<string, unknown>)
     : null;

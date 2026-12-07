@@ -357,18 +357,67 @@ BEGIN
     RAISE EXCEPTION 'release row incomplete: %', to_jsonb(r);
   END IF;
   IF r.notes <> 'rehearsal' THEN RAISE EXCEPTION 'notes not stored'; END IF;
-  IF (SELECT sum(v::int) FROM jsonb_each_text(r.counts->'manifest_by_type') AS t(k, v)) <> (r.counts->>'manifest')::int THEN
-    RAISE EXCEPTION 'manifest_by_type should add up to members: %', r.counts;
+  IF (SELECT sum(v::int) FROM jsonb_each_text((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'manifest_by_type') AS t(k, v)) <> ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'manifest')::int THEN
+    RAISE EXCEPTION 'manifest_by_type should add up to members: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
   END IF;
-  IF (SELECT sum((v->>'files')::int) FROM jsonb_each(r.counts->'by_component') AS t(k, v)) <> (r.counts->>'manifest')::int
-     OR (r.counts->'by_component'->'nirspec'->>'bytes')::bigint <> (SELECT sum(size_bytes) FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nirspec')
-     OR (r.counts->>'nirspec_programs')::int <> (SELECT count(DISTINCT program_slug) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
-    RAISE EXCEPTION 'by_component / nirspec_programs disagree with the frozen tables: %', r.counts;
+  IF (SELECT sum((v->>'files')::int) FROM jsonb_each((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'by_component') AS t(k, v)) <> ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'manifest')::int
+     OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'by_component'->'nirspec'->>'bytes')::bigint <> (SELECT sum(size_bytes) FROM dr_manifest WHERE tag = 'DR-zzz' AND component = 'nirspec')
+     OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'nirspec_programs')::int <> (SELECT count(DISTINCT program_slug) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
+    RAISE EXCEPTION 'by_component / nirspec_programs disagree with the frozen tables: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
   END IF;
 
   -- the program roster is not stored on the row; dr_program_roster answers
   -- with the programs public at the freeze, the same for every caller
   IF r.counts ? 'programs' THEN RAISE EXCEPTION 'the program roster must not be stored on dr_releases'; END IF;
+  -- The row is read whole by every account, the public SQL login and
+  -- signed-out visitors once the release is published: its counts are those
+  -- of the programs public at the freeze, never a number that covers a
+  -- proprietary one (the totals are in dr_release_totals, for admins).
+  DECLARE
+    pp text[] := public.dr_public_programs('DR-zzz');
+    tot jsonb := (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
+    k text;
+  BEGIN
+    IF 'zzz_dr_priv' = ANY (pp) OR NOT ('zzz_dr_pub' = ANY (pp)) THEN RAISE EXCEPTION 'fixture: public programs %', pp; END IF;
+    IF (r.counts->>'spectra')::int <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-zzz' AND program_slug = ANY (pp))
+       OR (r.counts->>'targets')::int <> (SELECT count(*) FROM dr_targets WHERE tag = 'DR-zzz' AND program_slug = ANY (pp))
+       OR (r.counts->>'objects')::int <> (SELECT count(*) FROM dr_objects WHERE tag = 'DR-zzz' AND evidence_programs && pp)
+       OR (r.counts->>'line_fits')::int <> (SELECT count(*) FROM dr_line_fits WHERE tag = 'DR-zzz' AND program_slug = ANY (pp))
+       OR (r.counts->>'manifest')::int <> (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-zzz' AND program_slug = ANY (pp))
+       OR (r.counts->'by_component'->'nirspec'->>'files')::int <> (r.counts->>'manifest')::int
+       OR (r.counts->'by_component'->'nirspec'->>'bytes')::bigint <> (SELECT sum(size_bytes) FROM dr_manifest WHERE tag = 'DR-zzz' AND program_slug = ANY (pp))
+       OR (SELECT sum(v::int) FROM jsonb_each_text(r.counts->'manifest_by_type') AS t(k, v)) <> (r.counts->>'manifest')::int
+       OR (r.counts->>'nirspec_programs')::int <> cardinality(pp)
+       OR (r.counts->>'nirspec_fields')::int <> (SELECT count(DISTINCT t.field) FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_id = sp.target_id
+                                                 WHERE sp.tag = 'DR-zzz' AND sp.program_slug = ANY (pp))
+       OR (r.counts->'public'->>'spectra')::int <> (r.counts->>'spectra')::int
+       OR (r.counts->'public'->>'objects')::int <> (r.counts->>'objects')::int
+       OR (r.counts->'public'->>'programs')::int <> (r.counts->>'nirspec_programs')::int THEN
+      RAISE EXCEPTION 'the row''s counts are not those of the public programs: %', r.counts;
+    END IF;
+    -- the fixture's private program makes every total larger, so a row that
+    -- carried a total would show here
+    FOREACH k IN ARRAY ARRAY['spectra', 'targets', 'objects', 'manifest', 'nirspec_programs', 'nirspec_fields'] LOOP
+      IF (tot->>k)::int <= (r.counts->>k)::int THEN
+        RAISE EXCEPTION 'fixture: total % (%) is not above the public number (%)', k, tot->>k, r.counts->>k;
+      END IF;
+    END LOOP;
+    IF r.counts ?| ARRAY['frozen_programs', 'frozen_observations', 'shutters', 'redshift_auto_mismatch']
+       OR NOT (tot ?& ARRAY['frozen_programs', 'frozen_observations', 'shutters', 'redshift_auto_mismatch']) THEN
+      RAISE EXCEPTION 'frozen-row diagnostics belong to the totals, not the row: %', r.counts;
+    END IF;
+    -- the field release has nothing proprietary: its row carries its totals
+    IF rf.counts IS DISTINCT FROM (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz-f') THEN
+      RAISE EXCEPTION 'a field release''s counts should be its totals';
+    END IF;
+    -- the totals are for admins alone
+    IF pg_temp.zzz_dr_as('authenticated', '00000000-0000-0000-0000-0000000000d3'::uuid, 'SELECT count(*)::text FROM dr_release_totals') <> '0'
+       OR pg_temp.zzz_dr_as('anon', NULL, 'SELECT count(*)::text FROM dr_release_totals') NOT LIKE 'ERR%'
+       OR pg_temp.zzz_dr_as('authenticated', admin, $q$SELECT count(*)::text FROM dr_release_totals WHERE tag IN ('DR-zzz', 'DR-zzz-f')$q$) <> '2'
+       OR has_table_privilege('campfire_reader', 'public.dr_release_totals', 'SELECT') THEN
+      RAISE EXCEPTION 'dr_release_totals is readable by a non-admin';
+    END IF;
+  END;
   IF NOT (public.dr_program_roster('DR-zzz') ? 'zzz_dr_pub')
      OR public.dr_program_roster('DR-zzz') ? 'zzz_dr_priv'
      OR EXISTS (SELECT 1 FROM jsonb_each(public.dr_program_roster('DR-zzz')) AS e(slug, v)
@@ -461,10 +510,10 @@ BEGIN
     RAISE EXCEPTION 'PUB frozen aggregates are not the live ones';
   END IF;
   -- the live redshift_auto disagreeing with the in-snapshot anchor is counted
-  IF (r.counts->>'redshift_auto_mismatch')::int <> (
+  IF ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch')::int <> (
        SELECT count(*) FROM dr_objects d WHERE d.tag = 'DR-zzz'
          AND d.redshift_auto IS DISTINCT FROM (SELECT s.redshift_auto FROM spectra s WHERE s.id = d.z_source_spectrum_id)) THEN
-    RAISE EXCEPTION 'redshift_auto_mismatch count wrong: %', r.counts->>'redshift_auto_mismatch';
+    RAISE EXCEPTION 'redshift_auto_mismatch count wrong: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch';
   END IF;
 
   -- line fits: PUB fresh, MIX stale both ways, revoked spectrum's fit absent
@@ -621,8 +670,8 @@ BEGIN
   END IF;
   IF (rf.counts->'by_component'->'nircam/zzz_drf'->>'files')::int <> 8
      OR (rf.counts->'by_component'->'nircam/zzz_drf'->>'mosaics')::int <> 2
-     OR (r.counts->'by_component'->'nirspec') ? 'mosaics' THEN
-    RAISE EXCEPTION 'by_component should count 8 files and 2 mosaics for the field, and no mosaics key off nircam: %', r.counts->'by_component';
+     OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'by_component'->'nirspec') ? 'mosaics' THEN
+    RAISE EXCEPTION 'by_component should count 8 files and 2 mosaics for the field, and no mosaics key off nircam: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->'by_component';
   END IF;
   -- P(z) sidecars are key-only products the layout cannot archive: never members (D-P4-5)
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz' AND component LIKE 'photometry/%';
@@ -632,9 +681,9 @@ BEGIN
   END IF;
 
   -- counts + event
-  IF (r.counts->>'manifest')::int <> (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-zzz')
-     OR (r.counts->>'spectra')::int <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
-    RAISE EXCEPTION 'counts do not match the rows: %', r.counts;
+  IF ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'manifest')::int <> (SELECT count(*) FROM dr_manifest WHERE tag = 'DR-zzz')
+     OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'spectra')::int <> (SELECT count(*) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
+    RAISE EXCEPTION 'counts do not match the rows: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
   END IF;
   SELECT count(*) INTO n FROM deploy_events WHERE action = 'freeze' AND metadata->>'dr_tag' IN ('DR-zzz', 'DR-zzz-f');
   IF n <> 2 THEN RAISE EXCEPTION 'expected one freeze event per release, got %', n; END IF;
@@ -660,7 +709,7 @@ BEGIN
   SELECT counts INTO after FROM dr_releases WHERE tag = 'DR-zzz';
   IF before <> after THEN RAISE EXCEPTION 're-freeze changed the counts: % -> %', before, after; END IF;
   SELECT count(*) INTO n FROM dr_manifest WHERE tag = 'DR-zzz';
-  IF n <> (after->>'manifest')::int THEN RAISE EXCEPTION 're-freeze left duplicates'; END IF;
+  IF n <> (SELECT (t.counts->>'manifest')::int FROM dr_release_totals t WHERE t.tag = 'DR-zzz') THEN RAISE EXCEPTION 're-freeze left duplicates'; END IF;
 
   -- a failing freeze: make the parse step raise by pointing the row at a
   -- component that no longer validates, then run the job directly.

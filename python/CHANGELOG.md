@@ -84,6 +84,14 @@ pip install campfire-jwst==X.Y.Z
   instrument ("NIRCam: unchanged"), and the release records which instruments
   changed.
 
+- `campfire dr status` shows what a freeze held over every program
+  (admins) beside the release's public numbers. The numbers a release
+  carries publicly (`campfire dr list`, `/api/v1/dr`) now count its public
+  programs only; they used to cover proprietary ones too. A release whose
+  files are archived and not yet exported reads `copying`, and can no longer
+  be re-frozen out from under its archive; `campfire dr snapshot` replaces a
+  snapshot left over from an earlier freeze of the tag.
+
 - A spectroscopy release's `programs`, `observations`, `pointings` and
   `shutters` tables are the records frozen with it: editing a program or
   re-deploying shutters after the freeze no longer changes what the bundle or
