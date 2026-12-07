@@ -223,6 +223,36 @@ class FakeZenodo:
                 rows = [d for d in self.depositions.values()
                         if not want or (want == 'draft') != d['submitted']]
                 return 200, [self._view(d) for d in sorted(rows, key=lambda d: -d['id'])]
+        # a published record joins a community by a request its curators accept (as the real site does)
+        m = re.fullmatch(r'/api/records/(\d+)/(communities|requests)', path)
+        if m:
+            dep = self.depositions.get(int(m.group(1)))
+            if dep is None or not dep['submitted']:
+                return 404, {'status': 404, 'message': 'Not found'}
+            asked = [c.get('identifier') for c in (dep['metadata'].get('communities') or [])]
+            joined = dep.setdefault('joined', [])
+            waiting = [c for c in asked + dep.setdefault('requested', []) if c not in joined]
+            if m.group(2) == 'communities' and method == 'GET':
+                return 200, {'hits': {'hits': [{'slug': c, 'id': c} for c in joined], 'total': len(joined)}}
+            if m.group(2) == 'requests' and method == 'GET':
+                hits = [{'id': f"req-{dep['id']}-{c}", 'type': 'community-inclusion', 'is_open': True, 'status': 'submitted',
+                         'links': {'actions': {'accept': 'x', 'decline': 'x', 'cancel': 'x'}}} for c in waiting]
+                return 200, {'hits': {'hits': hits, 'total': len(hits)}}
+            if m.group(2) == 'communities' and method == 'POST':
+                want = [c.get('id') for c in (jbody().get('communities') or [])]
+                if any(c in waiting for c in want):
+                    return 400, {'errors': [{'community_id': want[0],
+                                             'message': 'There is already an open inclusion request for this community.'}]}
+                dep['requested'] += [c for c in want if c not in joined]
+                return 200, {'processed': [{'community_id': c} for c in want]}
+        m = re.fullmatch(r'/api/requests/req-(\d+)-(.+)/actions/accept', path)
+        if m and method == 'POST':
+            dep = self.depositions.get(int(m.group(1)))
+            if dep is None:
+                return 404, {'status': 404, 'message': 'Not found'}
+            if m.group(2) not in dep.setdefault('joined', []):
+                dep['joined'].append(m.group(2))
+            return 200, {'id': f"req-{m.group(1)}-{m.group(2)}", 'status': 'accepted'}
         m = re.fullmatch(r'/api/files/([0-9a-f-]+)/(.+)', path)
         if m and method == 'PUT':
             dep = self.depositions.get(self.buckets.get(m.group(1), -1))

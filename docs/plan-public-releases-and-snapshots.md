@@ -24,8 +24,7 @@ read when the bundle is built, not at the freeze.
 1. *Freeze what is still read at bundle time:* **done.** `dr_programs`, `dr_observations`
    (with their pointings) and `dr_shutters` are written by the freeze; the bundle's tables and
    the snapshot (which gains a `shutters` table) are built from them.
-2. *Publishing as a resumable sequence tied to one DOI:* **built, except the run on the real
-   sandbox.** `campfire dr publish` (`python/campfire/dr_deposit.py`, `zenodo.py`; record in
+2. *Publishing as a resumable sequence tied to one DOI:* **built and run on the sandbox.** `campfire dr publish` (`python/campfire/dr_deposit.py`, `zenodo.py`; record in
    `dr_deposits` / `dr_deposit_series`; gate in `dr_publish`): reserve the DOI, build the
    bundle once with the DOI and the planned date, record the checks, deposit and publish the
    record, activate. A re-run goes on from the first step not done; the draft and the DOI are
@@ -35,39 +34,23 @@ read when the bundle is built, not at the freeze.
    for Zenodo (`scripts/dr_rehearsal/fake_zenodo.py`), also end to end on the local stack
    (`rehearse.py run --deposit`: each publication interrupted and resumed).
 
-   **To verify on sandbox.zenodo.org** (the client was written from the public API
-   documentation; these are the points the documentation leaves open, in the order a run
-   meets them):
-   - `POST /api/deposit/depositions` with `{"metadata": {"title", "upload_type",
-     "prereserve_doi": true}}` is accepted for a draft (else the client falls back to an empty
-     draft and then sets the title) and the answer carries `metadata.prereserve_doi.doi`
-     (10.5072/zenodo.N) and `conceptrecid`.
-   - `GET /api/deposit/depositions?status=draft&sort=mostrecent&size=100` lists this
-     account's drafts with their `title` (how a draft whose answer was lost is found again).
-   - `PUT <links.bucket>/<name>` answers with `checksum` as `md5:<hex>`, and
-     `GET .../depositions/<id>/files` lists `filename`, `checksum` (bare md5 hex) and `id`.
-   - The metadata as sent is accepted: `communities: [{"identifier": "campfire"}]` (does the
-     record appear in the community at once for its owner, or as a request to accept?),
-     `related_identifiers` with relations `isDocumentedBy`, `isSupplementedBy` (scheme `url`)
-     and `isPartOf` (scheme `doi`, the umbrella's concept DOI), `creators` with `orcid` and
-     `affiliation`, `license: "cc-by-4.0"`, `version`, `notes` with HTML line breaks.
-   - `POST .../actions/publish` answers with `submitted: true`, `state: "done"`, `doi`,
-     `conceptdoi` and `links.record_html` (the client reads the deposition again if not; the
-     concept DOI falls back to `<prefix>/zenodo.<conceptrecid>`).
-   - `POST .../actions/newversion` on the series' latest record answers with
-     `links.latest_draft`; the new draft carries the previous version's files (the client
-     deletes what does not belong and uploads the rest) and a new reserved DOI; asked twice it
-     gives the same draft.
-   - `POST .../actions/edit`, `PUT` metadata, `POST .../actions/publish` changes the metadata
-     of a published record (stage 8.3 uses it to mark a withdrawn release).
-   - The record page (`links.record_html`) answers 200 with no credential right after
-     publication (the activation step asks it; on the real site it also asks
-     `https://doi.org/<doi>`, which may take minutes to register).
-   - Deleting a draft (`DELETE .../depositions/<id>`) for `dr deposit discard`.
-   Rehearsal on the sandbox, with the token injected for the one command:
-   `campfire dr deposit umbrella --sandbox --local`, then
-   `campfire dr publish <tag> --sandbox --local` on a locally rehearsed seed release put back
-   to `ready` (`rehearse.py run`, then the release's state and DOI reset).
+   **Run on sandbox.zenodo.org, 2026-12-06** (`rehearse.py sandbox`, token injected by
+   `op run`): an umbrella record, then `a2744-v0.1` and `a2744-v0.2` as two versions of one
+   series, each stopped after the reservation once and resumed onto the same draft. What the
+   run showed that the documentation does not say, now handled and tested:
+   - A sandbox draft reports its reserved DOI as `10.5281/zenodo.<id>` and is published as
+     `10.5072/zenodo.<id>`. The client gives a sandbox draft's DOI with the sandbox prefix,
+     and the deposit compares it with the published one.
+   - Naming a community in the metadata opens an inclusion request; the record is not in the
+     community until it is accepted. After publishing, the client accepts the request when
+     the account may curate the community (`Zenodo.ensure_in_community`), and says so when
+     it may not. Accepting one version brought the series in.
+   - The rest held as written: draft creation with a title, uploads and md5s, the metadata
+     (related identifiers, license, version, notes), `newversion` with a new reserved DOI
+     and the concept DOI shared, the record page public at once.
+   Not exercised on the sandbox: `actions/edit` on a published record (stage 8.3), deleting
+   a draft (`dr deposit discard`), a spectroscopy release, and the real site, where
+   activation also waits for `https://doi.org/<doi>` to resolve.
 3. *Retirement and withdrawal:* the guideline as a warning (a year old, or two newer versions
    of the collection); count the files a snapshot still points at; allow spectroscopy
    retirement; a public withdrawal page (reason, what is affected, replacement) in place of a

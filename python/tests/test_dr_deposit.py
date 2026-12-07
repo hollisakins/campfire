@@ -430,3 +430,38 @@ def test_the_token_is_read_from_the_environment_and_never_shown(z, monkeypatch):
     # an answer that is an error says what Zenodo said
     with pytest.raises(zn.ZenodoError, match='Missing data for required field'):
         client.publish(dep['id'])
+
+
+def test_a_sandbox_draft_reports_the_doi_it_will_be_published_under():
+    """The sandbox reserves 10.5281/zenodo.<id> on a draft and publishes
+    10.5072/zenodo.<id> (seen on sandbox.zenodo.org, 2026-12)."""
+    from campfire import zenodo as zn
+    draft = {'id': 656035, 'submitted': False, 'links': {'html': 'https://sandbox.zenodo.org/deposit/656035'},
+             'metadata': {'prereserve_doi': {'doi': '10.5281/zenodo.656035', 'recid': 656035}}}
+    assert zn.reserved_doi(draft) == '10.5072/zenodo.656035'
+    # the real site's draft keeps its prefix
+    real = {**draft, 'links': {'html': 'https://zenodo.org/deposit/656035'}}
+    assert zn.reserved_doi(real) == '10.5281/zenodo.656035'
+    # a published record is known by the DOI it has, whatever it reserved
+    done = {**draft, 'submitted': True, 'doi': '10.5072/zenodo.656035'}
+    assert zn.reserved_doi(done) == '10.5072/zenodo.656035'
+
+
+def test_a_published_record_joins_its_community_by_an_accepted_request():
+    """Zenodo opens an inclusion request for a record whose metadata names a
+    community (seen on the sandbox); the owner's account accepts it."""
+    with fake_zenodo.FakeZenodo() as server:
+        client = zn.Zenodo(TOKEN, sandbox=True, api=server.api)
+        dep = client.create_draft('a record')
+        rid = zn.deposition_id(dep)
+        client.upload(dep['links']['bucket'], 'README.md', b'x')
+        client.set_metadata(rid, {'title': 'a record', 'upload_type': 'dataset', 'description': 'd',
+                                  'creators': [{'name': 'A'}], 'communities': [{'identifier': 'campfire'}]})
+        client.publish(rid)
+        # named in the metadata, yet not a member: a request waits
+        assert server.depositions[int(rid)].get('joined', []) == []
+        assert client.ensure_in_community(rid, 'campfire') == 'accepted'
+        assert server.depositions[int(rid)]['joined'] == ['campfire']
+        assert client.ensure_in_community(rid, 'campfire') == 'member'      # again: nothing to do
+        # a community the metadata did not name: the request is made, then accepted
+        assert client.ensure_in_community(rid, 'other') == 'accepted'

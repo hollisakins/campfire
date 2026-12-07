@@ -245,6 +245,51 @@ class Zenodo:
         return self._request('POST', self._dep(deposition_id) + '/actions/publish',
                              what=f'publish {deposition_id}', retry=False, expect=(202, 201, 200))
 
+    def ensure_in_community(self, record_id: str | int, community: str) -> str:
+        """Put a published record in a community; returns ``member``,
+        ``accepted`` or ``pending``.
+
+        Zenodo does not add a record whose metadata names a community: it
+        opens an inclusion request (seen on the sandbox, 2026-12; the legacy
+        deposit documentation does not say so). The request is accepted here
+        when this account may curate the community (its owner does), and left
+        for the community's curators otherwise. Safe to call again."""
+        base = f"{self.api}/records/{record_id}"
+        got = self._request('GET', f"{base}/communities", what=f'communities of {record_id}', retry=True, expect=(200,))
+        if any(c.get('slug') == community or c.get('id') == community
+               for c in ((got or {}).get('hits') or {}).get('hits', [])):
+            return 'member'
+
+        def open_request():
+            reqs = self._request('GET', f"{base}/requests", what=f'requests of {record_id}', retry=True, expect=(200,))
+            for q in ((reqs or {}).get('hits') or {}).get('hits', []):
+                if q.get('type') == 'community-inclusion' and q.get('is_open'):
+                    return q
+            return None
+
+        request = open_request()
+        if request is None:
+            # creates the request (or adds the record outright for a curator); asking twice is refused, not doubled
+            try:
+                self._request('POST', f"{base}/communities", what=f'add {record_id} to {community}', retry=False,
+                              json={'communities': [{'id': community}]}, expect=(200, 201, 202))
+            except ZenodoError as e:
+                if 'already' not in str(e).lower():
+                    raise
+            got = self._request('GET', f"{base}/communities", what=f'communities of {record_id}', retry=True,
+                                expect=(200,))
+            if any(c.get('slug') == community for c in ((got or {}).get('hits') or {}).get('hits', [])):
+                return 'accepted'
+            request = open_request()
+        if request is None or 'accept' not in ((request.get('links') or {}).get('actions') or {}):
+            return 'pending'
+        try:
+            self._request('POST', f"{self.api}/requests/{request['id']}/actions/accept",
+                          what=f'accept {record_id} into {community}', retry=False, json={}, expect=(200, 201, 202))
+        except ZenodoError:
+            return 'pending'
+        return 'accepted'
+
     def discard_draft(self, deposition_id: str | int) -> None:
         """Delete an unpublished draft (its reserved DOI is given up)."""
         try:
@@ -272,13 +317,30 @@ def deposition_id(dep: dict) -> str:
     return str(dep.get('id') or dep.get('record_id') or '')
 
 
+def _on_sandbox(dep: dict) -> bool:
+    """Whether an answer came from the sandbox site (its links say so)."""
+    return any('sandbox.zenodo.org' in str(v) for v in (dep.get('links') or {}).values())
+
+
 def reserved_doi(dep: dict) -> Optional[str]:
-    """The DOI a draft will have (``metadata.prereserve_doi.doi``), or the
-    DOI of a published record."""
+    """The DOI of a published record, or the one a draft will have
+    (``metadata.prereserve_doi.doi``).
+
+    The sandbox reports a draft's reserved DOI with the real site's prefix
+    (``10.5281/zenodo.<id>``) and then publishes the record as
+    ``10.5072/zenodo.<id>`` (seen 2026-12: the documentation does not say
+    so). A sandbox draft's DOI is therefore given with the sandbox prefix,
+    which is what the record gets; the deposit compares the two again when
+    the record is published."""
     meta = dep.get('metadata') or {}
+    if dep.get('submitted') and dep.get('doi'):
+        return str(dep['doi'])
     pre = meta.get('prereserve_doi')
     if isinstance(pre, dict) and pre.get('doi'):
-        return str(pre['doi'])
+        doi = str(pre['doi'])
+        if _on_sandbox(dep) and doi.startswith('10.5281/zenodo.'):
+            return SANDBOX_DOI_PREFIX + doi[len('10.5281/'):]
+        return doi
     return dep.get('doi') or meta.get('doi') or None
 
 

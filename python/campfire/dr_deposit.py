@@ -529,7 +529,25 @@ def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, 
         d = record(client, tag, step='record_published', concept_doi=zn.concept_doi(dep),
                    concept_recid=zn.concept_recid(dep), record_url=zn.record_url(dep, sandbox=zenodo.sandbox))
         log(f"  DOI record published: {d.get('record_url')}")
+    _join_community(zenodo, d['deposition_id'], community, log)
     return d
+
+
+def _join_community(zenodo: zn.Zenodo, record_id, community: Optional[str], log: Callable[[str], None]) -> None:
+    """A published record joins its community by a request, accepted here
+    when the account may. Not part of what makes a release published: a
+    record still waiting is said, and a later run tries again."""
+    if not community:
+        return
+    try:
+        state = zenodo.ensure_in_community(record_id, community)
+    except zn.ZenodoError as e:
+        log(f"  (the record is not in the community {community} yet: {str(e)[:160]})")
+        return
+    if state == 'pending':
+        log(f"  (the record waits to be accepted into the community {community}: a curator accepts it on Zenodo)")
+    elif state == 'accepted':
+        log(f"  in the community {community}")
 
 
 # -- 5. activate ---------------------------------------------------------------
@@ -706,6 +724,7 @@ def create_umbrella(client, zenodo: zn.Zenodo, *, community: str = COMMUNITY, au
             dep = zenodo.get(dep_id)
     if not zn.is_published(dep):
         raise DepositError(f"Zenodo did not publish the umbrella record {dep_id}")
+    _join_community(zenodo, dep_id, community, log)
     return _rpc(client, 'dr_deposit_series_set', {
         'p_collection': UMBRELLA, 'p_sandbox': zenodo.sandbox,
         'p_patch': {'concept_doi': zn.concept_doi(dep), 'concept_recid': zn.concept_recid(dep),
