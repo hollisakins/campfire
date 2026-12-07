@@ -21,7 +21,11 @@ object, and survives on any object that keeps another member).
 
 Files are matched on the live registry, not on the catalog rows, so an
 interrupted prune heals on the next deploy: the plan finds what is still
-registered for spectra / sources outside the summary.
+registered for spectra / sources outside the summary. The same makes it safe
+to leave files behind: a catalog-only deploy (``--supabase-only``) prunes rows
+but touches no bucket, and a file a data release has frozen and not archived
+yet (``retain_required_hashes``) is never deleted; the next full deploy after
+the release's byte pass removes both.
 
 Nothing is pruned when the deploy is narrowed (``--source-ids``), and a plan
 that would drop a large share of the observation's targets is refused as a
@@ -152,7 +156,7 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     prune_sources = {_source_of(t['target_id'], obs_name) for t in plan.targets} - {None}
     types = SPECTRUM_PRODUCTS + EXPOSURE_PRODUCTS
     registered = _paged(lambda lo, hi: sb.table('storage_objects')
-                        .select('id, storage_key, backend, bucket, product_type')
+                        .select('id, storage_key, backend, bucket, product_type, content_hash')
                         .eq('observation', obs_name).eq('root', 'live')
                         .in_('product_type', list(types)).order('id').range(lo, hi))
     for r in registered:
@@ -175,11 +179,33 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     return plan
 
 
-def apply_prune(sb, config: dict, obs_name: str, plan: PrunePlan, check=lambda step: None) -> dict:
-    """Delete what *plan* names: catalog rows first, then files. Returns counts."""
+def releasable_files(sb, files: list[dict]) -> tuple[list[dict], int]:
+    """The files no data release still needs, and how many were held back.
+
+    A file whose hash a frozen, not-yet-archived release needs stays (the byte
+    pass reads it from its live row). If the server cannot say, every file stays.
+    """
+    if not files:
+        return [], 0
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(sb, [r['content_hash'] for r in files if r.get('content_hash')])
+    except Exception:  # noqa: BLE001 - deleting is never worth stranding a release
+        return [], len(files)
+    free = [r for r in files if r.get('content_hash') not in needed]
+    return free, len(files) - len(free)
+
+
+def apply_prune(sb, config: dict, obs_name: str, plan: PrunePlan, *, delete_files: bool = True,
+                check=lambda step: None) -> dict:
+    """Delete what *plan* names: catalog rows first, then files. Returns counts.
+
+    ``delete_files=False`` (a catalog-only deploy) leaves every file; files a
+    data release still needs are always left (``files_held``).
+    """
     from campfire.deploy.remove import delete_registered_objects
 
-    counts = {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0}
+    counts = {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0, 'files_held': 0}
     if plan.refused or plan.empty:
         return counts
     ids = [r['id'] for r in plan.spectra]
@@ -196,6 +222,8 @@ def apply_prune(sb, config: dict, obs_name: str, plan: PrunePlan, check=lambda s
         check('prune targets')
         sb.table('targets').delete().in_('target_id', tids[i:i + BATCH]).execute()
     counts['targets'] = len(tids)
-    if plan.files:
-        counts['files'] = delete_registered_objects(sb, config, obs_name, plan.files, check=check)
+    if plan.files and delete_files:
+        free, counts['files_held'] = releasable_files(sb, plan.files)
+        if free:
+            counts['files'] = delete_registered_objects(sb, config, obs_name, free, check=check)
     return counts

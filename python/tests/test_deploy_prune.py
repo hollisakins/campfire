@@ -31,13 +31,21 @@ class FakeQuery:
 
 
 class FakeSB:
-    def __init__(self, **tables):
+    def __init__(self, needed=(), rpc_fails=False, **tables):
         self.db = {'targets': [], 'spectra': [], 'comments': [], 'flag_audit_log': [],
                    'storage_objects': [], 'spectrum_exposures': [], '_log': []}
         self.db.update(tables)
+        self.needed, self.rpc_fails = set(needed), rpc_fails
 
     def table(self, name):
         return FakeQuery(self.db, name)
+
+    def rpc(self, name, params):
+        assert name == 'retain_required_hashes'
+        if self.rpc_fails:
+            raise RuntimeError('boom')
+        data = [h for h in params['p_hashes'] if h in self.needed]
+        return type('Q', (), {'execute': lambda self: type('R', (), {'data': data})()})()
 
 
 def _t(i, src):
@@ -52,7 +60,8 @@ def _s(i, src, grating='PRISM', filt='CLEAR', dq=0):
 
 def _f(i, key, ptype):
     return {'id': i, 'storage_key': f'data/products/nirspec/{OBS}/{key}', 'backend': 'osn',
-            'bucket': 'data', 'product_type': ptype, 'observation': OBS, 'root': 'live'}
+            'bucket': 'data', 'product_type': ptype, 'observation': OBS, 'root': 'live',
+            'content_hash': f'sha256:{key}'}
 
 
 def _files(src, grating='prism', filt='clear', start=0):
@@ -102,15 +111,20 @@ def test_a_dropped_target_is_pruned_with_its_spectra_files_and_grid_rows():
     assert plan.kept == [] and not plan.refused
 
 
-def test_apply_deletes_catalog_rows_then_files(monkeypatch):
-    sb = _sb_two_sources()
-    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+def _capture_deletes(monkeypatch):
     deleted = []
     import campfire.deploy.remove as rm
     monkeypatch.setattr(rm, 'delete_registered_objects',
                         lambda sb_, cfg, obs, rows, check=None: deleted.extend(rows) or len(rows))
+    return deleted
+
+
+def test_apply_deletes_catalog_rows_then_files(monkeypatch):
+    sb = _sb_two_sources()
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    deleted = _capture_deletes(monkeypatch)
     counts = pr.apply_prune(sb, {}, OBS, plan)
-    assert counts == {'targets': 1, 'spectra': 1, 'files': 5, 'grid': 1}
+    assert counts == {'targets': 1, 'spectra': 1, 'files': 5, 'grid': 1, 'files_held': 0}
     # spectra go before their targets (plain FK), files last
     assert [t for t, _n in sb.db['_log']] == ['spectra', 'spectrum_exposures', 'targets']
     assert [t['target_id'] for t in sb.db['targets']] == [f'{OBS}_100']
@@ -163,7 +177,8 @@ def test_a_summary_that_drops_most_targets_is_refused():
     plan = pr.plan_prune(sb, OBS, *_records(*[(s, 'PRISM', 'CLEAR') for s in srcs[:20]]))
     assert plan.refused and 'drops 10 of 30' in plan.refused
     assert plan.empty
-    assert pr.apply_prune(sb, {}, OBS, plan) == {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0}
+    assert pr.apply_prune(sb, {}, OBS, plan) == {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0,
+                                                 'files_held': 0}
 
 
 def test_a_handful_is_always_allowed():
@@ -203,8 +218,47 @@ def test_plan_renders_the_prune_line():
     from campfire.deploy.deploy_plan import NirspecDeployPlan, render_nirspec_plan
     sb = _sb_two_sources()
     plan = NirspecDeployPlan(obs_name=OBS, field='goods-s', program_slug='dd6541',
-                             targets=[], spectra=[], file_groups=[], supabase_only=True)
+                             targets=[], spectra=[], file_groups=[])
     plan.prune = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
     text = render_nirspec_plan(plan, dry_run=True)
     assert 'Pruned (not in this reduction)' in text
     assert '1 targets, 1 spectra; deletes 5 files, 1 grid rows' in text
+
+
+def test_files_a_release_still_needs_are_left(monkeypatch):
+    held = f'sha256:{OBS}_prism_clear_125699_spec.fits'
+    sb = _sb_two_sources(needed={held})
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    deleted = _capture_deletes(monkeypatch)
+    counts = pr.apply_prune(sb, {}, OBS, plan)
+    assert counts['files'] == 4 and counts['files_held'] == 1
+    assert f'{OBS}_prism_clear_125699_spec.fits' not in _keys(deleted)
+    # the catalog rows still go: a release snapshots rows, not live bytes
+    assert counts['targets'] == 1 and counts['spectra'] == 1
+
+
+def test_unknown_release_state_deletes_no_files(monkeypatch):
+    sb = _sb_two_sources(rpc_fails=True)
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    deleted = _capture_deletes(monkeypatch)
+    counts = pr.apply_prune(sb, {}, OBS, plan)
+    assert deleted == [] and counts['files'] == 0 and counts['files_held'] == 5
+
+
+def test_catalog_only_prune_touches_no_files(monkeypatch):
+    sb = _sb_two_sources()
+    plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
+    deleted = _capture_deletes(monkeypatch)
+    counts = pr.apply_prune(sb, {}, OBS, plan, delete_files=False)
+    assert deleted == [] and counts['files'] == 0 and counts['targets'] == 1
+    # the files left behind are found by the next full deploy
+    assert len(pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR'))).files) == 5
+
+
+def test_catalog_only_plan_says_files_are_left():
+    from campfire.deploy.deploy_plan import NirspecDeployPlan, render_nirspec_plan
+    plan = NirspecDeployPlan(obs_name=OBS, field='goods-s', program_slug='dd6541',
+                             targets=[], spectra=[], file_groups=[], supabase_only=True)
+    plan.prune = pr.plan_prune(_sb_two_sources(), OBS, *_records((100, 'PRISM', 'CLEAR')))
+    text = render_nirspec_plan(plan, dry_run=True)
+    assert '5 files left (--supabase-only)' in text and 'deletes 5 files' not in text

@@ -912,21 +912,27 @@ def _execute_nirspec_plan(
     if plan.lines_paths:
         publish_line_fits(sb, obs_name, plan.lines_paths, program_slug=plan.program_slug)
 
-    recompute_target_aggregates(sb, [t['object_id'] for t in plan.targets])
-
     # Prune what this reduction no longer has (deploy/prune.py). Re-planned here,
     # under the lease and after the new catalog landed, so it acts on what the
     # database holds now rather than on the pre-prompt read.
     if plan.prune is not None:
         from campfire.deploy.prune import apply_prune, plan_prune
         prune_plan = plan_prune(sb, obs_name, plan.targets, plan.spectra)
-        pruned = apply_prune(sb, config, obs_name, prune_plan)
+        pruned = apply_prune(sb, config, obs_name, prune_plan,
+                             delete_files=not plan.supabase_only)
         if any(pruned.values()):
             print(f"  pruned (not in this reduction): {pruned['targets']:,} targets, "
                   f"{pruned['spectra']:,} spectra, {pruned['files']:,} files, "
                   f"{pruned['grid']:,} grid rows")
+        if pruned['files_held']:
+            print(f"  {pruned['files_held']:,} pruned file(s) left in place: a data release still "
+                  f"needs them (or its state could not be read); a later deploy removes them")
         if prune_plan.refused:
             print(f"  ! prune refused: {prune_plan.refused}")
+
+    # After the prune: a surviving target that lost a grating must not keep the
+    # max S/N / exposure time of the deleted spectrum.
+    recompute_target_aggregates(sb, [t['object_id'] for t in plan.targets])
 
     parts = []
     if plan.pointings is not None:

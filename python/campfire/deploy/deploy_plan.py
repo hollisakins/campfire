@@ -246,11 +246,13 @@ def render_nirspec_plan(plan: NirspecDeployPlan, *, dry_run: bool) -> str:
     pr = plan.prune
     if pr is not None and not pr.refused and not pr.empty:
         note = f"{len(pr.targets):,} targets, {len(pr.spectra):,} spectra"
-        extra = [f"{len(pr.files):,} files"] if pr.files else []
+        extra = [f"{len(pr.files):,} files"] if pr.files and not plan.supabase_only else []
         if pr.grid_ids:
             extra.append(f"{len(pr.grid_ids):,} grid rows")
         if extra:
             note += f"; deletes {', '.join(extra)}"
+        if pr.files and plan.supabase_only:
+            note += f"; {len(pr.files):,} files left (--supabase-only)"
         rows.append(("Pruned (not in this reduction)", f"{len(pr.targets) + len(pr.spectra):,}", note))
     if plan.n_line_fits:
         rows.append(("Line fits", f"{plan.n_line_fits:,}", "inspected-redshift fits only"))

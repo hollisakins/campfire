@@ -25,7 +25,9 @@ pip install campfire-jwst==X.Y.Z
   lists the pruned rows. A target or spectrum carrying comments, DQ flags or
   flag history is kept, with a warning. Nothing is pruned with
   `--source-ids`, and a summary that drops more than 20% of an observation's
-  targets is refused as likely truncated.
+  targets is refused as likely truncated. `--supabase-only` prunes catalog
+  rows but no files, and a file a data release still needs is left until a
+  later deploy.
 - A re-reduction deployed under a new observation name (a rename or split,
   before `deploy rename-migrate`) no longer fails with
   `idx_storage_objects_product_exposure_active` while the old observation is
