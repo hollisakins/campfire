@@ -494,7 +494,7 @@ def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, 
             try:
                 if preview:
                     zenodo.set_default_preview(d['deposition_id'], preview)
-            except zn.ZenodoError as e:      # how the page looks, not what the record holds: never stops a deposit
+            except Exception as e:  # noqa: BLE001 - how the page looks, not what the record holds: never stops a deposit
                 log(f"    (the record's preview was not set to {preview}: {e})")
         d = record(client, tag, step='deposited')
     if not d.get('record_published_at'):

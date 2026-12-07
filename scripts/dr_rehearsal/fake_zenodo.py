@@ -229,6 +229,9 @@ class FakeZenodo:
             dep = self.depositions.get(int(m.group(1)))
             if dep is None or dep['submitted']:
                 return 404, {'status': 404, 'message': 'The draft does not exist.'}
+            if 'inveniordm' not in str(headers.get('Accept') or ''):
+                # without the records API's media type the real site answers in the deposit API's shape (files: a list)
+                return 200, self._view(dep)
             if method == 'PUT':
                 options = (jbody().get('files') or {})
                 if options.get('default_preview') not in dep['files']:

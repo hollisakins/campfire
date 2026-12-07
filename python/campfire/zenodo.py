@@ -224,15 +224,17 @@ class Zenodo:
         405), so the draft is read and written back through the records API
         with its ``files`` options changed and nothing else. Idempotent."""
         url = f"{self.api}/records/{record_id}/draft"
-        draft = self._request('GET', url, what=f'read the draft {record_id}', retry=True)
-        if not isinstance(draft, dict):
-            raise ZenodoError(0, 'the draft did not come back as a record', what=f'read the draft {record_id}')
-        files = dict(draft.get('files') or {})
+        # Asked for by name: Zenodo otherwise answers in the deposit API's shape, which this call cannot write back.
+        rdm = {'Accept': 'application/vnd.inveniordm.v1+json'}
+        draft = self._request('GET', url, what=f'read the draft {record_id}', retry=True, headers=rdm)
+        files = draft.get('files') if isinstance(draft, dict) else None
+        if not isinstance(files, dict) or not isinstance(draft.get('metadata'), dict):
+            raise ZenodoError(0, 'the draft did not come back in the records API\'s shape', what=f'read the draft {record_id}')
         entries = files.get('entries')
-        names = list(entries) if isinstance(entries, dict) else [e.get('key') for e in entries or []]
+        names = list(entries) if isinstance(entries, dict) else [e.get('key') for e in entries or [] if isinstance(e, dict)]
         order = [name] + [n for n in (files.get('order') or names) if n and n != name]
         draft['files'] = {'enabled': True, 'default_preview': name, **({'order': order} if len(order) > 1 else {})}
-        self._request('PUT', url, what=f'set the preview of {record_id}', retry=True, json=draft)
+        self._request('PUT', url, what=f'set the preview of {record_id}', retry=True, json=draft, headers=rdm)
 
     def delete_file(self, deposition_id: str | int, file_id: str) -> None:
         """Remove one file of a draft (a new version starts with the previous
