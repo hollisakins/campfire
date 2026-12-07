@@ -224,6 +224,19 @@ class FakeZenodo:
                         if not want or (want == 'draft') != d['submitted']]
                 return 200, [self._view(d) for d in sorted(rows, key=lambda d: -d['id'])]
         # a published record joins a community by a request its curators accept (as the real site does)
+        m = re.fullmatch(r'/api/records/(\d+)/draft', path)      # the records API's view of a draft: its files options
+        if m:
+            dep = self.depositions.get(int(m.group(1)))
+            if dep is None or dep['submitted']:
+                return 404, {'status': 404, 'message': 'The draft does not exist.'}
+            if method == 'PUT':
+                options = (jbody().get('files') or {})
+                if options.get('default_preview') not in dep['files']:
+                    return 400, {'status': 400, 'message': 'The default preview must be a file of the draft.'}
+                dep['default_preview'], dep['order'] = options['default_preview'], list(options.get('order') or [])
+            return 200, {'id': str(dep['id']), 'metadata': {'title': dep['metadata'].get('title')},
+                         'files': {'enabled': True, 'default_preview': dep.get('default_preview'),
+                                   'order': dep.get('order') or [], 'entries': {n: {'key': n} for n in sorted(dep['files'])}}}
         m = re.fullmatch(r'/api/records/(\d+)/(communities|requests)', path)
         if m:
             dep = self.depositions.get(int(m.group(1)))
@@ -283,15 +296,6 @@ class FakeZenodo:
                 del self.depositions[dep['id']]
                 return 204, None
         if rest == '/files' and method == 'GET':
-            return 200, self._files_view(dep)
-        if rest == '/files' and method == 'PUT':      # the files' order; the first is the one the page previews
-            if dep['submitted']:
-                return 403, {'status': 403, 'message': 'The files of a published record cannot be changed.'}
-            by_id = {f['id']: f['filename'] for f in self._files_view(dep)}
-            asked = [by_id.get(str(x.get('id'))) for x in (jbody() or [])]
-            if None in asked or sorted(asked) != sorted(by_id.values()):
-                return 400, {'status': 400, 'message': 'The order must name every file once.'}
-            dep['order'] = asked
             return 200, self._files_view(dep)
         fm = re.fullmatch(r'/files/([0-9a-f]+)', rest)
         if fm and method == 'DELETE':

@@ -216,11 +216,23 @@ class Zenodo:
                             retry=True)
         return out if isinstance(out, list) else []
 
-    def sort_files(self, deposition_id: str | int, file_ids: list[str]) -> None:
-        """Put the draft's files in this order (idempotent). The first file
-        is the one the record's page previews."""
-        self._request('PUT', self._dep(deposition_id) + '/files', what=f'order the files of {deposition_id}',
-                      retry=True, json=[{'id': i} for i in file_ids])
+    def set_default_preview(self, record_id: str | int, name: str) -> None:
+        """Make *name* the file the record's page previews, and the first of
+        its files. A draft only (a published record's files are locked).
+
+        The deposit API has no call for this (its file-order call answers
+        405), so the draft is read and written back through the records API
+        with its ``files`` options changed and nothing else. Idempotent."""
+        url = f"{self.api}/records/{record_id}/draft"
+        draft = self._request('GET', url, what=f'read the draft {record_id}', retry=True)
+        if not isinstance(draft, dict):
+            raise ZenodoError(0, 'the draft did not come back as a record', what=f'read the draft {record_id}')
+        files = dict(draft.get('files') or {})
+        entries = files.get('entries')
+        names = list(entries) if isinstance(entries, dict) else [e.get('key') for e in entries or []]
+        order = [name] + [n for n in (files.get('order') or names) if n and n != name]
+        draft['files'] = {'enabled': True, 'default_preview': name, **({'order': order} if len(order) > 1 else {})}
+        self._request('PUT', url, what=f'set the preview of {record_id}', retry=True, json=draft)
 
     def delete_file(self, deposition_id: str | int, file_id: str) -> None:
         """Remove one file of a draft (a new version starts with the previous

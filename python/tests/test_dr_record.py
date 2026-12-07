@@ -391,6 +391,7 @@ def test_the_readme_is_the_file_the_record_previews(z):
     db = ReleaseDb('imaging-field')
     publish(db, z, None, review=False)
     record = z.published()[0]
+    assert record['default_preview'] == 'README.md'
     assert record['order'][0] == 'README.md' and sorted(record['order']) == sorted(record['files'])
     uploads = [p for m, p in z.requests if m == 'PUT' and '/api/files/' in p]
     assert uploads[0].endswith('/README.md')                  # and it goes up first
