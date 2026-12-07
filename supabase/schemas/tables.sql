@@ -1795,6 +1795,12 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     -- The thing a reader keeps, and what is deposited for a DOI. Rebuilt when
     -- the page, the docs or the authors change. NULL: not built.
     "bundle" "jsonb",
+    -- The DOI of every version of the release's collection (Zenodo's "concept
+    -- DOI"): shown as "all versions"; `doi` is this version's, the one cited.
+    "concept_doi" "text",
+    -- True while `doi` is a rehearsal DOI (a sandbox deposit, prefix
+    -- 10.5072): it does not resolve and is never shown or cited as a real one.
+    "doi_rehearsal" boolean DEFAULT false NOT NULL,
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'imaging'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),
@@ -2351,6 +2357,75 @@ CREATE TABLE IF NOT EXISTS "public"."dr_release_totals" (
 ALTER TABLE "public"."dr_release_totals" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_release_totals" IS 'The counts of a data release''s freeze over every frozen program, proprietary ones included: rows per table, files per product type and per component. Written by dr_freeze_job, cleared by a re-freeze and a purge. Admin-only; the release row''s own counts describe the public data.';
+
+-- dr_deposits: the publication of a data release as a sequence that can stop
+-- and resume on any machine and never ends with a second DOI. One row per
+-- release: the DOI record it is deposited as (provider zenodo), or the
+-- deliberate choice to publish without one (provider none), the checks the
+-- publish gate reads, and when each step finished. Written through the
+-- dr_deposit_* RPCs; admin-only (the release row carries the DOIs).
+CREATE TABLE IF NOT EXISTS "public"."dr_deposits" (
+    "tag" "text" NOT NULL,
+    "provider" "text" NOT NULL,
+    -- a rehearsal on sandbox.zenodo.org: its DOIs (10.5072) do not resolve
+    "sandbox" boolean DEFAULT false NOT NULL,
+    -- the version series the record belongs to: spectroscopy, imaging/<field>
+    "collection" "text" NOT NULL,
+    "deposition_id" "text",
+    "record_url" "text",
+    "doi" "text",
+    "concept_doi" "text",
+    "concept_recid" "text",
+    -- the bundle that carries the DOI and the date below: the one deposited,
+    -- and the one served after publication (never rebuilt once deposited)
+    "bundle_sha256" "text",
+    -- sha256 of the bundle's file list (tables/files.ecsv): the checksum of
+    -- every data file, held by the DOI record
+    "files_sha256" "text",
+    -- the publication date written into the bundle; dr_publish stamps it
+    "planned_published_at" timestamp with time zone NOT NULL,
+    -- {<check>: {"ok": bool, "detail": text}} recorded by dr_publish_checks_set
+    "checks" "jsonb",
+    "checks_passed" boolean,
+    "checks_bundle_sha256" "text",
+    "checked_at" timestamp with time zone,
+    "reserved_at" timestamp with time zone,
+    "built_at" timestamp with time zone,
+    "deposited_at" timestamp with time zone,
+    "record_published_at" timestamp with time zone,
+    "activated_at" timestamp with time zone,
+    "created_by" "uuid",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_deposits_pkey" PRIMARY KEY ("tag"),
+    CONSTRAINT "dr_deposits_provider_check" CHECK (("provider" = ANY (ARRAY['zenodo'::"text", 'none'::"text"])))
+);
+
+ALTER TABLE "public"."dr_deposits" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_deposits" IS 'How a data release is published: its DOI record (provider zenodo; sandbox marks a rehearsal) or the recorded choice to publish without one (provider none), the bundle that was deposited, the results of the publish checks, and when each step (reserved, built, deposited, record published, activated) finished, so the sequence resumes anywhere and never takes a second DOI. Written by the dr_deposit_* RPCs and dr_publish; admin-only.';
+
+-- dr_deposit_series: the version series of each collection on the DOI
+-- provider (Zenodo mints one "concept" DOI per series): spectroscopy,
+-- imaging/<field>, and the umbrella record every release is part of. The
+-- next version of a collection is made from the series' latest record.
+CREATE TABLE IF NOT EXISTS "public"."dr_deposit_series" (
+    "collection" "text" NOT NULL,
+    "sandbox" boolean DEFAULT false NOT NULL,
+    "provider" "text" DEFAULT 'zenodo'::"text" NOT NULL,
+    "concept_doi" "text",
+    "concept_recid" "text",
+    "latest_record_id" "text",
+    "latest_doi" "text",
+    "latest_tag" "text",
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_deposit_series_pkey" PRIMARY KEY ("collection", "sandbox"),
+    CONSTRAINT "dr_deposit_series_collection_check" CHECK (("collection" ~ '^(umbrella|spectroscopy|imaging/[A-Za-z0-9][A-Za-z0-9._-]*)$'::"text"))
+);
+
+ALTER TABLE "public"."dr_deposit_series" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_deposit_series" IS 'The version series of each release collection on the DOI provider: spectroscopy, imaging/<field>, and umbrella (the record every release is part of), per real / sandbox site, with the series'' concept DOI and its latest record. Admin-only.';
 
 
 
@@ -3804,6 +3879,16 @@ REVOKE ALL ON TABLE "public"."dr_release_totals" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_release_totals" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_release_totals" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_release_totals" TO "service_role";
+
+REVOKE ALL ON TABLE "public"."dr_deposits" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_deposits" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_deposits" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_deposits" TO "service_role";
+
+REVOKE ALL ON TABLE "public"."dr_deposit_series" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_deposit_series" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_deposit_series" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_deposit_series" TO "service_role";
 
 
 

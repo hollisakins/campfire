@@ -12993,6 +12993,11 @@ BEGIN
   IF r.state IN ('published', 'withdrawn', 'retired') THEN
     RAISE EXCEPTION 'release % is %; a published DR is never purged (withdraw hides it, bytes stay)', p_tag, r.state;
   END IF;
+  -- its DOI record is public: the release behind it is finished, not removed
+  IF EXISTS (SELECT 1 FROM dr_deposits d WHERE d.tag = p_tag AND d.record_published_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'the DOI record of % is published (%); finish its publication (`campfire dr publish %`), a published record is never deleted',
+      p_tag, (SELECT d.doi FROM dr_deposits d WHERE d.tag = p_tag), p_tag;
+  END IF;
   IF r.state = 'freezing' AND r.freeze_started_at > now() - interval '1 hour' THEN
     RAISE EXCEPTION 'release % is freezing (started %); wait for it to finish or fail', p_tag, r.freeze_started_at;
   END IF;
@@ -13025,6 +13030,7 @@ BEGIN
   DELETE FROM dr_filter_options   WHERE tag = p_tag;
   DELETE FROM dr_exports          WHERE tag = p_tag; GET DIAGNOSTICS n_exports = ROW_COUNT;
   DELETE FROM dr_release_totals   WHERE tag = p_tag;
+  DELETE FROM dr_deposits         WHERE tag = p_tag;
   PERFORM dr_index_drop_internal(p_tag);      -- its index schema goes with it
   DELETE FROM dr_releases         WHERE tag = p_tag;
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
@@ -14725,14 +14731,433 @@ GRANT EXECUTE ON FUNCTION public.retain_required_hashes(text[]) TO authenticated
 --       those members still lack archived bytes -- what `deploy remove` (and the
 --       grating-delete procedure) consult before deleting live rows and bytes.
 
-CREATE OR REPLACE FUNCTION public.dr_publish(p_tag text, p_doi text DEFAULT NULL, p_known_issues text DEFAULT NULL)
+-- ---------------------------------------------------------------------------
+-- Publishing as a resumable sequence tied to one DOI (dr_deposits).
+--   reserve   dr_deposit_begin, then dr_deposit_set(step reserved) with the
+--             draft's id and DOI: the release row gets the DOI
+--   build     the bundle is built with the DOI and the planned date inside;
+--             dr_deposit_set(step built) records its sha256
+--   check     dr_publish_checks_set records the gate's checks for that bundle
+--   deposit   the bundle is uploaded and the record published;
+--             dr_deposit_set(step deposited / record_published)
+--   activate  dr_publish (the gate reads this record)
+-- Every write names facts, not intentions, and an identity (the draft, the
+-- DOI) is written once: a re-run reads the record and goes on from the first
+-- step that is not done. `campfire dr publish` is the client.
+-- ---------------------------------------------------------------------------
+
+-- Start (or read) the publish record of a release. p_provider: zenodo, or
+-- none for a release published without a DOI. Returns the record with the
+-- collection's series and the umbrella record of the same site.
+CREATE OR REPLACE FUNCTION public.dr_deposit_begin(p_tag text, p_provider text, p_sandbox boolean DEFAULT false,
+                                                   p_planned_published_at timestamptz DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
   r dr_releases%ROWTYPE;
+  d dr_deposits%ROWTYPE;
+  v_collection text;
+  v_sandbox boolean := COALESCE(p_sandbox, false) AND p_provider = 'zenodo';
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_provider IS NULL OR p_provider NOT IN ('zenodo', 'none') THEN
+    RAISE EXCEPTION 'p_provider is zenodo or none';
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state NOT IN ('frozen', 'exporting', 'exported', 'copying', 'ready') THEN
+    RAISE EXCEPTION 'release % is %; its publication starts once it is frozen and before it is published', p_tag, r.state;
+  END IF;
+  v_collection := CASE r.scope WHEN 'nirspec' THEN 'spectroscopy' WHEN 'imaging' THEN 'imaging/' || r.field END;
+  IF v_collection IS NULL THEN
+    RAISE EXCEPTION 'release % has no scope (it predates the one-scope rule) and belongs to no collection', p_tag;
+  END IF;
+  -- One release of a collection is deposited at a time: the next version is
+  -- made from the series' latest PUBLISHED record, so a release that started
+  -- while another's record is still a draft would begin a second series.
+  IF p_provider = 'zenodo' AND EXISTS (
+       SELECT 1 FROM dr_deposits o
+        WHERE o.tag <> p_tag AND o.collection = v_collection AND o.sandbox = v_sandbox AND o.provider = 'zenodo'
+          AND o.deposition_id IS NOT NULL AND o.record_published_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM dr_deposits m WHERE m.tag = p_tag AND m.deposition_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'the % series is in the middle of the publication of %; finish it (`campfire dr publish`) or discard its record first',
+      v_collection,
+      (SELECT string_agg(o.tag, ', ') FROM dr_deposits o
+        WHERE o.tag <> p_tag AND o.collection = v_collection AND o.sandbox = v_sandbox AND o.provider = 'zenodo'
+          AND o.deposition_id IS NOT NULL AND o.record_published_at IS NULL);
+  END IF;
+  SELECT * INTO d FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
+  IF FOUND THEN
+    IF d.provider <> p_provider OR d.sandbox <> v_sandbox THEN
+      IF d.deposition_id IS NOT NULL OR d.doi IS NOT NULL THEN
+        RAISE EXCEPTION 'release % already has a % deposit (%); a release keeps one DOI. `campfire dr deposit discard %` drops an unpublished one first',
+          p_tag, CASE WHEN d.sandbox THEN 'sandbox' ELSE d.provider END, COALESCE(d.doi, d.deposition_id), p_tag;
+      END IF;
+      UPDATE dr_deposits SET provider = p_provider, sandbox = v_sandbox, updated_at = now() WHERE tag = p_tag
+      RETURNING * INTO d;
+    END IF;
+  ELSE
+    INSERT INTO dr_deposits (tag, provider, sandbox, collection, planned_published_at, created_by)
+    VALUES (p_tag, p_provider, v_sandbox, v_collection,
+            date_trunc('second', COALESCE(p_planned_published_at, now())), auth.uid())
+    RETURNING * INTO d;
+  END IF;
+  RETURN to_jsonb(d) || jsonb_build_object(
+    'series', (SELECT to_jsonb(x) FROM dr_deposit_series x WHERE x.collection = d.collection AND x.sandbox = d.sandbox),
+    'umbrella', (SELECT to_jsonb(x) FROM dr_deposit_series x WHERE x.collection = 'umbrella' AND x.sandbox = d.sandbox));
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_deposit_begin(text, text, boolean, timestamptz) IS 'Start, or read, the publish record of a data release (dr_deposits): provider zenodo (p_sandbox: a rehearsal) or none (published without a DOI). The provider of a record with a draft or a DOI is not changed. Returns the record with its collection''s version series and the umbrella record. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_deposit_begin(text, text, boolean, timestamptz) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_deposit_begin(text, text, boolean, timestamptz) TO authenticated, service_role;
+
+
+-- Record what a step of the publication established. p_patch keys:
+-- deposition_id, doi, concept_recid, concept_doi, record_url (written once:
+-- a different value is refused, never overwritten), bundle_sha256,
+-- files_sha256, planned_published_at (free until the bundle is deposited),
+-- and step: reserved | built | deposited | record_published.
+CREATE OR REPLACE FUNCTION public.dr_deposit_set(p_tag text, p_patch jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  d dr_deposits%ROWTYPE;
+  k text;
+  v_new text;
+  v_old text;
+  v_step text := p_patch->>'step';
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_patch IS NULL OR jsonb_typeof(p_patch) <> 'object' THEN
+    RAISE EXCEPTION 'p_patch must be an object';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key)
+             WHERE x.key NOT IN ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url',
+                                 'bundle_sha256', 'files_sha256', 'planned_published_at', 'step')) THEN
+    RAISE EXCEPTION 'unknown key in p_patch';
+  END IF;
+  IF v_step IS NOT NULL AND v_step NOT IN ('reserved', 'built', 'deposited', 'record_published') THEN
+    RAISE EXCEPTION 'unknown step %', v_step;
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  SELECT * INTO d FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'release % has no publish record (dr_deposit_begin)', p_tag; END IF;
+  IF d.activated_at IS NOT NULL THEN
+    RAISE EXCEPTION 'release % is published; its publish record is closed', p_tag;
+  END IF;
+
+  -- identities: written once
+  FOREACH k IN ARRAY ARRAY['deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url'] LOOP
+    v_new := NULLIF(btrim(p_patch->>k), '');
+    CONTINUE WHEN v_new IS NULL;
+    v_old := to_jsonb(d)->>k;
+    IF v_old IS NOT NULL AND v_old <> v_new THEN
+      RAISE EXCEPTION 'release % already has % % (not %); a release keeps one DOI record', p_tag, k, v_old, v_new;
+    END IF;
+  END LOOP;
+  -- provider none: no record of ours; a DOI minted elsewhere may be named
+  IF d.provider = 'none' AND (p_patch ?| ARRAY['deposition_id', 'concept_recid', 'record_url']
+                              OR v_step IN ('reserved', 'deposited', 'record_published')) THEN
+    RAISE EXCEPTION 'release % is published without a DOI record of its own (provider none)', p_tag;
+  END IF;
+  v_new := NULLIF(btrim(p_patch->>'doi'), '');
+  IF v_new IS NOT NULL THEN
+    IF v_new !~ '^10\.[0-9]{4,9}/\S+$' THEN
+      RAISE EXCEPTION 'not a DOI: % (expected 10.<registrant>/<suffix>)', v_new;
+    END IF;
+    IF d.provider = 'zenodo' AND d.sandbox <> (v_new LIKE '10.5072/%') THEN
+      RAISE EXCEPTION '% does not belong to a % deposit (a sandbox DOI has the prefix 10.5072)', v_new,
+        CASE WHEN d.sandbox THEN 'sandbox' ELSE 'real' END;
+    END IF;
+  END IF;
+  -- the deposited bundle and its date are fixed once it is deposited
+  IF d.deposited_at IS NOT NULL THEN
+    IF (p_patch ? 'bundle_sha256' AND p_patch->>'bundle_sha256' IS DISTINCT FROM d.bundle_sha256)
+       OR (p_patch ? 'files_sha256' AND p_patch->>'files_sha256' IS DISTINCT FROM d.files_sha256)
+       OR (p_patch ? 'planned_published_at'
+           AND date_trunc('second', (p_patch->>'planned_published_at')::timestamptz) <> d.planned_published_at) THEN
+      RAISE EXCEPTION 'the bundle of % is deposited (%); it is not replaced', p_tag, d.bundle_sha256;
+    END IF;
+  END IF;
+  FOREACH k IN ARRAY ARRAY['bundle_sha256', 'files_sha256'] LOOP
+    IF p_patch ? k AND (p_patch->>k) !~ '^sha256:[0-9a-f]{64}$' THEN
+      RAISE EXCEPTION '% must be sha256:<64 hex>', k;
+    END IF;
+  END LOOP;
+
+  -- steps, in order
+  IF v_step = 'reserved' AND (COALESCE(NULLIF(btrim(p_patch->>'deposition_id'), ''), d.deposition_id) IS NULL
+                              OR COALESCE(NULLIF(btrim(p_patch->>'doi'), ''), d.doi) IS NULL) THEN
+    RAISE EXCEPTION 'the reserved step names the draft (deposition_id) and its DOI';
+  END IF;
+  IF v_step = 'built' THEN
+    IF d.provider = 'zenodo' AND d.reserved_at IS NULL THEN
+      RAISE EXCEPTION 'the bundle of % is built after its DOI is reserved', p_tag;
+    END IF;
+    IF COALESCE(p_patch->>'bundle_sha256', d.bundle_sha256) IS DISTINCT FROM (r.bundle->>'sha256') THEN
+      RAISE EXCEPTION 'the built step names the bundle the release has (%)', COALESCE(r.bundle->>'sha256', 'none');
+    END IF;
+  END IF;
+  IF v_step = 'deposited' THEN
+    IF d.built_at IS NULL OR d.bundle_sha256 IS NULL THEN
+      RAISE EXCEPTION 'the bundle of % is not built with its DOI yet', p_tag;
+    END IF;
+    IF d.bundle_sha256 IS DISTINCT FROM (r.bundle->>'sha256') THEN
+      RAISE EXCEPTION 'the bundle of % changed since it was built for the deposit', p_tag;
+    END IF;
+    IF d.checks_passed IS NOT TRUE OR d.checks_bundle_sha256 IS DISTINCT FROM d.bundle_sha256 THEN
+      RAISE EXCEPTION 'release % is deposited only after its checks passed for this bundle', p_tag;
+    END IF;
+  END IF;
+  IF v_step = 'record_published' THEN
+    IF d.deposited_at IS NULL THEN
+      RAISE EXCEPTION 'the record of % is published after its bundle is deposited', p_tag;
+    END IF;
+    IF COALESCE(NULLIF(btrim(p_patch->>'concept_doi'), ''), d.concept_doi) IS NULL THEN
+      RAISE EXCEPTION 'the record_published step names the concept DOI of the series';
+    END IF;
+  END IF;
+
+  UPDATE dr_deposits x
+     SET deposition_id = COALESCE(x.deposition_id, NULLIF(btrim(p_patch->>'deposition_id'), '')),
+         doi = COALESCE(x.doi, NULLIF(btrim(p_patch->>'doi'), '')),
+         concept_recid = COALESCE(x.concept_recid, NULLIF(btrim(p_patch->>'concept_recid'), '')),
+         concept_doi = COALESCE(x.concept_doi, NULLIF(btrim(p_patch->>'concept_doi'), '')),
+         record_url = COALESCE(x.record_url, NULLIF(btrim(p_patch->>'record_url'), '')),
+         bundle_sha256 = CASE WHEN p_patch ? 'bundle_sha256' THEN p_patch->>'bundle_sha256' ELSE x.bundle_sha256 END,
+         files_sha256 = CASE WHEN p_patch ? 'files_sha256' THEN p_patch->>'files_sha256' ELSE x.files_sha256 END,
+         planned_published_at = CASE WHEN p_patch ? 'planned_published_at'
+                                     THEN date_trunc('second', (p_patch->>'planned_published_at')::timestamptz)
+                                     ELSE x.planned_published_at END,
+         reserved_at = CASE WHEN v_step = 'reserved' THEN COALESCE(x.reserved_at, now()) ELSE x.reserved_at END,
+         built_at = CASE WHEN v_step = 'built' THEN now() ELSE x.built_at END,
+         deposited_at = CASE WHEN v_step = 'deposited' THEN COALESCE(x.deposited_at, now()) ELSE x.deposited_at END,
+         record_published_at = CASE WHEN v_step = 'record_published' THEN COALESCE(x.record_published_at, now())
+                                    ELSE x.record_published_at END,
+         updated_at = now()
+   WHERE x.tag = p_tag
+  RETURNING * INTO d;
+
+  -- the release row carries the DOIs (it is still unpublished: nobody reads it yet)
+  IF d.doi IS NOT NULL THEN
+    UPDATE dr_releases
+       SET doi = d.doi, doi_rehearsal = (d.doi LIKE '10.5072/%'),
+           concept_doi = COALESCE(d.concept_doi, concept_doi), updated_at = now()
+     WHERE tag = p_tag AND (doi IS DISTINCT FROM d.doi OR doi_rehearsal IS DISTINCT FROM (d.doi LIKE '10.5072/%')
+                            OR (d.concept_doi IS NOT NULL AND concept_doi IS DISTINCT FROM d.concept_doi));
+  END IF;
+  -- a published record is the latest of its series: the next version starts from it
+  IF v_step = 'record_published' THEN
+    INSERT INTO dr_deposit_series (collection, sandbox, provider, concept_doi, concept_recid, latest_record_id, latest_doi, latest_tag)
+    VALUES (d.collection, d.sandbox, d.provider, d.concept_doi, d.concept_recid, d.deposition_id, d.doi, d.tag)
+    ON CONFLICT (collection, sandbox) DO UPDATE
+      SET concept_doi = COALESCE(dr_deposit_series.concept_doi, EXCLUDED.concept_doi),
+          concept_recid = COALESCE(dr_deposit_series.concept_recid, EXCLUDED.concept_recid),
+          latest_record_id = EXCLUDED.latest_record_id, latest_doi = EXCLUDED.latest_doi,
+          latest_tag = EXCLUDED.latest_tag, updated_at = now();
+  END IF;
+  RETURN to_jsonb(d);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_deposit_set(text, jsonb) IS 'Record what a step of a release''s publication established (dr_deposits): the draft and its DOI (reserved), the bundle built with them (built), the upload (deposited), the published record with its concept DOI (record_published). Identities are written once and a different value is refused; the bundle and its date are fixed once deposited; the release row gets the DOIs; a published record becomes the latest of its series. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_deposit_set(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_deposit_set(text, jsonb) TO authenticated, service_role;
+
+
+-- The results of the publish gate's checks for the release's current bundle:
+-- {<check>: {"ok": bool, "detail": text}}. dr_publish reads them.
+CREATE OR REPLACE FUNCTION public.dr_publish_checks_set(p_tag text, p_checks jsonb, p_bundle_sha256 text DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  d dr_deposits%ROWTYPE;
+  v_passed boolean;
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_checks IS NULL OR jsonb_typeof(p_checks) <> 'object' OR p_checks = '{}'::jsonb THEN
+    RAISE EXCEPTION 'p_checks must be an object {<check>: {ok, detail}} with at least one check';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_each(p_checks) c
+             WHERE jsonb_typeof(c.value) <> 'object' OR jsonb_typeof(c.value->'ok') IS DISTINCT FROM 'boolean') THEN
+    RAISE EXCEPTION 'every check is an object with a boolean ok';
+  END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  SELECT * INTO d FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'release % has no publish record (dr_deposit_begin)', p_tag; END IF;
+  IF d.activated_at IS NOT NULL THEN
+    RAISE EXCEPTION 'release % is published; its publish record is closed', p_tag;
+  END IF;
+  IF p_bundle_sha256 IS DISTINCT FROM (r.bundle->>'sha256') THEN
+    RAISE EXCEPTION 'the checks describe bundle %, the release has %',
+      COALESCE(p_bundle_sha256, 'none'), COALESCE(r.bundle->>'sha256', 'none');
+  END IF;
+  SELECT bool_and((c.value->>'ok')::boolean) INTO v_passed FROM jsonb_each(p_checks) c;
+  UPDATE dr_deposits
+     SET checks = p_checks, checks_passed = v_passed, checks_bundle_sha256 = p_bundle_sha256,
+         checked_at = now(), updated_at = now()
+   WHERE tag = p_tag
+  RETURNING * INTO d;
+  RETURN to_jsonb(d);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_publish_checks_set(text, jsonb, text) IS 'Record the results of the publish checks of a data release for its current bundle ({<check>: {ok, detail}}; p_bundle_sha256 must be the release''s bundle). dr_publish refuses a release whose checks are missing, failed, or older than its freeze or bundle. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_publish_checks_set(text, jsonb, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_publish_checks_set(text, jsonb, text) TO authenticated, service_role;
+
+
+-- Drop the publish record of a release whose DOI record was never published
+-- (the draft was discarded, or the release is to be deposited elsewhere).
+CREATE OR REPLACE FUNCTION public.dr_deposit_discard(p_tag text)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  d dr_deposits%ROWTYPE;
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO d FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('tag', p_tag, 'discarded', false); END IF;
+  IF d.record_published_at IS NOT NULL OR d.activated_at IS NOT NULL THEN
+    RAISE EXCEPTION 'the DOI record of % is published (%); a published record is never discarded', p_tag, COALESCE(d.doi, '');
+  END IF;
+  DELETE FROM dr_deposits WHERE tag = p_tag;
+  UPDATE dr_releases SET doi = NULL, doi_rehearsal = false, concept_doi = NULL, updated_at = now()
+   WHERE tag = p_tag AND d.doi IS NOT NULL AND doi = d.doi AND state NOT IN ('published', 'retired', 'withdrawn');
+  RETURN jsonb_build_object('tag', p_tag, 'discarded', true, 'deposition_id', d.deposition_id, 'doi', d.doi,
+                            'sandbox', d.sandbox, 'provider', d.provider);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_deposit_discard(text) IS 'Drop the publish record of a data release whose DOI record is not published, and take its reserved DOI off the release. Refused once the record is published. Returns what was dropped (the caller discards the draft at the provider). Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_deposit_discard(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_deposit_discard(text) TO authenticated, service_role;
+
+
+-- Record a version series that is not made by publishing a release: the
+-- umbrella record every release is part of.
+CREATE OR REPLACE FUNCTION public.dr_deposit_series_set(p_collection text, p_sandbox boolean, p_patch jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  x dr_deposit_series%ROWTYPE;
+  v_doi text := NULLIF(btrim(p_patch->>'latest_doi'), '');
+BEGIN
+  PERFORM dr_require_admin();
+  IF p_patch IS NULL OR jsonb_typeof(p_patch) <> 'object' THEN
+    RAISE EXCEPTION 'p_patch must be an object';
+  END IF;
+  IF v_doi IS NOT NULL AND COALESCE(p_sandbox, false) <> (v_doi LIKE '10.5072/%') THEN
+    RAISE EXCEPTION '% does not belong to the % site (a sandbox DOI has the prefix 10.5072)', v_doi,
+      CASE WHEN p_sandbox THEN 'sandbox' ELSE 'real' END;
+  END IF;
+  SELECT * INTO x FROM dr_deposit_series WHERE collection = p_collection AND sandbox = COALESCE(p_sandbox, false) FOR UPDATE;
+  IF FOUND AND x.concept_recid IS NOT NULL AND NULLIF(btrim(p_patch->>'concept_recid'), '') IS NOT NULL
+     AND x.concept_recid <> btrim(p_patch->>'concept_recid') THEN
+    RAISE EXCEPTION 'the series % already exists (concept record %); a collection has one series', p_collection, x.concept_recid;
+  END IF;
+  INSERT INTO dr_deposit_series (collection, sandbox, concept_doi, concept_recid, latest_record_id, latest_doi, latest_tag)
+  VALUES (p_collection, COALESCE(p_sandbox, false), NULLIF(btrim(p_patch->>'concept_doi'), ''),
+          NULLIF(btrim(p_patch->>'concept_recid'), ''), NULLIF(btrim(p_patch->>'latest_record_id'), ''), v_doi,
+          NULLIF(btrim(p_patch->>'latest_tag'), ''))
+  ON CONFLICT (collection, sandbox) DO UPDATE
+    SET concept_doi = COALESCE(EXCLUDED.concept_doi, dr_deposit_series.concept_doi),
+        concept_recid = COALESCE(EXCLUDED.concept_recid, dr_deposit_series.concept_recid),
+        latest_record_id = COALESCE(EXCLUDED.latest_record_id, dr_deposit_series.latest_record_id),
+        latest_doi = COALESCE(EXCLUDED.latest_doi, dr_deposit_series.latest_doi),
+        latest_tag = COALESCE(EXCLUDED.latest_tag, dr_deposit_series.latest_tag),
+        updated_at = now()
+  RETURNING * INTO x;
+  RETURN to_jsonb(x);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_deposit_series_set(text, boolean, jsonb) IS 'Record a version series on the DOI provider that no release publication makes: the umbrella record. A collection keeps one series (a different concept record is refused). Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_deposit_series_set(text, boolean, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_deposit_series_set(text, boolean, jsonb) TO authenticated, service_role;
+
+
+-- Set or correct the DOI of a release that is already out, without
+-- withdrawing it (a release published without one gets its DOI later; a
+-- mistyped one is corrected). A deposited release's DOI is its record's.
+CREATE OR REPLACE FUNCTION public.dr_doi_set(p_tag text, p_doi text, p_concept_doi text DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  d dr_deposits%ROWTYPE;
+  v_doi text := NULLIF(btrim(p_doi), '');
+  v_concept text := NULLIF(btrim(p_concept_doi), '');
+BEGIN
+  PERFORM dr_require_admin();
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
+  IF r.state NOT IN ('published', 'retired', 'withdrawn') THEN
+    RAISE EXCEPTION 'release % is %; before publication its DOI comes from `campfire dr publish`', p_tag, r.state;
+  END IF;
+  IF v_doi IS NOT NULL AND v_doi !~ '^10\.[0-9]{4,9}/\S+$' THEN
+    RAISE EXCEPTION 'not a DOI: % (expected 10.<registrant>/<suffix>)', v_doi;
+  END IF;
+  IF v_concept IS NOT NULL AND v_concept !~ '^10\.[0-9]{4,9}/\S+$' THEN
+    RAISE EXCEPTION 'not a DOI: % (expected 10.<registrant>/<suffix>)', v_concept;
+  END IF;
+  SELECT * INTO d FROM dr_deposits WHERE tag = p_tag;
+  IF FOUND AND d.provider = 'zenodo' AND d.doi IS NOT NULL AND v_doi IS DISTINCT FROM d.doi THEN
+    RAISE EXCEPTION 'release % is deposited as %; its DOI is its record''s', p_tag, d.doi;
+  END IF;
+  UPDATE dr_releases
+     SET doi = v_doi, doi_rehearsal = COALESCE(v_doi LIKE '10.5072/%', false),
+         concept_doi = CASE WHEN v_doi IS NULL THEN NULL ELSE COALESCE(v_concept, concept_doi) END,
+         updated_at = now()
+   WHERE tag = p_tag;
+  INSERT INTO deploy_events (actor, action, affected_count, metadata)
+  VALUES (auth.uid(), 'publish_dr', 0,
+          jsonb_build_object('dr_tag', p_tag, 'change', 'doi', 'doi_before', r.doi, 'doi', v_doi,
+                             'concept_doi', v_concept));
+  RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_doi_set(text, text, text) IS 'Set, correct or clear the DOI (and concept DOI) of a published, retired or withdrawn data release without withdrawing it; recorded as a publish_dr event with change = doi. A release deposited through dr_deposits keeps its record''s DOI. Admin only.';
+
+REVOKE ALL ON FUNCTION public.dr_doi_set(text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_doi_set(text, text, text) TO authenticated, service_role;
+
+
+CREATE OR REPLACE FUNCTION public.dr_publish(p_tag text, p_doi text DEFAULT NULL, p_known_issues text DEFAULT NULL, p_rehearsal boolean DEFAULT false)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  r dr_releases%ROWTYPE;
+  dep dr_deposits%ROWTYPE;
   v_state text;
+  v_when timestamptz := now();
+  v_doi text;
+  v_failed text;
 BEGIN
   PERFORM dr_require_admin();
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
@@ -14789,30 +15214,74 @@ BEGIN
            AND d.scope_key IN (SELECT DISTINCT s.observation FROM dr_spectra s WHERE s.tag = p_tag))
        OR (d.scope_type = 'field'
            AND d.scope_key IN (SELECT DISTINCT m.field FROM dr_manifest m WHERE m.tag = p_tag AND m.field IS NOT NULL)));
-  IF r.state <> 'withdrawn' THEN
+  v_doi := COALESCE(p_doi, r.doi);
+  IF r.state = 'withdrawn' THEN
+    -- published again: it passed the gate when it first went out, and keeps
+    -- its date (its bundle carries it)
+    v_when := COALESCE(r.published_at, now());
+  ELSE
     v_state := dr_derive_state(p_tag);
     IF v_state IS DISTINCT FROM 'ready' THEN
       RAISE EXCEPTION 'release % is % (publish needs ready: every export file built and every member archived)', p_tag, v_state;
     END IF;
+    -- The publish gate. `campfire dr publish` reserves the DOI, builds the
+    -- bundle with it, checks the release and deposits it, recording each step
+    -- (dr_deposit_*, dr_publish_checks_set); this refuses a release whose
+    -- record is missing, failed or stale. Publishing without a DOI is a
+    -- recorded choice (provider none), not the absence of a record.
+    SELECT * INTO dep FROM dr_deposits WHERE tag = p_tag FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'release % has no publish record: `campfire dr publish %` reserves its DOI, checks and deposits it (--no-doi publishes without one)', p_tag, p_tag;
+    END IF;
+    IF dep.checks_passed IS NOT TRUE THEN
+      SELECT string_agg(c.key, ', ' ORDER BY c.key) INTO v_failed
+        FROM jsonb_each(COALESCE(dep.checks, '{}'::jsonb)) c WHERE (c.value->>'ok') IS DISTINCT FROM 'true';
+      RAISE EXCEPTION 'release % did not pass its publish checks (%)', p_tag, COALESCE(v_failed, 'none recorded');
+    END IF;
+    IF dep.checked_at IS NULL OR dep.checked_at < r.frozen_at
+       OR dep.checks_bundle_sha256 IS DISTINCT FROM (r.bundle->>'sha256') THEN
+      RAISE EXCEPTION 'the publish checks of % are older than its freeze or its bundle; run `campfire dr publish %` again', p_tag, p_tag;
+    END IF;
+    IF dep.provider = 'zenodo' THEN
+      IF dep.record_published_at IS NULL OR dep.doi IS NULL THEN
+        RAISE EXCEPTION 'the DOI record of % is not published yet; `campfire dr publish %` finishes it', p_tag, p_tag;
+      END IF;
+      IF dep.bundle_sha256 IS DISTINCT FROM (r.bundle->>'sha256') THEN
+        RAISE EXCEPTION 'the bundle of % changed after it was deposited (the deposited one is %)', p_tag, dep.bundle_sha256;
+      END IF;
+      IF dep.sandbox AND NOT COALESCE(p_rehearsal, false) THEN
+        RAISE EXCEPTION 'release % is deposited on the sandbox (%): a rehearsal DOI. Publish it as a rehearsal on purpose (--sandbox), or discard the deposit and deposit it for real', p_tag, dep.doi;
+      END IF;
+    END IF;
+    -- the DOI is the one the bundle was built with
+    IF v_doi IS DISTINCT FROM dep.doi THEN
+      RAISE EXCEPTION 'release % was checked with DOI %, not %', p_tag, COALESCE(dep.doi, '(none)'), COALESCE(v_doi, '(none)');
+    END IF;
+    v_when := dep.planned_published_at;
+    UPDATE dr_deposits SET activated_at = now(), updated_at = now() WHERE tag = p_tag;
+  END IF;
+  IF v_doi LIKE '10.5072/%' AND NOT COALESCE(p_rehearsal, false) AND r.state <> 'withdrawn' THEN
+    RAISE EXCEPTION '% is a rehearsal DOI (prefix 10.5072); publish with it only as a rehearsal (--sandbox)', v_doi;
   END IF;
   UPDATE dr_releases
-     SET state = 'published', published_at = now(), published_by = auth.uid(),
-         doi = COALESCE(p_doi, doi), known_issues = COALESCE(p_known_issues, known_issues),
+     SET state = 'published', published_at = v_when, published_by = auth.uid(),
+         doi = v_doi, doi_rehearsal = COALESCE(v_doi LIKE '10.5072/%', false),
+         known_issues = COALESCE(p_known_issues, known_issues),
          withdrawn_at = NULL, withdrawn_by = NULL, updated_at = now()
    WHERE tag = p_tag;
   -- an index built before publication opens to the public roles now
   PERFORM dr_index_reader_grants(p_tag);
   INSERT INTO deploy_events (actor, action, affected_count, metadata)
   VALUES (auth.uid(), 'publish_dr', COALESCE((r.counts->>'spectra')::int, 0),
-          jsonb_build_object('dr_tag', p_tag, 'doi', COALESCE(p_doi, r.doi), 'state_before', r.state));
+          jsonb_build_object('dr_tag', p_tag, 'doi', v_doi, 'state_before', r.state));
   RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_publish(text, text, text) IS 'Publish a data release (P4d): ready (re-derived) or withdrawn -> published, with an optional DOI and known-issues text; a publish_dr deploy event. The dr_* policies show published tags to every non-link reader within their programs. Admin or service_role.';
+COMMENT ON FUNCTION public.dr_publish(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published; a publish_dr deploy event. A ready release passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. Admin or service_role.';
 
-REVOKE ALL ON FUNCTION public.dr_publish(text, text, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.dr_publish(text, text, text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.dr_publish(text, text, text, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_publish(text, text, text, boolean) TO authenticated, service_role;
 
 
 CREATE OR REPLACE FUNCTION public.dr_withdraw(p_tag text, p_reason text)
@@ -15312,6 +15781,15 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
   IF r.state IN ('draft', 'freezing', 'withdrawn') THEN
     RAISE EXCEPTION 'release % is %; its bundle is not set', p_tag, r.state;
+  END IF;
+  -- The bundle a DOI record holds is the one the release serves: once it is
+  -- deposited it is not replaced (a page edited later shows on the site; the
+  -- deposited bundle keeps the page of its day).
+  IF EXISTS (SELECT 1 FROM dr_deposits d
+              WHERE d.tag = p_tag AND d.provider = 'zenodo' AND d.deposited_at IS NOT NULL
+                AND d.bundle_sha256 IS DISTINCT FROM v_hash) THEN
+    RAISE EXCEPTION 'the bundle of % is deposited with its DOI record (%); it is not replaced', p_tag,
+      (SELECT d.bundle_sha256 FROM dr_deposits d WHERE d.tag = p_tag);
   END IF;
   IF jsonb_typeof(v_tables) <> 'object' THEN
     RAISE EXCEPTION 'the bundle''s tables must be an object {<table>: {storage_key, ...}}';
@@ -16871,7 +17349,7 @@ BEGIN
     RAISE EXCEPTION 'no release %', p_tag;
   END IF;
   IF p_authors IS NULL OR jsonb_typeof(p_authors) <> 'array' THEN
-    RAISE EXCEPTION 'p_authors must be a JSON array of {name}';
+    RAISE EXCEPTION 'p_authors must be a JSON array of {name, orcid?, affiliation?}';
   END IF;
   IF jsonb_array_length(p_authors) > 200 THEN
     RAISE EXCEPTION 'at most 200 authors (got %)', jsonb_array_length(p_authors);
@@ -16880,7 +17358,17 @@ BEGIN
              WHERE jsonb_typeof(x) <> 'object' OR btrim(coalesce(x->>'name', '')) = '' OR length(x->>'name') > 200) THEN
     RAISE EXCEPTION 'every author is an object {name} with a name of 1 to 200 characters';
   END IF;
-  SELECT COALESCE(jsonb_agg(jsonb_build_object('name', btrim(x.a->>'name')) ORDER BY x.ord), '[]'::jsonb)
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_authors) x
+             WHERE (btrim(coalesce(x->>'orcid', '')) <> ''
+                    AND btrim(x->>'orcid') !~ '^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$')
+                OR length(coalesce(x->>'affiliation', '')) > 300) THEN
+    RAISE EXCEPTION 'an author''s orcid is 0000-0000-0000-0000 (the last character may be X) and an affiliation at most 300 characters';
+  END IF;
+  -- name, and when given the ORCID iD and the affiliation the DOI record carries
+  SELECT COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+             'name', btrim(x.a->>'name'),
+             'orcid', NULLIF(btrim(coalesce(x.a->>'orcid', '')), ''),
+             'affiliation', NULLIF(btrim(coalesce(x.a->>'affiliation', '')), ''))) ORDER BY x.ord), '[]'::jsonb)
     INTO v_clean
     FROM jsonb_array_elements(p_authors) WITH ORDINALITY AS x(a, ord);
   UPDATE dr_releases SET authors = v_clean, updated_at = now() WHERE tag = p_tag;
@@ -16888,7 +17376,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_set_authors(text, jsonb) IS 'Set the ordered list a data release is cited as: a JSON array of {name}. The freeze seeds it from the deployers of the frozen files; an admin edits it at any time. Admin only.';
+COMMENT ON FUNCTION public.dr_set_authors(text, jsonb) IS 'Set the ordered list a data release is cited as: a JSON array of {name}, each optionally with orcid and affiliation (carried to the DOI record). The freeze seeds it from the deployers of the frozen files; an admin edits it at any time. Admin only.';
 
 REVOKE ALL ON FUNCTION public.dr_set_authors(text, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_set_authors(text, jsonb) TO authenticated, service_role;
@@ -17316,7 +17804,7 @@ REVOKE ALL ON FUNCTION public.dr_bytes_mark(p_tag text, p_results jsonb, p_claim
 REVOKE ALL ON FUNCTION public.dr_archive_claim(p_tag text, p_claim uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_archive_release(p_tag text, p_claim uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_bytes_summary(p_tag text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.dr_publish(p_tag text, p_doi text, p_known_issues text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.dr_publish(p_tag text, p_doi text, p_known_issues text, p_rehearsal boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_withdraw(p_tag text, p_reason text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_diff(p_tag text, p_limit integer) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.dr_observation_references(p_observation text) FROM PUBLIC, anon;

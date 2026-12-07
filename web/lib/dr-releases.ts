@@ -16,8 +16,36 @@ export interface ReleaseName {
   version_label?: string | null;
 }
 
+/** The prefix of every DOI the Zenodo sandbox mints: a rehearsal DOI. It is not registered and does not resolve. */
+export const REHEARSAL_DOI_PREFIX = '10.5072/';
+
+/**
+ * A release's DOIs as a page shows them. `doi` is this version's, the one
+ * cited; `conceptDoi` stands for every version of its collection. A rehearsal
+ * DOI (a sandbox deposit) is shown as one and never linked, cited or put in
+ * structured data as a real DOI: `citable` is null for it.
+ */
+export function releaseDois(r: { doi?: string | null; concept_doi?: string | null; doi_rehearsal?: boolean | null }): {
+  doi: string | null;
+  conceptDoi: string | null;
+  rehearsal: boolean;
+  citable: string | null;
+} {
+  const doi = r.doi ?? null;
+  const rehearsal = doi !== null && (r.doi_rehearsal === true || doi.startsWith(REHEARSAL_DOI_PREFIX));
+  const concept = r.concept_doi ?? null;
+  return {
+    doi,
+    conceptDoi: concept !== null && !rehearsal && !concept.startsWith(REHEARSAL_DOI_PREFIX) ? concept : null,
+    rehearsal,
+    citable: rehearsal ? null : doi,
+  };
+}
+
 export interface ReleaseCitationInput extends ReleaseName {
   doi: string | null;
+  /** True for a sandbox deposit's DOI (`dr_releases.doi_rehearsal`). */
+  doi_rehearsal?: boolean | null;
   published_at: string | null;
   frozen_at: string | null;
   /** Who the release is cited as, in order (`dr_releases.authors`). */
@@ -349,7 +377,9 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
   const title = `CAMPFIRE ${releaseCiteName(r)}`;
   const authors = releaseAuthors(r.authors);
   const when = month === null ? year : `${MONTHS[month]} ${year}`;
-  const where = doi ? `doi:${doi}` : url;
+  // a sandbox DOI is a rehearsal: it is not registered and never reads as a real one
+  const rehearsal = releaseDois(r).rehearsal;
+  const where = doi ? (rehearsal ? `doi:${doi} (rehearsal DOI, not registered)` : `doi:${doi}`) : url;
   const text = authors.length > 0
     ? `${authors.join(', ')} (${when}). ${title}. ${where}`
     : `${title} (${when}). ${where}`;
@@ -359,7 +389,7 @@ export function releaseCitation(r: ReleaseCitationInput, siteUrl: string): { tex
     `  title        = {{${title}}},`,
     `  year         = {${year}},`,
     month === null ? null : `  month        = ${MONTHS[month].slice(0, 3).toLowerCase()},`,
-    doi ? `  doi          = {${doi}},` : null,
+    doi ? (rehearsal ? `  note         = {rehearsal DOI ${doi}, not registered},` : `  doi          = {${doi}},`) : null,
     `  howpublished = {\\url{${url}}}`,
     `}`,
   ].filter((l): l is string => l !== null);

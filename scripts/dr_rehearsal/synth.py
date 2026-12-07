@@ -102,11 +102,13 @@ def _sidecar(stem: str, kind: str) -> bytes:
     return _json(body)
 
 
-def member_bytes(key: str, product: str) -> tuple[bytes, bytes]:
+def member_bytes(key: str, product: str, salt: str = '') -> tuple[bytes, bytes]:
     """(bytes as stored, bytes as hashed) of the file for *key*. They differ
-    only for a gzipped mosaic, whose frozen hash is of the uncompressed image."""
+    only for a gzipped mosaic, whose frozen hash is of the uncompressed image.
+    *salt* makes another file for the same key: a later release froze other
+    bytes under it (a re-reduced mosaic)."""
     name = key.rsplit('/', 1)[-1]
-    rng = _rng(key)
+    rng = _rng(key + salt)
     if product in SCIENCE_HASHED:
         primary = fits.PrimaryHDU()
         primary.header['SRCKEY'] = name[:60]
@@ -128,7 +130,7 @@ def member_bytes(key: str, product: str) -> tuple[bytes, bytes]:
         return data, data
     if name.endswith('.png'):
         size = (640, 420) if 'expmap' in key or 'layout' in key else (256, 256)
-        data = star_field(key, *size, label=name)
+        data = star_field(key + salt, *size, label=name)
         return data, data
     sidecar = re.search(r'_(spec_1d|spec|zfit|lines)\.json$', key)
     if sidecar and '/nirspec/' in key:

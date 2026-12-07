@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseDois, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -59,6 +59,23 @@ describe('releaseCitation', () => {
     const c = releaseCitation({ ...base, doi: '10.5281/zenodo.1' }, 'https://campfire.example');
     expect(c.text).toMatch(/doi:10\.5281\/zenodo\.1$/);
     expect(c.bibtex).toContain('doi          = {10.5281/zenodo.1},');
+  });
+  it('never cites a rehearsal DOI as a real one', () => {
+    // a sandbox deposit: by its flag, and by its prefix alone
+    for (const r of [{ ...base, doi: '10.5072/zenodo.9', doi_rehearsal: true }, { ...base, doi: '10.5072/zenodo.9' }]) {
+      const c = releaseCitation(r, 'https://campfire.example');
+      expect(c.text).toMatch(/doi:10\.5072\/zenodo\.9 \(rehearsal DOI, not registered\)$/);
+      expect(c.bibtex).not.toContain('doi          =');
+      expect(c.bibtex).toContain('note         = {rehearsal DOI 10.5072/zenodo.9, not registered},');
+    }
+  });
+  it('shows the version DOI as the one cited and the concept DOI as all versions', () => {
+    expect(releaseDois({ doi: '10.5281/zenodo.11', concept_doi: '10.5281/zenodo.10' }))
+      .toEqual({ doi: '10.5281/zenodo.11', conceptDoi: '10.5281/zenodo.10', rehearsal: false, citable: '10.5281/zenodo.11' });
+    // a rehearsal: shown, never linked or given out; its series is not offered either
+    expect(releaseDois({ doi: '10.5072/zenodo.11', concept_doi: '10.5072/zenodo.10', doi_rehearsal: true }))
+      .toEqual({ doi: '10.5072/zenodo.11', conceptDoi: null, rehearsal: true, citable: null });
+    expect(releaseDois({ doi: null })).toEqual({ doi: null, conceptDoi: null, rehearsal: false, citable: null });
   });
   it('falls back to the freeze year, then n.d.', () => {
     expect(releaseCitation({ ...base, published_at: null }, 'x').text).toContain('(October 2026)');

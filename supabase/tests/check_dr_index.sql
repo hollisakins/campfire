@@ -227,7 +227,7 @@ BEGIN
     END IF;
   END LOOP;
   -- publish and withdraw move the grants; the sealer takes a release index only
-  IF pg_get_functiondef('public.dr_publish(text,text,text)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%'
+  IF pg_get_functiondef('public.dr_publish(text,text,text,boolean)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%'
      OR pg_get_functiondef('public.dr_withdraw(text,text)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%'
      OR pg_get_functiondef('public.dr_index_seal(text,text)'::regprocedure) NOT LIKE '%dr_index_reader_grants(p_tag)%' THEN
     RAISE EXCEPTION 'publish, withdraw or seal no longer sets who reads the index schema';

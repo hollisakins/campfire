@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """LOCAL ONLY: a byte-backed rehearsal of the seed data releases.
 
-    python scripts/dr_rehearsal/rehearse.py run [--tags TAG ...] [--out DIR] [--serve-port 8792]
+    python scripts/dr_rehearsal/rehearse.py run [--tags TAG ...] [--out DIR] [--serve-port 8792] [--deposit]
+    python scripts/dr_rehearsal/rehearse.py sandbox [--tags TAG ...] [--stop-after STEP] [--community campfire]
     python scripts/dr_rehearsal/rehearse.py serve [--serve-port 8792]
     python scripts/dr_rehearsal/rehearse.py web-env --write-env PATH [--serve-port 8792]
 
@@ -10,6 +11,19 @@ puts a small synthetic file behind every member (synth.py), then takes each
 release through the real code in python/campfire: byte pass, export, bundle,
 index schema and snapshot (spectroscopy), and finally downloads each bundle
 with its own download.sh and checks it with scripts/verify_release_tree.py.
+
+With --deposit the releases go out through the real publish sequence
+(python/campfire/dr_deposit.py: DOI reserved, bundle built with it, checked,
+deposited, activated) against an in-process stand-in for Zenodo
+(fake_zenodo.py: no network, no account, test DOIs), each one interrupted
+once and resumed.
+
+`sandbox` is the one command here that leaves this machine: after a `run`, it
+publishes the named releases of the LOCAL database through the same sequence
+against sandbox.zenodo.org (never the real site), with the token in
+CAMPFIRE_ZENODO_TOKEN. It makes real records in that sandbox account: the
+umbrella record once, and one record per release (a field's later release as
+a new version of its series). They carry test DOIs and a rehearsal notice.
 
 It rewrites release states and file hashes with triggers disabled, so it only
 runs against the local stack (stack.py refuses any other host), and it leaves
@@ -90,7 +104,7 @@ def set_state(stack, tags, state: str) -> None:
 def members(sb, tag):
     out, after = [], ''
     while True:
-        page = (sb.table('dr_manifest').select('storage_key,product_type,spectrum_id,component')
+        page = (sb.table('dr_manifest').select('storage_key,product_type,spectrum_id,component,content_hash')
                 .eq('tag', tag).gt('storage_key', after).order('storage_key').limit(1000).execute().data)
         out += page
         if len(page) < 1000:
@@ -98,8 +112,14 @@ def members(sb, tag):
         after = page[-1]['storage_key']
 
 
-def fill(stack, sb, s3, tags) -> int:
-    """A synthetic file behind every member, and the ledgers told its hash and size."""
+def fill(stack, sb, s3, tags, frozen: dict[str, str] | None = None) -> int:
+    """A synthetic file behind every member, and the ledgers told its hash and
+    size. *frozen* remembers the hash each key was frozen with by the releases
+    filled before: a release that froze other bytes under the same key (the
+    seed's re-reduced mosaic) gets another file, so the releases still differ
+    where the seed says they do. Fill a release, then run its byte pass,
+    before filling the next: the bucket holds one live file per key."""
+    frozen = {} if frozen is None else frozen
     import synth
     from campfire.deploy.dr_bytes import science_hash_of
     try:
@@ -113,7 +133,9 @@ def fill(stack, sb, s3, tags) -> int:
             if m['component'] == 'page':
                 continue
             key, product = m['storage_key'], m['product_type']
-            stored, logical = synth.member_bytes(key, product)
+            was = frozen.setdefault(key, m.get('content_hash') or '')
+            stored, logical = synth.member_bytes(key, product, '' if was == (m.get('content_hash') or '') else str(m['content_hash']))
+            frozen[key] = m.get('content_hash') or ''
             s3.put_object(Bucket=BUCKET, Key=key, Body=stored)
             content = 'sha256:' + hashlib.sha256(logical).hexdigest()
             science = science_hash_of(logical) if product in synth.SCIENCE_HASHED else None
@@ -240,29 +262,186 @@ def run(args) -> None:
     if not start_server(s3, args.serve_port):
         print(f"port {args.serve_port} is in use: assuming `rehearse.py serve` is running there")
     psql(stack, '-v', f'tiles={base}', '-f', str(HERE / 'fixtures.sql'))
-    print(f"filled {fill(stack, sb, s3, tags)} members with synthetic files")
-    set_state(stack, tags, 'exported')
-    for tag in tags:
+    filled, frozen = 0, {}
+    for tag in tags:      # one release at a time: fill its files, then copy them, before the next changes a live file
+        filled += fill(stack, sb, s3, [tag], frozen)
+        set_state(stack, [tag], 'exported')
         run_byte_pass(sb, s3, BUCKET, tag, workers=8, log=quiet)
         print(format_summary(fetch_summary(sb, tag)))
+    print(f"filled {filled} members with synthetic files")
     for tag in tags:
         run_export(sb, s3, BUCKET, tag, log=quiet)
-    set_state(stack, tags, 'published')
-    print(f"P(z) files: {fill_pz(sb, s3)}")
     bundles = {}
     for tag in tags:
         bundles[tag] = out / 'bundles' / (bundle_name(tag) + '.tar.gz')
         bundles[tag].parent.mkdir(exist_ok=True)
-        build_bundle(sb, s3, BUCKET, tag, out_path=bundles[tag], log=quiet)
-    for tag in tags:
+
+    def index_and_snapshot(tag):
         if known[tag]['scope'] == 'nirspec':      # a spectroscopy release has a schema of its own and a snapshot
             build_index(sb, s3, BUCKET, tag, rebuild=True, log=quiet)
             dr_snapshot.build_snapshot(sb, tag, rebuild=True)
             dr_snapshot.dump_snapshot(sb, s3, BUCKET, tag, log=quiet)
             print(f"{tag}: index schema and snapshot built")
+
+    if args.deposit:
+        print(f"P(z) files: {fill_pz(sb, s3)}")
+        publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapshot)
+    else:
+        set_state(stack, tags, 'published')
+        print(f"P(z) files: {fill_pz(sb, s3)}")
+        for tag in tags:
+            build_bundle(sb, s3, BUCKET, tag, out_path=bundles[tag], log=quiet)
+        for tag in tags:
+            index_and_snapshot(tag)
     for tag in tags:
         download_and_verify(bundles[tag], out / 'trees')
     print(f"rehearsal passed: {len(tags)} releases downloaded and verified ({out / 'trees'})")
+
+
+FAKE_DOI = '10.5072/fake/%'      # the in-process stand-in's DOIs (fake_zenodo.py)
+
+
+def before_publication_sql(listed: str, *, keep_sandbox_records: bool = False) -> str:
+    """SQL that puts the releases back as they stand before publication:
+    ready, no date, no DOI, no publish record. The records of the in-process
+    stand-in always go (their series too). A release with a draft or a record
+    on the real sandbox is left alone when *keep_sandbox_records*: its
+    publication goes on, or is already done."""
+    kept = (" AND tag NOT IN (SELECT tag FROM dr_deposits WHERE doi IS NOT NULL "
+            f"AND doi NOT LIKE '{FAKE_DOI}')") if keep_sandbox_records else ''
+    return (f"UPDATE dr_releases SET state = 'ready', published_at = NULL, published_by = NULL, doi = NULL, "
+            f"doi_rehearsal = false, concept_doi = NULL WHERE tag IN ({listed}){kept};\n"
+            f"DELETE FROM dr_deposits WHERE tag IN ({listed}){kept};\n"
+            f"DELETE FROM dr_deposit_series WHERE COALESCE(latest_doi, concept_doi, '') LIKE '{FAKE_DOI}' "
+            f"OR (latest_doi IS NULL AND concept_doi IS NULL);\n")
+
+
+def sandbox(args) -> None:
+    """Publish releases of the local database on sandbox.zenodo.org."""
+    stack = stack_mod.discover()
+    stack_mod.find_psql()
+    out = Path(tempfile.mkdtemp(prefix='dr-rehearsal-sandbox-'))
+    base = f'http://127.0.0.1:{args.serve_port}'
+    os.environ['CAMPFIRE_ROOT'] = str(out / 'campfire-root')
+    os.environ['CAMPFIRE_DR_DOWNLOAD_BASE'] = base
+    # the sandbox itself; a stand-in on this machine (fake_zenodo.py serving) is allowed for trying the command out
+    test_api = os.environ.get('CAMPFIRE_ZENODO_API', '')
+    if test_api and not test_api.startswith(('http://127.0.0.1:', 'http://localhost:')):
+        raise SystemExit('error: CAMPFIRE_ZENODO_API may only name a stand-in on this machine; unset it for the sandbox')
+    (out / 'campfire-root').mkdir(exist_ok=True)
+
+    from campfire import dr_deposit, dr_snapshot
+    from campfire.dr_index import build_index
+    from campfire.zenodo import Zenodo, ZenodoConfigError, ZenodoError
+
+    try:
+        zenodo = Zenodo.from_env(sandbox=True)      # the sandbox, whatever the environment says
+    except ZenodoConfigError as e:
+        raise SystemExit(f"error: {e}")
+    sb, s3 = clients(stack)
+    tags = args.tags
+    known = {r['tag']: r for r in sb.table('dr_releases').select('tag,scope,state').in_('tag', tags).execute().data or []}
+    if set(known) != set(tags):
+        raise SystemExit(f"not in the database: {', '.join(sorted(set(tags) - set(known)))} (`rehearse.py run` first)")
+    if not start_server(s3, args.serve_port):
+        print(f"port {args.serve_port} is in use: assuming `rehearse.py serve` is running there")
+    listed = ', '.join(quote(t) for t in tags)
+    psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
+                    + before_publication_sql(listed, keep_sandbox_records=True)
+                    + 'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    quiet = lambda *_: None  # noqa: E731
+
+    def index_and_snapshot(tag):
+        if known[tag]['scope'] == 'nirspec':
+            build_index(sb, s3, BUCKET, tag, rebuild=True, log=quiet)
+            dr_snapshot.build_snapshot(sb, tag, rebuild=True)
+
+    where = f"the stand-in at {test_api}" if test_api else 'sandbox.zenodo.org'
+    print(f"publishing {', '.join(tags)} of {stack!r} on {where} (a rehearsal; community {args.community})")
+    try:
+        umbrella = dr_deposit.create_umbrella(sb, zenodo, community=args.community, log=print)
+        print(f"umbrella record: {umbrella['concept_doi']}")
+        for tag in tags:
+            state = sb.table('dr_releases').select('state,doi').eq('tag', tag).limit(1).execute().data[0]
+            if state['state'] == 'published':
+                print(f"{tag}: already published on the sandbox as {state['doi']}")
+                continue
+            res = dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, community=args.community, log=print,
+                                         after_build=lambda tag=tag: index_and_snapshot(tag), stop_after=args.stop_after)
+            d = res['deposit']
+            if args.stop_after:
+                # a later release of the same collection waits for this one's record (one deposit per series at a time)
+                print(f"{tag}: stopped after {args.stop_after} (DOI {d.get('doi')}); run again to go on")
+                break
+            print(f"{tag}: published with {d['doi']} (rehearsal); all versions {d.get('concept_doi')}; {d.get('record_url')}")
+    except (dr_deposit.DepositError, ZenodoError) as e:
+        raise SystemExit(f"stopped: {e}\nRunning the same command again goes on from the first step that is not done.")
+    except Exception as e:  # noqa: BLE001 - a refusal of the database, a dropped connection: said in one line
+        raise SystemExit(f"stopped: {getattr(e, 'message', None) or e}\n"
+                         f"Running the same command again goes on from the first step that is not done.")
+
+
+def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapshot) -> None:
+    """Publish each release through the real sequence (dr_deposit.run_publish)
+    against the in-process Zenodo: the umbrella record first, then every
+    release, its publication lost once (the record is published, the answer
+    never arrives) and resumed. Checks what the sequence promises: one record
+    and one DOI per release, the releases of a field as versions of one
+    series, and the archive in each record the very bundle the release
+    serves."""
+    import hashlib as _hashlib
+
+    from campfire import dr_deposit
+    from campfire.zenodo import Zenodo
+    from fake_zenodo import FakeZenodo
+
+    listed = ', '.join(quote(t) for t in tags)
+    # as they stand before publication: ready, no date, no DOI, no publish record of an earlier run
+    psql(stack, sql='ALTER TABLE dr_releases DISABLE TRIGGER USER;\n'
+                    + before_publication_sql(listed) +
+                    'ALTER TABLE dr_releases ENABLE TRIGGER USER;\n')
+    quiet = lambda *_: None  # noqa: E731
+    with FakeZenodo() as fake:
+        zenodo = Zenodo('local-rehearsal-not-a-token', sandbox=True, api=fake.api)
+        umbrella = dr_deposit.create_umbrella(sb, zenodo)
+        print(f"umbrella record: {umbrella['concept_doi']} (in-process Zenodo, a rehearsal DOI)")
+        for tag in tags:
+            fake.fail('POST', r'/actions/publish$', mode='lost')
+            try:
+                dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, log=quiet,
+                                       after_build=lambda tag=tag: index_and_snapshot(tag))
+                raise SystemExit(f"{tag}: the injected interruption did not interrupt the publication")
+            except SystemExit:
+                raise
+            except Exception as e:  # noqa: BLE001 - the interruption
+                state = sb.table('dr_releases').select('state').eq('tag', tag).limit(1).execute().data[0]['state']
+                if state != 'ready':
+                    raise SystemExit(f"{tag}: interrupted, yet {state}") from e
+                print(f"{tag}: publication interrupted ({type(e).__name__}); not published; resuming")
+            out = dr_deposit.run_publish(sb, s3, BUCKET, tag, zenodo=zenodo, log=quiet,
+                                         after_build=lambda tag=tag: index_and_snapshot(tag))
+            row, d = out['release'], out['deposit']
+            records = [r for r in fake.published() if f'campfire-{tag}.tar.gz' in r['files']]
+            bundle = (sb.table('dr_releases').select('bundle').eq('tag', tag).limit(1).execute().data[0]['bundle'])
+            served = s3.get_object(Bucket=BUCKET, Key=bundle['storage_key'])['Body'].read()
+            if (len(records) != 1 or row.get('state') != 'published' or row.get('doi') != records[0]['doi']
+                    or not row.get('doi_rehearsal') or records[0]['files'][f'campfire-{tag}.tar.gz'] != served
+                    or 'sha256:' + _hashlib.sha256(served).hexdigest() != d['bundle_sha256']
+                    or str(row.get('published_at'))[:19] != str(d['planned_published_at'])[:19]):
+                raise SystemExit(f"{tag}: the publication did not end as one record holding the served bundle")
+            bundles[tag].write_bytes(served)
+            print(f"{tag}: published with {row['doi']} (rehearsal), version of {d['concept_doi']}; "
+                  f"deposited bundle = served bundle ({len(served):,} bytes)")
+        drafts = fake.drafts()
+        series = {}
+        for r in fake.published():
+            series.setdefault(r['conceptrecid'], []).append(r['id'])
+        if drafts or len(fake.published()) != len(tags) + 1:
+            raise SystemExit(f"expected {len(tags) + 1} records and no draft: {len(fake.published())} records, {len(drafts)} drafts")
+        if fake.count('POST', r'/actions/publish$') != len(tags) + 1:
+            raise SystemExit('a publication was sent to Zenodo more than once')
+        print(f"in-process Zenodo: {len(fake.published())} records in {len(series)} series, no draft left; "
+              f"each publication was sent once")
 
 
 def serve(args) -> None:
@@ -294,13 +473,22 @@ def web_env(args) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
-    for name, fn in (('run', run), ('serve', serve), ('web-env', web_env)):
+    for name, fn in (('run', run), ('sandbox', sandbox), ('serve', serve), ('web-env', web_env)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
         p.add_argument('--serve-port', type=int, default=8792, help='port of the bucket stand-in server (default 8792)')
         if name == 'run':
             p.add_argument('--tags', nargs='+', default=DEFAULT_TAGS, help='releases to rehearse (default: the seed releases)')
             p.add_argument('--out', help='directory for bundles and downloaded trees (default: a new temporary directory)')
+            p.add_argument('--deposit', action='store_true',
+                           help='publish through the DOI sequence against an in-process stand-in for Zenodo '
+                                '(test DOIs, no network), each publication interrupted once and resumed')
+        if name == 'sandbox':
+            p.add_argument('--tags', nargs='+', default=['a2744-v0.1', 'a2744-v0.2'],
+                           help='releases to publish on the sandbox, in order (default: two releases of one field)')
+            p.add_argument('--community', default='campfire', help='Zenodo community of the records (default: campfire)')
+            p.add_argument('--stop-after', choices=['reserve', 'build', 'check', 'deposit'],
+                           help='stop each publication after this step (run again to go on)')
         if name == 'web-env':
             p.add_argument('--write-env', required=True, metavar='PATH', help='file to write, outside the repository')
     args = parser.parse_args(argv)

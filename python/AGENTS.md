@@ -185,7 +185,35 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   never under `public/`, and nothing built for the public release (bundle,
   tables, index schema) may read it.
 - The bundle carries the page, the docs and the citation: rebuild it
-  (`dr bundle`) whenever one of them changes.
+  (`dr bundle`) whenever one of them changes, until it is deposited.
+- **Publishing is a recorded sequence tied to one DOI** (`dr_deposit.py`,
+  `zenodo.py`; record in `dr_deposits`): reserve, build, check, deposit,
+  activate. Every step writes what it established and a re-run goes on from
+  the first step not done. Rules:
+  - A release never gets a second DOI. The draft's id and DOI are written
+    once (the server refuses another value). Never add a path that makes a
+    draft without first reading the record and looking for the draft of a
+    lost answer (`Zenodo.find_draft`), and never resend a call that makes
+    something (create, new version, publish) after a lost answer: read what
+    exists.
+  - The deposited bundle is the served bundle. It is built before the
+    deposit with the DOI and the date `dr_publish` will stamp
+    (`dr_deposits.planned_published_at`), uploaded as the bytes the bucket
+    holds, and never built again: `dr_bundle_set` refuses to replace it. A
+    page edited after publication shows on the site only.
+  - `dr_publish` is the gate, not the client: it refuses a release with no
+    publish record, failed or stale checks, an unpublished DOI record or a
+    bundle that changed. A new check is added to `dr_deposit.run_checks`
+    and recorded; never publish around the gate. Without a DOI the record
+    says so (provider `none`).
+  - The Zenodo token comes from `CAMPFIRE_ZENODO_TOKEN` in the environment,
+    never from a file, and is never printed, logged or put in an error.
+  - A sandbox deposit is a rehearsal: its DOI (prefix `10.5072`) is not
+    registered. It is marked wherever it is stored (`doi_rehearsal`) or
+    shown, never cited or linked as a real DOI, and a release carries one
+    only when published with `--sandbox`. Never test against the real site.
+  - The record's creators are the release's `authors`; `dr authors
+    --suggest` proposes and never sets.
 - To run a release end to end locally with files behind it (byte pass to a
   verified download of the seed releases): `scripts/dr_rehearsal/` (local stack only).
 

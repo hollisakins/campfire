@@ -979,7 +979,7 @@ def next_step_hint(tag: str, state: str | None, *, archive_open: int = 0, archiv
     if exports_total == 0 or exports_remaining:
         return f"Next: `campfire dr export --tag {tag}` (or `campfire dr build --tag {tag}`)."
     if state == 'ready':
-        return f"Next: review `campfire dr diff {tag}`, then `campfire dr publish {tag} --doi ...`."
+        return f"Next: review `campfire dr diff {tag}`, then `campfire dr publish {tag}` (it gets its DOI there)."
     return f"`campfire dr status` shows where {tag} stands."
 
 
@@ -1000,10 +1000,12 @@ def fetch_next_step(client, tag: str) -> str | None:
         return None
 
 
-def set_authors(client, tag: str, names: list[str]) -> list[str]:
+def set_authors(client, tag: str, names: list) -> list[str]:
     """Set the ordered list a release is cited as (``dr_set_authors``);
-    returns the names as stored."""
-    resp = client.rpc('dr_set_authors', {'p_tag': tag, 'p_authors': [{'name': n} for n in names]}).execute()
+    returns the names as stored. An entry is a name, or ``{name, orcid,
+    affiliation}`` (the DOI record carries the last two)."""
+    authors = [a if isinstance(a, dict) else {'name': a} for a in names]
+    resp = client.rpc('dr_set_authors', {'p_tag': tag, 'p_authors': authors}).execute()
     data = resp.data if isinstance(resp.data, dict) else {}
     return [a.get('name') for a in (data.get('authors') or []) if isinstance(a, dict)]
 

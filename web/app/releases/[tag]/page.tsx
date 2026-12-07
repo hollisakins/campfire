@@ -6,8 +6,8 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
-  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseChanges, releaseCitation, releaseLabel, releaseTables,
-  releaseReadable, releaseSummary,
+  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseChanges, releaseCitation, releaseDois, releaseLabel,
+  releaseTables, releaseReadable, releaseSummary,
 } from '@/lib/dr-releases';
 import { drPagesMode } from '@/lib/dr-pages';
 import { getReadableRelease, loadReleaseDetail, releaseViewer, type ReleaseDetail } from '@/lib/server/dr-releases';
@@ -42,13 +42,16 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 /** schema.org Dataset for a published release (search engines and dataset indexes read it). */
 function datasetJsonLd(r: ReleaseDetail['release'], bundle: boolean): string {
   const url = `${SITE_URL.replace(/\/$/, '')}/releases/${encodeURIComponent(r.tag)}`;
+  const dois = releaseDois(r);
   return JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'Dataset',
     name: `CAMPFIRE ${releaseLabel(r)}`,
     description: r.notes ?? `CAMPFIRE ${releaseLabel(r)}: JWST data release.`,
     url,
-    identifier: r.doi ? `https://doi.org/${r.doi}` : url,
+    // a rehearsal DOI is not registered: it is never given out as an identifier
+    identifier: dois.citable ? `https://doi.org/${dois.citable}` : url,
+    ...(dois.conceptDoi ? { isPartOf: `https://doi.org/${dois.conceptDoi}` } : {}),
     version: r.version_label ?? r.tag,
     datePublished: r.published_at ?? undefined,
     license: LICENSE_URL,
@@ -182,6 +185,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
+  const dois = releaseDois(r);
   // Browsing is what most readers come to a release to do: the release's
   // own browser (the catalog, or the field's mosaics), open to everyone the
   // page is.
@@ -225,9 +229,15 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
           ) : null}
           {r.withdrawn_at && <span>Withdrawn {formatUpdateDate(r.withdrawn_at)}</span>}
           {r.page_updated_at && <span>Text updated {formatUpdateDate(r.page_updated_at)}</span>}
-          {r.doi && (
-            <a href={`https://doi.org/${r.doi}`} className="font-mono hover:text-primary" target="_blank" rel="noreferrer">
-              doi:{r.doi}
+          {dois.citable && (
+            <a href={`https://doi.org/${dois.citable}`} className="font-mono hover:text-primary" target="_blank" rel="noreferrer">
+              doi:{dois.citable}
+            </a>
+          )}
+          {dois.rehearsal && <span className="font-mono text-warning">doi:{dois.doi} (rehearsal)</span>}
+          {dois.conceptDoi && (
+            <a href={`https://doi.org/${dois.conceptDoi}`} className="hover:text-primary" target="_blank" rel="noreferrer">
+              All versions
             </a>
           )}
         </div>

@@ -24,13 +24,50 @@ read when the bundle is built, not at the freeze.
 1. *Freeze what is still read at bundle time:* **done.** `dr_programs`, `dr_observations`
    (with their pointings) and `dr_shutters` are written by the freeze; the bundle's tables and
    the snapshot (which gains a `shutters` table) are built from them.
-2. *Publishing as a resumable sequence tied to one DOI:* reserve the DOI (a Zenodo draft
-   deposit), build the bundle with the DOI in its citation files, deposit tables, docs,
-   manifest and checksums with the manifest's own checksum in the record, then activate
-   (signed-out fetch of sample files, DOI resolves, index sealed, state published). Each step
-   records that it finished; a failure resumes, never a second DOI. A publish gate refuses
-   without a DOI, matching checksums, documented columns and a working signed-out fetch.
-   Setting or correcting a DOI on a published release without withdrawing it.
+2. *Publishing as a resumable sequence tied to one DOI:* **built, except the run on the real
+   sandbox.** `campfire dr publish` (`python/campfire/dr_deposit.py`, `zenodo.py`; record in
+   `dr_deposits` / `dr_deposit_series`; gate in `dr_publish`): reserve the DOI, build the
+   bundle once with the DOI and the planned date, record the checks, deposit and publish the
+   record, activate. A re-run goes on from the first step not done; the draft and the DOI are
+   written once; the deposited bundle is the served one and is not replaced. `dr doi` sets a
+   DOI on a release that is out; `dr deposit umbrella` makes the record every release is part
+   of; `dr authors --suggest` drafts the author list. Tested against an in-process stand-in
+   for Zenodo (`scripts/dr_rehearsal/fake_zenodo.py`), also end to end on the local stack
+   (`rehearse.py run --deposit`: each publication interrupted and resumed).
+
+   **To verify on sandbox.zenodo.org** (the client was written from the public API
+   documentation; these are the points the documentation leaves open, in the order a run
+   meets them):
+   - `POST /api/deposit/depositions` with `{"metadata": {"title", "upload_type",
+     "prereserve_doi": true}}` is accepted for a draft (else the client falls back to an empty
+     draft and then sets the title) and the answer carries `metadata.prereserve_doi.doi`
+     (10.5072/zenodo.N) and `conceptrecid`.
+   - `GET /api/deposit/depositions?status=draft&sort=mostrecent&size=100` lists this
+     account's drafts with their `title` (how a draft whose answer was lost is found again).
+   - `PUT <links.bucket>/<name>` answers with `checksum` as `md5:<hex>`, and
+     `GET .../depositions/<id>/files` lists `filename`, `checksum` (bare md5 hex) and `id`.
+   - The metadata as sent is accepted: `communities: [{"identifier": "campfire"}]` (does the
+     record appear in the community at once for its owner, or as a request to accept?),
+     `related_identifiers` with relations `isDocumentedBy`, `isSupplementedBy` (scheme `url`)
+     and `isPartOf` (scheme `doi`, the umbrella's concept DOI), `creators` with `orcid` and
+     `affiliation`, `license: "cc-by-4.0"`, `version`, `notes` with HTML line breaks.
+   - `POST .../actions/publish` answers with `submitted: true`, `state: "done"`, `doi`,
+     `conceptdoi` and `links.record_html` (the client reads the deposition again if not; the
+     concept DOI falls back to `<prefix>/zenodo.<conceptrecid>`).
+   - `POST .../actions/newversion` on the series' latest record answers with
+     `links.latest_draft`; the new draft carries the previous version's files (the client
+     deletes what does not belong and uploads the rest) and a new reserved DOI; asked twice it
+     gives the same draft.
+   - `POST .../actions/edit`, `PUT` metadata, `POST .../actions/publish` changes the metadata
+     of a published record (stage 8.3 uses it to mark a withdrawn release).
+   - The record page (`links.record_html`) answers 200 with no credential right after
+     publication (the activation step asks it; on the real site it also asks
+     `https://doi.org/<doi>`, which may take minutes to register).
+   - Deleting a draft (`DELETE .../depositions/<id>`) for `dr deposit discard`.
+   Rehearsal on the sandbox, with the token injected for the one command:
+   `campfire dr deposit umbrella --sandbox --local`, then
+   `campfire dr publish <tag> --sandbox --local` on a locally rehearsed seed release put back
+   to `ready` (`rehearse.py run`, then the release's state and DOI reset).
 3. *Retirement and withdrawal:* the guideline as a warning (a year old, or two newer versions
    of the collection); count the files a snapshot still points at; allow spectroscopy
    retirement; a public withdrawal page (reason, what is affected, replacement) in place of a
@@ -42,14 +79,17 @@ read when the bundle is built, not at the freeze.
 5. *Exit:* a local rehearsal from freeze to published with an interrupted publish resumed, a
    retirement and a withdrawal, visible on the dev server.
 
-**Decisions stage 8 needs from the owner** (not yet taken):
-
-- A Zenodo account or community and a token; the sandbox (sandbox.zenodo.org) for rehearsal.
-- Whether public 1D spectra are deposited with the DOI (deferred 2026-12-01). Suggested: not
-  for the first release; tables, docs, manifest and checksums only.
-- Version DOI cited, concept DOI shown as "all versions" (Zenodo gives both). Suggested: yes.
-- Creators of the record: the release's `authors`. Suggested: yes.
-- Reduce the twelve internal states to the design's five. Suggested: not now.
+**Decisions taken for stage 8 (owner, 2026-12-06):** the deposit is the bundle only (the
+data files stay on CAMPFIRE; the bundle's file list gives each file's address and checksum);
+one Zenodo version series per collection (NIRSpec, each imaging field), the version DOI cited
+and the concept DOI shown as "all versions"; everything in a `campfire` community; an umbrella
+record ("CAMPFIRE data releases") that each release is part of; the records belong to the
+owner's own Zenodo account, the token read from `CAMPFIRE_ZENODO_TOKEN`; creators are the
+release's `authors`, proposed from deploy and inspection records and confirmed by the owner,
+with ORCID iD and affiliation when given; CC BY 4.0; a withdrawn release's record stays and
+is marked; sandbox first. Still open: the terms of the external photometry (owner to settle
+before a spectroscopy release is deposited); reducing the twelve internal states to five
+(suggested: not now).
 
 **Stage 9 (Python client):** read a public release with no account, from the files
 (`/api/v1/dr/<tag>/files` already answers with no key where the release pages are public; the

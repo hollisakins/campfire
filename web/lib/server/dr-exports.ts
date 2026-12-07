@@ -50,6 +50,10 @@ export interface DrReleaseRow {
   /** When a field release was retired (its mosaics and exposure maps deleted). */
   retired_at?: string | null;
   doi: string | null;
+  /** The DOI of every version of the release's collection. */
+  concept_doi?: string | null;
+  /** True while `doi` is a rehearsal DOI (a sandbox deposit): never shown or cited as a real one. */
+  doi_rehearsal?: boolean | null;
   notes: string | null;
   known_issues: string | null;
   /** One scope per release: the NIRSpec catalog, or the imaging of one field
@@ -71,7 +75,7 @@ export interface DrReleaseRow {
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors, concept_doi, doi_rehearsal';
 
 /** A field-level component name: an imaging component, one instrument of one
  *  field (`<instrument>/<field>`), or photometry/<field>/<catalog>. */

@@ -51,7 +51,7 @@ export async function getReadableRelease(viewer: ReleaseViewer, tag: string): Pr
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at, bundle';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, page_md, scope, field, version_label, authors, page_updated_at, bundle, concept_doi, doi_rehearsal';
 
 /**
  * Releases visible to this client. The public pages pass `publishedOnly`

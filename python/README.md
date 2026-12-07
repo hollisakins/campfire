@@ -148,6 +148,29 @@ the DOI. It reads the pulled release when there is one (no network) and the
 server otherwise; every pulled release carries the same sentence in
 `dr/<tag>/README.md`.
 
+### 2c-bis. Publish a data release (admins)
+
+`campfire dr release` cuts a release end to end; its last step, also run on its
+own as `campfire dr publish TAG`, gives the release its DOI and makes it visible:
+
+```bash
+campfire dr publish nirspec-v1.0             # a DOI record on Zenodo, then published
+campfire dr publish nirspec-v1.0 --sandbox   # a rehearsal on sandbox.zenodo.org (test DOI, 10.5072/...)
+campfire dr publish nirspec-v1.0 --no-doi    # without a DOI (--doi DOI: one minted elsewhere)
+campfire dr deposit status nirspec-v1.0      # how far the publication is
+campfire dr deposit umbrella [--sandbox]     # once: the record every release is part of
+campfire dr authors nirspec-v1.0 --suggest   # a draft author list (deployers, inspectors); sets nothing
+campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a release that is out
+```
+
+Publishing is a sequence (reserve the DOI, build the bundle with it, check,
+deposit, activate), recorded step by step: stopped anywhere, the same command
+goes on from the first step that is not done, and a release never gets a second
+DOI. The Zenodo token is read from `CAMPFIRE_ZENODO_TOKEN` in the environment of
+that one command (for example `op run --env-file zenodo.env -- campfire dr
+publish ...`); it is never read from a file or printed. The real site and the
+sandbox are separate, with separate accounts and tokens.
+
 ### 2d. Record what you used from live
 
 ```bash

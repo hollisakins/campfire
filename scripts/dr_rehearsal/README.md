@@ -26,7 +26,35 @@ conda run -n campfire python scripts/dr_rehearsal/rehearse.py run
 
 Options: `--tags TAG ...` (default: `DR-seed a2744-v0.1 a2744-v0.2 a2744-v0.3`),
 `--out DIR` (bundles and downloaded trees; default a new temporary directory),
-`--serve-port N` (the bucket stand-in server, default 8792).
+`--serve-port N` (the bucket stand-in server, default 8792), `--deposit`
+(below).
+
+`--deposit` publishes the releases through the real publish sequence
+(`python/campfire/dr_deposit.py`: DOI reserved, bundle built with it, checks,
+deposit, activation through `dr_publish`) against `fake_zenodo.py`, a stand-in
+for Zenodo's deposit API that runs in this process: no network, no account,
+test DOIs (`10.5072/...`). The umbrella record is made first; each release's
+publication is then lost once (the record is published and the answer never
+arrives) and resumed, and the run fails unless every release ends as exactly
+one record holding the very bundle it serves, with the releases of a field as
+versions of one series. The releases are left published with rehearsal DOIs.
+
+## On the Zenodo sandbox
+
+```bash
+CAMPFIRE_ZENODO_TOKEN=... conda run -n campfire python scripts/dr_rehearsal/rehearse.py sandbox
+```
+
+The one command here that leaves this machine, and only to
+sandbox.zenodo.org (never the real site): after a `run`, it publishes releases
+of the local database (default `a2744-v0.1` then `a2744-v0.2`) through the
+same sequence on the sandbox account the token belongs to. It makes real
+records there: the umbrella record ("CAMPFIRE data releases") once, and one
+per release, the second as a new version of the first one's series. They
+carry test DOIs (`10.5072/...`) and say they are a rehearsal. `--stop-after
+STEP` stops each publication early; the same command goes on. Give the token
+for that one command (for example through `op run`); it is never read from a
+file or printed.
 
 A pass ends with exit code 0 and, per release, the lines of the verifier:
 

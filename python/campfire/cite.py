@@ -81,14 +81,17 @@ def release_citation(release: dict, site_url: str = SITE_URL) -> dict:
     title = f"CAMPFIRE {cite_name(release)}"
     authors = author_names(release)
     when = year if month is None else f"{_MONTHS[month]} {year}"
-    where = f"doi:{doi}" if doi else url
+    # a sandbox DOI is a rehearsal: it is not registered and never reads as a real one
+    rehearsal = bool(doi) and (bool(release.get('doi_rehearsal')) or str(doi).startswith('10.5072/'))
+    where = (f"doi:{doi} (rehearsal DOI, not registered)" if rehearsal else f"doi:{doi}") if doi else url
     text = f"{', '.join(authors)} ({when}). {title}. {where}" if authors else f"{title} ({when}). {where}"
     lines = [f"@misc{{campfire_{re.sub(r'[^A-Za-z0-9]+', '_', tag)},",
              f"  author       = {{{' and '.join(authors)}}}," if authors else None,
              f"  title        = {{{{{title}}}}},",
              f"  year         = {{{year}}},",
              None if month is None else f"  month        = {_MONTHS[month][:3].lower()},",
-             f"  doi          = {{{doi}}}," if doi else None,
+             (f"  note         = {{rehearsal DOI {doi}, not registered}}," if rehearsal
+              else f"  doi          = {{{doi}}},") if doi else None,
              f"  howpublished = {{\\url{{{url}}}}}",
              "}"]
     return {'text': text, 'bibtex': '\n'.join(l for l in lines if l is not None)}

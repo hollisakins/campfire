@@ -1854,6 +1854,8 @@ ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_docs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_exports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_release_totals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_deposits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_deposit_series ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_index_schemas ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "select_dr_releases" ON dr_releases;
@@ -1987,6 +1989,18 @@ CREATE POLICY "admin_select_dr_exports"
 DROP POLICY IF EXISTS "admin_select_dr_release_totals" ON dr_release_totals;
 CREATE POLICY "admin_select_dr_release_totals"
   ON dr_release_totals FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+-- How a release is published (its deposit, the publish checks) is
+-- operational state: admins only. The release row carries the DOIs.
+DROP POLICY IF EXISTS "admin_select_dr_deposits" ON dr_deposits;
+CREATE POLICY "admin_select_dr_deposits"
+  ON dr_deposits FOR SELECT TO authenticated
+  USING ((SELECT public.is_admin()));
+
+DROP POLICY IF EXISTS "admin_select_dr_deposit_series" ON dr_deposit_series;
+CREATE POLICY "admin_select_dr_deposit_series"
+  ON dr_deposit_series FOR SELECT TO authenticated
   USING ((SELECT public.is_admin()));
 
 -- Index schemas are operational state; readers find them through public.releases.

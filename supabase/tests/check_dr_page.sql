@@ -247,6 +247,11 @@ BEGIN
   IF got <> '0' THEN RAISE EXCEPTION 'reader saw page rows of an unpublished tag: %', got; END IF;
 
   IF pg_temp.zzz_make_ready('DR-seed') <> 'ready' THEN RAISE EXCEPTION 'could not make DR-seed ready'; END IF;
+  -- its publish record (check_dr_deposit.sql): a DOI minted elsewhere, checks passed
+  PERFORM dr_deposit_begin('DR-seed', 'none');
+  PERFORM dr_deposit_set('DR-seed', '{"doi": "10.5281/zenodo.424242"}');
+  PERFORM dr_publish_checks_set('DR-seed', '{"guard": {"ok": true, "detail": "check_dr_page"}}',
+                                (SELECT bundle->>'sha256' FROM dr_releases WHERE tag = 'DR-seed'));
   got := pg_temp.zzz_as('authenticated', adm, $q$SELECT (dr_publish('DR-seed', '10.5281/zenodo.424242'))->>'state'$q$);
   IF got <> 'published' THEN RAISE EXCEPTION 'publish failed: %', got; END IF;
 

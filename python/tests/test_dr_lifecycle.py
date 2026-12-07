@@ -169,10 +169,15 @@ class _Release(_Steps):
                             lambda sb, tag, field: (configs or {}).get(tag, {'tangent_point': [1, 2]}))
         monkeypatch.setattr(D, 'purge_release', lambda sb, tag: self.order.append(('purge', tag)) or {})
 
-        def publish(sb, tag, doi=None, known_issues=None):
+        # publishing is a sequence of its own (tests/test_dr_deposit.py): here, that it is reached
+        def publish(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None):
             self.order.append(('publish', tag, doi))
             return {'tag': tag, 'state': 'published'}
-        monkeypatch.setattr(D, 'publish_release', publish)
+        monkeypatch.setattr(main_cli, '_dr_publish_sequence', publish)
+        monkeypatch.setattr(main_cli, '_dr_zenodo_or_exit', lambda **kw: None)
+
+
+_ZENODO_OR_EXIT = main_cli._dr_zenodo_or_exit
 
 
 def _release(*args, input=None):
@@ -194,38 +199,37 @@ def test_release_names_the_nirspec_release_by_its_version(monkeypatch):
     assert '1/4 Freezing' in res.output and '4/4 Publishing' in res.output
 
 
-def test_the_bundle_is_built_again_once_the_release_is_published(monkeypatch):
-    """The bundle is needed before publication (the database index is loaded
-    from it), and that one says "not published, no DOI". The one a reader
-    keeps is built after: release.json and the citation carry both."""
+def test_the_release_ends_with_the_publish_sequence(monkeypatch):
+    """The bundle is built inside the publish sequence, once, with the DOI and
+    the date in it: `dr release` builds none before and none after."""
     steps = _Release(monkeypatch)
     monkeypatch.setattr(main_cli, '_release_bundle_step', lambda *a, **k: steps.order.append('bundle'))
     res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', '--yes', '--doi', '10.1/x')
     assert res.exit_code == 0, res.output
-    assert steps.order[-3:] == ['bundle', ('publish', 'nirspec-v1.0', '10.1/x'), 'bundle']
-    # not published (declined): no second bundle
+    assert steps.order[-1] == ('publish', 'nirspec-v1.0', '10.1/x') and 'bundle' not in steps.order
+    # not published (declined): the sequence is not started
     steps = _Release(monkeypatch)
-    monkeypatch.setattr(main_cli, '_release_bundle_step', lambda *a, **k: steps.order.append('bundle'))
     res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', input='n\n')
-    assert res.exit_code == 1 and steps.order[-1] == 'bundle' and steps.order.count('bundle') == 1
+    assert res.exit_code == 1 and not any(isinstance(o, tuple) and o[0] == 'publish' for o in steps.order)
+    assert 'campfire dr publish nirspec-v1.0' in res.output
 
 
-def test_publish_rebuilds_the_bundle_when_it_can_reach_the_bucket(monkeypatch):
-    built = []
+def test_a_release_without_the_zenodo_token_stops_before_it_freezes(monkeypatch):
+    steps = _Release(monkeypatch)
+    monkeypatch.setattr(main_cli, '_dr_zenodo_or_exit', _ZENODO_OR_EXIT)      # the real one
+    monkeypatch.delenv('CAMPFIRE_ZENODO_TOKEN', raising=False)
+    res = _release('--nirspec', '--tag', 'v1.0', '--notes', 'first', '--yes')
+    assert res.exit_code == 2 and 'CAMPFIRE_ZENODO_TOKEN' in res.output and steps.order == []
+
+
+def test_publish_needs_the_bucket(monkeypatch):
+    """`dr publish` builds and checks the bundle: without the data bucket it does nothing."""
     monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
-    monkeypatch.setattr(main_cli, '_warn_live_moved_on', lambda *a, **k: None)
-    monkeypatch.setattr(main_cli, '_dr_hint', lambda *a, **k: None)
-    monkeypatch.setattr(D, 'publish_release', lambda sb, tag, doi=None, known_issues=None: {'tag': tag, 'state': 'published', 'doi': doi})
-    monkeypatch.setattr(main_cli, '_release_bundle_step', lambda sb, s3, bucket, tag, say=None: built.append((bucket, tag)))
-    monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'data'))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--doi', '10.1/x', '--yes'])
-    assert res.exit_code == 0, res.output
-    assert built == [('data', 'nirspec-v1.0')]
-    # no credentials: published all the same, with the command that finishes it
-    built.clear()
+    monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: {'tag': tag, 'state': 'ready'})
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence', lambda *a, **k: pytest.fail('ran the sequence'))
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: (None, 'no creds'))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--yes'])
-    assert res.exit_code == 0 and built == [] and 'campfire dr bundle nirspec-v1.0' in res.output
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--yes', '--no-doi'])
+    assert res.exit_code == 2 and 'OSN credentials' in res.output
 
 
 def test_release_of_a_field_reports_what_changed_since_the_previous_one(monkeypatch):

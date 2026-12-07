@@ -13,7 +13,7 @@ import { fetchProgramRoster, fetchVisibleReleases } from '@/lib/server/dr-export
  * authenticateApiRequest. Live-only by contract: a `dr` parameter is a 400.
  *
  * Response: { releases: [{ tag, state, format_version, components, counts,
- *                          frozen_at, published_at, withdrawn_at, retired_at, doi, notes,
+ *                          frozen_at, published_at, withdrawn_at, retired_at, doi, concept_doi, doi_rehearsal, notes,
  *                          known_issues, programs }] }
  * `programs` is the roster this caller may see (public programs + their own;
  * dr_program_roster, P5-3), what `campfire cite` reads for an unpulled release.
@@ -48,6 +48,8 @@ export async function GET(request: NextRequest) {
           withdrawn_at: r.withdrawn_at,
           retired_at: r.retired_at ?? null,
           doi: r.doi,
+          concept_doi: r.concept_doi ?? null,
+          doi_rehearsal: r.doi_rehearsal === true,
           notes: r.notes,
           known_issues: r.known_issues,
           programs: rosters[i],

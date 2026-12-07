@@ -240,7 +240,9 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert mosaics[-2] == 'miri,JWST,cosmos,full,f770w,60mas,,miri/cosmos/f770w/mosaic_miri_f770w_cosmos_60mas_full_sci.fits.gz,,,,30'
     assert root + 'tables/mosaics.fits' in got and b'## mosaics' in got[root + 'docs/data-model.md']
     assert b'# Data model: imaging-field/1' in got[root + 'docs/data-model.md']
-    assert got[root + 'README.md'] == b'# COSMOS imaging: Release v1.3\n'
+    # the written page (here, the title alone), then where the data files are and what outlives them
+    assert got[root + 'README.md'] == (b'# COSMOS imaging: Release v1.3\n\n' + B.FILES_NOTE.encode())
+    assert b'may be retired' in got[root + 'README.md']
     assert record['contents'] == {'miri/cosmos': {'mosaics': 1}, 'nircam/cosmos': {'area_arcmin2': 148.4}}
     # an instrument of the release without its file list stops the bundle
     client.tables['dr_exports'].pop()

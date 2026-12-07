@@ -84,6 +84,19 @@ pip install campfire-jwst==X.Y.Z
   instrument ("NIRCam: unchanged"), and the release records which instruments
   changed.
 
+- `campfire dr publish` gives a release its DOI: a record on Zenodo
+  (`CAMPFIRE_ZENODO_TOKEN` in the environment; `--sandbox` for a rehearsal
+  with a test DOI), reserved before the bundle is built so the bundle carries
+  it, then checked, deposited and published. Each step is recorded: an
+  interrupted publish goes on where it stopped and never takes a second DOI,
+  and the bundle that was deposited is the one served. `--no-doi` publishes
+  without one, `--doi` names one minted elsewhere. New: `campfire dr deposit
+  status|umbrella|discard`, `campfire dr doi`, `campfire dr authors --suggest`
+  and `--file` (authors with an ORCID iD and affiliation). `campfire dr
+  release` ends with the same sequence and takes `--sandbox`, `--no-doi` and
+  `--community`. Every bundle's README now ends with where the data files are
+  served from. A publish without a publish record is refused by the server.
+
 - `campfire dr status` shows what a freeze held over every program
   (admins) beside the release's public numbers. The numbers a release
   carries publicly (`campfire dr list`, `/api/v1/dr`) now count its public

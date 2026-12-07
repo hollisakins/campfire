@@ -2,8 +2,8 @@
 -- Data-release publish / withdraw / diff / removal references (P4d), on DR-seed.
 -- =============================================================================
 --   1. dr_publish refuses an unfinished release (the state is re-derived), a bad
---      DOI and non-admins; once every export file is built and every member
---      archived it publishes (state, DOI, published_by, publish_dr event) and a
+--      DOI, non-admins and a release with no publish record; once every export
+--      file is built, every member archived and its checks recorded it publishes (state, DOI, published_by, publish_dr event) and a
 --      reader sees the frozen rows of their programs; a second publish is refused;
 --   2. dr_withdraw needs a reason and a published release; withdrawn hides the
 --      rows from readers (admins keep them), records the reason, logs
@@ -127,6 +127,15 @@ BEGIN
     SET version = 7, in_progress_since = now() - interval '2 days', heartbeat_at = now() - interval '2 days',
         in_progress_host = 'zzz-host';
 
+  -- the publish gate (check_dr_deposit.sql holds it whole): a ready release
+  -- goes out only with its publish record and its checks passed. Here, the
+  -- recorded choice to publish with a DOI minted elsewhere.
+  got := pg_temp.zzz_try($q$SELECT dr_publish('DR-seed', '10.5281/zenodo.123456')$q$);
+  IF got NOT LIKE 'ERR: release DR-seed has no publish record%' THEN RAISE EXCEPTION 'published with no publish record: %', got; END IF;
+  PERFORM dr_deposit_begin('DR-seed', 'none');
+  PERFORM dr_deposit_set('DR-seed', '{"doi": "10.5281/zenodo.123456"}');
+  PERFORM dr_publish_checks_set('DR-seed', '{"guard": {"ok": true, "detail": "check_dr_publish"}}',
+                                (SELECT bundle->>'sha256' FROM dr_releases WHERE tag = 'DR-seed'));
   got := pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_publish('DR-seed', '10.5281/zenodo.123456', 'none known')->>'state'$q$);
   IF (SELECT version FROM deploy_scope_state WHERE scope_type = 'observation' AND scope_key = obs) <> 8
      OR (SELECT in_progress_since FROM deploy_scope_state WHERE scope_type = 'observation' AND scope_key = obs) IS NOT NULL THEN
@@ -282,7 +291,7 @@ BEGIN
   IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'non-admin read references: %', got; END IF;
   got := pg_temp.zzz_as('authenticated', '22222222-2222-2222-2222-222222222222', $q$SELECT dr_diff('DR-seed')::text$q$);
   IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'non-admin read the diff: %', got; END IF;
-  IF has_function_privilege('anon', 'public.dr_publish(text, text, text)', 'EXECUTE')
+  IF has_function_privilege('anon', 'public.dr_publish(text, text, text, boolean)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_withdraw(text, text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_diff(text, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_observation_references(text)', 'EXECUTE') THEN
