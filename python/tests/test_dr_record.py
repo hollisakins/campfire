@@ -68,20 +68,20 @@ SPEC_FACTS = {'n_spectra': '1,234', 'n_objects': '1,100', 'n_programs': '12', 'n
 def test_a_spectroscopy_record_says_what_the_release_is():
     record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, SPEC_FACTS)
     text = record['description_md']
-    assert 'This record is CAMPFIRE NIRSpec release v1.0.' in text
+    assert 'CAMPFIRE NIRSpec release v1.0.' in text
     # its own prose over the public numbers, never the totals over every program
     assert ('This release holds 1,234 spectra of 1,100 objects, from 12 programs and 30 observations. '
             'By grating: 1,000 PRISM and 234 G395M.') in text
-    assert '900 of the objects have a visually inspected redshift: 700 secure' in text
+    assert '900 of the objects have been visually inspected, with redshift quality assigned: 700 secure' in text
     assert '9,999' not in text
     # the release's page is not the record's body: the template's words are
     assert 'Spectra of [CEERS]' not in text and '<!--' not in text
     assert rec.description_values(SPEC, None)['page'].startswith('## What is in this release')    # there to use
     assert '### What changed' not in text                 # no notes: the heading goes with them
-    order = [text.index(s) for s in ('This record is CAMPFIRE', '## What is in this release', '## Reduction',
+    order = [text.index(s) for s in ('CAMPFIRE NIRSpec release', '## What is in this release', '## Reduction',
                                      '## Getting the data', '## Citing', '## Links')]
     assert order == sorted(order)
-    assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'may be retired' in text
+    assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'stable citation and DOI' in text
     assert '> Akins, Hollis, Casey, Caitlin (December 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.123' in text
     assert 'the program IDs are: 1345, 2565.' in text
     assert 'https://campfire-jwst.org/releases/nirspec-v1.0' in text
@@ -103,7 +103,7 @@ def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
              'nircam_n_tiles': '2', 'nircam_area': '148', 'nircam_table': '| Filter |\n|---|\n| F115W |'}
     record = rec.default_record(FIELD, None, facts)
     text = record['description_md']
-    assert 'This record is CAMPFIRE A2744 imaging release v0.3.' in text
+    assert 'CAMPFIRE A2744 imaging release v0.3.' in text
     assert 'This release holds NIRCam and MIRI imaging of the A2744 field.' in text
     assert 'NIRCam mosaics in 8 filters (F115W and F444W) on 2 tiles, covering 148 arcmin².' in text and '| F115W |' in text
     assert '### MIRI' not in text                         # nothing known of it: its heading and paragraph go

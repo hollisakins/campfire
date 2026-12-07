@@ -76,7 +76,7 @@ MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_j
 
 TODO: one or two sentences on what is specific to this reduction.
 
-The method as of this release: {{method_docs}}.
+Full reduction documentation is available here: {{method_docs}}.
 
 ### Known limitations
 

@@ -57,7 +57,8 @@ A paragraph, list, table or quote whose placeholder is empty is left out, and
 so is a heading left with nothing under it. An unknown placeholder gives an
 error.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE {{field}} imaging release {{version}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record covers CAMPFIRE {{field}} imaging release {{version}}. 
+<!-- add release date? or does zenodo already handle that? -->
 
 ## What is in this release
 
@@ -85,11 +86,12 @@ NIRCam was reduced with campfire-pipeline {{nircam_pipeline_version}}, jwst {{ni
 
 MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_jwst_version}} and CRDS context {{miri_crds_context}}.
 
-The method as of this release: {{method_docs}}.
+Full reduction documentation is available here: {{method_docs}}.
 
 ## Getting the data
 
-This record holds the release's tables (ECSV and FITS), its documentation and data model, its citation and the list of its data files with the checksum of each (`tables/files.ecsv`): in one archive, `campfire-{{tag}}.tar.gz`, and for convenience beside it. The data files themselves are served by CAMPFIRE: `sh download.sh` in the unpacked archive fetches them and verifies each against its checksum. The large files of an old release may be retired; the tables and checksums in this record remain.
+This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). These tables are provided individually and as one archive, `campfire-{{tag}}.tar.gz` for convenience. The record provides a stable citation and DOI for the release. The data themselves are served by CAMPFIRE: `sh download.sh` in the unpacked archive fetches them and verifies each against its checksum. 
+<!-- The large files of an old release may be retired; the tables and checksums in this record remain. HBA: removed, can edit zenodo description for retired releases-->
 
 ## Citing
 

@@ -44,7 +44,7 @@ so is a heading left with nothing under it. An unknown placeholder is an error.
 
 This release holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_programs}} programs and {{n_observations}} observations. By grating: {{gratings}}.
 
-{{n_inspected}} of the objects have a visually inspected redshift: {{n_secure}} secure, {{n_probable}} probable, {{n_tentative}} tentative and {{n_impossible}} impossible to determine.
+{{n_inspected}} of the objects have been visually inspected, with redshift quality assigned: {{n_secure}} secure, {{n_probable}} probable, {{n_tentative}} tentative and {{n_impossible}} impossible to determine.
 
 The programs and observations of the release are listed under [metadata]({{metadata_url}}).
 
@@ -58,7 +58,7 @@ The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{jw
 
 TODO: one or two sentences on what is specific to this reduction.
 
-The method as of this release: {{method_docs}}.
+Full reduction documentation is available here: {{method_docs}}.
 
 ### Known limitations
 

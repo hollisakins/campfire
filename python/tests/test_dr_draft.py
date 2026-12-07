@@ -102,7 +102,7 @@ def test_a_nirspec_draft_describes_the_public_data_in_prose():
     text = dr_draft.draft_page(_client(), NIRSPEC, docs=[('reduction', 'NIRSpec Pipeline')])
     assert ('This release holds 3 spectra of 2 objects, from 2 programs and 3 observations. '
             'By grating: 2 PRISM and 1 G395M.') in text
-    assert '1 of the objects have a visually inspected redshift: 1 secure, 0 probable, 0 tentative and 0 impossible' in text
+    assert '1 of the objects have been visually inspected, with redshift quality assigned: 1 secure, 0 probable, 0 tentative and 0 impossible' in text
     assert '[metadata](/releases/nirspec-v1.0/browse/metadata)' in text   # the release's view, not the live page
     # the page is public: nothing of a proprietary program, in words or in numbers
     assert 'ember' not in text and 'obs4' not in text and 'G140M' not in text
@@ -113,7 +113,7 @@ def test_a_nirspec_draft_describes_the_public_data_in_prose():
     assert order == sorted(order) and text.count('\n## ') == 2
     assert 'TODO: what changed since the previous release.' in text
     assert 'The spectra were reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
-    assert 'The method as of this release: [NIRSpec Pipeline](docs/reduction).' in text
+    assert 'Full reduction documentation is available here: [NIRSpec Pipeline](docs/reduction).' in text
 
 
 def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use():

@@ -45,16 +45,15 @@ About the data (public programs only):
 
 A paragraph, list, table or quote whose placeholder is empty is left out, and
 so is a heading left with nothing under it. An unknown placeholder is an
-error. The rehearsal notice of a sandbox record is added by CAMPFIRE, not by
-this file.
+error. 
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE NIRSpec release {{version}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record covers CAMPFIRE NIRSpec release {{version}}.
 
 ## What is in this release
 
 This release holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_programs}} programs and {{n_observations}} observations. By grating: {{gratings}}.
 
-{{n_inspected}} of the objects have a visually inspected redshift: {{n_secure}} secure, {{n_probable}} probable, {{n_tentative}} tentative and {{n_impossible}} impossible to determine.
+{{n_inspected}} of the objects have been visually inspected, with redshift quality assigned: {{n_secure}} secure, {{n_probable}} probable, {{n_tentative}} tentative and {{n_impossible}} impossible to determine.
 
 ### What changed
 
@@ -64,11 +63,11 @@ This release holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_prog
 
 The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{jwst_versions}} and CRDS context {{crds_contexts}}.
 
-The method as of this release: {{method_docs}}.
+Full reduction documentation is available here: {{method_docs}}.
 
 ## Getting the data
 
-This record holds the release's tables (ECSV and FITS), its documentation and data model, its citation and the list of its data files with the checksum of each (`tables/files.ecsv`): in one archive, `campfire-{{tag}}.tar.gz`, and for convenience beside it. The data files themselves are served by CAMPFIRE: `sh download.sh` in the unpacked archive fetches them and verifies each against its checksum. The large files of an old release may be retired; the tables and checksums in this record remain.
+This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). These tables are provided individually and as one archive, `campfire-{{tag}}.tar.gz` for convenience. The record provides a stable citation and DOI for the release. The data themselves are served by CAMPFIRE: `sh download.sh` in the unpacked archive fetches them and verifies each against its checksum. 
 
 ## Citing
 
