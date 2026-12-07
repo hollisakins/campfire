@@ -58,8 +58,6 @@ from .cite import SITE_URL
 COMMUNITY = 'campfire'
 UMBRELLA = 'umbrella'
 UMBRELLA_TITLE = 'CAMPFIRE data releases'
-#: Zenodo takes at most 100 files per record; a release's record stays well under.
-MAX_RECORD_FILES = 60
 #: How many public files the gate fetches signed out, and how large at most.
 SAMPLE_FILES = 3
 SAMPLE_MAX_BYTES = 256 * 1024 * 1024
@@ -388,21 +386,11 @@ def run_checks(client, s3, bucket: str, release: dict, d: dict, bundle: dict, *,
 
 # -- 4. deposit ----------------------------------------------------------------
 def record_files(tag: str, data: bytes) -> dict[str, bytes]:
-    """What the DOI record holds: the bundle archive, and beside it, for
-    reading and citing without unpacking, its top-level files, the data-model
-    document and the tables (ECSV), while that stays well under Zenodo's
-    limit of 100 files; else the archive and the top-level files alone."""
-    members = bundle_members(data)
-    files = {f"campfire-{tag}.tar.gz": data}
-    for name in ('README.md', 'CITATION.txt', 'CITATION.bib', 'release.json', 'SHA256SUMS', 'LICENSE.txt'):
-        if name in members:
-            files[name] = members[name]
-    if 'docs/data-model.md' in members:
-        files['data-model.md'] = members['docs/data-model.md']
-    tables = {p.split('/', 1)[1]: b for p, b in members.items() if p.startswith('tables/') and p.endswith('.ecsv')}
-    if len(files) + len(tables) <= MAX_RECORD_FILES:
-        files.update(tables)
-    return files
+    """What the DOI record holds: the bundle archive and nothing beside it.
+    Its page, citation, license, data model and tables are inside. (Zenodo
+    previews, at full size, the first text file of a record and offers no
+    way to turn that off; a record of one archive has no preview.)"""
+    return {f"campfire-{tag}.tar.gz": data}
 
 
 #: The record's creators (the release's authors): kept here for callers of this module.
@@ -480,22 +468,13 @@ def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, 
             if bundle.get('sha256') != d.get('bundle_sha256'):
                 raise DepositError(f"the bundle of {tag} is not the one built for the deposit; publish again")
             data = read_bundle_bytes(s3, bucket, bundle['storage_key'], d['bundle_sha256'])
-            files = record_files(tag, data)
-            _sync_files(zenodo, dep, files, log)
+            _sync_files(zenodo, dep, record_files(tag, data), log)
             umbrella = fetch_series(client, UMBRELLA, sandbox=zenodo.sandbox) or {}
             if not umbrella.get('concept_doi'):
                 log("  (no umbrella record yet: `campfire dr deposit umbrella` makes it; this record is not linked to one)")
             zenodo.set_metadata(d['deposition_id'], record_metadata(release, d, d['record_metadata'],
                                                                     umbrella_doi=umbrella.get('concept_doi'),
                                                                     community=community))
-            # The file the record's page previews: the archive (a short listing or notice), not
-            # whichever small text file Zenodo would pick and show at full size.
-            preview = next((n for n in files if n.endswith('.tar.gz')), None)
-            try:
-                if preview:
-                    zenodo.set_default_preview(d['deposition_id'], preview)
-            except Exception as e:  # noqa: BLE001 - how the page looks, not what the record holds: never stops a deposit
-                log(f"    (the record's preview was not set to {preview}: {e})")
         d = record(client, tag, step='deposited')
     if not d.get('record_published_at'):
         dep = zenodo.get(d['deposition_id'])

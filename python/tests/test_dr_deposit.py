@@ -95,11 +95,9 @@ def test_a_release_is_published_with_one_record_and_the_bundle_it_serves(z):
     assert stated['doi'] == r['doi'] and stated['published_at'] == r['published_at']
     assert r['doi'] in members['CITATION.txt'].decode()
     assert 'served by CAMPFIRE' in members['README.md'].decode() and 'may be retired' in members['README.md'].decode()
-    # beside the archive: what a reader opens without unpacking, tables included
-    assert {'README.md', 'CITATION.txt', 'CITATION.bib', 'release.json', 'SHA256SUMS', 'data-model.md',
-            'files.ecsv', 'spectra.ecsv'} <= set(record['files'])
-    assert len(record['files']) <= dr_deposit.MAX_RECORD_FILES
-    assert record['files']['files.ecsv'] == members['tables/files.ecsv']
+    # the record holds the archive and nothing beside it: everything else is inside
+    assert list(record['files']) == [f"campfire-{r['tag']}.tar.gz"]
+    assert {'README.md', 'CITATION.txt', 'CITATION.bib', 'SHA256SUMS', 'docs/data-model.md', 'tables/files.ecsv'} <= set(members)
     # the record names the file list's checksum: the external anchor
     assert hashlib.sha256(members['tables/files.ecsv']).hexdigest() in record['metadata']['notes']
     assert d['files_sha256'] == 'sha256:' + hashlib.sha256(members['tables/files.ecsv']).hexdigest()

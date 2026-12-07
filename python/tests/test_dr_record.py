@@ -387,15 +387,6 @@ def test_without_review_the_proposal_is_deposited(z, tmp_path):
     assert 'record=A2744' in meta['description'] and 'ids=2561' in meta['description']
 
 
-def test_the_archive_is_the_file_the_record_previews(z):
-    db = ReleaseDb('imaging-field')
-    publish(db, z, None, review=False)
-    record = z.published()[0]
-    archive = f'campfire-{db.tag}.tar.gz'
-    assert record['default_preview'] == archive
-    assert record['order'][0] == archive and sorted(record['order']) == sorted(record['files'])
-
-
 def test_a_folder_that_fails_its_checks_stops_before_the_deposit(z, tmp_path):
     db = ReleaseDb('spectroscopy')
     folder = tmp_path / 'r'

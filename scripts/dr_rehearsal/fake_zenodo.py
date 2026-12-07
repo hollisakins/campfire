@@ -224,22 +224,6 @@ class FakeZenodo:
                         if not want or (want == 'draft') != d['submitted']]
                 return 200, [self._view(d) for d in sorted(rows, key=lambda d: -d['id'])]
         # a published record joins a community by a request its curators accept (as the real site does)
-        m = re.fullmatch(r'/api/records/(\d+)/draft', path)      # the records API's view of a draft: its files options
-        if m:
-            dep = self.depositions.get(int(m.group(1)))
-            if dep is None or dep['submitted']:
-                return 404, {'status': 404, 'message': 'The draft does not exist.'}
-            if 'inveniordm' not in str(headers.get('Accept') or ''):
-                # without the records API's media type the real site answers in the deposit API's shape (files: a list)
-                return 200, self._view(dep)
-            if method == 'PUT':
-                options = (jbody().get('files') or {})
-                if options.get('default_preview') not in dep['files']:
-                    return 400, {'status': 400, 'message': 'The default preview must be a file of the draft.'}
-                dep['default_preview'], dep['order'] = options['default_preview'], list(options.get('order') or [])
-            return 200, {'id': str(dep['id']), 'metadata': {'title': dep['metadata'].get('title')},
-                         'files': {'enabled': True, 'default_preview': dep.get('default_preview'),
-                                   'order': dep.get('order') or [], 'entries': {n: {'key': n} for n in sorted(dep['files'])}}}
         m = re.fullmatch(r'/api/records/(\d+)/(communities|requests)', path)
         if m:
             dep = self.depositions.get(int(m.group(1)))
