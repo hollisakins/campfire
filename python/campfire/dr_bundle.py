@@ -249,6 +249,16 @@ def mosaic_input_rows(s3, bucket: str, file_list: list[dict]) -> list[dict]:
                                            ('instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'filename')))
 
 
+def mosaic_program_ids(ecsv: bytes) -> list[str]:
+    """The program IDs of a ``mosaic_inputs`` table (its ``program_id``
+    column), each once, numbers in order and without leading zeros."""
+    import csv
+    lines = [line for line in ecsv.decode('utf-8').split('\n') if line and not line.startswith('#')]
+    found = {(r.get('program_id') or '').strip() for r in csv.DictReader(io.StringIO('\n'.join(lines)))} - {''}
+    found = {str(int(v)) if v.isdigit() else v for v in found}      # "02561" in a header is program 2561
+    return sorted(found, key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v))
+
+
 def download_script(release: dict) -> str:
     """``download.sh``: fetch the release's products with ``curl`` alone, from
     the addresses in ``tables/files.ecsv``, each verified against its sha256.
@@ -516,10 +526,14 @@ def build_bundle(client, s3, bucket: str, tag: str, *, out_path=None, upload: bo
         standalone[tkey] = raw.getvalue()
         tables[name] = {'storage_key': tkey, 'sha256': f'sha256:{tsha}', 'size_bytes': len(raw.getvalue()),
                         'rows': rows_of.get(path)}
+    if 'mosaic_inputs' in tables:
+        # The programs behind a field release's mosaics, recorded with the table so that
+        # what cites the release (its DOI record) names them without reading the bucket.
+        tables['mosaic_inputs']['program_ids'] = mosaic_program_ids(members['tables/mosaic_inputs.ecsv'])
     result['tables'] = tables
     recorded = release.get('bundle') or {}
-    have = {n: (t or {}).get('storage_key') for n, t in (recorded.get('tables') or {}).items()}
-    if recorded.get('storage_key') == key and have == {n: t['storage_key'] for n, t in tables.items()}:
+    said = lambda ts: {n: ((t or {}).get('storage_key'), (t or {}).get('program_ids')) for n, t in ts.items()}  # noqa: E731
+    if recorded.get('storage_key') == key and said(recorded.get('tables') or {}) == said(tables):
         say(f"  the bundle of {tag} is current ({len(data):,} bytes)")
         return result
     # The bundle a DOI record holds is the one the release serves: once it is

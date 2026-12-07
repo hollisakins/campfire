@@ -3428,9 +3428,9 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
     Stopped anywhere, the same command goes on from the first step that is
     not done; a release never gets a second DOI, and the bundle that was
     deposited is the one served. The approved record is saved with the
-    release and is what any later run deposits. Its description is the
-    release's page within the template python/campfire/data/
-    zenodo_description.md (`campfire dr deposit preview` shows it); a
+    release and is what any later run deposits. Its description is written from
+    the template python/campfire/data/zenodo_description_<kind>.md
+    (`campfire dr deposit preview` shows it); a
     published record's metadata is edited with `campfire dr deposit update`.
 
     The Zenodo token is read from CAMPFIRE_ZENODO_TOKEN (never from a file).

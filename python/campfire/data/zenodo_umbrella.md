@@ -1,17 +1,16 @@
 <!--
-The description of the umbrella Zenodo record ("CAMPFIRE data releases") that
-every release's record is part of. This comment is not part of it.
+The description of the umbrella Zenodo record ("CAMPFIRE data releases") 
+under which every release's record lives. This comment is not included. 
 
 Edit this file to change what the record says when it is made
 (`campfire dr deposit umbrella`). The text is Markdown; Zenodo gets it as HTML.
 
-Placeholders, written {{name}}:
+Available placeholders written {{name}}:
 
   {{releases_url}}  the list of releases on the portal
 
-An unknown placeholder is an error. The rehearsal notice of a sandbox record
-is added by CAMPFIRE, not by this file.
+An unknown placeholder gives an error. 
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record stands for its data releases as a whole: each release, the NIRSpec catalog and each imaging field, is a record of its own with its own versions and DOI, and is part of this one. Cite the release you used.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record encompasses all public data releases for CAMPFIRE, including the NIRSpec database and imaging in each field. Each release also has a record of its own, with its own versions and DOI. Cite the release you used.
 
 Releases: {{releases_url}}

@@ -1,16 +1,19 @@
 """The Zenodo record of a data release: what it says, and the review of it.
 
 A release's DOI record describes the release in words. The words come from
-two places, so that there is one text per release and one per project:
+a template and from the review:
 
-* the **release's own page** (``dr_releases.page_md``: the text the release
-  page shows and the bundle's README carries) is the body;
-* a **template** in this package, ``data/zenodo_description.md``, holds the
-  parts every record shares (a summary with the headline numbers, how to get
-  the data, how to cite it, the links). Its owner edits it like any file of
-  the repository. Its placeholders are listed in its own header comment and
-  in :data:`DESCRIPTION_FIELDS`. The umbrella record has a template of its
-  own, ``data/zenodo_umbrella.md``.
+* a **template** per scope in this package
+  (``data/zenodo_description_spectroscopy.md``, ``..._imaging.md``) holds the
+  words: what the release is, how to get the data, how to cite it, the links.
+  Its owner edits it like any file of the repository. Its placeholders are
+  listed in its own header comment: the record's own (:data:`RECORD_FIELDS`)
+  and those of the release's default page (``dr_draft.PAGE_FIELDS``), filled
+  from the rows frozen with the release;
+* what is particular to one release is written at the review (below). The
+  release's page (``dr_releases.page_md``) is available as ``{{page}}`` and
+  not used by default. The umbrella record has a template of its own,
+  ``data/zenodo_umbrella.md``.
 
 The rendered text is Markdown; Zenodo takes HTML, so :func:`markdown_to_html`
 converts the subset release pages use (headings, paragraphs, emphasis, code,
@@ -55,11 +58,13 @@ from .cite import SITE_URL, cite_name, release_citation
 from .dr import instrument_label
 
 DATA_DIR = Path(__file__).with_name('data')
-DESCRIPTION_TEMPLATE = 'zenodo_description.md'
+#: The description template per scope.
+DESCRIPTION_TEMPLATES = {'nirspec': 'zenodo_description_spectroscopy.md', 'imaging': 'zenodo_description_imaging.md'}
 UMBRELLA_TEMPLATE = 'zenodo_umbrella.md'
-#: The placeholders of the description template.
-DESCRIPTION_FIELDS = ('release_name', 'tag', 'summary', 'page', 'citation', 'program_ids', 'doi',
-                      'release_page_url', 'files_api_url')
+#: The placeholders about the record itself; a description template may also
+#: name those of the release's default page (:func:`description_fields`).
+RECORD_FIELDS = ('release_name', 'tag', 'summary', 'page', 'citation', 'program_ids', 'doi',
+                 'release_page_url', 'files_api_url')
 #: The placeholders of the umbrella template.
 UMBRELLA_FIELDS = ('releases_url',)
 
@@ -392,32 +397,34 @@ def _join(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
 
 
+def _scope(release: dict) -> str:
+    return release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
+
+
+def description_fields(scope: str) -> tuple:
+    """Every placeholder a description template of *scope* may name."""
+    from .dr_draft import PAGE_FIELDS
+    return tuple(dict.fromkeys(RECORD_FIELDS + PAGE_FIELDS[scope]))
+
+
 def record_facts(client, release: dict) -> dict:
     """What a description names that the release row does not hold: the
-    JWST program IDs of a NIRSpec release's public programs (from the records
-    frozen with it, as the page draft lists them), and the filters and tiles
-    of each instrument of a field release (its frozen mosaic index)."""
-    from .dr_draft import _rows, public_programs
-    if release.get('scope') == 'nirspec':
-        programs = public_programs(client, release['tag'])
-        return {'program_ids': sorted({i for p in programs for i in p.get('jwst_program_ids') or []})}
-    if release.get('scope') == 'imaging':
-        by: dict[str, dict[str, set]] = {}
-        for r in _rows(client, 'dr_mosaics', 'instrument,filter,tile', release['tag']):
-            e = by.setdefault(r.get('instrument') or 'nircam', {'filters': set(), 'tiles': set()})
-            if r.get('filter'):
-                e['filters'].add(str(r['filter']).lower())
-            if r.get('tile'):
-                e['tiles'].add(str(r['tile']))
-        return {'mosaics': {k: {'filters': len(v['filters']), 'tiles': len(v['tiles'])} for k, v in by.items()}}
-    return {}
+    values of the default page's placeholders (``dr_draft.page_values``:
+    counts, gratings, redshift grades, filters, software, program IDs), read
+    from the rows frozen with the release, and links to its docs pages."""
+    from .dr_draft import _rows, page_values
+    docs = [(r['slug'], r.get('title') or r['slug'])
+            for r in sorted(_rows(client, 'dr_docs', 'slug,title,position', release['tag']),
+                            key=lambda r: (r.get('position') or 0, r['slug']))]
+    return page_values(client, release, what_changed=release.get('notes'), docs=docs, todo=False)
 
 
 def summary(release: dict, facts: Optional[dict] = None) -> str:
     """The headline numbers of a release, as a phrase: its public spectra,
     objects and programs, or each instrument's filters, tiles and area. From
     the release row's ``counts`` (the public data only) and *facts*
-    (:func:`record_facts`); empty when there is nothing to say."""
+    (``{'mosaics': {instrument: {filters, tiles}}}``, from the frozen mosaic
+    index); empty when there is nothing to say."""
     from .dr_draft import release_instruments
     facts = facts or {}
     counts = release.get('counts') or {}
@@ -474,17 +481,20 @@ def description_values(release: dict, d: Optional[dict], facts: Optional[dict] =
     tag = release['tag']
     doi = (d or {}).get('doi') or release.get('doi') or PLACEHOLDER_DOI
     page_url, api_url = urls(tag, site_url)
-    return {
+    values = {name: '' for name in description_fields(_scope(release))}
+    values.update({
         'release_name': cite_name(release),
         'tag': tag,
-        'summary': summary(release, facts),
+        'summary': summary(release),
         'page': strip_comments(release.get('page_md') or '').strip(),
         'citation': release_citation({**release, 'doi': doi}, site_url)['text'],
-        'program_ids': ', '.join(str(i) for i in (facts or {}).get('program_ids') or []),
         'doi': doi,
         'release_page_url': page_url,
         'files_api_url': api_url,
-    }
+    })
+    # what the frozen rows say (a phrase over them where the row alone gave one)
+    values.update({k: str(v) for k, v in (facts or {}).items() if k in values and str(v).strip()})
+    return values
 
 
 def creators(release: dict) -> list[dict]:
@@ -518,7 +528,7 @@ def default_record(release: dict, d: Optional[dict], facts: Optional[dict] = Non
                    template: Optional[str] = None) -> dict:
     """The record CAMPFIRE proposes for *release*: ``{description_md, title,
     creators, keywords}``, the editable part of what is sent."""
-    text = render_template(template if template is not None else load_template(DESCRIPTION_TEMPLATE),
+    text = render_template(template if template is not None else load_template(DESCRIPTION_TEMPLATES[_scope(release)]),
                            description_values(release, d, facts, site_url=site_url))
     return {'description_md': text, 'title': f"CAMPFIRE {cite_name(release)}", 'creators': creators(release),
             'keywords': keywords(release)}

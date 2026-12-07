@@ -97,8 +97,9 @@ pip install campfire-jwst==X.Y.Z
   `--community`. Every bundle's README now ends with where the data files are
   served from. A publish without a publish record is refused by the server.
   Before the deposit the publish stops for a review of the Zenodo record: the
-  proposed description (the release's page within the template
-  `campfire/data/zenodo_description.md`) and metadata are written to
+  proposed description (written from the template
+  `campfire/data/zenodo_description_spectroscopy.md` or `..._imaging.md`,
+  which name the release's numbers as placeholders) and metadata are written to
   `./<tag>-zenodo/` (`--review-dir`) to edit, and the next run deposits what
   the folder holds, saved with the release (`--no-review` skips the stop).
   `campfire dr deposit preview` writes the record to read at any time, with
@@ -111,7 +112,8 @@ pip install campfire-jwst==X.Y.Z
   A spectroscopy draft now describes the release in prose (spectra, objects,
   programs, gratings, inspected redshifts) with no table of programs; what
   changed sits under what the release holds, known limitations under the
-  reduction.
+  reduction. An imaging release's record names the program IDs of the
+  exposures behind its mosaics (recorded when the bundle is built).
 
 - `campfire dr status` shows what a freeze held over every program
   (admins) beside the release's public numbers. The numbers a release

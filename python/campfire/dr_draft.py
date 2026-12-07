@@ -282,16 +282,37 @@ def _imaging_values(client, release: dict) -> dict:
         if any(comp.get(key) for _, key in _SOFTWARE):
             lead = f"{instrument_label(inst)}: " if len(instruments) > 1 else ''
             software += ['- ' + lead + ', '.join(f"{label} `{comp[key]}`" for label, key in _SOFTWARE if comp.get(key)) + '.']
+    filters = sorted({str(i['filter']).upper() for i in images if i.get('filter')})
+    recorded = (((release.get('bundle') or {}).get('tables') or {}).get('mosaic_inputs') or {}).get('program_ids') or []
     return {
         'field': str(field or '').upper(),
+        'instruments': _join([instrument_label(i) for i in present]),
+        'filters': _join(filters),
+        'n_filters': _n(len(filters)),
+        # read from the mosaic manifests when the bundle is built (dr_bundle): empty before
+        'program_ids': ', '.join(str(i) for i in recorded),
         'summary': summary({**release, 'scope': 'imaging'}, {'mosaics': facts}),
         'mosaic_tables': '\n'.join(lines).strip(),
         'software': '\n'.join(software),
     }
 
 
-def page_values(client, release: dict, *, what_changed: str | None = None, docs: list[tuple[str, str]] = ()) -> dict:
-    """The values of the page template's placeholders for *release*."""
+#: The placeholders a template of each scope may name (besides the Zenodo
+#: record's own, ``dr_record.RECORD_FIELDS``).
+PAGE_FIELDS = {
+    'nirspec': ('release_name', 'tag', 'n_spectra', 'n_objects', 'n_programs', 'n_observations', 'gratings',
+                'n_inspected', 'n_secure', 'n_probable', 'n_tentative', 'n_impossible', 'program_ids', 'photometry',
+                'software', 'metadata_url', 'what_changed', 'method_docs'),
+    'imaging': ('release_name', 'tag', 'field', 'instruments', 'filters', 'n_filters', 'program_ids', 'summary',
+                'mosaic_tables', 'software', 'what_changed', 'method_docs'),
+}
+
+
+def page_values(client, release: dict, *, what_changed: str | None = None, docs: list[tuple[str, str]] = (),
+                todo: bool = True) -> dict:
+    """The values of a template's placeholders for *release*
+    (:data:`PAGE_FIELDS`). *todo*: a draft says what is still to write; a
+    record leaves it out."""
     from .cite import cite_name
     scope = release.get('scope') or ('imaging' if release.get('field') else 'nirspec')
     values = _imaging_values(client, release) if scope == 'imaging' else _nirspec_values(client, release)
@@ -299,7 +320,7 @@ def page_values(client, release: dict, *, what_changed: str | None = None, docs:
         'release_name': cite_name({**release, 'scope': scope}),
         'tag': release['tag'],
         **values,
-        'what_changed': (what_changed or '').strip() or 'TODO: what changed since the previous release.',
+        'what_changed': (what_changed or '').strip() or ('TODO: what changed since the previous release.' if todo else ''),
         'method_docs': ', '.join(f"[{title}](docs/{slug})" for slug, title in docs),
     }
 

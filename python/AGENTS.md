@@ -222,9 +222,12 @@ docstring of `deploy/nirspec_flags.py` before changing it;
     render the description again after the review, and never deposit
     without one (the server refuses). The rehearsal marking is added when
     the metadata is sent, never written into the editable text. The words
-    of a record live in the release's page and in the templates
-    `campfire/data/zenodo_*.md`; don't build description text in code, and
-    don't add a Markdown dependency (the converter covers what pages use).
+    of a record live in the templates `campfire/data/zenodo_*.md` (one
+    per scope; the record does not quote the release's page) and in what
+    the owner writes at the review; code supplies values only
+    (`dr_draft.page_values`, shared with the page templates). Don't build
+    description text in code, and don't add a Markdown dependency (the
+    converter covers what pages use).
     A template's placeholders are listed in its header comment.
   - A review folder is never overwritten where the owner edited it
     (`dr_record.edited_files`); a fixed key changed there is an error.

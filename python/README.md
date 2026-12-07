@@ -176,10 +176,12 @@ Markdown, and `record.json`, whose `editable` keys (title, creators, keywords)
 may be changed and whose `fixed` keys may not; `preview.html` shows the result.
 Edit them, then run the same command again: what the folder holds is checked,
 saved with the release and deposited, from whichever machine goes on.
-`--no-review` deposits the proposal without stopping. The description is the
-release's page set in the template `campfire/data/zenodo_description.md` (a
-summary with the release's numbers, how to get the data, how to cite it);
-edit the template to change what every record says. A published record's
+`--no-review` deposits the proposal without stopping. The description is written
+from a template per kind of release, `campfire/data/zenodo_description_spectroscopy.md`
+and `zenodo_description_imaging.md` (what the release holds, with its numbers
+as placeholders, how to get the data, how to cite it); edit a template to
+change what every record says. The default release page `dr release` drafts
+is a template too (`campfire/data/release_page_*.md`). A published record's
 description, title, creators and keywords are changed with `dr deposit update`
 (run once to get the folder, edit, run again to send); its files and DOI stay. The Zenodo token is read from `CAMPFIRE_ZENODO_TOKEN` in the environment of
 that one command (for example `op run --env-file zenodo.env -- campfire dr

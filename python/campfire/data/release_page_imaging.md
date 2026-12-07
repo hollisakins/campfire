@@ -13,6 +13,11 @@ Placeholders, written {{name}}:
   {{release_name}}   the release's name, e.g. "COSMOS imaging v1.3"
   {{tag}}            its tag, e.g. "cosmos-v1.3"
   {{field}}          the field, e.g. "COSMOS"
+  {{instruments}}    its instruments, e.g. "NIRCam and MIRI"
+  {{filters}}        its filters, e.g. "F200W, F277W and F770W"
+  {{n_filters}}      how many filters
+  {{program_ids}}    the program IDs of the exposures behind the mosaics
+                     (empty in a draft: known once the bundle is built)
   {{summary}}        what it holds, in a phrase, e.g. "NIRCam mosaics in 8
                      filters on 20 tiles covering 1,940 arcmin² and MIRI
                      mosaics in 2 filters on 4 tiles covering 210 arcmin²"

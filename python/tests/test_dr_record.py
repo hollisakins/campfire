@@ -59,17 +59,26 @@ FIELD = {'tag': 'a2744-v0.3', 'scope': 'imaging', 'field': 'a2744', 'version_lab
 
 
 # -- the template --------------------------------------------------------------
+SPEC_FACTS = {'n_spectra': '1,234', 'n_objects': '1,100', 'n_programs': '12', 'n_observations': '30',
+              'gratings': '1,000 PRISM and 234 G395M', 'n_inspected': '900', 'n_secure': '700', 'n_probable': '100',
+              'n_tentative': '60', 'n_impossible': '40', 'program_ids': '1345, 2565', 'what_changed': '',
+              'software': '- campfire-pipeline `1.0.3`.', 'method_docs': '[NIRSpec Pipeline](docs/reduction)'}
+
+
 def test_a_spectroscopy_record_says_what_the_release_is():
-    record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, {'program_ids': [1345, 2565]})
+    record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, SPEC_FACTS)
     text = record['description_md']
     assert 'This record is the data release NIRSpec data release v1.0.' in text
-    # the summary: the public numbers, never the totals over every program
-    summary = rec.description_values(SPEC, None)['summary']
-    assert summary == '1,234 spectra of 1,100 objects from 12 programs, cross-matched to 1 photometric catalog'
+    # its own prose over the public numbers, never the totals over every program
+    assert ('NIRSpec data release v1.0 holds 1,234 spectra of 1,100 objects, from 12 programs and 30 observations. '
+            'By grating: 1,000 PRISM and 234 G395M.') in text
+    assert '900 of the objects have a visually inspected redshift: 700 secure' in text
     assert '9,999' not in text
-    # the page, without its draft comment, then the fixed sections in order
-    assert '<!--' not in text and '## What is in this release' in text
-    order = [text.index(s) for s in ('This record is', '## What is in this release',
+    # the release's page is not the record's body: the template's words are
+    assert 'Spectra of [CEERS]' not in text and '<!--' not in text
+    assert rec.description_values(SPEC, None)['page'].startswith('## What is in this release')    # there to use
+    assert '### What changed' not in text                 # no notes: the heading goes with them
+    order = [text.index(s) for s in ('This record is', '## What is in this release', '## Reduction',
                                      '## Getting the data', '## Citing', '## Links')]
     assert order == sorted(order)
     assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'may be retired' in text
@@ -80,20 +89,28 @@ def test_a_spectroscopy_record_says_what_the_release_is():
     assert record['title'] == 'CAMPFIRE NIRSpec data release v1.0'
     assert record['creators'] == [{'name': 'Akins, Hollis', 'orcid': '0000-0003-3596-8794'}, {'name': 'Casey, Caitlin'}]
     assert record['keywords'] == ['JWST', 'CAMPFIRE', 'NIRSpec', 'data release']
+    # the one-phrase summary is still a placeholder
+    assert (rec.description_values(SPEC, None)['summary']
+            == '1,234 spectra of 1,100 objects from 12 programs, cross-matched to 1 photometric catalog')
 
 
 def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
-    facts = {'mosaics': {'nircam': {'filters': 8, 'tiles': 2}, 'miri': {'filters': 4, 'tiles': 1}}}
-    record = rec.default_record(FIELD, None, facts)
+    mosaics = {'mosaics': {'nircam': {'filters': 8, 'tiles': 2}, 'miri': {'filters': 4, 'tiles': 1}}}
+    phrase = rec.summary(FIELD, mosaics)
+    assert phrase == ('NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics in 4 filters '
+                      'on 1 tile covering 21 arcmin²')
+    record = rec.default_record(FIELD, None, {'summary': phrase, 'program_ids': ''})
     text = record['description_md']
     assert 'This record is the data release A2744 imaging v0.3.' in text
-    assert rec.summary(FIELD, facts) == ('NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics in 4 filters '
-                                         'on 1 tile covering 21 arcmin²')
-    assert 'program IDs' not in text                      # no programs: the paragraph goes, the section stays
+    assert f'A2744 imaging v0.3 holds {phrase}.' in text
+    assert 'program IDs' not in text                      # none known: the paragraph goes, the section stays
     assert '## Citing' in text and 'Cite this release as:' in text
-    assert '\n\n\n' not in text                           # the empty page left no gap
+    assert '## Reduction' not in text and '\n\n\n' not in text       # nothing to say there: no heading, no gap
     assert rec.PLACEHOLDER_DOI in text                    # no DOI reserved yet
     assert record['keywords'] == ['JWST', 'CAMPFIRE', 'imaging', 'data release', 'A2744', 'NIRCam', 'MIRI']
+    # the programs behind the mosaics, once the bundle recorded them
+    known = rec.default_record(FIELD, None, {'summary': phrase, 'program_ids': '1837, 2561'})['description_md']
+    assert 'To acknowledge the observations in this release, the program IDs are: 1837, 2561.' in known
     # without the frozen mosaic index, the counts alone
     assert rec.summary(FIELD, {}).startswith('8 NIRCam mosaics covering 148 arcmin² and 4 MIRI mosaics')
 
@@ -101,12 +118,18 @@ def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
 def test_the_facts_come_from_the_frozen_records():
     db = ReleaseDb('imaging-field')
     db.client.tables['dr_mosaics'] = [
-        {'tag': db.tag, 'instrument': i, 'filter': f, 'tile': t}
-        for i, f, t in (('nircam', 'F444W', 'a'), ('nircam', 'f444w', 'b'), ('nircam', 'F150W', 'a'), ('miri', 'F770W', 'a'))]
-    assert rec.record_facts(db.client, db.release) == {
-        'mosaics': {'nircam': {'filters': 2, 'tiles': 2}, 'miri': {'filters': 1, 'tiles': 1}}}
+        {'tag': db.tag, 'instrument': i, 'filter': f, 'tile': t, 'pixel_scale': '30mas', 'extension': 'sci', 'epoch': ''}
+        for i, f, t in (('nircam', 'f444w', 'a'), ('nircam', 'f444w', 'b'), ('nircam', 'f150w', 'a'), ('miri', 'f770w', 'a'))]
+    db.release['bundle'] = {'tables': {'mosaic_inputs': {'program_ids': ['1837', '2561']}}}
+    facts = rec.record_facts(db.client, db.release)
+    assert facts['instruments'] == 'NIRCam and MIRI' and facts['filters'] == 'F150W, F444W and F770W'
+    assert facts['n_filters'] == '3' and facts['program_ids'] == '1837, 2561'
+    assert 'NIRCam mosaics in 2 filters on 2 tiles' in facts['summary'] and 'MIRI mosaics in 1 filter on 1 tile' in facts['summary']
+    assert 'TODO' not in facts['what_changed']             # a record never carries a draft's reminders
     spec = ReleaseDb('spectroscopy')
-    assert rec.record_facts(spec.client, spec.release) == {'program_ids': [1345, 1871, 3073]}
+    facts = rec.record_facts(spec.client, spec.release)
+    assert facts['program_ids'] == '1345, 1871, 3073' and facts['n_programs'] == '3'
+    assert set(facts) <= set(rec.description_fields('nirspec'))
 
 
 def test_a_section_with_nothing_left_goes_and_an_unknown_placeholder_is_refused():
@@ -119,11 +142,15 @@ def test_a_section_with_nothing_left_goes_and_an_unknown_placeholder_is_refused(
 
 
 def test_the_shipped_templates_document_their_placeholders_and_are_packaged():
-    for name, fields in ((rec.DESCRIPTION_TEMPLATE, rec.DESCRIPTION_FIELDS), (rec.UMBRELLA_TEMPLATE, rec.UMBRELLA_FIELDS)):
+    from campfire import dr_draft
+    shipped = [(rec.DESCRIPTION_TEMPLATES[scope], rec.description_fields(scope)) for scope in ('nirspec', 'imaging')]
+    shipped += [(dr_draft.PAGE_TEMPLATES[scope], dr_draft.PAGE_FIELDS[scope]) for scope in ('nirspec', 'imaging')]
+    shipped += [(rec.UMBRELLA_TEMPLATE, rec.UMBRELLA_FIELDS)]
+    for name, fields in shipped:
         text = rec.load_template(name)
         header = text[:text.index('-->')]
         used = set(rec._PLACEHOLDER.findall(rec.strip_comments(text)))
-        assert used <= set(fields)
+        assert used <= set(fields), (name, used - set(fields))
         for f in fields:                                   # every placeholder is described in the header
             assert '{{' + f + '}}' in header, (name, f)
         rec.render_template(text, {f: 'x' for f in fields})
@@ -286,6 +313,8 @@ def publish(db, z, folder, **kw):
 
 def test_a_publish_stops_for_the_review_and_deposits_what_was_approved(z, tmp_path):
     db = ReleaseDb('spectroscopy')
+    for row in db.client.tables['dr_spectra']:      # the fixture's frozen rows are cut down; a real one names its grating
+        row['grating'] = 'PRISM'
     folder = tmp_path / f'{db.tag}-zenodo'
     out = publish(db, z, folder)
     assert out['stopped'] == 'review' and out['steps'] == ['reserve', 'build', 'check']
@@ -293,7 +322,8 @@ def test_a_publish_stops_for_the_review_and_deposits_what_was_approved(z, tmp_pa
     assert d['checks_passed'] and not d['reviewed_at'] and d['record_metadata'] is None
     assert z.count('PUT', r'/api/files/') == 0 and not z.published() and db.release['state'] == 'ready'
     proposed = (folder / 'description.md').read_text()
-    assert db.release['page_md'].split('\n\n', 1)[1] in proposed and d['doi'] in proposed
+    assert 'NIRSpec data release v0.1 holds' in proposed and d['doi'] in proposed
+    assert db.release['page_md'].split('\n\n', 1)[1] not in proposed      # the page is not the record's body
     assert '1345, 1871, 3073' in proposed
     # the owner edits the text and the title, and removes what marks a rehearsal: it comes back
     (folder / 'description.md').write_text('# Our release\n\nWords the owner wrote.\n')
@@ -330,17 +360,18 @@ def test_a_resume_on_another_machine_deposits_the_saved_record(z, tmp_path, monk
     assert meta['description'] == rec.REHEARSAL_NOTICE + '<p>Approved on the laptop.</p>'
 
 
-def test_a_page_edited_after_the_review_is_reviewed_again(z, tmp_path):
-    """The bundle carries the page: built again with other bytes, its review is taken back."""
+def test_a_page_edited_after_the_review_takes_the_review_back(z, tmp_path):
+    """The bundle carries the page: built again with other bytes, its review is taken back. The record
+    does not quote the page, so the folder still holds what was approved and the next run approves it again."""
     db = ReleaseDb('spectroscopy')
     folder = tmp_path / 'r'
     publish(db, z, folder)
     publish(db, z, folder, stop_after='review')
+    approved = db.deposit()['record_metadata']
     db.release['page_md'] += '\n\nAn edit after the review.\n'
     out = publish(db, z, folder)
-    assert out['stopped'] == 'review' and not db.deposit()['reviewed_at']
-    assert 'An edit after the review.' in (folder / 'description.md').read_text()
-    assert publish(db, z, folder)['release']['state'] == 'published'
+    assert 'review' in out['steps'] and out['release']['state'] == 'published'      # reviewed again, from the folder
+    assert db.deposit()['record_metadata'] == approved
 
 
 def test_without_review_the_proposal_is_deposited(z, tmp_path):
@@ -352,7 +383,7 @@ def test_without_review_the_proposal_is_deposited(z, tmp_path):
                                        db.deposit(), rec.record_facts(db.client, db.release))
     meta = z.published()[0]['metadata']
     assert meta['keywords'] == ['JWST', 'CAMPFIRE', 'imaging', 'data release', 'A2744', 'NIRCam', 'MIRI']
-    assert 'A2744 imaging' in meta['description'] and 'program IDs' not in meta['description']
+    assert 'A2744 imaging' in meta['description'] and 'the program IDs are: 2561.' in meta['description']
 
 
 def test_a_folder_that_fails_its_checks_stops_before_the_deposit(z, tmp_path):

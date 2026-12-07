@@ -34,7 +34,12 @@ read when the bundle is built, not at the freeze.
    for Zenodo (`scripts/dr_rehearsal/fake_zenodo.py`), also end to end on the local stack
    (`rehearse.py run --deposit`: each publication interrupted and resumed).
 
-   **The record's words (owner, 2026-12-06), built.** The description is the release's own
+   **The record's words (owner, 2026-12-06), built.** (Changed 2026-12-07: the record no
+   longer quotes the page. It has a template per scope, `zenodo_description_spectroscopy.md` /
+   `_imaging.md`, with its own prose and the same placeholders as the default release page,
+   itself a template now, `release_page_*.md`; an imaging record names the program IDs of its
+   mosaics' exposures, recorded in `bundle.tables.mosaic_inputs.program_ids` at the bundle
+   build.) The description was the release's own
    page set in an editable template, `python/campfire/data/zenodo_description.md` (summary
    with the public numbers, the page, getting the data, citing with the JWST program IDs,
    links; `{{name}}` placeholders listed in its header, an empty one drops its paragraph),
