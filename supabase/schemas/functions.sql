@@ -11709,6 +11709,13 @@ GRANT EXECUTE ON FUNCTION public.compute_object_redshift_auto(TEXT) TO service_r
 -- Operates on members whose previous object was in this field (now NULL
 -- after ON DELETE SET NULL) or whose coordinates fall within the field's
 -- bounding box.
+--
+-- These re-links restore memberships that already existed; no user tagged
+-- anything. campfire.system_relink tells the member re-link trigger
+-- (log_list_member_relink) so: without it every re-linked member would be
+-- logged as an 'add' by whoever ran the deploy (login mode calls this in the
+-- admin's own session). A function-level SET would be tidier, but the owner
+-- role may not SET an undeclared parameter that way.
 DROP FUNCTION IF EXISTS public.relink_list_members_for_field(TEXT);
 
 CREATE OR REPLACE FUNCTION public.relink_list_members_for_field(p_field TEXT)
@@ -11736,6 +11743,8 @@ BEGIN
     -- No objects in field, nothing to re-link
     RETURN jsonb_build_object('relinked', 0, 'orphaned', 0, 'orphaned_details', '[]'::jsonb);
   END IF;
+
+  PERFORM set_config('campfire.system_relink', 'on', true);
 
   -- Re-link: for each unlinked member whose coords fall in this field,
   -- find the nearest object within 0.3 arcsec tolerance.
@@ -11782,6 +11791,8 @@ BEGIN
     RETURNING olm.id
   )
   SELECT COUNT(*) INTO n_relinked FROM updated;
+
+  PERFORM set_config('campfire.system_relink', '', true);
 
   -- Count orphaned members (still NULL after re-link, coords in field bbox)
   SELECT COUNT(*),
