@@ -5,6 +5,7 @@ import { toCanonicalKey } from '@/lib/layout';
 import { createServiceClient } from '@/lib/supabase/service';
 import { frontUrlsForResolved } from '@/lib/server/cdn-front';
 import { generateDownloadUrls, type ResolvedObject } from '@/lib/r2';
+import { versionedFilename } from '@/lib/dr-releases';
 
 /**
  * Files of a data release.
@@ -14,10 +15,11 @@ import { generateDownloadUrls, type ResolvedObject } from '@/lib/r2';
  * it. A member that is still `pending` (or `failed`) is simply unavailable —
  * the caller omits the control; nothing here ever falls back to the live key.
  *
- * Reads go through the caller's cookie client, so `select_dr_manifest`
- * decides what exists for the viewer (a visible tag; program rows within
- * their programs; field-level and page rows for everyone). The bearer routes,
- * which run as the service role, use the `*As` variant and scope explicitly.
+ * The listings read through the viewer's client, so `select_dr_manifest`
+ * decides what exists for them (a visible tag; program rows within their
+ * programs; field-level and page rows for everyone). The bearer file routes,
+ * which run as the service role, resolve keys with `resolveReleaseMembersAs`
+ * and scope explicitly.
  *
  * Manifest keys are canonical (`data/products/...`); callers may pass legacy
  * keys (`spectra.fits_path` is `spectra/<obs>/<file>`), so every input is
@@ -66,6 +68,16 @@ export function canonicalOrNull(key: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A manifest row (of `dr_manifest`, or of a snapshot's `manifest` table) as
+ * the archived copy it names, or null while the copy is not archived. */
+export function archivedMember(row: {
+  storage_key: string; product_type: string; component: string; program_slug: string | null;
+  archive_key: string | null; content_hash: string; stamped_hash: string | null; size_bytes: number | null;
+  backend: string; bucket: string; byte_state: string;
+}): ReleaseMember | null {
+  return toMember(row);
 }
 
 function toMember(row: ManifestRow): ReleaseMember | null {
@@ -128,37 +140,19 @@ function quoteSlug(slug: string): string {
 /**
  * The archived members of `tag` for `keys` (live keys, either scheme),
  * keyed by the input key. A key whose member is pending, failed, unknown
- * to the layout, or not visible to the viewer maps to null.
- */
-export async function resolveReleaseMembers(
-  supabase: SupabaseClient,
-  tag: string,
-  keys: string[],
-): Promise<Map<string, ReleaseMember | null>> {
-  return resolveWithScope(supabase, tag, keys, undefined);
-}
-
-/**
- * Same as resolveReleaseMembers for a service-role client, which bypasses
- * RLS: the caller's program scope is applied here (program rows within
- * `accessible`, field-level / page rows for everyone, everything for admins).
- * Release visibility (published, or any state for admins) is the caller's
- * check before this — see lib/server/bearer-release.ts.
+ * to the layout, or outside the caller's scope maps to null.
+ *
+ * For a service-role client, which bypasses RLS: the caller's program scope
+ * is applied here (program rows within `accessible`, field-level / page rows
+ * for everyone, everything for admins). Release visibility (published, or
+ * any state past the freeze for admins) is the caller's check before this:
+ * see lib/server/bearer-release.ts.
  */
 export async function resolveReleaseMembersAs(
   supabase: SupabaseClient,
   tag: string,
   keys: string[],
   scope: { accessible: readonly string[]; isAdmin: boolean },
-): Promise<Map<string, ReleaseMember | null>> {
-  return resolveWithScope(supabase, tag, keys, scope);
-}
-
-async function resolveWithScope(
-  supabase: SupabaseClient,
-  tag: string,
-  keys: string[],
-  scope: { accessible: readonly string[]; isAdmin: boolean } | undefined,
 ): Promise<Map<string, ReleaseMember | null>> {
   const out = new Map<string, ReleaseMember | null>();
   const canonicalByInput = new Map<string, string | null>();
@@ -171,7 +165,7 @@ async function resolveWithScope(
 
 /**
  * The archived members of one component (field products, page assets),
- * optionally narrowed to product types. Viewer-scoped like resolveReleaseMembers.
+ * optionally narrowed to product types, as the viewer's client may read them.
  */
 export async function listReleaseMembers(
   supabase: SupabaseClient,
@@ -186,9 +180,66 @@ export async function listReleaseMembers(
     .in('byte_state', [...ARCHIVED_STATES])
     .order('storage_key');
   if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
-  const { data, error } = await q;
-  if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
-  return ((data ?? []) as ManifestRow[]).map(toMember).filter((m): m is ReleaseMember => m !== null);
+  return (await everyRow<ManifestRow>(q)).map(toMember).filter((m): m is ReleaseMember => m !== null);
+}
+
+/** A file a release lists, whether or not it can still be fetched. */
+export interface ReleaseListing {
+  storageKey: string;
+  productType: string;
+  sizeBytes: number | null;
+  /** False for a file a retired release gave up: listed, not downloadable. */
+  available: boolean;
+}
+
+const LISTING_PAGE = 1000;
+
+/**
+ * Every row of an ordered manifest listing, a page at a time: the Data API
+ * caps a response (`db-max-rows`), and a field's file list of every
+ * instrument is longer than one page, so a single read would drop its tail
+ * without an error.
+ */
+async function everyRow<T>(
+  query: { range(from: number, to: number): PromiseLike<{ data: unknown; error: { message: string } | null }> },
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += LISTING_PAGE) {
+    const { data, error } = await query.range(from, from + LISTING_PAGE - 1);
+    if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
+    const rows = (data ?? []) as T[];
+    out.push(...rows);
+    if (rows.length < LISTING_PAGE) return out;
+  }
+}
+
+/**
+ * What one component of a release contained, for showing its file list: the
+ * archived members and the ones a retired release gave up (`byte_state =
+ * 'retired'`), which stay on record after their files are deleted. Never a
+ * source of URLs: those come from the archived members only. Viewer-scoped.
+ */
+export async function listReleaseInventory(
+  supabase: SupabaseClient,
+  tag: string,
+  opts: { component: string; productTypes?: readonly string[] },
+): Promise<ReleaseListing[]> {
+  let q = supabase
+    .from('dr_manifest')
+    .select('storage_key, product_type, size_bytes, byte_state')
+    .eq('tag', tag)
+    .eq('component', opts.component)
+    .in('byte_state', [...ARCHIVED_STATES, 'retired'])
+    .order('storage_key');
+  if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
+  type Row = { storage_key: string; product_type: string; size_bytes: number | null; byte_state: string };
+  const data = await everyRow<Row>(q);
+  return data.map((r) => ({
+    storageKey: r.storage_key,
+    productType: r.product_type,
+    sizeBytes: r.size_bytes,
+    available: (ARCHIVED_STATES as readonly string[]).includes(r.byte_state),
+  }));
 }
 
 /**
@@ -209,9 +260,7 @@ export async function listReleaseMembersIn(
     .in('byte_state', [...ARCHIVED_STATES])
     .order('storage_key');
   if (opts.productTypes && opts.productTypes.length > 0) q = q.in('product_type', [...opts.productTypes]);
-  const { data, error } = await q;
-  if (error) throw new Error(`dr_manifest listing failed: ${error.message}`);
-  return ((data ?? []) as ManifestRow[]).map(toMember).filter((m): m is ReleaseMember => m !== null);
+  return (await everyRow<ManifestRow>(q)).map(toMember).filter((m): m is ReleaseMember => m !== null);
 }
 
 /**
@@ -286,6 +335,26 @@ export async function releaseFrontUrls(
 }
 
 /**
+ * Delivery-front urls for files of the archive's public pool, by key
+ * (`public/<sha256>/...`); null when the front is off or a mint failed. A
+ * release names its files by their public address, a redirect on the
+ * download host that a page's `fetch` cannot follow to the object store
+ * (the store sends no CORS header), so what a release page reads in the
+ * browser is minted here, as for a snapshot's archived copies.
+ */
+export async function publicFrontUrls(keys: readonly string[]): Promise<Map<string, string | null>> {
+  const members = new Map<string, ReleaseMember | null>();
+  for (const key of keys) {
+    const hash = /^public\/([0-9a-f]{64})\//.exec(key)?.[1];
+    members.set(key, hash ? {
+      storageKey: key, productType: '', component: '', programSlug: null, archiveKey: key,
+      contentHash: `sha256:${hash}`, sizeBytes: null, backend: 'osn', bucket: '',
+    } : null);
+  }
+  return releaseFrontUrls(members);
+}
+
+/**
  * Presigned download urls for archived members, keyed like the input map
  * (null for an unavailable member). The archive key is OSN-only in every
  * resolution path of lib/r2, so this never signs a live key.
@@ -293,12 +362,18 @@ export async function releaseFrontUrls(
 export async function releaseDownloadUrls(
   byKey: Map<string, ReleaseMember | null>,
   expiresIn: number,
-  opts: { attachment?: boolean } = {},
+  opts: { attachment?: boolean; version?: string | null } = {},
 ): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>([...byKey.keys()].map((k) => [k, null]));
   const entries = [...byKey].filter((e): e is [string, ReleaseMember] => e[1] !== null);
   if (entries.length === 0) return out;
-  const signed = await generateDownloadUrls(entries.map(([, m]) => m.archiveKey), expiresIn, opts);
+  // A release's files download under its version (the archive key carries
+  // none: one stored copy per content, whichever releases hold it).
+  const version = opts.version ?? null;
+  const signed = await generateDownloadUrls(entries.map(([, m]) => m.archiveKey), expiresIn, {
+    attachment: opts.attachment,
+    ...(opts.attachment && version ? { attachmentName: (base: string) => versionedFilename(base, version) } : {}),
+  });
   entries.forEach(([input], i) => out.set(input, signed[i]));
   return out;
 }

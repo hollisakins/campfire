@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useRef } from 'react';
-import { DrLink } from '@/lib/dr/client';
+import Link from 'next/link';
+import { useCatalogLinks } from '@/lib/sources/client';
 import { useNearbyObjectsQuery } from '@/lib/hooks/useNearbyObjectsQuery';
 import { useInView } from '@/lib/hooks/useInView';
 import { QUALITY_LABELS } from '@/lib/types';
@@ -25,6 +26,7 @@ export const NearbyObjects: React.FC<NearbyObjectsProps> = ({
   currentTargetId,
   excludeTargetIds,
 }) => {
+  const links = useCatalogLinks();
   // This card renders last on the page; fetch only once it is about to
   // scroll into view (#499). The read is a GET route backed by a purpose-built
   // cone RPC (#506) — it used to be the 33-parameter list RPC through a
@@ -131,12 +133,12 @@ export const NearbyObjects: React.FC<NearbyObjectsProps> = ({
                     className="border-b border-border hover:bg-card-hover transition-colors"
                   >
                     <td className="py-3 px-4">
-                      <DrLink
-                        href={`/nirspec/objects/${encodeURIComponent(obj.object_id)}`}
+                      <Link
+                        href={links.object(obj.object_id)}
                         className="text-sm font-mono text-primary hover:underline"
                       >
                         {obj.object_id}
-                      </DrLink>
+                      </Link>
                     </td>
                     <td className="py-3 px-4">
                       <span className="text-sm font-mono text-text-primary">

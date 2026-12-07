@@ -2,8 +2,18 @@
 Data-release byte pass.
 
 ``campfire dr archive --tag T`` makes every member of a frozen release exist
-under ``archive/`` on the data bucket, so the release keeps resolving after the
-live objects are redeployed or removed:
+in the archive on the data bucket, so the release keeps resolving after the
+live objects are redeployed or removed. The archive has two pools with the
+same key shape: ``public/<sha256>/<relpath>`` for a file public at the freeze
+(the only prefix served signed out, where a public release's file list
+points) and ``archive/<sha256>/<relpath>`` for everything else.
+``dr_bytes_pending`` names each member's pool and ``dr_bytes_mark`` enforces
+it. A copy another release left in the other pool is copied into the
+member's own, byte for byte (a stamped FITS keeps its stamp): a file that
+became public is copied into the public pool, and a proprietary member never
+points into it (a file public at an earlier freeze and not at this one gets
+a private copy, so the public one can go when the release that put it there
+is purged). Below, ``archive/`` stands for the member's pool:
 
 * **NIRSpec FITS finals** (``nirspec_spec``, ``nirspec_lines``) are downloaded,
   verified against the frozen content hash, stamped (``CMPFRDR = '<tag>'`` in
@@ -22,9 +32,19 @@ live objects are redeployed or removed:
   writes an object before it registers its hash. Objects up to 64 MiB are
   then uploaded from the verified body; larger ones are copied server-side
   with ``CopySourceIfMatch`` on the same ETag (OSN answers 412 when the object
-  changed in between), so the bytes archived are the bytes verified.
-  CopyObject's 5 GB ceiling is checked up front; no stored mosaic exceeds
-  4.3 GB today.
+  changed in between), so the bytes archived are the bytes verified. An
+  object over CopyObject's 5 GB ceiling is copied as a multipart upload of
+  server-side range copies (UploadPartCopy), each bound to that ETag.
+* **The bytes as they download** are recorded per member where they differ
+  from the frozen ones (``delivered_hash``, ``delivered_size_bytes``): the
+  stamped copy of a FITS, and the stored ``.gz`` of a mosaic, whose frozen
+  hash and archive key name the uncompressed image. The mosaic's is taken in
+  the read that verifies it; for an object already archived it is the one a
+  published release recorded, or the object is read once. The release's file
+  list publishes these. A file that is itself a ``.gz`` (a gzipped reference
+  catalog, kept as it is) downloads as its frozen bytes: its frozen hash is
+  recorded, with no extra read (``dr_bytes_mark`` wants one for every
+  ``.gz`` key).
 * **Reuse (D-P4-2)**: a FITS another release already stamped from the same
   science is reused (the first release to archive a file owns its stamp; two
   passes racing on the same file may each stamp their own copy, which costs one
@@ -56,14 +76,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional
 
-from campfire_layout import LayoutError, archive_key, parse_key
+from campfire_layout import ARCHIVE_ROOT, LayoutError, archive_key, archive_pool, parse_key, repool_key
 
 from campfire.transient import retry_transient
 
 STAMPED_PRODUCT_TYPES = frozenset({'nirspec_spec', 'nirspec_lines'})
 STAMP_KEYWORD = 'CMPFRDR'
 STAMP_COMMENT = 'CAMPFIRE data release that first archived it'   # fits the card for tags up to 12 chars
-COPY_LIMIT_BYTES = 5 * 1000 ** 3          # S3 CopyObject: 5 GB per object
+COPY_LIMIT_BYTES = 5 * 1000 ** 3          # S3 CopyObject: 5 GB per object; larger ones are copied in parts
+PART_COPY_BYTES = 1 << 30                 # UploadPartCopy part size (parts may be up to 5 GB)
 VERIFY_LIMIT_BYTES = 64 * 1024 * 1024     # live copies verified by download (else streamed) up to this
 BLOCK = 2880
 CARD = 80
@@ -235,6 +256,11 @@ class Outcome:
     registry: Optional[dict] = None
     bytes_moved: int = 0
     science_hash: Optional[str] = None   # computed here for a member frozen without one
+    # the bytes as they download, where they differ from the frozen ones: the
+    # stored .gz of a mosaic (frozen by the hash of its uncompressed image),
+    # the stamped copy of a FITS
+    delivered_hash: Optional[str] = None
+    delivered_size_bytes: Optional[int] = None
     # the server time the pass fetched this member's page (dr_bytes_pending
     # page_at), carried into the mark so it can refuse an outcome whose key a
     # collection deleted after the page was handed out (P4e)
@@ -254,6 +280,10 @@ class Outcome:
             r['registry'] = self.registry
         if self.science_hash:
             r['science_hash'] = self.science_hash
+        if self.delivered_hash:
+            r['delivered_hash'] = self.delivered_hash
+        if self.delivered_size_bytes is not None:
+            r['delivered_size_bytes'] = int(self.delivered_size_bytes)
         return r
 
 
@@ -280,6 +310,77 @@ def _check_existing(s3, bucket: str, key: str, size: Optional[int]) -> Optional[
     if size is not None and int(head.get('ContentLength', -1)) != int(size):
         return f"{key} is {head.get('ContentLength')} bytes, the registry says {size}"
     return None
+
+
+def _stored_sha256(s3, bucket: str, key: str, *, chunk: int = 8 << 20) -> tuple[str, int]:
+    """``(sha256, size)`` of an object's bytes as they are stored, streamed."""
+    body = s3.get_object(Bucket=bucket, Key=key)['Body']
+    h, n = hashlib.sha256(), 0
+    while True:
+        piece = body.read(chunk)
+        if not piece:
+            break
+        h.update(piece)
+        n += len(piece)
+    return 'sha256:' + h.hexdigest(), n
+
+
+def _delivered(row: dict, s3, bucket: str, target: str, *, stored: Optional[bytes] = None,
+               known: Optional[tuple[str, int]] = None) -> dict:
+    """The download checksum and size of a copied member, as Outcome fields.
+
+    Only a product stored compressed needs them: its archive key and frozen
+    hash name the uncompressed content, and the stored bytes depend on the
+    compressor. *stored* / *known*: what this pass just read or wrote. Else a
+    hash another published release recorded for the same object is taken
+    (``known_delivered_hash``), or the object is read once."""
+    if not _stored_compressed(row['storage_key']):
+        if str(row.get('storage_key') or '').endswith('.gz'):
+            # a file that is a .gz itself (not one the layout compresses for
+            # transport): it is stored as frozen, so its frozen hash is the
+            # hash of the download
+            return {'delivered_hash': row['content_hash'], 'delivered_size_bytes': row.get('size_bytes')}
+        return {}
+    if known is not None:
+        return {'delivered_hash': known[0], 'delivered_size_bytes': known[1]}
+    if stored is not None:
+        return {'delivered_hash': sha256_hex(stored), 'delivered_size_bytes': len(stored)}
+    if row.get('known_delivered_hash'):
+        head = _head(s3, bucket, target)
+        if head is not None and head.get('ContentLength') is not None:
+            return {'delivered_hash': row['known_delivered_hash'], 'delivered_size_bytes': int(head['ContentLength'])}
+    sha, size = _stored_sha256(s3, bucket, target)
+    return {'delivered_hash': sha, 'delivered_size_bytes': size}
+
+
+def _server_copy(s3, bucket: str, src: str, target: str, etag: str, size: int) -> None:
+    """Copy *src* to *target* inside the bucket, bound to *etag* (a 412 when
+    the source changed; the caller classifies it). One CopyObject up to 5 GB;
+    above it a multipart upload whose parts are server-side range copies, each
+    bound to the same ETag, aborted if any part fails."""
+    if size <= COPY_LIMIT_BYTES:
+        s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
+                       CopySourceIfMatch=etag, MetadataDirective='COPY')
+        return
+    head = s3.head_object(Bucket=bucket, Key=src)
+    upload = s3.create_multipart_upload(Bucket=bucket, Key=target,
+                                        ContentType=head.get('ContentType') or 'application/octet-stream')
+    uid = upload['UploadId']
+    try:
+        parts = []
+        for n, start in enumerate(range(0, size, PART_COPY_BYTES), start=1):
+            end = min(start + PART_COPY_BYTES, size) - 1
+            part = s3.upload_part_copy(Bucket=bucket, Key=target, UploadId=uid, PartNumber=n,
+                                       CopySource={'Bucket': bucket, 'Key': src},
+                                       CopySourceRange=f'bytes={start}-{end}', CopySourceIfMatch=etag)
+            parts.append({'PartNumber': n, 'ETag': part['CopyPartResult']['ETag']})
+        s3.complete_multipart_upload(Bucket=bucket, Key=target, UploadId=uid, MultipartUpload={'Parts': parts})
+    except Exception:
+        try:
+            s3.abort_multipart_upload(Bucket=bucket, Key=target, UploadId=uid)
+        except Exception:  # noqa: BLE001 - the original error is the one to report
+            pass
+        raise
 
 
 def _collected_since(row: dict, head: Optional[dict]) -> bool:
@@ -319,14 +420,40 @@ def plan_action(row: dict) -> str:
         target = _copy_target(row)
     except LayoutError:
         return 'error'
+    # a copy in the member's own pool is reused where it is; one in the other
+    # pool (a file that became public, or stopped being so) is copied across
     if row.get('source_root') == 'archive' and row['source_key'] == target:
         return 'reuse-copy'
     return 'copy'
 
 
+def _pool(row: dict) -> str:
+    """The archive pool the member's copy belongs to (``dr_bytes_pending.pool``)."""
+    return row.get('pool') or ARCHIVE_ROOT
+
+
 def _copy_target(row: dict) -> str:
     pk = parse_key(row['storage_key'])
-    return archive_key(pk.product_type, pk.scope, pk.filename, content_hash=row['content_hash'])
+    return archive_key(pk.product_type, pk.scope, pk.filename, content_hash=row['content_hash'], pool=_pool(row))
+
+
+def _into_pool(s3, bucket: str, key: str, pool: str) -> tuple[Optional[str], Optional[int], Optional[str]]:
+    """Copy the archive object *key* into *pool*, byte for byte:
+    ``(its key there, size, None)``, or ``(None, None, what is wrong)``. An
+    object already there with the same size is the same object (the key is
+    the hash of its bytes)."""
+    head = _head(s3, bucket, key)
+    if head is None:
+        return None, None, f'{key} is registered but missing from the bucket'
+    size = int(head.get('ContentLength') or 0)
+    target = repool_key(key, pool)
+    there = _head(s3, bucket, target)
+    if there is not None:
+        if int(there.get('ContentLength', -1)) != size:
+            return None, None, f'{target} exists with a different size'
+        return target, size, None
+    _server_copy(s3, bucket, key, target, (head.get('ETag') or '').strip('"'), size)
+    return target, size, None
 
 
 def process_member(row: dict, *, tag: str, s3, bucket: str,
@@ -373,9 +500,19 @@ def _process_member(row: dict, key: str, action: str, *, tag: str, s3, bucket: s
         problems = []
         for c in cands:
             problem = _check_existing(s3, bucket, c['archive_key'], c.get('size_bytes'))
+            if problem is None and archive_pool(c['archive_key']) != _pool(row):
+                # stamped in the other pool (proprietary then and public now,
+                # or the reverse): the same bytes, copied into the member's
+                # pool (the stamp of its first release stays)
+                target, size, problem = _into_pool(s3, bucket, c['archive_key'], _pool(row))
+                if problem is None:
+                    return Outcome(key, 'stamped', 'reuse-stamp', archive_key=target, stamped_hash=c['stamped_hash'],
+                                   delivered_hash=c['stamped_hash'], delivered_size_bytes=size,
+                                   registry=_registry(row, size_bytes=size, stored_size_bytes=None), bytes_moved=size)
             if problem is None:
                 return Outcome(key, 'stamped', 'reuse-stamp', archive_key=c['archive_key'],
-                               stamped_hash=c['stamped_hash'])
+                               stamped_hash=c['stamped_hash'], delivered_hash=c['stamped_hash'],
+                               delivered_size_bytes=c.get('size_bytes'))
             problems.append(problem)
         problem = '; '.join(problems)
         if not row.get('source_key'):
@@ -388,7 +525,8 @@ def _process_member(row: dict, key: str, action: str, *, tag: str, s3, bucket: s
         if problem is not None:
             return Outcome(key, 'failed', 'drift',
                            error=f"archived copy {problem} (registry/bucket drift: run `campfire verify --cloud`)")
-        return Outcome(key, 'copied', 'reuse-copy', archive_key=row['source_key'])
+        return Outcome(key, 'copied', 'reuse-copy', archive_key=row['source_key'],
+                       **_delivered(row, s3, bucket, row['source_key']))
     if action == 'stamp':
         return _stamp_member(row, tag=tag, s3=s3, bucket=bucket, verify_science=verify_science)
     return _copy_member(row, s3=s3, bucket=bucket)
@@ -413,7 +551,7 @@ def _stamp_member(row: dict, *, tag: str, s3, bucket: str, verify_science: bool)
             return Outcome(key, 'failed', 'error',
                            error=f'science hash changed by the stamp ({expected} -> {after})')
     pk = parse_key(key)
-    target = archive_key(pk.product_type, pk.scope, pk.filename, content_hash=stamped_hash)
+    target = archive_key(pk.product_type, pk.scope, pk.filename, content_hash=stamped_hash, pool=_pool(row))
     reg = _registry(row, size_bytes=len(stamped), stored_size_bytes=None,
                     content_type=(row.get('registry') or {}).get('content_type') or 'application/fits')
     try:
@@ -428,18 +566,17 @@ def _stamp_member(row: dict, *, tag: str, s3, bucket: str, verify_science: bool)
         if head is None or int(head.get('ContentLength', -1)) != len(stamped):
             return Outcome(key, 'failed', 'error', error=f'{target} exists with different bytes')
         return Outcome(key, 'stamped', 'heal', archive_key=target, stamped_hash=stamped_hash,
-                       registry=reg, science_hash=computed)
+                       registry=reg, science_hash=computed, delivered_hash=stamped_hash,
+                       delivered_size_bytes=len(stamped))
     return Outcome(key, 'stamped', 'stamp', archive_key=target, stamped_hash=stamped_hash,
-                   registry=reg, bytes_moved=len(body) + len(stamped), science_hash=computed)
+                   registry=reg, bytes_moved=len(body) + len(stamped), science_hash=computed,
+                   delivered_hash=stamped_hash, delivered_size_bytes=len(stamped))
 
 
 def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
     key, src = row['storage_key'], row['source_key']
     target = _copy_target(row)
     stored = row.get('source_stored_size')
-    if stored is not None and int(stored) > COPY_LIMIT_BYTES:
-        return Outcome(key, 'failed', 'error',
-                       error=f'{int(stored):,} bytes exceeds the 5 GB CopyObject limit (UploadPartCopy not implemented)')
     reg = _registry(row, size_bytes=row.get('size_bytes'))
     existing = _head(s3, bucket, target)
     if existing is not None and _collected_since(row, existing):
@@ -461,19 +598,14 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
             # register what is actually there (the live object may have been
             # recompressed to another size since; Codex on #601)
             reg = {**reg, 'stored_size_bytes': int(existing['ContentLength'])}
-        return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg)
+        return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg,
+                       **_delivered(row, s3, bucket, target))
     head = _head(s3, bucket, src)
     if head is None:
         return Outcome(key, 'failed', 'drift', error=f'source {src} is missing in the bucket')
     if stored is not None and int(head.get('ContentLength', -1)) != int(stored):
         return Outcome(key, 'failed', 'drift',
                        error=f"source {src} is {head.get('ContentLength')} bytes, the registry says {stored}")
-    # the stored size may be unknown (an old .fits.gz row): the ceiling is
-    # checked against what the store reports (Codex on #601)
-    if int(head.get('ContentLength') or 0) > COPY_LIMIT_BYTES:
-        return Outcome(key, 'failed', 'error',
-                       error=f"{int(head['ContentLength']):,} bytes exceeds the 5 GB CopyObject limit "
-                             f"(UploadPartCopy not implemented)")
     etag = (head.get('ETag') or '').strip('"')
     if row.get('source_root') == 'live':
         # A live object may hold bytes the registry never recorded: `campfire
@@ -488,8 +620,8 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
         size = int(head.get('ContentLength') or 0)
         if size > VERIFY_LIMIT_BYTES:
             try:
-                got = _stream_logical_sha256(s3, bucket, src, etag,
-                                             compressed=_stored_compressed(row['storage_key']))
+                got, stored_sha, stored_size = _stream_logical_sha256(
+                    s3, bucket, src, etag, compressed=_stored_compressed(row['storage_key']), with_stored=True)
             except Exception as e:  # noqa: BLE001
                 if _status_code(e) == 412:   # replaced between the HEAD and the GET
                     return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the read')
@@ -498,14 +630,14 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
                 return Outcome(key, 'failed', 'drift',
                                error=f'source {src} holds {got}, the release froze {row["content_hash"]}')
             try:
-                s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
-                               CopySourceIfMatch=etag, MetadataDirective='COPY')
+                _server_copy(s3, bucket, src, target, etag, size)
             except Exception as e:  # noqa: BLE001
                 if _status_code(e) == 412:
                     return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the copy')
                 raise
+            # the copy is bound to the ETag just read: the bytes copied are the bytes hashed
             return Outcome(key, 'copied', 'copy-verified', archive_key=target, registry=reg,
-                           bytes_moved=2 * size)
+                           bytes_moved=2 * size, **_delivered(row, s3, bucket, target, known=(stored_sha, stored_size)))
         try:
             body = s3.get_object(Bucket=bucket, Key=src, IfMatch=etag)['Body'].read()
         except Exception as e:  # noqa: BLE001
@@ -530,32 +662,38 @@ def _copy_member(row: dict, *, s3, bucket: str) -> Outcome:
             winner = _head(s3, bucket, target)
             if winner is not None and winner.get('ContentLength') is not None:
                 reg = {**reg, 'stored_size_bytes': int(winner['ContentLength'])}
-            return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg)
+            # the winner's bytes, not ours: read them for the checksum
+            return Outcome(key, 'copied', 'heal', archive_key=target, registry=reg,
+                           **_delivered(row, s3, bucket, target))
         return Outcome(key, 'copied', 'copy-verified', archive_key=target, registry=reg,
-                       bytes_moved=2 * len(body))
+                       bytes_moved=2 * len(body), **_delivered(row, s3, bucket, target, stored=body))
     try:
-        s3.copy_object(Bucket=bucket, Key=target, CopySource={'Bucket': bucket, 'Key': src},
-                       CopySourceIfMatch=etag, MetadataDirective='COPY')
+        _server_copy(s3, bucket, src, target, etag, int(head.get('ContentLength') or 0))
     except Exception as e:  # noqa: BLE001
         if _status_code(e) == 412:
             return Outcome(key, 'failed', 'drift', error=f'source {src} changed during the copy')
         raise
     return Outcome(key, 'copied', 'copy', archive_key=target, registry=reg,
-                   bytes_moved=int(head.get('ContentLength') or 0))
+                   bytes_moved=int(head.get('ContentLength') or 0), **_delivered(row, s3, bucket, target))
 
 
 def _stream_logical_sha256(s3, bucket: str, key: str, etag: str, *, compressed: bool,
-                           chunk: int = 8 << 20) -> str:
+                           chunk: int = 8 << 20, with_stored: bool = False):
     """sha256 of an object's logical bytes, streamed (never held in memory),
-    under If-Match on *etag*; gunzipped on the fly when stored compressed."""
+    under If-Match on *etag*; gunzipped on the fly when stored compressed.
+    ``with_stored``: ``(logical sha256, stored sha256, stored size)``, the
+    stored bytes hashed in the same read."""
     import zlib
     body = s3.get_object(Bucket=bucket, Key=key, IfMatch=etag)['Body']
     h = hashlib.sha256()
+    raw, raw_size = hashlib.sha256(), 0
     d = zlib.decompressobj(16 + zlib.MAX_WBITS) if compressed else None
     while True:
         piece = body.read(chunk)
         if not piece:
             break
+        raw.update(piece)
+        raw_size += len(piece)
         if d is not None:
             _inflate_into(h, d, piece)
         else:
@@ -566,6 +704,8 @@ def _stream_logical_sha256(s3, bucket: str, key: str, etag: str, *, compressed: 
             raise ValueError(f'{key}: truncated gzip body')
         if d.unused_data:
             raise ValueError(f'{key}: trailing data after the gzip stream')
+    if with_stored:
+        return 'sha256:' + h.hexdigest(), 'sha256:' + raw.hexdigest(), raw_size
     return 'sha256:' + h.hexdigest()
 
 

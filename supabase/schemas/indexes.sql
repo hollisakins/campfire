@@ -842,10 +842,19 @@ CREATE INDEX IF NOT EXISTS idx_dr_photometry_tag_band_mag
     ON public.dr_photometry USING btree (tag, band, mag);
 CREATE INDEX IF NOT EXISTS idx_dr_photometry_tag_band_snr
     ON public.dr_photometry USING btree (tag, band, snr DESC);
+-- dr_releases: one version label per scope (and field), and the per-field
+-- listing in publication order
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dr_releases_scope_version
+    ON public.dr_releases USING btree (scope, COALESCE(field, ''::text), version_label)
+    WHERE (version_label IS NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_dr_releases_field_published
+    ON public.dr_releases USING btree (field, published_at)
+    WHERE (field IS NOT NULL);
+
 -- dr_mosaics
 CREATE INDEX IF NOT EXISTS idx_dr_mosaics_tag_field
     ON public.dr_mosaics USING btree (tag, field);
--- P6b-2: the remaining live twins the catalog RPCs sort or filter on
+-- The remaining live twins the catalog RPCs sort or filter on
 -- (idx_spectra_grating / _snr / _exposure_time / _dq_flags,
 -- idx_objects_redshift_quality, idx_targets_target_id_trgm), plus a tag-less
 -- observation index for dr_observation_references (deploy remove walks every

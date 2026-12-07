@@ -447,9 +447,47 @@ def test_unknown_stored_size_of_a_gzipped_mosaic_is_not_drift(monkeypatch):
                component='nircam/cosmos', program_slug=None)
     o = B.process_member(row, tag=TAG, s3=_s3(**{MOSAIC_KEY: stored}), bucket=BUCKET)
     assert (o.state, o.action) == ('copied', 'copy-verified')
-    monkeypatch.setattr(B, 'COPY_LIMIT_BYTES', len(stored) - 1)
-    o = B.process_member(row, tag=TAG, s3=_s3(**{MOSAIC_KEY: stored}), bucket=BUCKET)
-    assert o.state == 'failed' and '5 GB CopyObject limit' in o.error
+
+
+def test_an_object_over_the_copy_limit_is_copied_in_parts_bound_to_the_verified_etag(monkeypatch):
+    """CopyObject stops at 5 GB: above it the copy is a multipart upload of
+    server-side range copies. The bytes arrive whole, and a source replaced
+    during the copy fails the member and leaves no object behind."""
+    import gzip
+    import os
+    logical = _fits_bytes(2) + os.urandom(11 << 20)          # S3 parts are at least 5 MiB
+    stored = gzip.compress(logical)
+    row = _row(MOSAIC_KEY, logical, product_type='nircam_mosaic', source_stored_size=len(stored),
+               component='nircam/cosmos', program_slug=None, pool='public')
+    monkeypatch.setattr(B, 'VERIFY_LIMIT_BYTES', 0)           # streamed verify, then a server-side copy
+    monkeypatch.setattr(B, 'COPY_LIMIT_BYTES', 6 << 20)
+    monkeypatch.setattr(B, 'PART_COPY_BYTES', 5 << 20)
+    s3 = _s3(**{MOSAIC_KEY: stored})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy-verified') and s3.body(BUCKET, o.archive_key) == stored
+    parts = s3.ops('UploadPartCopy')
+    assert len(parts) == -(-len(stored) // (5 << 20)) == 3 and not s3.ops('CopyObject')
+    assert all(kw['CopySourceIfMatch'] for _, kw in parts)
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(stored), len(stored))
+    # an archive copy moved into the public pool takes the same route
+    private = B._copy_target(dict(row, pool='archive'))
+    s3 = _s3(**{private: stored})
+    o = B.process_member(dict(row, source_root='archive', source_key=private), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy') and s3.body(BUCKET, o.archive_key) == stored
+    assert s3.ops('UploadPartCopy')
+    # the source replaced after the first part: the member fails, the upload is aborted
+    s3 = _s3(**{private: stored})
+    real, calls = s3.upload_part_copy, []
+
+    def flaky(**kw):
+        calls.append(kw['PartNumber'])
+        if len(calls) == 2:
+            s3.seed(BUCKET, private, b'other bytes')
+        return real(**kw)
+    s3.upload_part_copy = flaky
+    o = B.process_member(dict(row, source_root='archive', source_key=private), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('failed', 'drift') and 'changed during the copy' in o.error
+    assert not s3.exists(BUCKET, B._copy_target(row)) and s3.ops('AbortMultipartUpload')
 
 
 def test_copy_from_a_retained_copy_stays_server_side():
@@ -484,10 +522,6 @@ def test_copy_member_failures():
     o = B.process_member(_row(JSON_KEY, body, product_type='spectrum_json'), tag=TAG,
                          s3=_s3(**{JSON_KEY: body + b' '}), bucket=BUCKET)
     assert o.state == 'failed' and 'registry says' in o.error
-    # over the CopyObject ceiling
-    o = B.process_member(_row(JSON_KEY, body, product_type='spectrum_json', source_stored_size=6 * 10 ** 9),
-                         tag=TAG, s3=_s3(**{JSON_KEY: body}), bucket=BUCKET)
-    assert o.state == 'failed' and '5 GB' in o.error
     # wrong backend
     o = B.process_member(_row(JSON_KEY, body, product_type='spectrum_json', backend='r2'),
                          tag=TAG, s3=_s3(), bucket=BUCKET)
@@ -941,3 +975,168 @@ def test_a_claim_taken_over_stops_the_run():
     finally:
         B.CLAIM_HEARTBEAT_S = old
     assert len(state['marks']) == 1          # only the first page was recorded
+
+
+# ---------------------------------------------------------------------------
+# The bytes as they download (delivered_hash / delivered_size_bytes)
+# ---------------------------------------------------------------------------
+
+def _mosaic_row(logical, stored, **kw):
+    return _row(MOSAIC_KEY, logical, product_type='nircam_mosaic', source_stored_size=len(stored),
+                component='nircam/cosmos', program_slug=None, **kw)
+
+
+def test_a_mosaic_records_the_sha256_of_its_stored_gzip():
+    """The frozen hash and the archive key name the uncompressed image; what
+    downloads is the stored .gz, so that is the checksum the member carries."""
+    import gzip
+    logical = _fits_bytes(2)
+    stored = gzip.compress(logical)
+    s3 = _s3(**{MOSAIC_KEY: stored})
+    o = B.process_member(_mosaic_row(logical, stored), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy-verified')
+    assert o.delivered_hash == B.sha256_hex(stored) != B.sha256_hex(logical)
+    assert o.delivered_size_bytes == len(stored)
+    assert o.as_result()['delivered_hash'] == B.sha256_hex(stored) and o.as_result()['delivered_size_bytes'] == len(stored)
+    # a large one is hashed in the streamed read that verifies it, then copied server-side
+    s3 = _s3(**{MOSAIC_KEY: stored})
+    import unittest.mock as mock
+    with mock.patch.object(B, 'VERIFY_LIMIT_BYTES', 0):
+        o = B.process_member(_mosaic_row(logical, stored), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy-verified')
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(stored), len(stored))
+
+
+def test_a_mosaic_already_archived_takes_its_checksum_from_the_object_there():
+    """The archive key names the logical content, so the object under it may be
+    another gzip encoding than the live one: its own bytes are what is hashed,
+    unless a published release already recorded them."""
+    import gzip
+    logical = _fits_bytes(2)
+    live, there = gzip.compress(logical, compresslevel=9), gzip.compress(logical, compresslevel=1)
+    assert live != there
+    row = _mosaic_row(logical, live)
+    target = B._copy_target(row)
+    s3 = _s3(**{MOSAIC_KEY: live, target: there})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'heal')
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(there), len(there))
+    # a hash a published release recorded for that object is taken without reading it
+    s3 = _s3(**{MOSAIC_KEY: live, target: there})
+    reads = []
+    real = s3.get_object
+    s3.get_object = lambda **kw: (reads.append(kw['Key']), real(**kw))[1]
+    o = B.process_member(dict(row, known_delivered_hash='sha256:' + 'ab' * 32), tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.delivered_hash, o.delivered_size_bytes) == ('sha256:' + 'ab' * 32, len(there)) and reads == []
+    # reused from the archive (an earlier release's copy): the same rule
+    s3 = _s3(**{target: there})
+    o = B.process_member(dict(row, source_root='archive', source_key=target, source_stored_size=len(there)),
+                         tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'reuse-copy')
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(there), len(there))
+
+
+def test_a_stamped_fits_records_the_size_and_hash_of_the_stamped_copy_and_a_plain_copy_nothing():
+    body = _fits_bytes(1)
+    s3 = _s3(**{SPEC_KEY: body})
+    o = B.process_member(_row(SPEC_KEY, body), tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert o.state == 'stamped' and o.delivered_hash == o.stamped_hash
+    assert o.delivered_size_bytes == len(s3.body(BUCKET, o.archive_key))
+    # a sidecar copied as it is downloads as the frozen bytes: nothing more to record
+    side = b'{"a": 1}'
+    o = B.process_member(_row(JSON_KEY, side, product_type='spectrum_json'), tag=TAG, s3=_s3(**{JSON_KEY: side}), bucket=BUCKET)
+    assert o.state == 'copied' and o.delivered_hash is None and 'delivered_hash' not in o.as_result()
+
+
+# ---------------------------------------------------------------------------
+# The two pools: public/ for a file public at the freeze, archive/ otherwise
+# ---------------------------------------------------------------------------
+
+def test_a_public_members_copy_goes_to_the_public_pool_and_a_proprietary_ones_does_not():
+    body = _fits_bytes(1)
+    side = b'{"a": 1}'
+    for pool, prefix in (('public', 'public/'), ('archive', 'archive/'), (None, 'archive/')):
+        extra = {} if pool is None else {'pool': pool}
+        s3 = _s3(**{SPEC_KEY: body, JSON_KEY: side})
+        stamped = B.process_member(_row(SPEC_KEY, body, **extra), tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+        copied = B.process_member(_row(JSON_KEY, side, product_type='spectrum_json', **extra), tag=TAG, s3=s3, bucket=BUCKET)
+        assert (stamped.state, copied.state) == ('stamped', 'copied')
+        assert stamped.archive_key.startswith(prefix) and copied.archive_key.startswith(prefix)
+        assert s3.body(BUCKET, copied.archive_key) == side
+
+
+def test_a_file_that_became_public_is_copied_into_the_public_pool_byte_for_byte():
+    """An earlier release archived it while proprietary (archive/). Public now:
+    the same bytes are copied under public/, a stamped FITS keeping its stamp."""
+    side = b'{"a": 1}'
+    private = B._copy_target(_row(JSON_KEY, side, product_type='spectrum_json'))
+    row = _row(JSON_KEY, side, product_type='spectrum_json', pool='public', source_root='archive', source_key=private)
+    assert B.plan_action(row) == 'copy'
+    s3 = _s3(**{private: side})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert (o.state, o.action) == ('copied', 'copy') and o.archive_key == 'public/' + private.split('/', 1)[1]
+    assert s3.body(BUCKET, o.archive_key) == side and o.registry is not None
+    # a stamped FITS: the published release's stamped object, copied as it is
+    body = _fits_bytes(1)
+    stamped = B.stamp_fits(body, 'DR-first')
+    old = 'archive/' + B.sha256_hex(stamped)[7:] + '/products/nirspec/abc_p1/abc_p1_123_prism_spec.fits'
+    row = _row(SPEC_KEY, body, pool='public', source_key='', reuse_archive_key=old,
+               reuse_stamped_hash=B.sha256_hex(stamped), reuse_size_bytes=len(stamped))
+    s3 = _s3(**{old: stamped})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert (o.state, o.action) == ('stamped', 'reuse-stamp')
+    assert o.archive_key == 'public/' + old.split('/', 1)[1] and s3.body(BUCKET, o.archive_key) == stamped
+    assert o.stamped_hash == B.sha256_hex(stamped) and o.registry['size_bytes'] == len(stamped)
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(stamped), len(stamped))
+    # again (a crash after the copy): the object there is found, nothing is rewritten
+    again = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert again.archive_key == o.archive_key and again.bytes_moved == len(stamped)
+    # a private member reuses the same published object where it is
+    o = B.process_member(dict(row, pool='archive'), tag=TAG, s3=_s3(**{old: stamped}), bucket=BUCKET, verify_science=False)
+    assert o.archive_key == old and o.registry is None
+
+
+def test_a_proprietary_member_gets_its_own_copy_of_a_file_in_the_public_pool():
+    """Public at an earlier freeze, not at this one (the earlier release was
+    wrong about the program): the member's copy is made in the private pool.
+    dr_bytes_mark refuses a public/ key for it, and the public object must be
+    free to go with the release that put it there."""
+    side = b'{"a": 1}'
+    public = B._copy_target(_row(JSON_KEY, side, product_type='spectrum_json', pool='public'))
+    row = _row(JSON_KEY, side, product_type='spectrum_json', pool='archive', source_root='archive', source_key=public)
+    assert B.plan_action(row) == 'copy'
+    s3 = _s3(**{public: side})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    private = 'archive/' + public.split('/', 1)[1]
+    assert (o.state, o.action, o.archive_key) == ('copied', 'copy', private)
+    assert s3.body(BUCKET, private) == side and s3.body(BUCKET, public) == side and o.registry is not None
+    # a stamped FITS the earlier release put in the public pool: copied across, stamp kept
+    body = _fits_bytes(1)
+    stamped = B.stamp_fits(body, 'DR-first')
+    old = 'public/' + B.sha256_hex(stamped)[7:] + '/products/nirspec/abc_p1/abc_p1_123_prism_spec.fits'
+    row = _row(SPEC_KEY, body, pool='archive', source_key='', reuse_archive_key=old,
+               reuse_stamped_hash=B.sha256_hex(stamped), reuse_size_bytes=len(stamped))
+    s3 = _s3(**{old: stamped})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET, verify_science=False)
+    assert (o.state, o.action) == ('stamped', 'reuse-stamp')
+    assert o.archive_key == 'archive/' + old.split('/', 1)[1] and s3.body(BUCKET, o.archive_key) == stamped
+    assert o.registry['size_bytes'] == len(stamped)
+
+
+def test_a_file_that_is_itself_gzip_records_its_frozen_hash_as_the_download():
+    """dr_bytes_mark wants the hash of the stored bytes for every .gz key. A
+    gzipped reference catalog is not compressed by the layout: it is stored
+    as frozen, so the frozen hash is that hash, taken without another read."""
+    import gzip
+    body = gzip.compress(b'catalog rows', mtime=0)
+    key = 'data/products/nircam/cosmos/astrom_cat_0123456789ab_ref.fits.gz'
+    row = _row(key, body, product_type='nircam_align_catalog', component='nircam/cosmos', program_slug=None, pool='public')
+    assert not B._stored_compressed(key)
+    s3 = _s3(**{key: body})
+    o = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert o.state == 'copied' and o.archive_key.startswith('public/'), o.error
+    assert (o.delivered_hash, o.delivered_size_bytes) == (B.sha256_hex(body), len(body))
+    assert s3.body(BUCKET, o.archive_key) == body
+    # found already archived (a second run): the same, still with no read of the object
+    again = B.process_member(row, tag=TAG, s3=s3, bucket=BUCKET)
+    assert again.action == 'heal' and again.delivered_hash == B.sha256_hex(body)

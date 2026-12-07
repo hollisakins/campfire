@@ -91,6 +91,26 @@ def test_purge_keep_archive_skips_the_sweep(monkeypatch):
     assert 'dr_purge_archive_plan' not in [c.name for c in client.rpcs]
 
 
+def test_purge_deletes_every_file_area_of_the_tag_and_keep_exports_leaves_them(monkeypatch):
+    """The bundle and the snapshot dump (proprietary rows) go with the tag,
+    like the exports and the page figures; --keep-exports leaves all four,
+    also when the archive sweep ran (and so had the bucket client)."""
+    import campfire.deploy.tiles as tiles
+    rows = [_row(1)]
+    for args, want in (([], [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/']),
+                       (['--keep-exports'], []),
+                       (['--keep-archive'], [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/'])):
+        purged, prefixes = [], []
+        s3 = FakeS3([r['storage_key'] for r in rows])
+        _wire(monkeypatch, plan=rows, s3=s3, purge_log=purged)
+        monkeypatch.setattr(tiles, 'delete_r2_prefix', lambda s3_, bucket, prefix: prefixes.append(prefix) or 2)
+        res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes', *args])
+        assert res.exit_code == 0, res.output
+        assert purged == [TAG] and prefixes == want, (args, prefixes)
+        # the archive sweep is its own switch
+        assert bool(s3.objects) == ('--keep-archive' in args)
+
+
 def test_purge_local_never_touches_the_bucket(monkeypatch):
     rows = [_row(1)]
     s3 = FakeS3([rows[0]['storage_key']])

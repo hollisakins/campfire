@@ -11,8 +11,8 @@
 --      non-admin viewer (so under RLS);
 --   4. RLS: a viewer's ids are a subset of an admin's, and a private
 --      program's objects never reach the viewer;
---   5. browsing a release: the compiled text reads cat_* views and the ids
---      come from the frozen rows of that tag;
+--   5. the compiled text reads the live tables only (a release is queried
+--      against its own schema: check_release_query.sql);
 --   6. catalog_query_objects returns the legacy RPC's row shape and the same
 --      page, an empty selection returns an empty page without erroring, and
 --      the display line / band never narrows the tree's selection (Codex on
@@ -257,26 +257,22 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- ------------------------------------------------------------------ 5 (a browsed release)
+-- ------------------------------------------------------------------ 5 (live tables only)
 DO $$
 DECLARE got text; ids int[];
 BEGIN
+  -- a leftover release setting changes nothing: the compiler reads the live tables
   PERFORM set_config('campfire.dr_tag', 'DR-seed', true);
   got := public.catalog_tree_sql('{"exists": "lines", "where": [{"col": "snr", "op": "gte", "v": 1}]}', 'objects');
-  IF got NOT LIKE '%public.cat_lines %' THEN RAISE EXCEPTION 'browsing a release must read cat_*: %', got; END IF;
-  ids := public.catalog_match_ids('objects', '{"col": "redshift_quality", "op": "gte", "v": 0}');
-  IF cardinality(ids) = 0 THEN RAISE EXCEPTION 'no frozen objects selected'; END IF;
-  IF NOT (ids <@ (SELECT array_agg(id) FROM public.dr_objects WHERE tag = 'DR-seed')) THEN
-    RAISE EXCEPTION 'browsing a release selected ids outside its frozen rows';
+  IF got NOT LIKE '%public.lines %' OR got LIKE '%cat\_%' THEN RAISE EXCEPTION 'the compiler must read the live tables: %', got; END IF;
+  ids := public.catalog_match_ids('objects', '{"col": "field", "op": "eq", "v": "zzz_cq_field"}');
+  IF (SELECT count(*) FROM unnest(ids) i JOIN public.objects o ON o.id = i WHERE o.object_id LIKE 'CQ-%') = 0 THEN
+    RAISE EXCEPTION 'the live fixtures are not selected';
   END IF;
-  IF (SELECT count(*) FROM unnest(ids) i JOIN public.objects o ON o.id = i WHERE o.object_id LIKE 'CQ-%') > 0 THEN
-    RAISE EXCEPTION 'browsing a release selected live-only fixtures';
-  END IF;
-  -- lists are never frozen: an exists over them still compiles while browsing
   got := public.catalog_tree_sql('{"exists": "object_list_members"}', 'objects');
-  IF got NOT LIKE '%public.object_list_members %' THEN RAISE EXCEPTION 'lists must stay live while browsing: %', got; END IF;
+  IF got NOT LIKE '%public.object_list_members %' THEN RAISE EXCEPTION 'lists: %', got; END IF;
   PERFORM set_config('campfire.dr_tag', '', true);
-  RAISE NOTICE 'OK 5: a browsed release reads its frozen rows';
+  RAISE NOTICE 'OK 5: the compiled text reads the live tables, whatever the session carries';
 END $$;
 
 -- ------------------------------------------------------------------ 6

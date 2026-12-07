@@ -222,7 +222,12 @@ BEGIN
   IF got NOT LIKE 'ERR: unknown component%' THEN RAISE EXCEPTION 'an unknown instrument component should be refused, got %', got; END IF;
 
   -- NIRCam alone: nothing of ACS/WFC's
-  got := pg_temp.zzz_mi_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzzmi-n', '["nircam/zzz_mi"]', NULL, true))->>'state'$q$);
+  -- one instrument of a field that has two. The freeze job takes the components it is given;
+  -- that a field release holds every instrument is dr_enqueue_freeze's rule (checked below)
+  INSERT INTO dr_releases (tag, state, components, scope, field, freeze_started_at)
+  VALUES ('DR-zzzmi-n', 'freezing', '["nircam/zzz_mi"]', 'imaging', 'zzz_mi', now());
+  PERFORM public.dr_freeze_job('DR-zzzmi-n');
+  got := (SELECT state FROM dr_releases WHERE tag = 'DR-zzzmi-n');
   IF got <> 'frozen' THEN RAISE EXCEPTION 'the nircam-only freeze should succeed, got % (%)', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzzmi-n'); END IF;
   IF EXISTS (SELECT 1 FROM dr_mosaics WHERE tag = 'DR-zzzmi-n' AND instrument <> 'nircam')
      OR (SELECT count(*) FROM dr_mosaics WHERE tag = 'DR-zzzmi-n') <> 2 THEN
@@ -245,7 +250,12 @@ BEGIN
   END IF;
 
   -- ACS/WFC alone: nothing of NIRCam's
-  got := pg_temp.zzz_mi_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzzmi-a', '["acswfc/zzz_mi"]', NULL, true))->>'state'$q$);
+  -- one instrument of a field that has two. The freeze job takes the components it is given;
+  -- that a field release holds every instrument is dr_enqueue_freeze's rule (checked below)
+  INSERT INTO dr_releases (tag, state, components, scope, field, freeze_started_at)
+  VALUES ('DR-zzzmi-a', 'freezing', '["acswfc/zzz_mi"]', 'imaging', 'zzz_mi', now());
+  PERFORM public.dr_freeze_job('DR-zzzmi-a');
+  got := (SELECT state FROM dr_releases WHERE tag = 'DR-zzzmi-a');
   IF got <> 'frozen' THEN RAISE EXCEPTION 'the acswfc-only freeze should succeed, got % (%)', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzzmi-a'); END IF;
   IF (SELECT string_agg(instrument || ':' || filter, ',') FROM dr_mosaics WHERE tag = 'DR-zzzmi-a') <> 'acswfc:f814w' THEN
     RAISE EXCEPTION 'acswfc/<field> should freeze the one acswfc mosaic only';
@@ -277,6 +287,23 @@ BEGIN
   IF EXISTS (SELECT 1 FROM dr_manifest m WHERE m.tag = 'DR-zzzmi-b'
              AND split_part(m.component, '/', 1) <> split_part(m.product_type, '_', 1)) THEN
     RAISE EXCEPTION 'a member sits under another instrument''s component';
+  END IF;
+
+  -- a field release holds every instrument of its field: one alone is refused,
+  -- and imaging/<field> is expanded to them all and stored expanded
+  got := pg_temp.zzz_mi_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzzmi-p', '["nircam/zzz_mi"]', NULL, true))::text$q$);
+  IF got NOT LIKE 'ERR: a release of zzz_mi covers every instrument of the field; missing acswfc%' THEN
+    RAISE EXCEPTION 'a one-instrument release of a two-instrument field should be refused, got %', got;
+  END IF;
+  IF EXISTS (SELECT 1 FROM dr_releases WHERE tag = 'DR-zzzmi-p') THEN RAISE EXCEPTION 'a refused freeze left a release row'; END IF;
+  got := pg_temp.zzz_mi_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzzmi-f', '["imaging/zzz_mi"]', NULL, true))->>'state'$q$);
+  IF got <> 'frozen' THEN RAISE EXCEPTION 'the imaging/<field> freeze should succeed, got % (%)', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzzmi-f'); END IF;
+  SELECT * INTO r FROM dr_releases WHERE tag = 'DR-zzzmi-f';
+  IF r.components <> '["acswfc/zzz_mi", "nircam/zzz_mi"]'::jsonb OR r.scope <> 'imaging' OR r.field <> 'zzz_mi' THEN
+    RAISE EXCEPTION 'imaging/<field> should be stored as every instrument of the field: % % %', r.components, r.scope, r.field;
+  END IF;
+  IF (SELECT count(*) FROM dr_mosaics WHERE tag = 'DR-zzzmi-f') <> 3 THEN
+    RAISE EXCEPTION 'the field release should hold the 3 mosaic rows of both instruments';
   END IF;
 
   -- the frozen twin is the live row, column for column

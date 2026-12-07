@@ -25,6 +25,7 @@ basename is version-free (epic #261, N2 / D3) — one canonical name per
 ``(field, filter, tile, pixel_scale)`` — so there is no ``_latest_`` alias.
 """
 
+import json
 import os
 import shutil
 
@@ -77,11 +78,17 @@ def _clear_alias(outdir, name):
         os.remove(manifest_path)
 
 
-def _write_alias(outdir, name, full_name, epoch):
+def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
     """Point epoch mosaic ``name`` at the full-field mosaic ``full_name``.
 
     Replaces whatever the epoch slot held (a previous alias, or an epoch
     mosaic drizzled from the same inputs before aliasing existed).
+
+    The alias manifest is the full mosaic's with its own name, ``epoch`` and
+    ``alias_of``. Under schema 2 it also names its own files (``outputs``: the
+    links, with the sizes of what they point at) and carries the epoch's
+    definition (``epoch_def``) in ``tile_def``; ``identity`` stays the full
+    mosaic's, since the two are one mosaic.
     """
     from campfire_pipeline.nircam.manifest import load_manifest, write_manifest
 
@@ -95,6 +102,17 @@ def _write_alias(outdir, name, full_name, epoch):
             os.symlink(target, path)
     manifest = load_manifest(os.path.join(outdir, f'{full_name}_manifest.json'))
     manifest.update({'mosaic_name': name, 'epoch': epoch, 'alias_of': full_name})
+    if manifest.get('schema', 1) >= 2:
+        manifest['outputs'] = [
+            {**out, 'filename': name + out['filename'][len(full_name):]}
+            for out in manifest.get('outputs') or []
+            if out.get('filename', '').startswith(full_name)
+            and os.path.lexists(os.path.join(
+                outdir, name + out['filename'][len(full_name):]))]
+        if epoch_def is not None:
+            manifest['tile_def'] = {**(manifest.get('tile_def') or {}),
+                                    'epoch': json.loads(json.dumps(
+                                        epoch_def, default=str))}
     write_manifest(manifest, os.path.join(outdir, f'{name}_manifest.json'))
 
 
@@ -140,7 +158,7 @@ def _drizzle_tile_via_campfire(
 
 def resample_step(filtname, exposure_files, field, step_config,
                   reduction_version, overwrite=False, tiles=None, epoch=None,
-                  n_threads=1):
+                  n_threads=1, provenance=None):
     """Drizzle-combine canonical exposure files into mosaic tiles.
 
     Parameters
@@ -172,11 +190,17 @@ def resample_step(filtname, exposure_files, field, step_config,
         Worker threads for the mosaic background subtraction (the CLI's
         ``--processes``; tiles are drizzled one at a time, so the cores are
         free). Does not change pixels.
+    provenance : dict, optional
+        Run-level facts for the mosaic manifest (resolved config, config
+        hashes, alignment catalog, exclusions, combine flags); see
+        :func:`manifest.create_manifest`. ``alignment`` may be a callable
+        taking a mosaic's input files: it is resolved per tile, from the
+        exposures that tile is built from.
     """
     from campfire_pipeline.nircam.manifest import (
         BKGSUB_PIXEL_DEFAULTS, MOSAIC_BKGSUB_KEY, bkgsub_stamp_value,
         build_mosaic_name, check_config_changed, check_inputs_changed,
-        create_manifest, load_manifest, write_manifest,
+        create_manifest, load_manifest, record_outputs, write_manifest,
     )
 
     pixel_scale, pixel_scale_str = _resolve_pixel_scale(
@@ -237,7 +261,8 @@ def resample_step(filtname, exposure_files, field, step_config,
                         f"full-field mosaic is missing or stale; run combine "
                         f"without --epoch first. Skipping")
                     continue
-                _write_alias(mosaic_outdir, mosaic_name, full_name, epoch)
+                _write_alias(mosaic_outdir, mosaic_name, full_name, epoch,
+                             epoch_def=getattr(field, 'epochs', {}).get(epoch))
                 log(f"  epoch {epoch} has every {tile} exposure; linked to "
                     f"{full_name}")
                 continue
@@ -296,10 +321,16 @@ def resample_step(filtname, exposure_files, field, step_config,
                         epoch, 'CAMPFIRE epoch (exposure subset) name',
                     )
 
+            tile_provenance = dict(provenance or {})
+            if callable(tile_provenance.get('alignment')):
+                tile_provenance['alignment'] = tile_provenance['alignment'](selected)
             manifest = create_manifest(
                 mosaic_name, field, filtname, tile, pixel_scale_str,
                 selected, {'resample': step_config}, epoch=epoch,
                 flags_dir=flags_dir,
+                reduction_version=reduction_version,
+                tile_wcs=(crpix, crval, shape, rotation),
+                provenance=tile_provenance,
             )
             write_manifest(manifest, manifest_path)
 
@@ -526,6 +557,15 @@ def resample_step(filtname, exposure_files, field, step_config,
                         title=mosaic_name,
                     )
                     log(f"  saved {os.path.basename(bkg_png)}")
+
+        # Record what this tile's resample left on disk (the manifest was
+        # written right after the drizzle, before bkgsub and the split).
+        if needs_rebuild or do_split:
+            record_outputs(manifest_path, [
+                os.path.join(mosaic_outdir, f'{mosaic_name}{suffix}')
+                for suffix in ('_i2d.fits', '_sci.fits', '_err.fits',
+                               '_wht.fits', '_srcmask.fits', '_exp.fits',
+                               '_thumb.png', '_quicklook.png')])
 
         # The `version` axis is retired (epic #261, N2 / D3): the mosaic basename
         # is now the single canonical name per (field, filter, tile, pixel_scale),

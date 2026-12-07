@@ -405,9 +405,7 @@ The window (target under 1 h):
    `supabase_migrations` entirely**), writes `cron_jobs.sql` (the pg_cron jobs
    are not dumped), `reference.txt` (row counts) and `fingerprint-hosted.txt`
    (`ops/sql/fingerprint.sql`: grants, RLS, policies, triggers, indexes,
-   extensions, default privileges). It warns if `roles.sql` lacks the
-   `ALTER ROLE authenticator SET pgrst.db_pre_request` setting the release
-   header hook depends on.
+   extensions, default privileges).
 3. **Restore** into a **freshly initialised** cluster (see "First boot": the
    init must have completed; the script refuses a database that already has
    tables in `public`):

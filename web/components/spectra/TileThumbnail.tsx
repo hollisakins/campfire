@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useNearbyShuttersQuery } from '@/lib/hooks/useNearbyShuttersQuery';
 import { computeShutterRects, type ShutterGeometry } from '@/lib/utils/shutter-overlay';
 import { useAssetVersion } from '@/lib/contexts/AssetVersionContext';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogSource } from '@/lib/sources/client';
 
 /** Which catalog `targetId` names. Target and object ids are looked up in
  *  different tables and are not guaranteed disjoint, so the caller must say. */
@@ -29,6 +31,8 @@ interface TileThumbnailProps {
   };
   /** Map of target_id → hex color for multi-target shutter coloring (object detail page) */
   memberColors?: Record<string, string>;
+  /** Draw only these targets' shutters (a snapshot's object page: the members the viewer can see). */
+  onlyTargets?: string[];
   className?: string;
 }
 
@@ -51,9 +55,18 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   field,
   linkToMap,
   memberColors,
+  onlyTargets,
   className,
 }) => {
   const cssSize = displaySize ?? size;
+  // The live catalog names the cutout by its row, which needs an account. A
+  // release or snapshot asks for the position, which the public map answers
+  // for anyone.
+  const { user, loading: authLoading } = useAuth();
+  const source = useCatalogSource();
+  const byPosition = source.kind !== 'live' && ra !== undefined && dec !== undefined && field !== undefined;
+  // A release's overlay is its own shutters (public); the live one needs an account.
+  const overlay = source.kind === 'release' || !!user;
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
 
@@ -61,7 +74,9 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // `v` is the field's imaging asset version: the response is browser-cached
   // for a week, so a re-deployed field must change the URL (#497).
   const assetVersion = useAssetVersion(field);
-  const src = `/api/tile-thumbnail?target_id=${encodeURIComponent(targetId)}&kind=${kind}&size=${size}&fov=${fov}`
+  const src = (byPosition
+    ? `/api/tile-thumbnail?field=${encodeURIComponent(field!)}&ra=${ra}&dec=${dec}&size=${size}&fov=${fov}`
+    : `/api/tile-thumbnail?target_id=${encodeURIComponent(targetId)}&kind=${kind}&size=${size}&fov=${fov}`)
     + (assetVersion ? `&v=${assetVersion}` : '');
 
   // Shutter geometry, keyed on the coordinates (not on color/visibility
@@ -70,9 +85,14 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   // geometry that only changes on a deployment.
   const hasCoordinates = ra !== undefined && dec !== undefined && field !== undefined;
   const shuttersQuery = useNearbyShuttersQuery({
-    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates,
+    // fetched only where the overlay is drawn (the list's thumbnails have none)
+    field, ra, dec, fov, version: assetVersion, enabled: hasCoordinates && shutters && overlay,
   });
-  const rawShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
+  const allShutters = (hasCoordinates && (shuttersQuery.data?.shutters as ShutterGeometry[] | undefined)) || NO_SHUTTERS;
+  const rawShutters = useMemo(
+    () => (onlyTargets ? allShutters.filter((s) => onlyTargets.includes((s as unknown as { object_id: string }).object_id)) : allShutters),
+    [allShutters, onlyTargets],
+  );
 
   // Recompute colored rects when geometry OR colors change (no refetch)
   const shutterRects = useMemo(
@@ -82,7 +102,10 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
     [rawShutters, ra, dec, fov, cssSize, targetId, memberColors],
   );
 
-  if (hasError) {
+  if (authLoading && !byPosition) {
+    return <div className={`bg-surface-2 rounded animate-pulse ${className || ''}`} style={{ width: cssSize, height: cssSize }} />;
+  }
+  if (hasError || (!user && !byPosition)) {
     const placeholder = (
       <div
         className={`bg-surface-2 rounded flex items-center justify-center ${className || ''}`}

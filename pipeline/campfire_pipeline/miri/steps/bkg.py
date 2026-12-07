@@ -172,7 +172,7 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
                  f"row_smooth={int(strp.get('row_smooth', 1))}")
         atomic_save(
             model, exposure_file,
-            header_updates=cfp.format(CFP_BKG=stamp),
+            header_updates=cfp.format(keyset=cfp.MIRI, CFP_BKG=stamp),
             extra_hdus=[fits.ImageHDU(srcmask.astype('uint8'),
                                       name='SRCMASK')])
         log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "

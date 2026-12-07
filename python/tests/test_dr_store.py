@@ -399,7 +399,25 @@ def test_a_load_writes_the_citation_readme_beside_release_json(release, tmp_path
     root = release_dir(tmp_path, TAG)
     text = (root / 'README.md').read_text()
     assert text.startswith(f'# CAMPFIRE {TAG}')
-    assert (f'CAMPFIRE {TAG} (doi:10.1/x), plus program pb reduced with cfpipe 1.0.0 and CRDS context '
-            f'jwst_1234.pmap as in that release.') in text
+    assert 'doi:10.1/x\n\nAdditional proprietary data included: pb (cfpipe 1.0.0, CRDS context jwst_1234.pmap).' in text
     assert (read_release_json(root) or {})['programs']['pb']['is_public'] is False
     assert 'Programs held in this copy: pa, pb.' in text and f'Campfire(dr={TAG!r})' in text
+
+
+def test_the_public_file_replaces_the_public_programs_own_files():
+    from campfire.dr_store import _prefer_public
+
+    def f(stream, scope, **kw):
+        return {'stream': stream, 'scope': scope, **kw}
+
+    files = [f('objects', 'glass', covered_by_public=True), f('objects', 'jades', covered_by_public=True),
+             f('objects', 'secret'), f('objects', 'public'),
+             # a table with no public file listed keeps every file, flag or not
+             f('spectra', 'glass', covered_by_public=True), f('spectra', 'secret'),
+             f('manifest', 'nircam/cosmos')]
+    kept = [(x['stream'], x['scope']) for x in _prefer_public(files)]
+    assert kept == [('objects', 'secret'), ('objects', 'public'),
+                    ('spectra', 'glass'), ('spectra', 'secret'), ('manifest', 'nircam/cosmos')]
+    # a server from before the public file flags nothing: every file is kept
+    old = [f('objects', 'glass'), f('objects', 'jades')]
+    assert _prefer_public(old) == old

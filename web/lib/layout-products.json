@@ -335,6 +335,41 @@
       "compressed_suffixes": []
     },
     {
+      "name": "nircam_mosaic_manifest",
+      "instrument": "nircam",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "nircam/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "nircam_align_catalog",
+      "instrument": "nircam",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "nircam/{field}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "nircam_layout",
       "instrument": "nircam",
       "tree": "products",
@@ -490,6 +525,41 @@
         "filt"
       ],
       "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_mosaic_manifest",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_align_catalog",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "miri/{field}",
       "filename": null,
       "suffix": null,
       "legacy_prefix": null,

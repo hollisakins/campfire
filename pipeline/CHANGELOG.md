@@ -28,6 +28,87 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Algorithm
+- **Step config hashes for the imaging instruments, and mosaic manifest schema 2.** No
+  pixel changes for the same input and config; categorized Algorithm (not Infrastructure)
+  because `combine` can now refuse and `process` can now reprocess.
+  - *Per instrument.* Which steps are hashed is a table per instrument
+    (`config.HASHED_STEPS`); the hashing, the checks and the manifest read the table, the
+    config section and the key chain of the field they are given. NIRCam's table is the
+    list below. MIRI's is detector1, image2, edge, superbg (with the source mask of
+    `[miri.bkg]` it runs with), bkg and outlier, so `cfpipe miri process` stamps and
+    reprocesses, and `cfpipe miri combine` / `resample` / `run` check, with the same
+    `--allow-unhashed` / `--allow-config-mismatch` overrides. **Every existing MIRI
+    reduction needs `--allow-unhashed` until it is reprocessed**, like NIRCam's.
+    Roman WFI's is ingest (no parameters today), bkg and outlier: `cfpipe romanwfi
+    process` stamps them and, when the config of a step changed, ingests the exposure
+    again from its Level 2 file so bkg never runs twice on the same pixels;
+    `cfpipe romanwfi combine` / `resample` / `run` check, with the same overrides. A Roman
+    reduction made before this needs `--allow-unhashed` until it is reprocessed.
+  - *Config hashes.* Each pixel-affecting step (detector1, jackknife, persistence, wisp,
+    image2, edge, bkg, diag_striping, spike_mask, bad_pixel, outlier) writes a 12-character
+    hash of its resolved config beside its step card (`CFH_<step>` next to `CFP_<step>`).
+    `plot` keys and outlier's `in_memory` are excluded; everything else in the step's
+    section counts
+    (`config.step_config_hashes`, classification pinned by
+    `tests/test_nircam_config_hash.py`). The astrometry steps (wcs_shift, jhat, align) keep
+    their existing mechanisms (the WCS hash and the align card's catalog hash); resample
+    keeps its manifest `config_hash`. The cards are written by `cfp.format`, so no step
+    module changed.
+  - *`combine` / `resample` refuse* input exposures whose process-step hashes differ from
+    the current config (`--allow-config-mismatch` overrides) or that carry none because
+    they were processed before the hashes existed (`--allow-unhashed`). **Every existing
+    reduction needs `--allow-unhashed` until it is reprocessed.**
+    On an align-enabled field, exposures without a completed alignment are not checked
+    (combine keeps them out of the mosaic) unless `--include-unaligned` puts them back.
+    An exposure that went past a step the config has since switched on (jackknife,
+    diag_striping) counts as mismatched too; likewise combine flags made with bad_pixel
+    off are derived again once it is switched on.
+  - *`process` (without `--overwrite`) reprocesses* a mismatched exposure from its uncal
+    file, so after a refused combine `cfpipe nircam process` redoes exactly what the config
+    change touched. An exposure whose uncal is not on disk, or that carries no hashes, is
+    left as it is. `cfpipe nircam check` reports both groups per filter. A step that
+    works on a whole batch (NIRCam persistence; MIRI superbg, which takes the whole
+    filter whatever `--tiles` says) uses such an exposure as context and does not rewrite
+    it: rewritten, it would carry the current hash over pixels the later steps had
+    already changed, and pass the combine check.
+  - *Within combine*, a spike mask from a different config is recomputed. The combine
+    flag files (`nircam/flags.py`) record the bad_pixel / outlier config hash beside each
+    stamp, and flags made under another config are reset so those steps run again. The
+    per-detector bad-pixel masks carry the bad_pixel hash too and are rebuilt under a new
+    one (once for masks that predate it). A spike mask or flags with no hash at all (made
+    before the hashes existed) are derived again once too, with or without
+    `--allow-unhashed`: these steps are the combine's own, and the manifest records the
+    current config for them. A standalone `cfpipe nircam resample` runs none of them, so
+    it does not reset flag files (it would drop their outlier stamps without redoing
+    outlier) and it checks what they left: the flags' hashes, the spike mask's, and the
+    spike-mask setting the flags were made with. It refuses and points at `combine`, or
+    resamples them as they are with `--allow-config-mismatch` (another config) or
+    `--allow-unhashed` (no hash). A `--tiles` / `--epoch` run resets only the flag files of
+    its own exposures; the rest keep their stamps until the combine that covers them.
+  - *Mixed CRDS contexts or `jwst` versions* among a combine's inputs are reported as a
+    warning, never refused, and neither is part of the config hashes: whether a difference
+    matters for NIRCam imaging is the reducer's call. The manifest records both per input.
+  - *Manifest schema 2* (additive; `"schema": 2`), the same for every imaging
+    instrument, which it names (`instrument`). A filter aligned with another filter's
+    visit corrections records that filter's catalogs and `alignment.borrowed_from`. An
+    epoch alias's manifest lists its own files and its epoch definition. Per input: the exposure identity the
+    deploy uses (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE; `file_hash` stays SCI+DQ),
+    `program`, `cal_ver`, `crds_ctx`, and `detector` from the exposure's header (it was
+    read from a fixed place in the file name: `nrcalong.fits` for JWST, empty for Roman).
+    The resample `config_hash` now covers the drizzle's `weight_type` and `good_bits`
+    when they are set away from their defaults (no existing tile goes stale). Per
+    mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
+    `config` of the instrument and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
+    it was drizzled onto), `software` versions, the `alignment` catalogs (name, sha256
+    and, for align, `role`: the `reference` catalog when the field names one, and the
+    `absolute` one; the solved-against catalog is the one that mosaic's own input
+    exposures say, which is not always the one configured now),
+    `outputs` (file names and sizes, recorded after bkgsub and the split), the combine
+    `flags`, and an `identity` hash over inputs, config hashes and tile WCS. Every schema-1
+    key keeps its name and meaning, so no tile goes stale and schema-1 manifests still
+    load. `pipeline_version` now honours the `[pipeline].version` override, like
+    `CMPFRVER`. Manifests are written atomically, through a hidden temporary file that
+    is not read as a product if a crash leaves it behind.
 - **MIRI imaging reduction: `cfpipe miri`.** A new arm for full-frame MIRI
   imaging, with the same three phases and the same per-exposure files as
   NIRCam. A field's MIRI filters live in `[<field>.miri]` of `fields.toml`
@@ -132,6 +213,20 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
+  catalogs its exposures were aligned to (the align step's `reference` and `absolute`
+  catalogs, or jhat's) are each
+  copied into the field's products root as `astrom_cat_<sha12>_<catalog filename>` (the
+  first 12 hex digits of its content hash, so a catalog edited in place gets a new copy and
+  the one earlier mosaics name is kept; new layout kinds
+  `nircam_align_catalog` / `miri_align_catalog`, each in its instrument's own products
+  tree; rewritten only when missing or different), and the mosaic
+  manifest's `alignment.catalogs[]` entry names it (`copy`). The catalog in the reference
+  tree stays the input and is never deployed; the copy is what `campfire deploy --field`
+  uploads and a field release freezes. The mosaic manifest is now its own layout kind
+  (`nircam_mosaic_manifest` / `miri_mosaic_manifest`; it used to parse as the mosaic).
+  Manifests and catalog copies form a product kind of their own (`provenance`), which the
+  client pulls with mosaics and does not mirror. No pixel changes.
 - **`cfpipe miri expmap`.** Per-filter exposure maps, the field layout plot and
   its coverage summary for a MIRI field, under `products/miri/<field>/`. It is
   NIRCam's command and code, with one difference: the footprint of a

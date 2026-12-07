@@ -1260,6 +1260,11 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
         to_index = [t for t in product_types if t not in FINAL_PRODUCT_TYPES]
         if to_index:
             names = [p for p in sel.products if p not in sel.modality.finals(sel.instruments)]
+            # a final product can carry companions that are not mirrored (a
+            # mosaic's manifest and alignment catalog)
+            from .modality import mosaic_companion_types
+            if any(t in mosaic_companion_types() for t in to_index):
+                names.append("mosaic manifests")
             click.echo(f"Indexing {', '.join(names)} for this selection...")
             # Imaging --all takes its fields from the index, which holds the
             # finals only: a field deployed without mosaics has no row there
@@ -1380,6 +1385,11 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
         report = load_release(api_session, tag, data_dir=data_dir, log=click.echo)
     except (DRLoadError, RuntimeError) as e:
         click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    from .dr_store import read_release_json
+    if ((read_release_json(release_dir(data_dir, tag)) or {}).get('state') == 'retired'
+            and sel.modality is not SPECTROSCOPY and sel.scoped):
+        click.echo(f"✗ Release {tag} is retired: its files are no longer available for download.", err=True)
         sys.exit(1)
     if report.rebuilt:
         counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
@@ -1570,6 +1580,92 @@ def identify(files, offline, as_json, base_url):
             continue
         what = subject(r)
         click.echo(f"{r.path.name:<{width}}  {r.sentence}" + (f"  [{what}]" if what else ""))
+
+
+@cli.group(name="tag")
+def tag_group():
+    """Add objects to, or remove them from, your own tags."""
+
+
+def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base_url) -> None:
+    import json as _json
+    import warnings
+
+    from .client import Campfire
+    from .exceptions import CampfireError
+
+    ids = list(object_ids)
+    if from_file is not None:
+        for line in from_file:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                ids.append(line)
+    if not ids:
+        click.echo("✗ No object ids: give them as arguments or with --from-file.", err=True)
+        sys.exit(2)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # "no local catalog" is not news here
+            cf = Campfire(base_url=base_url)
+        result = cf.tag_objects(slug, ids) if action == "add" else cf.untag_objects(slug, ids)
+    except CampfireError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
+    if as_json:
+        click.echo(_json.dumps(result, indent=2))
+        return
+
+    def n_objects(n: int) -> str:
+        return f"{n} object" + ("" if n == 1 else "s")
+
+    changed, unchanged, missing = (result[k] for k in ("changed", "unchanged", "not_found"))
+    if action == "add":
+        line = f"✓ Tagged {n_objects(len(changed))} with {slug}"
+        if unchanged:
+            line += f" ({len(unchanged)} already tagged)"
+    else:
+        line = f"✓ Removed {slug} from {n_objects(len(changed))}"
+        if unchanged:
+            line += f" ({len(unchanged)} did not carry it)"
+    click.echo(line)
+    def shown(ids) -> str:
+        return ", ".join(ids[:10]) + (", ..." if len(ids) > 10 else "")
+
+    conflict = result.get("conflict") or []
+    if conflict:
+        click.echo(f"  {len(conflict)} not tagged (another object at the same position "
+                   f"carries the tag): {shown(conflict)}")
+    if missing:
+        click.echo(f"  {len(missing)} not found (unknown, or outside your access): {shown(missing)}")
+
+
+def _tag_edit_options(f):
+    f = click.option("--base-url", default=None, help="API base URL")(f)
+    f = click.option("--json", "as_json", is_flag=True,
+                     help="Machine-readable: the ids changed, unchanged, in conflict and not found")(f)
+    f = click.option("--from-file", type=click.File("r"), default=None, metavar="FILE",
+                     help="Read object ids from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
+    f = click.argument("object_ids", nargs=-1)(f)
+    f = click.argument("slug")(f)
+    return f
+
+
+@tag_group.command(name="add")
+@_tag_edit_options
+def tag_add(slug, object_ids, from_file, as_json, base_url):
+    """Tag OBJECT_IDS with your tag SLUG.
+
+    Only tags you created can be edited from here; shared and community tags
+    are edited in the portal. Tagging an object twice is harmless.
+    """
+    _tag_edit("add", slug, object_ids, from_file, as_json, base_url)
+
+
+@tag_group.command(name="remove")
+@_tag_edit_options
+def tag_remove(slug, object_ids, from_file, as_json, base_url):
+    """Remove your tag SLUG from OBJECT_IDS."""
+    _tag_edit("remove", slug, object_ids, from_file, as_json, base_url)
 
 
 @cli.command(name="cite")
@@ -1998,6 +2094,12 @@ def dr_group():
                    known issues; review `dr diff` first)
 
     \b
+    A release has one scope: the NIRSpec catalog, or one imaging field with
+    every instrument of it.
+    `campfire dr release --field F --tag v1.3 --notes "..."` (or `--nirspec`)
+    runs all four steps for one scope, named by its version alone.
+
+    \b
     `campfire dr build --tag T --nirspec ...` runs steps 1-3 and resumes
     where it stopped; each step can also be run on its own, and each ends by
     printing the next one. `dr status` shows every release; `dr diff`
@@ -2044,11 +2146,16 @@ def dr_list(as_json, base_url):
     if not releases:
         click.echo("No data release is published yet.")
         return
-    from .dr import _when
-    click.echo(f"  {'TAG':<16} {'STATE':<10} {'FROZEN':<12} {'PUBLISHED':<12} {'SPECTRA':>8}  DOI")
-    for r in releases:
+    from .dr import _when, release_label
+    # RELEASE is the name people read; TAG is what `--dr` takes
+    names = [release_label(r, short=True) for r in releases]
+    wn = max(len('RELEASE'), *(len(n) for n in names))
+    wt = max(len('TAG'), *(len(str(r['tag'])) for r in releases))
+    click.echo(f"  {'RELEASE':<{wn}}  {'TAG':<{wt}}  {'STATE':<10} {'FROZEN':<12} {'PUBLISHED':<12} "
+               f"{'SPECTRA':>8}  DOI")
+    for r, name in zip(releases, names):
         counts = r.get("counts") or {}
-        click.echo(f"  {r['tag']:<16} {r.get('state', ''):<10} {_when(r.get('frozen_at'))[:10]:<12} "
+        click.echo(f"  {name:<{wn}}  {r['tag']:<{wt}}  {r.get('state', ''):<10} {_when(r.get('frozen_at'))[:10]:<12} "
                    f"{_when(r.get('published_at'))[:10]:<12} {str(counts.get('spectra', '')):>8}  {r.get('doi') or ''}")
 
 
@@ -2118,7 +2225,7 @@ def _dr_client(local: bool, *, what: str):
               help="Release tag, e.g. DR2026.1 (letters, digits, . _ -)")
 @click.option("--nirspec", is_flag=True, help="Include the NIRSpec catalog component")
 @click.option("--field", "fields", multiple=True, metavar="FIELD",
-              help="Include the published mosaics of FIELD: NIRCam's, or one instrument's as INSTRUMENT/FIELD (repeatable)")
+              help="Include the published mosaics of FIELD, of every instrument")
 @click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
               help="Include a photometry catalog component, e.g. cosmos/'COSMOS v1.2' (repeatable)")
 @click.option("--notes", default=None, help="Free-text notes stored on the release row")
@@ -2207,7 +2314,7 @@ def _dr_osn_s3(config, *, max_pool_connections: int = 10):
 @click.argument("tag")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
 @click.option("--keep-exports", is_flag=True,
-              help="Leave the files under dr/TAG/exports/ and dr/TAG/page/")
+              help="Leave the files under dr/TAG/ (exports, page figures, bundle, snapshot dump)")
 @click.option("--keep-archive", is_flag=True,
               help="Leave the archive objects only this release references (they become collectable by `campfire archive gc`)")
 @click.option("--local", is_flag=True, help="Against local Supabase")
@@ -2219,7 +2326,8 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
     the archive objects only this release references (its byte-pass copies,
     its stamped FITS, the copies the deploy gate retained for its members;
     bytes deleted, registry rows marked collected), then the frozen rows,
-    then the export and page files under dr/TAG/. The archive and the files
+    then the files under dr/TAG/ (exports, page figures, the bundle and the
+    snapshot dump). The archive and the files
     live on the OSN data bucket, so those steps need OSN credentials
     (CAMPFIRE_S3_OSN_* or [r2_osn] in deploy.toml); --keep-archive and
     --keep-exports skip them. With --local nothing in the bucket is touched:
@@ -2283,22 +2391,34 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
     deleted = result.get('deleted') or {}
     parts = [f"{int(v):,} {k}" for k, v in deleted.items() if v]
     click.echo(f"Purged {tag} (was {result.get('state_before')}): " + (' · '.join(parts) or 'no rows'))
-    if s3 is not None:
+    if s3 is not None and not keep_exports:
         # only after the purge succeeded: a refused purge (published tag) keeps its files
-        from campfire.deploy.tiles import delete_r2_prefix
-        try:
-            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/exports/")
-        except Exception as e:  # noqa: BLE001
-            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/exports/ failed: {e}")
+        failed = _purge_release_files(s3, bucket, tag, say=click.echo)
+        if failed:
+            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/{failed[0]}/ failed: {failed[1]}\n"
+                       f"  Run the purge again to finish.")
             sys.exit(1)
-        click.echo(f"  deleted {n:,} export file(s) under dr/{tag}/exports/")
+
+
+# What a release keeps under dr/<tag>/ beside the archive: its export files,
+# the figures of its page, its bundle with the standalone tables, and the dump
+# of its snapshot (which holds proprietary rows: it must not outlive the tag).
+_RELEASE_FILE_AREAS = (('exports', 'export file(s)'), ('page', 'page file(s)'),
+                       ('bundle', 'bundle file(s)'), ('snapshot', 'snapshot file(s)'))
+
+
+def _purge_release_files(s3, bucket, tag, *, say):
+    """Delete every file a purged release left under ``dr/<tag>/``. Returns
+    None, or ``(area, error)`` for the first area that could not be deleted."""
+    from campfire.deploy.tiles import delete_r2_prefix
+    for area, noun in _RELEASE_FILE_AREAS:
         try:
-            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/page/")
+            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/{area}/")
         except Exception as e:  # noqa: BLE001
-            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/page/ failed: {e}")
-            sys.exit(1)
-        if n:
-            click.echo(f"  deleted {n:,} page file(s) under dr/{tag}/page/")
+            return area, e
+        if n or area == 'exports':
+            say(f"  deleted {n:,} {noun} under dr/{tag}/{area}/")
+    return None
 
 
 @dr_group.command(name="export")
@@ -2358,7 +2478,8 @@ def dr_export(tag, as_json, local):
 @click.option("--json", "as_json", is_flag=True, help="Print the report as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
 def dr_archive(tag, obs, field, instrument, workers, limit, retry_failed, dry_run, status_only, as_json, local):
-    """Archive the files of a frozen release (P4c): its manifest, under archive/.
+    """Archive the files of a frozen release (P4c): its manifest, under archive/
+    (under public/, the pool served signed out, for a file public at the freeze).
 
     Every file is first verified against the hash recorded at the freeze.
     NIRSpec FITS finals are stamped with CMPFRDR = TAG in the primary header
@@ -2458,7 +2579,7 @@ def dr_archive(tag, obs, field, instrument, workers, limit, retry_failed, dry_ru
 @click.option("--tag", required=True, metavar="TAG", help="Release tag, e.g. DR2026.1")
 @click.option("--nirspec", is_flag=True, help="Freeze with the NIRSpec catalog component (first run only)")
 @click.option("--field", "fields", multiple=True, metavar="FIELD",
-              help="Freeze with the published mosaics of FIELD: NIRCam's, or one instrument's as INSTRUMENT/FIELD (repeatable; first run only)")
+              help="Freeze with the published mosaics of FIELD, of every instrument (first run only)")
 @click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
               help="Freeze with a photometry catalog component (repeatable; first run only)")
 @click.option("--notes", default=None, help="Free-text notes stored on the release row (first run only)")
@@ -2474,54 +2595,124 @@ def dr_build(tag, nirspec, fields, photometry, notes, workers):
     work undone and says what to fix. Publishing stays a separate, deliberate
     step: `campfire dr publish TAG`.
     """
-    from campfire.deploy.dr_bytes import fetch_summary, format_report, run_byte_pass
-
-    from .dr import (components_from_options, enqueue_freeze, fetch_release, format_release,
-                     wait_for_freeze)
-    from .dr_export import format_export_report, run_export
-
     config, sb = _dr_client(False, what="`campfire dr build`")
     s3, bucket = _dr_osn_s3(config, max_pool_connections=max(workers, 10))
     if s3 is None:
         click.echo(f"✗ `campfire dr build` needs OSN credentials for the data bucket ({bucket}).")
         sys.exit(2)
     _check_conditional_put(s3, click.echo)
+    _dr_build_steps(
+        sb, s3, bucket, tag, workers=workers, notes=notes,
+        components=lambda: _components_or_exit(nirspec, fields, photometry),
+        ignored_options=bool(nirspec or fields or photometry or notes))
+
+
+def _components_or_exit(nirspec, fields, photometry):
+    from .dr import components_from_options
+    try:
+        return components_from_options(nirspec=nirspec, fields=fields, photometry=photometry)
+    except ValueError as e:
+        click.echo(f"✗ the release is not frozen yet; pass its components "
+                   f"(--nirspec, --field, --photometry): {e}")
+        sys.exit(2)
+
+
+# A freeze refuses to start while a deploy or another freeze is running. Both
+# are short, so the chained commands wait for them instead of failing.
+_FREEZE_BUSY = ('a deploy is in progress', 'another release is freezing')
+
+
+def _field_deploy_running(sb, field) -> bool:
+    """Whether a deploy holds the lease on *field* (``deploy_scope_state``; a
+    stale lease counts, the caller's wait is bounded). False when it cannot be
+    read."""
+    try:
+        rows = (sb.table('deploy_scope_state').select('scope_key')
+                .eq('scope_type', 'field').eq('scope_key', field)
+                .not_.is_('in_progress_since', 'null').limit(1).execute().data)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(rows)
+
+
+def _enqueue_freeze_waiting(sb, tag, components, *, notes, version_label, wait_seconds=600.0,
+                            poll_seconds=15.0, sleep=None):
+    import time as _time
+
+    from .dr import enqueue_freeze
+
+    sleep = sleep or _time.sleep
+    waited = 0.0
+    while True:
+        try:
+            extra = {} if version_label is None else {'version_label': version_label}
+            # A callable is resolved on every attempt, right before the freeze
+            # that may land: notes derived from what was deployed must include
+            # a deploy this loop waited for.
+            text = notes() if callable(notes) else notes
+            return enqueue_freeze(sb, tag, components, notes=text, **extra)
+        except Exception as e:  # noqa: BLE001
+            msg = str(getattr(e, 'message', None) or e)
+            if not any(m in msg for m in _FREEZE_BUSY) or waited >= wait_seconds:
+                raise
+            click.echo(f"  … {msg.splitlines()[0]}; waiting")
+            sleep(poll_seconds)
+            waited += poll_seconds
+
+
+def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_options=False,
+                    version_label=None, total=3, after_freeze=None, rerun=None):
+    """Freeze, archive and export TAG, each step skipped when already done.
+
+    ``components`` is called only when TAG still has to be frozen.
+    ``after_freeze(row)`` runs while TAG is frozen and nothing of it has been
+    archived or exported: right after a freeze this call started, and again on
+    a run resumed at that point (a freeze wait that timed out, a check that
+    was declined), so a resume never skips it. Exits non-zero at the first step that leaves work
+    undone. ``rerun`` is the command to suggest for resuming.
+    """
+    from campfire.deploy.dr_bytes import fetch_summary, format_report, run_byte_pass
+
+    from .dr import fetch_release, format_release, wait_for_freeze
+    from .dr_export import format_export_report, run_export
+
+    rerun = rerun or f"campfire dr build --tag {tag}"
 
     # 1. freeze (unless TAG is already frozen)
     row = fetch_release(sb, tag)
-    if row is not None and row.get('state') in ('published', 'withdrawn'):
+    if row is not None and row.get('state') in ('published', 'withdrawn', 'retired'):
         click.echo(f"✗ {tag} is {row['state']}; a published release is never rebuilt (make a new tag).")
         sys.exit(1)
+    froze_now = False
     if row is None or row.get('state') == 'failed':
+        comps = components()
+        click.echo(f"1/{total} Freezing {tag} ({', '.join(comps)}) …")
         try:
-            components = components_from_options(nirspec=nirspec, fields=fields, photometry=photometry)
-        except ValueError as e:
-            click.echo(f"✗ {tag} is not frozen yet; pass its components (--nirspec, --field, --photometry): {e}")
-            sys.exit(2)
-        click.echo(f"1/3 Freezing {tag} ({', '.join(components)}) …")
-        try:
-            row = enqueue_freeze(sb, tag, components, notes=notes)
+            row = _enqueue_freeze_waiting(sb, tag, comps, notes=notes, version_label=version_label)
         except Exception as e:  # noqa: BLE001
             click.echo(f"✗ Could not start the freeze: {getattr(e, 'message', None) or e}")
             sys.exit(1)
+        froze_now = True
     else:
-        if nirspec or fields or photometry or notes:
+        if ignored_options:
             click.echo(f"  ({tag} is already frozen; the component options are ignored. "
                        f"Re-freeze it with `campfire dr freeze`.)")
-        click.echo(f"1/3 {tag} is frozen.")
+        click.echo(f"1/{total} {tag} is frozen.")
     if row.get('state') == 'freezing':
         try:
             row = wait_for_freeze(sb, tag, echo=click.echo)
         except TimeoutError as e:
-            click.echo(f"… {e}; re-run `campfire dr build --tag {tag}` once `dr status` shows it frozen.")
+            click.echo(f"… {e}; re-run `{rerun}` once `dr status` shows it frozen.")
             sys.exit(3)
     if row.get('state') == 'failed':
         click.echo(format_release(row))
         _dr_hint(sb, tag)
         sys.exit(1)
+    if after_freeze is not None and (froze_now or row.get('state') == 'frozen'):
+        after_freeze(row)
 
     # 2. archive
-    click.echo(f"2/3 Archiving the manifest files of {tag} …")
+    click.echo(f"2/{total} Archiving the manifest files of {tag} …")
     try:
         report = run_byte_pass(sb, s3, bucket, tag, workers=workers, log=click.echo)
     except Exception as e:  # noqa: BLE001
@@ -2535,16 +2726,545 @@ def dr_build(tag, nirspec, fields, photometry, notes, workers):
         sys.exit(1)
 
     # 3. export
-    click.echo(f"3/3 Exporting {tag} …")
+    click.echo(f"3/{total} Exporting {tag} …")
     try:
         exp = run_export(sb, s3, bucket, tag, log=click.echo)
     except Exception as e:  # noqa: BLE001
         click.echo(f"✗ {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(format_export_report(exp))
-    _dr_hint(sb, tag)
+    if total == 3:
+        _dr_hint(sb, tag)
     if exp.failed or exp.remaining > 0:
+        if total != 3:
+            _dr_hint(sb, tag)
         sys.exit(1)
+
+
+@dr_group.command(name="release")
+@click.option("--tag", "version", required=True, metavar="VERSION",
+              help="The version alone, e.g. v1.3 (the scope names the rest)")
+@click.option("--field", default=None, metavar="FIELD",
+              help="Release the published mosaics of FIELD, of every instrument")
+@click.option("--nirspec", is_flag=True, help="Release the NIRSpec catalog")
+@click.option("--photometry", "photometry", multiple=True, metavar="FIELD/CATALOG",
+              help="With --nirspec: a photometry catalog to include (repeatable)")
+@click.option("--notes", default=None,
+              help="What changed in this release (its public changelog). For a field it "
+                   "defaults to the changelog of the deploys since the previous release")
+@click.option("--doi", default=None, metavar="DOI", help="DOI of the release, if it has one")
+@click.option("--known-issues", default=None, help="Known-issues text shown with the release")
+@click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers while archiving")
+@click.option("--page-dir", "page_dir", default=None, type=click.Path(file_okay=False),
+              help="Directory of the release's written page (README.md, figures, docs/). "
+                   "Default: ./<tag>-page, drafted there when it does not exist")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompts")
+def dr_release(version, field, nirspec, photometry, notes, doi, known_issues, workers, page_dir, yes):
+    """Cut a release of one scope: freeze, archive, export, publish.
+
+    A release is the NIRSpec catalog (--nirspec, with its --photometry
+    catalogs) or one imaging field with every instrument that has published
+    mosaics of it (--field). It is named by its version alone
+    (--tag v1.3) and stored as <field>-<version> or nirspec-<version>.
+
+    Resumable: re-running the same command picks up where it stopped. A deploy
+    or another freeze in progress is waited for.
+
+    For a field, every mosaic needs a current manifest (re-combine a field
+    reduced before manifests named their inputs). The frozen files are compared
+    with the field's previous release, instrument by instrument, before
+    anything is archived: the release is refused when nothing changed, and a
+    changed tile definition or alignment catalog in any instrument without a
+    new major version asks for confirmation (files of one major are meant to
+    share a pixel grid).
+
+    Before publishing, the release gets its written page: a draft of what it
+    contains (programs, observations and photometry catalogs, or filters and
+    tiles), what changed and how it was reduced is written to --page-dir with
+    a copy of the docs that describe it, for you to edit. The page stays
+    editable after publication (`campfire dr page push`).
+    """
+    from .dr import (compare_components, fetch_release, field_changelog_since,
+                     format_component_changes, format_release,
+                     frozen_field_config, instrument_label, manifest_files, mosaics_without_manifest,
+                     notes_from_changelog, previous_field_release,
+                     publish_release, purge_release, realigned_components, release_key, release_label,
+                     set_changes, tiling_of, unreleased_instruments, version_major)
+
+    if bool(field) == bool(nirspec):
+        click.echo("✗ a release has one scope: pass --nirspec or --field FIELD (not both).")
+        sys.exit(2)
+    if photometry and not nirspec:
+        click.echo("✗ --photometry belongs to the NIRSpec release (--nirspec).")
+        sys.exit(2)
+    notes = (notes or '').strip()
+    if not notes and not field:
+        click.echo("✗ --notes is required; say what changed in this release.")
+        sys.exit(2)
+    try:
+        tag = release_key(version, field=field)
+    except ValueError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    scope = {'scope': 'imaging' if field else 'nirspec', 'field': field, 'version_label': version}
+    label = release_label({'tag': tag, **scope})
+
+    config, sb = _dr_client(False, what="`campfire dr release`")
+    s3, bucket = _dr_osn_s3(config, max_pool_connections=max(workers, 10))
+    if s3 is None:
+        click.echo(f"✗ `campfire dr release` needs OSN credentials for the data bucket ({bucket}).")
+        sys.exit(2)
+    _check_conditional_put(s3, click.echo)
+    click.echo(f"{label}  [{tag}]")
+
+    shown = []
+
+    def _changelog_notes():
+        """A field's notes default to what its deploys said since the previous
+        release (`campfire deploy --field F --changelog "..."`). Read when the
+        freeze is about to be enqueued, and again after every wait, so a deploy
+        the release waited for (and therefore freezes) is in them."""
+        prev = previous_field_release(sb, field, before_tag=tag)
+        entries = field_changelog_since(sb, field, (prev or {}).get('frozen_at'))
+        text = notes_from_changelog(entries)
+        if not text:
+            if _field_deploy_running(sb, field):
+                # its changelog is not written yet; the freeze would wait for it anyway
+                raise RuntimeError(f"a deploy is in progress on {field} (its changelog is not recorded yet)")
+            click.echo(f"✗ no deploy of {field} since its previous release recorded a changelog; "
+                       f"pass --notes.")
+            sys.exit(2)
+        if shown != [text]:
+            shown[:] = [text]
+            click.echo(f"  notes, from the changelog of {len(entries)} deploy(s):")
+            for line in text.splitlines():
+                click.echo(f"    {line}")
+        return text
+
+    def _compare_with_previous(row):
+        """A field release: what changed since the field's previous release."""
+        if not field:
+            return
+        prev = previous_field_release(sb, field, before_tag=tag)
+        if prev is None:
+            click.echo(f"  first release of {field}.")
+            return
+        old_files, new_files = manifest_files(sb, prev['tag']), manifest_files(sb, tag)
+        changes = compare_components(old_files, new_files)
+        prev_label = release_label(prev, short=True)
+        if not any(c['changed'] for c in changes.values()):
+            click.echo(f"✗ nothing changed since {prev_label}: every file is identical. "
+                       f"Removing the unpublished {tag}.")
+            try:
+                purge_release(sb, tag)
+            except Exception as e:  # noqa: BLE001
+                click.echo(f"  (could not remove it: {getattr(e, 'message', None) or e}; "
+                           f"`campfire dr purge {tag}`)")
+            sys.exit(1)
+        click.echo(f"  since {prev_label}:")
+        for line in format_component_changes(changes):
+            click.echo(line)
+        try:      # what the release page says changed, instrument by instrument
+            set_changes(sb, tag, changes, since=prev['tag'], components=list(row.get('components') or []))
+        except Exception as e:  # noqa: BLE001 - a server without dr_set_changes: the page goes without the line
+            click.echo(f"  (the per-instrument summary was not recorded: {getattr(e, 'message', None) or e})")
+        same_major = version_major(version) == version_major(prev.get('version_label'))
+        regridded = (tiling_of(frozen_field_config(sb, tag, field))
+                     != tiling_of(frozen_field_config(sb, prev['tag'], field)))
+        # A new astrometric frame is the other thing files of one major must
+        # share, judged per instrument: any instrument's makes the field's
+        # version a major.
+        realigned = realigned_components(old_files, new_files)
+        if (regridded or realigned) and same_major:
+            what = ' and '.join(w for w, hit in (
+                ('tile definitions', regridded),
+                ('alignment catalog (' + ', '.join(instrument_label(c.split('/', 1)[0]) for c in realigned) + ')',
+                 bool(realigned))) if hit)
+            click.echo(f"⚠  The {what} of {field} changed since {prev_label}, but "
+                       f"{version} keeps the same major version. Files of one major are meant "
+                       f"to share a pixel grid and an astrometric frame.")
+            if not yes and not click.confirm("Release it as a minor anyway?", default=False):
+                click.echo(f"Aborted. `campfire dr purge {tag}` removes the frozen rows.")
+                sys.exit(1)
+
+    def _check_field_before_freeze():
+        """What a field release needs of the field as it stands, before the
+        freeze: a current manifest for every published mosaic (refused
+        otherwise), and a word on any instrument that is left out."""
+        for u in unreleased_instruments(sb, field):
+            click.echo(f"  {instrument_label(u['instrument'])}: {u['drafts']:,} draft mosaic"
+                       f"{'' if u['drafts'] == 1 else 's'}, not released")
+        bad = mosaics_without_manifest(sb, s3, bucket, field)
+        if bad:
+            click.echo(f"✗ {len(bad):,} mosaic(s) of {field} cannot be released: a release lists the "
+                       f"exposures behind each mosaic from its manifest.")
+            for m in bad[:20]:
+                name = ' '.join(str(x) for x in (instrument_label(m['instrument']), m['filter'], m['tile'],
+                                                 m['pixel_scale'], m['epoch']) if x)
+                click.echo(f"    {name}: {m['reason']}")
+            if len(bad) > 20:
+                click.echo(f"    … and {len(bad) - 20:,} more")
+            click.echo(f"  Re-combine the field (cfpipe <instrument> combine --field {field}) and deploy it, "
+                       f"then run this again.")
+            sys.exit(1)
+
+    existing = fetch_release(sb, tag)
+    if existing is not None and existing.get('state') == 'published':
+        # a re-run after the release went out has nothing left to do
+        click.echo(f"✓ {label} is already published.")
+        click.echo(format_release({**scope, **existing}))
+        return
+    if (existing is not None and existing.get('state') not in ('failed', 'withdrawn', 'retired')
+            and existing.get('version_label') != version):
+        # Frozen by `dr freeze` / `dr build`: it has no version label, and once
+        # past `frozen` the comparison with the previous release would never
+        # run. Resuming it here would publish a release this command did not check.
+        click.echo(f"✗ {tag} already exists and was not frozen by `dr release` (it carries no "
+                   f"version). Remove it with `campfire dr purge {tag}` and run this again, or "
+                   f"finish it as it is with `campfire dr build --tag {tag}` and "
+                   f"`campfire dr publish {tag}`.")
+        sys.exit(1)
+
+    if field and (existing is None or existing.get('state') in ('failed', 'withdrawn', 'retired', 'draft')):
+        _check_field_before_freeze()
+
+    rerun = (f"campfire dr release --field {field} --tag {version} --notes ..." if field
+             else f"campfire dr release --nirspec --tag {version} --notes ...")
+    _dr_build_steps(
+        sb, s3, bucket, tag, workers=workers, notes=notes or _changelog_notes, version_label=version, total=4,
+        components=lambda: _components_or_exit(nirspec, (field,) if field else (), photometry),
+        after_freeze=_compare_with_previous, rerun=rerun)
+
+    # The written page, before the release goes out. Editable afterwards too.
+    row = fetch_release(sb, tag) or {}
+    _release_page_step(sb, s3, bucket, {**scope, **row, 'tag': tag}, page_dir or f"{tag}-page", yes=yes)
+
+    # The bundle: the one small archive of the release a reader keeps (tables,
+    # page, docs, citation, file list, download script).
+    _release_bundle_step(sb, s3, bucket, tag)
+
+    # 4. publish
+    row = fetch_release(sb, tag) or {}
+    click.echo(f"4/4 Publishing {tag} …")
+    _warn_live_moved_on(sb, tag)
+    if not yes and not click.confirm(f"Publish {label}?", default=False):
+        click.echo(f"Not published. `campfire dr publish {tag}` publishes it later.")
+        sys.exit(1)
+    try:
+        row = publish_release(sb, tag, doi=doi, known_issues=known_issues)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    # The bundle built above was needed before publication (the database index
+    # is loaded from it) and says "not published, no DOI". Build it again now:
+    # release.json and the citation files carry the publication date and the DOI.
+    _release_bundle_step(sb, s3, bucket, tag)
+    click.echo(format_release({**scope, **row}))
+
+
+def _release_page_step(sb, s3, bucket, release, page_dir, *, yes):
+    """Give the release its written page: draft it into *page_dir* (unless the
+    directory already holds one), let the reducer edit it, push it. A release
+    that already has a page and no local directory is left as it is."""
+    from pathlib import Path
+
+    from .dr_draft import write_draft
+    from .dr_page import PageError, push_page
+
+    tag = release['tag']
+    if release.get('page_md') and not (Path(page_dir) / 'README.md').exists():
+        return
+    try:
+        draft = write_draft(sb, release, page_dir, what_changed=release.get('notes'))
+    except Exception as e:  # noqa: BLE001 - the page never blocks the release
+        click.echo(f"  (could not draft the release page: {getattr(e, 'message', None) or e}; "
+                   f"`campfire dr page push {tag} <dir>` sets it later)")
+        return
+    d = draft['directory']
+    if draft['created']:
+        click.echo(f"  Release page drafted in {d}/ (README.md"
+                   + (f", docs/ with {len(draft['docs'])} page(s)" if draft['docs'] else ', no docs/: not run from a checkout')
+                   + ").")
+        if not yes:
+            click.echo("  Edit it now: it is the release's public page. It can also be edited after publishing.")
+            if not click.confirm("  Push the page as it is on disk now?", default=True):
+                click.echo(f"  Not pushed. `campfire dr page push {tag} {d}` sets it later.")
+                return
+    try:
+        result = push_page(sb, s3, bucket, tag, d, log=lambda m: None)
+    except (PageError, Exception) as e:  # noqa: BLE001
+        click.echo(f"  (the release page was not pushed: {getattr(e, 'message', None) or e}; "
+                   f"`campfire dr page push {tag} {d}` sets it later)")
+        return
+    click.echo(f"  Release page set from {d}/"
+               + (f", {result['docs']} docs page(s)" if result.get('docs') else '') + '.')
+
+
+def _release_bundle_step(sb, s3, bucket, tag, *, say=None):
+    """Build, upload and record the release bundle. Never blocks: a release
+    whose export is not finished has none yet, and `campfire dr bundle` builds
+    it later."""
+    from .dr_bundle import build_bundle
+    say = say or click.echo
+    try:
+        result = build_bundle(sb, s3, bucket, tag)
+    except Exception as e:  # noqa: BLE001
+        say(f"  (no release bundle: {getattr(e, 'message', None) or e}; `campfire dr bundle {tag}` builds it)")
+        return None
+    if result.get('uploaded'):
+        say(f"  Release bundle built: {len(result['members'])} files, {result['size_bytes']:,} bytes.")
+    _release_index_step(sb, s3, bucket, tag, say=say)
+    _release_snapshot_step(sb, s3, bucket, tag, say=say)
+    return result
+
+
+def _release_index_step(sb, s3, bucket, tag, *, say=None):
+    """Load the release's tables into its own schema (`rel_<tag>`), from the
+    bundle just built. Spectroscopy releases only. Never blocks:
+    `campfire dr index` builds it later."""
+    from .dr_index import IndexBuildError, build_index
+    say = say or click.echo
+    try:
+        result = build_index(sb, s3, bucket, tag)
+    except IndexBuildError as e:
+        if 'imaging release' not in str(e):
+            say(f"  (no database index: {e}; `campfire dr index {tag}` builds it)")
+        return None
+    except Exception as e:  # noqa: BLE001
+        say(f"  (no database index: {getattr(e, 'message', None) or e}; `campfire dr index {tag}` builds it)")
+        return None
+    if not result.get('current'):
+        say(f"  Database index built: schema {result['schema']}, "
+            f"{sum(result['rows'].values()):,} rows in {len(result['rows'])} tables.")
+    return result
+
+
+def _warn_live_moved_on(sb, tag, *, err=False):
+    """Before a publish confirmation: say what changed in live since TAG was
+    frozen. A ready release no longer pins its observations (its bytes are
+    archived), so live may have moved on (Fable review of #602); `campfire dr
+    diff` has the details. A warning only; publishing decides for itself."""
+    from .dr import fetch_diff
+    try:
+        counts = (fetch_diff(sb, tag, limit=0) or {}).get('counts') or {}
+    except Exception:  # noqa: BLE001
+        counts = {}
+    moved = {k: int(counts.get(k) or 0) for k in
+             ('spectrum_gone', 'spectrum_unpublished', 'spectrum_science_changed')}
+    if any(moved.values()):
+        click.echo(f"⚠  Live has moved on since {tag} was frozen: " +
+                   ', '.join(f"{v:,} {k.replace('_', ' ')}" for k, v in moved.items() if v) +
+                   f" (`campfire dr diff {tag}`). The release still publishes its frozen rows.",
+                   err=err)
+
+
+@dr_group.command(name="bundle")
+@click.argument("tag")
+@click.option("--out", "out_path", default=None, type=click.Path(dir_okay=False),
+              help="Also write the archive to this file (e.g. to deposit it for a DOI)")
+@click.option("--no-upload", is_flag=True, help="Build only (with --out); upload and record nothing")
+def dr_bundle(tag, out_path, no_upload):
+    """Build the release bundle of TAG: the one small archive a reader keeps.
+
+    It holds the release's written page and figures, its docs, its citation,
+    its catalog tables (the public programs) and file list with a hash for
+    every product, and a script that downloads the products. Uploaded to the
+    data bucket and offered on the release page. Deterministic: rebuilding an
+    unchanged release changes nothing. Rebuild it after editing the page, the
+    docs or the authors (`dr page push` does it for you). Admin only.
+    """
+    from .dr_bundle import BundleError, build_bundle
+
+    if no_upload and not out_path:
+        click.echo("✗ --no-upload needs --out FILE")
+        sys.exit(2)
+    config, sb = _dr_client(False, what="`campfire dr bundle`")
+    s3, bucket = _dr_osn_s3(config)
+    if s3 is None:
+        click.echo(f"✗ `campfire dr bundle` needs OSN credentials for the data bucket ({bucket}).")
+        sys.exit(2)
+    try:
+        result = build_bundle(sb, s3, bucket, tag, out_path=out_path, upload=not no_upload, log=click.echo)
+    except BundleError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(f"{tag}: {len(result['members'])} files, {result['size_bytes']:,} bytes, {result['sha256']}")
+    if out_path:
+        click.echo(f"  written to {out_path}")
+    if result.get('uploaded'):
+        click.echo(f"  uploaded to {result['storage_key']}")
+    if not no_upload:
+        _release_index_step(sb, s3, bucket, tag)
+
+
+def _release_snapshot_step(sb, s3, bucket, tag, *, say=None):
+    """Copy the release's frozen catalog, every program's, into its snapshot
+    schema (`snap_<tag>`) and write its dump. Spectroscopy releases only.
+    Never blocks: `campfire dr snapshot` does it later."""
+    from .dr_snapshot import build_snapshot, dump_snapshot
+    say = say or click.echo
+    try:
+        release = (sb.table('dr_releases').select('scope').eq('tag', tag).limit(1).execute().data or [{}])[0]
+        if release.get('scope') != 'nirspec':
+            return None
+        result = build_snapshot(sb, tag)
+        if not result.get('current'):
+            dump_snapshot(sb, s3, bucket, tag)
+            say(f"  Snapshot built and dumped: schema {result['schema']}, "
+                f"{sum(int(v or 0) for v in result['rows'].values()):,} rows in {len(result['rows'])} tables.")
+    except Exception as e:  # noqa: BLE001
+        say(f"  (no snapshot: {getattr(e, 'message', None) or e}; `campfire dr snapshot {tag}` builds it)")
+        return None
+    return result
+
+
+@dr_group.command(name="snapshot")
+@click.argument("tag")
+@click.option("--rebuild", is_flag=True, help="Drop the schema and copy it again from the frozen rows")
+@click.option("--dump", "dump_only", is_flag=True, help="Write the dump of the existing snapshot again")
+@click.option("--restore", is_flag=True, help="Rebuild the schema from its dump (after --drop, or when the frozen rows are gone)")
+@click.option("--drop", is_flag=True, help="Drop the schema and stop (its dump stays)")
+@click.option("--status", "status_only", is_flag=True, help="Show the schema and its tables; change nothing")
+def dr_snapshot(tag, rebuild, dump_only, restore, drop, status_only):
+    """Build the snapshot of release TAG: its catalog with every program.
+
+    A release is published as its public programs. Its snapshot, the schema
+    `snap_<tag>`, holds the whole frozen catalog, proprietary programs
+    included, for signed-in members: each sees the programs they may read
+    today. It is copied from the frozen rows and dumped to the data bucket
+    (`dr/<tag>/snapshot/`), from which `--restore` rebuilds it. `dr release`
+    builds it for you. Admin only.
+    """
+    from .dr_snapshot import (SnapshotError, build_snapshot, drop_snapshot, dump_snapshot, restore_snapshot,
+                              snapshot_status)
+
+    if sum(map(bool, (rebuild, dump_only, restore, drop, status_only))) > 1:
+        click.echo("✗ choose one of --rebuild, --dump, --restore, --drop, --status")
+        sys.exit(2)
+    config, sb = _dr_client(False, what="`campfire dr snapshot`")
+    try:
+        if status_only:
+            row = snapshot_status(sb, tag)
+            if not row:
+                click.echo(f"{tag}: no snapshot schema")
+                return
+            dumped = (row.get('source') or {}).get('dumped_at')
+            click.echo(f"{tag}: schema {row['schema_name']}, {row['state']}, " + (f"dumped {dumped}" if dumped else "not dumped"))
+            for t in row.get('tables') or []:
+                click.echo(f"  {t['name']:<16} {int(t.get('rows') or 0):>9,} rows")
+            return
+        if drop:
+            dropped = drop_snapshot(sb, tag)
+            click.echo(f"{tag}: dropped {', '.join(dropped)}" if dropped else f"{tag}: no snapshot schema")
+            return
+        s3, bucket = _dr_osn_s3(config)
+        if s3 is None:
+            click.echo(f"✗ `campfire dr snapshot` needs OSN credentials for the data bucket ({bucket}).")
+            sys.exit(2)
+        if restore:
+            result = restore_snapshot(sb, s3, bucket, tag, log=click.echo)
+        else:
+            result = {'schema': (snapshot_status(sb, tag) or {}).get('schema_name')} if dump_only else \
+                build_snapshot(sb, tag, rebuild=rebuild)
+            if dump_only or not result.get('current') or not ((snapshot_status(sb, tag) or {}).get('source') or {}).get('dump'):
+                dump = dump_snapshot(sb, s3, bucket, tag, log=click.echo)
+                click.echo(f"  dumped to dr/{tag}/snapshot/ ({sum(t['size_bytes'] for t in dump['tables'].values()):,} bytes)")
+    except SnapshotError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    rows = result.get('rows') or {}
+    click.echo(f"{tag}: schema {result.get('schema')}"
+               + (f", {sum(int(v or 0) for v in rows.values()):,} rows in {len(rows)} tables" if rows else "")
+               + (" (already current)" if result.get('current') else ""))
+
+
+@dr_group.command(name="index")
+@click.argument("tag")
+@click.option("--rebuild", is_flag=True, help="Drop the schema and load it again from the release's files")
+@click.option("--drop", is_flag=True, help="Drop the schema and stop (the release keeps its files)")
+@click.option("--status", "status_only", is_flag=True, help="Show the schema and its tables; change nothing")
+def dr_index(tag, rebuild, drop, status_only):
+    """Load the tables of release TAG into its own database schema.
+
+    A spectroscopy release is browsed and queried in SQL through one schema,
+    `rel_<tag>`, holding its tables as published. It is loaded from the
+    release bundle and from nothing else, so it can be dropped and rebuilt at
+    any time; `dr release` and `dr bundle` build it for you. An imaging
+    release has no schema. Admin only.
+    """
+    from .dr_index import IndexBuildError, build_index, drop_index, index_status
+
+    if sum(map(bool, (rebuild, drop, status_only))) > 1:
+        click.echo("✗ choose one of --rebuild, --drop, --status")
+        sys.exit(2)
+    config, sb = _dr_client(False, what="`campfire dr index`")
+    try:
+        if status_only:
+            row = index_status(sb, tag)
+            if not row:
+                click.echo(f"{tag}: no index schema")
+                return
+            click.echo(f"{tag}: schema {row['schema_name']} ({row['data_model']}), {row['state']}")
+            for t in row.get('tables') or []:
+                click.echo(f"  {t['name']:<14} {int(t.get('rows') or 0):>9,} rows")
+            return
+        if drop:
+            dropped = drop_index(sb, tag)
+            click.echo(f"{tag}: dropped {', '.join(dropped)}" if dropped else f"{tag}: no index schema")
+            return
+        s3, bucket = _dr_osn_s3(config)
+        if s3 is None:
+            click.echo(f"✗ `campfire dr index` needs OSN credentials for the data bucket ({bucket}).")
+            sys.exit(2)
+        result = build_index(sb, s3, bucket, tag, rebuild=rebuild, log=click.echo)
+    except IndexBuildError as e:
+        click.echo(f"✗ {e}")
+        sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(f"{tag}: schema {result['schema']} ({result['data_model']}), "
+               f"{sum(result['rows'].values()):,} rows in {len(result['rows'])} tables"
+               + (" (already current)" if result.get('current') else ""))
+
+
+@dr_group.command(name="authors")
+@click.argument("tag")
+@click.option("--set", "names", default=None, metavar='"NAME; NAME; ..."',
+              help="Replace the list: names in citation order, separated by semicolons")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_authors(tag, names, local):
+    """Show or set who a release is cited as.
+
+    The freeze seeds the list from the people whose deployments the release's
+    files came from, most files first. Edit it with --set at any time, also
+    after publication. Admin only.
+    """
+    from .dr import author_names, fetch_release, set_authors
+
+    _config, sb = _dr_client(local, what="`campfire dr authors`")
+    if names is not None:
+        wanted = [n.strip() for n in names.split(';') if n.strip()]
+        try:
+            stored = set_authors(sb, tag, wanted)
+        except Exception as e:  # noqa: BLE001
+            click.echo(f"✗ {getattr(e, 'message', None) or e}")
+            sys.exit(1)
+        click.echo(f"{tag}: " + ('; '.join(stored) if stored else '(no authors)'))
+        click.echo(f"  The release bundle carries the citation: `campfire dr bundle {tag}` rebuilds it.")
+        return
+    row = fetch_release(sb, tag)
+    if row is None:
+        click.echo(f"✗ no release {tag}")
+        sys.exit(1)
+    current = author_names(row)
+    click.echo(f"{tag}: " + ('; '.join(current) if current else '(no authors)'))
 
 
 @dr_group.command(name="publish")
@@ -2564,23 +3284,10 @@ def dr_publish(tag, doi, known_issues, yes, as_json, local):
     """
     import json as _json
 
-    from .dr import fetch_diff, format_release, publish_release
+    from .dr import format_release, publish_release
 
     config, sb = _dr_client(local, what="`campfire dr publish`")
-    # A ready release no longer pins its observations (its bytes are archived),
-    # so live may have moved on since the freeze. Say so before publishing
-    # (Fable review of #602); `campfire dr diff` has the details.
-    try:
-        counts = (fetch_diff(sb, tag, limit=0) or {}).get('counts') or {}
-    except Exception:  # noqa: BLE001 - a warning only; dr_publish decides
-        counts = {}
-    moved = {k: int(counts.get(k) or 0) for k in
-             ('spectrum_gone', 'spectrum_unpublished', 'spectrum_science_changed')}
-    if any(moved.values()):
-        click.echo(f"⚠  Live has moved on since {tag} was frozen: " +
-                   ', '.join(f"{v:,} {k.replace('_', ' ')}" for k, v in moved.items() if v) +
-                   f" (`campfire dr diff {tag}`). The release still publishes its frozen rows.",
-                   err=as_json)
+    _warn_live_moved_on(sb, tag, err=as_json)
     if not yes and not click.confirm(f"Publish {tag} to every reader of its programs?", default=False,
                                      err=as_json):
         click.echo("Aborted.", err=as_json)
@@ -2591,6 +3298,15 @@ def dr_publish(tag, doi, known_issues, yes, as_json, local):
         click.echo(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}", err=as_json)
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
+    # the bundle carries the publication date and the DOI (release.json, the
+    # citation files): build it again now that the release has them
+    say = (lambda m: click.echo(m, err=True)) if as_json else click.echo
+    s3, bucket = _dr_osn_s3(config)
+    if s3 is None:
+        say(f"  (the release bundle was not rebuilt: no OSN credentials. `campfire dr bundle {tag}` "
+            f"puts the publication date and the DOI in it)")
+    else:
+        _release_bundle_step(sb, s3, bucket, tag, say=say)
     _dr_hint(sb, tag, (lambda m: click.echo(m, err=True)) if as_json else click.echo)
 
 
@@ -2621,6 +3337,89 @@ def dr_withdraw(tag, reason, yes, as_json, local):
         click.echo(f"✗ Could not withdraw {tag}: {getattr(e, 'message', None) or e}", err=as_json)
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
+
+
+@dr_group.command(name="retire")
+@click.argument("tag")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--keep-archive", is_flag=True,
+              help="Retire without deleting the files now (`campfire dr retire TAG` again, or `campfire archive gc`, deletes them)")
+@click.option("--local", is_flag=True, help="Against local Supabase; the files are left alone (the bucket is the shared one)")
+def dr_retire(tag, yes, keep_archive, local):
+    """Retire a published imaging field release: keep the record, delete the files.
+
+    The release stays listed with its notes, the list of files it contained,
+    its preview images, mosaic manifests and alignment catalog. Its mosaics
+    and exposure maps are deleted from the archive, except files a later
+    release still holds. This cannot be undone. It differs from `dr withdraw`,
+    which hides a release because something is wrong with it and keeps every
+    file. Deleting needs OSN credentials (CAMPFIRE_S3_OSN_* or [r2_osn] in
+    deploy.toml). A run interrupted part-way is finished by running it again.
+    Admin only.
+    """
+    from .archive import CollectError, collect
+    from .dr import fetch_release, format_release, release_label, retire_archive_plan, retire_release
+    from .sync import format_size
+
+    config, sb = _dr_client(local, what="`campfire dr retire`")
+    if local and not keep_archive:
+        click.echo("  --local: the archived files are left alone (the bucket is the shared one)")
+        keep_archive = True
+    row = fetch_release(sb, tag)
+    if row is None:
+        click.echo(f"✗ No release {tag}.")
+        sys.exit(1)
+    if row.get('scope') != 'imaging':
+        click.echo(f"✗ {tag} is not an imaging field release; only a field release is retired.")
+        sys.exit(1)
+    if row.get('state') not in ('published', 'retired'):
+        click.echo(f"✗ {tag} is {row.get('state')}; only a published release is retired "
+                   f"(`campfire dr purge {tag}` removes an unpublished one).")
+        sys.exit(1)
+    s3 = bucket = None
+    if not keep_archive:
+        # resolved BEFORE the release is retired, so a missing credential stops
+        # the run with nothing changed
+        s3, bucket = _dr_osn_s3(config)
+        if s3 is None:
+            click.echo(f"✗ Deleting the files of {tag} needs OSN credentials ({bucket}); "
+                       f"pass --keep-archive to retire it and delete them later.")
+            sys.exit(2)
+    resuming = row.get('state') == 'retired'
+    if not resuming:
+        if not yes:
+            click.confirm(f"Retire {release_label(row)}? Its mosaics and exposure maps are deleted for good; "
+                          f"the release stays listed.", abort=True)
+        try:
+            row = retire_release(sb, tag)
+        except Exception as e:  # noqa: BLE001 - one line, not a traceback
+            click.echo(f"✗ Could not retire {tag}: {getattr(e, 'message', None) or e}")
+            sys.exit(1)
+    click.echo(format_release(row))
+    if keep_archive:
+        click.echo(f"  The files are still archived; `campfire dr retire {tag}` deletes them.")
+        return
+    try:
+        plan = retire_archive_plan(sb, tag)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ {tag} is retired, but its files could not be listed: {getattr(e, 'message', None) or e}\n"
+                   f"  Run `campfire dr retire {tag}` again.")
+        sys.exit(1)
+    if not plan:
+        click.echo("  No archived file left to delete.")
+        return
+    size = sum(int(r.get('stored_size_bytes') or r.get('size_bytes') or 0) for r in plan)
+    click.echo(f"  Deleting {len(plan):,} archived file(s) ({format_size(size)}) …")
+    try:
+        totals = collect(sb, s3, bucket, plan, log=click.echo)
+    except CollectError as e:
+        click.echo(f"✗ Deleting the files of {tag} stopped: {e}\n  Run `campfire dr retire {tag}` again.")
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ Could not finish deleting the files of {tag}: {getattr(e, 'message', None) or e}\n"
+                   f"  Run `campfire dr retire {tag}` again.")
+        sys.exit(1)
+    click.echo(f"  Deleted {int(totals.get('collected') or 0):,} file(s).")
 
 
 @dr_group.command(name="diff")
@@ -2672,7 +3471,10 @@ def dr_page_push(tag, directory, dry_run, as_json, local):
     DIRECTORY must hold README.md (the page markdown); every other regular
     file is a figure (no subdirectories; at most 50 files of 25 MB). Needs
     OSN credentials (CAMPFIRE_S3_OSN_* or [r2_osn] in deploy.toml) and
-    `campfire login` as an admin. Refused for a published release. Keys are
+    `campfire login` as an admin. A docs/ subdirectory holds the documentation
+    pages the release keeps as its own copy (docs/<name>.md), replaced as a
+    set. The page and the docs stay editable after publication; only a
+    withdrawn release refuses. Keys are
     content-addressed (the first 16 hex of each file's sha256), never
     overwritten: a file already there with the same bytes is reused, a
     different one fails the push; the keys the database retires are
@@ -2717,6 +3519,9 @@ def dr_page_push(tag, directory, dry_run, as_json, local):
                    f"{result.get('assets', 0)} asset(s)" + (f" ({summary})" if summary else ''))
         if result.get('deleted'):
             click.echo(f"  deleted {len(result['deleted'])} retired file(s) under dr/{tag}/page/")
+    # the bundle carries the page and the docs: keep it in step
+    if not dry_run and s3 is not None:
+        _release_bundle_step(sb, s3, bucket, tag, say=say)
 
 
 @dr_page_group.command(name="show")

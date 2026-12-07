@@ -26,7 +26,8 @@ from campfire_pipeline.miri.orchestrate import (
     CFP_STEPS, STEP_NAMES, run_align, run_combine, run_process, run_step,
 )
 from campfire_pipeline.nircam.cli import (
-    common_options, epoch_option, processing_options, tile_option,
+    _run_checked, common_options, config_check_options, epoch_option,
+    processing_options, tile_option,
 )
 
 # Steps that cannot be re-run on their own output: image2 would calibrate
@@ -97,14 +98,18 @@ def align(config, field, filters, processes, overwrite):
 @epoch_option
 @click.option('--include-unaligned', is_flag=True,
               help='Include exposures the align phase left NOT_ALIGNED.')
+@config_check_options
 def combine(config, field, filters, processes, overwrite, tiles, epoch,
-            include_unaligned):
+            include_unaligned, allow_unhashed, allow_config_mismatch):
     """Run the combine phase (apply_mask -> resample)."""
     cfg, field_obj = _setup(config, field)
-    run_combine(field_obj, cfg, filters=_filters(filters, field_obj),
-                n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None, epoch=epoch,
-                include_unaligned=include_unaligned)
+    _run_checked(run_combine, field_obj, cfg,
+                 filters=_filters(filters, field_obj),
+                 n_processes=processes, overwrite=overwrite,
+                 tiles=list(tiles) if tiles else None, epoch=epoch,
+                 include_unaligned=include_unaligned,
+                 allow_unhashed=allow_unhashed,
+                 allow_config_mismatch=allow_config_mismatch)
 
 
 @main.command()
@@ -121,8 +126,10 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
 @click.option('--all', 'do_all', is_flag=True, help='Run all phases.')
 @click.option('--include-unaligned', is_flag=True,
               help='Include NOT_ALIGNED exposures in the combine.')
+@config_check_options
 def run(config, field, filters, processes, overwrite, tiles, epoch,
-        do_process, do_align, do_combine, do_all, include_unaligned):
+        do_process, do_align, do_combine, do_all, include_unaligned,
+        allow_unhashed, allow_config_mismatch):
     """Run process, align and/or combine in one invocation."""
     if do_all:
         do_process = do_combine = True
@@ -143,25 +150,32 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
         run_align(field_obj, cfg, filters=filter_list, n_processes=processes,
                   overwrite=overwrite)
     if do_combine:
-        run_combine(field_obj, cfg, filters=filter_list,
-                    n_processes=processes, overwrite=overwrite,
-                    tiles=tile_list, epoch=epoch,
-                    include_unaligned=include_unaligned)
+        _run_checked(run_combine, field_obj, cfg, filters=filter_list,
+                     n_processes=processes, overwrite=overwrite,
+                     tiles=tile_list, epoch=epoch,
+                     include_unaligned=include_unaligned,
+                     allow_unhashed=allow_unhashed,
+                     allow_config_mismatch=allow_config_mismatch)
 
 
 def _make_step_command(step_name):
-    @click.command(name=step_name, help=f"Run the {step_name} step.")
-    @common_options
-    @processing_options
-    @tile_option
-    @epoch_option
-    def _cmd(config, field, filters, processes, overwrite, tiles, epoch):
+    def _cmd(config, field, filters, processes, overwrite, tiles, epoch,
+             **checks):
         cfg, field_obj = _setup(config, field)
-        run_step(step_name, field_obj, cfg,
-                 filters=_filters(filters, field_obj), n_processes=processes,
-                 overwrite=overwrite, tiles=list(tiles) if tiles else None,
-                 epoch=epoch)
-    return _cmd
+        _run_checked(run_step, step_name, field_obj, cfg,
+                     filters=_filters(filters, field_obj),
+                     n_processes=processes, overwrite=overwrite,
+                     tiles=list(tiles) if tiles else None, epoch=epoch,
+                     **checks)
+    if step_name == 'resample':
+        # a standalone resample writes mosaic manifests, so it takes the
+        # combine's config check and its overrides
+        _cmd = config_check_options(_cmd)
+    for option in (epoch_option, tile_option, processing_options,
+                   common_options):
+        _cmd = option(_cmd)
+    return click.command(name=step_name,
+                         help=f"Run the {step_name} step.")(_cmd)
 
 
 for _name in STEP_NAMES:

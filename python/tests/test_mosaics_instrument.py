@@ -213,9 +213,10 @@ def test_field_mosaic_tiles_are_every_instruments(monkeypatch, tmp_path, second_
 
 def test_the_product_type_lists_are_what_they_were():
     assert FINAL_PRODUCT_TYPES == ('nirspec_spec', 'nircam_mosaic', 'miri_mosaic')
+    # a mosaic's manifest and alignment catalog come with it, and are not mirrored
     assert INTERMEDIATE_PRODUCT_TYPES == (
-        'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap',
-        'miri_exposure', 'miri_expmap')
+        'nirspec_spectrum_exposure', 'nircam_mosaic_manifest', 'nircam_align_catalog', 'nircam_exposure',
+        'nircam_expmap', 'miri_mosaic_manifest', 'miri_align_catalog', 'miri_exposure', 'miri_expmap')
     assert IDENTITY_SCI_DQ_TYPES == {'nircam_exposure', 'miri_exposure'}
     assert reg._EXPOSURE_REF_TYPES == {
         'nirspec_spectrum_exposure', 'nirspec_rate', 'nircam_exposure', 'miri_exposure'}
@@ -227,8 +228,9 @@ def test_a_vocabulary_entry_joins_every_list(second_instrument):
     assert client_product_types(final=True) == (
         'nirspec_spec', 'nircam_mosaic', 'miri_mosaic', 'testcam_mosaic')
     assert client_product_types(final=False) == (
-        'nirspec_spectrum_exposure', 'nircam_exposure', 'nircam_expmap',
-        'miri_exposure', 'miri_expmap', 'testcam_exposure', 'testcam_expmap')
+        'nirspec_spectrum_exposure', 'nircam_mosaic_manifest', 'nircam_align_catalog', 'nircam_exposure',
+        'nircam_expmap', 'miri_mosaic_manifest', 'miri_align_catalog', 'miri_exposure', 'miri_expmap',
+        'testcam_exposure', 'testcam_expmap')
     assert exposure_types() == ('nircam_exposure', 'miri_exposure', 'testcam_exposure')
 
 
@@ -319,17 +321,16 @@ def test_a_full_sync_needs_no_extra_walk(_no_export):
 # release components
 # ---------------------------------------------------------------------------
 
-def test_a_release_component_is_one_instrument_of_one_field(second_instrument):
-    comps = components_from_options(
-        nirspec=True, fields=('egs', 'testcam/cosmos', 'cosmos', 'egs'))
-    # a bare field is its NIRCam component; duplicates collapse; order is stable
-    assert comps == ['nirspec', 'nircam/cosmos', 'nircam/egs', 'testcam/cosmos']
-    assert components_from_options(nirspec=False, fields=('nircam/cosmos',)) == ['nircam/cosmos']
-    for bad in ('nope/cosmos', 'testcam/', 'testcam/cosmos/x'):
+def test_a_field_release_names_its_field_and_never_one_instrument(second_instrument):
+    # the server expands imaging/<field> to every instrument with published mosaics
+    assert components_from_options(nirspec=False, fields=('cosmos', 'cosmos')) == ['imaging/cosmos']
+    for one in ('nircam/cosmos', 'testcam/cosmos'):
+        with pytest.raises(ValueError, match='every instrument'):
+            components_from_options(nirspec=False, fields=(one,))
+    for bad in ('nope/cosmos', 'testcam/', 'testcam/cosmos/x', ''):
         with pytest.raises(ValueError):
             components_from_options(nirspec=False, fields=(bad,))
-
-
-def test_a_component_of_an_unregistered_instrument_is_refused():
-    with pytest.raises(ValueError, match='nircam'):
-        components_from_options(nirspec=False, fields=('testcam/cosmos',))
+    with pytest.raises(ValueError, match='one field'):
+        components_from_options(nirspec=False, fields=('cosmos', 'egs'))
+    with pytest.raises(ValueError, match='one scope'):
+        components_from_options(nirspec=True, fields=('cosmos',))

@@ -27,8 +27,10 @@ from astropy.io import fits
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.common.parallel import dispatch
-from campfire_pipeline.config import get_nircam_step_config
+from campfire_pipeline.common.parallel import dispatch as _dispatch
+from campfire_pipeline.config import (
+    get_nircam_step_config, hashed_steps, step_config_hashes,
+)
 
 from campfire_pipeline.nircam.status import StepStatus
 
@@ -109,6 +111,387 @@ def _require_campfire_engine(cfg, step):
 # (on flat-fielded, flux-calibrated cal-stage data) so it no longer resolves a
 # flat itself; wisp still runs in the rate frame and resolves its own flat.
 _CRDS_STEPS = {'detector1', 'jackknife', 'wisp', 'image2'}
+
+
+def dispatch(func, tasks, **kwargs):
+    """``common.parallel.dispatch`` that carries the active config hashes into
+    every worker process, so the step cards a worker stamps are paired with
+    their ``CFH_*`` hash (see ``common/cfp.py``)."""
+    return _dispatch(func, tasks, initializer=cfp.set_config_hashes,
+                     initargs=(cfp.config_hashes(),), **kwargs)
+
+
+
+def _cli_name(field):
+    """The ``cfpipe <instrument>`` command group that reduces *field*."""
+    return getattr(field, 'instrument', 'nircam')
+
+
+class ConfigMismatchError(RuntimeError):
+    """Combine was asked to use exposures whose config hashes do not match the
+    current config (or that carry none) without the matching override."""
+
+
+def _activate_config_hashes(config, field):
+    """Register the current config's hashes for stamping; return the expected
+    ``{CFP key: hash or None}`` (None = the config switches the step off)."""
+    expected = step_config_hashes(config, field)
+    cfp.set_config_hashes(expected)
+    return expected
+
+
+def _config_state(status, path, expected, keys, table=None):
+    """Compare one exposure's config hashes with the current config.
+
+    Returns ``(mismatched, unhashed)``, two lists of CFP keys among *keys*:
+    steps recorded on *path* whose hash differs from *expected* (including a
+    step the config now switches off), and steps recorded with no hash at all
+    (processed before config hashes existed). A step not recorded on *path* is
+    neither when it has simply not run yet. It is a mismatch when the config
+    switches it on (*table*'s switchable keys) and the exposure went past it: a
+    later step is recorded, so it was processed with the step off, and running
+    the step now would be out of order. That test is limited to the steps a
+    config can switch (a step that always runs can leave no card on a failure
+    it means to retry) and to exposures that carry hashes (older ones are
+    *unhashed* as a whole).
+    """
+    mismatched, unhashed = [], []
+    order = status.keys
+    switchable = (table or hashed_steps(None)).switchable_keys
+    hashed = any(status.has(path, k) and status.hash(path, k) is not None for k in keys)
+    for key in keys:
+        if not status.has(path, key):
+            if (hashed and key in switchable and expected.get(key)
+                    and any(status.has(path, later)
+                            for later in order[order.index(key) + 1:])):
+                mismatched.append(key)
+            continue
+        got = status.hash(path, key)
+        if got is None:
+            unhashed.append(key)
+        elif got != expected.get(key):
+            mismatched.append(key)
+    return mismatched, unhashed
+
+
+def _uncal_roots(field, filt, tiles=None):
+    """Root names of the exposures of *filt* whose uncal file is on disk."""
+    return {os.path.basename(u).removesuffix('_uncal.fits')
+            for u in field.get_uncal_files(filt, tiles=tiles)}
+
+
+def _reprocess_mismatched(field, filters, status, expected, tiles=None,
+                          source_roots=_uncal_roots, source='uncal files'):
+    """Queue exposures whose process-step config hashes no longer match.
+
+    A mismatched exposure is forgotten in the status cache, so the first
+    process step regenerates its canonical from its source file and every
+    later step runs again under the current config. Nothing on disk is
+    touched here, and an exposure whose source is not on disk is left as it
+    is (later steps must not run a second time on already-processed pixels).
+    Exposures without any hashes predate them and are left alone.
+
+    *source_roots* ``(field, filt, tiles=)`` gives the root names of the
+    canonical exposures that can be regenerated (by default those with an
+    uncal file); *source* names those files in the log.
+    """
+    table = hashed_steps(field)
+    keys = list(table.process.values())
+    n_reprocess = n_unhashed = n_no_uncal = 0
+    for filt in filters:
+        try:
+            exposures = field.get_exposure_files(filt, tiles=tiles)
+        except RuntimeError:
+            continue
+        roots = None
+        for path in exposures:
+            mismatched, unhashed = _config_state(status, path, expected,
+                                                 keys, table)
+            if not mismatched:
+                n_unhashed += bool(unhashed)
+                continue
+            if roots is None:
+                roots = source_roots(field, filt, tiles=tiles)
+            if os.path.basename(path).removesuffix('.fits') in roots:
+                status.forget(path)
+                n_reprocess += 1
+            else:
+                n_no_uncal += 1
+    if n_reprocess:
+        log(f"process: {n_reprocess} exposure(s) were processed under a "
+            f"different config; reprocessing them from their {source}")
+    if n_no_uncal:
+        log(f"process: WARNING — {n_no_uncal} exposure(s) were processed under "
+            f"a different config but their {source} are not on disk; left "
+            f"as they are (combine will refuse them)")
+    if n_unhashed:
+        log(f"process: {n_unhashed} exposure(s) carry no config hashes "
+            f"(processed before they existed); left as they are "
+            f"(--overwrite reprocesses them)")
+    return n_reprocess
+
+
+def _held_exposures(field, exposures, status, overwrite=False):
+    """The members of *exposures* an ensemble process step must leave as they
+    are: processed under another config, and not queued for reprocessing by
+    :func:`_reprocess_mismatched` (outside the run's tiles, or their source
+    file is not on disk).
+
+    An ensemble step works on a whole batch and rewrites every member, with
+    the current config's hash beside its stamp. Doing that to such an
+    exposure would redo one step on pixels the later steps already changed,
+    and erase the mismatch combine refuses it for. They stay in the batch as
+    context and are not written. Nothing is held under ``overwrite`` (every
+    step runs again from the first) or with no config hashes registered.
+    """
+    expected = cfp.config_hashes()
+    if overwrite or not expected:
+        return []
+    table = hashed_steps(field)
+    keys = list(table.process.values())
+    return [p for p in exposures
+            if _config_state(status, p, expected, keys, table)[0]]
+
+
+def _check_combine_config(field, filters, status, expected, tiles=None,
+                          epoch=None, allow_unhashed=False,
+                          allow_mismatch=False, exclude_not_aligned=False):
+    """Refuse a combine whose inputs do not reflect the current config.
+
+    The mosaic manifest records one resolved config; that is only true when
+    every input exposure was processed under it. Raises
+    :class:`ConfigMismatchError` unless the matching override is set.
+
+    With *exclude_not_aligned* (an align-enabled field, without
+    ``--include-unaligned``), exposures with no completed alignment are left
+    out: :meth:`Field.prepare_flags` keeps them out of the mosaic, so they
+    are not its inputs.
+
+    Inputs calibrated under more than one CRDS context or ``jwst`` version are
+    reported, never refused: whether the difference matters for NIRCam imaging
+    is the reducer's call (see :func:`_warn_mixed_calibration`).
+    """
+    table = hashed_steps(field)
+    keys = list(table.process.values())
+    mismatched, unhashed = {}, {}
+    calibration = {'CRDS_CTX': {}, 'CAL_VER': {}}
+    for filt in filters:
+        for path in field.get_exposure_files(filt, tiles=tiles, epoch=epoch):
+            try:
+                hdr = fits.getheader(path, 0)
+            except OSError:
+                hdr = None
+            if exclude_not_aligned and hdr is not None and cfp.step_value(
+                    hdr, 'CFP_ALGN') in (None, cfp.NOT_ALIGNED):
+                continue
+            for card, seen in calibration.items():
+                value = hdr.get(card) if hdr is not None else None
+                if value:
+                    seen[str(value)] = seen.get(str(value), 0) + 1
+            bad, none = _config_state(status, path, expected, keys, table)
+            if bad:
+                mismatched.setdefault(filt, []).append(path)
+            elif none:
+                unhashed.setdefault(filt, []).append(path)
+
+    def _summary(by_filter):
+        return ', '.join(f'{f}: {len(v)}' for f, v in sorted(by_filter.items()))
+
+    _warn_mixed_calibration(calibration)
+    problems = []
+    if mismatched:
+        msg = (f"{sum(map(len, mismatched.values()))} exposure(s) were "
+               f"processed under a different config ({_summary(mismatched)})")
+        if allow_mismatch:
+            log(f"combine: WARNING — {msg}; combining anyway "
+                f"(--allow-config-mismatch)")
+        else:
+            problems.append(
+                f"{msg}. Run `cfpipe {_cli_name(field)} process --field "
+                f"{field.name}` to "
+                f"reprocess them, or pass --allow-config-mismatch.")
+    if unhashed:
+        msg = (f"{sum(map(len, unhashed.values()))} exposure(s) carry no "
+               f"config hashes ({_summary(unhashed)})")
+        if allow_unhashed:
+            log(f"combine: {msg}; combining anyway (--allow-unhashed)")
+        else:
+            problems.append(
+                f"{msg}: they were processed before config hashes existed, so "
+                f"the config they were processed under is unknown. Pass "
+                f"--allow-unhashed to combine them, or reprocess with "
+                f"`cfpipe {_cli_name(field)} process --overwrite`.")
+    if problems:
+        raise ConfigMismatchError("combine: " + " ".join(problems))
+
+
+def _warn_mixed_calibration(calibration):
+    """Log a warning when combine inputs carry more than one CRDS context or
+    ``jwst`` version. *calibration* maps a header card (``CRDS_CTX``,
+    ``CAL_VER``) to ``{value: exposure count}``.
+
+    A warning only. Neither value is part of the config hashes: most CRDS
+    context bumps do not touch the NIRCam imaging references, and a ``jwst``
+    patch release rarely changes pixels, so refusing (or reprocessing) on every
+    difference would cost far more than it protects. The manifest records both
+    per input, so the mix stays visible in the mosaic's record.
+    """
+    labels = {'CRDS_CTX': 'CRDS context', 'CAL_VER': 'jwst version'}
+    for card, seen in calibration.items():
+        if len(seen) > 1:
+            mix = ', '.join(f'{v} ({n})' for v, n in sorted(seen.items()))
+            log(f"combine: WARNING — inputs were calibrated under more than "
+                f"one {labels[card]}: {mix}. Combining them as they are.")
+
+
+def _flag_config_state(field, filtname, expected, tiles=None, epoch=None):
+    """Compare the combine flag files of a filter with the current config.
+
+    Returns ``(mismatched, unhashed)``, two sets of exposure basenames: flag
+    files with a bad_pixel / outlier stamp made under another config (or made
+    with bad_pixel off and now it is on), and ones whose stamp carries no hash
+    at all (made before config hashes existed, or by a step driven directly),
+    so the config they were made under is unknown. (The flag files record each
+    step's config hash beside its stamp, see ``nircam/flags.py``.)
+
+    Limited to the run's *tiles* / *epoch* subset, which is all the ensemble
+    steps will rerun on. A flag file outside it keeps its stamps and its old
+    hashes: resetting it here would drop its outlier stamp with nothing to put
+    it back, and the next resample of its own tile would leave the exposure
+    out. It is reset by the combine that covers it.
+    """
+    from campfire_pipeline.nircam import flags as _flags
+    # the combine steps that stamp the flag file (spike_mask stamps the canonical)
+    keys = [k for k in hashed_steps(field).combine.values()
+            if k in _flags.FLAG_KEYS]
+    flags_dir = field.filter_dir(filtname, work=True)
+    mismatched, unhashed = set(), set()
+    for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
+                                         epoch=epoch):
+        hdr = _flags.read_header(flags_dir, path)
+        if hdr is None:
+            continue
+        hashes = cfp.get_hashes(hdr)
+        # ... or made with bad_pixel off and now it is on: the exposure went
+        # past the step (outlier ran), so its flags are derived again.
+        skipped_bpix = (expected.get('CFP_BPIX') and 'CFP_BPIX' not in hdr
+                        and 'CFP_OUT' in hdr)
+        name = os.path.basename(path)
+        if skipped_bpix or any(k in hashes and hashes[k] != expected.get(k)
+                               for k in keys):
+            mismatched.add(name)
+        elif any(k in hdr and k not in hashes for k in keys):
+            unhashed.add(name)
+    return mismatched, unhashed
+
+
+def _stale_flags(field, filtname, expected, announce=True, tiles=None,
+                 epoch=None):
+    """Basenames of exposures whose combine flag files do not reflect the
+    current bad_pixel / outlier config, so :meth:`Field.prepare_flags` resets
+    them and the ensemble steps run again under it: the ones made under
+    another config, and the ones whose stamps carry no hash (the config they
+    were made under is unknown, and the mosaic manifest must not record the
+    current one for them). See :func:`_flag_config_state`.
+    """
+    mismatched, unhashed = _flag_config_state(field, filtname, expected,
+                                              tiles=tiles, epoch=epoch)
+    if mismatched and announce:
+        log(f"combine: the bad_pixel / outlier flags of {len(mismatched)} "
+            f"exposure(s) of {filtname} were made under a different config; "
+            f"deriving them again")
+    if unhashed and announce:
+        log(f"combine: the bad_pixel / outlier flags of {len(unhashed)} "
+            f"exposure(s) of {filtname} carry no config hash (made before "
+            f"they existed); deriving them again")
+    return mismatched | unhashed
+
+
+def _check_resample_inputs(field, config, filtname, expected, status,
+                           tiles=None, epoch=None, allow_unhashed=False,
+                           allow_mismatch=False):
+    """Refuse a standalone resample whose inputs the combine steps before it
+    left under another config.
+
+    The full combine phase runs apply_mask, spike_mask, bad_pixel and outlier
+    first, each redoing what the current config changed. A standalone
+    resample runs none of them, yet writes a mosaic manifest recording the
+    current config, so it checks what they left instead:
+
+    * the bad_pixel / outlier flags (:func:`_flag_config_state`);
+    * the spike mask on the canonical exposure, when the config applies one:
+      its ``CFP_SPKE`` hash, or its absence;
+    * the spike-mask setting each flag file was made with (``SPKFUSED``):
+      the flags would be reset if it were brought to the current one.
+
+    A different config needs ``allow_mismatch``; a stamp with no config hash
+    (made before they existed) needs ``allow_unhashed``. Under an override the
+    inputs are resampled as they are: nothing is reset.
+    """
+    from campfire_pipeline.nircam import flags as _flags
+    mismatched, unhashed = _flag_config_state(field, filtname, expected,
+                                              tiles=tiles, epoch=epoch)
+    reasons_bad, reasons_none = [], []
+    if mismatched:
+        reasons_bad.append(
+            f"the bad_pixel / outlier flags of {len(mismatched)} exposure(s) "
+            f"were made under a different config")
+    if unhashed:
+        reasons_none.append(
+            f"the bad_pixel / outlier flags of {len(unhashed)} exposure(s) "
+            f"carry no config hash")
+
+    fuse = _spike_fuse(field, config)
+    want = expected.get('CFP_SPKE')
+    spike_keys = [k for k in hashed_steps(field).combine.values()
+                  if k not in _flags.FLAG_KEYS]
+    flags_dir = field.filter_dir(filtname, work=True)
+    n_setting = n_spike_bad = n_spike_none = 0
+    for path in field.get_exposure_files(filtname, work=True, tiles=tiles,
+                                         epoch=epoch):
+        hdr = _flags.read_header(flags_dir, path)
+        if hdr is not None and bool(hdr.get('SPKFUSED', False)) != fuse:
+            n_setting += 1
+        if not (fuse and want and 'CFP_SPKE' in spike_keys):
+            continue
+        if not status.has(path, 'CFP_SPKE'):
+            n_spike_bad += 1          # the mask the config asks for was never made
+        elif status.hash(path, 'CFP_SPKE') is None:
+            n_spike_none += 1
+        elif status.hash(path, 'CFP_SPKE') != want:
+            n_spike_bad += 1
+    if n_setting:
+        reasons_bad.append(
+            f"the flags of {n_setting} exposure(s) were made with the spike "
+            f"mask {'off' if fuse else 'on'} and the config now has it "
+            f"{'on' if fuse else 'off'}")
+    if n_spike_bad:
+        reasons_bad.append(
+            f"the spike mask of {n_spike_bad} exposure(s) was made under a "
+            f"different config, or not at all")
+    if n_spike_none:
+        reasons_none.append(
+            f"the spike mask of {n_spike_none} exposure(s) carries no config "
+            f"hash")
+
+    problems = []
+    for reasons, allowed, option, what in (
+            (reasons_bad, allow_mismatch, '--allow-config-mismatch',
+             'resampling them as they are'),
+            (reasons_none, allow_unhashed, '--allow-unhashed',
+             'resampling them as they are')):
+        if not reasons:
+            continue
+        msg = f"{filtname}: " + '; '.join(reasons)
+        if allowed:
+            log(f"resample: WARNING — {msg}; {what} ({option})")
+        else:
+            problems.append(
+                f"{msg}. Run `cfpipe {_cli_name(field)} combine --field "
+                f"{field.name}` to redo those steps and resample, or pass "
+                f"{option} to resample them as they are.")
+    if problems:
+        raise ConfigMismatchError("resample: " + " ".join(problems))
 
 
 def _detector_sorted(paths):
@@ -365,8 +748,18 @@ def _run_persistence(field, config, filtname, n_processes, overwrite, status,
     # `cfpipe nircam persistence` invocations, interrupted runs).
     jk_cfg = get_nircam_step_config('jackknife', config, field)
     cfg['jackknife_enabled'] = bool(jk_cfg.get('enabled', True))
-    persistence_step(exposures, field, cfg, overwrite=overwrite, status=status)
-    status.mark_all(exposures, 'CFP_PERS')
+    # Exposures left under another config (see _held_exposures) stay in the
+    # batch, since an earlier exposure's saturation flags the ones after it,
+    # and are not rewritten.
+    hold = _held_exposures(field, exposures, status, overwrite=overwrite)
+    if hold:
+        if all(status.has(f, 'CFP_PERS') for f in exposures if f not in hold):
+            return
+        log(f"persistence: {len(hold)} exposure(s) of {filtname} were "
+            f"processed under a different config and are left as they are")
+    written = persistence_step(exposures, field, cfg, overwrite=overwrite,
+                               status=status, hold=hold)
+    status.mark_all(written if hold else exposures, 'CFP_PERS')
 
 
 def _run_per_exposure(step_name, field, config, filtname,
@@ -501,11 +894,24 @@ def _run_spike_mask(field, config, filtname, n_processes, overwrite, status,
         return
     pending, _ = _filter_pending('spike_mask', exposures, 'CFP_SPKE', status,
                                  overwrite)
-    if not pending:
+    # A spike mask computed under a different config is recomputed too, and
+    # one that carries no hash (made before they existed): the config it was
+    # made under is unknown, and the manifest records the current one.
+    want = cfp.config_hashes().get('CFP_SPKE')
+    pending_set = set(pending)
+    restale = [f for f in exposures if f not in pending_set
+               and want is not None and status.hash(f, 'CFP_SPKE') != want]
+    if restale:
+        log(f"spike_mask: {len(restale)} exposure(s) for {filtname} carry a "
+            f"mask from a different config (or with no config hash); "
+            f"recomputing")
+    if not pending and not restale:
         return
     from campfire_pipeline.nircam.steps.spike_mask import spike_mask_filter
     spike_mask_filter(filtname, exposures, field, cfg, overwrite=overwrite,
                       status=status)
+    # every exposure was rewritten with a new stamp and hash
+    status.rescan(exposures)
     status.mark_all(exposures, 'CFP_SPKE')
 
 
@@ -642,8 +1048,211 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
         status.mark_all(visit_files, 'CFP_OUT')
 
 
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _publish_alignment_catalog(field, path):
+    """Keep a copy of the reference catalog at *path* in the field's products
+    tree, as ``astrom_cat_<sha12>_<filename>`` (layout kind
+    ``<instrument>_align_catalog``; the tree is the instrument's own, so a
+    MIRI field keeps its copy under ``products/miri/``), and return the copy's
+    filename.
+
+    The catalog itself lives in the reference tree, which is reducer state and
+    is never deployed; the copy is what a deploy uploads and a release freezes,
+    so a mosaic can always be traced to the catalog it was aligned to. The name
+    carries the first 12 hex digits of the content hash: a catalog edited in
+    place gets a new copy, and the one that mosaics built earlier still name
+    is left as it was. Written only when missing, through a temporary file
+    whose name is not a product's (a crash must not leave one to be deployed).
+    """
+    import shutil
+    from campfire_layout import ALIGN_CATALOG_PREFIX
+    sha = _file_sha256(path)
+    copy_name = f"{ALIGN_CATALOG_PREFIX}{sha[:12]}_{os.path.basename(path)}"
+    dest = os.path.join(field.products_dir, copy_name)
+    if not (os.path.exists(dest) and os.path.getsize(dest) == os.path.getsize(path)
+            and _file_sha256(dest) == sha):
+        os.makedirs(field.products_dir, exist_ok=True)
+        # one temporary file per writer: combine jobs of two filters of the
+        # field can publish the same catalog at once
+        tmp = os.path.join(field.products_dir,
+                           f'.{copy_name}.{os.getpid()}.tmp')
+        shutil.copyfile(path, tmp)
+        os.replace(tmp, dest)
+    return copy_name
+
+
+def _catalog_entry(name, path, copy):
+    return {'name': name, 'sha256': _file_sha256(path) if path else None,
+            'copy': copy}
+
+
+def _aligned_catalog_hashes(exposures):
+    """The distinct refcat hashes (``rc=`` of ``CFP_ALGN``) on *exposures*."""
+    found = set()
+    for path in exposures or ():
+        try:
+            rc = _algn_refcat_hash(cfp.step_value(path, 'CFP_ALGN'))
+        except OSError:
+            continue
+        if rc:
+            found.add(rc)
+    return found
+
+
+def _borrowed_donor(exposures):
+    """The filter *exposures* took their alignment from (``CFP_ALGN =
+    'borrowed=<donor> m=<hash>'``, ``align/borrow.py``), or None when they were
+    solved on their own sources. With more than one donor among them (not a
+    configuration the borrow plan allows), the most common one."""
+    from campfire_pipeline.nircam.align.borrow import BORROWED_PREFIX
+    donors = {}
+    for path in exposures or ():
+        try:
+            value = str(cfp.step_value(path, 'CFP_ALGN') or '')
+        except OSError:
+            continue
+        if value.startswith(BORROWED_PREFIX):
+            donor = value[len(BORROWED_PREFIX):].split()[0]
+            donors[donor] = donors.get(donor, 0) + 1
+    return max(sorted(donors), key=donors.get) if donors else None
+
+
+def _alignment_record(field, config, filtname, exposures=None):
+    """The reference catalog(s) *filtname*'s exposures were aligned to, for the
+    mosaic manifest: ``{method, catalogs: [{name, sha256, copy, role?}]}``, or
+    None when the field uses neither align nor a jhat catalog. ``copy`` names
+    the catalog's copy in the field's products tree (None when the catalog is
+    not on disk).
+
+    An align field has up to two catalogs (:func:`align_catalogs`), each
+    recorded with its ``role``: the ``absolute`` one places the field on the
+    sky, and the optional ``reference`` one, in the same frame, is what the
+    exposures are solved against when the config names it. Together they
+    define the astrometric frame, so both are recorded and copied.
+
+    The catalog the exposures were solved against is the one *exposures* say
+    (the ``rc=`` hash on their alignment card), which is not always the one
+    configured now: the setting, or the file, can change without align having
+    run again. Such a catalog is recorded from its copy in the products tree,
+    or by its short hash alone (``rc``) when no copy is left. Exposures without
+    the hash (older solutions) say nothing, and the configured catalogs are
+    recorded for them.
+
+    A filter that borrowed another filter's visit corrections
+    (``[<field>.<instrument>.align.borrow]``) was solved against nothing of
+    its own: its frame is the donor's. The record is then the donor's (its
+    exposures' catalogs, and its own catalog where ``reference_by_filter``
+    names one), with ``borrowed_from`` naming the donor.
+    """
+    def entry(name, role=None):
+        path = os.path.join(field.refcat_dir, name)
+        present = os.path.exists(path)
+        rec = _catalog_entry(
+            name, path if present else None,
+            _publish_alignment_catalog(field, path) if present else None)
+        if role:
+            rec['role'] = role
+        return rec
+
+    align_cfg = get_nircam_step_config('align', config, field)
+    donor = (_borrowed_donor(exposures)
+             if align_cfg.get('enabled', False) else None)
+    if donor:
+        try:
+            exposures = field.get_exposure_files(donor)
+        except RuntimeError:
+            exposures = []
+    if align_cfg.get('enabled', False):
+        method = 'align'
+        absolute = align_cfg.get('absolute') or align_cfg.get('refcat')
+        reference = align_cfg.get('reference')
+        if donor:
+            # the donor's own catalog, where the field names one per filter
+            by_filter = {str(k).lower(): v for k, v in
+                         (align_cfg.get('reference_by_filter') or {}).items()}
+            reference = by_filter.get(donor.lower(), reference)
+        reference = reference if isinstance(reference, str) and reference else None
+        if not absolute and not reference:
+            return None
+        configured = [entry(name, role) for name, role in
+                      ((reference, 'reference'), (absolute, 'absolute')) if name]
+    else:
+        method, cfg = 'jhat', get_nircam_step_config('jhat', config, field)
+        name = (cfg.get('refcat_dict') or {}).get(filtname) or cfg.get('refcat')
+        if not name:
+            return None
+        configured = [entry(name)]
+    # the catalog align solves against: the reference one when named
+    solved = configured[0]
+    anchor = configured[1:]          # the absolute catalog behind a reference one
+    used = _aligned_catalog_hashes(exposures) if method == 'align' else set()
+    current = (solved['sha256'] or '')[:8]
+    def record(catalogs):
+        out = {'method': method, 'catalogs': catalogs}
+        if donor:
+            out['borrowed_from'] = donor
+        return out
+
+    if not used or used == {current}:
+        return record(configured)
+
+    from campfire_layout import ALIGN_CATALOG_PREFIX
+    by_rc = {c['sha256'][:8]: c for c in configured if c['sha256']}
+    catalogs = []
+    for rc in sorted(used):
+        if rc in by_rc:
+            catalogs.append(by_rc[rc])
+            continue
+        copies = sorted(glob.glob(os.path.join(
+            field.products_dir, f'{ALIGN_CATALOG_PREFIX}{rc}*')))
+        if copies:
+            copy = os.path.basename(copies[0])
+            catalogs.append(_catalog_entry(
+                copy[len(ALIGN_CATALOG_PREFIX) + 13:], copies[0], copy))
+        else:
+            catalogs.append({'name': None, 'sha256': None, 'copy': None,
+                             'rc': rc})
+    # the absolute catalog goes with the reference one built on it
+    if solved in catalogs:
+        catalogs += [c for c in anchor if c not in catalogs]
+    log(f"resample: WARNING — {filtname} exposures were aligned to a catalog "
+        f"other than the configured {solved['name']} "
+        f"(rc={', '.join(sorted(used))}); the manifest records the one(s) "
+        f"they were aligned to. Run `cfpipe {_cli_name(field)} align` to "
+        f"re-solve them "
+        f"against {solved['name']}.")
+    return record(catalogs)
+
+
+def _manifest_provenance(field, config, filtname, flags=None):
+    """Run-level facts recorded on every mosaic manifest of *filtname*.
+
+    ``alignment`` is a function of a mosaic's own inputs, not a value: tiles of
+    one filter can hold exposures solved against different catalogs, and each
+    manifest names only the ones its mosaic was built from."""
+    from campfire_pipeline.config import resolve_imaging_config
+    return {
+        'config': resolve_imaging_config(config, field),
+        'config_hashes': step_config_hashes(config, field),
+        'alignment': functools.partial(_alignment_record, field, config,
+                                       filtname),
+        'excluded': {
+            'reviewer': sorted(field.excluded_exposures.get(filtname, [])),
+            'skip': sorted(field.skip),
+        },
+        'flags': dict(flags or {}),
+    }
+
+
 def _run_resample(field, config, filtname, n_processes, overwrite, status,
-                  reduction_version, tiles=None, epoch=None):
+                  reduction_version, tiles=None, epoch=None, flags=None):
     # Read the outlier-finished exposures (with their flag files); the mosaic is
     # written to the canonical filter dir (resample_step derives it from
     # field.filter_dir).
@@ -662,7 +1271,9 @@ def _run_resample(field, config, filtname, n_processes, overwrite, status,
     _require_campfire_engine(cfg, 'resample')
     resample_step(filtname, exposures, field, cfg, reduction_version,
                   overwrite=overwrite, tiles=tiles, epoch=epoch,
-                  n_threads=n_processes)
+                  n_threads=n_processes,
+                  provenance=_manifest_provenance(field, config, filtname,
+                                                  flags=flags))
 
 
 # Dispatch table: step name → callable that takes (field, config, filtname,
@@ -724,8 +1335,10 @@ def _scan_status(field, filters, overwrite=False):
     ``StepStatus.has`` falls back to a live ``cfp.has_step`` read for any
     path not yet seen, keeping the in-step check in sync with disk.
     """
+    # the field's own key chain: MIRI runs its align and combine through here
+    keys = cfp.keyset_for(field).keys
     if overwrite:
-        return StepStatus()
+        return StepStatus(keys=keys)
     paths = []
     for filt in filters:
         try:
@@ -735,7 +1348,7 @@ def _scan_status(field, filters, overwrite=False):
             # detector1 will create it.
             continue
     log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
-    return StepStatus.scan(paths)
+    return StepStatus.scan(paths, keys=keys)
 
 
 def _active_process_steps(config, field):
@@ -827,6 +1440,9 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
         reset_sregion_cache()
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Process phase: field={field.name}, filters={filters} ===")
+    expected = _activate_config_hashes(config, field)
+    if not overwrite:
+        _reprocess_mismatched(field, filters, status, expected, tiles=tiles)
     prefetch_process_references(field, filters, status=status,
                                overwrite=overwrite)
     active_steps = _active_process_steps(config, field)
@@ -893,11 +1509,7 @@ def _refcat_hash(path):
     staleness detection. Hashing the bytes (not the loaded table) is cheap and
     lets the skip check run before the refcat is even loaded.
     """
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()[:8]
+    return _file_sha256(path)[:8]
 
 
 def _algn_refcat_hash(value):
@@ -1560,7 +2172,8 @@ def build_reference_catalog(field, config, n_processes=1, overwrite=False,
 
 
 def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
-                tiles=None, epoch=None, include_unaligned=False):
+                tiles=None, epoch=None, include_unaligned=False,
+                allow_unhashed=False, allow_config_mismatch=False):
     """Run all combine-phase steps in order across each filter.
 
     ``tiles`` scopes the *whole* combine phase to exposures overlapping the
@@ -1580,16 +2193,31 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
     segment. The same ensemble-truncation caveat applies: an epoch mosaic is
     reduced from only the epoch's exposures by design. ``None`` (the default)
     uses the full field with no epoch segment.
+
+    Combine refuses inputs whose process-step config hashes differ from the
+    current config (``allow_config_mismatch`` overrides) or that carry none
+    (``allow_unhashed``): see :func:`_check_combine_config`.
     """
     filters = _resolve_filters(filters, field)
     reduction_version = _resolve_reduction_version(config)
-    status = _scan_status(field, filters, overwrite=overwrite)
-
+    # Always a real scan here, whatever ``overwrite`` says: the config check
+    # reads the canonical exposures' hashes, which combine never rewrites.
+    status = _scan_status(field, filters)
+    expected = _activate_config_hashes(config, field)
     # For an align-enabled field, quarantine NOT_ALIGNED exposures from the
     # ensemble (they'd drizzle with a raw WCS). --include-unaligned overrides.
     align_enabled = get_nircam_step_config('align', config, field).get(
         'enabled', False)
     exclude_not_aligned = align_enabled and not include_unaligned
+    _check_combine_config(field, filters, status, expected, tiles=tiles,
+                          epoch=epoch, allow_unhashed=allow_unhashed,
+                          allow_mismatch=allow_config_mismatch,
+                          exclude_not_aligned=exclude_not_aligned)
+    if overwrite:
+        status = _scan_status(field, filters, overwrite=True)
+    flags = {'include_unaligned': bool(include_unaligned),
+             'allow_unhashed': bool(allow_unhashed),
+             'allow_config_mismatch': bool(allow_config_mismatch)}
 
     log(f"=== Combine phase: field={field.name}, filters={filters}"
         f"{f', epoch={epoch}' if epoch else ''} ===")
@@ -1607,18 +2235,22 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
                                     overwrite, status, tiles=tiles, epoch=epoch)
                 field.prepare_flags(filt, status=status, overwrite=overwrite,
                                     exclude_not_aligned=exclude_not_aligned,
-                                    fuse_spike=_spike_fuse(field, config))
+                                    fuse_spike=_spike_fuse(field, config),
+                                    reset=_stale_flags(
+                                        field, filt, expected,
+                                        tiles=tiles, epoch=epoch))
             elif step_name == 'resample':
                 _run_resample(field, config, filt, n_processes, overwrite,
                               status, reduction_version, tiles=tiles,
-                              epoch=epoch)
+                              epoch=epoch, flags=flags)
             else:
                 _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
                                     status, tiles=tiles, epoch=epoch)
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,
-             overwrite=False, tiles=None, epoch=None):
+             overwrite=False, tiles=None, epoch=None, allow_unhashed=False,
+             allow_config_mismatch=False):
     """Run a single named step across the field's filters.
 
     Used by the per-step CLI commands (``cfpipe nircam <step>``). ``tiles``
@@ -1641,6 +2273,18 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         return
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
+    expected = _activate_config_hashes(config, field)
+    check_status = status
+    if step_name == 'resample':
+        # A standalone resample writes mosaic manifests, so it honours the same
+        # config check as the full combine phase.
+        check_status = status if not overwrite else _scan_status(field, filters)
+        _check_combine_config(field, filters, check_status, expected,
+                              tiles=tiles, epoch=epoch,
+                              allow_unhashed=allow_unhashed,
+                              allow_mismatch=allow_config_mismatch,
+                              exclude_not_aligned=get_nircam_step_config(
+                                  'align', config, field).get('enabled', False))
     if step_name in _CRDS_STEPS:
         from campfire_pipeline.nircam.prefetch import prefetch_process_references
         prefetch_process_references(field, filters, status=status,
@@ -1657,15 +2301,33 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         # current before it runs. ``--overwrite`` resets them only for
         # bad_pixel, the first step that writes them: a forced outlier or
         # resample redoes its own work on top of the earlier steps' flags.
-        if step_name in _COMBINE_WORK_STEPS:
+        if step_name == 'resample':
+            # A standalone resample runs none of the combine steps before it,
+            # so it never resets a flag file (that would drop its outlier
+            # stamp and leave the exposure out of the mosaic) and it refuses
+            # inputs those steps left under another config.
+            _check_resample_inputs(field, config, filt, expected, check_status,
+                                   tiles=tiles, epoch=epoch,
+                                   allow_unhashed=allow_unhashed,
+                                   allow_mismatch=allow_config_mismatch)
+            field.prepare_flags(filt, status=status,
+                                exclude_not_aligned=exclude_not_aligned,
+                                fuse_spike=_spike_fuse(field, config),
+                                keep_spike_setting=True)
+        elif step_name in _COMBINE_WORK_STEPS:
             field.prepare_flags(filt, status=status,
                                 overwrite=overwrite and step_name == 'bad_pixel',
                                 exclude_not_aligned=exclude_not_aligned,
-                                fuse_spike=_spike_fuse(field, config))
+                                fuse_spike=_spike_fuse(field, config),
+                                reset=_stale_flags(field, filt, expected,
+                                                   tiles=tiles, epoch=epoch))
         if step_name == 'resample':
             reduction_version = _resolve_reduction_version(config)
             _run_resample(field, config, filt, n_processes, overwrite,
-                          status, reduction_version, tiles=tiles, epoch=epoch)
+                          status, reduction_version, tiles=tiles, epoch=epoch,
+                          flags={'allow_unhashed': bool(allow_unhashed),
+                                 'allow_config_mismatch':
+                                     bool(allow_config_mismatch)})
         else:
             _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
                                 status, tiles=tiles)

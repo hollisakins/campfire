@@ -12,6 +12,12 @@ Three phases, as for NIRCam and MIRI:
   (``imaging/exposure.py``). ``spike_mask`` and ``bad_pixel`` are NIRCam's
   and stay off.
 
+Each hashed step (``config.HASHED_STEPS['romanwfi']``: ingest, bkg, outlier)
+stamps a hash of its config beside its card. The cards are written with
+``cfp.format`` under Roman's key set, so the hash rides along; the process
+phase makes an exposure again when a step's config changed, and the combine
+checks its inputs (see ``nircam/orchestrate.py``).
+
 A Level 2 file already carries a WCS, tied to Gaia when ``romancal``'s
 tweakreg ran, so the align phase is optional: it runs for a field whose
 ``[<field>.romanwfi.align]`` is enabled and names a catalog, and otherwise the
@@ -24,7 +30,6 @@ import os
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.common.parallel import dispatch
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
 from campfire_pipeline.nircam import orchestrate as _nircam
 from campfire_pipeline.nircam.status import StepStatus
@@ -48,6 +53,30 @@ _PER_EXPOSURE = {
     'preview': ('campfire_pipeline.nircam.steps.preview', 'preview_step'),
 }
 _CFP_KEY = dict(PROCESS_STEPS)
+
+# carries the run's config hashes into the worker processes (common/cfp.py)
+dispatch = _nircam.dispatch
+
+
+def _l2_roots(field, filt, tiles=None):
+    """Root names of the canonical exposures of *filt* whose Level 2 file is
+    on disk (what ``ingest`` can make again)."""
+    from campfire_pipeline.roman.exposure import canonical_name
+    return {canonical_name(f).removesuffix('.fits')
+            for f in field.get_l2_files(filt)}
+
+
+def _activate(field, config, filters, status, overwrite=False, tiles=None):
+    """Stamp each hashed step's config hash beside its card (the table is
+    ``config.HASHED_STEPS['romanwfi']``), and queue the exposures made under
+    another config: ``ingest`` makes them again from their Level 2 files, so
+    ``bkg`` never runs twice on the same pixels."""
+    expected = _nircam._activate_config_hashes(config, field)
+    if not overwrite:
+        _nircam._reprocess_mismatched(field, filters, status, expected,
+                                      tiles=tiles, source_roots=_l2_roots,
+                                      source='Level 2 files')
+    return expected
 
 
 def _scan_status(field, filters, overwrite=False):
@@ -124,6 +153,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Roman WFI process phase: field={field.name}, "
         f"filters={filters} ===")
+    _activate(field, config, filters, status, overwrite=overwrite, tiles=tiles)
     for filt in filters:
         log(f"--- Process: {filt} ---")
         for step_name, _ in PROCESS_STEPS:
@@ -160,8 +190,10 @@ def run_combine(field, config, filters=None, **kwargs):
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,
-             overwrite=False, tiles=None, epoch=None):
-    """Run one named step across the field's filters."""
+             overwrite=False, tiles=None, epoch=None, **checks):
+    """Run one named step across the field's filters. ``checks`` are the
+    combine config-check overrides a standalone resample takes
+    (``allow_unhashed``, ``allow_config_mismatch``)."""
     if step_name not in STEP_NAMES:
         raise ValueError(f"Unknown step '{step_name}'. Known: {STEP_NAMES}")
     filters = list(filters) if filters else list(field.filters)
@@ -172,9 +204,12 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         # the combine steps are NIRCam's
         return _nircam.run_step(step_name, field, config, filters=filters,
                                 n_processes=n_processes, overwrite=overwrite,
-                                tiles=tiles, epoch=epoch)
+                                tiles=tiles, epoch=epoch, **checks)
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
+    # a single step stamps its hash; it does not queue reprocessing (that is
+    # the process phase's, which runs the whole chain)
+    _nircam._activate_config_hashes(config, field)
     for filt in filters:
         _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
                             status, tiles=tiles)

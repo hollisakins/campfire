@@ -400,6 +400,14 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
               help='--field only: shorthand for --products exposures,expmaps. '
                    'For the inspect-then-rebuild loop, where mosaics built before '
                    'masking are superseded anyway.')
+@click.option('--changelog', 'changelog', default=None, metavar='TEXT',
+              help='--field only: what changed in this deploy. Shown on the field '
+                   'page until the next release of the field, whose notes it seeds. '
+                   'Recorded per instrument: with several instruments, on each one '
+                   'this run changes. Without it, a deploy that changes mosaics asks, '
+                   'once per instrument.')
+@click.option('--no-changelog', 'no_changelog', is_flag=True,
+              help='--field only: do not ask for a changelog.')
 @click.option('--dry-run', is_flag=True, help='Show what would happen without making changes.')
 @click.option('--source-ids', multiple=True, type=str, default=None,
               cls=_VariadicOption, callback=_parse_source_ids,
@@ -430,7 +438,7 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
                    'Equivalent to CAMPFIRE_DEPLOY_MODE=service-role.')
 @click.pass_context
 def deploy_group(ctx, config_path, obs, field, instruments, filter_names, product_names,
-                 tiles, no_mosaics, dry_run,
+                 tiles, no_mosaics, changelog, no_changelog, dry_run,
                  source_ids, supabase_only, force_overwrite, auto_approve, steal_lease,
                  no_shutters, no_photometry, skip_astrometry, draft, local,
                  service_role):
@@ -471,6 +479,23 @@ def deploy_group(ctx, config_path, obs, field, instruments, filter_names, produc
             raise click.UsageError(
                 '--instrument, --products, --filters and --tile apply to the imaging '
                 'field deploy; use them with --field.')
+        if (changelog is not None or no_changelog) and not field:
+            print("Error: --changelog / --no-changelog apply to the imaging field "
+                  "deploy; use them with --field.")
+            sys.exit(1)
+        if changelog is not None and no_changelog:
+            print("Error: --changelog and --no-changelog are mutually exclusive.")
+            sys.exit(1)
+        if changelog is not None:
+            from campfire.deploy.supabase import normalize_changelog
+            try:
+                changelog = normalize_changelog(changelog)
+            except ValueError as e:
+                print(f"Error: {e}")
+                sys.exit(1)
+            if changelog is None:
+                print("Error: --changelog is empty; say what changed, or pass --no-changelog.")
+                sys.exit(1)
         if field:
             chosen = _field_deploy_instruments(field, instruments)
             products = _field_deploy_products(field, product_names, tiles, filter_names,
@@ -480,7 +505,11 @@ def deploy_group(ctx, config_path, obs, field, instruments, filter_names, produc
             _announce_auth_mode(config)
             from campfire.deploy.nircam import deploy_nircam
             # One deploy per instrument, one after another, each under the
-            # field's lease and with its own plan and confirmation.
+            # field's lease and with its own plan and confirmation. A
+            # deployment is one instrument's, and so is its changelog: one
+            # --changelog over several instruments is recorded on each
+            # instrument this run changes, and the question is asked per
+            # instrument.
             if len(chosen) > 1:
                 print(f"Instruments of '{field}': {', '.join(chosen)} "
                       f"(one deploy each; --instrument narrows)")
@@ -492,6 +521,8 @@ def deploy_group(ctx, config_path, obs, field, instruments, filter_names, produc
                     products=products, tiles=normalize_names(tiles) or None,
                     explicit_products=bool(product_names),
                     steal_lease=steal_lease, auto_approve=auto_approve,
+                    changelog=changelog, no_changelog=no_changelog,
+                    changelog_if_changed=len(chosen) > 1,
                     instrument=instrument)
             return
         if not obs:

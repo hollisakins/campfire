@@ -43,6 +43,9 @@ class ProductKind:
     types: tuple[str, ...]
     final: bool = False
     pullable: bool = True
+    #: Small files pulled along with ``types`` and never mirrored by the
+    #: catalog sync (indexed on demand): what a mosaic was built from.
+    companions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,7 +82,7 @@ class Modality:
                    instruments: Optional[Iterable[str]] = None) -> list[str]:
         types: list[str] = []
         for kind in self.kinds(products, instruments):
-            for t in kind.types:
+            for t in kind.types + kind.companions:
                 if t not in types:
                     types.append(t)
         return types
@@ -97,12 +100,17 @@ SPECTROSCOPY = Modality("spectroscopy", "spec", {
 
 IMAGING = Modality("imaging", "im", {
     "nircam": {
-        "mosaics": ProductKind(("nircam_mosaic",), final=True),
+        # A mosaic comes with what it was built from: its manifest and the
+        # alignment catalog the field was reduced with (small; indexed on
+        # demand, since the catalog sync mirrors the mosaic FITS only).
+        "mosaics": ProductKind(("nircam_mosaic",), final=True,
+                               companions=("nircam_mosaic_manifest", "nircam_align_catalog")),
         "exposures": ProductKind(("nircam_exposure",)),
         "expmaps": ProductKind(("nircam_expmap",)),
     },
     "miri": {
-        "mosaics": ProductKind(("miri_mosaic",), final=True),
+        "mosaics": ProductKind(("miri_mosaic",), final=True,
+                               companions=("miri_mosaic_manifest", "miri_align_catalog")),
         "exposures": ProductKind(("miri_exposure",)),
         "expmaps": ProductKind(("miri_expmap",)),
     },
@@ -113,20 +121,45 @@ MODALITIES = {m.name: m for m in (SPECTROSCOPY, IMAGING)}
 
 def client_product_types(*, final: bool) -> tuple[str, ...]:
     """The layout product types ``pull`` can fetch, across every modality and
-    instrument in vocabulary order: the finals, or the intermediates."""
+    instrument in vocabulary order: the finals (what the catalog sync
+    mirrors), or the intermediates. A final kind's companions are
+    intermediates: fetchable, never mirrored."""
     types: list[str] = []
     for modality in MODALITIES.values():
         for products in modality.instruments.values():
             for kind in products.values():
-                if kind.pullable and kind.final == final:
+                if not kind.pullable:
+                    continue
+                if kind.final == final:
                     types += [t for t in kind.types if t not in types]
+                if not final:
+                    types += [t for t in kind.companions if t not in types]
     return tuple(types)
 
 
 def mosaic_types(modality: Modality = IMAGING) -> tuple[str, ...]:
     """The mosaic product types of a modality's instruments: what ``--tile``
     narrows."""
-    return tuple(modality.pull_types(["mosaics"]))
+    return tuple(t for kind in modality.kinds(["mosaics"]) for t in kind.types)
+
+
+def mosaic_companion_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """What comes with the mosaics of a modality's instruments: manifests and
+    alignment catalogs. ``--tile`` narrows one only when its name carries a
+    tile (a manifest's does, a field's alignment catalog's does not)."""
+    return tuple(t for kind in modality.kinds(["mosaics"]) for t in kind.companions)
+
+
+def tile_keeps(product_type: str, field_name: str, basename: str, tiles) -> bool:
+    """Whether a ``--tile`` selection keeps a file. A mosaic is kept when its
+    tile is selected; a companion is dropped only when its name carries a tile
+    that is not; anything else is not narrowed."""
+    if product_type in mosaic_types():
+        return mosaic_tile(field_name, basename) in tiles
+    if product_type in mosaic_companion_types():
+        tile = mosaic_tile(field_name, basename)
+        return tile is None or tile in tiles
+    return True
 
 
 def exposure_types(modality: Modality = IMAGING) -> tuple[str, ...]:

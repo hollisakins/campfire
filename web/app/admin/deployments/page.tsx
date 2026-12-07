@@ -220,7 +220,14 @@ function DeploymentsPageInner() {
       id: 'scope',
       header: 'Scope',
       cell: ({ row }) => (
-        <span className="font-mono text-text-primary">{scopeOf(row.original)}</span>
+        <div>
+          <span className="font-mono text-text-primary">{scopeOf(row.original)}</span>
+          {row.original.changelog && (
+            <div className="mt-0.5 max-w-md whitespace-pre-line text-xs text-text-secondary">
+              {row.original.changelog}
+            </div>
+          )}
+        </div>
       ),
       meta: { sortKey: 'scope' },
     },

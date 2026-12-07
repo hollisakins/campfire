@@ -65,5 +65,5 @@ def edge_step(exposure_file, field, step_config, overwrite=False, status=None):
              | unreduced_mask(model.data.shape, subarray))
         model.dq[m] |= dqflags.pixel['DO_NOT_USE']
         atomic_save(model, exposure_file, header_updates=cfp.format(
-            CFP_EDGE=f'rows={rows}, columns={columns}'))
+            keyset=cfp.MIRI, CFP_EDGE=f'rows={rows}, columns={columns}'))
     log(f"Edges flagged (rows={rows}, columns={columns}): {rootname}")

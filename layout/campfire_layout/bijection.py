@@ -41,6 +41,8 @@ class ParsedKey:
     root: str = ROOT_LIVE
     #: The archive content hash (64 hex) or the DR tag; None for live.
     root_id: Optional[str] = None
+    #: The pool of an archive key (``'archive'`` or ``'public'``); None otherwise.
+    pool: Optional[str] = None
 
     @property
     def is_live(self) -> bool:
@@ -79,6 +81,12 @@ def _dispatch(fname: str, table, fallback: Optional[str] = None) -> Optional[str
         if fname.endswith(suffix):
             return ptype
     return fallback
+
+
+# Filename marks of the two imaging products dispatched by hand, the same for
+# every imaging instrument (see products.py).
+MOSAIC_MANIFEST_SUFFIX = "_manifest.json"
+ALIGN_CATALOG_PREFIX = "astrom_cat_"
 
 
 def _plain_filename(product_type: str, fname: str) -> str:
@@ -154,12 +162,18 @@ def parse_relpath(relpath: str) -> ParsedKey:
             return ParsedKey("nircam_rgb", Scope(field=field), seg[3])
         if len(seg) == 4 and seg[3].endswith("_layout.png"):
             return ParsedKey("nircam_layout", Scope(field=field), seg[3])
+        if len(seg) == 4 and seg[3].startswith(ALIGN_CATALOG_PREFIX):
+            return ParsedKey("nircam_align_catalog", Scope(field=field), seg[3])
         if len(seg) == 5:
             filt, fname = seg[3], seg[4]
             scope = Scope(field=field, filt=filt)
             ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
             if ptype:
                 return ParsedKey(ptype, scope, fname)
+            # Before the plain prefix: the manifest is its own product. The
+            # prefix is part of the test (outlier_*_manifest.json is not one).
+            if fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
+                return ParsedKey("nircam_mosaic_manifest", scope, fname)
             if fname.startswith("mosaic"):
                 return ParsedKey("nircam_mosaic", scope, _plain_filename("nircam_mosaic", fname))
             if fname.startswith("expmap"):
@@ -173,6 +187,9 @@ def parse_relpath(relpath: str) -> ParsedKey:
     if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
             and seg[3].endswith("_layout.png")):
         return ParsedKey("miri_layout", Scope(field=seg[2]), seg[3])
+    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+            and seg[3].startswith(ALIGN_CATALOG_PREFIX)):
+        return ParsedKey("miri_align_catalog", Scope(field=seg[2]), seg[3])
 
     if tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi"):
         # the NIRCam filter-directory dispatch, under the instrument's product names
@@ -182,6 +199,8 @@ def parse_relpath(relpath: str) -> ParsedKey:
         ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
         if ptype:
             return ParsedKey(f"{inst}_" + ptype.removeprefix("nircam_"), scope, fname)
+        if inst == "miri" and fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
+            return ParsedKey("miri_mosaic_manifest", scope, fname)
         if fname.startswith("mosaic"):
             return ParsedKey(f"{inst}_mosaic", scope,
                              _plain_filename(f"{inst}_mosaic", fname))
@@ -264,17 +283,17 @@ def parse_key(key: str, *, bucket: Optional[str] = None) -> ParsedKey:
     # Content-addressed archive: archive/<sha256 hex>/<relpath>. The relpath is
     # the product's live relpath, so parsing is delegated; the root is kept on
     # the result and every rebuild goes through key_for_parsed.
-    if key.startswith(_keys.ARCHIVE_ROOT + "/"):
+    if _keys.archive_pool(key) is not None:
         seg = key.split("/")
         if len(seg) < 3 or not _keys._SHA256_HEX.match(seg[1]):
-            raise LayoutError(f"unrecognized storage key '{key}' (archive/<sha256>/<relpath> expected)")
+            raise LayoutError(f"unrecognized storage key '{key}' ({seg[0]}/<sha256>/<relpath> expected)")
         inner = parse_relpath("/".join(seg[2:]))
         if inner.root != ROOT_LIVE:
             raise LayoutError(f"unrecognized storage key '{key}' (nested roots)")
         if not products.is_archivable(inner.product_type):
             raise LayoutError(f"unrecognized storage key '{key}' ('{inner.product_type}' is not archivable)")
         return ParsedKey(inner.product_type, inner.scope, inner.filename,
-                         root=ROOT_ARCHIVE, root_id=seg[1])
+                         root=ROOT_ARCHIVE, root_id=seg[1], pool=seg[0])
 
     # Canonical data-bucket key: 'data/' + relpath (mirrored products), or
     # 'data/' + legacy-form prefix (key-only products like photometry, which have
@@ -358,7 +377,8 @@ def key_for_parsed(pk: ParsedKey, *, scheme: KeyScheme = KeyScheme.CANONICAL) ->
     if pk.root == ROOT_ARCHIVE:
         if not pk.root_id:
             raise LayoutError("archive ParsedKey without a content hash cannot be rebuilt")
-        return _keys.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=pk.root_id)
+        return _keys.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=pk.root_id,
+                                 pool=pk.pool or _keys.ARCHIVE_ROOT)
     raise LayoutError(f"a '{pk.root}' path has no storage key")
 
 

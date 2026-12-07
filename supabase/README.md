@@ -86,6 +86,17 @@ revoked; password `seed-link-password`). The objects of `castellano3073` are num
 first so the seed-anchored harnesses keep objects 1-3. Keep the file under 2 MB
 (`--objects-per-program` controls the sample size).
 
+### Release demo data (optional)
+
+`seed_release_demo.sql` is not part of `db reset` and never runs in CI: several
+guards build the export ledger of the seed release themselves and expect it
+empty. Apply it by hand to look at the release pages with something on them (the
+Download table, an example written page):
+
+```bash
+psql "$DB_URL" -f supabase/seed_release_demo.sql
+```
+
 ## CI
 
 `.github/workflows/database.yml` runs on every PR and, for PRs touching the database

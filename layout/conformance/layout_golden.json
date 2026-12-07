@@ -238,6 +238,31 @@
       "tree_class": "cloud-backed-product"
     },
     {
+      "product_type": "nircam_mosaic_manifest",
+      "scope": {
+        "field": "cosmos",
+        "filt": "f444w"
+      },
+      "filename": "mosaic_cosmos_f444w_30mas_manifest.json",
+      "relpath": "products/nircam/cosmos/f444w/mosaic_cosmos_f444w_30mas_manifest.json",
+      "key_legacy": null,
+      "key_canonical": "data/products/nircam/cosmos/f444w/mosaic_cosmos_f444w_30mas_manifest.json",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "nircam_align_catalog",
+      "scope": {
+        "field": "cosmos"
+      },
+      "filename": "astrom_cat_gaia_cosmos.fits",
+      "relpath": "products/nircam/cosmos/astrom_cat_gaia_cosmos.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/nircam/cosmos/astrom_cat_gaia_cosmos.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
       "product_type": "tile",
       "scope": {
         "field": "cosmos",
@@ -512,6 +537,31 @@
       "tree_class": "cloud-backed-product"
     },
     {
+      "product_type": "miri_mosaic_manifest",
+      "scope": {
+        "field": "goodss",
+        "filt": "f770w"
+      },
+      "filename": "mosaic_goodss_f770w_60mas_manifest.json",
+      "relpath": "products/miri/goodss/f770w/mosaic_goodss_f770w_60mas_manifest.json",
+      "key_legacy": null,
+      "key_canonical": "data/products/miri/goodss/f770w/mosaic_goodss_f770w_60mas_manifest.json",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
+      "product_type": "miri_align_catalog",
+      "scope": {
+        "field": "goodss"
+      },
+      "filename": "astrom_cat_0123456789ab_refcat_goodss.fits",
+      "relpath": "products/miri/goodss/astrom_cat_0123456789ab_refcat_goodss.fits",
+      "key_legacy": null,
+      "key_canonical": "data/products/miri/goodss/astrom_cat_0123456789ab_refcat_goodss.fits",
+      "bucket": "data",
+      "tree_class": "cloud-backed-product"
+    },
+    {
       "product_type": "miri_mask",
       "scope": {
         "field": "goodss"
@@ -769,7 +819,9 @@
     "data/archive/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
     "dr/DR2026.1/meta/campfire.db",
     "dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
-    "data/dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits"
+    "data/dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
+    "data/products/nircam/cosmos/f444w/outlier_jw01234001001_manifest.json",
+    "data/products/miri/goodss/f770w/outlier_jw01234001001_manifest.json"
   ],
   "foreign_root_keys": [
     "data/archive/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
@@ -824,7 +876,7 @@
     },
     {
       "key": "data/products/nircam/cosmos/f444w/mosaic_cosmos_f444w_30mas_manifest.json",
-      "product_type": "nircam_mosaic",
+      "product_type": "nircam_mosaic_manifest",
       "scope": {
         "field": "cosmos",
         "filt": "f444w"
@@ -919,11 +971,33 @@
       "filename": "mosaic_cosmos_f444w_30mas_sci.fits",
       "root_id": "DR2027.12",
       "tree_class": "release"
+    },
+    {
+      "relpath": "dr/goods-n-v1.3/products/nircam/goods-n/f444w/mosaic_nircam_f444w_goods-n_30mas_A1_sci.fits",
+      "product_type": "nircam_mosaic",
+      "scope": {
+        "field": "goods-n",
+        "filt": "f444w"
+      },
+      "filename": "mosaic_nircam_f444w_goods-n_30mas_A1_sci.fits",
+      "root_id": "goods-n-v1.3",
+      "tree_class": "release"
+    },
+    {
+      "relpath": "dr/nirspec-v1.0/products/nirspec/ember_egs_p1/ember_egs_p1_prism_clear_15182_spec.fits",
+      "product_type": "nirspec_spec",
+      "scope": {
+        "obs": "ember_egs_p1"
+      },
+      "filename": "ember_egs_p1_prism_clear_15182_spec.fits",
+      "root_id": "nirspec-v1.0",
+      "tree_class": "release"
     }
   ],
   "dr_rejected_relpaths": [
     "dr/DR2026.1/meta/campfire.db",
-    "dr/2026.1/products/nirspec/ember_egs_p1/x_spec.fits",
+    "dr/_x/products/nirspec/ember_egs_p1/x_spec.fits",
+    "dr/v/products/nirspec/ember_egs_p1/x_spec.fits",
     "dr/DR2026.1/reference/nirspec/ember_egs_p1/redshifts.toml",
     "dr/DR2026.1/products/nirspec/ember_egs_p1/manual_masks/x.reg",
     "dr/DR2026.1/products/nirspec/ember_egs_p1/ember_egs_p1_summary.ecsv",

@@ -106,6 +106,11 @@ class TestDescribe:
         s = {'releases': [{'tag': 'DR2026.1', 'current': True, 'byte_state': 'pending'}], 'live': [], 'collected': []}
         assert describe(s) == 'in DR2026.1, still current (archive copy not yet made)'
 
+    def test_a_file_of_a_retired_release_is_on_record_only(self):
+        s = {'releases': [{'tag': 'cosmos-v1.2', 'state': 'retired', 'current': None, 'byte_state': 'retired'}],
+             'live': [], 'collected': []}
+        assert describe(s) == 'in cosmos-v1.2 (retired: the release no longer holds this file)'
+
     def test_live_only(self):
         s = {'releases': [], 'live': [{'match': 'file', 'deployed_at': '2026-10-02T00:00:00Z'}], 'collected': []}
         assert describe(s) == 'live only, deployed 2026-10-02, not in any DR; cite with a provenance file'

@@ -1,9 +1,15 @@
 /**
  * SessionStorage-based navigation cache for instant prev/next lookup.
  * Stores visible object IDs when clicking from the table for quick navigation.
+ *
+ * One entry per catalog source (`source.key`: the live catalog, a release, a
+ * snapshot): the same filters select different objects in each, so a list
+ * remembered from one must never answer previous / next in another.
  */
 
 const CACHE_KEY = 'campfire_nav_cache';
+/** The live catalog keeps the original entry; a release or snapshot has its own. */
+const keyOf = (source: string) => (source === 'live' ? CACHE_KEY : `${CACHE_KEY}:${source}`);
 const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
 
 export interface NavCache {
@@ -25,7 +31,7 @@ export interface NavLookupResult {
 /**
  * Store navigation cache in sessionStorage
  */
-export function setNavCache(cache: Omit<NavCache, 'timestamp'>): void {
+export function setNavCache(cache: Omit<NavCache, 'timestamp'>, source: string = 'live'): void {
   if (typeof window === 'undefined') return;
 
   try {
@@ -33,7 +39,7 @@ export function setNavCache(cache: Omit<NavCache, 'timestamp'>): void {
       ...cache,
       timestamp: Date.now(),
     };
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify(fullCache));
+    sessionStorage.setItem(keyOf(source), JSON.stringify(fullCache));
   } catch (error) {
     console.warn('Failed to set navigation cache:', error);
   }
@@ -43,18 +49,18 @@ export function setNavCache(cache: Omit<NavCache, 'timestamp'>): void {
  * Get navigation cache from sessionStorage
  * Returns null if cache is missing, expired, or invalid
  */
-export function getNavCache(): NavCache | null {
+export function getNavCache(source: string = 'live'): NavCache | null {
   if (typeof window === 'undefined') return null;
 
   try {
-    const cached = sessionStorage.getItem(CACHE_KEY);
+    const cached = sessionStorage.getItem(keyOf(source));
     if (!cached) return null;
 
     const cache: NavCache = JSON.parse(cached);
 
     // Check if cache is expired
     if (Date.now() - cache.timestamp > CACHE_TTL) {
-      sessionStorage.removeItem(CACHE_KEY);
+      sessionStorage.removeItem(keyOf(source));
       return null;
     }
 
@@ -72,9 +78,10 @@ export function getNavCache(): NavCache | null {
 export function lookupInCache(
   objectId: string,
   expectedFilters?: string,
-  expectedSort?: string
+  expectedSort?: string,
+  source: string = 'live',
 ): NavLookupResult | null {
-  const cache = getNavCache();
+  const cache = getNavCache(source);
   if (!cache) return null;
 
   // Optionally validate that filters/sort match
@@ -100,11 +107,11 @@ export function lookupInCache(
 /**
  * Check if we're at a cache boundary (need server query for prev/next)
  */
-export function isAtCacheBoundary(objectId: string): {
+export function isAtCacheBoundary(objectId: string, source: string = 'live'): {
   atStart: boolean;
   atEnd: boolean;
 } {
-  const cache = getNavCache();
+  const cache = getNavCache(source);
   if (!cache) return { atStart: false, atEnd: false };
 
   const idx = cache.ids.indexOf(objectId);
@@ -119,11 +126,11 @@ export function isAtCacheBoundary(objectId: string): {
 /**
  * Clear navigation cache
  */
-export function clearNavCache(): void {
+export function clearNavCache(source: string = 'live'): void {
   if (typeof window === 'undefined') return;
 
   try {
-    sessionStorage.removeItem(CACHE_KEY);
+    sessionStorage.removeItem(keyOf(source));
   } catch (error) {
     console.warn('Failed to clear navigation cache:', error);
   }

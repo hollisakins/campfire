@@ -4,8 +4,8 @@
 -- Catalog Read Model, phase 0. Reconciliation leaves an orphan behind when it
 -- regroups an object's targets and marks it is_active = false. The catalog
 -- RPCs always filtered those out themselves, but select_objects_by_access did
--- not, so a direct read of the table (PostgREST, the object page's cat_objects
--- lookup, the derived tables' policy chains) still showed them to every
+-- not, so a direct read of the table (PostgREST, the object page's lookup,
+-- the derived tables' policy chains) still showed them to every
 -- viewer. The policy now carries `is_active OR is_admin()`, as do the policies
 -- that re-derive it inline (catalog_matches, object_list_members, comments,
 -- flag_audit_log) and the verbatim copies inside the two SECURITY DEFINER
@@ -15,7 +15,7 @@
 -- This asserts, with one active and one soft-deleted object in a public
 -- program (both published, both with a cross-match and a line fit), that a
 -- non-admin viewer sees exactly the active one through the table, the
--- cat_objects view, the derived tables, the two helpers called directly, and
+-- derived tables, the two helpers called directly, and
 -- the objects list RPC; that an admin sees both; and that the service-role
 -- RPC path (which gates on explicit arguments) still filters the inactive one.
 --
@@ -105,10 +105,6 @@ BEGIN
   v_ids := ARRAY(SELECT id FROM objects WHERE id IN (v_live, v_gone) ORDER BY 1);
   IF v_ids <> ARRAY[v_live] THEN
     RAISE EXCEPTION 'viewer: objects table must show only the active object, got %', v_ids;
-  END IF;
-  v_ids := ARRAY(SELECT id FROM cat_objects WHERE id IN (v_live, v_gone) ORDER BY 1);
-  IF v_ids <> ARRAY[v_live] THEN
-    RAISE EXCEPTION 'viewer: cat_objects must show only the active object, got %', v_ids;
   END IF;
   -- The derived tables reach the object through their own policy chain.
   v_ids := ARRAY(SELECT DISTINCT p.object_id FROM catalog_matches p WHERE p.object_id IN (v_live, v_gone) ORDER BY 1);

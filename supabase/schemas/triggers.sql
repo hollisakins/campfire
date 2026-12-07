@@ -107,7 +107,7 @@ BEGIN
 
     -- Non-admin users may only touch the inspection set:
     --   redshift_inspected, redshift_quality, last_inspected_at,
-    --   last_inspected_by. version and updated_at are maintained by sibling
+    --   last_inspected_by (stamp_inspector overwrites it and its _uuid). version and updated_at are maintained by sibling
     --   triggers; we explicitly allow them to change so this trigger
     --   doesn't reject writes that went through the legitimate path.
     IF OLD.object_id IS DISTINCT FROM NEW.object_id
@@ -197,6 +197,53 @@ BEGIN
         -- redshift column handles Impossible (quality=1 → NULL) on its own.
         NEW.redshift_inspected := NULL;
         NEW.inspected_used_auto := false;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+-- 4c. stamp_inspector
+--     objects.last_inspected_by is the inspector's NAME (what the catalog, the
+--     sync stream, the exports and a data release show);
+--     last_inspected_by_uuid is the account, kept for joins and never handed
+--     to a reader. Both are owned here, so no writer has to keep them in step:
+--       - a signed-in user changing an inspection field is the inspector,
+--         whatever the request says (a client may still send its own id in
+--         last_inspected_by; it is overwritten);
+--       - a service-role write (imports, the deploy's carry-over of an
+--         inspection to a rebuilt object) names the account, and the name is
+--         looked up unless the writer supplied one.
+DROP FUNCTION IF EXISTS public.stamp_inspector CASCADE;
+
+CREATE OR REPLACE FUNCTION public.stamp_inspector() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND auth.uid() IS NOT NULL THEN
+        IF NEW.redshift_inspected IS DISTINCT FROM OLD.redshift_inspected
+           OR NEW.redshift_quality IS DISTINCT FROM OLD.redshift_quality
+           OR NEW.last_inspected_at IS DISTINCT FROM OLD.last_inspected_at
+           OR NEW.last_inspected_by IS DISTINCT FROM OLD.last_inspected_by
+           OR NEW.last_inspected_by_uuid IS DISTINCT FROM OLD.last_inspected_by_uuid THEN
+            NEW.last_inspected_by_uuid := auth.uid();
+            NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                      FROM user_profiles p WHERE p.user_id = auth.uid());
+        END IF;
+    ELSIF NEW.last_inspected_by_uuid IS NULL THEN
+        IF TG_OP = 'UPDATE' AND OLD.last_inspected_by_uuid IS NOT NULL THEN
+            NEW.last_inspected_by := NULL;
+        END IF;
+    ELSIF TG_OP = 'INSERT' THEN
+        IF NEW.last_inspected_by IS NULL THEN
+            NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                      FROM user_profiles p WHERE p.user_id = NEW.last_inspected_by_uuid);
+        END IF;
+    ELSIF NEW.last_inspected_by_uuid IS DISTINCT FROM OLD.last_inspected_by_uuid
+          AND NEW.last_inspected_by IS NOT DISTINCT FROM OLD.last_inspected_by THEN
+        NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                  FROM user_profiles p WHERE p.user_id = NEW.last_inspected_by_uuid);
     END IF;
     RETURN NEW;
 END;
@@ -529,6 +576,10 @@ $$;
 
 -- 6. log_list_membership_change
 --    Logs additions and removals from object lists into list_audit_log.
+--    The acting user is auth.uid() for a session. list_members_edit (the API
+--    path) runs as the service role, where auth.uid() is NULL, and names the
+--    user in campfire.list_actor for its transaction instead. A session's own
+--    identity always wins, so the setting cannot reattribute a portal edit.
 DROP FUNCTION IF EXISTS public.log_list_membership_change CASCADE;
 
 CREATE OR REPLACE FUNCTION public.log_list_membership_change() RETURNS trigger
@@ -536,15 +587,18 @@ LANGUAGE plpgsql SECURITY DEFINER
 AS $$
 DECLARE
     v_object_id integer;
+    v_user_id uuid := COALESCE(
+        auth.uid(),
+        NULLIF(current_setting('campfire.list_actor', true), '')::uuid);
 BEGIN
     IF TG_OP = 'INSERT' THEN
         v_object_id := NEW.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (NEW.list_id, NEW.object_id, auth.uid(), 'add', NEW.ra, NEW.dec);
+        VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
     ELSIF TG_OP = 'DELETE' THEN
         v_object_id := OLD.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (OLD.list_id, OLD.object_id, auth.uid(), 'remove', OLD.ra, OLD.dec);
+        VALUES (OLD.list_id, OLD.object_id, v_user_id, 'remove', OLD.ra, OLD.dec);
     END IF;
 
     -- Bump objects.updated_at so incremental sync picks up tag changes
@@ -650,6 +704,11 @@ CREATE TRIGGER pin_redshift_on_signoff_trigger
   BEFORE INSERT OR UPDATE OF redshift_inspected, redshift_quality ON public.objects
   FOR EACH ROW EXECUTE FUNCTION public.pin_redshift_on_signoff();
 
+DROP TRIGGER IF EXISTS stamp_inspector_trigger ON public.objects;
+CREATE TRIGGER stamp_inspector_trigger
+  BEFORE INSERT OR UPDATE ON public.objects
+  FOR EACH ROW EXECUTE FUNCTION public.stamp_inspector();
+
 -- ---------------------------------------------------------------------------
 -- Needs-review
 -- ---------------------------------------------------------------------------
@@ -657,8 +716,12 @@ CREATE TRIGGER pin_redshift_on_signoff_trigger
 -- last_inspected_at: the inspect route, "mark as reviewed", admin SQL) record
 -- the published member spectrum ids the inspector saw and clear the badge.
 -- The database computes the set so no client can write a stale one; the
--- column is not in enforce_object_user_update_scope's list, and the trigger
--- is SECURITY DEFINER so a mixed-program object's members are all seen.
+-- column is not in enforce_object_user_update_scope's list. The trigger is
+-- SECURITY DEFINER (it writes a column the user may not), so it narrows the
+-- members itself to the programs the signing-off user can access: the set is
+-- what that inspector could see, never a proprietary spectrum they could not.
+-- A sign-off that leaves members out leaves the object badged for review
+-- (recompute_needs_review compares the set with the published members).
 DROP FUNCTION IF EXISTS public.stamp_reviewed_spectra CASCADE;
 
 CREATE OR REPLACE FUNCTION public.stamp_reviewed_spectra() RETURNS trigger
@@ -674,6 +737,10 @@ BEGIN
             JOIN spectra s ON s.target_id = t.target_id
             WHERE t.object_id = NEW.id
               AND s.deploy_status = 'published'
+              -- only what the signing-off user could see: the function runs
+              -- as its owner, so the member read is not narrowed by RLS. A
+              -- sign-off with no user (service role) stamps every member.
+              AND (auth.uid() IS NULL OR s.program_slug = ANY (public.accessible_program_slugs()))
         ), '{}'::integer[]);
         NEW.needs_review := false;
     END IF;

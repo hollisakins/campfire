@@ -1,5 +1,7 @@
 'use client';
 
+import { useCatalogSource } from '@/lib/sources/client';
+import { sourceUrl } from '@/lib/sources/source';
 import { useQuery } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/fetch-json';
 import type { NearbyShuttersResponse } from '@/app/api/shutters/route';
@@ -25,12 +27,17 @@ export function useNearbyShuttersQuery(params: {
 }) {
   const { field, ra, dec, fov, version, enabled = true } = params;
   const ready = field !== undefined && ra !== undefined && dec !== undefined;
+  // A release draws its own shutters; a snapshot holds none and draws the
+  // live overlay, like the live catalog.
+  const source = useCatalogSource();
+  const own = source.kind === 'release';
+  const url = (livePath: string) => (own ? sourceUrl(source, livePath) : livePath);
   return useQuery<NearbyShuttersResponse>({
-    queryKey: ['nearbyShutters', field, ra, dec, fov, version ?? ''],
+    queryKey: ['nearbyShutters', field, ra, dec, fov, version ?? '', own ? source.key : 'live'],
     queryFn: ({ signal }) =>
       fetchJson<NearbyShuttersResponse>(
-        `/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field!)}&fov=${fov}`
-          + (version ? `&v=${encodeURIComponent(version)}` : ''),
+        url(`/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field!)}&fov=${fov}`
+          + (version ? `&v=${encodeURIComponent(version)}` : '')),
         { signal },
       ),
     enabled: enabled && ready,

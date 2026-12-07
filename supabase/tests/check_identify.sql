@@ -46,9 +46,12 @@ BEGIN
    WHERE m.tag = 'DR-seed' AND m.spectrum_id = sname AND m.product_type = 'nirspec_spec' LIMIT 1;
   IF mkey IS NULL THEN RAISE EXCEPTION 'seed: DR-seed has no manifest row for %', sname; END IF;
   SELECT m.storage_key, m.content_hash INTO mos_key, mos_hash
-    FROM dr_manifest m WHERE m.tag = 'DR-seed' AND m.program_slug IS NULL AND m.product_type = 'nircam_mosaic'
+    FROM dr_manifest m
+   -- (a release has one scope: mosaics are members of their field's release)
+   WHERE m.tag IN (SELECT r.tag FROM dr_releases r WHERE r.scope = 'imaging' AND r.state = 'published')
+     AND m.program_slug IS NULL AND m.product_type = 'nircam_mosaic'
      AND m.content_hash ~ '^sha256:[0-9a-f]{64}$' LIMIT 1;
-  IF mos_key IS NULL THEN RAISE EXCEPTION 'seed: DR-seed has no mosaic manifest row with a hash'; END IF;
+  IF mos_key IS NULL THEN RAISE EXCEPTION 'seed: no field release has a mosaic manifest row with a hash'; END IF;
 
   -- ------------------------------------------------------------------ 1.
   got := identify_files(jsonb_build_array(jsonb_build_object('sha256', fhash, 'science_hash', shash)), ARRAY[prog], false);
@@ -99,6 +102,13 @@ BEGIN
     RAISE EXCEPTION '3: the stamped bytes identify the member, got %', r;
   END IF;
   IF jsonb_array_length(r->'live') <> 0 THEN RAISE EXCEPTION '3: stamped bytes are no live file'; END IF;
+  -- a mosaic is served gzipped: the bytes a reader downloads hash to the
+  -- member's delivered_hash, not to its content_hash (the image inside)
+  UPDATE dr_manifest SET delivered_hash = 'sha256:' || repeat('d', 64) WHERE storage_key = mos_key;
+  r := identify_files(jsonb_build_array(jsonb_build_object('sha256', 'sha256:' || repeat('d', 64))), ARRAY[]::text[], false)->0;
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'releases') x WHERE x->>'match' = 'file' AND x->>'storage_key' = mos_key) THEN
+    RAISE EXCEPTION '3: the bytes as delivered identify a gzipped mosaic, got %', r;
+  END IF;
   -- the live spectrum re-reduced since the freeze
   UPDATE spectra SET science_hash = 'sha256:' || repeat('b', 64), file_hash = 'sha256:' || repeat('c', 64) WHERE id = sid;
   -- a redeploy rewrites the registry row in place with it

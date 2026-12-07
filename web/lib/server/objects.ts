@@ -2,7 +2,6 @@ import 'server-only';
 
 import { cache } from 'react';
 import { unstable_rethrow } from 'next/navigation';
-import { requestDrTag } from '@/lib/dr/server';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -70,7 +69,7 @@ const loadObjectRow = cache(async (objectId: string): Promise<ObjectRowResult> =
   // and the object row in parallel.
   const [accessibleSlugs, { data: row, error }] = await Promise.all([
     getAccessContext(user.id).then(a => a.accessibleSlugs),
-    supabase.from('cat_objects').select('*').eq('object_id', objectId).single(),
+    supabase.from('objects').select('*').eq('object_id', objectId).single(),
   ]);
 
   if (error || !row) {
@@ -134,12 +133,10 @@ export async function loadObjectHeader(objectId: string): Promise<{
     // → wire → RSC payload for every spectrum, and nothing on this page
     // renders them (#500).
     const { supabase } = await getRequestIdentity();
-    // cat_targets / cat_spectra: the live tables, or the release's frozen
-    // rows while one is browsed (P6c-1). Views carry no FK metadata for
-    // PostgREST's embedding, so the two reads are explicit: members, then
-    // their spectra and program names in parallel.
+    // Two explicit reads: members, then their spectra and program names in
+    // parallel.
     const { data: memberRows, error: membersError } = await supabase
-      .from('cat_targets')
+      .from('targets')
       .select('*')
       .eq('object_id', row.id)
       .in('program_slug', accessibleSlugs);
@@ -151,7 +148,7 @@ export async function loadObjectHeader(objectId: string): Promise<{
       targetIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase
-            .from('cat_spectra')
+            .from('spectra')
             .select('id, spectrum_id, target_id, grating, filter, fits_path, cfpipe_version, signal_to_noise, exposure_time, created_at, updated_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status')
             .in('target_id', targetIds),
       slugs.length === 0
@@ -231,7 +228,7 @@ export async function loadObjectPhotometry(objectDbId: number): Promise<ObjectPh
   try {
     const { supabase } = await getRequestIdentity();
     const { data, error } = await supabase
-      .from('cat_catalog_matches')
+      .from('catalog_matches')
       .select('id, catalog_name, catalog_id, match_distance_arcsec, photo_z, photo_z_err_lo, photo_z_err_hi, has_pz')
       .eq('object_id', objectDbId)
       .order('updated_at', { ascending: false })
@@ -242,10 +239,10 @@ export async function loadObjectPhotometry(objectDbId: number): Promise<ObjectPh
       return null;
     }
     if (!data) return null;
-    // The bands are rows of cat_photometry since Catalog Read Model phase 2c
+    // The bands are rows of `photometry` since Catalog Read Model phase 2c
     // (the match's jsonb blob is gone); the SED keeps its {flux_unit, bands} shape.
     const bandsRes = await supabase
-      .from('cat_photometry')
+      .from('photometry')
       .select('band, flux, flux_err, wav, wav_min, wav_max')
       .eq('match_id', data.id);
     if (bandsRes.error) {
@@ -316,9 +313,6 @@ export async function loadObjectMetadata(objectId: string): Promise<ObjectMetada
       return { object_id: r.row.object_id, redshift: r.row.redshift, field: r.row.field };
     }
 
-    // Under a release there is no live fallback: a frozen row the viewer
-    // cannot see is simply not there (P6c-1).
-    if (await requestDrTag()) return null;
     const supabase = createServiceClient();
     const { data, error } = await supabase
       .from('objects')

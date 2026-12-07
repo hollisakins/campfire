@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import type { ReleaseFieldPayload } from '@/lib/server/sources/imaging';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { DrLink, useDrTag } from '@/lib/dr/client';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { NircamTable } from '@/components/nircam/NircamTable';
@@ -14,6 +15,11 @@ import {
 import { CurlScriptGenerator } from '@/components/nircam/CurlScriptGenerator';
 import { FieldSelectorDropdown } from '@/components/nircam/FieldSelectorDropdown';
 import { ExpmapBrowser } from '@/components/nircam/ExpmapBrowser';
+import { FieldLiveChanges, FieldReleaseNote } from '@/components/nircam/FieldReleases';
+import { fetchJson } from '@/lib/fetch-json';
+import { releaseLabel, releaseReadable } from '@/lib/dr-releases';
+import { drPagesMode } from '@/lib/dr-pages';
+import type { FieldReleasesResponse } from '@/app/api/nircam/releases/route';
 import {
   getNircamImages,
   getNircamExpmaps,
@@ -24,7 +30,13 @@ import {
 } from '@/lib/actions/nircam';
 import { getFitsglDatasets } from '@/lib/actions/map';
 import { expmapPlotKey } from '@/lib/nircam-product-keys';
-import type { NircamFieldCard, NircamFieldSummary, NircamProductRow } from '@/lib/types';
+import type {
+  NircamFieldCard,
+  NircamFieldSummary,
+  NircamProductRow,
+  NircamImage,
+  NircamExpmap,
+} from '@/lib/types';
 import { compareFilters, imagingInstrumentLabel, imagingTelescope, sortImagingInstruments } from '@/lib/imaging-instruments';
 import { LogIn, Loader2, ImageIcon, ExternalLink, Scissors } from 'lucide-react';
 import { useAuth } from '@/lib/contexts/AuthContext';
@@ -99,16 +111,60 @@ const scaleSort = (a: string, b: string): number => {
   return am - bm;
 };
 
-interface NircamFieldPageContentProps {
-  field: string;
+/** The products table's rows: the mosaics, and the exposure maps folded in. */
+function productRows(images: NircamImage[], expmaps: NircamExpmap[]): NircamProductRow[] {
+  // Merge mosaics + expmaps into the single products list. Expmaps ride as
+  // a synthetic 'exp' extension with no tile axis; their scale is the
+  // field's expmap grid (one shared WCS across every filter), not a
+  // per-product axis like a mosaic's. Each mosaic tile also carries its own
+  // full-resolution 'exp' extension (_exp.fits: EXPTIME + NEXP), so 'exp'
+  // spans both scales: per tile at the mosaic scale, field-wide coarse.
+  const mosaicRows: NircamProductRow[] = images.map(
+    (img) => ({
+      kind: 'mosaic',
+      instrument: img.instrument ?? 'nircam',
+      field: img.field,
+      filter: img.filter,
+      tile: img.tile,
+      pixel_scale: img.pixel_scale,
+      extension: img.extension,
+      epoch: img.epoch ?? '',
+      file_path: img.file_path,
+      file_size: img.file_size,
+      file_size_stored: img.file_size_stored,
+    }),
+  );
+  const expmapRows: NircamProductRow[] = expmaps.map(
+    (e) => ({
+      kind: 'expmap',
+      instrument: e.instrument,
+      field: e.field,
+      filter: e.filter,
+      tile: null,
+      pixel_scale: e.pixel_scale,
+      extension: 'exp',
+      file_path: e.storage_key,
+      file_size: e.file_size,
+    }),
+  );
+  return [...mosaicRows, ...expmapRows];
 }
 
-export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
+interface NircamFieldPageContentProps {
+  field: string;
+  /** A release read at its own address (/releases/<tag>/browse): everything
+   *  the page shows, loaded by the server from the release's own rows. The
+   *  page is then the release's, for anyone who may read it. */
+  release?: ReleaseFieldPayload;
+}
+
+export function NircamFieldPageContent({ field, release }: NircamFieldPageContentProps) {
   const { user, loading: authLoading } = useAuth();
-  // Release browsing: the summary and the mosaic list come from the frozen
-  // rows; images, exposure maps and downloads are the release's archived
-  // copies (P6c-2); the map bridge, cutouts and the download script are live-only.
-  const drTag = useDrTag();
+  // A release's view (`release`, loaded by the server from the release's own
+  // rows): the summary, the mosaic list, images, exposure maps and downloads
+  // are the release's; the map bridge, cutouts and the download script are
+  // live-only.
+  const drTag = release?.tag ?? null;
   const readOnly = drTag !== null;
 
   const [summary, setSummary] = useState<NircamFieldSummary | null>(null);
@@ -120,11 +176,48 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     thumbnails: {},
     quicklooks: {},
   });
+  // The field's releases and, for the one shown (the browsed release, else
+  // the newest), the release each file last changed in. A live route: the
+  // release is named by `tag`, never by the browsing parameter.
+  const releasesQuery = useQuery<FieldReleasesResponse>({
+    queryKey: ['nircam-field-releases', field, drTag],
+    enabled: !!user,
+    staleTime: 60_000,
+    // The selector and the note stay up while a version switch refetches.
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      fetchJson<FieldReleasesResponse>(
+        `/api/nircam/releases?field=${encodeURIComponent(field)}${drTag ? `&tag=${encodeURIComponent(drTag)}` : ''}`,
+        { signal },
+      ),
+  });
+  const releases = useMemo(() => releasesQuery.data?.releases ?? [], [releasesQuery.data]);
+  const browsed = useMemo(
+    () => (drTag
+      ? releases.find((r) => r.tag === drTag) ?? (release ? { ...release.release, doi: null, files: null } : null)
+      : null),
+    [drTag, releases, release],
+  );
+  const scriptRelease = useMemo(
+    () =>
+      drTag && browsed
+        ? {
+            tag: drTag,
+            version: browsed.version_label,
+            label: releaseLabel({ tag: drTag, scope: 'imaging', field, version_label: browsed.version_label }, 'list'),
+          }
+        : null,
+    [drTag, browsed, field],
+  );
+
   const [viewableFilters, setViewableFilters] = useState<Set<string>>(new Set());
   const [hasCutouts, setHasCutouts] = useState(false);
   const [filters, setFilters] = useState<NircamFilterOptions>(DEFAULT_NIRCAM_FILTERS);
   const [selectedProducts, setSelectedProducts] = useState<NircamProductRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // A version switch reloads the same field: the page stays up, dimmed.
+  const [switching, setSwitching] = useState(false);
+  const loadedField = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Field-scoped fetch. The dropdown switches fields on the SAME mounted
@@ -132,13 +225,28 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   // stale response: a slower field-A reply resolving after field-B must not
   // overwrite B's rendered state (claude-review on #379).
   useEffect(() => {
+    // a release at its own address arrives loaded
+    if (release) {
+      loadedField.current = field;
+      setSummary(release.summary);
+      setFieldImages(release.fieldImages);
+      setProducts(productRows(release.images, release.expmaps));
+      setError(null);
+      setLoading(false);
+      return;
+    }
     if (authLoading) return;
     let stale = false;
 
     const fetchData = async () => {
-      setLoading(true);
+      const sameField = loadedField.current === field;
+      if (sameField) {
+        setSwitching(true);
+      } else {
+        setLoading(true);
+        setFilters(DEFAULT_NIRCAM_FILTERS);
+      }
       setError(null);
-      setFilters(DEFAULT_NIRCAM_FILTERS);
 
       try {
       const [summaryRes, imagesRes, expmapsRes, imagesUrlsRes, fieldsRes, fitsglDatasets] =
@@ -151,6 +259,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
           readOnly ? Promise.resolve([]) : getFitsglDatasets(field).catch(() => []),
         ]);
       if (stale) return;
+      loadedField.current = field;
 
       if (summaryRes.error) {
         setError(summaryRes.error);
@@ -159,41 +268,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       setAllFields(fieldsRes.error ? [] : fieldsRes.fields);
       setFieldImages(imagesUrlsRes);
 
-      // Merge mosaics + expmaps into the single products list. Expmaps ride as
-      // a synthetic 'exp' extension with no tile axis; their scale is the
-      // field's expmap grid (one shared WCS across every filter), not a
-      // per-product axis like a mosaic's. Each mosaic tile also carries its own
-      // full-resolution 'exp' extension (_exp.fits: EXPTIME + NEXP), so 'exp'
-      // spans both scales: per tile at the mosaic scale, field-wide coarse.
-      const mosaicRows: NircamProductRow[] = (imagesRes.error ? [] : imagesRes.images).map(
-        (img) => ({
-          kind: 'mosaic',
-          instrument: img.instrument ?? 'nircam',
-          field: img.field,
-          filter: img.filter,
-          tile: img.tile,
-          pixel_scale: img.pixel_scale,
-          extension: img.extension,
-          epoch: img.epoch ?? '',
-          file_path: img.file_path,
-          file_size: img.file_size,
-          file_size_stored: img.file_size_stored,
-        }),
-      );
-      const expmapRows: NircamProductRow[] = (expmapsRes.error ? [] : expmapsRes.expmaps).map(
-        (e) => ({
-          kind: 'expmap',
-          instrument: e.instrument,
-          field: e.field,
-          filter: e.filter,
-          tile: null,
-          pixel_scale: e.pixel_scale,
-          extension: 'exp',
-          file_path: e.storage_key,
-          file_size: e.file_size,
-        }),
-      );
-      setProducts([...mosaicRows, ...expmapRows]);
+      setProducts(productRows(imagesRes.error ? [] : imagesRes.images, expmapsRes.error ? [] : expmapsRes.expmaps));
       if (imagesRes.error) setError(imagesRes.error);
 
       // Filters covered by a FitsGL dataset enable the per-row map View; a
@@ -209,7 +284,10 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
         setError('Failed to fetch data');
         console.error(err);
       } finally {
-        if (!stale) setLoading(false);
+        if (!stale) {
+          setLoading(false);
+          setSwitching(false);
+        }
       }
     };
 
@@ -217,7 +295,9 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     return () => {
       stale = true;
     };
-  }, [authLoading, field, user, readOnly]);
+    // drTag: switching between two releases of one field keeps `readOnly`
+    // true, and the rows, previews and downloadable set are the release's.
+  }, [authLoading, field, user, readOnly, drTag, release]);
 
   const handleSelectionChange = useCallback((selected: NircamProductRow[]) => {
     setSelectedProducts(selected);
@@ -249,14 +329,22 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
     [selectedProducts],
   );
 
+  // Under a release only the files it holds archived can be downloaded.
+  const releaseSelection = useMemo(() => {
+    const held = fieldImages.downloadable;
+    if (!held) return selectedProducts;
+    const set = new Set(held);
+    return selectedProducts.filter((p) => set.has(p.file_path));
+  }, [selectedProducts, fieldImages.downloadable]);
+
   // Show login prompt if not authenticated
-  if (!authLoading && !user) {
+  if (!release && !authLoading && !user) {
     return (
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs
           items={[
             { label: 'CAMPFIRE', href: '/' },
-            { label: 'Imaging', href: readOnly ? `/imaging?dr=${encodeURIComponent(drTag as string)}` : '/imaging' },
+            { label: 'Imaging', href: '/imaging' },   // the field list is always live
             { label: field.toUpperCase() },
           ]}
           className="mb-6"
@@ -309,9 +397,7 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
       label: f.toUpperCase(),
       group: single ? undefined : imagingInstrumentLabel(inst),
     })));
-  // Under a release the panel shows only when the release holds a plot.
-  const showExpmaps = expmapTabs.length > 0
-    && (!readOnly || Object.keys(fieldImages.expmapPlots).length > 0);
+  const showExpmaps = expmapTabs.length > 0;
   // Sky coverage per instrument (each has its own exposures and footprint).
   const coverageRows: [string, React.ReactNode][] = summary
     ? instruments.map((inst): [string, React.ReactNode] => [
@@ -345,18 +431,27 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
   return (
     <div className="container mx-auto px-4 py-8">
       <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'Imaging', href: readOnly ? `/imaging?dr=${encodeURIComponent(drTag as string)}` : '/imaging' },
-          { label: displayName },
-        ]}
+        items={release
+          ? [
+              { label: 'CAMPFIRE', href: '/' },
+              { label: 'Releases', href: '/releases' },
+              { label: release.tag, href: `/releases/${encodeURIComponent(release.tag)}` },
+              { label: displayName },
+            ]
+          : [
+              { label: 'CAMPFIRE', href: '/' },
+              { label: 'Imaging', href: '/imaging' },   // the field list is always live
+              { label: displayName },
+            ]}
         className="mb-6"
       />
 
       {/* Field selector — top-left, above the field header */}
-      <div className="mb-4">
-        <FieldSelectorDropdown fields={allFields} current={field} />
-      </div>
+      {!release && (
+        <div className="mb-4">
+          <FieldSelectorDropdown fields={allFields} current={field} />
+        </div>
+      )}
 
       {/* Loading State */}
       {loading && (
@@ -380,17 +475,17 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
           <p className="text-text-secondary">
             No imaging data available for “{field}”.
           </p>
-          <DrLink
+          <Link
             href="/imaging"
             className="inline-block mt-3 text-sm text-primary hover:text-primary-hover hover:underline"
           >
             ← All fields
-          </DrLink>
+          </Link>
         </div>
       )}
 
       {!loading && summary && (
-        <>
+        <div aria-busy={switching} className={`transition-opacity ${switching ? 'opacity-60' : ''}`}>
           {/* Field header + map bridge */}
           <div className="flex items-start gap-4 flex-wrap mb-6">
             <h1 className="text-2xl font-bold text-text-primary">
@@ -422,6 +517,18 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
               </div>
             )}
           </div>
+
+          {browsed && <FieldReleaseNote release={browsed} />}
+          {!readOnly && (
+            <FieldLiveChanges
+              changes={releasesQuery.data?.liveChanges ?? []}
+              since={
+                drPagesMode() !== 'off'
+                  ? releases.find((r) => releaseReadable(r.state))?.version_label ?? null
+                  : null
+              }
+            />
+          )}
 
           {/* Field overview: metadata + exposure-map browser */}
           <div className="bg-card border border-border rounded-xl p-5 mb-7">
@@ -484,6 +591,22 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                         ? [['Last reduced', summary.last_updated.slice(0, 10)]]
                         : []),
                       ...provenanceRows,
+                      // The catalog(s) the field's mosaics were aligned to
+                      ...((fieldImages.alignCatalogs?.length ?? 0) > 0
+                        ? [[
+                            'Astrometric reference',
+                            <span key="astrom" className="font-mono text-xs break-all">
+                              {fieldImages.alignCatalogs!.map((c, n) => (
+                                <React.Fragment key={`${c.name}-${n}`}>
+                                  {n > 0 && ' · '}
+                                  <a href={c.url} className="hover:text-primary hover:underline">
+                                    {c.name}
+                                  </a>
+                                </React.Fragment>
+                              ))}
+                            </span>,
+                          ]]
+                        : []),
                     ] as [string, React.ReactNode][]
                   ).map(([k, v], i, arr) => (
                     <div
@@ -499,6 +622,9 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
                 </div>
               </div>
 
+              {/* There whenever the field has a filter, on live and under a
+                  release: with no preview it says so, and the layout keeps
+                  its two columns. */}
               {showExpmaps && (
                 <ExpmapBrowser
                   tabs={expmapTabs}
@@ -535,10 +661,18 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             </span>
           </div>
 
-          {!readOnly && (
+          {!readOnly ? (
             <div className="mb-4">
               <CurlScriptGenerator selectedImages={selectedProducts} />
             </div>
+          ) : (
+            // A release's script fetches its archived files under their
+            // versioned names; only files the release holds archived.
+            scriptRelease && (
+              <div className="mb-4">
+                <CurlScriptGenerator selectedImages={releaseSelection} release={scriptRelease} publicUrls={release?.downloads} />
+              </div>
+            )
           )}
 
           {products.length === 0 ? (
@@ -550,14 +684,18 @@ export function NircamFieldPageContent({ field }: NircamFieldPageContentProps) {
             <NircamTable
               products={products}
               downloadable={fieldImages.downloadable ?? null}
+              downloads={release?.downloads}
+              changedIn={readOnly ? releasesQuery.data?.changedIn ?? null : null}
+              version={browsed?.version_label ?? null}
               filters={filters}
               thumbnails={fieldImages.thumbnails}
               quicklooks={fieldImages.quicklooks}
+              manifests={fieldImages.manifests}
               viewableFilters={viewableFilters}
               onSelectionChange={handleSelectionChange}
             />
           )}
-        </>
+        </div>
       )}
     </div>
   );

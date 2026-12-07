@@ -17,6 +17,13 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- Tag objects from Python and the command line: `cf.tag_objects(tag, objects)`,
+  `cf.untag_objects(tag, objects)` and `campfire tag add|remove SLUG ID...`
+  (`--from-file` for a list of ids). Only tags you created can be edited this
+  way; shared and community tags are still edited in the portal, where tags
+  are also created. The local catalog follows the edit at once. Requires the
+  portal release that adds `POST /api/v1/lists/members`; against an older
+  server the call says so.
 - `campfire deploy --obs ... --dry-run` no longer builds the spectrum JSON and
   redshift-fit sidecars only to delete them: it lists how many the deploy will
   build, without sizes, and compares only the files on disk with the cloud. A
@@ -50,6 +57,32 @@ pip install campfire-jwst==X.Y.Z
 - MIRI exposure maps and the field layout plot (`cfpipe miri expmap`) deploy
   with the field: `expmaps` is a MIRI product of `campfire deploy --field`,
   `push im` and `pull im`, and the deploy records MIRI's sky coverage.
+
+- `campfire deploy --field F --changelog "..."` records what changed in a
+  deploy; without it, a deploy that changes mosaics asks (`--no-changelog`
+  skips). The entry is one instrument's: one `--changelog` over several
+  instruments is recorded on each instrument the run changes. The field page
+  lists the entries since the field's latest release, and the next release's
+  notes start from them.
+- A field deploy uploads each mosaic's manifest (what it was built from) and
+  the alignment catalog the mosaics used, for every imaging instrument.
+  `campfire pull im` fetches them with the mosaics; `--tile` narrows the
+  manifests and keeps the alignment catalog. `campfire sync` does not mirror
+  them.
+- Data releases: a release is one scope, the NIRSpec catalog or one imaging
+  field with every instrument that has published mosaics; `campfire dr release`
+  runs the freeze, the byte pass, the export, the page draft and the bundle in
+  one command. A published release is its public data, readable with no
+  account: tables as ECSV and FITS, a file list with checksums, and a
+  curl-only download script in the bundle. A spectroscopy release also gets a
+  database schema of its own (`campfire dr index`) and a snapshot for members
+  (`campfire dr snapshot`), and a `pointings` table: each MSA pointing of its
+  observations, with the outline of the quadrants on the sky. For a field, `dr release --field F` takes the field
+  name alone, names any instrument left out for having drafts only, and refuses
+  while a published mosaic has no manifest that lists its inputs (re-combine
+  the field first). The comparison with the field's previous release is per
+  instrument ("NIRCam: unchanged"), and the release records which instruments
+  changed.
 
 ## Before tags (0.5.0 – 0.8.0)
 

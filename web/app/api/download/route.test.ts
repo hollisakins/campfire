@@ -1,13 +1,9 @@
-// GET/POST /api/download under a data release (P6c-2): the archived copy
-// of a member, a 404 for a member the release has not archived, and never
-// the live key.
+// GET/POST /api/download: the live file of a spectrum the caller can read
+// (the `spectra` row, under RLS), and nothing for one they cannot.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 vi.mock('server-only', () => ({}));
-
-let drTag: string | null = null;
-vi.mock('@/lib/dr/server', () => ({ requestDrTag: async () => drTag }));
 
 const rows: Record<string, { id: number; target_id: string; fits_path: string }> = {
   'spectra/obs/t1_prism_spec.fits': { id: 1, target_id: 't1', fits_path: 'spectra/obs/t1_prism_spec.fits' },
@@ -15,7 +11,7 @@ const rows: Record<string, { id: number; target_id: string; fits_path: string }>
 };
 const supabase = {
   from: (table: string) => {
-    if (table !== 'cat_spectra') throw new Error(`unexpected table ${table}`);
+    if (table !== 'spectra') throw new Error(`unexpected table ${table}`);
     let keys: string[] = [];
     const chain = {
       select: () => chain,
@@ -38,14 +34,6 @@ vi.mock('@/lib/r2', () => ({
   generateDownloadUrls: async (keys: string[]) => Promise.all(keys.map((k) => liveSigned(k))),
 }));
 
-let archived: Record<string, string> = {};
-vi.mock('@/lib/server/dr-files', () => ({
-  resolveReleaseMembers: async (_sb: unknown, _tag: string, keys: string[]) =>
-    new Map(keys.map((k) => [k, archived[k] ? { archiveKey: archived[k] } : null])),
-  releaseDownloadUrls: async (byKey: Map<string, { archiveKey: string } | null>) =>
-    new Map([...byKey].map(([k, m]) => [k, m ? `https://osn.example/${m.archiveKey}?sig=1` : null])),
-}));
-
 const tracked: unknown[] = [];
 vi.mock('@/lib/actions/download-tracking', () => ({
   trackDownload: async (p: unknown) => { tracked.push(p); },
@@ -56,37 +44,30 @@ import { GET, POST } from './route';
 
 const A = 'spectra/obs/t1_prism_spec.fits';
 const B = 'spectra/obs/t2_prism_spec.fits';
-const ARCH_A = `archive/${'a'.repeat(64)}/products/nirspec/obs/t1_prism_spec.fits`;
 
 beforeEach(() => {
-  drTag = null;
-  archived = {};
   liveSigned.mockClear();
   tracked.length = 0;
 });
 
 describe('GET /api/download', () => {
-  it('presigns the live key for the live catalog', async () => {
+  it('presigns the live key of a spectrum the caller can read', async () => {
     const res = await GET(new NextRequest(`http://x/api/download?path=${encodeURIComponent(A)}`));
     expect(res.status).toBe(200);
     expect((await res.json()).url).toBe(`https://live.example/${A}`);
+    expect(tracked).toHaveLength(1);
   });
 
-  it('hands out the archived copy under a release and never the live key', async () => {
-    drTag = 'DR-t';
-    archived[A] = ARCH_A;
-    const res = await GET(new NextRequest(`http://x/api/download?path=${encodeURIComponent(A)}`));
-    expect(res.status).toBe(200);
-    expect((await res.json()).url).toBe(`https://osn.example/${ARCH_A}?sig=1`);
-    expect(liveSigned).not.toHaveBeenCalled();
-  });
-
-  it('answers 404 for a member the release has not archived', async () => {
-    drTag = 'DR-t';
-    const res = await GET(new NextRequest(`http://x/api/download?path=${encodeURIComponent(A)}`));
+  it('answers 404 for a path with no readable spectrum, and presigns nothing', async () => {
+    const res = await GET(new NextRequest('http://x/api/download?path=spectra/obs/none_spec.fits'));
     expect(res.status).toBe(404);
     expect(liveSigned).not.toHaveBeenCalled();
     expect(tracked).toHaveLength(0);
+  });
+
+  it('ignores a `dr` parameter: the file is the live one', async () => {
+    const res = await GET(new NextRequest(`http://x/api/download?path=${encodeURIComponent(A)}&dr=DR-t`));
+    expect((await res.json()).url).toBe(`https://live.example/${A}`);
   });
 });
 
@@ -94,21 +75,17 @@ describe('POST /api/download', () => {
   const post = (paths: string[]) =>
     POST(new NextRequest('http://x/api/download', { method: 'POST', body: JSON.stringify({ paths }), headers: { 'content-type': 'application/json' } }));
 
-  it('returns only the archived members under a release', async () => {
-    drTag = 'DR-t';
-    archived[A] = ARCH_A;
+  it('presigns every requested file the caller can read', async () => {
     const res = await post([A, B]);
     expect(res.status).toBe(200);
     const { urls } = await res.json();
-    expect(Object.keys(urls)).toEqual([A]);
-    expect(urls[A]).toContain(ARCH_A);
-    expect(liveSigned).not.toHaveBeenCalled();
-    expect(tracked[0]).toMatchObject({ fileCount: 1 });
+    expect(urls).toEqual({ [A]: `https://live.example/${A}`, [B]: `https://live.example/${B}` });
+    expect(tracked[0]).toMatchObject({ fileCount: 2 });
   });
 
-  it('is a 404 when the release holds none of the requested members archived', async () => {
-    drTag = 'DR-t';
-    const res = await post([A, B]);
-    expect(res.status).toBe(404);
+  it('is a 403 when any requested file is not readable', async () => {
+    const res = await post([A, 'spectra/obs/none_spec.fits']);
+    expect(res.status).toBe(403);
+    expect(liveSigned).not.toHaveBeenCalled();
   });
 });

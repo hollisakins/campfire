@@ -1,21 +1,22 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { READABLE_RELEASE_STATES, releaseReadable } from '@/lib/dr-releases';
 import { parseImagingComponent } from '@/lib/imaging-instruments';
 
 /**
  * Data-release exports (P4b, python/dr-format-v1.md).
  *
- * A frozen release is exported as one gzip JSONL file per (stream, scope:
- * program slug or field-level component) under `dr/<tag>/exports/` on the
- * private data bucket, recorded in the `dr_exports` ledger. The files are built
+ * A frozen release is exported as one gzip JSONL file per table for the
+ * programs public at its freeze (scope `public`), plus one file list per
+ * field-level component, under `dr/<tag>/exports/` on the private data
+ * bucket, recorded in the `dr_exports` ledger. The files are built
  * by `campfire dr export` (python/campfire/dr_export.py); this module is the
  * reader side: which files a viewer may fetch.
  *
  * Like the sync snapshots, the keys are not layout products: never registered
  * in storage_objects, never presignable through the storage routes; readers
- * get them only through /api/v1/dr/<tag>/files, which hands out the files the
- * caller may read.
+ * get them only through /api/v1/dr/<tag>/files.
  */
 
 /** Bump when the row shapes or the file layout change; recorded on dr_releases. */
@@ -46,12 +47,31 @@ export interface DrReleaseRow {
   frozen_at: string | null;
   published_at: string | null;
   withdrawn_at: string | null;
+  /** When a field release was retired (its mosaics and exposure maps deleted). */
+  retired_at?: string | null;
   doi: string | null;
   notes: string | null;
   known_issues: string | null;
+  /** One scope per release: the NIRSpec catalog, or the imaging of one field
+   * (named in `field`), every instrument of it. Null only on a row that
+   * predates the rule. */
+  scope?: 'nirspec' | 'imaging' | null;
+  field?: string | null;
+  /** The version shown to users ("v1.3"); the tag is the key and is never
+   * parsed back into its parts. */
+  version_label?: string | null;
   /** The release page document (P6b-3), when the row was read with it. */
   page_md?: string | null;
+  /** Who the release is cited as: `[{name}]` in order (null before the list existed). */
+  authors?: unknown;
+  /** When the page or a doc was last edited after publication. */
+  page_updated_at?: string | null;
+  /** The release bundle `{storage_key, sha256, size_bytes, built_at}` (null: not built). */
+  bundle?: unknown;
 }
+
+const RELEASE_COLUMNS =
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors';
 
 /** A field-level component name: an imaging component, one instrument of one
  *  field (`<instrument>/<field>`), or photometry/<field>/<catalog>. */
@@ -72,25 +92,25 @@ export function openComponentScopes(components: unknown): ReadonlySet<string> {
 }
 
 /**
- * Whether a viewer holding `accessible` programs may fetch a (stream, scope)
- * file: program files of any stream within their programs; a field-level
- * component file only on the `manifest` stream, and only when it is one of the
- * release's components (published field deployments are visible to every
- * account, as live).
+ * The partition holding every program that was public when the release was
+ * frozen, one file per table (`dr_export_partitions`). A reserved name: the
+ * export refuses a release with a program slugged like it.
  */
-export function fileVisible(
-  stream: string,
-  scope: string,
-  accessible: ReadonlySet<string>,
-  openComponents: ReadonlySet<string>,
-): boolean {
-  if (stream === 'manifest' && openComponents.has(scope)) return true;
-  return accessible.has(scope);
+export const PUBLIC_SCOPE = 'public';
+
+/**
+ * Whether a (stream, scope) file is one a reader of the release fetches. A
+ * release is public: its files are the `public` file of each table and the
+ * file list of each of its field-level components. The same for every reader.
+ */
+export function fileVisible(stream: string, scope: string, openComponents: ReadonlySet<string>): boolean {
+  if (scope === PUBLIC_SCOPE) return true;
+  return stream === 'manifest' && openComponents.has(scope);
 }
 
-/** Readers see a published release; admins see every state (the shadow run). */
+/** Readers see a published or retired release; admins see every state (the shadow run). */
 export function releaseVisible(release: Pick<DrReleaseRow, 'state'>, isAdmin: boolean): boolean {
-  return isAdmin || release.state === 'published';
+  return isAdmin || releaseReadable(release.state);
 }
 
 /** The `dr_releases` row for a tag, or null. */
@@ -100,9 +120,7 @@ export async function fetchRelease(
 ): Promise<DrReleaseRow | null> {
   const { data, error } = await supabase
     .from('dr_releases')
-    .select(
-      'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues',
-    )
+    .select(RELEASE_COLUMNS)
     .eq('tag', tag)
     .maybeSingle();
   if (error) throw new Error(`dr_releases lookup failed: ${error.message}`);
@@ -119,12 +137,10 @@ export async function fetchVisibleReleases(
 ): Promise<DrReleaseRow[]> {
   let query = supabase
     .from('dr_releases')
-    .select(
-      'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, doi, notes, known_issues',
-    )
+    .select(RELEASE_COLUMNS)
     .order('frozen_at', { ascending: false, nullsFirst: false })
     .order('tag');
-  if (!isAdmin) query = query.eq('state', 'published');
+  if (!isAdmin) query = query.in('state', [...READABLE_RELEASE_STATES]);
   const { data, error } = await query;
   if (error) throw new Error(`dr_releases listing failed: ${error.message}`);
   return ((data as DrReleaseRow[] | null) ?? []).filter((r) => releaseVisible(r, isAdmin));
@@ -146,8 +162,11 @@ export async function fetchLedger(
 }
 
 /**
- * The newest published release (by `published_at`), or null: the `latest_dr`
- * of /api/v1/auth/whoami (P5-3), which the sync tail announces.
+ * The newest published NIRSpec release (by `published_at`), or null: the
+ * `latest_dr` of /api/v1/auth/whoami (P5-3), which the sync tail announces
+ * with a `campfire pull spec --dr` hint. A NIRCam field release is not "the
+ * latest data release" for that purpose: it holds no spectra, and field
+ * releases are discovered on the web.
  */
 export async function fetchLatestPublishedRelease(
   supabase: SupabaseClient,
@@ -156,6 +175,7 @@ export async function fetchLatestPublishedRelease(
     .from('dr_releases')
     .select('tag, doi, published_at')
     .eq('state', 'published')
+    .eq('scope', 'nirspec')
     .order('published_at', { ascending: false, nullsFirst: false })
     .limit(1)
     .maybeSingle();
@@ -167,25 +187,22 @@ export async function fetchLatestPublishedRelease(
 export interface DrProgramRosterEntry {
   is_public: boolean;
   spectra: number;
+  /** The program's name (absent from a database that predates it). */
+  name?: string | null;
   cfpipe_versions: string[];
   crds_contexts: string[];
 }
 
 /**
- * The per-program roster of a release as THIS caller may see it (P5-3,
- * `campfire cite`): every program public at the freeze plus the caller's own
- * among the proprietary ones. Computed by `dr_program_roster` per call and
- * never stored on `dr_releases`, which every account reads whole.
+ * The programs of a release (those public at its freeze), each with its
+ * spectra and pipeline versions: what `campfire cite` lists. The same for
+ * every caller.
  */
 export async function fetchProgramRoster(
   supabase: SupabaseClient,
   tag: string,
-  accessibleSlugs: readonly string[],
 ): Promise<Record<string, DrProgramRosterEntry>> {
-  const { data, error } = await supabase.rpc('dr_program_roster', {
-    p_tag: tag,
-    p_program_slugs: [...accessibleSlugs],
-  });
+  const { data, error } = await supabase.rpc('dr_program_roster', { p_tag: tag });
   if (error) throw new Error(`dr_program_roster failed: ${error.message}`);
   return (data as Record<string, DrProgramRosterEntry> | null) ?? {};
 }

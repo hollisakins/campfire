@@ -20,9 +20,7 @@ import {
   useDatabaseOverviewQuery,
 } from '@/lib/hooks/useProgramsQuery';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
-import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag } from '@/lib/dr/client';
-import { DR_PARAM, withDr } from '@/lib/dr/tag';
+import { useCatalogLinks, useReadOnly, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import {
   isWithinRecency,
   metadataFiltersToURLParams,
@@ -121,20 +119,20 @@ function buildSpectraViewerUrl(filtered: ObservationOverview[]): string {
   if (fields.length) params.set('fields', fields.join(','));
   if (gratings.length) params.set('gratings', gratings.join(','));
   const qs = params.toString();
-  return qs ? `/nirspec?${qs}` : '/nirspec';
+  return qs;
 }
 
 function MetadataPageContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { user, loading: authLoading } = useAuth();
-  const enabled = !authLoading && !!user;
-  // Release browsing (P6c-1): the programs overview is a live matview, so
-  // only the observations tab (a switched RPC) is offered under a release.
-  const drTag = useDrTag();
+  const access = useSourceAccess();
+  const crumbs = useSourceCrumbs();
+  const enabled = access.enabled;
+  // a release or snapshot is a fixed catalog
+  const readOnly = useReadOnly();
 
-  const programsQ = useProgramsOverviewQuery(enabled && !drTag);
+  const programsQ = useProgramsOverviewQuery(enabled);
   const observationsQ = useObservationsOverviewQuery(enabled);
   const overviewQ = useDatabaseOverviewQuery(enabled);
 
@@ -163,19 +161,18 @@ function MetadataPageContent() {
   // Sync filter state to URL.
   useEffect(() => {
     const params = metadataFiltersToURLParams(debouncedFilters);
-    if (drTag) params.set(DR_PARAM, drTag);
     const qs = params.toString();
     const next = qs ? `${pathname}?${qs}` : pathname;
     router.replace(next, { scroll: false });
-  }, [debouncedFilters, pathname, router, drTag]);
+  }, [debouncedFilters, pathname, router]);
 
   const setTab = (tab: MetadataTab) => setFilters((prev) => ({ ...prev, tab }));
 
-  // Recency is relative to now, a live notion; under a release (a fixed
-  // snapshot) it is not offered and a value carried in the URL is ignored.
+  // Recency is relative to now, a live notion; on a release or snapshot it
+  // is not offered and a value carried in the URL is ignored.
   const effectiveFilters = useMemo(
-    () => (drTag && debouncedFilters.recency_days !== null ? { ...debouncedFilters, recency_days: null } : debouncedFilters),
-    [debouncedFilters, drTag]
+    () => (readOnly && debouncedFilters.recency_days !== null ? { ...debouncedFilters, recency_days: null } : debouncedFilters),
+    [debouncedFilters, readOnly]
   );
 
   const filteredPrograms = useMemo(
@@ -189,15 +186,11 @@ function MetadataPageContent() {
   );
 
   // Auth gate
-  if (!authLoading && !user) {
+  if (access.signIn) {
     return (
       <div className="container mx-auto px-4 py-8">
         <Breadcrumbs
-          items={[
-            { label: 'CAMPFIRE', href: '/' },
-            { label: 'NIRSpec', href: withDr('/nirspec', drTag) },
-            { label: 'Metadata' },
-          ]}
+          items={[...crumbs, { label: 'Metadata' }]}
           className="mb-6"
         />
         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -225,11 +218,7 @@ function MetadataPageContent() {
   return (
     <div className="container mx-auto px-4 py-8">
       <Breadcrumbs
-        items={[
-          { label: 'CAMPFIRE', href: '/' },
-          { label: 'NIRSpec', href: withDr('/nirspec', drTag) },
-          { label: 'Metadata' },
-        ]}
+        items={[...crumbs, { label: 'Metadata' }]}
         className="mb-6"
       />
 
@@ -283,13 +272,11 @@ function MetadataPageContent() {
 
       {error && !loading && <ErrorState message={error} className="mb-4" />}
 
-      <Tabs value={drTag ? 'observations' : filters.tab} onValueChange={(v) => setTab(v as MetadataTab)}>
+      <Tabs value={filters.tab} onValueChange={(v) => setTab(v as MetadataTab)}>
         <TabsList className="mb-4">
-          {!drTag && (
-            <TabsTrigger value="programs">
-              Programs ({programs.length.toLocaleString()})
-            </TabsTrigger>
-          )}
+          <TabsTrigger value="programs">
+            Programs ({programs.length.toLocaleString()})
+          </TabsTrigger>
           <TabsTrigger value="observations">
             Observations ({observations.length.toLocaleString()})
           </TabsTrigger>
@@ -335,7 +322,7 @@ function MetadataPageContent() {
 const ObservationsBulkActions: React.FC<{ filtered: ObservationOverview[] }> = ({
   filtered,
 }) => {
-  const drTag = useDrTag();
+  const links = useCatalogLinks();
   const hasPointings = filtered.some((o) => (o.pointings?.length ?? 0) > 0);
   const downloadCsv = () => {
     const rows = flattenPointings(filtered);
@@ -369,7 +356,7 @@ const ObservationsBulkActions: React.FC<{ filtered: ObservationOverview[] }> = (
         DS9
       </button>
       <Link
-        href={withDr(buildSpectraViewerUrl(filtered), drTag)}
+        href={links.list(buildSpectraViewerUrl(filtered))}
         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
         title="View matching spectra"
       >

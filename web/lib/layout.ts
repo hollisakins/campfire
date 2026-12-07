@@ -188,6 +188,17 @@ export function storageKey(productType: string, scope: Scope, filename?: string,
  * 'dr' is the local release tree `dr/<tag>/products/<relpath>` (never a cloud key). */
 export type KeyRoot = 'live' | 'archive' | 'dr';
 export const ARCHIVE_ROOT = 'archive';
+/** The archive's second pool, same key shape: `public/<sha256>/<relpath>` holds
+ * the files of public data releases and is the only prefix served signed out
+ * (mirror of keys.PUBLIC_ROOT). */
+export const PUBLIC_ROOT = 'public';
+export type ArchivePool = typeof ARCHIVE_ROOT | typeof PUBLIC_ROOT;
+
+/** Mirror of keys.archive_pool: the pool an archive key is in, or null. */
+export function archivePool(key: string): ArchivePool | null {
+  const head = key.split('/', 1)[0];
+  return key.includes('/') && (head === ARCHIVE_ROOT || head === PUBLIC_ROOT) ? head : null;
+}
 export const DR_ROOT = 'dr';
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -214,7 +225,10 @@ export function archiveHex(contentHash: string): string {
   if (!SHA256_HEX.test(hex)) throw new LayoutError(`not a sha256 content hash: '${contentHash}'`);
   return hex;
 }
-const DR_TAG = /^DR\d{4}\.\d+$/;
+// The release tag as the database accepts it (dr_enqueue_freeze): a release is
+// named by its scope and version (cosmos-v1.3, nirspec-v1.0); the older
+// DR<year>.<n> form matches too. Mirrors campfire_layout.paths._DR_TAG.
+const DR_TAG = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
 
 export interface ParsedKey {
   productType: string;
@@ -226,6 +240,8 @@ export interface ParsedKey {
   root: KeyRoot;
   /** Archive content hash (64 hex) or the DR tag; null for live. */
   rootId: string | null;
+  /** The pool of an archive key ('archive' or 'public'); absent otherwise. */
+  pool?: ArchivePool;
 }
 
 export function isDrTag(tag: string): boolean {
@@ -310,11 +326,14 @@ export function parseRelpath(relpath: string): ParsedKey {
     const field = seg[2];
     if (seg.length === 4 && seg[3].endsWith('_rgb.png')) return live({ productType: 'nircam_rgb', scope: { field }, filename: seg[3] });
     if (seg.length === 4 && seg[3].endsWith('_layout.png')) return live({ productType: 'nircam_layout', scope: { field }, filename: seg[3] });
+    if (seg.length === 4 && seg[3].startsWith('astrom_cat_')) return live({ productType: 'nircam_align_catalog', scope: { field }, filename: seg[3] });
     if (seg.length === 5) {
       const filt = seg[3];
       const fname = seg[4];
       const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
       if (pt) return live({ productType: pt, scope: { field, filt }, filename: fname });
+      // Before the plain prefix: the manifest is its own product (prefix AND ending; outlier_*_manifest.json is not one).
+      if (fname.startsWith('mosaic') && fname.endsWith('_manifest.json')) return live({ productType: 'nircam_mosaic_manifest', scope: { field, filt }, filename: fname });
       if (fname.startsWith('mosaic')) return live({ productType: 'nircam_mosaic', scope: { field, filt }, filename: plainFilename('nircam_mosaic', fname) });
       // '.png' is the dark web plot; '.fits' is the coverage map.
       if (fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'nircam_expmap_plot' : 'nircam_expmap', scope: { field, filt }, filename: fname });
@@ -324,6 +343,9 @@ export function parseRelpath(relpath: string): ParsedKey {
   if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].endsWith('_layout.png')) {
     return live({ productType: 'miri_layout', scope: { field: seg[2] }, filename: seg[3] });
   }
+  if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].startsWith('astrom_cat_')) {
+    return live({ productType: 'miri_align_catalog', scope: { field: seg[2] }, filename: seg[3] });
+  }
   if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')) {
     // the NIRCam filter-directory dispatch, under the instrument's product names
     const inst = seg[1];
@@ -331,6 +353,7 @@ export function parseRelpath(relpath: string): ParsedKey {
     const fname = seg[4];
     const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
     if (pt) return live({ productType: `${inst}_` + pt.slice('nircam_'.length), scope, filename: fname });
+    if (inst === 'miri' && fname.startsWith('mosaic') && fname.endsWith('_manifest.json')) return live({ productType: 'miri_mosaic_manifest', scope, filename: fname });
     if (fname.startsWith('mosaic')) return live({ productType: `${inst}_mosaic`, scope, filename: plainFilename(`${inst}_mosaic`, fname) });
     if (inst === 'miri' && fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'miri_expmap_plot' : 'miri_expmap', scope, filename: fname });
     if (fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
@@ -377,17 +400,18 @@ export function parseKey(key: string, opts?: { bucket?: Bucket }): ParsedKey {
   // Content-addressed archive: archive/<sha256 hex>/<relpath> (P1). The relpath
   // is the product's live relpath; the root rides on the result and every
   // rebuild goes through keyForParsed.
-  if (key.startsWith(`${ARCHIVE_ROOT}/`)) {
+  const pool = archivePool(key);
+  if (pool) {
     const seg = key.split('/');
     if (seg.length < 3 || !SHA256_HEX.test(seg[1])) {
-      throw new LayoutError(`unrecognized storage key '${key}' (archive/<sha256>/<relpath> expected)`);
+      throw new LayoutError(`unrecognized storage key '${key}' (${pool}/<sha256>/<relpath> expected)`);
     }
     const inner = parseRelpath(seg.slice(2).join('/'));
     if (inner.root !== 'live') throw new LayoutError(`unrecognized storage key '${key}' (nested roots)`);
     if (!isArchivable(inner.productType)) {
       throw new LayoutError(`unrecognized storage key '${key}' ('${inner.productType}' is not archivable)`);
     }
-    return { ...inner, root: 'archive', rootId: seg[1] };
+    return { ...inner, root: 'archive', rootId: seg[1], pool };
   }
   // Canonical 'data/' key: relpath (mirrored products) or 'data/' + legacy-form
   // prefix (key-only products like photometry, with no local relpath to mirror).
@@ -466,7 +490,9 @@ export function toCanonicalKey(key: string, opts?: { bucket?: Bucket }): string 
 /** Archive key for one object: `archive/<sha256 hex>/<relpath>` (mirror of
  * keys.archive_key). Only mirrored cloud products (NIRSpec finals and sidecars,
  * NIRCam mosaics) can be archived. */
-export function archiveKey(productType: string, scope: Scope, filename: string | undefined, contentHash: string): string {
+export function archiveKey(
+  productType: string, scope: Scope, filename: string | undefined, contentHash: string, pool: ArchivePool = ARCHIVE_ROOT,
+): string {
   const s = get(productType);
   if (!isArchivable(productType)) {
     throw new LayoutError(`product '${productType}' cannot be archived (not a mirrored data-bucket cloud product)`);
@@ -475,7 +501,7 @@ export function archiveKey(productType: string, scope: Scope, filename: string |
   const hex = archiveHex(contentHash);
   let fname = resolveFilename(s, scope, filename);
   if (s.compressedSuffixes.some((sfx) => fname.endsWith(sfx))) fname = `${fname}.gz`;
-  return `${ARCHIVE_ROOT}/${hex}/${relDir(s, scope)}/${fname}`;
+  return `${pool}/${hex}/${relDir(s, scope)}/${fname}`;
 }
 
 /** Rebuild the storage key a ParsedKey came from, honouring its root: live →
@@ -485,7 +511,7 @@ export function keyForParsed(pk: ParsedKey, scheme: KeyScheme = 'canonical'): st
   if (pk.root === 'live') return storageKey(pk.productType, pk.scope, pk.filename, scheme);
   if (pk.root === 'archive') {
     if (!pk.rootId) throw new LayoutError('archive ParsedKey without a content hash cannot be rebuilt');
-    return archiveKey(pk.productType, pk.scope, pk.filename, pk.rootId);
+    return archiveKey(pk.productType, pk.scope, pk.filename, pk.rootId, pk.pool ?? ARCHIVE_ROOT);
   }
   throw new LayoutError(`a '${pk.root}' path has no storage key`);
 }

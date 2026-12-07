@@ -9,7 +9,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  */
 
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/dr/server', () => ({ requestDrTag: async () => null }));
 vi.mock('@/lib/supabase/server', () => ({}));
 vi.mock('@/lib/server/lists', () => ({ fetchMyShareRoles: async () => new Map() }));
 vi.mock('@/lib/auth/access-context', () => ({ getAccessContext: async () => ({ canComment: true }) }));
