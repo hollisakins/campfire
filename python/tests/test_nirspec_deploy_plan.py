@@ -258,6 +258,9 @@ def entry_stubs(fake_obs, monkeypatch):
         return p, {}
     monkeypatch.setattr(push, 'plan_remote_push', fake_plan_remote_push)
     monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    # nothing to prune: a first deploy (prune itself is test_deploy_prune.py)
+    import campfire.deploy.prune as prune
+    monkeypatch.setattr(prune, 'plan_prune', lambda sb, obs, t, s: prune.PrunePlan())
     return seen
 
 
