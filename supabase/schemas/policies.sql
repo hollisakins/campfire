@@ -574,8 +574,9 @@ CREATE POLICY "insert_list_members"
     AND list_id IN (SELECT public.member_editable_list_ids())
   );
 
--- can_comment users can update members in member-editable lists
--- (needed for upsert ON CONFLICT DO UPDATE when re-linking coordinate entries).
+-- can_comment users can update members in member-editable lists: tagging an
+-- object re-links the coordinate-only member at its position (audited by
+-- track_list_member_relink).
 DROP POLICY IF EXISTS "update_list_members" ON object_list_members;
 CREATE POLICY "update_list_members"
   ON object_list_members FOR UPDATE TO authenticated
