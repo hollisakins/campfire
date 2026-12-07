@@ -284,7 +284,7 @@ def _imaging_values(client, release: dict) -> dict:
         has_epoch = any(k[3] for k in groups)
         header = ['Filter', 'Tile', 'Pixel scale'] + (['Epoch'] if has_epoch else []) + ['Files']
         rows = [[k[0].upper(), k[1], k[2]] + ([k[3] or '—'] if has_epoch else []) + [', '.join(sorted(v))]
-                for k, v in sorted(groups.items())]
+                for k, v in sorted(groups.items(), key=lambda kv: (_by_wavelength(kv[0][0].upper()), kv[0][1:]))]
         lines += _table(header, rows) + ['']
         comp = by_component.get(f"{inst}/{field}") or {}
         mine_filters = sorted({str(i['filter']).upper() for i in mine}, key=_by_wavelength)

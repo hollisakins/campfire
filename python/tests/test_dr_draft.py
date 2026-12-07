@@ -39,13 +39,13 @@ def _client():
 
 def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
     text = dr_draft.draft_page(_client(), FIELD, what_changed='Added F200W.', docs=[('reduction', 'NIRCam Pipeline')])
-    assert 'This release holds NIRCam imaging of the COSMOS field.' in text
-    assert 'NIRCam mosaics in 2 filters (F200W and F444W) on 1 tiles, covering 148 arcmin².' in text
+    assert 'instruments=NIRCam field=COSMOS' in text
+    assert 'nircam=2 (F200W and F444W) tiles=1 area=148' in text
     assert '| F200W | A1 | 30mas | err, sci |' in text and '| F444W | A1 | 30mas | err, sci |' in text
     assert 'Added F200W.' in text
-    assert 'NIRCam was reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
-    assert '[NIRCam Pipeline](docs/reduction)' in text
-    assert 'COSMOS imaging release v1.3' in text            # named by its label, never the bare tag
+    assert 'nircam-software=`1.0.3` `2.0.1` `jwst_1464.pmap`' in text
+    assert 'docs=[NIRCam Pipeline](docs/reduction)' in text
+    assert 'name=COSMOS imaging release v1.3' in text        # named by its label, never the bare tag
     assert '### NIRCam' in text and 'MIRI' not in text       # an instrument the release lacks leaves nothing behind
 
 
@@ -53,20 +53,20 @@ def test_a_field_draft_has_a_part_for_each_instrument():
     client = _client()
     for row in client.tables['dr_mosaics']:
         row['instrument'] = 'nircam'
-    client.tables['dr_mosaics'] += [{'tag': 'cosmos-v1.3', 'instrument': 'miri', 'filter': 'f770w', 'tile': 'B2',
-                                     'pixel_scale': '60mas', 'extension': 'sci', 'epoch': ''}]
+    client.tables['dr_mosaics'] += [{'tag': 'cosmos-v1.3', 'instrument': 'miri', 'filter': f, 'tile': 'B2',
+                                     'pixel_scale': '60mas', 'extension': 'sci', 'epoch': ''} for f in ('f1000w', 'f770w')]
     both = {**FIELD, 'components': ['miri/cosmos', 'nircam/cosmos'],
             'counts': {'by_component': {**FIELD['counts']['by_component'],
                                         'miri/cosmos': {'area_arcmin2': 40.2, 'cfpipe_version': '1.0.5'}}}}
     text = dr_draft.draft_page(client, both)
     assert text.index('### NIRCam') < text.index('### MIRI')
-    assert 'This release holds NIRCam and MIRI imaging of the COSMOS field.' in text
-    assert 'MIRI mosaics in 1 filters (F770W) on 1 tiles, covering 40 arcmin².' in text
-    assert '| F770W | B2 | 60mas | sci |' in text
-    assert 'NIRCam was reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
+    assert 'instruments=NIRCam and MIRI field=COSMOS' in text
+    assert 'miri=2 (F770W and F1000W) tiles=1 area=40' in text      # by wavelength, in words and in the table
+    assert text.index('| F770W | B2 | 60mas | sci |') < text.index('| F1000W | B2 | 60mas | sci |')
+    assert 'nircam-software=`1.0.3` `2.0.1` `jwst_1464.pmap`' in text
     values = dr_draft.page_values(client, both)
     assert values['miri_pipeline_version'] == '`1.0.5`' and values['miri_jwst_version'] == ''
-    assert 'MIRI was reduced' not in text                    # a version is missing: the sentence is left out
+    assert 'miri-software' not in text                       # a version is missing: the paragraph is left out
     assert '- MIRI: campfire-pipeline `1.0.5`.' in values['software']      # the one-block form says what is known
     # each instrument's reduction page is copied; one without a page yet copies nothing
     assert dr_draft.release_docs('imaging', dr_draft.release_instruments(both)) == (
@@ -98,22 +98,17 @@ def test_the_program_and_observation_tables_hold_the_public_programs_only():
     assert observations[2] == {'name': 'obs3', 'program_slug': 'jades', 'field': None, 'jwst_program_id': 1210, 'n_pointings': None}
 
 
-def test_a_nirspec_draft_describes_the_public_data_in_prose():
+def test_a_nirspec_draft_counts_the_public_data():
     text = dr_draft.draft_page(_client(), NIRSPEC, docs=[('reduction', 'NIRSpec Pipeline')])
-    assert ('This release holds 3 spectra of 2 objects, from 2 programs and 3 observations. '
-            'By grating: 2 PRISM and 1 G395M.') in text
-    assert '1 of the objects have been visually inspected, with redshift quality assigned: 1 secure, 0 probable, 0 tentative and 0 impossible' in text
-    assert '[metadata](/releases/nirspec-v1.0/browse/metadata)' in text   # the release's view, not the live page
+    assert 'spectra=3 objects=2 programs=2 observations=3 gratings=2 PRISM and 1 G395M' in text
+    assert 'inspected=1 secure=1 probable=0 tentative=0 impossible=0' in text
+    assert 'metadata=/releases/nirspec-v1.0/browse/metadata' in text      # the release's view, not the live page
     # the page is public: nothing of a proprietary program, in words or in numbers
     assert 'ember' not in text and 'obs4' not in text and 'G140M' not in text
-    # no table of programs, no list of program IDs or photometry catalogs: the citation carries the IDs
-    assert '| Program' not in text and '## JWST programs' not in text and '## Photometry' not in text
-    # what changed sits under what the release holds, the limitations under the reduction
-    order = [text.index(h) for h in ('## What is in this release', '### What changed', '## Reduction', '### Known limitations')]
-    assert order == sorted(order) and text.count('\n## ') == 2
     assert 'TODO: what changed since the previous release.' in text
-    assert 'The spectra were reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
-    assert 'Full reduction documentation is available here: [NIRSpec Pipeline](docs/reduction).' in text
+    assert 'software=`1.0.3` `2.0.1` `jwst_1464.pmap`' in text
+    assert 'docs=[NIRSpec Pipeline](docs/reduction)' in text
+    assert text.startswith('<!-- Draft written by') and 'a test template' not in text
 
 
 def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use():

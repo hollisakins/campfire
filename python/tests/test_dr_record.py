@@ -68,22 +68,19 @@ SPEC_FACTS = {'n_spectra': '1,234', 'n_objects': '1,100', 'n_programs': '12', 'n
 def test_a_spectroscopy_record_says_what_the_release_is():
     record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, SPEC_FACTS)
     text = record['description_md']
-    assert 'CAMPFIRE NIRSpec release v1.0.' in text
-    # its own prose over the public numbers, never the totals over every program
-    assert ('This release holds 1,234 spectra of 1,100 objects, from 12 programs and 30 observations. '
-            'By grating: 1,000 PRISM and 234 G395M.') in text
-    assert '900 of the objects have been visually inspected, with redshift quality assigned: 700 secure' in text
-    assert '9,999' not in text
-    # the release's page is not the record's body: the template's words are
+    assert 'record=NIRSpec v1.0' in text
+    # the public numbers, never the totals over every program
+    assert 'spectra=1,234 objects=1,100 programs=12 observations=30 gratings=1,000 PRISM and 234 G395M' in text
+    assert 'inspected=900 secure=700' in text and '9,999' not in text
+    # the release's page is not the record's body, and is there to use
     assert 'Spectra of [CEERS]' not in text and '<!--' not in text
-    assert rec.description_values(SPEC, None)['page'].startswith('## What is in this release')    # there to use
-    assert '### What changed' not in text                 # no notes: the heading goes with them
-    order = [text.index(s) for s in ('CAMPFIRE NIRSpec release', '## What is in this release', '## Reduction',
-                                     '## Getting the data', '## Citing', '## Links')]
+    assert rec.description_values(SPEC, None)['page'].startswith('## What is in this release')
+    assert '### Changed' not in text                      # no notes: the heading goes with them
+    order = [text.index(s) for s in ('record=', '## Holds', '## Reduction', '## Get', '## Cite', '## Links')]
     assert order == sorted(order)
-    assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'stable citation and DOI' in text
+    assert 'archive=campfire-nirspec-v1.0.tar.gz' in text
     assert '> Akins, Hollis, Casey, Caitlin (December 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.123' in text
-    assert 'the program IDs are: 1345, 2565.' in text
+    assert 'ids=1345, 2565' in text
     assert 'https://campfire-jwst.org/releases/nirspec-v1.0' in text
     assert 'https://campfire-jwst.org/api/v1/dr/nirspec-v1.0/files' in text
     assert record['title'] == 'CAMPFIRE NIRSpec release v1.0'
@@ -96,25 +93,22 @@ def test_a_spectroscopy_record_says_what_the_release_is():
 
 def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
     mosaics = {'mosaics': {'nircam': {'filters': 8, 'tiles': 2}, 'miri': {'filters': 4, 'tiles': 1}}}
-    phrase = rec.summary(FIELD, mosaics)
-    assert phrase == ('NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics in 4 filters '
-                      'on 1 tile covering 21 arcmin²')
+    assert rec.summary(FIELD, mosaics) == ('NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics '
+                                           'in 4 filters on 1 tile covering 21 arcmin²')
     facts = {'instruments': 'NIRCam and MIRI', 'field': 'A2744', 'nircam_n_filters': '8', 'nircam_filters': 'F115W and F444W',
              'nircam_n_tiles': '2', 'nircam_area': '148', 'nircam_table': '| Filter |\n|---|\n| F115W |'}
     record = rec.default_record(FIELD, None, facts)
     text = record['description_md']
-    assert 'CAMPFIRE A2744 imaging release v0.3.' in text
-    assert 'This release holds NIRCam and MIRI imaging of the A2744 field.' in text
-    assert 'NIRCam mosaics in 8 filters (F115W and F444W) on 2 tiles, covering 148 arcmin².' in text and '| F115W |' in text
+    assert 'record=A2744 v0.3' in text                    # the version and the field, from the release row
+    assert 'instruments=NIRCam and MIRI field=A2744' in text
+    assert 'nircam=8 (F115W and F444W) tiles=2 area=148' in text and '| F115W |' in text
     assert '### MIRI' not in text                         # nothing known of it: its heading and paragraph go
-    assert 'program IDs' not in text                      # none known: the paragraph goes, the section stays
-    assert '## Citing' in text and 'Cite this release as:' in text
+    assert 'ids=' not in text                             # none known: the paragraph goes, the section stays
+    assert '## Cite' in text and rec.PLACEHOLDER_DOI in text      # no DOI reserved yet
     assert '## Reduction' not in text and '\n\n\n' not in text       # nothing to say there: no heading, no gap
-    assert rec.PLACEHOLDER_DOI in text                    # no DOI reserved yet
     assert record['keywords'] == ['JWST', 'CAMPFIRE', 'imaging', 'data release', 'A2744', 'NIRCam', 'MIRI']
     # the programs behind the mosaics, once the bundle recorded them
-    known = rec.default_record(FIELD, None, {**facts, 'program_ids': '1837, 2561'})['description_md']
-    assert 'To acknowledge the observations in this release, the program IDs are: 1837, 2561.' in known
+    assert 'ids=1837, 2561' in rec.default_record(FIELD, None, {**facts, 'program_ids': '1837, 2561'})['description_md']
     # without the frozen mosaic index, the counts alone
     assert rec.summary(FIELD, {}).startswith('8 NIRCam mosaics covering 148 arcmin² and 4 MIRI mosaics')
 
@@ -151,7 +145,7 @@ def test_the_shipped_templates_document_their_placeholders_and_are_packaged():
     shipped += [(dr_draft.PAGE_TEMPLATES[scope], dr_draft.PAGE_FIELDS[scope]) for scope in ('nirspec', 'imaging')]
     shipped += [(rec.UMBRELLA_TEMPLATE, rec.UMBRELLA_FIELDS)]
     for name, fields in shipped:
-        text = rec.load_template(name)
+        text = (rec.DATA_DIR / name).read_text(encoding='utf-8')      # the shipped file, not the tests' own
         header = text[:text.index('-->')]
         used = set(rec._PLACEHOLDER.findall(rec.strip_comments(text)))
         assert used <= set(fields), (name, used - set(fields))
@@ -329,7 +323,7 @@ def test_a_publish_stops_for_the_review_and_deposits_what_was_approved(z, tmp_pa
     assert d['checks_passed'] and not d['reviewed_at'] and d['record_metadata'] is None
     assert z.count('PUT', r'/api/files/') == 0 and not z.published() and db.release['state'] == 'ready'
     proposed = (folder / 'description.md').read_text()
-    assert 'This release holds 4 spectra' in proposed and d['doi'] in proposed
+    assert 'spectra=4 ' in proposed and d['doi'] in proposed
     assert db.release['page_md'].split('\n\n', 1)[1] not in proposed      # the page is not the record's body
     assert '1345, 1871, 3073' in proposed
     # the owner edits the text and the title, and removes what marks a rehearsal: it comes back
@@ -390,7 +384,7 @@ def test_without_review_the_proposal_is_deposited(z, tmp_path):
                                        db.deposit(), rec.record_facts(db.client, db.release))
     meta = z.published()[0]['metadata']
     assert meta['keywords'] == ['JWST', 'CAMPFIRE', 'imaging', 'data release', 'A2744', 'NIRCam', 'MIRI']
-    assert 'A2744 imaging' in meta['description'] and 'the program IDs are: 2561.' in meta['description']
+    assert 'record=A2744' in meta['description'] and 'ids=2561' in meta['description']
 
 
 def test_a_folder_that_fails_its_checks_stops_before_the_deposit(z, tmp_path):
@@ -422,7 +416,7 @@ def test_a_preview_writes_the_folder_and_touches_nothing(tmp_path):
     assert out['doi'] == rec.PLACEHOLDER_DOI and not out['saved']
     text = (tmp_path / 'p' / 'description.md').read_text()
     assert rec.PLACEHOLDER_DOI in text and '[REHEARSAL]' not in (tmp_path / 'p' / 'preview.html').read_text()
-    assert '<h2>Getting the data</h2>' in (tmp_path / 'p' / 'preview.html').read_text()
+    assert '<h2>Get</h2>' in (tmp_path / 'p' / 'preview.html').read_text()
     assert db.deposit() is None and not db.client.rpcs
     # an edited preview of the same DOI keeps the edits; preview.html shows them
     (tmp_path / 'p' / 'description.md').write_text('Draft of mine.\n')
@@ -503,7 +497,7 @@ def test_a_record_deposited_before_records_were_saved_gets_the_proposal(z, tmp_p
     folder = tmp_path / 'u'
     dr_deposit.update_record(db.client, client_of(z), db.tag, folder)
     assert dr_deposit.update_record(db.client, client_of(z), db.tag, folder)['updated']      # sent although unedited
-    assert 'A2744 imaging' in z.published()[0]['metadata']['description'] and db.deposit()['record_metadata']
+    assert 'record=A2744' in z.published()[0]['metadata']['description'] and db.deposit()['record_metadata']
 
 
 def test_update_published_metadata_edits_then_publishes(z):
