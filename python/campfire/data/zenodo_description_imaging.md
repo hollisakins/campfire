@@ -10,6 +10,7 @@ Available placeholders, written {{name}}:
 
 About the record:
   {{release_name}}      the release's name, e.g. "COSMOS imaging v1.3"
+  {{version}}           its version, e.g. "v1.3"
   {{tag}}               its tag, e.g. "cosmos-v1.3"
   {{citation}}          how to cite it: authors, date, title, DOI
   {{doi}}               the DOI of this record
@@ -22,6 +23,22 @@ About the data:
   {{instruments}}       its instruments, e.g. "NIRCam and MIRI"
   {{filters}}           its filters, e.g. "F200W, F277W and F770W"
   {{n_filters}}         how many filters
+
+  For each instrument, {{nircam_...}} below; the same with miri_, acswfc_ and
+  wfc3ir_. All are empty for an instrument the release does not hold, so a
+  paragraph about it is left out.
+  {{nircam_n_filters}}         how many filters
+  {{nircam_filters}}           the filters, e.g. "F115W, F150W and F444W"
+  {{nircam_n_tiles}}           how many tiles
+  {{nircam_n_mosaics}}         how many mosaics
+  {{nircam_area}}              area covered, in arcmin², e.g. "1,940"
+  {{nircam_table}}             a table of the mosaics (filter, tile, pixel
+                               scale, files)
+  {{nircam_pipeline_version}}  campfire-pipeline version
+  {{nircam_jwst_version}}      jwst version
+  {{nircam_crds_context}}      CRDS context
+
+  One block for every instrument at once (not used below):
   {{summary}}           what it holds per instrument, in a phrase, e.g.
                         "NIRCam mosaics in 8 filters on 20 tiles covering
                         1,940 arcmin² and MIRI mosaics in 2 filters on 4
@@ -37,17 +54,26 @@ About the data:
   {{method_docs}}       links to the release's documentation pages
 
 A paragraph, list, table or quote whose placeholder is empty is left out, and
-so is a heading left with nothing under it. An unknown placeholder is an
-error. The rehearsal notice of a sandbox record is added by CAMPFIRE, not by
-this file.
+so is a heading left with nothing under it. An unknown placeholder gives an
+error.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is the data release {{release_name}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE {{release_name}}.
 
 ## What is in this release
 
-{{release_name}} holds {{summary}}.
+This release holds {{instruments}} imaging of the {{field}} field.
 
-{{mosaic_tables}}
+### NIRCam
+
+NIRCam mosaics in {{nircam_n_filters}} filters ({{nircam_filters}}) on {{nircam_n_tiles}} tiles, covering {{nircam_area}} arcmin².
+
+{{nircam_table}}
+
+### MIRI
+
+MIRI mosaics in {{miri_n_filters}} filters ({{miri_filters}}) on {{miri_n_tiles}} tiles, covering {{miri_area}} arcmin².
+
+{{miri_table}}
 
 ### What changed
 
@@ -55,7 +81,9 @@ CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions
 
 ## Reduction
 
-{{software}}
+NIRCam was reduced with campfire-pipeline {{nircam_pipeline_version}}, jwst {{nircam_jwst_version}} and CRDS context {{nircam_crds_context}}.
+
+MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_jwst_version}} and CRDS context {{miri_crds_context}}.
 
 The method as of this release: {{method_docs}}.
 

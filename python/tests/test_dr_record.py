@@ -62,15 +62,15 @@ FIELD = {'tag': 'a2744-v0.3', 'scope': 'imaging', 'field': 'a2744', 'version_lab
 SPEC_FACTS = {'n_spectra': '1,234', 'n_objects': '1,100', 'n_programs': '12', 'n_observations': '30',
               'gratings': '1,000 PRISM and 234 G395M', 'n_inspected': '900', 'n_secure': '700', 'n_probable': '100',
               'n_tentative': '60', 'n_impossible': '40', 'program_ids': '1345, 2565', 'what_changed': '',
-              'software': '- campfire-pipeline `1.0.3`.', 'method_docs': '[NIRSpec Pipeline](docs/reduction)'}
+              'pipeline_versions': '`1.0.3`', 'jwst_versions': '`2.0.1`', 'crds_contexts': '`jwst_1464.pmap`', 'method_docs': '[NIRSpec Pipeline](docs/reduction)'}
 
 
 def test_a_spectroscopy_record_says_what_the_release_is():
     record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, SPEC_FACTS)
     text = record['description_md']
-    assert 'This record is the data release NIRSpec data release v1.0.' in text
+    assert 'This record is CAMPFIRE NIRSpec data release v1.0.' in text
     # its own prose over the public numbers, never the totals over every program
-    assert ('NIRSpec data release v1.0 holds 1,234 spectra of 1,100 objects, from 12 programs and 30 observations. '
+    assert ('This release holds 1,234 spectra of 1,100 objects, from 12 programs and 30 observations. '
             'By grating: 1,000 PRISM and 234 G395M.') in text
     assert '900 of the objects have a visually inspected redshift: 700 secure' in text
     assert '9,999' not in text
@@ -78,7 +78,7 @@ def test_a_spectroscopy_record_says_what_the_release_is():
     assert 'Spectra of [CEERS]' not in text and '<!--' not in text
     assert rec.description_values(SPEC, None)['page'].startswith('## What is in this release')    # there to use
     assert '### What changed' not in text                 # no notes: the heading goes with them
-    order = [text.index(s) for s in ('This record is', '## What is in this release', '## Reduction',
+    order = [text.index(s) for s in ('This record is CAMPFIRE', '## What is in this release', '## Reduction',
                                      '## Getting the data', '## Citing', '## Links')]
     assert order == sorted(order)
     assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'may be retired' in text
@@ -99,17 +99,21 @@ def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
     phrase = rec.summary(FIELD, mosaics)
     assert phrase == ('NIRCam mosaics in 8 filters on 2 tiles covering 148 arcmin² and MIRI mosaics in 4 filters '
                       'on 1 tile covering 21 arcmin²')
-    record = rec.default_record(FIELD, None, {'summary': phrase, 'program_ids': ''})
+    facts = {'instruments': 'NIRCam and MIRI', 'field': 'A2744', 'nircam_n_filters': '8', 'nircam_filters': 'F115W and F444W',
+             'nircam_n_tiles': '2', 'nircam_area': '148', 'nircam_table': '| Filter |\n|---|\n| F115W |'}
+    record = rec.default_record(FIELD, None, facts)
     text = record['description_md']
-    assert 'This record is the data release A2744 imaging v0.3.' in text
-    assert f'A2744 imaging v0.3 holds {phrase}.' in text
+    assert 'This record is CAMPFIRE A2744 imaging v0.3.' in text
+    assert 'This release holds NIRCam and MIRI imaging of the A2744 field.' in text
+    assert 'NIRCam mosaics in 8 filters (F115W and F444W) on 2 tiles, covering 148 arcmin².' in text and '| F115W |' in text
+    assert '### MIRI' not in text                         # nothing known of it: its heading and paragraph go
     assert 'program IDs' not in text                      # none known: the paragraph goes, the section stays
     assert '## Citing' in text and 'Cite this release as:' in text
     assert '## Reduction' not in text and '\n\n\n' not in text       # nothing to say there: no heading, no gap
     assert rec.PLACEHOLDER_DOI in text                    # no DOI reserved yet
     assert record['keywords'] == ['JWST', 'CAMPFIRE', 'imaging', 'data release', 'A2744', 'NIRCam', 'MIRI']
     # the programs behind the mosaics, once the bundle recorded them
-    known = rec.default_record(FIELD, None, {'summary': phrase, 'program_ids': '1837, 2561'})['description_md']
+    known = rec.default_record(FIELD, None, {**facts, 'program_ids': '1837, 2561'})['description_md']
     assert 'To acknowledge the observations in this release, the program IDs are: 1837, 2561.' in known
     # without the frozen mosaic index, the counts alone
     assert rec.summary(FIELD, {}).startswith('8 NIRCam mosaics covering 148 arcmin² and 4 MIRI mosaics')
@@ -152,6 +156,9 @@ def test_the_shipped_templates_document_their_placeholders_and_are_packaged():
         used = set(rec._PLACEHOLDER.findall(rec.strip_comments(text)))
         assert used <= set(fields), (name, used - set(fields))
         for f in fields:                                   # every placeholder is described in the header
+            if f.startswith(('miri_', 'acswfc_', 'wfc3ir_')):      # said once, for nircam_, with the other prefixes named
+                assert f.split('_', 1)[0] + '_' in header
+                continue
             assert '{{' + f + '}}' in header, (name, f)
         rec.render_template(text, {f: 'x' for f in fields})
         # the installed package reads it, and the package data ships it
@@ -322,7 +329,7 @@ def test_a_publish_stops_for_the_review_and_deposits_what_was_approved(z, tmp_pa
     assert d['checks_passed'] and not d['reviewed_at'] and d['record_metadata'] is None
     assert z.count('PUT', r'/api/files/') == 0 and not z.published() and db.release['state'] == 'ready'
     proposed = (folder / 'description.md').read_text()
-    assert 'NIRSpec data release v0.1 holds' in proposed and d['doi'] in proposed
+    assert 'This release holds 4 spectra' in proposed and d['doi'] in proposed
     assert db.release['page_md'].split('\n\n', 1)[1] not in proposed      # the page is not the record's body
     assert '1345, 1871, 3073' in proposed
     # the owner edits the text and the title, and removes what marks a rehearsal: it comes back

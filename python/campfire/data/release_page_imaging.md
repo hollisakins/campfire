@@ -11,6 +11,7 @@ Markdown.
 Placeholders, written {{name}}:
 
   {{release_name}}   the release's name, e.g. "COSMOS imaging v1.3"
+  {{version}}        its version, e.g. "v1.3"
   {{tag}}            its tag, e.g. "cosmos-v1.3"
   {{field}}          the field, e.g. "COSMOS"
   {{instruments}}    its instruments, e.g. "NIRCam and MIRI"
@@ -18,6 +19,22 @@ Placeholders, written {{name}}:
   {{n_filters}}      how many filters
   {{program_ids}}    the program IDs of the exposures behind the mosaics
                      (empty in a draft: known once the bundle is built)
+
+  For each instrument, {{nircam_...}} below; the same with miri_, acswfc_ and
+  wfc3ir_. All are empty for an instrument the release does not hold, so a
+  paragraph about it is left out.
+  {{nircam_n_filters}}how many filters
+  {{nircam_filters}}  the filters, e.g. "F115W, F150W and F444W"
+  {{nircam_n_tiles}}  how many tiles
+  {{nircam_n_mosaics}}how many mosaics
+  {{nircam_area}}     area covered, in arcmin², e.g. "1,940"
+  {{nircam_table}}    a table of the mosaics (filter, tile, pixel
+                               scale, files)
+  {{nircam_pipeline_version}}  campfire-pipeline version
+  {{nircam_jwst_version}}      jwst version
+  {{nircam_crds_context}}      CRDS context
+
+  One block for every instrument at once (not used below):
   {{summary}}        what it holds, in a phrase, e.g. "NIRCam mosaics in 8
                      filters on 20 tiles covering 1,940 arcmin² and MIRI
                      mosaics in 2 filters on 4 tiles covering 210 arcmin²"
@@ -33,9 +50,19 @@ so is a heading left with nothing under it. An unknown placeholder is an error.
 -->
 ## What is in this release
 
-{{release_name}} holds {{summary}}.
+This release holds {{instruments}} imaging of the {{field}} field.
 
-{{mosaic_tables}}
+### NIRCam
+
+NIRCam mosaics in {{nircam_n_filters}} filters ({{nircam_filters}}) on {{nircam_n_tiles}} tiles, covering {{nircam_area}} arcmin².
+
+{{nircam_table}}
+
+### MIRI
+
+MIRI mosaics in {{miri_n_filters}} filters ({{miri_filters}}) on {{miri_n_tiles}} tiles, covering {{miri_area}} arcmin².
+
+{{miri_table}}
 
 ### What changed
 
@@ -43,7 +70,9 @@ so is a heading left with nothing under it. An unknown placeholder is an error.
 
 ## Reduction
 
-{{software}}
+NIRCam was reduced with campfire-pipeline {{nircam_pipeline_version}}, jwst {{nircam_jwst_version}} and CRDS context {{nircam_crds_context}}.
+
+MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_jwst_version}} and CRDS context {{miri_crds_context}}.
 
 TODO: one or two sentences on what is specific to this reduction.
 

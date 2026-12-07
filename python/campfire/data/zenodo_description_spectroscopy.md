@@ -10,6 +10,7 @@ Available placeholders, written {{name}}:
 
 About the record:
   {{release_name}}      the release's name, e.g. "NIRSpec data release v1.0"
+  {{version}}           its version, e.g. "v1.0"
   {{tag}}               its tag, e.g. "nirspec-v1.0"
   {{citation}}          how to cite it: authors, date, title, DOI
   {{doi}}               the DOI of this record
@@ -34,7 +35,11 @@ About the data (public programs only):
                         "COSMOS v1.2 (cosmos)" (not used below)
   {{summary}}           the headline numbers as one phrase (not used below)
   {{what_changed}}      the release's notes (empty when it has none)
-  {{software}}          the software versions of the spectra, as a list item
+  {{pipeline_versions}}  campfire-pipeline version(s) of the spectra; a
+                        count when there are more than three
+  {{jwst_versions}}     jwst version(s)
+  {{crds_contexts}}     CRDS context(s)
+  {{software}}          the three above as one list item (not used below)
   {{method_docs}}       links to the release's documentation pages
   {{metadata_url}}      the release's programs and observations pages
 
@@ -43,11 +48,11 @@ so is a heading left with nothing under it. An unknown placeholder is an
 error. The rehearsal notice of a sandbox record is added by CAMPFIRE, not by
 this file.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is the data release {{release_name}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE {{release_name}}.
 
 ## What is in this release
 
-{{release_name}} holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_programs}} programs and {{n_observations}} observations. By grating: {{gratings}}.
+This release holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_programs}} programs and {{n_observations}} observations. By grating: {{gratings}}.
 
 {{n_inspected}} of the objects have a visually inspected redshift: {{n_secure}} secure, {{n_probable}} probable, {{n_tentative}} tentative and {{n_impossible}} impossible to determine.
 
@@ -57,7 +62,7 @@ CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions
 
 ## Reduction
 
-{{software}}
+The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{jwst_versions}} and CRDS context {{crds_contexts}}.
 
 The method as of this release: {{method_docs}}.
 

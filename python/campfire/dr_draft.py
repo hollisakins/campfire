@@ -206,6 +206,12 @@ def _join(parts: list[str]) -> str:
     return '' if not parts else parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
 
 
+def _by_wavelength(name: str) -> tuple:
+    """Sort key of a filter name: F770W before F1000W."""
+    digits = ''.join(c for c in name if c.isdigit())
+    return (int(digits) if digits else 0, name)
+
+
 #: The draft's template per scope (``campfire/data/``). The words, the headings
 #: and their order are the template's; this module supplies the values.
 PAGE_TEMPLATES = {'nirspec': 'release_page_spectroscopy.md', 'imaging': 'release_page_imaging.md'}
@@ -247,6 +253,9 @@ def _nirspec_values(client, release: dict) -> dict:
         'program_ids': ', '.join(str(i) for i in sorted({i for p in programs for i in p['jwst_program_ids']})),
         'photometry': _join([f"{p.split('/', 1)[1]} ({p.split('/', 1)[0]})" if '/' in p else p for p in photometry]),
         'software': f"- {software}." if software else '',
+        'pipeline_versions': versions('cfpipe_version') if any(s.get('cfpipe_version') for s in public) else '',
+        'jwst_versions': versions('jwst_version') if any(s.get('jwst_version') for s in public) else '',
+        'crds_contexts': versions('crds_context') if any(s.get('crds_context') for s in public) else '',
         # the release's own metadata pages, not the live ones
         'metadata_url': f"/releases/{tag}/browse/metadata",
     }
@@ -262,6 +271,7 @@ def _imaging_values(client, release: dict) -> dict:
     by_component = (release.get('counts') or {}).get('by_component') or {}
     present = [i for i in IMAGING_INSTRUMENTS if any((r.get('instrument') or 'nircam') == i for r in images)]
     facts, lines, software = {}, [], []
+    per = {f"{inst}_{name}": '' for inst in IMAGING_INSTRUMENTS for name in INSTRUMENT_FIELDS}      # absent: empty
     for inst in present:
         mine = [i for i in images if (i.get('instrument') or 'nircam') == inst]
         facts[inst] = {'filters': len({i['filter'] for i in mine}), 'tiles': len({i['tile'] for i in mine})}
@@ -276,13 +286,26 @@ def _imaging_values(client, release: dict) -> dict:
         rows = [[k[0].upper(), k[1], k[2]] + ([k[3] or '—'] if has_epoch else []) + [', '.join(sorted(v))]
                 for k, v in sorted(groups.items())]
         lines += _table(header, rows) + ['']
+        comp = by_component.get(f"{inst}/{field}") or {}
+        mine_filters = sorted({str(i['filter']).upper() for i in mine}, key=_by_wavelength)
+        per.update({
+            f'{inst}_n_filters': _n(len(mine_filters)),
+            f'{inst}_filters': _join(mine_filters),
+            f'{inst}_n_tiles': _n(facts[inst]['tiles']),
+            f'{inst}_n_mosaics': _n(comp.get('mosaics') or len(groups)),
+            f'{inst}_area': f"{float(comp['area_arcmin2']):,.0f}" if comp.get('area_arcmin2') else '',
+            f'{inst}_table': '\n'.join(_table(header, rows)),
+            f'{inst}_pipeline_version': f"`{comp['cfpipe_version']}`" if comp.get('cfpipe_version') else '',
+            f'{inst}_jwst_version': f"`{comp['jwst_version']}`" if comp.get('jwst_version') else '',
+            f'{inst}_crds_context': f"`{comp['crds_context']}`" if comp.get('crds_context') else '',
+        })
     instruments = release_instruments(release)
     for inst in instruments:
         comp = by_component.get(f"{inst}/{field}") or {}
         if any(comp.get(key) for _, key in _SOFTWARE):
             lead = f"{instrument_label(inst)}: " if len(instruments) > 1 else ''
             software += ['- ' + lead + ', '.join(f"{label} `{comp[key]}`" for label, key in _SOFTWARE if comp.get(key)) + '.']
-    filters = sorted({str(i['filter']).upper() for i in images if i.get('filter')})
+    filters = sorted({str(i['filter']).upper() for i in images if i.get('filter')}, key=_by_wavelength)
     recorded = (((release.get('bundle') or {}).get('tables') or {}).get('mosaic_inputs') or {}).get('program_ids') or []
     return {
         'field': str(field or '').upper(),
@@ -294,17 +317,26 @@ def _imaging_values(client, release: dict) -> dict:
         'summary': summary({**release, 'scope': 'imaging'}, {'mosaics': facts}),
         'mosaic_tables': '\n'.join(lines).strip(),
         'software': '\n'.join(software),
+        **per,
     }
 
+
+#: What a field template may say of one instrument, as ``{{<instrument>_<name>}}``
+#: (``nircam_n_filters``, ``miri_area``, ...): empty for an instrument the
+#: release does not hold, so the paragraph about it is left out.
+INSTRUMENT_FIELDS = ('n_filters', 'filters', 'n_tiles', 'n_mosaics', 'area', 'table',
+                     'pipeline_version', 'jwst_version', 'crds_context')
 
 #: The placeholders a template of each scope may name (besides the Zenodo
 #: record's own, ``dr_record.RECORD_FIELDS``).
 PAGE_FIELDS = {
-    'nirspec': ('release_name', 'tag', 'n_spectra', 'n_objects', 'n_programs', 'n_observations', 'gratings',
+    'nirspec': ('release_name', 'version', 'tag', 'n_spectra', 'n_objects', 'n_programs', 'n_observations', 'gratings',
                 'n_inspected', 'n_secure', 'n_probable', 'n_tentative', 'n_impossible', 'program_ids', 'photometry',
-                'software', 'metadata_url', 'what_changed', 'method_docs'),
-    'imaging': ('release_name', 'tag', 'field', 'instruments', 'filters', 'n_filters', 'program_ids', 'summary',
-                'mosaic_tables', 'software', 'what_changed', 'method_docs'),
+                'pipeline_versions', 'jwst_versions', 'crds_contexts', 'software', 'metadata_url', 'what_changed',
+                'method_docs'),
+    'imaging': ('release_name', 'version', 'tag', 'field', 'instruments', 'filters', 'n_filters', 'program_ids',
+                *(f"{inst}_{name}" for inst in IMAGING_INSTRUMENTS for name in INSTRUMENT_FIELDS),
+                'summary', 'mosaic_tables', 'software', 'what_changed', 'method_docs'),
 }
 
 
@@ -318,6 +350,7 @@ def page_values(client, release: dict, *, what_changed: str | None = None, docs:
     values = _imaging_values(client, release) if scope == 'imaging' else _nirspec_values(client, release)
     return {
         'release_name': cite_name({**release, 'scope': scope}),
+        'version': str(release.get('version_label') or ''),
         'tag': release['tag'],
         **values,
         'what_changed': (what_changed or '').strip() or ('TODO: what changed since the previous release.' if todo else ''),

@@ -11,6 +11,7 @@ Markdown.
 Placeholders, written {{name}}. Every number counts the public programs only.
 
   {{release_name}}    the release's name, e.g. "NIRSpec data release v1.0"
+  {{version}}         its version, e.g. "v1.0"
   {{tag}}             its tag, e.g. "nirspec-v1.0"
   {{n_spectra}}       spectra in the release
   {{n_objects}}       objects they belong to
@@ -28,7 +29,11 @@ Placeholders, written {{name}}. Every number counts the public programs only.
   {{photometry}}      the photometric catalogs objects are matched to, e.g.
                       "COSMOS v1.2 (cosmos)" (not used below)
   {{what_changed}}    the release's notes; a TODO line when there are none
-  {{software}}        the software versions of the spectra, as a list item
+  {{pipeline_versions}}  campfire-pipeline version(s) of the spectra; a
+                      count when there are more than three
+  {{jwst_versions}}   jwst version(s)
+  {{crds_contexts}}   CRDS context(s)
+  {{software}}        the three above as one list item (not used below)
   {{method_docs}}     links to the documentation pages copied with the release
   {{metadata_url}}    the release's own programs and observations pages
 
@@ -37,7 +42,7 @@ so is a heading left with nothing under it. An unknown placeholder is an error.
 -->
 ## What is in this release
 
-{{release_name}} holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_programs}} programs and {{n_observations}} observations. By grating: {{gratings}}.
+This release holds {{n_spectra}} spectra of {{n_objects}} objects, from {{n_programs}} programs and {{n_observations}} observations. By grating: {{gratings}}.
 
 {{n_inspected}} of the objects have a visually inspected redshift: {{n_secure}} secure, {{n_probable}} probable, {{n_tentative}} tentative and {{n_impossible}} impossible to determine.
 
@@ -49,7 +54,7 @@ The programs and observations of the release are listed under [metadata]({{metad
 
 ## Reduction
 
-{{software}}
+The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{jwst_versions}} and CRDS context {{crds_contexts}}.
 
 TODO: one or two sentences on what is specific to this reduction.
 

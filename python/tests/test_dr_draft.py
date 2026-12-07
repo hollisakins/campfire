@@ -39,13 +39,14 @@ def _client():
 
 def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
     text = dr_draft.draft_page(_client(), FIELD, what_changed='Added F200W.', docs=[('reduction', 'NIRCam Pipeline')])
-    assert 'COSMOS imaging v1.3 holds NIRCam mosaics in 2 filters on 1 tile covering 148 arcmin².' in text
+    assert 'This release holds NIRCam imaging of the COSMOS field.' in text
+    assert 'NIRCam mosaics in 2 filters (F200W and F444W) on 1 tiles, covering 148 arcmin².' in text
     assert '| F200W | A1 | 30mas | err, sci |' in text and '| F444W | A1 | 30mas | err, sci |' in text
     assert 'Added F200W.' in text
-    assert 'campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`' in text
+    assert 'NIRCam was reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
     assert '[NIRCam Pipeline](docs/reduction)' in text
     assert 'COSMOS imaging: Release v1.3' in text            # named by its label, never the bare tag
-    assert '### NIRCam' not in text                          # one instrument: no heading of its own
+    assert '### NIRCam' in text and 'MIRI' not in text       # an instrument the release lacks leaves nothing behind
 
 
 def test_a_field_draft_has_a_part_for_each_instrument():
@@ -59,10 +60,14 @@ def test_a_field_draft_has_a_part_for_each_instrument():
                                         'miri/cosmos': {'area_arcmin2': 40.2, 'cfpipe_version': '1.0.5'}}}}
     text = dr_draft.draft_page(client, both)
     assert text.index('### NIRCam') < text.index('### MIRI')
-    assert 'and MIRI mosaics in 1 filter on 1 tile covering 40 arcmin².' in text
+    assert 'This release holds NIRCam and MIRI imaging of the COSMOS field.' in text
+    assert 'MIRI mosaics in 1 filters (F770W) on 1 tiles, covering 40 arcmin².' in text
     assert '| F770W | B2 | 60mas | sci |' in text
-    assert '- NIRCam: campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`.' in text
-    assert '- MIRI: campfire-pipeline `1.0.5`.' in text
+    assert 'NIRCam was reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
+    values = dr_draft.page_values(client, both)
+    assert values['miri_pipeline_version'] == '`1.0.5`' and values['miri_jwst_version'] == ''
+    assert 'MIRI was reduced' not in text                    # a version is missing: the sentence is left out
+    assert '- MIRI: campfire-pipeline `1.0.5`.' in values['software']      # the one-block form says what is known
     # each instrument's reduction page is copied; one without a page yet copies nothing
     assert dr_draft.release_docs('imaging', dr_draft.release_instruments(both)) == (
         ('reduction/nircam.md', '01-reduction-nircam.md'), ('reduction/miri.md', '02-reduction-miri.md'))
@@ -95,7 +100,7 @@ def test_the_program_and_observation_tables_hold_the_public_programs_only():
 
 def test_a_nirspec_draft_describes_the_public_data_in_prose():
     text = dr_draft.draft_page(_client(), NIRSPEC, docs=[('reduction', 'NIRSpec Pipeline')])
-    assert ('NIRSpec data release v1.0 holds 3 spectra of 2 objects, from 2 programs and 3 observations. '
+    assert ('This release holds 3 spectra of 2 objects, from 2 programs and 3 observations. '
             'By grating: 2 PRISM and 1 G395M.') in text
     assert '1 of the objects have a visually inspected redshift: 1 secure, 0 probable, 0 tentative and 0 impossible' in text
     assert '[metadata](/releases/nirspec-v1.0/browse/metadata)' in text   # the release's view, not the live page
@@ -107,7 +112,7 @@ def test_a_nirspec_draft_describes_the_public_data_in_prose():
     order = [text.index(h) for h in ('## What is in this release', '### What changed', '## Reduction', '### Known limitations')]
     assert order == sorted(order) and text.count('\n## ') == 2
     assert 'TODO: what changed since the previous release.' in text
-    assert '- campfire-pipeline `1.0.3`, jwst `2.0.1`, CRDS context `jwst_1464.pmap`.' in text
+    assert 'The spectra were reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
     assert 'The method as of this release: [NIRSpec Pipeline](docs/reduction).' in text
 
 
