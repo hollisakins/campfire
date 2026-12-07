@@ -275,6 +275,12 @@ BEGIN
   IF got NOT LIKE 'ERR: the DOI record of DR-seed is published%never discarded%' THEN RAISE EXCEPTION 'a published record was discarded: %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_purge_release('DR-seed')$q$);
   IF got NOT LIKE 'ERR: the DOI record of DR-seed is published%' THEN RAISE EXCEPTION 'a release with a published record was purged: %', got; END IF;
+  -- ...and none of its files are planned or claimed for deletion first: a purge collects before it removes the release
+  got := pg_temp.zzz_try($q$SELECT count(*) FROM dr_purge_archive_plan('DR-seed')$q$);
+  IF got NOT LIKE 'ERR: the DOI record of DR-seed is published%' THEN RAISE EXCEPTION 'files of a release with a published record were planned for deletion: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_archive_collect_begin(ARRAY['archive/zzz/not-a-row'], 'DR-seed')$q$);
+  IF got NOT LIKE 'ERR: the DOI record of DR-seed is published%' THEN RAISE EXCEPTION 'files of a release with a published record were claimed for deletion: %', got; END IF;
+  IF (SELECT state FROM dr_releases WHERE tag = 'DR-seed') = 'purging' THEN RAISE EXCEPTION 'a release with a published record was left purging'; END IF;
 
   -- a sandbox deposit goes out only as a rehearsal, and only with its record's DOI
   got := pg_temp.zzz_try($q$SELECT dr_publish('DR-seed')$q$);

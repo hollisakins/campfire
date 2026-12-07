@@ -205,7 +205,11 @@ def test_a_draft_deleted_on_zenodo_is_said_not_replaced(z):
     with pytest.raises(dr_deposit.DepositError, match='no longer exists'):
         publish(db, z)
     assert len(z.depositions) == 0      # no second draft behind the owner's back
-    assert dr_deposit.discard(db.client, db.tag)['discarded'] and db.release['doi'] is None
+    # giving it up asks Zenodo first: without the token it is refused, with it the draft is found gone
+    with pytest.raises(dr_deposit.DepositError, match='checked before it is given up'):
+        dr_deposit.discard(db.client, db.tag)
+    out = dr_deposit.discard(db.client, db.tag, zenodo=client_of(z))
+    assert out['discarded'] and 'draft_discarded' not in out and db.release['doi'] is None
     assert publish(db, z)['release']['state'] == 'published'
 
 
@@ -369,6 +373,22 @@ def test_an_unpublished_record_is_discarded_with_its_draft_and_a_published_one_n
     publish(db, z)
     with pytest.raises(Exception, match='never discarded'):
         dr_deposit.discard(db.client, db.tag, zenodo=client_of(z))
+
+
+def test_a_record_published_behind_a_lost_answer_is_not_given_up(z):
+    """Zenodo published the record and the answer never arrived: this database does not know it is
+    public. Giving the record up would forget its DOI, and the next publication would make a second."""
+    db = ReleaseDb('spectroscopy')
+    z.fail('POST', r'/actions/publish$', mode='lost')      # it is published; the answer is lost
+    with pytest.raises(Exception):
+        publish(db, z)
+    d = db.deposit()
+    assert z.published() and not d['record_published_at'] and db.release['state'] == 'ready'
+    with pytest.raises(dr_deposit.DepositError, match='is published on Zenodo'):
+        dr_deposit.discard(db.client, db.tag, zenodo=client_of(z))
+    assert db.deposit()['doi'] == d['doi'] and db.release['doi'] == d['doi']      # nothing was forgotten
+    out = publish(db, z)                                     # and the publication goes on from it, with the same DOI
+    assert out['release']['state'] == 'published' and out['release']['doi'] == d['doi'] and len(z.published()) == 1
 
 
 # -- the umbrella record ---------------------------------------------------------

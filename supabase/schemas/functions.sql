@@ -12983,6 +12983,32 @@ REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text
 GRANT EXECUTE ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) TO authenticated, service_role;
 
 
+-- A release whose DOI record is public is finished, never removed: its record
+-- names the files by checksum. A publication that stopped after the record
+-- went out leaves the release `ready`, so the state alone does not say it.
+-- Called by everything a purge does, first of all by what deletes files.
+CREATE OR REPLACE FUNCTION public.dr_refuse_published_record(p_tag text)
+RETURNS void
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_doi text;
+BEGIN
+  SELECT COALESCE(d.doi, '') INTO v_doi FROM dr_deposits d WHERE d.tag = p_tag AND d.record_published_at IS NOT NULL;
+  IF FOUND THEN
+    RAISE EXCEPTION 'the DOI record of % is published (%); finish its publication (`campfire dr publish %`), a published record is never deleted',
+      p_tag, v_doi, p_tag;
+  END IF;
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_refuse_published_record(text) IS 'Raise when the DOI record of a data release is published: such a release is finished, not purged, and none of its archived files are collected. Internal: called by dr_purge_release, dr_purge_archive_plan and dr_archive_collect_begin.';
+
+REVOKE ALL ON FUNCTION public.dr_refuse_published_record(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_refuse_published_record(text) TO service_role;
+
+
 -- `campfire dr purge <tag>`: delete an unpublished release and every frozen
 -- row under it (the rehearsal DR after its shadow run, a failed attempt).
 CREATE OR REPLACE FUNCTION public.dr_purge_release(p_tag text)
@@ -13005,10 +13031,7 @@ BEGIN
     RAISE EXCEPTION 'release % is %; a published DR is never purged (withdraw hides it, bytes stay)', p_tag, r.state;
   END IF;
   -- its DOI record is public: the release behind it is finished, not removed
-  IF EXISTS (SELECT 1 FROM dr_deposits d WHERE d.tag = p_tag AND d.record_published_at IS NOT NULL) THEN
-    RAISE EXCEPTION 'the DOI record of % is published (%); finish its publication (`campfire dr publish %`), a published record is never deleted',
-      p_tag, (SELECT d.doi FROM dr_deposits d WHERE d.tag = p_tag), p_tag;
-  END IF;
+  PERFORM dr_refuse_published_record(p_tag);
   IF r.state = 'freezing' AND r.freeze_started_at > now() - interval '1 hour' THEN
     RAISE EXCEPTION 'release % is freezing (started %); wait for it to finish or fail', p_tag, r.freeze_started_at;
   END IF;
@@ -13194,6 +13217,7 @@ BEGIN
   IF r.state IN ('published', 'withdrawn', 'retired') THEN
     RAISE EXCEPTION 'release % is %; a published DR''s archive objects are never collected through a purge', p_tag, r.state;
   END IF;
+  PERFORM dr_refuse_published_record(p_tag);      -- before a single file is planned for deletion
   -- the same waits as dr_purge_release: a live archive run would still be
   -- creating objects for this tag
   IF r.archive_claim IS NOT NULL AND r.archive_claimed_at > now() - interval '10 minutes' THEN
@@ -13265,6 +13289,9 @@ BEGIN
     IF r.state IN ('published', 'withdrawn', 'retired') THEN
       RAISE EXCEPTION 'release % is %; its archive objects are never collected under its tag', p_tag, r.state;
     END IF;
+    -- A publication that stopped after its DOI record went out leaves the
+    -- release `ready`: refused here, before the state changes or a file goes.
+    PERFORM dr_refuse_published_record(p_tag);
     IF r.state = 'freezing' AND r.freeze_started_at > now() - interval '1 hour' THEN
       RAISE EXCEPTION 'release % is freezing (started %); wait for it to finish or fail', p_tag, r.freeze_started_at;
     END IF;

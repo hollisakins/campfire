@@ -122,10 +122,36 @@ def record(client, tag: str, **patch) -> dict:
 
 
 def discard(client, tag: str, *, zenodo: Optional[zn.Zenodo] = None) -> dict:
-    """Drop an unpublished publish record, and its draft when *zenodo* is given."""
+    """Give up an unpublished publish record and its draft at the provider.
+
+    The provider is asked first, and the record here is dropped last. A
+    publication whose answer was lost leaves a public record that this
+    database does not know is public: dropping the local record then would
+    forget the DOI, and publishing again would make a second one. So a
+    record with a draft at Zenodo is discarded only with *zenodo* (the
+    token), only when Zenodo says it is not published, and only after the
+    draft there is deleted or found already gone."""
+    d = fetch_deposit(client, tag)
+    draft_discarded = False
+    if d and d.get('provider') == 'zenodo' and d.get('deposition_id') and not d.get('record_published_at'):
+        if zenodo is None:
+            raise DepositError(f"the DOI record of {tag} has a draft on Zenodo ({d['deposition_id']}): its state there is "
+                               f"checked before it is given up; set {zn.TOKEN_ENV} and run again")
+        if bool(d.get('sandbox')) != zenodo.sandbox:
+            raise DepositError(f"the record of {tag} is on the {'sandbox' if d.get('sandbox') else 'real site'}"
+                               f"{' (pass --sandbox)' if d.get('sandbox') else ''}")
+        try:
+            dep = zenodo.get(d['deposition_id'])
+        except zn.ZenodoNotFound:
+            dep = None      # deleted there already: nothing to keep
+        if dep is not None and zn.is_published(dep):
+            raise DepositError(f"the DOI record of {tag} is published on Zenodo ({d.get('doi')}): it is not given up; "
+                               f"`campfire dr publish {tag}` goes on from it")
+        if dep is not None:
+            zenodo.discard_draft(d['deposition_id'])      # a failure here keeps the record
+            draft_discarded = True
     out = _rpc(client, 'dr_deposit_discard', {'p_tag': tag})
-    if zenodo is not None and out.get('deposition_id') and out.get('provider') == 'zenodo':
-        zenodo.discard_draft(out['deposition_id'])
+    if draft_discarded:
         out['draft_discarded'] = True
     return out
 

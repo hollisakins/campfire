@@ -3657,8 +3657,9 @@ def dr_deposit_discard(tag, sandbox, yes, local):
 
     For a draft that was deleted on Zenodo, or a rehearsal to be followed by
     the real deposit. Refused once the record is published (a published
-    record is never deleted). With the token set, the draft on Zenodo is
-    deleted too. Admin only.
+    record is never deleted), also when Zenodo says it is published and this
+    database does not know yet: `campfire dr publish` goes on from it. The
+    draft on Zenodo is deleted first; needs CAMPFIRE_ZENODO_TOKEN. Admin only.
     """
     from .dr_deposit import discard, fetch_deposit
     from .zenodo import Zenodo, ZenodoConfigError
@@ -3672,8 +3673,9 @@ def dr_deposit_discard(tag, sandbox, yes, local):
     if d.get('provider') == 'zenodo' and d.get('deposition_id'):
         try:
             zenodo = Zenodo.from_env(sandbox=bool(d.get('sandbox')) or sandbox)
-        except ZenodoConfigError:
-            click.echo(f"  (no Zenodo token: the draft {d['deposition_id']} stays on Zenodo; delete it there)")
+        except ZenodoConfigError as e:      # its state on Zenodo is checked before it is given up
+            click.echo(f"✗ {e}")
+            sys.exit(2)
     if not yes and not click.confirm(f"Give up the DOI record of {tag} ({d.get('doi') or 'no DOI yet'})?", default=False):
         click.echo("Aborted.")
         sys.exit(1)
