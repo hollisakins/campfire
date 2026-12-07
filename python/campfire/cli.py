@@ -2371,6 +2371,28 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
             size = sum(int(r.get('stored_size_bytes') or r.get('size_bytes') or 0) for r in plan)
             what += f", and the {len(plan):,} archive object(s) ({format_size(size)}) only it references"
         click.confirm(what + "?", abort=True)
+    # An unpublished DOI record goes with the release, and goes first: before a file is deleted,
+    # Zenodo is asked whether the record is really unpublished (a publication whose answer was
+    # lost is public there and not yet here), and its draft is deleted.
+    try:
+        from .dr_deposit import DepositError, discard, fetch_deposit
+        from .zenodo import Zenodo, ZenodoConfigError
+        draft = fetch_deposit(sb, tag)
+    except Exception:  # noqa: BLE001 - a server from before publish records
+        draft = None
+    if draft and draft.get('provider') == 'zenodo' and draft.get('deposition_id') and not draft.get('record_published_at'):
+        where = 'sandbox.zenodo.org' if draft.get('sandbox') else 'zenodo.org'
+        try:
+            out = discard(sb, tag, zenodo=Zenodo.from_env(sandbox=bool(draft.get('sandbox'))))
+        except (DepositError, ZenodoConfigError) as e:
+            click.echo(f"✗ {e}\n  Nothing of {tag} was deleted.")
+            sys.exit(1)
+        except Exception as e:  # noqa: BLE001
+            click.echo(f"✗ Could not give up the DOI record of {tag} on {where}: {getattr(e, 'message', None) or e}\n"
+                       f"  Nothing of {tag} was deleted.")
+            sys.exit(1)
+        click.echo(f"  its unpublished DOI record is given up"
+                   + (f" (draft {draft['deposition_id']} on {where} deleted)" if out.get('draft_discarded') else ''))
     if plan:
         try:
             collect(sb, s3, bucket, plan, tag=tag, log=click.echo)
@@ -2382,27 +2404,12 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
             click.echo(f"✗ Could not mark the archive objects of {tag} collected: {msg}\n"
                        f"  Their bytes may be gone (verify --cloud reports them as dangling); run the purge again.")
             sys.exit(1)
-    draft = None      # an unpublished DOI record goes with the release: its draft on Zenodo is deleted after
-    try:
-        from .dr_deposit import fetch_deposit
-        draft = fetch_deposit(sb, tag)
-    except Exception:  # noqa: BLE001 - a server from before publish records
-        pass
     try:
         result = purge_release(sb, tag)
     except Exception as e:  # noqa: BLE001 - one line, not a traceback
         msg = getattr(e, "message", None) or str(e)
         click.echo(f"✗ Could not purge {tag}: {msg}")
         sys.exit(1)
-    if draft and draft.get('provider') == 'zenodo' and draft.get('deposition_id'):
-        where = 'sandbox.zenodo.org' if draft.get('sandbox') else 'zenodo.org'
-        try:
-            from .zenodo import Zenodo
-            Zenodo.from_env(sandbox=bool(draft.get('sandbox'))).discard_draft(draft['deposition_id'])
-            click.echo(f"  its unpublished DOI record (draft {draft['deposition_id']} on {where}) is deleted")
-        except Exception as e:  # noqa: BLE001 - no token, or Zenodo refused: said, not fatal
-            click.echo(f"  its unpublished DOI record stays on {where} (draft {draft['deposition_id']}): delete it there "
-                       f"({str(getattr(e, 'message', None) or e)[:120]})")
     deleted = result.get('deleted') or {}
     parts = [f"{int(v):,} {k}" for k, v in deleted.items() if v]
     click.echo(f"Purged {tag} (was {result.get('state_before')}): " + (' · '.join(parts) or 'no rows'))

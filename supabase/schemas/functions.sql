@@ -12243,7 +12243,12 @@ BEGIN
     'nirspec_programs', cardinality(pp),
     'nirspec_fields', (SELECT count(DISTINCT t.field) FROM dr_spectra s
                        JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-                       WHERE s.tag = p_tag AND s.program_slug = ANY (pp)));
+                       WHERE s.tag = p_tag AND s.program_slug = ANY (pp)),
+    -- `fields` counted every frozen field: the difference from nirspec_fields
+    -- was the number of fields only proprietary programs observed
+    'fields', (SELECT count(DISTINCT t.field) FROM dr_spectra s
+               JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
+               WHERE s.tag = p_tag AND s.program_slug = ANY (pp)));
 END;
 $$;
 
@@ -15312,7 +15317,13 @@ BEGIN
   v_doi := COALESCE(p_doi, r.doi);
   IF r.state = 'withdrawn' THEN
     -- published again: it passed the gate when it first went out, and keeps
-    -- its date (its bundle carries it)
+    -- its date (its bundle carries it) and its DOI. Another DOI here would
+    -- replace the one its record and its bundle carry, with none of the
+    -- checks dr_doi_set makes.
+    IF p_doi IS NOT NULL AND p_doi IS DISTINCT FROM r.doi THEN
+      RAISE EXCEPTION 'release % is published again with the DOI it has (%); % is refused (`campfire dr doi` sets a DOI, with its checks)',
+        p_tag, COALESCE(r.doi, 'none'), p_doi;
+    END IF;
     v_when := COALESCE(r.published_at, now());
   ELSE
     v_state := dr_derive_state(p_tag);

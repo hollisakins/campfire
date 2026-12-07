@@ -390,6 +390,8 @@ BEGIN
        OR (r.counts->>'nirspec_programs')::int <> cardinality(pp)
        OR (r.counts->>'nirspec_fields')::int <> (SELECT count(DISTINCT t.field) FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_id = sp.target_id
                                                  WHERE sp.tag = 'DR-zzz' AND sp.program_slug = ANY (pp))
+       -- `fields` too: every frozen field minus nirspec_fields would count the proprietary-only fields
+       OR (r.counts->>'fields')::int <> (r.counts->>'nirspec_fields')::int
        OR (r.counts->'public'->>'spectra')::int <> (r.counts->>'spectra')::int
        OR (r.counts->'public'->>'objects')::int <> (r.counts->>'objects')::int
        OR (r.counts->'public'->>'programs')::int <> (r.counts->>'nirspec_programs')::int THEN

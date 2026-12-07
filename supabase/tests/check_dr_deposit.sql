@@ -324,6 +324,11 @@ BEGIN
   IF got NOT LIKE 'ERR: release DR-seed is deposited as 10.5072/zenodo.501%' THEN RAISE EXCEPTION 'a deposited DOI was changed: %', got; END IF;
   -- withdrawn and published again: no gate, the same date
   PERFORM dr_withdraw('DR-seed', 'guard');
+  -- ...with the DOI it has: another one here would replace its record's, unchecked
+  got := pg_temp.zzz_try($q$SELECT dr_publish('DR-seed', '10.5281/zenodo.999')$q$);
+  IF got NOT LIKE 'ERR: release DR-seed is published again with the DOI it has (10.5072/zenodo.501)%' THEN
+    RAISE EXCEPTION 'a withdrawn release was published again with another DOI: %', got;
+  END IF;
   r := dr_publish('DR-seed');
   IF r->>'state' <> 'published' OR (r->>'published_at')::timestamptz <> (SELECT planned_published_at FROM dr_deposits WHERE tag = 'DR-seed') THEN
     RAISE EXCEPTION 'a withdrawn release published again changed its date: %', r;
