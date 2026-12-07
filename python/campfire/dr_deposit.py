@@ -436,10 +436,6 @@ def record_metadata(release: dict, d: dict, record: Optional[dict] = None, *, um
     return rec.zenodo_metadata(record, fixed, site_url=site_url, update=update)
 
 
-#: The file a record's page previews (set on the draft: Zenodo otherwise picks one itself).
-PREVIEW_FILE = 'README.md'
-
-
 def _sync_files(zenodo: zn.Zenodo, dep: dict, files: dict[str, bytes],
                 log: Callable[[str], None] = lambda m: None) -> None:
     """Make the draft hold exactly *files*: remove what does not belong (a
@@ -456,7 +452,7 @@ def _sync_files(zenodo: zn.Zenodo, dep: dict, files: dict[str, bytes],
             have[name] = md5
         else:
             zenodo.delete_file(dep_id, str(f.get('id')))
-    for name in sorted(files, key=lambda n: (n != PREVIEW_FILE, len(files[n]), n)):
+    for name in sorted(files, key=lambda n: (len(files[n]), n)):
         if name not in have:
             zenodo.upload(bucket, name, files[name])
             log(f"    uploaded {name} ({len(files[name]):,} bytes)")
@@ -484,17 +480,22 @@ def deposit(client, s3, bucket: str, zenodo: zn.Zenodo, release: dict, d: dict, 
             if bundle.get('sha256') != d.get('bundle_sha256'):
                 raise DepositError(f"the bundle of {tag} is not the one built for the deposit; publish again")
             data = read_bundle_bytes(s3, bucket, bundle['storage_key'], d['bundle_sha256'])
-            _sync_files(zenodo, dep, record_files(tag, data), log)
+            files = record_files(tag, data)
+            _sync_files(zenodo, dep, files, log)
             umbrella = fetch_series(client, UMBRELLA, sandbox=zenodo.sandbox) or {}
             if not umbrella.get('concept_doi'):
                 log("  (no umbrella record yet: `campfire dr deposit umbrella` makes it; this record is not linked to one)")
             zenodo.set_metadata(d['deposition_id'], record_metadata(release, d, d['record_metadata'],
                                                                     umbrella_doi=umbrella.get('concept_doi'),
                                                                     community=community))
+            # The file the record's page previews: the archive (a short listing or notice), not
+            # whichever small text file Zenodo would pick and show at full size.
+            preview = next((n for n in files if n.endswith('.tar.gz')), None)
             try:
-                zenodo.set_default_preview(d['deposition_id'], PREVIEW_FILE)
+                if preview:
+                    zenodo.set_default_preview(d['deposition_id'], preview)
             except zn.ZenodoError as e:      # how the page looks, not what the record holds: never stops a deposit
-                log(f"    (the record's preview was not set to {PREVIEW_FILE}: {e})")
+                log(f"    (the record's preview was not set to {preview}: {e})")
         d = record(client, tag, step='deposited')
     if not d.get('record_published_at'):
         dep = zenodo.get(d['deposition_id'])
