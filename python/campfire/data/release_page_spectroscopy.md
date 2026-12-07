@@ -35,6 +35,7 @@ Placeholders, written {{name}}. Every number counts the public programs only.
   {{crds_contexts}}   CRDS context(s)
   {{software}}        the three above as one list item (not used below)
   {{method_docs}}     links to the documentation pages copied with the release
+                      (not used below: the release page lists them)
   {{metadata_url}}    the release's own programs and observations pages
 
 A paragraph, list, table or quote whose placeholder is empty is left out, and
@@ -57,8 +58,6 @@ The programs and observations of the release are listed under [metadata]({{metad
 The spectra were reduced with campfire-pipeline {{pipeline_versions}}, jwst {{jwst_versions}} and CRDS context {{crds_contexts}}.
 
 TODO: one or two sentences on what is specific to this reduction.
-
-Full reduction documentation is available here: {{method_docs}}.
 
 ### Known limitations
 

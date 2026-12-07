@@ -44,6 +44,7 @@ Placeholders, written {{name}}:
   {{what_changed}}   the release's notes; a TODO line when there are none
   {{software}}       the software versions, a list item per instrument
   {{method_docs}}    links to the documentation pages copied with the release
+                     (not used below: the release page lists them)
 
 A paragraph, list, table or quote whose placeholder is empty is left out, and
 so is a heading left with nothing under it. An unknown placeholder is an error.
@@ -75,8 +76,6 @@ NIRCam was reduced with campfire-pipeline {{nircam_pipeline_version}}, jwst {{ni
 MIRI was reduced with campfire-pipeline {{miri_pipeline_version}}, jwst {{miri_jwst_version}} and CRDS context {{miri_crds_context}}.
 
 TODO: one or two sentences on what is specific to this reduction.
-
-Full reduction documentation is available here: {{method_docs}}.
 
 ### Known limitations
 

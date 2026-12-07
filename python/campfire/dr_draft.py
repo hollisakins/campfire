@@ -206,6 +206,19 @@ def _join(parts: list[str]) -> str:
     return '' if not parts else parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
 
 
+def _version_key(v: str) -> tuple:
+    """Sort key of a version string: by its leading numbers (``1.10`` after
+    ``1.9``, a leading ``v`` ignored); one without a number sorts first."""
+    import re
+    m = re.match(r'v?(\d+(?:\.\d+)*)(.*)$', v)
+    if not m:
+        return ((-1,), v)
+    numbers = tuple(int(n) for n in m.group(1).split('.'))
+    dev = re.search(r'\.dev(\d+)', m.group(2))
+    # a development build of X sorts before X itself
+    return (numbers, 0 if dev else 1, int(dev.group(1)) if dev else 0, v)
+
+
 def _by_wavelength(name: str) -> tuple:
     """Sort key of a filter name: F770W before F1000W."""
     digits = ''.join(c for c in name if c.isdigit())
@@ -236,9 +249,11 @@ def _nirspec_values(client, release: dict) -> dict:
         if s.get('grating'):
             gratings[str(s['grating']).upper()] = gratings.get(str(s['grating']).upper(), 0) + 1
     grade = [int(o.get('redshift_quality') or 0) for o in objects]
-    def versions(key):      # a release is normally one reduction; many versions are counted, not listed
-        found = sorted({str(s[key]) for s in public if s.get(key)})
-        return ', '.join(f"`{v}`" for v in found) if len(found) <= 3 else f"{len(found)} versions"
+    def versions(key):      # a release is normally one reduction; many versions are given as a range
+        found = sorted({str(s[key]) for s in public if s.get(key)}, key=_version_key)
+        if len(found) <= 3:
+            return _join([f"`{v}`" for v in found])
+        return f"`{found[0]}` to `{found[-1]}` ({len(found)} versions)"
     software = ', '.join(f"{label} {versions(key)}" for label, key in _SOFTWARE if any(s.get(key) for s in public))
     photometry = sorted(c[len('photometry/'):] for c in (release.get('components') or [])
                         if isinstance(c, str) and c.startswith('photometry/'))

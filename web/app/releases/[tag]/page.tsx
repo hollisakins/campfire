@@ -190,6 +190,11 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   // own browser (the catalog, or the field's mosaics), open to everyone the
   // page is.
   const browseHref = `/releases/${encodeURIComponent(r.tag)}/browse`;
+  // Every data file of the release, fetched and verified by the script its
+  // bundle carries. A retired release has no files left to fetch.
+  const fetchAll = bundle && published && !retired
+    ? `curl -L "${SITE_URL.replace(/\/$/, '')}/api/dr/bundle?tag=${encodeURIComponent(r.tag)}" | tar xz\nsh campfire-${r.tag}/download.sh`
+    : null;
   const browse = !published
     ? null
     : s.nirspec
@@ -247,7 +252,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             download.
           </p>
         )}
-        {r.notes && <p className="mt-4 text-text-secondary">{r.notes}</p>}
         {r.known_issues && (
           <p className="mt-3 text-sm text-warning">
             <span className="font-semibold">Known issues:</span> {r.known_issues}
@@ -314,17 +318,28 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             <span className="ml-auto text-sm tabular-nums text-text-tertiary">{formatBytes(bundle.size)}</span>
           </a>
         )}
-        {imaging && browse && (
-          <p className="mb-3 text-sm">
-            <Link href={browse.href} className="text-primary hover:underline">Mosaics and exposure maps</Link>
-          </p>
-        )}
         {!complete ? (
           <p className="text-sm text-text-secondary">Not available yet.</p>
         ) : files.length === 0 ? (
           <p className="text-sm text-text-secondary">No files.</p>
         ) : (
-          <DownloadTables tag={r.tag} prebuilt={releaseTables(r.bundle, r.tag)} />
+          <>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Metadata tables</h3>
+            <DownloadTables tag={r.tag} prebuilt={releaseTables(r.bundle, r.tag)} />
+          </>
+        )}
+        {(fetchAll || browse) && (
+          <div className="mt-5">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary">
+              {imaging ? 'Images' : 'Spectra'}
+            </h3>
+            {fetchAll && <CopyBlock label="download commands" text={fetchAll} />}
+            {browse && (
+              <Link href={browse.href} className="mt-3 inline-flex items-center gap-1 text-sm text-primary hover:underline">
+                {fetchAll ? 'Or browse on the web' : browse.label} <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
+          </div>
         )}
         <details className="mt-4 text-sm">
           <summary className="cursor-pointer text-text-secondary">API</summary>

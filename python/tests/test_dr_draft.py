@@ -111,6 +111,17 @@ def test_a_nirspec_draft_counts_the_public_data():
     assert text.startswith('<!-- Draft written by') and 'a test template' not in text
 
 
+def test_many_software_versions_are_a_range():
+    client = _client()
+    for row, v in zip(client.tables['dr_spectra'], ('0.5.1', '0.10.0', 'v0.2', '0.6.1.dev12+g46e8959', '9.9')):
+        row['cfpipe_version'] = v
+        row['is_public'] = True
+    client.tables['dr_programs'].append({'tag': 'nirspec-v1.0', 'slug': 'ember', 'program_name': 'EMBER'})
+    values = dr_draft.page_values(client, NIRSPEC)
+    assert values['pipeline_versions'] == '`v0.2` to `9.9` (5 versions)'      # by number: 0.10.0 after 0.6.1
+    assert values['jwst_versions'] == '`2.0.1`'
+
+
 def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use():
     values = dr_draft.page_values(_client(), NIRSPEC)
     assert values['program_ids'] == '1210, 1324, 3073' and values['photometry'] == 'COSMOS v1.2 (cosmos)'
