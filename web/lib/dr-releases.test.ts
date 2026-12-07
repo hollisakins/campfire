@@ -211,9 +211,9 @@ describe('release names', () => {
   const nirspec = { tag: 'nirspec-v1.0', scope: 'nirspec', field: null, version_label: 'v1.0' };
 
   it('names a release by its scope and version, never a bare version', () => {
-    expect(releaseLabel(field)).toBe('GOODS-N imaging: Release v1.3');
+    expect(releaseLabel(field)).toBe('GOODS-N imaging release v1.3');
     expect(releaseLabel(field, 'list')).toBe('GOODS-N-v1.3');
-    expect(releaseLabel(nirspec)).toBe('NIRSpec data release v1.0');
+    expect(releaseLabel(nirspec)).toBe('NIRSpec release v1.0');
     expect(releaseLabel(nirspec, 'list')).toBe('NIRSpec-v1.0');
   });
   it('falls back to the tag for a release that predates the labels', () => {
@@ -221,11 +221,11 @@ describe('release names', () => {
     expect(releaseLabel({ tag: 'DR2026.1' }, 'list')).toBe('DR2026.1');
   });
   it('cites by scope and version', () => {
-    expect(releaseCiteName(nirspec)).toBe('NIRSpec data release v1.0');
-    expect(releaseCiteName(field)).toBe('GOODS-N imaging v1.3');
+    expect(releaseCiteName(nirspec)).toBe('NIRSpec release v1.0');
+    expect(releaseCiteName(field)).toBe('GOODS-N imaging release v1.3');
     const c = releaseCitation({ ...field, doi: null, published_at: '2027-01-02T00:00:00Z', frozen_at: null }, 'https://campfire.example');
-    expect(c.text).toBe('CAMPFIRE GOODS-N imaging v1.3 (January 2027). https://campfire.example/releases/goods-n-v1.3');
-    expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging v1.3}},');
+    expect(c.text).toBe('CAMPFIRE GOODS-N imaging release v1.3 (January 2027). https://campfire.example/releases/goods-n-v1.3');
+    expect(c.bibtex).toContain('title        = {{CAMPFIRE GOODS-N imaging release v1.3}},');
   });
   it('groups by the scope column, or the components of an older row', () => {
     expect(releaseScope(field)).toBe('imaging');

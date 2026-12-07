@@ -138,13 +138,13 @@ def versions_from_store(store, programs: Iterable[str]) -> dict:
 def cite_name(release: dict) -> str:
     """What a release is called in a citation, after "CAMPFIRE": a release has
     one scope and is named by it and its version (``NIRSpec data release
-    v1.0``, ``COSMOS imaging v1.3``), never by a bare version. A release
+    v1.0``, ``COSMOS imaging release v1.3``), never by a bare version. A release
     without a version label is named by its tag."""
     version, scope = release.get('version_label'), release.get('scope')
     if version and scope == 'nirspec':
-        return f"NIRSpec data release {version}"
+        return f"NIRSpec release {version}"
     if version and scope == 'imaging' and release.get('field'):
-        return f"{str(release['field']).upper()} imaging {version}"
+        return f"{str(release['field']).upper()} imaging release {version}"
     return release.get('tag') or '?'
 
 

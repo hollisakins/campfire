@@ -492,6 +492,10 @@ def description_values(release: dict, d: Optional[dict], facts: Optional[dict] =
         'release_page_url': page_url,
         'files_api_url': api_url,
     })
+    # what the release row itself says
+    for name, value in (('version', release.get('version_label')), ('field', str(release.get('field') or '').upper())):
+        if name in values:
+            values[name] = str(value or '')
     # what the frozen rows say (a phrase over them where the row alone gave one)
     values.update({k: str(v) for k, v in (facts or {}).items() if k in values and str(v).strip()})
     return values

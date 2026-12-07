@@ -118,7 +118,7 @@ def test_the_record_metadata_names_the_release_its_page_and_its_community(z):
                                            'latest_tag': None})
     publish(db, z)
     meta = z.published()[0]['metadata']
-    assert meta['title'] == '[REHEARSAL] CAMPFIRE NIRSpec data release v0.1'      # a sandbox record says what it is
+    assert meta['title'] == '[REHEARSAL] CAMPFIRE NIRSpec release v0.1'      # a sandbox record says what it is
     assert 'rehearsal' in meta['description'].lower()
     assert meta['creators'] == [{'name': 'Akins, Hollis', 'affiliation': 'UT Austin', 'orcid': '0000-0003-3596-8794'},
                                 {'name': 'Casey, Caitlin'}]
@@ -286,7 +286,7 @@ def test_a_real_deposit_gets_a_real_doi():
         out = publish(db, real, sandbox=False)
         assert out['release']['doi'].startswith('10.5281/') and db.release['doi_rehearsal'] is False
         meta = real.published()[0]['metadata']
-        assert meta['title'] == 'CAMPFIRE NIRSpec data release v0.1' and 'rehearsal' not in meta['description'].lower()
+        assert meta['title'] == 'CAMPFIRE NIRSpec release v0.1' and 'rehearsal' not in meta['description'].lower()
         cite = release_citation(db.release)['text']
         assert f"doi:{db.release['doi']}" in cite and 'rehearsal' not in cite
     # a sandbox DOI cannot be recorded for a real deposit

@@ -64,8 +64,8 @@ export function releaseAuthors(authors: unknown): string[] {
 /**
  * How a release is named to people. A release has one scope (the NIRSpec
  * catalog, or the imaging of one field, every instrument of it) and is named
- * by it and its version, never by a bare version: "COSMOS imaging: Release
- * v1.3" and "NIRSpec data release v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
+ * by it and its version, never by a bare version: "COSMOS imaging release
+ * v1.3" and "NIRSpec release v1.0" in headings, "COSMOS-v1.3" and "NIRSpec-v1.0" in lists. The tag is
  * the key (urls, the CLI) and is shown only for a release that
  * predates the labels. Mirrors `campfire.dr.release_label`.
  */
@@ -73,10 +73,10 @@ export function releaseLabel(r: ReleaseName, form: 'heading' | 'list' = 'heading
   if (!r.version_label) return r.tag;
   if (r.scope === 'imaging' && r.field) {
     const name = r.field.toUpperCase();
-    return form === 'list' ? `${name}-${r.version_label}` : `${name} imaging: Release ${r.version_label}`;
+    return form === 'list' ? `${name}-${r.version_label}` : `${name} imaging release ${r.version_label}`;
   }
   if (r.scope === 'nirspec') {
-    return form === 'list' ? `NIRSpec-${r.version_label}` : `NIRSpec data release ${r.version_label}`;
+    return form === 'list' ? `NIRSpec-${r.version_label}` : `NIRSpec release ${r.version_label}`;
   }
   return r.tag;
 }
@@ -106,8 +106,8 @@ export function versionedFilename(basename: string, version: string | null | und
 
 /** What a release is called in a citation, after "CAMPFIRE" (mirrors `campfire.cite.cite_name`). */
 export function releaseCiteName(r: ReleaseName): string {
-  if (r.version_label && r.scope === 'nirspec') return `NIRSpec data release ${r.version_label}`;
-  if (r.version_label && r.scope === 'imaging' && r.field) return `${r.field.toUpperCase()} imaging ${r.version_label}`;
+  if (r.version_label && r.scope === 'nirspec') return `NIRSpec release ${r.version_label}`;
+  if (r.version_label && r.scope === 'imaging' && r.field) return `${r.field.toUpperCase()} imaging release ${r.version_label}`;
   return `Data Release ${r.tag}`;
 }
 

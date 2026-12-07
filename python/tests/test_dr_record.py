@@ -68,7 +68,7 @@ SPEC_FACTS = {'n_spectra': '1,234', 'n_objects': '1,100', 'n_programs': '12', 'n
 def test_a_spectroscopy_record_says_what_the_release_is():
     record = rec.default_record(SPEC, {'doi': '10.5281/zenodo.123'}, SPEC_FACTS)
     text = record['description_md']
-    assert 'This record is CAMPFIRE NIRSpec data release v1.0.' in text
+    assert 'This record is CAMPFIRE NIRSpec release v1.0.' in text
     # its own prose over the public numbers, never the totals over every program
     assert ('This release holds 1,234 spectra of 1,100 objects, from 12 programs and 30 observations. '
             'By grating: 1,000 PRISM and 234 G395M.') in text
@@ -82,11 +82,11 @@ def test_a_spectroscopy_record_says_what_the_release_is():
                                      '## Getting the data', '## Citing', '## Links')]
     assert order == sorted(order)
     assert 'sh download.sh' in text and 'campfire-nirspec-v1.0.tar.gz' in text and 'may be retired' in text
-    assert '> Akins, Hollis, Casey, Caitlin (December 2026). CAMPFIRE NIRSpec data release v1.0. doi:10.5281/zenodo.123' in text
+    assert '> Akins, Hollis, Casey, Caitlin (December 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.123' in text
     assert 'the program IDs are: 1345, 2565.' in text
     assert 'https://campfire-jwst.org/releases/nirspec-v1.0' in text
     assert 'https://campfire-jwst.org/api/v1/dr/nirspec-v1.0/files' in text
-    assert record['title'] == 'CAMPFIRE NIRSpec data release v1.0'
+    assert record['title'] == 'CAMPFIRE NIRSpec release v1.0'
     assert record['creators'] == [{'name': 'Akins, Hollis', 'orcid': '0000-0003-3596-8794'}, {'name': 'Casey, Caitlin'}]
     assert record['keywords'] == ['JWST', 'CAMPFIRE', 'NIRSpec', 'data release']
     # the one-phrase summary is still a placeholder
@@ -103,7 +103,7 @@ def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():
              'nircam_n_tiles': '2', 'nircam_area': '148', 'nircam_table': '| Filter |\n|---|\n| F115W |'}
     record = rec.default_record(FIELD, None, facts)
     text = record['description_md']
-    assert 'This record is CAMPFIRE A2744 imaging v0.3.' in text
+    assert 'This record is CAMPFIRE A2744 imaging release v0.3.' in text
     assert 'This release holds NIRCam and MIRI imaging of the A2744 field.' in text
     assert 'NIRCam mosaics in 8 filters (F115W and F444W) on 2 tiles, covering 148 arcmin².' in text and '| F115W |' in text
     assert '### MIRI' not in text                         # nothing known of it: its heading and paragraph go
@@ -229,7 +229,7 @@ def test_the_rehearsal_marking_cannot_be_edited_away():
 
 # -- the review folder ---------------------------------------------------------------
 def _proposal(**over):
-    return {'description_md': 'Proposed text.\n', 'title': 'CAMPFIRE NIRSpec data release v1.0',
+    return {'description_md': 'Proposed text.\n', 'title': 'CAMPFIRE NIRSpec release v1.0',
             'creators': [{'name': 'A'}], 'keywords': ['JWST'], **over}
 
 

@@ -10,7 +10,7 @@ Markdown.
 
 Placeholders, written {{name}}:
 
-  {{release_name}}   the release's name, e.g. "COSMOS imaging v1.3"
+  {{release_name}}   the release's name, e.g. "COSMOS imaging release v1.3"
   {{version}}        its version, e.g. "v1.3"
   {{tag}}            its tag, e.g. "cosmos-v1.3"
   {{field}}          the field, e.g. "COSMOS"

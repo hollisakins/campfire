@@ -10,7 +10,7 @@ Markdown.
 
 Placeholders, written {{name}}. Every number counts the public programs only.
 
-  {{release_name}}    the release's name, e.g. "NIRSpec data release v1.0"
+  {{release_name}}    the release's name, e.g. "NIRSpec release v1.0"
   {{version}}         its version, e.g. "v1.0"
   {{tag}}             its tag, e.g. "nirspec-v1.0"
   {{n_spectra}}       spectra in the release

@@ -99,7 +99,7 @@ DECLARE
   sha_b text := 'sha256:' || repeat('b', 64);
   sha_c text := 'sha256:' || repeat('c', 64);
   ok_checks jsonb := '{"bundle_checksums": {"ok": true, "detail": ""}, "public_files": {"ok": true, "detail": ""}}';
-  meta jsonb := '{"description_md": "A release.", "title": "CAMPFIRE NIRSpec data release vseed", "creators": [{"name": "A"}], "keywords": ["JWST"]}';
+  meta jsonb := '{"description_md": "A release.", "title": "CAMPFIRE NIRSpec release vseed", "creators": [{"name": "A"}], "keywords": ["JWST"]}';
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   IF adm IS NULL OR usr IS NULL THEN RAISE EXCEPTION 'fixture: the seed users are missing'; END IF;

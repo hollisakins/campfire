@@ -45,7 +45,7 @@ def test_a_field_draft_says_which_filters_and_tiles_and_how_it_was_reduced():
     assert 'Added F200W.' in text
     assert 'NIRCam was reduced with campfire-pipeline `1.0.3`, jwst `2.0.1` and CRDS context `jwst_1464.pmap`.' in text
     assert '[NIRCam Pipeline](docs/reduction)' in text
-    assert 'COSMOS imaging: Release v1.3' in text            # named by its label, never the bare tag
+    assert 'COSMOS imaging release v1.3' in text            # named by its label, never the bare tag
     assert '### NIRCam' in text and 'MIRI' not in text       # an instrument the release lacks leaves nothing behind
 
 

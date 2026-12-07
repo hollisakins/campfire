@@ -27,7 +27,7 @@
   ],
   "license": "CC-BY-4.0",
   "license_url": "https://creativecommons.org/licenses/by/4.0/",
-  "name": "NIRSpec data release v0.1",
+  "name": "NIRSpec release v0.1",
   "programs": [
     {
       "jwst_program_ids": [

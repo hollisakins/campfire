@@ -195,7 +195,7 @@ def test_release_names_the_nirspec_release_by_its_version(monkeypatch):
     assert res.exit_code == 0, res.output
     assert steps.order == [('freeze', 'nirspec-v1.0', ('nirspec',), 'v1.0', 'first'),
                            'archive', 'export', ('publish', 'nirspec-v1.0', '10.1/x')]
-    assert 'NIRSpec data release v1.0' in res.output
+    assert 'NIRSpec release v1.0' in res.output
     assert '1/4 Freezing' in res.output and '4/4 Publishing' in res.output
 
 
@@ -241,7 +241,7 @@ def test_release_of_a_field_reports_what_changed_since_the_previous_one(monkeypa
     assert steps.order[-1] == ('publish', 'cosmos-v1.3', None)
     assert 'since COSMOS-v1.2' in res.output and '1 added  (f410m: 1)' in res.output
     assert 'NIRCam: 0 changed, 1 added, 0 removed, 1 unchanged' in res.output
-    assert 'COSMOS imaging: Release v1.3' in res.output
+    assert 'COSMOS imaging release v1.3' in res.output
     # what changed is recorded on the release, per instrument
     assert steps.changes == [('cosmos-v1.3', 'cosmos-v1.2', {'nircam/cosmos': True})]
 
@@ -577,10 +577,10 @@ def test_release_labels_never_show_a_bare_version():
     assert D.release_key('v1.3', field='goods-n') == 'goods-n-v1.3'
     assert D.release_key('v1.0') == 'nirspec-v1.0'
     row = {'tag': 'goods-n-v1.3', 'scope': 'imaging', 'field': 'goods-n', 'version_label': 'v1.3'}
-    assert D.release_label(row) == 'GOODS-N imaging: Release v1.3'
+    assert D.release_label(row) == 'GOODS-N imaging release v1.3'
     assert D.release_label(row, short=True) == 'GOODS-N-v1.3'
     assert D.release_label({'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'version_label': 'v1.0'}) == \
-        'NIRSpec data release v1.0'
+        'NIRSpec release v1.0'
     # a release that predates the labels is named by its tag
     assert D.release_label({'tag': 'DR2026.1', 'scope': 'nirspec'}) == 'DR2026.1'
     assert (D.version_major('v1.3'), D.version_major('v10'), D.version_major('seed')) == ('1', '10', None)
@@ -648,7 +648,7 @@ def test_retire_asks_first_and_names_the_release(monkeypatch):
     steps = _Retire(monkeypatch, release=FIELD_REL, plan=PLAN)
     res = _retire('cosmos-v1.2', input='n\n')
     assert res.exit_code == 1 and steps.order == []
-    assert 'COSMOS imaging: Release v1.2' in res.output and 'for good' in res.output
+    assert 'COSMOS imaging release v1.2' in res.output and 'for good' in res.output
 
 
 def test_retire_again_resumes_the_deletion_without_asking(monkeypatch):

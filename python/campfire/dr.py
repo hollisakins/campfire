@@ -267,7 +267,7 @@ def release_label(row: dict, *, short: bool = False) -> str:
     """How a release is named to people: never a bare version.
 
     ``short`` is the list form (``COSMOS-v1.3``, ``NIRSpec-v1.0``); the long
-    form is the heading (``COSMOS imaging: Release v1.3``, ``NIRSpec data
+    form is the heading (``COSMOS imaging release v1.3``, ``NIRSpec data
     release v1.0``). An imaging release is named by its field: it holds every
     instrument of it. A release without a version label is named by its tag.
     """
@@ -276,8 +276,8 @@ def release_label(row: dict, *, short: bool = False) -> str:
         return str(row.get('tag'))
     if scope == 'imaging':
         name = str(field).upper()
-        return f"{name}-{version}" if short else f"{name} imaging: Release {version}"
-    return f"NIRSpec-{version}" if short else f"NIRSpec data release {version}"
+        return f"{name}-{version}" if short else f"{name} imaging release {version}"
+    return f"NIRSpec-{version}" if short else f"NIRSpec release {version}"
 
 
 def enqueue_freeze(client, tag: str, components: list[str], *, notes: str | None = None,

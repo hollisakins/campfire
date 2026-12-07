@@ -9,7 +9,7 @@ tables, links, **bold**, *italic*, `code`); Zenodo gets it as HTML.
 Available placeholders, written {{name}}:
 
 About the record:
-  {{release_name}}      the release's name, e.g. "NIRSpec data release v1.0"
+  {{release_name}}      the release's name, e.g. "NIRSpec release v1.0"
   {{version}}           its version, e.g. "v1.0"
   {{tag}}               its tag, e.g. "nirspec-v1.0"
   {{citation}}          how to cite it: authors, date, title, DOI
@@ -48,7 +48,7 @@ so is a heading left with nothing under it. An unknown placeholder is an
 error. The rehearsal notice of a sandbox record is added by CAMPFIRE, not by
 this file.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE {{release_name}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE NIRSpec release {{version}}.
 
 ## What is in this release
 

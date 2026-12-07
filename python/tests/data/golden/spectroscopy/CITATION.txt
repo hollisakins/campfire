@@ -1,1 +1,1 @@
-CAMPFIRE Collaboration (December 2026). CAMPFIRE NIRSpec data release v0.1. https://campfire-jwst.org/releases/nirspec-v0.1
+CAMPFIRE Collaboration (December 2026). CAMPFIRE NIRSpec release v0.1. https://campfire-jwst.org/releases/nirspec-v0.1

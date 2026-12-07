@@ -9,7 +9,7 @@ tables, links, **bold**, *italic*, `code`); Zenodo gets it as HTML.
 Available placeholders, written {{name}}:
 
 About the record:
-  {{release_name}}      the release's name, e.g. "COSMOS imaging v1.3"
+  {{release_name}}      the release's name, e.g. "COSMOS imaging release v1.3"
   {{version}}           its version, e.g. "v1.3"
   {{tag}}               its tag, e.g. "cosmos-v1.3"
   {{citation}}          how to cite it: authors, date, title, DOI
@@ -57,7 +57,7 @@ A paragraph, list, table or quote whose placeholder is empty is left out, and
 so is a heading left with nothing under it. An unknown placeholder gives an
 error.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE {{release_name}}.
+CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, reduces and distributes JWST imaging and spectroscopy of extragalactic deep fields. This record is CAMPFIRE {{field}} imaging release {{version}}.
 
 ## What is in this release
 
