@@ -6,7 +6,7 @@ import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
 import {
-  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseChanges, releaseCitation, releaseDois, releaseLabel,
+  formatArea, formatBytes, releaseAuthors, releaseBundle, releaseCitation, releaseDois, releaseLabel,
   releaseTables, releaseReadable, releaseSummary,
 } from '@/lib/dr-releases';
 import { drPagesMode } from '@/lib/dr-pages';
@@ -180,7 +180,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         area_arcmin2: s.imaging.reduce<number | null>((max, im) => (im.area_arcmin2 != null && (max == null || im.area_arcmin2 > max) ? im.area_arcmin2 : max), null),
       }
     : null;
-  const changes = releaseChanges(r.counts);
   const cite = releaseCitation(r, SITE_URL);
   const bundle = releaseBundle(r.bundle, r.tag);
   const published = releaseReadable(r.state);
@@ -278,11 +277,6 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
             { value: formatBytes(imaging.bytes), label: 'data volume' },
           ]}
         />
-      )}
-      {changes.length > 0 && (
-        <p className="text-sm text-text-secondary">
-          {changes.map((c) => `${c.label} ${c.changed ? 'updated' : 'unchanged'}`).join(' · ')}
-        </p>
       )}
 
       {/* What the release is, in words and figures, then its documents: before
