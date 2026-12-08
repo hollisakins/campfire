@@ -597,7 +597,8 @@ BEGIN
    WHERE x.tag <> r.tag AND x.state IN ('published', 'retired')
      AND x.scope IS NOT DISTINCT FROM r.scope
      AND (r.scope IS DISTINCT FROM 'imaging' OR x.field IS NOT DISTINCT FROM r.field)
-     AND r.published_at IS NOT NULL AND x.published_at > r.published_at;
+     -- later; two published in the same instant are ordered by their tag, as on the release pages
+     AND r.published_at IS NOT NULL AND (x.published_at, x.tag) > (r.published_at, r.tag);
   RETURN jsonb_build_object(
     'tag', r.tag, 'scope', r.scope, 'field', r.field, 'version_label', r.version_label, 'state', r.state,
     'published_at', r.published_at,

@@ -97,11 +97,19 @@ read when the bundle is built, not at the freeze.
    the browse button of a spectroscopy release shows only while its schema is sealed.
    **Deferred (owner, 2026-12-07):** spectroscopy retirement, and with it counting the files
    a snapshot still points at.
-4. *A scheduled integrity check* of stored files against the manifest, and of the manifest's
-   checksum against the DOI record (`scripts/verify_release_tree.py` does the first for a
-   downloaded tree). A cron on the VM; tables and manifest always, large files sampled.
-5. *Exit:* a local rehearsal from freeze to published with an interrupted publish resumed, a
-   retirement and a withdrawal, visible on the dev server.
+4. *A scheduled integrity check:* **deferred (owner, 2026-12-08).** Public files are stored
+   under their own checksum and are write-once; only retire and purge delete them, behind
+   guards; `download.sh` verifies every file it fetches; and `scripts/verify_release_tree.py`
+   and `campfire verify --cloud` check by hand. A scheduled job on the VM was judged not worth
+   its upkeep before a release is out. If it is built later: stored files against the
+   manifest (all by size, a rotating sample by hash) and, the one thing nothing else does,
+   the file list's checksum against the DOI record.
+5. *Exit:* **built.** `scripts/dr_rehearsal/rehearse.py run --deposit --lifecycle` on a fresh
+   `db reset`: every seed release published through the sequence with its publication
+   interrupted and resumed, then an erratum, a withdrawal (the DOI record marked, the
+   replacement named), a withdrawn release published again (the marking off) and a retirement
+   that deletes the files only that release held, after which the field's newest release is
+   downloaded and verified again. The database is left in that state for the dev server.
 
 **Decisions taken for stage 8 (owner, 2026-12-06):** the deposit is the bundle only (the
 data files stay on CAMPFIRE; the bundle's file list gives each file's address and checksum);

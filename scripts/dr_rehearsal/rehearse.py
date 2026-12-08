@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """LOCAL ONLY: a byte-backed rehearsal of the seed data releases.
 
-    python scripts/dr_rehearsal/rehearse.py run [--tags TAG ...] [--out DIR] [--serve-port 8792] [--deposit]
+    python scripts/dr_rehearsal/rehearse.py run [--tags TAG ...] [--out DIR] [--serve-port 8792] [--deposit [--lifecycle]]
     python scripts/dr_rehearsal/rehearse.py sandbox [--tags TAG ...] [--stop-after STEP] [--community campfire] [--review]
     python scripts/dr_rehearsal/rehearse.py serve [--serve-port 8792]
     python scripts/dr_rehearsal/rehearse.py web-env --write-env PATH [--serve-port 8792]
@@ -17,6 +17,14 @@ With --deposit the releases go out through the real publish sequence
 deposited, activated) against an in-process stand-in for Zenodo
 (fake_zenodo.py: no network, no account, test DOIs), each one interrupted
 once and resumed. The record is deposited as proposed (no review stop).
+
+With --lifecycle (after --deposit, on the seed releases) what happens to a
+release once it is out is rehearsed too: an erratum, a withdrawal that marks
+the DOI record and names its replacement, a withdrawn release published
+again (the marking taken off), and the retirement of a field's oldest
+release, after which the newest one is downloaded and verified again: the
+files they share are still there. The database is left in that state, to
+look at on the dev server.
 
 `sandbox` is the one command here that leaves this machine: after a `run`, it
 publishes the named releases of the LOCAL database through the same sequence
@@ -285,9 +293,20 @@ def run(args) -> None:
             dr_snapshot.dump_snapshot(sb, s3, BUCKET, tag, log=quiet)
             print(f"{tag}: index schema and snapshot built")
 
+    if args.lifecycle and not (args.deposit and set(LIFECYCLE_TAGS.values()) <= set(tags)):
+        raise SystemExit('--lifecycle needs --deposit and the seed releases ' + ', '.join(sorted(LIFECYCLE_TAGS.values())))
     if args.deposit:
         print(f"P(z) files: {fill_pz(sb, s3)}")
-        publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapshot)
+
+        def then(zenodo, fake):      # while the in-process Zenodo is still up
+            for tag in tags:
+                download_and_verify(bundles[tag], out / 'trees')
+            if args.lifecycle:
+                after_publication(sb, s3, zenodo, fake, bundles, out)
+        publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapshot, then=then)
+        print(f"rehearsal passed: {len(tags)} releases downloaded and verified ({out / 'trees'})"
+              + ('; errata, withdrawal, publication again and retirement rehearsed' if args.lifecycle else ''))
+        return
     else:
         set_state(stack, tags, 'published')
         print(f"P(z) files: {fill_pz(sb, s3)}")
@@ -388,7 +407,7 @@ def sandbox(args) -> None:
                          f"Running the same command again goes on from the first step that is not done.")
 
 
-def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapshot) -> None:
+def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapshot, then=None) -> None:
     """Publish each release through the real sequence (dr_deposit.run_publish)
     against the in-process Zenodo: the umbrella record first, then every
     release, its publication lost once (the record is published, the answer
@@ -449,6 +468,86 @@ def publish_through_the_sequence(stack, sb, s3, tags, bundles, index_and_snapsho
             raise SystemExit('a publication was sent to Zenodo more than once')
         print(f"in-process Zenodo: {len(fake.published())} records in {len(series)} series, no draft left; "
               f"each publication was sent once")
+        if then is not None:
+            then(zenodo, fake)
+
+
+#: The seed releases the lifecycle rehearsal acts on.
+# The field's middle release holds files neither of the others does (the newest re-reduced one
+# filter), so its retirement deletes something; the oldest is the one withdrawn.
+LIFECYCLE_TAGS = {'retired': 'a2744-v0.2', 'withdrawn': 'a2744-v0.1', 'latest': 'a2744-v0.3', 'again': 'DR-seed'}
+
+
+def after_publication(sb, s3, zenodo, fake, bundles, out: Path) -> None:
+    """What happens to a release once it is out, through the real code: an
+    erratum; a withdrawal (the DOI record marked, the replacement named, the
+    row hidden behind its notice); a withdrawn release published again (the
+    marking off); and the retirement of a field's oldest release, after
+    which its newest is downloaded and verified again."""
+    from campfire import dr, dr_deposit
+    from campfire.archive import collect
+
+    t = LIFECYCLE_TAGS
+    quiet = lambda *_: None  # noqa: E731
+
+    def state(tag):
+        return sb.table('dr_releases').select('state').eq('tag', tag).limit(1).execute().data[0]['state']
+
+    def record(tag):
+        return next(r for r in fake.published() if f'campfire-{tag}.tar.gz' in r['files'])
+
+    # 1. an erratum on the newest release of the field
+    dr.add_erratum(sb, t['latest'], 'Rehearsal: the F200W weight map of one tile is too high by a constant factor.')
+    if not sb.table('dr_errata').select('id').eq('tag', t['latest']).execute().data:
+        raise SystemExit(f"{t['latest']}: the erratum was not recorded")
+    print(f"{t['latest']}: an erratum is recorded")
+
+    # 2. a withdrawal: the row is hidden, the notice answers, the DOI record is marked and names the replacement
+    reason = 'Rehearsal: the astrometric solution was tied to the wrong reference catalog.'
+    dr.withdraw_release(sb, t['withdrawn'], reason, affects='Every mosaic.', replaced_by=t['latest'])
+    if not dr_deposit.mark_withdrawal(sb, zenodo, t['withdrawn'], log=quiet).get('marked'):
+        raise SystemExit(f"{t['withdrawn']}: its DOI record was not marked withdrawn")
+    notice = sb.rpc('dr_release_notice', {'p_tag': t['withdrawn']}).execute().data or {}
+    meta = record(t['withdrawn'])['metadata']
+    if (state(t['withdrawn']) != 'withdrawn' or notice.get('withdrawn_reason') != reason
+            or notice.get('replaced_by') != t['latest'] or 'counts' in notice or 'errata' in notice
+            or '[WITHDRAWN] ' not in meta['title'] or 'wrong reference catalog' not in meta['description']
+            or f"/releases/{t['latest']}" not in meta['description']):
+        raise SystemExit(f"{t['withdrawn']}: the withdrawal is not stated as expected (notice {notice}; title {meta['title']!r})")
+    if sb.rpc('dr_release_notice', {'p_tag': t['latest']}).execute().data:
+        raise SystemExit(f"{t['latest']}: a notice answers for a release that is not withdrawn")
+    print(f"{t['withdrawn']}: withdrawn; its page is the notice, its DOI record says so and names {t['latest']}")
+
+    # 3. a withdrawn release published again: the same DOI and date, and the marking comes off
+    before = sb.table('dr_releases').select('doi,published_at').eq('tag', t['again']).limit(1).execute().data[0]
+    dr.withdraw_release(sb, t['again'], 'Rehearsal: withdrawn by mistake.')
+    dr_deposit.mark_withdrawal(sb, zenodo, t['again'], log=quiet)
+    if '[WITHDRAWN] ' not in record(t['again'])['metadata']['title']:
+        raise SystemExit(f"{t['again']}: its DOI record was not marked withdrawn")
+    dr.publish_release(sb, t['again'])
+    if not dr_deposit.mark_withdrawal(sb, zenodo, t['again'], log=quiet).get('unmarked'):
+        raise SystemExit(f"{t['again']}: the marking was not taken off its DOI record")
+    after = sb.table('dr_releases').select('state,doi,published_at,withdrawn_reason').eq('tag', t['again']).limit(1).execute().data[0]
+    if (after['state'] != 'published' or after['doi'] != before['doi'] or after['published_at'] != before['published_at']
+            or after['withdrawn_reason'] or 'WITHDRAWN' in record(t['again'])['metadata']['title']
+            or 'withdrawn' in record(t['again'])['metadata']['description'].lower().split('rehearsal')[0]):
+        raise SystemExit(f"{t['again']}: published again, but not as it was ({after})")
+    print(f"{t['again']}: withdrawn, then published again with the same DOI and date; its record is unmarked")
+
+    # 4. retire the field's oldest release: only files no other release holds go, and the newest still verifies
+    unmet = dr.retire_guideline_unmet(dr.retire_facts(sb, t['retired']))
+    print(f"{t['retired']}: {unmet or 'meets the retirement guideline'}")
+    dr.retire_release(sb, t['retired'])
+    plan = dr.retire_archive_plan(sb, t['retired'])
+    totals = collect(sb, s3, BUCKET, plan, log=quiet) if plan else {}
+    if state(t['retired']) != 'retired' or dr.retire_archive_plan(sb, t['retired']):
+        raise SystemExit(f"{t['retired']}: not retired, or files are still planned for deletion")
+    if not int(totals.get('collected') or 0):
+        raise SystemExit(f"{t['retired']}: its retirement deleted nothing (the fixture should hold files only it has)")
+    print(f"{t['retired']}: retired; {int(totals.get('collected') or 0)} file(s) only it held are deleted")
+    download_and_verify(bundles[t['latest']], out / 'trees-after-retirement')
+    print(f"{t['latest']}: downloaded and verified again after the retirement of {t['retired']}")
+    print('look at it: /releases/' + ', /releases/'.join((t['retired'], t['withdrawn'], t['latest'], t['again'])))
 
 
 def serve(args) -> None:
@@ -490,6 +589,8 @@ def main(argv=None) -> int:
             p.add_argument('--deposit', action='store_true',
                            help='publish through the DOI sequence against an in-process stand-in for Zenodo '
                                 '(test DOIs, no network), each publication interrupted once and resumed')
+            p.add_argument('--lifecycle', action='store_true',
+                           help='with --deposit: then an erratum, a withdrawal, a publication again and a retirement')
         if name == 'sandbox':
             p.add_argument('--tags', nargs='+', default=['a2744-v0.1', 'a2744-v0.2'],
                            help='releases to publish on the sandbox, in order (default: two releases of one field)')

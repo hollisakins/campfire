@@ -199,7 +199,7 @@ export interface SuccessorRelease extends ReleaseName {
  * The release that supersedes *release*: its explicit replacement
  * (`replaced_by`) when the viewer can read it, else the next release of the
  * same collection (same scope; same field for imaging) that is readable and
- * was published later. *readable* is what the viewer can read (published and
+ * was published later (at the same instant: the later tag). *readable* is what the viewer can read (published and
  * retired releases); null when there is none.
  */
 export function releaseSuccessor<T extends SuccessorRelease>(release: SuccessorRelease, readable: T[]): T | null {
@@ -214,7 +214,8 @@ export function releaseSuccessor<T extends SuccessorRelease>(release: SuccessorR
   const later = candidates
     .filter((r) => releaseScope(r) === scope && (scope !== 'imaging' || (r.field ?? null) === (release.field ?? null)))
     .map((r) => ({ r, t: r.published_at ? Date.parse(r.published_at) : NaN }))
-    .filter((x) => Number.isFinite(x.t) && x.t > at)
+    // later; two published in the same instant are ordered by their tag, as dr_retire_facts counts them
+    .filter((x) => Number.isFinite(x.t) && (x.t > at || (x.t === at && x.r.tag > release.tag)))
     .sort((a, b) => a.t - b.t || a.r.tag.localeCompare(b.r.tag));
   return later[0]?.r ?? null;
 }

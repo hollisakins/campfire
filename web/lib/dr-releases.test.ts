@@ -325,6 +325,9 @@ describe('releaseSuccessor', () => {
     expect(releaseSuccessor(v2, [v3, v2, v1, other, spec])?.tag).toBe('a2744-v0.3');      // a retired one counts
     expect(releaseSuccessor(v3, [v3, v2, v1, other, spec])).toBeNull();
     expect(releaseSuccessor(other, [v3, v2, v1, other, spec])).toBeNull();                // another field
+    // published in the same instant: ordered by tag, so each still has one successor and the last has none
+    const same = [r('a2744-v0.1', '2026-01-01T00:00:00Z'), r('a2744-v0.2', '2026-01-01T00:00:00Z'), r('a2744-v0.3', '2026-01-01T00:00:00Z')];
+    expect(same.map((x) => releaseSuccessor(x, same)?.tag ?? null)).toEqual(['a2744-v0.2', 'a2744-v0.3', null]);
     expect(releaseSuccessor({ ...spec, tag: 'nirspec-v0.9', published_at: '2026-01-01T00:00:00Z' }, [v2, spec])?.tag).toBe('nirspec-v1.0');
   });
   it('skips what the viewer cannot read and a release with no date', () => {
