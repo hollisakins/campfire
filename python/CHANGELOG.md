@@ -17,6 +17,10 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- `campfire pull spec --products rates` fetches the archive's stage-1 rate
+  files; they were push-only until now. Like exposures, rates are indexed on
+  demand for the selection and placed under `products/nirspec/<obs>/`.
+
 - Data releases (admins): `campfire dr withdraw TAG --reason ... [--affects ...]
   [--replaced-by TAG]` stores what the release's public withdrawal page shows
   and marks the release's published Zenodo record as withdrawn (title and

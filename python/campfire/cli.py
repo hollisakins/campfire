@@ -897,7 +897,7 @@ def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_al
     """Spectra and their exposures, by observation, program or field.
 
     \b
-    Products:  spectra (default), exposures
+    Products:  spectra (default), exposures, rates
     Scope:     --obs, --program, --field, --all  (combine freely)
     Narrow:    --grating (spectra only)
 

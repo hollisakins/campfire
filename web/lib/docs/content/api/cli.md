@@ -88,7 +88,7 @@ campfire pull --stale                                       # Re-download files 
 | `--program NAME` | spec | Program slug(s) |
 | `--field NAME` | spec, im | Field name(s) |
 | `--all` | spec, im | Everything you can read |
-| `--products A,B` | spec, im | spec: `spectra` (default), `exposures`; im: `mosaics` (default), `exposures`, `expmaps` |
+| `--products A,B` | spec, im | spec: `spectra` (default), `exposures`, `rates`; im: `mosaics` (default), `exposures`, `expmaps` |
 | `--instrument NAME` | spec, im | Only these instruments (default: all) |
 | `--grating NAME` | spec | Narrow spectra to these gratings |
 | `--filters NAME` | im | Narrow to these filters |
