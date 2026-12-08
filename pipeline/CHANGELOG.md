@@ -48,6 +48,14 @@ published to PyPI when that PR merges.
   must be aligned again before it can be combined: combine leaves out exposures
   with no align solution (`--include-unaligned` overrides). `[miri.align]` and
   `[romanwfi.align]` keep their `enabled` switch.
+- **Fixed-slit stage 2a honours `set_stellarity`.** Standalone fixed-slit exposures have
+  no MSA metafile, so `set_stellarity` was never applied and jwst's `srctype` fell back to
+  the APT source type. An APT `EXTENDED` target got the uniform path-loss correction,
+  `fix_units` then marked every exposure `SRCFLUX=F`, and stage 2b skipped the source,
+  leaving no spectrum (GO 2285). `set_stellarity` now maps to the `srctype` step's
+  `source_type` override with jwst's MSA threshold (> 0.75 or negative → `POINT`, else
+  `EXTENDED`), so with the default 1.0 fixed-slit targets are reduced as point sources
+  like MSA sources. Fixed-slit targets that APT already marks `POINT` are unchanged.
 - **Step config hashes for the imaging instruments, and mosaic manifest schema 2.** No
   pixel changes for the same input and config; categorized Algorithm (not Infrastructure)
   because `combine` can now refuse and `process` can now reprocess.

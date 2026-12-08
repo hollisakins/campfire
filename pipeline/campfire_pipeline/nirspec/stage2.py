@@ -500,12 +500,28 @@ def run_stage2b(obs, stage_config, source_ids='all', overwrite=False,
             )
 
 
+def fixedslit_source_type(set_stellarity):
+    """jwst ``srctype`` override for a fixed-slit target, or None to keep APT's.
+
+    Mirrors how jwst's ``srctype`` step classifies an MSA source from its
+    metafile stellarity: above 0.75 is ``POINT``, otherwise ``EXTENDED``, and a
+    negative (unknown) stellarity defaults to ``POINT``.
+    """
+    if set_stellarity is None or set_stellarity is False:
+        return None
+    stellarity = float(set_stellarity)
+    if stellarity < 0 or stellarity > 0.75:
+        return 'POINT'
+    return 'EXTENDED'
+
+
 def _run_stage2a_fixedslit(
         rate_file,
         obs: Observation,
         overwrite: bool = False,
         wavecorr_override=None,
         extended_refs=None,
+        set_stellarity=None,
     ):
     """Stage 2a for standalone NIRSpec fixed-slit (NRS_FIXEDSLIT) exposures.
 
@@ -518,6 +534,12 @@ def _run_stage2a_fixedslit(
     unchanged. The product filename matches the MSA convention
     ``{root}_{nod}_{detector}_{source_id}`` so :meth:`Observation.discover_files`
     parses it identically.
+
+    ``set_stellarity`` plays the role it plays for MSA sources: there is no
+    metafile stellarity to overwrite, so it is mapped to the ``srctype`` step's
+    ``source_type`` override instead. Without it jwst falls back to the APT
+    source type (``SRCTYAPT``); an ``EXTENDED`` target then gets the uniform
+    path-loss correction, which :func:`fix_units` reads as "no source flux".
     """
     from jwst.pipeline import Spec2Pipeline
     from jwst.associations import asn_from_list
@@ -581,6 +603,9 @@ def _run_stage2a_fixedslit(
             'bkg_subtract': {'skip': True},
             'resample_spec': {'skip': True},
         }
+        source_type = fixedslit_source_type(set_stellarity)
+        if source_type:
+            steps['srctype'] = {'source_type': source_type}
         if wavecorr_override:
             steps['wavecorr'] = {'override_wavecorr': wavecorr_override}
         if extended_override:
@@ -648,6 +673,7 @@ def run_stage2a_single_rate(
         return _run_stage2a_fixedslit(
             rate_file, obs, overwrite=overwrite,
             wavecorr_override=wavecorr_override, extended_refs=extended_refs,
+            set_stellarity=set_stellarity,
         )
 
     from jwst.pipeline import Spec2Pipeline
