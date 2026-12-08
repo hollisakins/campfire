@@ -580,7 +580,8 @@ def _build_nirspec_plan(
     )
 
 
-def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = True) -> None:
+def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = True,
+                       prune: bool = True) -> None:
     """The remote half of the plan, read-only: which targets already exist,
     which files the cloud registry already holds, and (for --draft) how many
     published spectra the deploy would take back to draft.
@@ -588,6 +589,10 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = T
     ``plan_remote_push`` runs without its wcs_hash backfill here, so a dry run
     writes nothing to the server (it refreshes the local mirror's cache only,
     as ``campfire push --dry-run`` does).
+
+    ``prune`` (off for a ``--source-ids`` deploy, whose summary is a subset)
+    also plans the targets, spectra and files the new summary no longer has
+    (``deploy/prune.py``).
     """
     plan.existing_targets = len(check_existing_objects(sb, [t['object_id'] for t in plan.targets]))
     if plan.draft:
@@ -600,6 +605,17 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = T
         from campfire.deploy.push import plan_remote_push
         plan.push, _ = plan_remote_push(sb, store, plan.upload_tasks, backend='osn',
                                         progress=progress)
+    if prune:
+        from campfire.deploy.prune import plan_prune
+        plan.prune = plan_prune(sb, plan.obs_name, plan.targets, plan.spectra)
+        if plan.prune.refused:
+            plan.warnings.append("Prune refused: " + plan.prune.refused)
+        if plan.prune.kept:
+            shown = ', '.join(plan.prune.kept[:5]) + (' ...' if len(plan.prune.kept) > 5 else '')
+            plan.warnings.append(
+                f"{len(plan.prune.kept):,} target(s)/spectra not in this reduction are KEPT: they "
+                f"carry comments, DQ flags or flag history ({shown}).\n"
+                "Move that state with `deploy rename-migrate`, or clear it with `deploy remove`.")
 
 
 def _finish_nirspec_deployment(sb, deployment_id, push_plan, *, draft: bool,
@@ -733,7 +749,7 @@ def deploy_observation(
         if not supabase_only:
             from campfire.deploy.push import open_reducer_store
             store = open_reducer_store()
-        _check_plan_remote(sb, plan, store)
+        _check_plan_remote(sb, plan, store, prune=not source_ids)
 
         print()
         print(render_nirspec_plan(plan, dry_run=dry_run))
@@ -896,6 +912,26 @@ def _execute_nirspec_plan(
     if plan.lines_paths:
         publish_line_fits(sb, obs_name, plan.lines_paths, program_slug=plan.program_slug)
 
+    # Prune what this reduction no longer has (deploy/prune.py). Re-planned here,
+    # under the lease and after the new catalog landed, so it acts on what the
+    # database holds now rather than on the pre-prompt read.
+    if plan.prune is not None:
+        from campfire.deploy.prune import apply_prune, plan_prune
+        prune_plan = plan_prune(sb, obs_name, plan.targets, plan.spectra)
+        pruned = apply_prune(sb, config, obs_name, prune_plan,
+                             delete_files=not plan.supabase_only)
+        if any(pruned.values()):
+            print(f"  pruned (not in this reduction): {pruned['targets']:,} targets, "
+                  f"{pruned['spectra']:,} spectra, {pruned['files']:,} files, "
+                  f"{pruned['grid']:,} grid rows")
+        if pruned['files_held']:
+            print(f"  {pruned['files_held']:,} pruned file(s) left in place: a data release still "
+                  f"needs them (or its state could not be read); a later deploy removes them")
+        if prune_plan.refused:
+            print(f"  ! prune refused: {prune_plan.refused}")
+
+    # After the prune: a surviving target that lost a grating must not keep the
+    # max S/N / exposure time of the deleted spectrum.
     recompute_target_aggregates(sb, [t['object_id'] for t in plan.targets])
 
     parts = []

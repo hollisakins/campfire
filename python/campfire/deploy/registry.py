@@ -504,17 +504,88 @@ def fetch_active_sci_dq_hashes(client, keys: list[str]) -> dict[str, str]:
     return out
 
 
+class ExposureHeldByRelease(RuntimeError):
+    """An exposure's current registry row is one a data release still needs."""
+
+
+def supersede_exposure_conflicts(client, rows: list[dict]) -> dict[str, int]:
+    """Retire the active rows another key holds for the exposures in *rows*.
+
+    The registry keeps one current object per ``(product_type, exposure_ref)``
+    (``idx_storage_objects_product_exposure_active``), but the ref is the JWST
+    filename stem and carries no observation. A re-reduction deployed under a new
+    observation name (a rename, a split) re-uploads the same exposures under new
+    keys while the old observation is still live -- the window
+    ``deploy rename-migrate`` needs -- and its registry upsert would violate the
+    index. The incoming row is the current one, so the other key's row is marked
+    ``superseded``: its bytes stay where they are (nothing collects superseded
+    objects), and ``deploy remove`` of the old observation deletes them with the
+    rest of its live rows, whatever their status.
+
+    A row a data release has frozen and not archived yet is never superseded (the
+    byte pass reads a member from its live row; see :func:`supersede_align_catalog`).
+    That raises :class:`ExposureHeldByRelease` instead, as does a server that cannot
+    say what releases need. Returns ``{observation: rows superseded}``.
+    """
+    wanted: dict[str, dict[str, tuple]] = {}
+    for r in rows:
+        ref = r.get('exposure_ref')
+        if ref:
+            wanted.setdefault(r['product_type'], {})[ref] = (
+                r.get('backend'), r.get('bucket'), r['storage_key'])
+    stale: list[dict] = []
+    for product_type, refs in wanted.items():
+        for chunk in url_batches(sorted(refs)):
+            resp = (client.table('storage_objects')
+                    .select('id, backend, bucket, storage_key, exposure_ref, observation, content_hash')
+                    .eq('product_type', product_type).eq('status', 'active')
+                    .in_('exposure_ref', chunk)
+                    .execute())
+            stale.extend(
+                row for row in (resp.data or [])
+                if (row['backend'], row['bucket'], row['storage_key']) != refs[row['exposure_ref']])
+    if not stale:
+        return {}
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(client, [r['content_hash'] for r in stale if r.get('content_hash')])
+    except Exception as exc:  # noqa: BLE001 - surfaced as the refusal below
+        raise ExposureHeldByRelease(
+            f"{len(stale)} exposure file(s) are registered under another key and the server could "
+            f"not say whether a data release still needs them ({exc}); nothing was superseded") from exc
+    held = [r for r in stale if r.get('content_hash') in needed]
+    if held:
+        obs = sorted({r.get('observation') or '?' for r in held})
+        raise ExposureHeldByRelease(
+            f"{len(held)} exposure file(s) this deploy re-registers are held by a data release "
+            f"through observation(s) {', '.join(obs)} (first: {held[0]['storage_key']}). "
+            "Wait until the release's byte pass has archived them, then re-run the deploy")
+    for chunk in url_batches([r['id'] for r in stale]):
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', chunk).eq('status', 'active').execute())
+    out: dict[str, int] = {}
+    for r in stale:
+        out[r.get('observation') or '?'] = out.get(r.get('observation') or '?', 0) + 1
+    return out
+
+
 def upsert_storage_objects(client, rows: list[dict], batch_size: int = UPSERT_BATCH) -> int:
     """Upsert registry rows keyed on ``(backend, bucket, storage_key)``.
 
     Idempotent: a re-deploy of the same key overwrites the existing row in place
-    (stable legacy keys ⇒ no supersede churn in F1). Returns rows written.
+    (stable legacy keys ⇒ no supersede churn in F1). An exposure another key
+    still holds is taken over first (:func:`supersede_exposure_conflicts`).
+    Returns rows written.
     """
     if not rows:
         return 0
     from campfire.transient import retry_transient
     for i in range(0, len(rows), batch_size):
         batch = rows[i:i + batch_size]
+        taken = supersede_exposure_conflicts(client, batch)
+        for obs, n in sorted(taken.items()):
+            print(f"  Took over {n} exposure file(s) registered to {obs} (marked superseded)")
         # postgrest-py retries only GET/HEAD, so a POST written into a pooled
         # HTTP/2 connection the server already closed (e.g. one left idle at the
         # deploy's "Proceed?" prompt) surfaced as "Server disconnected" and

@@ -30,6 +30,25 @@ pip install campfire-jwst==X.Y.Z
   goes on. `dr purge` now deletes everything under `dr/<tag>/` and fails when
   a file could not be deleted. Requires the server release that adds
   `dr_release_notice` and `dr_errata`.
+
+- `campfire deploy --obs` now prunes what a re-reduction no longer has: targets
+  missing from the new summary (e.g. sources whose shutters are all stuck
+  closed, which earlier pipeline versions let through), and spectra for
+  gratings a target lost, along with their files. Before, a redeploy only
+  added and updated, so those stayed live with their old spectra. The plan
+  lists the pruned rows. A target or spectrum carrying comments, DQ flags or
+  flag history is kept, with a warning. Nothing is pruned with
+  `--source-ids`, and a summary that drops more than 20% of an observation's
+  targets is refused as likely truncated. `--supabase-only` prunes catalog
+  rows but no files, and a file a data release still needs is left until a
+  later deploy.
+- A re-reduction deployed under a new observation name (a rename or split,
+  before `deploy rename-migrate`) no longer fails with
+  `idx_storage_objects_product_exposure_active` while the old observation is
+  still live: it takes over the old observation's exposure files in the
+  registry. `deploy remove` of the old observation still deletes their bytes.
+  An exposure a data release still needs is refused with a clear message.
+
 - Tag objects from Python and the command line: `cf.tag_objects(tag, objects)`,
   `cf.untag_objects(tag, objects)` and `campfire tag add|remove SLUG ID...`
   (`--from-file` for a list of ids). Only tags you created can be edited this
