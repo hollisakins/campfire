@@ -29,7 +29,7 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common.parallel import dispatch as _dispatch
 from campfire_pipeline.config import (
-    get_nircam_step_config, hashed_steps, step_config_hashes,
+    align_enabled, get_nircam_step_config, hashed_steps, step_config_hashes,
 )
 
 from campfire_pipeline.nircam.status import StepStatus
@@ -38,7 +38,7 @@ from campfire_pipeline.nircam.status import StepStatus
 # per-runner local imports below), NOT at module top. Each step module pulls
 # in heavy scientific deps — photutils.segmentation via wisp/striping
 # (~140s to import on cluster NFS), matplotlib via outlier, the jwst/crds
-# stack via detector1/image2/jhat. Importing ``orchestrate`` is what every
+# stack via detector1/image2. Importing ``orchestrate`` is what every
 # ``cfpipe`` invocation does (the NIRCam CLI imports it at module top), so an
 # eager step import made *every* command — including ``--help`` and a
 # ``combine`` run that never touches the process-phase steps — pay for all of
@@ -65,7 +65,6 @@ PROCESS_STEPS = [
     ('diag_striping', 'CFP_DIAG'),
     ('wcs_shift',   'CFP_SHFT'),
     ('preview',     'CFP_PREV'),
-    ('jhat',        'CFP_JHAT'),
 ]
 
 COMBINE_STEPS = [
@@ -77,15 +76,12 @@ COMBINE_STEPS = [
 ]
 
 ALL_STEPS = PROCESS_STEPS + COMBINE_STEPS
-# 'align' is not a PROCESS_STEP: for align-enabled fields it is a phase of its
-# own after process (run_align), and `jhat` is dropped from process. It is a
-# valid target for `run_step` / the `align` CLI command, so it joins the known
-# step names.
+# 'align' is not a PROCESS_STEP: it is a phase of its own after process
+# (run_align). It is a valid target for `run_step` / the `align` CLI command,
+# so it joins the known step names.
 STEP_NAMES = [name for name, _ in ALL_STEPS] + ['align']
-# Ordered (step, cfp_key) list that includes BOTH `jhat` and `align` (mutually
-# exclusive per field) at the same process position, for the CLI `status`
-# columns and `reset --from <step>` key lookup. Clearing an absent key is a
-# no-op, so listing both is safe; align sits right after jhat (its runtime slot).
+# Ordered (step, cfp_key) list with `align` at its place between process and
+# combine, for the CLI `status` columns and `reset --from <step>` key lookup.
 CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
 
 # Combine steps that read the canonical exposures through their combine flag
@@ -524,7 +520,6 @@ _PER_EXPOSURE_STEPS = {
     'edge':       ('edge',        'edge_step',        'CFP_EDGE'),
     'bkg':        ('bkg',         'bkg_step',         'CFP_BKG'),
     'preview':    ('preview',     'preview_step',     'CFP_PREV'),
-    'jhat':       ('jhat',        'jhat_step',        'CFP_JHAT'),
     'apply_mask': ('apply_masks', 'apply_masks_step', 'CFP_MASK'),
 }
 
@@ -865,7 +860,7 @@ def _run_wcs_shift(field, config, filtname, n_processes, overwrite, status,
              status=status)
     # Rescan (not mark_all): the workers stamped CFP_SHFT but also SCRUBBED any
     # stale CFP_JHAT/CFP_ALGN (the WCS they described no longer exists), and
-    # mark_all can only add keys — a same-run jhat/align skip check must see
+    # mark_all can only add keys — a same-run align skip check must see
     # the scrub, not the phase-start snapshot.
     status.rescan(pending)
 
@@ -1127,7 +1122,7 @@ def _borrowed_donor(exposures):
 def _alignment_record(field, config, filtname, exposures=None):
     """The reference catalog(s) *filtname*'s exposures were aligned to, for the
     mosaic manifest: ``{method, catalogs: [{name, sha256, copy, role?}]}``, or
-    None when the field uses neither align nor a jhat catalog. ``copy`` names
+    None when the field is not aligned or names no catalog. ``copy`` names
     the catalog's copy in the field's products tree (None when the catalog is
     not on disk).
 
@@ -1162,14 +1157,14 @@ def _alignment_record(field, config, filtname, exposures=None):
         return rec
 
     align_cfg = get_nircam_step_config('align', config, field)
-    donor = (_borrowed_donor(exposures)
-             if align_cfg.get('enabled', False) else None)
+    aligned = align_enabled(config, field)
+    donor = _borrowed_donor(exposures) if aligned else None
     if donor:
         try:
             exposures = field.get_exposure_files(donor)
         except RuntimeError:
             exposures = []
-    if align_cfg.get('enabled', False):
+    if aligned:
         method = 'align'
         absolute = align_cfg.get('absolute') or align_cfg.get('refcat')
         reference = align_cfg.get('reference')
@@ -1184,11 +1179,7 @@ def _alignment_record(field, config, filtname, exposures=None):
         configured = [entry(name, role) for name, role in
                       ((reference, 'reference'), (absolute, 'absolute')) if name]
     else:
-        method, cfg = 'jhat', get_nircam_step_config('jhat', config, field)
-        name = (cfg.get('refcat_dict') or {}).get(filtname) or cfg.get('refcat')
-        if not name:
-            return None
-        configured = [entry(name)]
+        return None
     # the catalog align solves against: the reference one when named
     solved = configured[0]
     anchor = configured[1:]          # the absolute catalog behind a reference one
@@ -1293,7 +1284,6 @@ _RUNNERS = {
     'diag_striping': _run_diag_striping,
     'wcs_shift':   _run_wcs_shift,
     'preview':     functools.partial(_run_per_exposure, 'preview'),
-    'jhat':        functools.partial(_run_per_exposure, 'jhat'),
     'apply_mask':  functools.partial(_run_per_exposure, 'apply_mask'),
     'spike_mask':  _run_spike_mask,
     'bad_pixel':   _run_bad_pixel,
@@ -1349,25 +1339,6 @@ def _scan_status(field, filters, overwrite=False):
             continue
     log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
     return StepStatus.scan(paths, keys=keys)
-
-
-def _active_process_steps(config, field):
-    """``PROCESS_STEPS``, without ``jhat`` when the field uses the ``align``
-    phase.
-
-    A field that runs ``align`` (``[<field>.align].enabled = true``) uses
-    exactly one alignment engine, and that engine is a phase of its own after
-    process (:func:`run_align`): process never aligns such a field.
-    ``wcs_shift`` is **kept**: it applies manual per-exposure offsets for
-    corrupted-metadata exposures and feeds a good input WCS into align. When
-    align is off (the default), the full ``PROCESS_STEPS`` list, ``jhat``
-    included, runs unchanged.
-    """
-    align_mode = get_nircam_step_config('align', config, field).get(
-        'enabled', False)
-    if not align_mode:
-        return PROCESS_STEPS
-    return [(n, k) for n, k in PROCESS_STEPS if n != 'jhat']
 
 
 def _prefetch_wisp_templates(field, filters, method='nmf'):
@@ -1445,7 +1416,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
         _reprocess_mismatched(field, filters, status, expected, tiles=tiles)
     prefetch_process_references(field, filters, status=status,
                                overwrite=overwrite)
-    active_steps = _active_process_steps(config, field)
+    active_steps = PROCESS_STEPS
     if any(name == 'wisp' for name, _ in active_steps):
         wisp_method = get_nircam_step_config('wisp', config, field).get(
             'method', 'nmf')
@@ -1656,7 +1627,7 @@ def _run_align(field, config, filtname, n_processes, overwrite, status,
     tiles, so align works on the whole field.
     """
     align_cfg = get_nircam_step_config('align', config, field)
-    if not align_cfg.get('enabled', False):
+    if not align_enabled(config, field):
         return 0
 
     from campfire_pipeline.nircam.association import (
@@ -1904,7 +1875,7 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
     """
     filters = _resolve_filters(filters, field)
     align_cfg = get_nircam_step_config('align', config, field)
-    if not align_cfg.get('enabled', False):
+    if not align_enabled(config, field):
         log(f"align: not enabled for field '{field.name}' "
             f"([<field>.align].enabled); nothing to do")
         return
@@ -2206,9 +2177,8 @@ def run_combine(field, config, filters=None, n_processes=1, overwrite=False,
     expected = _activate_config_hashes(config, field)
     # For an align-enabled field, quarantine NOT_ALIGNED exposures from the
     # ensemble (they'd drizzle with a raw WCS). --include-unaligned overrides.
-    align_enabled = get_nircam_step_config('align', config, field).get(
-        'enabled', False)
-    exclude_not_aligned = align_enabled and not include_unaligned
+    exclude_not_aligned = (align_enabled(config, field)
+                           and not include_unaligned)
     _check_combine_config(field, filters, status, expected, tiles=tiles,
                           epoch=epoch, allow_unhashed=allow_unhashed,
                           allow_mismatch=allow_config_mismatch,
@@ -2283,8 +2253,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
                               tiles=tiles, epoch=epoch,
                               allow_unhashed=allow_unhashed,
                               allow_mismatch=allow_config_mismatch,
-                              exclude_not_aligned=get_nircam_step_config(
-                                  'align', config, field).get('enabled', False))
+                              exclude_not_aligned=align_enabled(config, field))
     if step_name in _CRDS_STEPS:
         from campfire_pipeline.nircam.prefetch import prefetch_process_references
         prefetch_process_references(field, filters, status=status,
@@ -2293,8 +2262,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
     # A standalone ensemble step honours the same NOT_ALIGNED quarantine as the
     # full combine phase for align-enabled fields (no --include-unaligned escape
     # hatch on the per-step CLI — the full `combine` command is where you opt in).
-    exclude_not_aligned = get_nircam_step_config('align', config, field).get(
-        'enabled', False)
+    exclude_not_aligned = align_enabled(config, field)
 
     for filt in filters:
         # A standalone combine ensemble step needs the flag files present and

@@ -537,6 +537,18 @@ def config_digest(value, length=12):
     return hashlib.sha256(canonical_json(value).encode()).hexdigest()[:length]
 
 
+def align_enabled(config, field):
+    """Whether *field* is aligned by the ``align`` phase.
+
+    A NIRCam field always is: ``align`` is its only alignment method. MIRI and
+    Roman fields still switch it with ``enabled`` in their own align table.
+    """
+    if getattr(field, 'instrument', 'nircam') == 'nircam':
+        return True
+    return bool(get_nircam_step_config('align', config, field).get(
+        'enabled', False))
+
+
 def step_enabled(step_name, config, field):
     """False when the config switches *step_name* off; True otherwise."""
     defaults = hashed_steps(field).enabled_default

@@ -981,7 +981,7 @@ class Field:
           force it in with ``combine --include-unaligned``.
         * **no ``CFP_ALGN`` at all** — align has not solved this exposure (it was
           never run, was run over a different filter/tile subset, or its worker
-          died). Since an align-enabled field replaces ``jhat``, this exposure
+          died). This exposure
           has no automatic astrometric correction (at most a manual
           ``wcs_shift`` offset). Run ``cfpipe nircam align``.
 
@@ -1009,7 +1009,7 @@ class Field:
                 f"--include-unaligned`.")
         if unstamped:
             log(f"combine: quarantined {len(unstamped)} exposure(s) with NO "
-                f"alignment stamp — align is enabled but has not solved them "
+                f"alignment stamp — align has not solved them "
                 f"(raw WCS). Run `cfpipe nircam align`, or `combine "
                 f"--include-unaligned`.")
         return kept

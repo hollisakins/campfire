@@ -27,7 +27,7 @@ Requires Python 3.12+ and the following environment:
 
 Key dependencies: `jwst`, `astropy`, `numpy`, `scipy`, `matplotlib`, `click`
 - For redshift fitting: `numba`, `spectres`. The template grids are downloaded on first use; building them yourself (`cfpipe nirspec make-templates`) needs the [bagpipes fork](https://github.com/hollisakins/bagpipes) (branch `custom`) with the BPASS stellar grids, which is not installed with the pipeline
-- For NIRCam processing: `jhat`, `snowblind`, `photutils`
+- For NIRCam processing: `snowblind`, `photutils`
 
 ## CLI Usage
 

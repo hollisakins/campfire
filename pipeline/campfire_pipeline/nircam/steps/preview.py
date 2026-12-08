@@ -29,7 +29,7 @@ the editor and the thumbnail look identical), and both are ``origin='lower'`` so
 PNG row 0 corresponds to ``data[H-1, :]`` — the polygon editor's canvas inverts
 ``y`` accordingly when round-tripping to DS9 ``image`` coords.
 
-Runs as the penultimate process step, just before ``jhat``: the preview
+Runs as the last process step: the preview
 captures the data state after all per-exposure SCI mutations (wisp, 1/f,
 sky, variance) but before WCS alignment, so reviewers see the science
 pixels they are deciding to keep or drop without alignment-related warps
