@@ -270,6 +270,13 @@ BEGIN
   -- an edit of the published record's words keeps the mark while withdrawn
   PERFORM dr_deposit_set('a2744-v0.2', format('{"step": "metadata_updated", "record_metadata": %s}', meta)::jsonb);
   IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL THEN RAISE EXCEPTION 'MARK: lost on an edit'; END IF;
+  -- a corrected reason or replacement takes the mark back with the correction (the record states
+  -- both, and a run that stopped before resending must not pass for done); the same words keep it
+  PERFORM dr_withdraw('a2744-v0.2', (SELECT withdrawn_reason FROM dr_releases WHERE tag = 'a2744-v0.2'));
+  IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL THEN RAISE EXCEPTION 'MARK: lost on an unchanged withdrawal'; END IF;
+  PERFORM dr_withdraw('a2744-v0.2', 'Astrometry off by 0.5 arcsec');
+  IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NOT NULL THEN RAISE EXCEPTION 'MARK: kept on a corrected reason'; END IF;
+  PERFORM dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}');
   -- published again: the mark is taken off (by the step, or by an edit of the words)
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'a2744-v0.2';
   got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}')$q$);

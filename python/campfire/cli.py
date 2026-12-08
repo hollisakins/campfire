@@ -3805,10 +3805,9 @@ def dr_withdraw(tag, reason, affects, replaced_by, yes, as_json, local):
         say(f"✗ Could not withdraw {tag}: {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
-    keys = ('withdrawn_reason', 'withdrawn_affects', 'replaced_by')
-    changed = before.get('state') == 'withdrawn' and any(before.get(k) != row.get(k) for k in keys)
-    _dr_sync_withdrawal_mark(sb, tag, say=say, force=changed,
-                             command=f'campfire dr withdraw {tag} --reason "..."')
+    # a corrected reason or replacement took the record's marking back (dr_withdraw), so this
+    # sends it again, now or on any later run
+    _dr_sync_withdrawal_mark(sb, tag, say=say, command=f'campfire dr withdraw {tag} --reason "..."')
 
 
 def _dr_sync_withdrawal_mark(sb, tag, *, say, command: str, force: bool = False) -> None:

@@ -648,6 +648,15 @@ BEGIN
   IF r.state = 'withdrawn' THEN
     -- withdrawn already (a run that goes on, or a correction): its date stays;
     -- what is given replaces what it said, what is not given is kept
+    -- Its DOI record states the reason and the replacement. When either
+    -- changes, the record no longer says what the release does: its marking
+    -- is taken back here, in the same transaction, so that whatever runs
+    -- next sends it again, however the run that made the correction ended.
+    IF btrim(p_reason) IS DISTINCT FROM r.withdrawn_reason
+       OR COALESCE(v_replaced_by, r.replaced_by) IS DISTINCT FROM r.replaced_by THEN
+      UPDATE dr_deposits SET withdrawal_marked_at = NULL, updated_at = now()
+       WHERE tag = p_tag AND withdrawal_marked_at IS NOT NULL;
+    END IF;
     UPDATE dr_releases
        SET withdrawn_reason = btrim(p_reason),
            withdrawn_affects = COALESCE(v_affects, withdrawn_affects),

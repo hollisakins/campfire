@@ -301,6 +301,11 @@ class ReleaseDb:
             _refuse(f"no release {repl} (the replacement names an existing release)")
         affects = (p.get('p_affects') or '').strip() or None
         if r['state'] == 'withdrawn':
+            # a correction of what the DOI record states takes its marking back (as the server does)
+            if reason != r.get('withdrawn_reason') or (repl or r.get('replaced_by')) != r.get('replaced_by'):
+                d = self.deposit()
+                if d and d.get('withdrawal_marked_at'):
+                    d['withdrawal_marked_at'] = None
             r.update(withdrawn_reason=reason, withdrawn_affects=affects or r.get('withdrawn_affects'),
                      replaced_by=repl or r.get('replaced_by'))
         else:

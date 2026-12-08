@@ -191,6 +191,16 @@ def test_withdraw_without_the_token_withdraws_and_says_how_to_finish(z, monkeypa
     assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point in F444W').exit_code == 0
     assert z.count('POST', r'/actions/edit$') == edits + 1
     assert 'Wrong zero point in F444W' in record_of(z)['metadata']['description']
+    # a correction whose record update did not go through (no token) is still sent by the next run:
+    # the marking was taken back with the correction, so the retry cannot pass for done
+    monkeypatch.delenv(zn.TOKEN_ENV)
+    res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point in F444W and F356W')
+    assert res.exit_code == 1 and 'not marked withdrawn yet' in res.output
+    assert 'and F356W' not in record_of(z)['metadata']['description'] and not db.deposit()['withdrawal_marked_at']
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point in F444W and F356W')
+    assert res.exit_code == 0, res.output
+    assert 'and F356W' in record_of(z)['metadata']['description'] and db.deposit()['withdrawal_marked_at']
 
 
 def test_publish_again_takes_the_marking_off_or_says_how_to_finish(z, monkeypatch):
