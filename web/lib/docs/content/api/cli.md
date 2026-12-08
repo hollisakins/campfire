@@ -149,7 +149,7 @@ Available observations (3 total):
 
 ## Data releases
 
-A data release is downloaded into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`, never into the live tree. See [Data Releases](/docs/api/releases) for what a release is.
+A data release is downloaded into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`, never into the live tree. See [Data Releases](/docs/releases) for what a release is.
 
 ### `campfire dr list`
 

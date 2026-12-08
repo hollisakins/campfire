@@ -1,12 +1,12 @@
 # NIRSpec Pipeline
 
-This page describes how CAMPFIRE reduces JWST/NIRSpec multi-object (MSA) and fixed-slit spectroscopy, from the raw exposures to the extracted spectra, the automatic redshift fit and the emission-line fit. The reduction wraps the STScI [JWST calibration pipeline](https://jwst-pipeline.readthedocs.io/) (`jwst`) and replaces or adds steps where the CAMPFIRE pipeline (`campfire-pipeline`, `cfpipe`) departs from it. The defaults described here are those of the current pipeline; where a setting can be changed per observation, this page says so.
+This page describes how CAMPFIRE reduces JWST/NIRSpec multi-object (MSA) and fixed-slit spectroscopy, from the raw exposures to the extracted spectra, the automatic redshift fit and the emission-line fit. The CAMPFIRE pipeline (`campfire-pipeline`, `cfpipe`) wraps the STScI [JWST calibration pipeline](https://jwst-pipeline.readthedocs.io/) (`jwst`) and replaces or adds steps where the default processing is insufficient.
 
 The files a release holds, and every column in them, are described in the [file reference](/docs/data-products/fits-columns).
 
 ## Software versions
 
-Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS context `jwst_1614.pmap`. Spectra reduced with earlier versions keep the versions they were reduced with. A release records them for every spectrum, in the `cfpipe_version`, `jwst_version` and `crds_context` columns of its `spectra` table; the same values are in the primary header of each spectrum file (`CMPFRVER`, `CAL_VER`, `CRDS_CTX`), with the name of every reference file used.
+Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS context `jwst_1614.pmap`. A release records these versions for every spectrum, in the `cfpipe_version`, `jwst_version` and `crds_context` columns of its `spectra` table; the same values are in the primary header of each spectrum file (`CMPFRVER`, `CAL_VER`, `CRDS_CTX`), with the name of every reference file used.
 
 ## Overview
 
@@ -20,7 +20,7 @@ Since pipeline version 1.0.0, the pipeline runs `jwst` 3.0.0 with the CRDS conte
 | Redshift fitting | Template fit on a velocity-spaced redshift grid |
 | Emission-line fitting | Line fluxes, equivalent widths and kinematics at the inspected redshift, after visual inspection |
 
-A spectrum is produced for every source the MSA metadata file places in a shutter (sources with negative IDs, which the metadata file uses for virtual sources, are skipped). Each grating and filter combination is reduced, extracted and fit as a separate spectrum: spectra of the same source in different gratings are never combined.
+A spectrum is produced for every source on a shutter, according to the MSA metadata files. Dedicated background shutters or other "virtual sources" are skipped.
 
 ## Detector processing
 
@@ -32,7 +32,7 @@ The `jwst` `clean_flicker_noise` step is on by default. It removes 1/f noise fro
 
 ### Background and 1/f correction
 
-The pipeline then subtracts a background model from each count-rate image, built iteratively (five passes). Each pass fits these components, in order, to what the previous passes left:
+The pipeline then subtracts a background model from each count-rate image, built iteratively (five passes). This detector background is distinct from the sky background in the individual slitlets, which is removed via nod-subtraction. Each pass fits four components, in order, to what the previous passes left:
 
 1. **Picture frame.** The STScI picture-frame reference file from CRDS, a pattern of elevated signal toward the detector edges, is fit in four horizontal bands of 512 rows, each band with its own scale factor and constant offset.
 2. **Smooth 2D background.** Off by default. When enabled, a sigma-clipped median background in boxes of 64 × 64 pixels.

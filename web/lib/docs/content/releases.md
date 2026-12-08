@@ -9,6 +9,12 @@ Version labels are year and month (YY.MM). A release holds the data of the progr
 
 Each release has a tag, which commands and addresses take. The tag is the last part of the address of the release's page: CAMPFIRE NIRSpec release 26.12 is at `/releases/nirspec-26.12`, so its tag is `nirspec-26.12`.
 
+## Data releases and the live archive
+
+The **live archive** is the working database. New reductions are added to it, and redshift quality, flags and comments change as objects are inspected. It is what the portal shows under NIRSpec and Imaging.
+
+A **data release** is a copy of the public data frozen on a given date. Its spectra, mosaics and tables do not change after publication, and it has a DOI. Use a release for published work, so that the data you cite can be retrieved again exactly.
+
 ## Finding a release
 
 | Where | Account |

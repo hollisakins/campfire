@@ -4,7 +4,7 @@ This page describes what can be done with and without an account, how to get acc
 
 ## Without an account
 
-The public data releases can be read without an account. Each release has a page under [Releases](/releases) with a description of the data, its documentation, its citation, and its downloads. The release's tables and data files can be downloaded from that page, and a spectroscopic release can be browsed in the portal. See [Data Releases](/docs/api/releases) for how to download and cite one.
+The public data releases can be read without an account. Each release has a page under [Releases](/releases) with a description of the data, its documentation, its citation, and its downloads. The release's tables and data files can be downloaded from that page, and a spectroscopic release can be browsed in the portal. See [Data Releases](/docs/releases) for how to download and cite one.
 
 ## Creating an account
 
@@ -46,7 +46,7 @@ Selecting an object opens its page, which has a tab for each grating the object 
 
 ## Next steps
 
-- [Data Releases](/docs/api/releases): download and cite a release
+- [Data Releases](/docs/releases): download and cite a release
 - [Data Products](/docs/data-products): what the files and tables contain
 - [Visual Inspection](/docs/inspection): redshift quality, spectral features and flags
 - [Programmatic Access](/docs/api): Python, command line, REST and SQL

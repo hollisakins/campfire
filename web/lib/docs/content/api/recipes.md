@@ -266,7 +266,7 @@ for row in prism:
     print(row['spectrum_name'], row['redshift'], spec.wavelength.min(), spec.wavelength.max())
 ```
 
-`SpectrumData` comes with the Python client (`pip install campfire-jwst`); any FITS reader opens the files as well. See [Data Releases](/docs/api/releases) for every table and for the client's `--dr` option.
+`SpectrumData` comes with the Python client (`pip install campfire-jwst`); any FITS reader opens the files as well. See [Data Releases](/docs/releases) for every table and for the client's `--dr` option.
 
 ---
 
@@ -303,4 +303,4 @@ When the data you used are in a release, cite the release. If you make use of pr
 - The notebook [`quickstart.ipynb`](https://github.com/hollisakins/campfire/blob/main/python/examples/quickstart.ipynb) runs recipes 1 to 6.
 - [Python Client](/docs/api/python-client): every method and parameter.
 - [CLI Reference](/docs/api/cli): the `campfire` command.
-- [Data Releases](/docs/api/releases): getting and citing a release.
+- [Data Releases](/docs/releases): getting and citing a release.

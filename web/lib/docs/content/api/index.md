@@ -19,7 +19,7 @@ If you make use of proprietary data in CAMPFIRE, consult the PIs of the program.
 
 | | What it gives you | Use it to |
 |---|---|---|
-| **[Data releases](/docs/api/releases)** | A frozen, citable version of the catalog or of a field's mosaics, with a DOI. Tables in ECSV and FITS, every data file with its checksum, and `download.sh` | Get and cite data for a paper. No account and no CAMPFIRE software needed |
+| **[Data releases](/docs/releases)** | A frozen, citable version of the catalog or of a field's mosaics, with a DOI. Tables in ECSV and FITS, every data file with its checksum, and `download.sh` | Get and cite data for a paper. No account and no CAMPFIRE software needed |
 | **[SQL](/docs/api/sql)** | Read-only Postgres access to the public catalog and to each spectroscopic release | Select samples with SQL from psql, pandas, DuckDB or TOPCAT |
 | **[CLI](/docs/api/cli)** (`campfire`) | A local copy of the catalog, bulk downloads of spectra and mosaics, releases with `--dr`, citations and provenance | Download data once, then work with your own scripts |
 | **[Python client](/docs/api/python-client)** (`Campfire`) | Queries, spectra as arrays, cutouts, calibration and stacking, plotting; a release with `Campfire(dr=tag)` | Analysis in a notebook or a script |
@@ -45,7 +45,7 @@ pip install "campfire-jwst[all]"
 
 ## First steps
 
-Without an account, start from a release: see [Data Releases](/docs/api/releases).
+Without an account, start from a release: see [Data Releases](/docs/releases).
 
 With an account:
 
@@ -105,7 +105,7 @@ export CAMPFIRE_API_URL=https://campfire.hollisakins.com/api/v1
 
 - [Getting Started](/docs/api/getting-started): install, first query, first plot
 - [Recipes](/docs/api/recipes): complete examples
-- [Data Releases](/docs/api/releases): getting and citing a release
+- [Data Releases](/docs/releases): getting and citing a release
 - [SQL Access](/docs/api/sql): the public read-only SQL login
 - [CLI Reference](/docs/api/cli): the `campfire` command
 - [Python Client](/docs/api/python-client): the `Campfire` class

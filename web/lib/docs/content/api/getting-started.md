@@ -8,7 +8,7 @@ The same steps, with their output, are in the notebook [`quickstart.ipynb`](http
 
 ## Without an account
 
-The data releases need no account and no CAMPFIRE software: each release's archive holds its tables and a script that downloads its data files. See [Data Releases](/docs/api/releases). The steps below use the live archive and need a free account; see [Getting Started](/docs/getting-started) for creating one and for access to proprietary programs.
+The data releases need no account and no CAMPFIRE software: each release's archive holds its tables and a script that downloads its data files. See [Data Releases](/docs/releases). The steps below use the live archive and need a free account; see [Getting Started](/docs/getting-started) for creating one and for access to proprietary programs.
 
 ---
 
@@ -229,4 +229,4 @@ The client uses the local catalog and downloaded files when it has them, and the
 - [Recipes](/docs/api/recipes): selecting a sample by tag, cross-matching, calibration and stacking, large samples, cutouts for a paper, photometry over a spectrum, getting a release without an account, and citing what you used.
 - [Python Client](/docs/api/python-client): every method and parameter.
 - [CLI Reference](/docs/api/cli): the `campfire` command, with every download option.
-- [Data Releases](/docs/api/releases): getting and citing a release.
+- [Data Releases](/docs/releases): getting and citing a release.

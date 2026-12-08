@@ -367,7 +367,7 @@ The response carries the release's `tag`, `scope`, `field`, `version_label`, `st
 https://campfire-jwst.org/api/dr/bundle?tag=nirspec-26.12
 ```
 
-Redirects to the release's archive (a `.tar.gz` of its tables, documentation, citation, file list and `download.sh`). No key. See [Data Releases](/docs/api/releases).
+Redirects to the release's archive (a `.tar.gz` of its tables, documentation, citation, file list and `download.sh`). No key. See [Data Releases](/docs/releases).
 
 ### GET /api/dr/table
 

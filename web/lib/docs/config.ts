@@ -6,6 +6,7 @@ import {
   Database,
   Code,
   NotebookPen,
+  Package,
   type LucideIcon
 } from 'lucide-react';
 
@@ -46,6 +47,12 @@ export const docsNav: DocPage[] = [
     slug: 'getting-started',
     icon: Rocket,
     description: 'Accounts, access codes, and finding your way around',
+  },
+  {
+    title: 'Data Releases',
+    slug: 'releases',
+    icon: Package,
+    description: 'Getting and citing a data release',
   },
   {
     title: 'Visual Inspection',
@@ -126,17 +133,12 @@ export const docsNav: DocPage[] = [
     title: 'Programmatic Access',
     slug: 'api',
     icon: Code,
-    description: 'Data releases, SQL, CLI, Python client and REST API',
+    description: 'SQL, CLI, Python client and REST API',
     children: [
       {
         title: 'Overview',
         slug: 'api',
         description: 'What needs an account, and which way in to choose',
-      },
-      {
-        title: 'Data Releases',
-        slug: 'api/releases',
-        description: 'Getting and citing a data release',
       },
       {
         title: 'SQL Access',

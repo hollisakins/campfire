@@ -91,7 +91,7 @@ The release is read from `<data_dir>/dr/<tag>/` only; the client never falls bac
 cf.cite(programs=None)
 ```
 
-Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. On the live catalog there is no citation, and `cite()` says to write a provenance file (`campfire provenance`) instead. See [Citing a release](/docs/api/releases#citing-a-release).
+Returns the release's citation: its authors, the month and year it was published, its name and its DOI, as given on the release's page and in its `CITATION.txt`. On the live catalog there is no citation, and `cite()` says to write a provenance file (`campfire provenance`) instead. See [Citing a release](/docs/releases#citing-a-release).
 
 ### What a release refuses
 
