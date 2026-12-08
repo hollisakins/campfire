@@ -2332,7 +2332,6 @@ CREATE TABLE IF NOT EXISTS "public"."dr_errata" (
     "dated" "date" DEFAULT (("now"() AT TIME ZONE 'UTC'::"text"))::"date" NOT NULL,
     "body" "text" NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "created_by" "uuid",
     CONSTRAINT "dr_errata_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "dr_errata_body_check" CHECK ((length(btrim("body")) > 0)),
     CONSTRAINT "dr_errata_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag") ON DELETE CASCADE

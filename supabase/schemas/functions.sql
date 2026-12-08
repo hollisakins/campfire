@@ -15404,7 +15404,7 @@ BEGIN
   -- known issues are dated errata now (dr_errata); the parameter stays for
   -- clients that still send it
   IF p_known_issues IS NOT NULL AND length(btrim(p_known_issues)) > 0 THEN
-    INSERT INTO dr_errata (tag, body, created_by) VALUES (p_tag, btrim(p_known_issues), auth.uid());
+    INSERT INTO dr_errata (tag, body) VALUES (p_tag, btrim(p_known_issues));
   END IF;
   -- an index built before publication opens to the public roles now
   PERFORM dr_index_reader_grants(p_tag);
@@ -15529,8 +15529,8 @@ BEGIN
   IF r.state NOT IN ('published', 'retired', 'withdrawn') THEN
     RAISE EXCEPTION 'release % is % (errata are added once a release is published)', p_tag, r.state;
   END IF;
-  INSERT INTO dr_errata (tag, dated, body, created_by)
-  VALUES (p_tag, COALESCE(p_dated, (now() AT TIME ZONE 'UTC')::date), btrim(p_body), auth.uid())
+  INSERT INTO dr_errata (tag, dated, body)
+  VALUES (p_tag, COALESCE(p_dated, (now() AT TIME ZONE 'UTC')::date), btrim(p_body))
   RETURNING * INTO e;
   RETURN to_jsonb(e);
 END;

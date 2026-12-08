@@ -27,7 +27,6 @@ CREATE TABLE "public"."dr_errata" (
   "dated"      date                     NOT NULL DEFAULT ((now() AT TIME ZONE 'UTC'::text))::date,
   "body"       text                     NOT NULL,
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
-  "created_by" uuid,
   CONSTRAINT "dr_errata_body_check" CHECK ((length(btrim(body)) > 0)),
   CONSTRAINT "dr_errata_pkey" PRIMARY KEY (id)
 );
@@ -299,8 +298,8 @@ BEGIN
   IF r.state NOT IN ('published', 'retired', 'withdrawn') THEN
     RAISE EXCEPTION 'release % is % (errata are added once a release is published)', p_tag, r.state;
   END IF;
-  INSERT INTO dr_errata (tag, dated, body, created_by)
-  VALUES (p_tag, COALESCE(p_dated, (now() AT TIME ZONE 'UTC')::date), btrim(p_body), auth.uid())
+  INSERT INTO dr_errata (tag, dated, body)
+  VALUES (p_tag, COALESCE(p_dated, (now() AT TIME ZONE 'UTC')::date), btrim(p_body))
   RETURNING * INTO e;
   RETURN to_jsonb(e);
 END;
@@ -467,7 +466,7 @@ BEGIN
   -- known issues are dated errata now (dr_errata); the parameter stays for
   -- clients that still send it
   IF p_known_issues IS NOT NULL AND length(btrim(p_known_issues)) > 0 THEN
-    INSERT INTO dr_errata (tag, body, created_by) VALUES (p_tag, btrim(p_known_issues), auth.uid());
+    INSERT INTO dr_errata (tag, body) VALUES (p_tag, btrim(p_known_issues));
   END IF;
   -- an index built before publication opens to the public roles now
   PERFORM dr_index_reader_grants(p_tag);
@@ -780,9 +779,9 @@ GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON
 -- known_issues -> errata: one erratum per release that has the text, dated
 -- the day it was withdrawn, else published, else last changed; a withdrawn
 -- release's reason is read back from the line dr_withdraw appended.
-INSERT INTO public.dr_errata (tag, dated, body, created_by)
+INSERT INTO public.dr_errata (tag, dated, body)
 SELECT r.tag, (COALESCE(r.withdrawn_at, r.published_at, r.updated_at) AT TIME ZONE 'UTC')::date,
-       btrim(r.known_issues), COALESCE(r.withdrawn_by, r.published_by)
+       btrim(r.known_issues)
 FROM public.dr_releases r
 WHERE r.known_issues IS NOT NULL AND length(btrim(r.known_issues)) > 0;
 

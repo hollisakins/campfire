@@ -356,8 +356,8 @@ BEGIN
           '10.5072/zenodo.909', true,
           'The G395M flux calibration applied a wrong throughput curve.',
           'G395M/F290LP spectra and their line fluxes.', spec);
-  INSERT INTO public.dr_errata (tag, dated, body, created_by) VALUES
-    ('nirspec-v0.9', (now() - interval '40 days')::date, 'Redshifts of three objects in the UDS field were swapped.', admin),
-    (latest, (now() AT TIME ZONE 'UTC')::date, 'Tile B3 of F150W has a satellite trail near its southern edge.', admin),
-    (latest, (now() AT TIME ZONE 'UTC')::date, 'The F770W weight maps are a factor of two too high; the science images are unaffected.', admin);
+  INSERT INTO public.dr_errata (tag, dated, body) VALUES
+    ('nirspec-v0.9', (now() - interval '40 days')::date, 'Redshifts of three objects in the UDS field were swapped.'),
+    (latest, (now() AT TIME ZONE 'UTC')::date, 'Tile B3 of F150W has a satellite trail near its southern edge.'),
+    (latest, (now() AT TIME ZONE 'UTC')::date, 'The F770W weight maps are a factor of two too high; the science images are unaffected.');
 END $$;
