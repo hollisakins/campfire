@@ -21,8 +21,8 @@ export function FieldReleaseNote({ release }: { release: FieldRelease }) {
       </span>
       {release.state === 'retired' && (
         <span className="text-warning">
-          Retired{release.retired_at ? ` ${formatUpdateDate(release.retired_at)}` : ''}. Its files are no longer
-          available for download.
+          Retired{release.retired_at ? ` ${formatUpdateDate(release.retired_at)}` : ''}. Data is no longer available
+          for download.
         </span>
       )}
       {release.notes && <span className="text-text-secondary">{release.notes}</span>}

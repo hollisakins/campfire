@@ -263,9 +263,12 @@ def run(args) -> None:
 
     sb, s3 = clients(stack)
     tags = args.tags
-    known = {r['tag']: r for r in sb.table('dr_releases').select('tag,scope').in_('tag', tags).execute().data or []}
+    known = {r['tag']: r for r in sb.table('dr_releases').select('tag,scope,state').in_('tag', tags).execute().data or []}
     if set(known) != set(tags):
         raise SystemExit(f"not in the database: {', '.join(sorted(set(tags) - set(known)))} (run `supabase db reset` first)")
+    spent = sorted(t for t, r in known.items() if r.get('state') in ('retired', 'withdrawn'))
+    if spent:      # an earlier --lifecycle run: a retired release's files are gone, and the states are not the seed's
+        raise SystemExit(f"{', '.join(spent)}: retired or withdrawn by an earlier run; run `supabase db reset` first")
     quiet = lambda *_: None  # noqa: E731
 
     print(f"rehearsing {', '.join(tags)} on {stack!r}; output in {out}")

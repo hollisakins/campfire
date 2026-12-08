@@ -15080,12 +15080,14 @@ BEGIN
          -- the metadata a step sends carries the marking exactly while the release is withdrawn
          withdrawal_marked_at = CASE WHEN v_step = 'withdrawal_marked' THEN now()
                                      WHEN v_step = 'withdrawal_unmarked' THEN NULL
-                                     WHEN v_step = 'metadata_updated' AND r.state = 'withdrawn'
+                                     -- an edit of the words sent with the marking says so (`withdrawal`);
+                                     -- one sent without it left the record unmarked
+                                     WHEN v_step = 'metadata_updated' AND r.state = 'withdrawn' AND p_patch ? 'withdrawal'
                                        THEN COALESCE(x.withdrawal_marked_at, now())
                                      WHEN v_step = 'metadata_updated' THEN NULL
                                      ELSE x.withdrawal_marked_at END,
          withdrawal_sent = CASE WHEN v_step = 'withdrawal_unmarked' THEN NULL
-                                WHEN v_step = 'metadata_updated' AND r.state <> 'withdrawn' THEN NULL
+                                WHEN v_step = 'metadata_updated' AND NOT p_patch ? 'withdrawal' THEN NULL
                                 WHEN p_patch ? 'withdrawal' THEN p_patch->'withdrawal'
                                 ELSE x.withdrawal_sent END,
          updated_at = now()
@@ -15474,8 +15476,9 @@ BEGIN
     -- what is given replaces what it said, what is not given is kept
     UPDATE dr_releases
        SET withdrawn_reason = btrim(p_reason),
-           withdrawn_affects = COALESCE(v_affects, withdrawn_affects),
-           replaced_by = COALESCE(v_replaced_by, replaced_by),
+           -- not given: kept; given empty: taken off (a replacement named by mistake)
+           withdrawn_affects = CASE WHEN p_affects IS NULL THEN withdrawn_affects ELSE v_affects END,
+           replaced_by = CASE WHEN p_replaced_by IS NULL THEN replaced_by ELSE v_replaced_by END,
            updated_at = now()
      WHERE tag = p_tag;
     RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
@@ -15527,6 +15530,32 @@ COMMENT ON FUNCTION public.dr_release_notice(text) IS 'The public notice of a WI
 
 REVOKE ALL ON FUNCTION public.dr_release_notice(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.dr_release_notice(text) TO anon, authenticated, service_role;
+
+
+-- dr_releases.known_issues is what the list pages, /api/v1/dr and the client's
+-- README still read: it mirrors the errata, newest first, one per line with
+-- its date, so a correction recorded as an erratum shows wherever the old
+-- text did. Never written by hand.
+CREATE OR REPLACE FUNCTION public.dr_errata_mirror()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_tag text := COALESCE(NEW.tag, OLD.tag);
+BEGIN
+  UPDATE dr_releases r
+     SET known_issues = (SELECT string_agg(to_char(e.dated, 'YYYY-MM-DD') || ': ' || e.body, E'\n'
+                                           ORDER BY e.dated DESC, e.id DESC)
+                           FROM dr_errata e WHERE e.tag = v_tag)
+   WHERE r.tag = v_tag;
+  RETURN NULL;
+END;
+$$;
+
+COMMENT ON FUNCTION public.dr_errata_mirror() IS 'Trigger on dr_errata: keeps dr_releases.known_issues as the release''s errata in words (date: text, newest first), for the readers that still take that column.';
+
+REVOKE ALL ON FUNCTION public.dr_errata_mirror() FROM PUBLIC, anon, authenticated;
 
 
 -- `campfire dr erratum add/remove`: dated errata of a release that is out
@@ -15660,7 +15689,7 @@ BEGIN
      AND x.scope IS NOT DISTINCT FROM r.scope
      AND (r.scope IS DISTINCT FROM 'imaging' OR x.field IS NOT DISTINCT FROM r.field)
      -- later; two published in the same instant are ordered by their tag, as on the release pages
-     AND r.published_at IS NOT NULL AND (x.published_at, x.tag) > (r.published_at, r.tag);
+     AND r.published_at IS NOT NULL AND (x.published_at, x.tag COLLATE "C") > (r.published_at, r.tag COLLATE "C");
   RETURN jsonb_build_object(
     'tag', r.tag, 'scope', r.scope, 'field', r.field, 'version_label', r.version_label, 'state', r.state,
     'published_at', r.published_at,

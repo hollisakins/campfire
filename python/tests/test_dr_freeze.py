@@ -264,6 +264,7 @@ def _purge_env(monkeypatch, c, *, osn=True):
     import campfire.deploy.tiles as tiles
     swept = []
     _patch(monkeypatch, c)
+    monkeypatch.setattr(main_cli, '_dr_release_gone', lambda sb, tag: False)      # these purge a release that is there
     monkeypatch.setattr(main_cli, '_dr_osn_s3',
                         lambda config, **kw: (_EmptyBucket('s3'), 'campfire-data') if osn else (None, 'osn: no credentials'))
 

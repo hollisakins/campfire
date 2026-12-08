@@ -88,7 +88,8 @@ export default async function ReleasePage({ params }: Params) {
   // its replacement), the same for every viewer.
   const detail = await loadReleaseDetail(viewer, tag);
   if (!detail || detail.release.state === 'withdrawn') {
-    const notice = await getReleaseNotice(viewer, tag).catch(() => null);
+    // a failed read is an error, never a 404: the notice exists so that a withdrawn release still answers
+    const notice = await getReleaseNotice(viewer, tag);
     if (!notice) notFound();
     const readable = await listReleases(viewer.supabase, { publishedOnly: true }).catch(() => []);
     const replacement = releaseSuccessor({ ...notice, state: 'withdrawn' }, readable);

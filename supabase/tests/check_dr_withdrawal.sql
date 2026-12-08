@@ -206,6 +206,17 @@ BEGIN
      OR (SELECT replaced_by FROM dr_releases WHERE tag = 'a2744-v0.2') IS NOT NULL THEN
     RAISE EXCEPTION 'ERRATA: a deleted release left errata or a dangling replacement';
   END IF;
+  -- the release row's known_issues mirrors its errata (date: text, newest first) for the readers
+  -- that still take the column, and empties with them
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  e := dr_erratum_add('a2744-v0.3', 'Mirror check', '2031-01-02');
+  IF (SELECT known_issues FROM dr_releases WHERE tag = 'a2744-v0.3') NOT LIKE '2031-01-02: Mirror check%' THEN
+    RAISE EXCEPTION 'ERRATA: known_issues does not mirror the errata: %', (SELECT known_issues FROM dr_releases WHERE tag = 'a2744-v0.3');
+  END IF;
+  DELETE FROM dr_errata WHERE tag = 'a2744-v0.3';
+  IF (SELECT known_issues FROM dr_releases WHERE tag = 'a2744-v0.3') IS NOT NULL THEN
+    RAISE EXCEPTION 'ERRATA: known_issues outlived the errata';
+  END IF;
   RAISE NOTICE 'OK 2: errata are written by admins only and read like the docs';
 END $$;
 
@@ -267,9 +278,16 @@ BEGIN
   -- a record that is not ours, or a release that is not withdrawn, is not marked
   got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.3', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}}')$q$);
   IF got NOT LIKE 'ERR: release a2744-v0.3 has no published DOI record to mark%' THEN RAISE EXCEPTION 'MARK: provider none: %', got; END IF;
-  -- an edit of the published record's words keeps the mark while withdrawn
-  PERFORM dr_deposit_set('a2744-v0.2', format('{"step": "metadata_updated", "record_metadata": %s}', meta)::jsonb);
+  -- an edit of the published record's words keeps the mark while withdrawn when it says the words went
+  -- out with the marking (`withdrawal`); one that does not say so left the record unmarked
+  PERFORM dr_deposit_set('a2744-v0.2', format('{"step": "metadata_updated", "withdrawal": {"reason": "as sent"}, "record_metadata": %s}', meta)::jsonb);
   IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL THEN RAISE EXCEPTION 'MARK: lost on an edit'; END IF;
+  PERFORM dr_deposit_set('a2744-v0.2', format('{"step": "metadata_updated", "record_metadata": %s}', meta)::jsonb);
+  IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NOT NULL
+     OR (SELECT withdrawal_sent FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NOT NULL THEN
+    RAISE EXCEPTION 'MARK: an edit sent without the marking is recorded as marked';
+  END IF;
+  PERFORM dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}}');
   -- what the record was sent is kept beside the mark; a corrected reason leaves both as they were
   -- (the client sees the difference and sends the record again), and never clears the mark
   IF (SELECT withdrawal_sent->>'reason' FROM dr_deposits WHERE tag = 'a2744-v0.2') IS DISTINCT FROM 'as sent' THEN

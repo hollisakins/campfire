@@ -149,7 +149,8 @@ BEGIN
   IF got <> 'published' THEN RAISE EXCEPTION 'admin publish (with an unrelated live lease): %', got; END IF;
   DELETE FROM deploy_scope_state WHERE scope_key IN ('zzz-unrelated-live', 'zzz-unrelated-obs');
   IF NOT EXISTS (SELECT 1 FROM dr_releases WHERE tag = 'DR-seed' AND state = 'published' AND doi = '10.5281/zenodo.123456'
-                 AND known_issues IS NULL AND published_by = adm AND published_at IS NOT NULL) THEN
+                 -- the known issues given at publication are an erratum, and the column mirrors the errata
+                 AND known_issues ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}: none known$' AND published_by = adm AND published_at IS NOT NULL) THEN
     RAISE EXCEPTION 'published row incomplete: %', (SELECT to_jsonb(r) FROM dr_releases r WHERE tag = 'DR-seed');
   END IF;
   IF (SELECT count(*) FROM dr_errata WHERE tag = 'DR-seed' AND body = 'none known') <> 1 THEN
@@ -185,7 +186,8 @@ BEGIN
   IF got <> 'withdrawn' THEN RAISE EXCEPTION 'withdraw: %', got; END IF;
   IF NOT EXISTS (SELECT 1 FROM dr_releases WHERE tag = 'DR-seed' AND withdrawn_by = adm AND withdrawn_at IS NOT NULL
                  AND withdrawn_reason = 'wrong calibration in G395M' AND withdrawn_affects = 'G395M fluxes'
-                 AND replaced_by IS NULL AND known_issues IS NULL) THEN
+                 -- a withdrawal no longer writes known_issues (it mirrors the errata, here the one from the publication)
+                 AND replaced_by IS NULL AND known_issues NOT LIKE '%Withdrawn%') THEN
     RAISE EXCEPTION 'withdrawn row incomplete: %', (SELECT to_jsonb(r) FROM dr_releases r WHERE tag = 'DR-seed');
   END IF;
   IF NOT EXISTS (SELECT 1 FROM deploy_events WHERE action = 'withdraw_dr' AND metadata->>'dr_tag' = 'DR-seed') THEN

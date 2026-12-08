@@ -888,11 +888,12 @@ def withdraw_release(client, tag: str, reason: str, *, affects: str | None = Non
     """``dr_withdraw``: published → withdrawn (rows and bytes kept), with the
     reason, what is affected and the replacing release shown on its page;
     on a release withdrawn already, the reason (and what is given) replaces
-    what it said. Returns the release row."""
+    what it said, and an empty *affects* or *replaced_by* takes that off
+    (None keeps it). Returns the release row."""
     params = {'p_tag': tag, 'p_reason': reason}
-    if affects:
+    if affects is not None:
         params['p_affects'] = affects
-    if replaced_by:
+    if replaced_by is not None:
         params['p_replaced_by'] = replaced_by
     return _rpc_dict(client, 'dr_withdraw', params)
 

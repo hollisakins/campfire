@@ -107,10 +107,15 @@ def test_a_marking_that_stopped_half_way_is_finished(z):
     z.fail('PUT', r'/deposit/depositions/\d+$', mode='error')        # opened for editing, the metadata refused
     with pytest.raises(zn.ZenodoError):
         dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
-    assert record_of(z)['state'] == 'inprogress' and not db.deposit()['withdrawal_marked_at']
+    # the intent was recorded before anything was sent: the record may be marked, and is not confirmed
+    d = db.deposit()
+    assert record_of(z)['state'] == 'inprogress' and d['withdrawal_marked_at'] and d['withdrawal_sent']['confirmed'] is False
+    assert dr_deposit.withdrawal_pending(db.client, db.release, d) == 'mark'
     assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['marked']
     assert record_of(z)['state'] == 'done' and '[WITHDRAWN]' in record_of(z)['metadata']['title']
     assert db.deposit()['withdrawal_marked_at'] and len(z.depositions) == 1
+    assert 'confirmed' not in db.deposit()['withdrawal_sent']
+    assert dr_deposit.withdrawal_pending(db.client, db.release, db.deposit()) is None
 
 
 def test_a_marking_whose_answer_was_lost_is_sent_again_never_a_second_record(z):
@@ -119,9 +124,35 @@ def test_a_marking_whose_answer_was_lost_is_sent_again_never_a_second_record(z):
     z.fail('POST', r'/actions/publish$', mode='lost')
     with pytest.raises(Exception):
         dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
-    assert not db.deposit()['withdrawal_marked_at']
+    assert db.deposit()['withdrawal_sent']['confirmed'] is False      # sent, the answer lost: not taken for done
     assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['marked']
     assert len(z.depositions) == 1 and '[WITHDRAWN]' in record_of(z)['metadata']['title']
+
+
+def test_a_marking_that_reached_zenodo_and_not_this_database_is_taken_off_by_a_later_publish(z):
+    """The record is marked on Zenodo and the run stops before saying so here. If the release is then
+    published again, the record must not stay [WITHDRAWN]: the intent recorded before the send is enough."""
+    db = published(z)
+    dr.withdraw_release(db.client, db.tag, 'Withdrawn by mistake')
+    real = dr_deposit.record
+    calls = []
+
+    def stops_after_the_send(client, tag, **patch):
+        calls.append(patch)
+        if patch.get('step') == 'withdrawal_marked' and 'confirmed' not in (patch.get('withdrawal') or {}):
+            raise ConnectionError('the run stopped here')
+        return real(client, tag, **patch)
+    dr_deposit.record = stops_after_the_send
+    try:
+        with pytest.raises(ConnectionError):
+            dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)
+    finally:
+        dr_deposit.record = real
+    assert '[WITHDRAWN]' in record_of(z)['metadata']['title'] and db.deposit()['withdrawal_marked_at']
+    dr.publish_release(db.client, db.tag)
+    assert dr_deposit.withdrawal_pending(db.client, db.release, db.deposit()) == 'unmark'
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['unmarked']
+    assert '[WITHDRAWN]' not in record_of(z)['metadata']['title'] and not db.deposit()['withdrawal_marked_at']
 
 
 def test_publishing_again_takes_the_marking_off(z):

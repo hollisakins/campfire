@@ -2356,6 +2356,21 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
             click.echo(f"✗ Deleting the archive objects and export files of {tag} needs OSN credentials "
                        f"({bucket}); pass --keep-archive --keep-exports to purge the rows only.")
             sys.exit(2)
+    if _dr_release_gone(sb, tag):
+        # An earlier purge removed the rows and could not finish the files: nothing in the database
+        # names them any more, so this run deletes what is left under the release's prefix.
+        if s3 is None or keep_exports:
+            click.echo(f"✗ No release {tag}.")
+            sys.exit(1)
+        if not yes:
+            click.confirm(f"No release {tag} is left. Delete the files still under dr/{tag}/?", abort=True)
+        failed = _purge_release_files(s3, bucket, tag, say=click.echo)
+        if failed:
+            where = f"dr/{tag}/{failed[0] + '/' if failed[0] else ''}"
+            click.echo(f"✗ Deleting {where} failed: {failed[1]}\n  Run the purge again to finish.")
+            sys.exit(1)
+        click.echo(f"Nothing of {tag} is left.")
+        return
     plan: list[dict] = []
     if not keep_archive:
         try:
@@ -2421,6 +2436,19 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
             click.echo(f"✗ The rows are gone, but deleting {where} failed: {failed[1]}\n"
                        f"  Run the purge again to finish.")
             sys.exit(1)
+
+
+def _dr_release_gone(sb, tag: str) -> bool:
+    """True when *tag* is a well-formed release tag with no row left (an
+    earlier purge removed it). A read that fails says nothing: False."""
+    import re
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', tag or ''):
+        return False
+    try:
+        rows = sb.table('dr_releases').select('tag').eq('tag', tag).limit(1).execute().data
+    except Exception:  # noqa: BLE001
+        return False
+    return rows == []
 
 
 # What a release keeps under dr/<tag>/ beside the archive: its export files,
@@ -3770,9 +3798,9 @@ def dr_deposit_umbrella(sandbox, community, path, yes, local):
 @dr_group.command(name="withdraw")
 @click.argument("tag")
 @click.option("--reason", required=True, help="Why (shown on the release's page and its DOI record)")
-@click.option("--affects", default=None, help="What is affected (shown on the release's page)")
+@click.option("--affects", default=None, help="What is affected (shown on the release's page; \"\" takes it off)")
 @click.option("--replaced-by", "replaced_by", default=None, metavar="TAG",
-              help="The release that replaces it (else the page names the next one of its collection)")
+              help="The release that replaces it (else the page names the next one of its collection; \"\" takes it off)")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
 @click.option("--json", "as_json", is_flag=True, help="Print the release row as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")

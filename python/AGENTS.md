@@ -135,7 +135,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   from `dr_retire_facts`, the words from `dr.retire_guideline_unmet`.
 - What changes after publication without changing the data is a dated
   erratum (`dr erratum`, `dr_errata`), outside the bundle. `known_issues` is
-  legacy: never write or read it in new code.
+  a mirror of the errata kept by a trigger (for the list pages, `/api/v1/dr`
+  and the client's README, which still read it): never write it, and read
+  `dr_errata` in new code.
 - A release freezes data, not words. Its written page, its own copy of the docs
   and its author list stay editable after publication (`dr page push`,
   `dr authors`); never add a check that refuses them for a published release.

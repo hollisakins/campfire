@@ -38,6 +38,7 @@ def _wire(monkeypatch, *, plan, s3, purge_log):
         'dr_purge_release': lambda p: purge_log.append(p['p_tag']) or {
             'tag': p['p_tag'], 'state_before': 'frozen', 'deleted': {'spectra': 3}},
     })
+    client.tables['dr_releases'] = [{'tag': TAG, 'state': 'frozen'}]      # the release is there, until a purge removes it
     monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, client))
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: (s3, 'bucket') if s3 is not None else (None, 'no creds'))
     import campfire.deploy.tiles as tiles
@@ -72,6 +73,25 @@ def test_purge_asks_zenodo_about_an_unpublished_doi_record_before_it_deletes_any
     res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG], input='y\n')
     assert res.exit_code == 1 and f'Nothing of {TAG} was deleted' in res.output
     assert s3.objects and marked == [] and purged == []
+
+
+def test_a_purge_whose_rows_are_gone_finishes_the_files(monkeypatch):
+    """An earlier purge removed the rows and one file stayed: running it again deletes what is left
+    under the release's prefix, where it used to stop at "no release"."""
+    from campfire.deploy import tiles
+    real = tiles.delete_r2_prefix
+    s3 = FakeS3([f'dr/{TAG}/bundle/0123456789abcdef/{TAG}.tar.gz', 'dr/DR-r-other/exports/keep.jsonl.gz'])
+    purged = []
+    client, marked = _wire(monkeypatch, plan=[], s3=s3, purge_log=purged)
+    monkeypatch.setattr(tiles, 'delete_r2_prefix', real)
+    client.tables['dr_releases'] = []
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG], input='y\n')
+    assert res.exit_code == 0, res.output
+    assert f'Nothing of {TAG} is left' in res.output and purged == [] and marked == []
+    assert s3.objects == {'dr/DR-r-other/exports/keep.jsonl.gz'}
+    # with nothing to delete from (no credentials, or --keep-exports) it says there is no such release
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--keep-exports', '--keep-archive', '--yes'])
+    assert res.exit_code == 1 and f'No release {TAG}' in res.output
 
 
 def test_purge_declined_touches_nothing(monkeypatch):

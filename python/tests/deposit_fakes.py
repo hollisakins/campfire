@@ -220,8 +220,9 @@ class ReleaseDb:
             d['reviewed_at'] = _now()
         if step == 'metadata_updated':
             d['metadata_updated_at'] = _now()
-            d['withdrawal_marked_at'] = (d.get('withdrawal_marked_at') or _now()) if r['state'] == 'withdrawn' else None
-            if r['state'] != 'withdrawn':
+            marked = r['state'] == 'withdrawn' and 'withdrawal' in patch      # sent with the marking, and saying so
+            d['withdrawal_marked_at'] = (d.get('withdrawal_marked_at') or _now()) if marked else None
+            if not marked:
                 d['withdrawal_sent'] = None
         if step == 'withdrawal_marked':
             d['withdrawal_marked_at'] = _now()
@@ -308,9 +309,10 @@ class ReleaseDb:
         if repl and not any(x['tag'] == repl for x in self.tables['dr_releases']):
             _refuse(f"no release {repl} (the replacement names an existing release)")
         affects = (p.get('p_affects') or '').strip() or None
-        if r['state'] == 'withdrawn':
-            r.update(withdrawn_reason=reason, withdrawn_affects=affects or r.get('withdrawn_affects'),
-                     replaced_by=repl or r.get('replaced_by'))
+        if r['state'] == 'withdrawn':      # not given: kept; given empty: taken off
+            r.update(withdrawn_reason=reason,
+                     withdrawn_affects=r.get('withdrawn_affects') if p.get('p_affects') is None else affects,
+                     replaced_by=r.get('replaced_by') if p.get('p_replaced_by') is None else repl)
         else:
             r.update(state='withdrawn', withdrawn_at=_now(), withdrawn_reason=reason, withdrawn_affects=affects,
                      replaced_by=repl)

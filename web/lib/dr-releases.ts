@@ -216,7 +216,7 @@ export function releaseSuccessor<T extends SuccessorRelease>(release: SuccessorR
     .map((r) => ({ r, t: r.published_at ? Date.parse(r.published_at) : NaN }))
     // later; two published in the same instant are ordered by their tag, as dr_retire_facts counts them
     .filter((x) => Number.isFinite(x.t) && (x.t > at || (x.t === at && x.r.tag > release.tag)))
-    .sort((a, b) => a.t - b.t || a.r.tag.localeCompare(b.r.tag));
+    .sort((a, b) => a.t - b.t || (a.r.tag < b.r.tag ? -1 : a.r.tag > b.r.tag ? 1 : 0));
   return later[0]?.r ?? null;
 }
 

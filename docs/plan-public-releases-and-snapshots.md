@@ -92,7 +92,9 @@ read when the bundle is built, not at the freeze.
    taken off when published again). A superseded release names its successor (the
    replacement, else the next readable release of its collection). Dated errata
    (`dr_errata`, `dr erratum add|list|remove`) replace `known_issues`, which the migration
-   moved into errata. `dr retire` states the guideline (a year old, or two newer versions)
+   moved into errata and a trigger now keeps as a mirror of them (older readers still take it).
+   The DOI record's marking is compared with what was last sent (`dr_deposits.withdrawal_sent`),
+   with the intent recorded before the send, so any later run finishes or corrects it. `dr retire` states the guideline (a year old, or two newer versions)
    from `dr_retire_facts` and asks. `dr purge` empties `dr/<tag>/` and fails on a file left;
    the browse button of a spectroscopy release shows only while its schema is sealed.
    **Deferred (owner, 2026-12-07):** spectroscopy retirement, and with it counting the files

@@ -1632,3 +1632,9 @@ DROP TRIGGER IF EXISTS deployments_set_instrument_trigger ON public.deployments;
 CREATE TRIGGER deployments_set_instrument_trigger
   BEFORE INSERT ON public.deployments
   FOR EACH ROW EXECUTE FUNCTION public.deployments_set_instrument();
+
+-- dr_releases.known_issues mirrors the release's errata (dr_errata_mirror).
+DROP TRIGGER IF EXISTS dr_errata_mirror_trigger ON public.dr_errata;
+CREATE TRIGGER dr_errata_mirror_trigger
+  AFTER INSERT OR UPDATE OR DELETE ON public.dr_errata
+  FOR EACH ROW EXECUTE FUNCTION public.dr_errata_mirror();

@@ -9,7 +9,9 @@ SET statement_timeout = '60s';
 --    (name, dates, DOIs, authors, reason, affected, replacement);
 --    the row itself stays hidden from non-admins.
 --  * dr_errata (dated errata, read like dr_docs) with dr_erratum_add /
---    dr_erratum_remove; known_issues becomes legacy: dr_publish records
+--    dr_erratum_remove; known_issues becomes a mirror of them, kept by a
+--    trigger (dr_errata_mirror) for the readers that still take the column:
+--    the list pages, /api/v1/dr, the client's README. dr_publish records
 --    p_known_issues as an erratum, and the DML at the end moves each
 --    release's known_issues into one erratum.
 --  * dr_retire_facts(tag): the facts of the retirement guideline.
@@ -267,12 +269,14 @@ BEGIN
          -- the metadata a step sends carries the marking exactly while the release is withdrawn
          withdrawal_marked_at = CASE WHEN v_step = 'withdrawal_marked' THEN now()
                                      WHEN v_step = 'withdrawal_unmarked' THEN NULL
-                                     WHEN v_step = 'metadata_updated' AND r.state = 'withdrawn'
+                                     -- an edit of the words sent with the marking says so (`withdrawal`);
+                                     -- one sent without it left the record unmarked
+                                     WHEN v_step = 'metadata_updated' AND r.state = 'withdrawn' AND p_patch ? 'withdrawal'
                                        THEN COALESCE(x.withdrawal_marked_at, now())
                                      WHEN v_step = 'metadata_updated' THEN NULL
                                      ELSE x.withdrawal_marked_at END,
          withdrawal_sent = CASE WHEN v_step = 'withdrawal_unmarked' THEN NULL
-                                WHEN v_step = 'metadata_updated' AND r.state <> 'withdrawn' THEN NULL
+                                WHEN v_step = 'metadata_updated' AND NOT p_patch ? 'withdrawal' THEN NULL
                                 WHEN p_patch ? 'withdrawal' THEN p_patch->'withdrawal'
                                 ELSE x.withdrawal_sent END,
          updated_at = now()
@@ -300,6 +304,26 @@ BEGIN
   RETURN to_jsonb(d);
 END;
 $function$;
+
+CREATE OR REPLACE FUNCTION public.dr_errata_mirror()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'public', 'pg_temp'
+  AS $function$
+DECLARE
+  v_tag text := COALESCE(NEW.tag, OLD.tag);
+BEGIN
+  UPDATE dr_releases r
+     SET known_issues = (SELECT string_agg(to_char(e.dated, 'YYYY-MM-DD') || ': ' || e.body, E'\n'
+                                           ORDER BY e.dated DESC, e.id DESC)
+                           FROM dr_errata e WHERE e.tag = v_tag)
+   WHERE r.tag = v_tag;
+  RETURN NULL;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."dr_errata_mirror"() FROM PUBLIC, "anon", "authenticated";
 
 CREATE OR REPLACE FUNCTION public.dr_erratum_add (
   p_tag   text,
@@ -624,7 +648,7 @@ BEGIN
      AND x.scope IS NOT DISTINCT FROM r.scope
      AND (r.scope IS DISTINCT FROM 'imaging' OR x.field IS NOT DISTINCT FROM r.field)
      -- later; two published in the same instant are ordered by their tag, as on the release pages
-     AND r.published_at IS NOT NULL AND (x.published_at, x.tag) > (r.published_at, r.tag);
+     AND r.published_at IS NOT NULL AND (x.published_at, x.tag COLLATE "C") > (r.published_at, r.tag COLLATE "C");
   RETURN jsonb_build_object(
     'tag', r.tag, 'scope', r.scope, 'field', r.field, 'version_label', r.version_label, 'state', r.state,
     'published_at', r.published_at,
@@ -676,8 +700,9 @@ BEGIN
     -- what is given replaces what it said, what is not given is kept
     UPDATE dr_releases
        SET withdrawn_reason = btrim(p_reason),
-           withdrawn_affects = COALESCE(v_affects, withdrawn_affects),
-           replaced_by = COALESCE(v_replaced_by, replaced_by),
+           -- not given: kept; given empty: taken off (a replacement named by mistake)
+           withdrawn_affects = CASE WHEN p_affects IS NULL THEN withdrawn_affects ELSE v_affects END,
+           replaced_by = CASE WHEN p_replaced_by IS NULL THEN replaced_by ELSE v_replaced_by END,
            updated_at = now()
      WHERE tag = p_tag;
     RETURN (SELECT to_jsonb(x) - 'snapshot_xmin' FROM dr_releases x WHERE x.tag = p_tag);
@@ -709,6 +734,11 @@ ALTER TABLE "public"."dr_releases"
 
 CREATE INDEX idx_dr_errata_tag_dated ON public.dr_errata USING btree (TAG, dated DESC, id DESC);
 
+CREATE TRIGGER dr_errata_mirror_trigger
+  AFTER INSERT OR DELETE OR UPDATE ON public.dr_errata
+  FOR EACH ROW
+  EXECUTE FUNCTION public.dr_errata_mirror();
+
 CREATE POLICY "reader_select_dr_errata" ON "public"."dr_errata"
   FOR SELECT
   TO "anon", "campfire_reader"
@@ -723,6 +753,8 @@ CREATE POLICY "select_dr_errata" ON "public"."dr_errata"
 
 COMMENT ON FUNCTION "public"."dr_deposit_set"(text, jsonb) IS 'Record what a step of a release''s publication established (dr_deposits): the draft and its DOI (reserved), the bundle built with them (built), the record''s metadata as approved (reviewed), the upload (deposited), the published record with its concept DOI (record_published), an edit of the published record''s metadata (metadata_updated, also after publication), and the record marked withdrawn or no longer (withdrawal_marked / withdrawal_unmarked, after publication; withdrawal_marked_at). Identities are written once and a different value is refused; the bundle and its date are fixed once deposited; the deposit follows the review; the release row gets the DOIs; a published record becomes the latest of its series. Admin only.';
 
+COMMENT ON FUNCTION "public"."dr_errata_mirror"() IS 'Trigger on dr_errata: keeps dr_releases.known_issues as the release''s errata in words (date: text, newest first), for the readers that still take that column.';
+
 COMMENT ON FUNCTION "public"."dr_erratum_add"(text, text, date) IS 'Add a dated erratum to a published, retired or withdrawn data release (dr_errata; the date defaults to today, UTC). Returns the row. Admin only.';
 
 COMMENT ON FUNCTION "public"."dr_erratum_remove"(bigint) IS 'Remove an erratum of a data release by its id (dr_errata); returns the removed row. Admin only.';
@@ -736,6 +768,12 @@ COMMENT ON FUNCTION "public"."dr_retire_facts"(text) IS 'The facts of the retire
 COMMENT ON FUNCTION "public"."dr_withdraw"(text, text, text, text) IS 'Withdraw a published data release (P4d): published -> withdrawn, its row hidden from non-admins (dr_release_notice tells readers it was withdrawn); rows and archive objects kept; the reason, what is affected and the replacing release (an existing tag) are stored on the row; a withdraw_dr deploy event. On a release withdrawn already it replaces the reason and, when given, the affected text and the replacement, and keeps the date. Admin or service_role.';
 
 COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are (a withdrawn release''s by admins only).';
+
+REVOKE ALL ON FUNCTION "public"."dr_errata_mirror"() FROM "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."dr_errata_mirror"() TO "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."dr_errata_mirror"() TO "service_role";
 
 GRANT EXECUTE ON FUNCTION "public"."dr_erratum_add"(text, text, date) TO "authenticated";
 
@@ -803,18 +841,27 @@ GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."dr_errata" TO "service_role";
 
--- known_issues -> errata: one erratum per release that has the text, dated
--- the day it was withdrawn, else published, else last changed; a withdrawn
--- release's reason is read back from the line dr_withdraw appended.
-INSERT INTO public.dr_errata (tag, dated, body)
-SELECT r.tag, (COALESCE(r.withdrawn_at, r.published_at, r.updated_at) AT TIME ZONE 'UTC')::date,
-       btrim(r.known_issues)
-FROM public.dr_releases r
-WHERE r.known_issues IS NOT NULL AND length(btrim(r.known_issues)) > 0;
-
+-- known_issues -> errata, on the handful of releases that have the text.
+-- The old dr_withdraw appended "Withdrawn YYYY-MM-DD: <reason>" to it: the
+-- text after the last such line is the withdrawal's reason (it may run over
+-- several lines), and what stands before the first is the known issues
+-- proper, which become one erratum dated the day the release went out.
 UPDATE public.dr_releases r
-   SET withdrawn_reason = btrim(substring(r.known_issues FROM '(?:^|\n)Withdrawn [0-9]{4}-[0-9]{2}-[0-9]{2}: ([^\n]*)$'))
- WHERE r.state = 'withdrawn' AND r.withdrawn_reason IS NULL
-   AND r.known_issues ~ '(^|\n)Withdrawn [0-9]{4}-[0-9]{2}-[0-9]{2}: [^\n]*$';
+   SET withdrawn_reason = NULLIF(btrim((regexp_match(r.known_issues,
+         '^(?:.*\n)?Withdrawn [0-9]{4}-[0-9]{2}-[0-9]{2}: (.*)$'))[1]), '')
+ WHERE r.state = 'withdrawn' AND r.withdrawn_reason IS NULL AND r.known_issues IS NOT NULL;
 
-UPDATE public.dr_releases SET known_issues = NULL WHERE known_issues IS NOT NULL;
+INSERT INTO public.dr_errata (tag, dated, body)
+SELECT t.tag, t.dated, t.body
+  FROM (SELECT r.tag, (COALESCE(r.published_at, r.updated_at) AT TIME ZONE 'UTC')::date AS dated,
+               btrim(regexp_replace(r.known_issues, '(^|\n)Withdrawn [0-9]{4}-[0-9]{2}-[0-9]{2}: .*$', '')) AS body
+          FROM public.dr_releases r
+         WHERE r.known_issues IS NOT NULL) t
+ WHERE length(t.body) > 0;
+
+-- The trigger rewrote known_issues from the errata wherever one was made; a
+-- release whose text was only its withdrawal line has none, and no text left.
+UPDATE public.dr_releases r
+   SET known_issues = NULL
+ WHERE r.known_issues IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM public.dr_errata e WHERE e.tag = r.tag);
