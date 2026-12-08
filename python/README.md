@@ -188,6 +188,28 @@ that one command (for example `op run --env-file zenodo.env -- campfire dr
 publish ...`); it is never read from a file or printed. The real site and the
 sandbox are separate, with separate accounts and tokens.
 
+After publication:
+
+```bash
+campfire dr erratum add nirspec-v1.0 "Text" [--date YYYY-MM-DD]   # a dated erratum on the release's page
+campfire dr erratum list nirspec-v1.0                             # with their ids
+campfire dr erratum remove ID [--yes]
+campfire dr withdraw nirspec-v1.0 --reason "..." [--affects "..."] [--replaced-by TAG]
+campfire dr retire cosmos-v1.2                                    # a field release gives up its mosaics
+```
+
+Errata are shown on the release's page, newest first; they are not part of its
+data and do not change its bundle. A withdrawn release's page says why, what is
+affected and what replaces it (`--replaced-by`, else the next release of its
+collection), and nothing of its data; its Zenodo record is marked withdrawn
+(title and a notice above the description), never deleted. The marking needs
+`CAMPFIRE_ZENODO_TOKEN`: without it the release is withdrawn and the command
+says the record is not marked yet; running it again finishes, and also
+replaces the reason when you give another one. `dr publish` of a withdrawn
+release takes the marking off the same way. `dr retire` says when a release
+does not meet the retirement guideline (a year old, or two newer versions of
+its field published) and asks before going on.
+
 ### 2d. Record what you used from live
 
 ```bash

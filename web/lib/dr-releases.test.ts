@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseDois, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
+import { releaseBundle, formatArea, formatBytes, parseReleaseComponents, parseReleaseNotice, releaseErrata, releaseSuccessor, releaseChanges, releaseCitation, releaseCiteName, releaseCount, releaseDois, releaseLabel, releaseNextStep, releaseProvenanceByInstrument, releaseReadable, releaseScope, releaseStateBadge, releaseSummary, versionedFilename, changedInVersions } from './dr-releases';
 
 describe('releaseStateBadge', () => {
   it('labels the lifecycle', () => {
@@ -307,5 +307,63 @@ describe('changedInVersions', () => {
       .toEqual({ y: 'v1.2' });
     expect(changedInVersions([{ tag: 'DR-old' }], [row('DR-old', 'x', 'a')])).toEqual({ x: 'DR-old' });
     expect(changedInVersions([], [])).toEqual({});
+  });
+});
+
+describe('releaseSuccessor', () => {
+  const r = (tag: string, published_at: string | null, extra: Record<string, unknown> = {}) => ({
+    tag, state: 'published', scope: 'imaging', field: 'a2744', version_label: tag.split('-')[1], published_at, ...extra,
+  });
+  const v1 = r('a2744-v0.1', '2026-01-01T00:00:00Z');
+  const v2 = r('a2744-v0.2', '2026-03-01T00:00:00Z');
+  const v3 = r('a2744-v0.3', '2026-06-01T00:00:00Z', { state: 'retired' });
+  const other = r('cosmos-v1.0', '2026-02-01T00:00:00Z', { field: 'cosmos' });
+  const spec = { tag: 'nirspec-v1.0', state: 'published', scope: 'nirspec', field: null, version_label: 'v1.0', published_at: '2026-02-15T00:00:00Z' };
+
+  it('is the next readable release of the same collection', () => {
+    expect(releaseSuccessor(v1, [v3, v2, v1, other, spec])?.tag).toBe('a2744-v0.2');
+    expect(releaseSuccessor(v2, [v3, v2, v1, other, spec])?.tag).toBe('a2744-v0.3');      // a retired one counts
+    expect(releaseSuccessor(v3, [v3, v2, v1, other, spec])).toBeNull();
+    expect(releaseSuccessor(other, [v3, v2, v1, other, spec])).toBeNull();                // another field
+    // published in the same instant: ordered by tag, so each still has one successor and the last has none
+    const same = [r('a2744-v0.1', '2026-01-01T00:00:00Z'), r('a2744-v0.2', '2026-01-01T00:00:00Z'), r('a2744-v0.3', '2026-01-01T00:00:00Z')];
+    expect(same.map((x) => releaseSuccessor(x, same)?.tag ?? null)).toEqual(['a2744-v0.2', 'a2744-v0.3', null]);
+    expect(releaseSuccessor({ ...spec, tag: 'nirspec-v0.9', published_at: '2026-01-01T00:00:00Z' }, [v2, spec])?.tag).toBe('nirspec-v1.0');
+  });
+  it('skips what the viewer cannot read and a release with no date', () => {
+    expect(releaseSuccessor(v1, [{ ...v2, state: 'withdrawn' }, v3])?.tag).toBe('a2744-v0.3');
+    expect(releaseSuccessor({ ...v1, published_at: null }, [v2])).toBeNull();
+  });
+  it('takes the explicit replacement when it is readable', () => {
+    expect(releaseSuccessor({ ...v1, replaced_by: 'a2744-v0.3' }, [v2, v3])?.tag).toBe('a2744-v0.3');
+    expect(releaseSuccessor({ ...v1, replaced_by: 'cosmos-v1.0' }, [v2, other])?.tag).toBe('cosmos-v1.0');
+    expect(releaseSuccessor({ ...v1, replaced_by: 'gone' }, [v2])?.tag).toBe('a2744-v0.2');
+  });
+});
+
+describe('parseReleaseNotice', () => {
+  it('reads the notice of a withdrawn release and nothing else', () => {
+    expect(parseReleaseNotice(null)).toBeNull();
+    expect(parseReleaseNotice({ scope: 'imaging' })).toBeNull();
+    const n = parseReleaseNotice({
+      tag: 'a2744-v0.2', scope: 'imaging', field: 'a2744', version_label: 'v0.2', published_at: '2026-03-01T00:00:00Z',
+      withdrawn_at: '2026-04-01T00:00:00Z', doi: '10.5072/zenodo.9', concept_doi: null, doi_rehearsal: true,
+      authors: [{ name: 'A' }], withdrawn_reason: 'Astrometry off', withdrawn_affects: '', replaced_by: 'a2744-v0.3',
+      errata: [{ dated: '2026-01-02', body: 'older' }, { dated: '2026-03-04', body: 'newer' }, { dated: 'x' }],
+      counts: { spectra: 1 },
+    });
+    expect(n?.withdrawn_affects).toBeNull();
+    expect(n && 'errata' in n).toBe(false);      // a withdrawn release's page shows no errata
+    expect(n && 'counts' in n).toBe(false);
+    expect(releaseLabel(n!)).toBe('A2744 imaging release v0.2');
+    expect(releaseDois(n!).citable).toBeNull();
+  });
+});
+
+describe('releaseErrata', () => {
+  it('keeps well-formed entries, newest first', () => {
+    expect(releaseErrata([{ dated: '2026-01-02', body: 'a' }, { dated: '2026-05-02', body: 'b' }, { dated: '2026-06-01', body: '  ' }, 4]))
+      .toEqual([{ dated: '2026-05-02', body: 'b' }, { dated: '2026-01-02', body: 'a' }]);
+    expect(releaseErrata(undefined)).toEqual([]);
   });
 });

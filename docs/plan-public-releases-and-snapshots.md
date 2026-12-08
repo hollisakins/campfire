@@ -84,16 +84,34 @@ read when the bundle is built, not at the freeze.
    Not exercised on the sandbox: `actions/edit` on a published record (`dr deposit update`), deleting
    a draft (`dr deposit discard`), a spectroscopy release, and the real site, where
    activation also waits for `https://doi.org/<doi>` to resolve.
-3. *Retirement and withdrawal:* the guideline as a warning (a year old, or two newer versions
-   of the collection); count the files a snapshot still points at; allow spectroscopy
-   retirement; a public withdrawal page (reason, what is affected, replacement) in place of a
-   404; successor link and dated errata on the landing page; purge removes bundle and index
-   files; the browse button hides when the index schema is dropped.
-4. *A scheduled integrity check* of stored files against the manifest, and of the manifest's
-   checksum against the DOI record (`scripts/verify_release_tree.py` does the first for a
-   downloaded tree). A cron on the VM; tables and manifest always, large files sampled.
-5. *Exit:* a local rehearsal from freeze to published with an interrupted publish resumed, a
-   retirement and a withdrawal, visible on the dev server.
+3. *Retirement and withdrawal:* **built (2026-12-07).** A withdrawn release's page is a notice
+   (`dr_release_notice`: name, dates, DOI, reason, what is affected, replacement; no errata, owner 2026-12-08,
+   citation) while its row stays hidden; `dr withdraw --reason --affects --replaced-by` stores
+   them and marks the published Zenodo record withdrawn (title and notice, from the fixed
+   values; recorded in `dr_deposits.withdrawal_marked_at`, resumed by running again,
+   taken off when published again). A superseded release names its successor (the
+   replacement, else the next readable release of its collection). Dated errata
+   (`dr_errata`, `dr erratum add|list|remove`) replace `known_issues`, which the migration
+   moved into errata and a trigger now keeps as a mirror of them (older readers still take it).
+   The DOI record's marking is compared with what was last sent (`dr_deposits.withdrawal_sent`),
+   with the intent recorded before the send, so any later run finishes or corrects it. `dr retire` states the guideline (a year old, or two newer versions)
+   from `dr_retire_facts` and asks. `dr purge` empties `dr/<tag>/` and fails on a file left;
+   the browse button of a spectroscopy release shows only while its schema is sealed.
+   **Deferred (owner, 2026-12-07):** spectroscopy retirement, and with it counting the files
+   a snapshot still points at.
+4. *A scheduled integrity check:* **deferred (owner, 2026-12-08).** Public files are stored
+   under their own checksum and are write-once; only retire and purge delete them, behind
+   guards; `download.sh` verifies every file it fetches; and `scripts/verify_release_tree.py`
+   and `campfire verify --cloud` check by hand. A scheduled job on the VM was judged not worth
+   its upkeep before a release is out. If it is built later: stored files against the
+   manifest (all by size, a rotating sample by hash) and, the one thing nothing else does,
+   the file list's checksum against the DOI record.
+5. *Exit:* **built.** `scripts/dr_rehearsal/rehearse.py run --deposit --lifecycle` on a fresh
+   `db reset`: every seed release published through the sequence with its publication
+   interrupted and resumed, then an erratum, a withdrawal (the DOI record marked, the
+   replacement named), a withdrawn release published again (the marking off) and a retirement
+   that deletes the files only that release held, after which the field's newest release is
+   downloaded and verified again. The database is left in that state for the dev server.
 
 **Decisions taken for stage 8 (owner, 2026-12-06):** the deposit is the bundle only (the
 data files stay on CAMPFIRE; the bundle's file list gives each file's address and checksum);

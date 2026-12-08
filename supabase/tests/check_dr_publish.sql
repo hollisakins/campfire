@@ -6,8 +6,10 @@
 --      file is built, every member archived and its checks recorded it publishes (state, DOI, published_by, publish_dr event) and a
 --      reader sees the frozen rows of their programs; a second publish is refused;
 --   2. dr_withdraw needs a reason and a published release; withdrawn hides the
---      rows from readers (admins keep them), records the reason, logs
---      withdraw_dr, cannot be purged, and can be published again;
+--      rows from readers (admins keep them), records the reason, what is
+--      affected and the replacement on the row (not in known_issues), logs
+--      withdraw_dr, cannot be purged, and can be published again (which
+--      clears them); p_known_issues becomes an erratum;
 --   3. dr_diff reports each kind of live change since the freeze, relative to
 --      the seed's baseline, with samples capped at the limit;
 --   4. dr_observation_references blocks a removal for a published release and
@@ -147,8 +149,12 @@ BEGIN
   IF got <> 'published' THEN RAISE EXCEPTION 'admin publish (with an unrelated live lease): %', got; END IF;
   DELETE FROM deploy_scope_state WHERE scope_key IN ('zzz-unrelated-live', 'zzz-unrelated-obs');
   IF NOT EXISTS (SELECT 1 FROM dr_releases WHERE tag = 'DR-seed' AND state = 'published' AND doi = '10.5281/zenodo.123456'
-                 AND known_issues = 'none known' AND published_by = adm AND published_at IS NOT NULL) THEN
+                 -- the known issues given at publication are an erratum, and the column mirrors the errata
+                 AND known_issues ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}: none known$' AND published_by = adm AND published_at IS NOT NULL) THEN
     RAISE EXCEPTION 'published row incomplete: %', (SELECT to_jsonb(r) FROM dr_releases r WHERE tag = 'DR-seed');
+  END IF;
+  IF (SELECT count(*) FROM dr_errata WHERE tag = 'DR-seed' AND body = 'none known') <> 1 THEN
+    RAISE EXCEPTION 'p_known_issues was not recorded as one erratum';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM deploy_events WHERE action = 'publish_dr' AND metadata->>'dr_tag' = 'DR-seed' AND actor = adm) THEN
     RAISE EXCEPTION 'no publish_dr event';
@@ -172,10 +178,16 @@ BEGIN
   IF got NOT LIKE 'ERR: a withdrawal needs a reason%' THEN RAISE EXCEPTION 'reasonless withdraw: %', got; END IF;
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_withdraw('DR-seed', 'x')::text$q$);
   IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'non-admin withdrew: %', got; END IF;
-  got := pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_withdraw('DR-seed', 'wrong calibration in G395M')->>'state'$q$);
+  got := pg_temp.zzz_try($q$SELECT dr_withdraw('DR-seed', 'x', NULL, 'zzz-no-such-release')$q$);
+  IF got NOT LIKE 'ERR: no release zzz-no-such-release%' THEN RAISE EXCEPTION 'withdrawn with an unknown replacement: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_withdraw('DR-seed', 'x', NULL, 'DR-seed')$q$);
+  IF got NOT LIKE 'ERR: release DR-seed cannot replace itself%' THEN RAISE EXCEPTION 'replaced by itself: %', got; END IF;
+  got := pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_withdraw('DR-seed', ' wrong calibration in G395M ', 'G395M fluxes')->>'state'$q$);
   IF got <> 'withdrawn' THEN RAISE EXCEPTION 'withdraw: %', got; END IF;
   IF NOT EXISTS (SELECT 1 FROM dr_releases WHERE tag = 'DR-seed' AND withdrawn_by = adm AND withdrawn_at IS NOT NULL
-                 AND known_issues LIKE 'none known' || E'\n' || 'Withdrawn %: wrong calibration in G395M') THEN
+                 AND withdrawn_reason = 'wrong calibration in G395M' AND withdrawn_affects = 'G395M fluxes'
+                 -- a withdrawal no longer writes known_issues (it mirrors the errata, here the one from the publication)
+                 AND replaced_by IS NULL AND known_issues NOT LIKE '%Withdrawn%') THEN
     RAISE EXCEPTION 'withdrawn row incomplete: %', (SELECT to_jsonb(r) FROM dr_releases r WHERE tag = 'DR-seed');
   END IF;
   IF NOT EXISTS (SELECT 1 FROM deploy_events WHERE action = 'withdraw_dr' AND metadata->>'dr_tag' = 'DR-seed') THEN
@@ -187,15 +199,23 @@ BEGIN
   IF got::int <> n_admin THEN RAISE EXCEPTION 'admin lost rows of the withdrawn release: %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_purge_release('DR-seed')$q$);
   IF got NOT LIKE 'ERR: release DR-seed is withdrawn%' THEN RAISE EXCEPTION 'withdrawn release purged: %', got; END IF;
-  got := pg_temp.zzz_try($q$SELECT dr_withdraw('DR-seed', 'again')$q$);
-  IF got NOT LIKE 'ERR: release DR-seed is withdrawn (only a published release is withdrawn%' THEN RAISE EXCEPTION 'double withdraw: %', got; END IF;
+  -- withdrawn again: the reason is replaced, the rest kept unless given, the date kept
+  res := dr_withdraw('DR-seed', 'again');
+  IF res->>'withdrawn_reason' <> 'again' OR res->>'withdrawn_affects' <> 'G395M fluxes'
+     OR (res->>'withdrawn_at')::timestamptz IS DISTINCT FROM (SELECT withdrawn_at FROM dr_releases WHERE tag = 'DR-seed') THEN
+    RAISE EXCEPTION 'a second withdraw: %', res;
+  END IF;
+  IF (SELECT count(*) FROM deploy_events WHERE action = 'withdraw_dr' AND metadata->>'dr_tag' = 'DR-seed') <> 1 THEN
+    RAISE EXCEPTION 'a second withdraw logged another withdraw_dr event';
+  END IF;
   -- withdrawn does not block a removal (bytes are archived, nobody reads it)
   IF (SELECT blocks FROM dr_observation_references(obs) WHERE tag = 'DR-seed') THEN
     RAISE EXCEPTION 'a withdrawn release should not block a removal';
   END IF;
   -- and it can be published again, without a re-derive
   res := dr_publish('DR-seed');
-  IF res->>'state' <> 'published' OR res->>'withdrawn_at' IS NOT NULL OR res->>'doi' <> '10.5281/zenodo.123456' THEN
+  IF res->>'state' <> 'published' OR res->>'withdrawn_at' IS NOT NULL OR res->>'doi' <> '10.5281/zenodo.123456'
+     OR res->>'withdrawn_reason' IS NOT NULL OR res->>'withdrawn_affects' IS NOT NULL OR res->>'replaced_by' IS NOT NULL THEN
     RAISE EXCEPTION 'republish: %', res;
   END IF;
   IF res ? 'snapshot_xmin' THEN RAISE EXCEPTION 'snapshot_xmin leaked into the answer'; END IF;
@@ -292,7 +312,7 @@ BEGIN
   got := pg_temp.zzz_as('authenticated', '22222222-2222-2222-2222-222222222222', $q$SELECT dr_diff('DR-seed')::text$q$);
   IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'non-admin read the diff: %', got; END IF;
   IF has_function_privilege('anon', 'public.dr_publish(text, text, text, boolean)', 'EXECUTE')
-     OR has_function_privilege('anon', 'public.dr_withdraw(text, text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.dr_withdraw(text, text, text, text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_diff(text, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_observation_references(text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'anon can execute a P4d RPC';

@@ -17,6 +17,22 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- Data releases (admins): `campfire dr withdraw TAG --reason ... [--affects ...]
+  [--replaced-by TAG]` stores what the release's public withdrawal page shows
+  and marks the release's published Zenodo record as withdrawn (title and
+  notice; the record is never deleted). Without `CAMPFIRE_ZENODO_TOKEN` the
+  release is withdrawn and the command says how to finish; running it again
+  marks the record, and `dr publish` of a withdrawn release takes the marking
+  off. `dr deposit status` shows the marking, and `campfire dr deposit sync TAG`
+  finishes it whenever a command could not (no token, Zenodo failed): it sends
+  the record so that it says what the release is, and changes nothing else. New `campfire dr erratum
+  add|list|remove` for dated errata on a release's page; `--known-issues` now
+  records an erratum. `dr retire` states when a release does not meet the
+  retirement guideline (a year old, or two newer versions) and asks; `--yes`
+  goes on. `dr purge` now deletes everything under `dr/<tag>/` and fails when
+  a file could not be deleted. Requires the server release that adds
+  `dr_release_notice` and `dr_errata`.
+
 - `campfire deploy --obs` now prunes what a re-reduction no longer has: targets
   missing from the new summary (e.g. sources whose shutters are all stuck
   closed, which earlier pipeline versions let through), and spectra for

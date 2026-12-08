@@ -68,7 +68,7 @@ BEGIN
       RAISE EXCEPTION '% is granted to a signed-out role', t;
     END IF;
   END LOOP;
-  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_manifest', 'dr_mosaics', 'dr_fields'] LOOP
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_errata', 'dr_manifest', 'dr_mosaics', 'dr_fields'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_policies pol WHERE pol.schemaname = 'public' AND pol.tablename = t
                      AND pol.policyname = 'select_' || t AND pol.qual LIKE '%dr_visible_tags()%')
        OR NOT EXISTS (SELECT 1 FROM pg_policies pol WHERE pol.schemaname = 'public' AND pol.tablename = t

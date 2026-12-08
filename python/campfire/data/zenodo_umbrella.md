@@ -11,6 +11,6 @@ Available placeholders written {{name}}:
 
 An unknown placeholder gives an error. 
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record encompasses all public data releases for CAMPFIRE, including the NIRSpec database and imaging in each field. Each release also has a record of its own, with its own versions and DOI. Cite the release you used.
+CAMPFIRE, the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record encompasses all public data releases for CAMPFIRE, including the NIRSpec database and imaging in each field. Each release also has a record of its own, with its own versions and DOI. Cite the release you used.
 
 Releases: {{releases_url}}

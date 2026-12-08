@@ -116,7 +116,8 @@ is withdrawn, or not yet published, has none this login can open.
 An imaging release has no schema. Its mosaics are in `dr_mosaics` (one row per
 instrument, tile, filter, pixel scale, extension and epoch), its
 field in `dr_fields` and its files in `dr_manifest`, each keyed by `tag`.
-`dr_releases` and `dr_docs` hold a release's page text and documentation.
+`dr_releases` and `dr_docs` hold a release's page text and documentation;
+`dr_errata` its dated errata.
 
 Nothing else: no functions, no user tables, no storage registry, no
 unpublished or private row under any query (`supabase/tests/check_reader_role.sql`

@@ -1801,7 +1801,17 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     -- True while `doi` is a rehearsal DOI (a sandbox deposit, prefix
     -- 10.5072): it does not resolve and is never shown or cited as a real one.
     "doi_rehearsal" boolean DEFAULT false NOT NULL,
+    -- A withdrawal, as its public page states it (dr_withdraw; cleared when
+    -- the release is published again): why, what is affected (optional),
+    -- and the release that replaces it (optional; else the page names the
+    -- next release of the collection). The row itself stays hidden from
+    -- non-admins; dr_release_notice answers these and the release's name.
+    "withdrawn_reason" "text",
+    "withdrawn_affects" "text",
+    "replaced_by" "text",
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
+    CONSTRAINT "dr_releases_replaced_by_fkey" FOREIGN KEY ("replaced_by") REFERENCES "public"."dr_releases"("tag") ON DELETE SET NULL,
+    CONSTRAINT "dr_releases_replaced_by_check" CHECK (("replaced_by" IS DISTINCT FROM "tag")),
     CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'imaging'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),
     CONSTRAINT "dr_releases_state_check" CHECK (("state" = ANY (ARRAY['draft'::"text", 'freezing'::"text", 'frozen'::"text", 'failed'::"text", 'exporting'::"text", 'exported'::"text", 'copying'::"text", 'ready'::"text", 'purging'::"text", 'published'::"text", 'withdrawn'::"text", 'retired'::"text"])))
@@ -2313,6 +2323,24 @@ ALTER TABLE "public"."dr_docs" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_docs" IS 'The documentation pages a data release keeps as its own copy (slug, title, markdown), shown under /releases/<tag>/docs/<slug>. Written by dr_docs_set; editable at any time. Readable wherever the release is.';
 
+-- dr_errata: dated corrections and known issues of a release, shown on its
+-- page. Outside the frozen data: not in the bundle, and adding one changes
+-- nothing the release holds. Written only by dr_erratum_add / _remove.
+CREATE TABLE IF NOT EXISTS "public"."dr_errata" (
+    "id" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+    "tag" "text" NOT NULL,
+    "dated" "date" DEFAULT (("now"() AT TIME ZONE 'UTC'::"text"))::"date" NOT NULL,
+    "body" "text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_errata_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "dr_errata_body_check" CHECK ((length(btrim("body")) > 0)),
+    CONSTRAINT "dr_errata_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag") ON DELETE CASCADE
+);
+
+ALTER TABLE "public"."dr_errata" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are (a withdrawn release''s by admins only).';
+
 COMMENT ON TABLE "public"."dr_filter_options" IS 'The mv_filter_options row (fields, observations, gratings, photometry bands) computed over a data release''s frozen rows at the freeze.';
 
 
@@ -2403,6 +2431,13 @@ CREATE TABLE IF NOT EXISTS "public"."dr_deposits" (
     "record_metadata" "jsonb",
     "reviewed_at" timestamp with time zone,
     "metadata_updated_at" timestamp with time zone,
+    -- when the published record was last sent marked as withdrawn (title and
+    -- notice; `campfire dr withdraw`); NULL while it is not marked
+    "withdrawal_marked_at" timestamp with time zone,
+    -- what the record was last sent saying of the withdrawal (date, reason,
+    -- replacement): compared with the release, to tell a marking whose words
+    -- are out of date from a current one; NULL while it is not marked
+    "withdrawal_sent" "jsonb",
     CONSTRAINT "dr_deposits_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_deposits_provider_check" CHECK (("provider" = ANY (ARRAY['zenodo'::"text", 'none'::"text"])))
 );
@@ -3856,6 +3891,10 @@ REVOKE ALL ON TABLE "public"."dr_docs" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_docs" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_docs" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_errata" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_errata" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_errata" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_errata" TO "service_role";
 REVOKE ALL ON TABLE "public"."dr_index_schemas" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_index_schemas" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_index_schemas" TO "authenticated";
@@ -3868,6 +3907,7 @@ GRANT ALL ON TABLE "public"."dr_index_schemas" TO "service_role";
 -- tables stay closed to anon.
 GRANT SELECT ON TABLE "public"."dr_releases" TO "anon";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_errata" TO "anon";
 GRANT SELECT ON TABLE "public"."dr_mosaics" TO "anon";
 -- the field record of a published release (name, coverage, grid scale): what its public page shows
 GRANT SELECT ON TABLE "public"."dr_fields" TO "anon";
@@ -4115,6 +4155,7 @@ GRANT SELECT ON TABLE "public"."dr_mosaics" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_fields" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_manifest" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_docs" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."dr_errata" TO "campfire_reader";
 
 
 
@@ -4126,6 +4167,9 @@ GRANT SELECT ON TABLE "public"."dr_docs" TO "campfire_reader";
 -- anon revoke lives here rather than beside one.
 REVOKE ALL ON SEQUENCE "public"."sync_deletions_id_seq" FROM "anon";
 REVOKE ALL ON SEQUENCE "public"."sync_snapshots_id_seq" FROM "anon";
+-- dr_errata is written only by its admin RPCs (SECURITY DEFINER)
+REVOKE ALL ON SEQUENCE "public"."dr_errata_id_seq" FROM "anon";
+REVOKE ALL ON SEQUENCE "public"."dr_errata_id_seq" FROM "authenticated";
 
 ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT ALL ON SEQUENCES TO "postgres";
 ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT ALL ON SEQUENCES TO "authenticated";

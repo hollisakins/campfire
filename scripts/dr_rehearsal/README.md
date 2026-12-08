@@ -40,6 +40,20 @@ one record holding the very bundle it serves, with the releases of a field as
 versions of one series. The records are deposited as proposed (no stop for
 their review). The releases are left published with rehearsal DOIs.
 
+## After publication
+
+```bash
+conda run -n campfire python scripts/dr_rehearsal/rehearse.py run --deposit --lifecycle
+```
+
+After the releases are out, the same run adds an erratum, withdraws a release
+(its DOI record is marked and names its replacement), withdraws another and
+publishes it again (the marking comes off), and retires a field's middle
+release: the files only it held are deleted, and the field's newest release
+is downloaded and verified again. The database is left in that state, to look
+at on the dev server (`/releases/<tag>`). Start from a fresh `supabase db
+reset`.
+
 ## On the Zenodo sandbox
 
 ```bash

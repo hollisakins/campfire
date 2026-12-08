@@ -1389,7 +1389,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
     from .dr_store import read_release_json
     if ((read_release_json(release_dir(data_dir, tag)) or {}).get('state') == 'retired'
             and sel.modality is not SPECTROSCOPY and sel.scoped):
-        click.echo(f"✗ Release {tag} is retired: its files are no longer available for download.", err=True)
+        click.echo(f"✗ Release {tag} is retired: its data is no longer available for download.", err=True)
         sys.exit(1)
     if report.rebuilt:
         counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
@@ -2417,29 +2417,44 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
         # only after the purge succeeded: a refused purge (published tag) keeps its files
         failed = _purge_release_files(s3, bucket, tag, say=click.echo)
         if failed:
-            click.echo(f"✗ The rows are gone, but deleting dr/{tag}/{failed[0]}/ failed: {failed[1]}\n"
-                       f"  Run the purge again to finish.")
+            where = f"dr/{tag}/{failed[0] + '/' if failed[0] else ''}"
+            # The rows are gone, so a second purge has no release to act on, and nothing in the
+            # database says any more that these files are this release's: they are removed by hand.
+            click.echo(f"✗ The rows are gone, but deleting {where} failed: {failed[1]}\n"
+                       f"  Delete what is left under dr/{tag}/ in the bucket {bucket} by hand; "
+                       f"`campfire dr purge` cannot be run again for a release that no longer exists.")
             sys.exit(1)
 
 
 # What a release keeps under dr/<tag>/ beside the archive: its export files,
 # the figures of its page, its bundle with the standalone tables, and the dump
 # of its snapshot (which holds proprietary rows: it must not outlive the tag).
+# Anything else under the prefix goes too, so a later kind of file is never
+# stranded by a purge (nothing names it once the rows are gone).
 _RELEASE_FILE_AREAS = (('exports', 'export file(s)'), ('page', 'page file(s)'),
                        ('bundle', 'bundle file(s)'), ('snapshot', 'snapshot file(s)'))
 
 
 def _purge_release_files(s3, bucket, tag, *, say):
-    """Delete every file a purged release left under ``dr/<tag>/``. Returns
-    None, or ``(area, error)`` for the first area that could not be deleted."""
+    """Delete every file a purged release left under ``dr/<tag>/`` and check
+    that none is left (a bulk delete answers per key and may refuse some).
+    Returns None, or ``(area, error)`` for the first area not emptied."""
     from campfire.deploy.tiles import delete_r2_prefix
-    for area, noun in _RELEASE_FILE_AREAS:
+
+    def left(prefix):
+        resp = s3.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1)
+        return int(resp.get('KeyCount') or len(resp.get('Contents') or []))
+
+    for area, noun in (*_RELEASE_FILE_AREAS, ('', 'other file(s)')):
+        prefix = f"dr/{tag}/{area + '/' if area else ''}"
         try:
-            n = delete_r2_prefix(s3, bucket, f"dr/{tag}/{area}/")
+            n = delete_r2_prefix(s3, bucket, prefix)
+            if left(prefix):
+                raise RuntimeError(f"files are still there after the delete ({prefix})")
         except Exception as e:  # noqa: BLE001
             return area, e
         if n or area == 'exports':
-            say(f"  deleted {n:,} {noun} under dr/{tag}/{area}/")
+            say(f"  deleted {n:,} {noun} under {prefix}")
     return None
 
 
@@ -2780,7 +2795,7 @@ def _dr_build_steps(sb, s3, bucket, tag, *, workers, notes, components, ignored_
 @click.option("--sandbox", is_flag=True,
               help="Deposit on sandbox.zenodo.org: a rehearsal, with a test DOI that does not resolve")
 @click.option("--community", default="campfire", show_default=True, help="Zenodo community of the record")
-@click.option("--known-issues", default=None, help="Known-issues text shown with the release")
+@click.option("--known-issues", default=None, help="Recorded as a dated erratum of the release (see `dr erratum`)")
 @click.option("--workers", type=int, default=8, show_default=True, help="Parallel transfers while archiving")
 @click.option("--page-dir", "page_dir", default=None, type=click.Path(file_okay=False),
               help="Directory of the release's written page (README.md, figures, docs/). "
@@ -3404,7 +3419,7 @@ def dr_authors(tag, names, path, suggest, local):
 @click.option("--sandbox", is_flag=True,
               help="Deposit on sandbox.zenodo.org: a rehearsal, with a test DOI that does not resolve")
 @click.option("--community", default="campfire", show_default=True, help="Zenodo community of the record")
-@click.option("--known-issues", default=None, help="Known-issues text shown with the release")
+@click.option("--known-issues", default=None, help="Recorded as a dated erratum of the release (see `dr erratum`)")
 @click.option("--stop-after", "stop_after", default=None,
               type=click.Choice(['reserve', 'build', 'check', 'review', 'deposit']),
               help="Stop after this step (the next run goes on from it)")
@@ -3468,7 +3483,15 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
             say(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
             sys.exit(1)
         click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
+        _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
         return
+    if row.get('state') == 'published':
+        # published again earlier, with its DOI record still marked withdrawn: finish that
+        from .dr_deposit import fetch_deposit
+        d = fetch_deposit(sb, tag) or {}
+        if d.get('withdrawal_marked_at'):
+            _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
+            return
     s3, bucket = _dr_osn_s3(config)
     if s3 is None:
         say(f"✗ `campfire dr publish` needs OSN credentials for the data bucket ({bucket}): it builds and checks "
@@ -3555,10 +3578,43 @@ def dr_deposit_status(tag, local):
     """How far the publication of TAG is: its DOI record and each step."""
     from .dr_deposit import fetch_deposit, format_deposit
 
+    from .dr import fetch_release
+
     _config, sb = _dr_client(local, what="`campfire dr deposit status`")
     click.echo(tag)
-    for line in format_deposit(fetch_deposit(sb, tag)):
+    from .dr_deposit import withdrawal_pending
+
+    row = fetch_release(sb, tag) or {}
+    d = fetch_deposit(sb, tag)
+    for line in format_deposit(d, release_state=row.get('state'), pending=withdrawal_pending(sb, {**row, 'tag': tag}, d)):
         click.echo(line)
+
+
+@dr_deposit_group.command(name="sync")
+@click.argument("tag")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_deposit_sync(tag, local):
+    """Make TAG's published DOI record say what the release is.
+
+    Marks the record of a withdrawn release (title and notice), sends it
+    again when its reason or replacement changed, and takes the marking off
+    a release that is out again, published or retired. Nothing of the
+    release changes. This is what `dr withdraw` and `dr publish` do at
+    their end; run it when one of them could not (no token, or Zenodo
+    failed). The token is read from CAMPFIRE_ZENODO_TOKEN. Admin only.
+    """
+    from .dr_deposit import fetch_deposit, withdrawal_pending
+
+    _config, sb = _dr_client(local, what="`campfire dr deposit sync`")
+    d = fetch_deposit(sb, tag)
+    if not d or d.get('provider') != 'zenodo' or not d.get('record_published_at'):
+        click.echo(f"{tag}: no published DOI record")
+        return
+    row = (sb.table('dr_releases').select('tag,state').eq('tag', tag).limit(1).execute().data or [{}])[0]
+    if withdrawal_pending(sb, {**row, 'tag': tag}, d) is None:
+        click.echo(f"{tag}: its DOI record ({d.get('doi')}) says what the release is; nothing to send.")
+        return
+    _dr_sync_withdrawal_mark(sb, tag, say=click.echo, local=local)
 
 
 @dr_deposit_group.command(name="preview")
@@ -3743,31 +3799,158 @@ def dr_deposit_umbrella(sandbox, community, path, yes, local):
 
 @dr_group.command(name="withdraw")
 @click.argument("tag")
-@click.option("--reason", required=True, help="Why (appended to the release's known issues)")
+@click.option("--reason", required=True, help="Why (shown on the release's page and its DOI record)")
+@click.option("--affects", default=None, help="What is affected (shown on the release's page; \"\" takes it off)")
+@click.option("--replaced-by", "replaced_by", default=None, metavar="TAG",
+              help="The release that replaces it (else the page names the next one of its collection; \"\" takes it off)")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
 @click.option("--json", "as_json", is_flag=True, help="Print the release row as JSON")
 @click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
-def dr_withdraw(tag, reason, yes, as_json, local):
-    """Withdraw a published release (P4d): hidden from non-admins, kept intact.
+def dr_withdraw(tag, reason, affects, replaced_by, yes, as_json, local):
+    """Withdraw a published release: readers see why, not the release.
 
-    Rows and archive objects stay (a published release is never deleted);
-    `dr publish TAG` makes it visible again. Admin only.
+    Its page says it was withdrawn, why, what is affected and what replaces
+    it; its data, downloads and browser are no longer shown. Rows and
+    archive objects stay (a published release is never deleted);
+    `dr publish TAG` makes it visible again. Its published DOI record is
+    marked withdrawn (title and notice; never deleted), which needs
+    CAMPFIRE_ZENODO_TOKEN. Run again on a withdrawn release, it finishes the
+    marking, and the reason (with --affects / --replaced-by when given)
+    replaces what was said. Admin only.
     """
     import json as _json
 
-    from .dr import format_release, withdraw_release
+    from .dr import fetch_release, format_release, withdraw_release
 
+    say = (lambda m: click.echo(m, err=True)) if as_json else click.echo
     config, sb = _dr_client(local, what="`campfire dr withdraw`")
-    if not yes and not click.confirm(f"Withdraw {tag}? Readers lose access until it is published again.",
-                                     default=False, err=as_json):
-        click.echo("Aborted.", err=as_json)
+    before = fetch_release(sb, tag)
+    if before is None:
+        say(f"✗ No release {tag}.")
+        sys.exit(1)
+    if before.get('state') != 'withdrawn' and not yes and not click.confirm(
+            f"Withdraw {tag}? Readers lose access until it is published again.", default=False, err=as_json):
+        say("Aborted.")
         sys.exit(1)
     try:
-        row = withdraw_release(sb, tag, reason)
+        row = withdraw_release(sb, tag, reason, affects=affects, replaced_by=replaced_by)
     except Exception as e:  # noqa: BLE001
-        click.echo(f"✗ Could not withdraw {tag}: {getattr(e, 'message', None) or e}", err=as_json)
+        say(f"✗ Could not withdraw {tag}: {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
+    # the record is sent again whenever what it states is not the release's (a corrected reason,
+    # a replacement since published), on this run or any later one
+    _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
+
+
+def _dr_sync_withdrawal_mark(sb, tag, *, say, local: bool = False) -> None:
+    """Make the release's published DOI record say whether it is withdrawn
+    (``dr_deposit.mark_withdrawal``), when it does not, or says it with a
+    reason or replacement that is no longer the release's
+    (``withdrawal_pending``). Without the token, or when Zenodo fails, the
+    command ends saying the record is not marked yet and that
+    ``campfire dr deposit sync TAG`` finishes it: a command that takes no
+    reason and changes nothing of the release, so it is safe to run as
+    printed, whatever state the release is in by then."""
+    command = f"campfire dr deposit sync {tag}{' --local' if local else ''}"
+    from .dr_deposit import DepositError, fetch_deposit, mark_withdrawal, withdrawal_pending
+    from .zenodo import Zenodo, ZenodoConfigError, ZenodoError
+
+    d = fetch_deposit(sb, tag) or {}
+    if d.get('provider') != 'zenodo' or not d.get('record_published_at'):
+        return
+    row = (sb.table('dr_releases').select('tag,state').eq('tag', tag).limit(1).execute().data or [{}])[0]
+    withdrawn = row.get('state') == 'withdrawn'
+    if withdrawal_pending(sb, {**row, 'tag': tag}, d) is None:
+        return
+    what = 'marked withdrawn' if withdrawn else 'freed of its withdrawal marking'
+    where = 'sandbox.zenodo.org' if d.get('sandbox') else 'zenodo.org'
+    try:
+        zenodo = Zenodo.from_env(sandbox=bool(d.get('sandbox')))
+    except ZenodoConfigError:
+        say(f"  Its DOI record ({d.get('doi')}, {where}) is not {what} yet: set CAMPFIRE_ZENODO_TOKEN and run "
+            f"`{command}`.")
+        sys.exit(1)
+    try:
+        out = mark_withdrawal(sb, zenodo, tag, log=say)
+    except (DepositError, ZenodoError) as e:
+        say(f"✗ Its DOI record ({d.get('doi')}) is not {what} yet: {e}\n  `{command}` finishes it.")
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        say(f"✗ Its DOI record ({d.get('doi')}) is not {what} yet: {getattr(e, 'message', None) or e}\n"
+            f"  `{command}` finishes it.")
+        sys.exit(1)
+    if out.get('marked'):
+        say(f"  Its DOI record ({d.get('doi')}) is marked withdrawn.")
+    elif out.get('unmarked'):
+        say(f"  Its DOI record ({d.get('doi')}) no longer says it is withdrawn.")
+
+
+@dr_group.group(name="erratum")
+def dr_erratum_group():
+    """Dated errata of a release, shown on its page (not part of its data)."""
+
+
+@dr_erratum_group.command(name="add")
+@click.argument("tag")
+@click.argument("text")
+@click.option("--date", "dated", default=None, metavar="YYYY-MM-DD", help="The erratum's date (default: today, UTC)")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_erratum_add(tag, text, dated, local):
+    """Add an erratum to a published, retired or withdrawn release. Admin only."""
+    from datetime import date as _date
+
+    from .dr import add_erratum
+
+    if dated is not None:
+        try:
+            dated = _date.fromisoformat(dated).isoformat()
+        except ValueError:
+            click.echo(f"✗ --date {dated} is not a date (YYYY-MM-DD).")
+            sys.exit(2)
+    _config, sb = _dr_client(local, what="`campfire dr erratum add`")
+    try:
+        row = add_erratum(sb, tag, text, dated=dated)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ Could not add the erratum: {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(f"{tag}: erratum {row.get('id')} ({row.get('dated')}) added.")
+
+
+@dr_erratum_group.command(name="list")
+@click.argument("tag")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_erratum_list(tag, local):
+    """The errata of a release, newest first, with their ids. Admin only."""
+    from .dr import list_errata
+
+    _config, sb = _dr_client(local, what="`campfire dr erratum list`")
+    rows = list_errata(sb, tag)
+    if not rows:
+        click.echo(f"{tag}: no errata")
+        return
+    for r in rows:
+        click.echo(f"  {r.get('id'):>5}  {r.get('dated')}  {r.get('body')}")
+
+
+@dr_erratum_group.command(name="remove")
+@click.argument("erratum_id", metavar="ID", type=int)
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_erratum_remove(erratum_id, yes, local):
+    """Remove an erratum by its id (`dr erratum list` shows them). Admin only."""
+    from .dr import remove_erratum
+
+    _config, sb = _dr_client(local, what="`campfire dr erratum remove`")
+    if not yes and not click.confirm(f"Remove erratum {erratum_id}?", default=False):
+        click.echo("Aborted.")
+        sys.exit(1)
+    try:
+        row = remove_erratum(sb, erratum_id)
+    except Exception as e:  # noqa: BLE001
+        click.echo(f"✗ Could not remove erratum {erratum_id}: {getattr(e, 'message', None) or e}")
+        sys.exit(1)
+    click.echo(f"{row.get('tag')}: erratum {erratum_id} removed.")
 
 
 @dr_group.command(name="retire")
@@ -3786,10 +3969,13 @@ def dr_retire(tag, yes, keep_archive, local):
     which hides a release because something is wrong with it and keeps every
     file. Deleting needs OSN credentials (CAMPFIRE_S3_OSN_* or [r2_osn] in
     deploy.toml). A run interrupted part-way is finished by running it again.
-    Admin only.
+    A release is retired once it is a year old or two newer versions of its
+    field are published: before that, the command says so and asks (--yes
+    goes on without asking). Admin only.
     """
     from .archive import CollectError, collect
-    from .dr import fetch_release, format_release, release_label, retire_archive_plan, retire_release
+    from .dr import (fetch_release, format_release, release_label, retire_archive_plan, retire_facts,
+                     retire_guideline_unmet, retire_release)
     from .sync import format_size
 
     config, sb = _dr_client(local, what="`campfire dr retire`")
@@ -3818,9 +4004,19 @@ def dr_retire(tag, yes, keep_archive, local):
             sys.exit(2)
     resuming = row.get('state') == 'retired'
     if not resuming:
+        try:
+            unmet = retire_guideline_unmet(retire_facts(sb, tag))
+        except Exception as e:  # noqa: BLE001
+            msg = str(getattr(e, 'message', None) or e)
+            if getattr(e, 'code', None) == 'PGRST202' or 'dr_retire_facts' in msg and 'not find' in msg.lower():
+                unmet = None      # a server from before the facts: no guideline to state
+            else:                 # said, never skipped in silence: what follows cannot be undone
+                unmet = f"The retirement guideline could not be checked ({msg[:160]})."
+        if unmet:
+            click.echo(f"  {unmet}")
         if not yes:
-            click.confirm(f"Retire {release_label(row)}? Its mosaics and exposure maps are deleted for good; "
-                          f"the release stays listed.", abort=True)
+            click.confirm(f"Retire {release_label(row)}{' all the same' if unmet else ''}? Its mosaics and exposure "
+                          f"maps are deleted for good; the release stays listed.", abort=True)
         try:
             row = retire_release(sb, tag)
         except Exception as e:  # noqa: BLE001 - one line, not a traceback

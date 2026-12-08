@@ -129,6 +129,97 @@ export function releaseReadable(state: string | null | undefined): boolean {
   return state === 'published' || state === 'retired';
 }
 
+/** One dated erratum of a release (`dr_errata`), newest first where listed. */
+export interface ReleaseErratum {
+  dated: string;
+  body: string;
+}
+
+/** Errata as a page lists them: well-formed entries, newest first. */
+export function releaseErrata(rows: unknown): ReleaseErratum[] {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((e): e is ReleaseErratum => !!e && typeof e === 'object'
+      && typeof (e as ReleaseErratum).dated === 'string' && typeof (e as ReleaseErratum).body === 'string'
+      && (e as ReleaseErratum).body.trim().length > 0)
+    .map((e) => ({ dated: e.dated, body: e.body }))
+    .sort((a, b) => (a.dated < b.dated ? 1 : a.dated > b.dated ? -1 : 0));
+}
+
+/**
+ * What a withdrawn release's page shows (`dr_release_notice`): its name,
+ * dates, DOIs and authors, why it was withdrawn, what is affected, its
+ * replacement (only a readable one). Nothing else: the release's row and its
+ * errata stay unreadable.
+ */
+export interface ReleaseNotice extends ReleaseName {
+  published_at: string | null;
+  withdrawn_at: string | null;
+  doi: string | null;
+  concept_doi: string | null;
+  doi_rehearsal: boolean | null;
+  authors: unknown;
+  withdrawn_reason: string | null;
+  withdrawn_affects: string | null;
+  replaced_by: string | null;
+}
+
+/** The notice as the RPC answered it, or null (not a withdrawn release). */
+export function parseReleaseNotice(value: unknown): ReleaseNotice | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.tag !== 'string' || !v.tag) return null;
+  const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x : null);
+  return {
+    tag: v.tag,
+    scope: str(v.scope),
+    field: str(v.field),
+    version_label: str(v.version_label),
+    published_at: str(v.published_at),
+    withdrawn_at: str(v.withdrawn_at),
+    doi: str(v.doi),
+    concept_doi: str(v.concept_doi),
+    doi_rehearsal: v.doi_rehearsal === true,
+    authors: v.authors ?? null,
+    withdrawn_reason: str(v.withdrawn_reason),
+    withdrawn_affects: str(v.withdrawn_affects),
+    replaced_by: str(v.replaced_by),
+  };
+}
+
+/** What the successor rule reads of a release. */
+export interface SuccessorRelease extends ReleaseName {
+  state: string;
+  published_at: string | null;
+  components?: unknown;
+  replaced_by?: string | null;
+}
+
+/**
+ * The release that supersedes *release*: its explicit replacement
+ * (`replaced_by`) when the viewer can read it, else the next release of the
+ * same collection (same scope; same field for imaging) that is readable and
+ * was published later (at the same instant: the later tag). *readable* is what the viewer can read (published and
+ * retired releases); null when there is none.
+ */
+export function releaseSuccessor<T extends SuccessorRelease>(release: SuccessorRelease, readable: T[]): T | null {
+  const candidates = readable.filter((r) => r.tag !== release.tag && releaseReadable(r.state));
+  if (release.replaced_by) {
+    const explicit = candidates.find((r) => r.tag === release.replaced_by);
+    if (explicit) return explicit;
+  }
+  const at = release.published_at ? Date.parse(release.published_at) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const scope = releaseScope(release);
+  const later = candidates
+    .filter((r) => releaseScope(r) === scope && (scope !== 'imaging' || (r.field ?? null) === (release.field ?? null)))
+    .map((r) => ({ r, t: r.published_at ? Date.parse(r.published_at) : NaN }))
+    // later; two published in the same instant are ordered by their tag, as dr_retire_facts counts them
+    .filter((x) => Number.isFinite(x.t) && (x.t > at || (x.t === at && x.r.tag > release.tag)))
+    .sort((a, b) => a.t - b.t || (a.r.tag < b.r.tag ? -1 : a.r.tag > b.r.tag ? 1 : 0));
+  return later[0]?.r ?? null;
+}
+
 /** The release lifecycle (dr_releases.state) as a label and tone (admin pages). */
 export function releaseStateBadge(state: string): { label: string; tone: 'published' | 'pending' | 'withdrawn' | 'failed' } {
   switch (state) {

@@ -1853,6 +1853,7 @@ ALTER TABLE dr_mosaics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_fields ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_filter_options ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_docs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dr_errata ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_exports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_release_totals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dr_deposits ENABLE ROW LEVEL SECURITY;
@@ -1979,6 +1980,16 @@ CREATE POLICY "select_dr_docs"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
   );
 
+-- A release's errata read wherever its docs do (a withdrawn release's are
+-- read by admins only: its page does not show them).
+DROP POLICY IF EXISTS "select_dr_errata" ON dr_errata;
+CREATE POLICY "select_dr_errata"
+  ON dr_errata FOR SELECT TO authenticated
+  USING (
+    (SELECT NOT public.is_link_account())
+    AND tag = ANY((SELECT public.dr_visible_tags())::text[])
+  );
+
 -- The export ledger is operational state; readers never see storage keys
 -- (P4b hands out presigned partitions through its own route).
 DROP POLICY IF EXISTS "admin_select_dr_exports" ON dr_exports;
@@ -2079,6 +2090,10 @@ CREATE POLICY "reader_select_dr_releases"
 CREATE POLICY "reader_select_dr_docs"
   ON dr_docs FOR SELECT TO campfire_reader, anon
   USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_docs.tag AND r.state IN ('published', 'retired')));
+
+CREATE POLICY "reader_select_dr_errata"
+  ON dr_errata FOR SELECT TO campfire_reader, anon
+  USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_errata.tag AND r.state IN ('published', 'retired')));
 
 CREATE POLICY "reader_select_dr_manifest"
   ON dr_manifest FOR SELECT TO campfire_reader, anon

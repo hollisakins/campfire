@@ -8,7 +8,7 @@
 ---
 
 ## 1. Product
-**CAMPFIRE** — *COSMOS Archive of MultiPle-Field Internal Reductions & Extractions.* A web
+**CAMPFIRE** — *COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions.* A web
 portal where professional astronomers browse, inspect, and quality-assess JWST NIRSpec/
 NIRCam reductions. Expert users, data-dense work, trust-critical scientific judgments.
 

@@ -57,7 +57,7 @@ A paragraph, list, table or quote whose placeholder is empty is left out, and
 so is a heading left with nothing under it. An unknown placeholder gives an
 error.
 -->
-CAMPFIRE, the COSMOS Archive of MultiPle-Field Internal Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record covers CAMPFIRE {{field}} imaging release {{version}}. 
+CAMPFIRE, the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. This record covers CAMPFIRE {{field}} imaging release {{version}}. 
 
 ## What is in this release
 
