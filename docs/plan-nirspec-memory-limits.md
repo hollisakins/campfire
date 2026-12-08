@@ -2,7 +2,8 @@
 
 Written 2026-12-08 on branch `memory-limits`. Temporary, like everything in `docs/`. Scope:
 `cfpipe nirspec` only (NIRCam, MIRI and Roman are out of scope, though the shared helper is
-designed so they can adopt it later). Nothing in this plan has been started.
+designed so they can adopt it later). Status: plan revised 2026-12-08 for the sampling
+campaign (§4); the measurement harness is built and smoke-brung-up, no campaign runs yet.
 
 ## 1. Where things stand
 
@@ -33,6 +34,7 @@ designed so they can adopt it later). Nothing in this plan has been started.
 | Safety margin | Support **both** expressions: a percentage of the budget or a fixed GB headroom, through one option. |
 | Oversized task | If one task of a step does not fit the budget: **warn and run serial**. |
 | `-mem` surface | Applies to the individual stage commands too, exactly like `-p`. |
+| Measurement strategy (2026-12-08) | **Sampled campaign, no full chains** (owner): stage1 = one file per size class; stage2a = one file per grating type; owner supplies full pre-computed stage1+stage2a products afterwards; stage2b/3 measured on a handful of objects per observation. See §4. |
 
 ## 3. Steps to budget (every parallel dispatch site in the NIRSpec path)
 
@@ -60,32 +62,81 @@ Out of scope: `summary` (serial), `zfit` (serial, decision above).
 
 ## 4. Phases
 
-### Phase 1 — Measurement harness
+### Phase 1 — Measurement campaign (revised 2026-12-08: sampling, no full chains)
 
-`pipeline/scripts/measure_nirspec_memory.py`:
+The harness is built: `pipeline/scripts/measure_nirspec_memory.py` + `campfire_mem_worker.py`
+run the real stage functions with `common.parallel.dispatch` replaced by a measuring
+dispatcher — every task runs in a fresh forkserver worker (`processes=1`,
+`maxtasksperchild=1`, `chunksize=1`) and records that worker's kernel-tracked peak RSS
+(VmHWM), so each peak belongs to exactly one task and includes the preload baseline as in
+production. One scratch root per observation (`/home/ataylor/campfire-memory-lab/<obs>/`:
+`raw` symlinked read-only, `config/`, `reference/`, `cache/` copied, `products/` empty);
+the real tree is never written.
 
-- Runs one step's worker function at a time against a reference observation, sampling the
-  worker's peak RSS (`/proc/<pid>/status` VmHWM polling; stdlib only, no new dependency) plus
-  the parent baseline after imports and the forkserver helper's cost.
-- Records the parent's own peak during the step (stage2a accumulates results in the parent;
-  CRDS prefetch is a serial parent-side spike before dispatch).
-- For steps whose memory scales with task size, measures the coefficient: `stage1.detector1`
-  against uncal cube size (ngroups × nints, readable from headers) is the known case; check
-  the rest against slitlet count and spectrum count.
-- Emits the profile file with its measurement metadata: date, host, jwst/stcal pins,
-  observation used, platform. Profiles are measured on Linux (production); macOS differs
-  (spawn + jemalloc) and gets the same numbers as a conservative starting point — noted in
-  the file, not solved.
-- Experiments run with `CAMPFIRE_ROOT` pointed at a scratch directory (repo rule); real-data
-  observations only under owner supervision. Reference observation(s): to be named by owner
-  (want one typical and one large/deep).
+The campaign samples instead of running full chains (owner decision):
+
+**Run A — stage1 + stage2a samples (all four observations, parallel roots).**
+
+1. Inventory every uncal of the observation with a read-only header sweep: size, GRATING,
+   FILTER, NINTS, NGROUPS (all present in the primary header).
+2. Curate the sample, owner-approved before running: the **largest** file per size class
+   plus at least one per (grating, filter) combination — 2–4 files per observation. The
+   worst-case (largest) file is what the budget cares about; mid sizes feed the scaling fit.
+3. Narrow the sample's root-local `config/observations.toml` copy: replace the observation's
+   `files` globs with `<uncal-prefix>*` for each chosen file (e.g.
+   `jw06368044001_03101_00002_nrs1*`). The trailing `*` lets one pattern serve all three
+   discovery globs — uncal (`prefix*_uncal.fits`), rate (`prefix*_rate.fits`) and canonical
+   (`prefix*.fits`, filtered by the `_nrs[12]_<source>.fits` regex) — while never matching
+   other exposures. Everything else — per-observation stage overrides
+   (`extend_g140m_g235m` etc.), programs, fields — stays exactly as in the real
+   observations.toml. The real tree is untouched.
+4. Run the harness `--stages stage1,stage2a` per root (four staggered background jobs).
+   Stage1 measures `stage1.detector1` on the sampled uncals and `stage1.bkgsub` on the rate
+   files those runs produce (same size classes, no extra work); stage2a measures
+   `stage2a.spec2` on the corresponding rates plus the per-file steps (`fix_units`,
+   `resample`, `stamp`, `plots`, `stuck` on the PRISM files) from the same canonicals.
+   Output: per-step peaks **and** peak-vs-cube-size scaling data for `stage1.detector1`.
+   Expect ~1–2 h per observation, parallel.
+
+**Handoff — owner supplies full pre-computed stage1+stage2a products.** Run B's inputs
+need complete canonical sets: stage2b requires full nod pairs per source and stage3
+requires stage2b's `CFP_BKG` output, which Run A's single-file samples cannot guarantee.
+Requirements on the supplied products (to confirm with owner):
+
+- Generated by the current dev code with the config the measurements use (package defaults,
+  CRDS `jwst_1614.pmap`); stage2b/3 gating reads `CFP_*` cards and schema versions, so
+  mismatched provenance would trigger re-runs or refusals.
+- A full reduction's `products/nirspec/<obs>/` tree per observation, delivered to a path on
+  this machine that can be copied into the roots.
+- After delivery: verify ingestion (discovery counts, `CFP_BKG`/`SRCFLUX` cards, schema),
+  then restore the roots' `observations.toml` copies to the full globs (Run B discovers
+  whole-observation file sets and filters by source).
+
+**Run B — stage2b + stage3 on a handful of objects.**
+
+1. Choose ~5–10 source IDs per observation spanning the grating types, including at least
+   a couple with ≥2 exposure groups (otherwise `stage3.combine` never fires: it runs only
+   under `combine_method='1d'` with multiple exp groups). Owner-approved.
+2. Harness gains a `--source-ids` pass-through (stage2a/2b/3 already accept source lists;
+   mirrors `cli.run`). Run `--stages stage2b,stage3 --source-ids ...`, then the
+   `--stage3-combine-method 1d --overwrite` pass for `stage3.combine`.
+   Output: `stage2b.*` and `stage3.spec3/optext/combine` profiles.
+
+**Run C — optional, later.** `linefit` on Run B's spec files (separate command, raw Pool;
+measured when it is migrated onto `dispatch`, or with a dedicated pass).
+
+Still out of scope: `zfit`, `summary` (serial), and the macOS side (profiles are measured on
+Linux; macOS inherits the same numbers as a conservative starting point — noted in the
+profile file, not solved).
 
 ### Phase 2 — Static profiles
 
-- `campfire_pipeline/data/memory_profiles.json` (package data, regenerated by the Phase 1
-  script; the file carries its measurement metadata). Per step: `base` (process floor incl.
-  preloads), `per_task` (peak per worker task), optional `scale` factors, and the
-  jwst/stcal pins it was measured under.
+- Run A/B records land as JSONL per root (`<lab>/<obs>/results/<obs>.jsonl`: one record per
+  task — step, call, label, input sizes, peak RSS, wall time — plus run/stage metadata). A
+  small builder turns them into `campfire_pipeline/data/memory_profiles.json` (package data;
+  the file carries its measurement metadata). Per step: `base` (process floor incl. preloads),
+  `per_task` (the measured worst-case task peak), optional `scale` factors (from Run A's
+  peak-vs-cube-size sweep), and the jwst/stcal pins it was measured under.
 - Re-measure when `jwst==3.0.0` / `stcal==1.21.0` pins change (the profile metadata makes a
   stale file visible); no CI guard needed.
 
@@ -126,18 +177,27 @@ New `pipeline/campfire_pipeline/common/` module (name TBD, `memory.py`), zero-de
 
 ## 5. Order of work
 
-1. Helper module + unit tests (no behavior change).
-2. Measurement script + profile data (needs owner's reference observations).
-3. CLI plumbing: `-mem` parsing, policy threading, per-call-site resolution + logging.
-4. linefit's raw Pool → `dispatch`.
-5. Validation runs and parity tests.
-6. README + changelog.
+1. **Run A** (needs owner's OK on the sample list): inventory sweep → curated, narrowed
+   `observations.toml` copies → four staggered sampling jobs → stage1+stage2a records.
+2. **Handoff**: owner supplies full stage1+stage2a products; verify ingestion; restore the
+   roots' full globs.
+3. **Run B** (needs owner's OK on the source list): `--source-ids` pass-through in the
+   harness → stage2b+stage3 on the handful → 1d-combine pass.
+4. Helper module + unit tests (no behavior change).
+5. Profile builder over the JSONL records → `memory_profiles.json`.
+6. CLI plumbing: `-mem` parsing, policy threading, per-call-site resolution + logging.
+7. linefit's raw Pool → `dispatch` (Run C measurement rides along or follows).
+8. Validation runs and parity tests; README + changelog.
+
+Steps 4–8 are implementation and can start before Run B lands; 1–3 produce the numbers.
 
 ## 6. Unknowns
 
-- Which observations to measure on, and whether `per_task` varies enough with observation
-  depth (uncal ngroups/nints) that a constant underestimates for large ones — Phase 1 settles
-  this; the `scale` factors exist for it.
+- Whether `per_task` varies enough with observation depth (uncal nints/ngroups) that a
+  constant underestimates for large ones — Run A's size sweep settles this; the `scale`
+  factors exist for it.
+- The supplied products' provenance: code version and config they were generated under
+  (must match the measurement config, or the gating cards disagree — owner to confirm).
 - Whether the parent's growing RSS (stage2a result accumulation) approaches the budget on
   large observations; if so the accounting needs a parent term beyond the measured baseline.
 - The margin default (proposed 10%) and whether `-mem` should also accept MB for tight
