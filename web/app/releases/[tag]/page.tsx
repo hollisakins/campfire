@@ -241,7 +241,7 @@ function Cite({ text, bibtex }: { text: string; bibtex: string }) {
   );
 }
 
-/** A withdrawn release: why, what is affected, its replacement, its errata and how it is cited. */
+/** A withdrawn release: why, what is affected, its replacement and how it is cited. Nothing else. */
 function WithdrawnBody({ notice: r, replacement }: { notice: ReleaseNotice; replacement: ReleaseName | null }) {
   const cite = releaseCitation({ ...r, frozen_at: null }, SITE_URL);
   return (
@@ -279,7 +279,6 @@ function WithdrawnBody({ notice: r, replacement }: { notice: ReleaseNotice; repl
           )}
         </dl>
       </section>
-      {r.errata.length > 0 && <Errata errata={r.errata} />}
       <Cite text={cite.text} bibtex={cite.bibtex} />
     </div>
   );

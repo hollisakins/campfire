@@ -1980,8 +1980,8 @@ CREATE POLICY "select_dr_docs"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
   );
 
--- A release's errata read wherever its docs do (a withdrawn release's come
--- through dr_release_notice).
+-- A release's errata read wherever its docs do (a withdrawn release's are
+-- read by admins only: its page does not show them).
 DROP POLICY IF EXISTS "select_dr_errata" ON dr_errata;
 CREATE POLICY "select_dr_errata"
   ON dr_errata FOR SELECT TO authenticated

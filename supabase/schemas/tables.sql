@@ -2340,7 +2340,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_errata" (
 
 ALTER TABLE "public"."dr_errata" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are, and through dr_release_notice for a withdrawn release.';
+COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are (a withdrawn release''s by admins only).';
 
 COMMENT ON TABLE "public"."dr_filter_options" IS 'The mv_filter_options row (fields, observations, gratings, photometry bands) computed over a data release''s frozen rows at the freeze.';
 

@@ -185,7 +185,7 @@ programs they may read).
   (`getReleaseNotice`, as the viewer), for admins too: never read its row
   for readers or show its counts, files, bundle, browser or JSON-LD. Its
   replacement and a superseded release's successor come from
-  `releaseSuccessor()`; errata from `dr_errata` (or the notice).
+  `releaseSuccessor()`; errata from `dr_errata` (a withdrawn release's page shows none).
 - A spectroscopy release's browse links show only while `public.releases`
   names its sealed schema (`releaseBrowsable`).
 - **Published releases stay browsable.** A release freezes data, not the

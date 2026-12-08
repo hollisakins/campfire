@@ -6,7 +6,7 @@
 --   1. a withdrawn release's row stays unreadable to anon, the public SQL
 --      login and signed-in readers; dr_release_notice answers exactly its
 --      notice keys (name, dates, DOIs, authors, reason, affected,
---      replacement, errata) and nothing else, NULL for any other state or
+--      replacement) and nothing else, NULL for any other state or
 --      tag, and names the replacement only while that release is readable;
 --   2. errata: added and removed only by admins, only for a release that is
 --      out, never blank; read wherever the release's docs are (anon and the
@@ -76,7 +76,7 @@ DECLARE
   adm uuid := '11111111-1111-1111-1111-111111111111';
   usr uuid := '22222222-2222-2222-2222-222222222222';
   got text; n jsonb;
-  want_keys text[] := ARRAY['authors', 'concept_doi', 'doi', 'doi_rehearsal', 'errata', 'field', 'published_at',
+  want_keys text[] := ARRAY['authors', 'concept_doi', 'doi', 'doi_rehearsal', 'field', 'published_at',
                             'replaced_by', 'scope', 'tag', 'version_label', 'withdrawn_affects', 'withdrawn_at',
                             'withdrawn_reason'];
 BEGIN
@@ -119,9 +119,9 @@ BEGIN
      OR n->>'replaced_by' <> 'a2744-v0.3' OR n->>'withdrawn_at' IS NULL OR n->>'published_at' IS NULL THEN
     RAISE EXCEPTION 'NOTICE: wrong values %', n;
   END IF;
-  IF jsonb_array_length(n->'errata') <> 2 OR n->'errata'->0->>'body' <> 'Newer note'
-     OR n->'errata'->0->>'dated' <> '2026-03-04' OR (n->'errata'->0) ? 'id' OR (n->'errata'->0) ? 'created_by' THEN
-    RAISE EXCEPTION 'NOTICE: errata %', n->'errata';
+  -- its errata are not part of the notice: a withdrawn release's page shows none
+  IF n ? 'errata' OR n::text LIKE '%Newer note%' THEN
+    RAISE EXCEPTION 'NOTICE: the notice carries errata: %', n;
   END IF;
   IF pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_release_notice('a2744-v0.2')->>'tag'$q$) <> 'a2744-v0.2' THEN
     RAISE EXCEPTION 'NOTICE: a signed-in reader got no notice';

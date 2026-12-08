@@ -85,7 +85,7 @@ read when the bundle is built, not at the freeze.
    a draft (`dr deposit discard`), a spectroscopy release, and the real site, where
    activation also waits for `https://doi.org/<doi>` to resolve.
 3. *Retirement and withdrawal:* **built (2026-12-07).** A withdrawn release's page is a notice
-   (`dr_release_notice`: name, dates, DOI, reason, what is affected, replacement, errata,
+   (`dr_release_notice`: name, dates, DOI, reason, what is affected, replacement; no errata, owner 2026-12-08,
    citation) while its row stays hidden; `dr withdraw --reason --affects --replaced-by` stores
    them and marks the published Zenodo record withdrawn (title and notice, from the fixed
    values; recorded in `dr_deposits.withdrawal_marked_at`, resumed by running again,

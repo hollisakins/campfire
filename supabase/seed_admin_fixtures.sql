@@ -333,8 +333,8 @@ END $$;
 
 -- --- A withdrawn release, and dated errata -----------------------------------
 -- An earlier NIRSpec release, withdrawn: its page is the notice (why, what is
--- affected, the release that replaces it, its errata), and its row stays
--- hidden from readers. A record only: nothing was frozen under it, so the
+-- affected, the release that replaces it), and its row stays hidden from
+-- readers; the erratum it carries is shown to no reader. A record only: nothing was frozen under it, so the
 -- DR guards and the rehearsal (which take the published seed releases) never
 -- meet it. The field's newest release carries two dated errata; its older
 -- versions name their successor.

@@ -125,7 +125,8 @@ read of it is `dr_release_notice` (SECURITY DEFINER, executable by `anon`):
 its fixed list of keys, and the replacement only while that release is
 readable. Never add a column of the row to it, and never widen the
 `dr_releases` policies for a withdrawn state. `dr_errata` is read like
-`dr_docs`. Guard: `check_dr_withdrawal.sql`.
+`dr_docs`; a withdrawn release's errata are not in the notice (its page
+shows none). Guard: `check_dr_withdrawal.sql`.
 
 ## Tests
 

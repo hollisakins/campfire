@@ -149,8 +149,8 @@ export function releaseErrata(rows: unknown): ReleaseErratum[] {
 /**
  * What a withdrawn release's page shows (`dr_release_notice`): its name,
  * dates, DOIs and authors, why it was withdrawn, what is affected, its
- * replacement (only a readable one) and its errata. The release's row itself
- * stays unreadable.
+ * replacement (only a readable one). Nothing else: the release's row and its
+ * errata stay unreadable.
  */
 export interface ReleaseNotice extends ReleaseName {
   published_at: string | null;
@@ -162,7 +162,6 @@ export interface ReleaseNotice extends ReleaseName {
   withdrawn_reason: string | null;
   withdrawn_affects: string | null;
   replaced_by: string | null;
-  errata: ReleaseErratum[];
 }
 
 /** The notice as the RPC answered it, or null (not a withdrawn release). */
@@ -185,7 +184,6 @@ export function parseReleaseNotice(value: unknown): ReleaseNotice | null {
     withdrawn_reason: str(v.withdrawn_reason),
     withdrawn_affects: str(v.withdrawn_affects),
     replaced_by: str(v.replaced_by),
-    errata: releaseErrata(v.errata),
   };
 }
 

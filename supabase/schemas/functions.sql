@@ -15482,8 +15482,9 @@ GRANT EXECUTE ON FUNCTION public.dr_withdraw(text, text, text, text) TO authenti
 -- What a reader is told about a withdrawn release. Its row stays hidden from
 -- non-admins (its counts, page and bundle are not shown), so its page asks
 -- this: the release's name and dates, its DOIs, its authors (for the
--- citation), why it was withdrawn, what is affected, the replacement when
--- that release is readable, and its errata. NULL for any other state.
+-- citation), why it was withdrawn, what is affected and the replacement when
+-- that release is readable. Nothing else: not its errata. NULL for any
+-- other state.
 CREATE OR REPLACE FUNCTION public.dr_release_notice(p_tag text)
 RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -15496,15 +15497,12 @@ AS $$
            'authors', r.authors,
            'withdrawn_reason', r.withdrawn_reason, 'withdrawn_affects', r.withdrawn_affects,
            'replaced_by', (SELECT x.tag FROM dr_releases x
-                            WHERE x.tag = r.replaced_by AND x.state IN ('published', 'retired')),
-           'errata', COALESCE((SELECT jsonb_agg(jsonb_build_object('dated', e.dated, 'body', e.body)
-                                                ORDER BY e.dated DESC, e.id DESC)
-                                 FROM dr_errata e WHERE e.tag = r.tag), '[]'::jsonb))
+                            WHERE x.tag = r.replaced_by AND x.state IN ('published', 'retired')))
   FROM dr_releases r
   WHERE r.tag = p_tag AND r.state = 'withdrawn';
 $$;
 
-COMMENT ON FUNCTION public.dr_release_notice(text) IS 'The public notice of a WITHDRAWN data release: tag, scope, field, version_label, published_at, withdrawn_at, doi, concept_doi, doi_rehearsal, authors, withdrawn_reason, withdrawn_affects, replaced_by (only when that release is published or retired) and its errata (dated, body). NULL for any other state or tag. The release''s row stays unreadable to non-admins. Public.';
+COMMENT ON FUNCTION public.dr_release_notice(text) IS 'The public notice of a WITHDRAWN data release: tag, scope, field, version_label, published_at, withdrawn_at, doi, concept_doi, doi_rehearsal, authors, withdrawn_reason, withdrawn_affects, replaced_by (only when that release is published or retired). NULL for any other state or tag. The release''s row stays unreadable to non-admins. Public.';
 
 REVOKE ALL ON FUNCTION public.dr_release_notice(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.dr_release_notice(text) TO anon, authenticated, service_role;

@@ -6,7 +6,7 @@ SET statement_timeout = '60s';
 --    existing release); dr_withdraw(tag, reason, affects, replaced_by) stores
 --    them and no longer writes known_issues; dr_publish clears them.
 --  * dr_release_notice(tag): what anyone may read of a WITHDRAWN release
---    (name, dates, DOIs, authors, reason, affected, replacement, errata);
+--    (name, dates, DOIs, authors, reason, affected, replacement);
 --    the row itself stays hidden from non-admins.
 --  * dr_errata (dated errata, read like dr_docs) with dr_erratum_add /
 --    dr_erratum_remove; known_issues becomes legacy: dr_publish records
@@ -571,10 +571,7 @@ CREATE OR REPLACE FUNCTION public.dr_release_notice (
            'authors', r.authors,
            'withdrawn_reason', r.withdrawn_reason, 'withdrawn_affects', r.withdrawn_affects,
            'replaced_by', (SELECT x.tag FROM dr_releases x
-                            WHERE x.tag = r.replaced_by AND x.state IN ('published', 'retired')),
-           'errata', COALESCE((SELECT jsonb_agg(jsonb_build_object('dated', e.dated, 'body', e.body)
-                                                ORDER BY e.dated DESC, e.id DESC)
-                                 FROM dr_errata e WHERE e.tag = r.tag), '[]'::jsonb))
+                            WHERE x.tag = r.replaced_by AND x.state IN ('published', 'retired')))
   FROM dr_releases r
   WHERE r.tag = p_tag AND r.state = 'withdrawn';
 $function$;
@@ -706,13 +703,13 @@ COMMENT ON FUNCTION "public"."dr_erratum_remove"(bigint) IS 'Remove an erratum o
 
 COMMENT ON FUNCTION "public"."dr_publish"(text, text, text, boolean) IS 'Publish a data release: ready (re-derived) or withdrawn -> published (a withdrawal''s reason, affected text and replacement are cleared); a publish_dr deploy event. A ready release passes the publish gate: its dr_deposits record exists, its recorded checks passed and are no older than its freeze and bundle, and with a DOI record (provider zenodo) the record is published, the bundle is the one deposited and the DOI is the record''s; a sandbox deposit publishes only as a rehearsal (p_rehearsal). published_at is the date the bundle carries. p_known_issues, when given, is recorded as an erratum (dr_errata). Admin or service_role.';
 
-COMMENT ON FUNCTION "public"."dr_release_notice"(text) IS 'The public notice of a WITHDRAWN data release: tag, scope, field, version_label, published_at, withdrawn_at, doi, concept_doi, doi_rehearsal, authors, withdrawn_reason, withdrawn_affects, replaced_by (only when that release is published or retired) and its errata (dated, body). NULL for any other state or tag. The release''s row stays unreadable to non-admins. Public.';
+COMMENT ON FUNCTION "public"."dr_release_notice"(text) IS 'The public notice of a WITHDRAWN data release: tag, scope, field, version_label, published_at, withdrawn_at, doi, concept_doi, doi_rehearsal, authors, withdrawn_reason, withdrawn_affects, replaced_by (only when that release is published or retired). NULL for any other state or tag. The release''s row stays unreadable to non-admins. Public.';
 
 COMMENT ON FUNCTION "public"."dr_retire_facts"(text) IS 'The facts of the retirement guideline for a data release: its published_at, its age in days, whether it is at least a year old (year_old), and the newer published or retired versions of its collection (same scope; same field for imaging) as newer_tags / newer_count. The guideline (a year old, or two newer versions) is a warning stated by `campfire dr retire`; nothing refuses on it. Admin only.';
 
 COMMENT ON FUNCTION "public"."dr_withdraw"(text, text, text, text) IS 'Withdraw a published data release (P4d): published -> withdrawn, its row hidden from non-admins (dr_release_notice tells readers it was withdrawn); rows and archive objects kept; the reason, what is affected and the replacing release (an existing tag) are stored on the row; a withdraw_dr deploy event. On a release withdrawn already it replaces the reason and, when given, the affected text and the replacement, and keeps the date. Admin or service_role.';
 
-COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are, and through dr_release_notice for a withdrawn release.';
+COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are (a withdrawn release''s by admins only).';
 
 GRANT EXECUTE ON FUNCTION "public"."dr_erratum_add"(text, text, date) TO "authenticated";
 

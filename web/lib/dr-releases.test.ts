@@ -350,7 +350,7 @@ describe('parseReleaseNotice', () => {
       counts: { spectra: 1 },
     });
     expect(n?.withdrawn_affects).toBeNull();
-    expect(n?.errata.map((e) => e.body)).toEqual(['newer', 'older']);
+    expect(n && 'errata' in n).toBe(false);      // a withdrawn release's page shows no errata
     expect(n && 'counts' in n).toBe(false);
     expect(releaseLabel(n!)).toBe('A2744 imaging release v0.2');
     expect(releaseDois(n!).citable).toBeNull();
