@@ -166,6 +166,27 @@ def _sync_tags(api, store, show_progress):
         return 0
 
 
+def _parse_ts(ts: str) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _next_storage_cursor(previous: Optional[str], rows) -> Optional[str]:
+    """The storage walk's cursor after applying ``rows``: the newest server
+    ``updated_at`` among them, never behind the cursor the walk started from.
+    Only rows this walk fetched count (see ``LocalStore.get_storage_sync_cursor``)."""
+    latest, latest_dt = previous, _parse_ts(previous) if previous else None
+    for r in rows:
+        ts = r.get("updated_at")
+        dt = _parse_ts(ts) if ts else None
+        if dt is not None and (latest_dt is None or dt > latest_dt):
+            latest, latest_dt = ts, dt
+    return latest
+
+
 def _apply_storage(store, fetched, updated_since, sync_ts):
     """Apply the fetched storage_objects mirror to the local store.
 
@@ -467,10 +488,11 @@ def sync_metadata(
     cursors = {
         "objects": None if full else store.get_max_objects_updated_at(),
         "spectra": None if full else store.get_max_spectra_updated_at(),
-        # Finals only: the on-demand intermediate rows carry their own
-        # timestamps and must not advance the catalog walk's cursor.
-        "storage": None if full else store.get_max_storage_updated_at(
-            product_types=list(MIRRORED_PRODUCT_TYPES)),
+        # The walk's own recorded cursor, not the mirror's newest row: deploys
+        # and on-demand intermediate pulls also write the mirror, and their
+        # timestamps would skip rows other reducers registered meanwhile. An
+        # index with no recorded cursor walks storage in full once.
+        "storage": None if full else store.get_storage_sync_cursor(),
         "photometry": None if full else store.get_max_photometry_updated_at(),
         "line_fits": None if full else store.get_max_line_fits_updated_at(),
     }
@@ -566,6 +588,8 @@ def sync_metadata(
         store.set_meta("snapshot_started_at", pending["started_at"])
     # Every walk that got here completed: nothing left to recover.
     _set_bootstrap_state(store, None)
+    store.set_storage_sync_cursor(
+        _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
     store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
 
     # 3. Sync tag metadata (single request), then export CSVs.
