@@ -32,7 +32,7 @@ The navigation bar has four sections.
 | Section | What is there |
 |---|---|
 | **Imaging** | The imaging fields. Each field page shows the mosaics in every filter, with previews and downloads. The imaging data releases are listed here as well. |
-| **NIRSpec** | The spectroscopic database. **Catalog** is the searchable table of objects, **Tags** lists the tags that group objects, and **Metadata** describes the programs and observations. The spectroscopic data releases are listed here as well. |
+| **Spectroscopy** | The NIRSpec spectroscopic database. **Catalog** is the searchable table of objects, **Tags** lists the tags that group objects, and **Metadata** describes the programs and observations. The spectroscopic data releases are listed here as well. |
 | **Map** | An interactive sky map of the imaging. |
 | **Docs** | This documentation. |
 
