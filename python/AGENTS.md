@@ -240,6 +240,14 @@ docstring of `deploy/nirspec_flags.py` before changing it;
     description text in code, and don't add a Markdown dependency (the
     converter covers what pages use).
     A template's placeholders are listed in its header comment.
+  - A withdrawn release's record carries a marking (title, notice). One
+    rule decides what a record needs (`dr_deposit.withdrawal_pending`),
+    from what it was last sent (`dr_deposits.withdrawal_marked_at`,
+    `withdrawal_sent`), never from what a command just did; every path
+    that sends the marking says so first (`_announce_marking`); and one
+    command finishes it, `dr deposit sync`. Don't add another flag for
+    this state, and name `dr deposit sync` in any retry hint (never a
+    command that takes the reason).
   - A review folder is never overwritten where the owner edited it
     (`dr_record.edited_files`); a fixed key changed there is an error.
 - To run a release end to end locally with files behind it (byte pass to a

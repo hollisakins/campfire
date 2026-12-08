@@ -2356,21 +2356,6 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
             click.echo(f"✗ Deleting the archive objects and export files of {tag} needs OSN credentials "
                        f"({bucket}); pass --keep-archive --keep-exports to purge the rows only.")
             sys.exit(2)
-    if _dr_release_gone(sb, tag):
-        # An earlier purge removed the rows and could not finish the files: nothing in the database
-        # names them any more, so this run deletes what is left under the release's prefix.
-        if s3 is None or keep_exports:
-            click.echo(f"✗ No release {tag}.")
-            sys.exit(1)
-        if not yes:
-            click.confirm(f"No release {tag} is left. Delete the files still under dr/{tag}/?", abort=True)
-        failed = _purge_release_files(s3, bucket, tag, say=click.echo)
-        if failed:
-            where = f"dr/{tag}/{failed[0] + '/' if failed[0] else ''}"
-            click.echo(f"✗ Deleting {where} failed: {failed[1]}\n  Run the purge again to finish.")
-            sys.exit(1)
-        click.echo(f"Nothing of {tag} is left.")
-        return
     plan: list[dict] = []
     if not keep_archive:
         try:
@@ -2433,22 +2418,12 @@ def dr_purge(tag, yes, keep_exports, keep_archive, local):
         failed = _purge_release_files(s3, bucket, tag, say=click.echo)
         if failed:
             where = f"dr/{tag}/{failed[0] + '/' if failed[0] else ''}"
+            # The rows are gone, so a second purge has no release to act on, and nothing in the
+            # database says any more that these files are this release's: they are removed by hand.
             click.echo(f"✗ The rows are gone, but deleting {where} failed: {failed[1]}\n"
-                       f"  Run the purge again to finish.")
+                       f"  Delete what is left under dr/{tag}/ in the bucket {bucket} by hand; "
+                       f"`campfire dr purge` cannot be run again for a release that no longer exists.")
             sys.exit(1)
-
-
-def _dr_release_gone(sb, tag: str) -> bool:
-    """True when *tag* is a well-formed release tag with no row left (an
-    earlier purge removed it). A read that fails says nothing: False."""
-    import re
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', tag or ''):
-        return False
-    try:
-        rows = sb.table('dr_releases').select('tag').eq('tag', tag).limit(1).execute().data
-    except Exception:  # noqa: BLE001
-        return False
-    return rows == []
 
 
 # What a release keeps under dr/<tag>/ beside the archive: its export files,
@@ -3508,14 +3483,14 @@ def dr_publish(tag, doi, no_doi, sandbox, community, known_issues, stop_after, r
             say(f"✗ Could not publish {tag}: {getattr(e, 'message', None) or e}")
             sys.exit(1)
         click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
-        _dr_sync_withdrawal_mark(sb, tag, say=say, command=f"campfire dr publish {tag}")
+        _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
         return
     if row.get('state') == 'published':
         # published again earlier, with its DOI record still marked withdrawn: finish that
         from .dr_deposit import fetch_deposit
         d = fetch_deposit(sb, tag) or {}
         if d.get('withdrawal_marked_at'):
-            _dr_sync_withdrawal_mark(sb, tag, say=say, command=f"campfire dr publish {tag}")
+            _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
             return
     s3, bucket = _dr_osn_s3(config)
     if s3 is None:
@@ -3613,6 +3588,33 @@ def dr_deposit_status(tag, local):
     d = fetch_deposit(sb, tag)
     for line in format_deposit(d, release_state=row.get('state'), pending=withdrawal_pending(sb, {**row, 'tag': tag}, d)):
         click.echo(line)
+
+
+@dr_deposit_group.command(name="sync")
+@click.argument("tag")
+@click.option("--local", is_flag=True, help="Against local Supabase (127.0.0.1:54321)")
+def dr_deposit_sync(tag, local):
+    """Make TAG's published DOI record say what the release is.
+
+    Marks the record of a withdrawn release (title and notice), sends it
+    again when its reason or replacement changed, and takes the marking off
+    a release that is out again, published or retired. Nothing of the
+    release changes. This is what `dr withdraw` and `dr publish` do at
+    their end; run it when one of them could not (no token, or Zenodo
+    failed). The token is read from CAMPFIRE_ZENODO_TOKEN. Admin only.
+    """
+    from .dr_deposit import fetch_deposit, withdrawal_pending
+
+    _config, sb = _dr_client(local, what="`campfire dr deposit sync`")
+    d = fetch_deposit(sb, tag)
+    if not d or d.get('provider') != 'zenodo' or not d.get('record_published_at'):
+        click.echo(f"{tag}: no published DOI record")
+        return
+    row = (sb.table('dr_releases').select('tag,state').eq('tag', tag).limit(1).execute().data or [{}])[0]
+    if withdrawal_pending(sb, {**row, 'tag': tag}, d) is None:
+        click.echo(f"{tag}: its DOI record ({d.get('doi')}) says what the release is; nothing to send.")
+        return
+    _dr_sync_withdrawal_mark(sb, tag, say=click.echo, local=local)
 
 
 @dr_deposit_group.command(name="preview")
@@ -3838,16 +3840,19 @@ def dr_withdraw(tag, reason, affects, replaced_by, yes, as_json, local):
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
     # the record is sent again whenever what it states is not the release's (a corrected reason,
     # a replacement since published), on this run or any later one
-    _dr_sync_withdrawal_mark(sb, tag, say=say, command=f'campfire dr withdraw {tag} --reason "..."')
+    _dr_sync_withdrawal_mark(sb, tag, say=say, local=local)
 
 
-def _dr_sync_withdrawal_mark(sb, tag, *, say, command: str) -> None:
+def _dr_sync_withdrawal_mark(sb, tag, *, say, local: bool = False) -> None:
     """Make the release's published DOI record say whether it is withdrawn
     (``dr_deposit.mark_withdrawal``), when it does not, or says it with a
     reason or replacement that is no longer the release's
     (``withdrawal_pending``). Without the token, or when Zenodo fails, the
-    command ends saying the record is not marked yet and that running
-    *command* again finishes it."""
+    command ends saying the record is not marked yet and that
+    ``campfire dr deposit sync TAG`` finishes it: a command that takes no
+    reason and changes nothing of the release, so it is safe to run as
+    printed, whatever state the release is in by then."""
+    command = f"campfire dr deposit sync {tag}{' --local' if local else ''}"
     from .dr_deposit import DepositError, fetch_deposit, mark_withdrawal, withdrawal_pending
     from .zenodo import Zenodo, ZenodoConfigError, ZenodoError
 
@@ -3864,16 +3869,16 @@ def _dr_sync_withdrawal_mark(sb, tag, *, say, command: str) -> None:
         zenodo = Zenodo.from_env(sandbox=bool(d.get('sandbox')))
     except ZenodoConfigError:
         say(f"  Its DOI record ({d.get('doi')}, {where}) is not {what} yet: set CAMPFIRE_ZENODO_TOKEN and run "
-            f"`{command}` again.")
+            f"`{command}`.")
         sys.exit(1)
     try:
         out = mark_withdrawal(sb, zenodo, tag, log=say)
     except (DepositError, ZenodoError) as e:
-        say(f"✗ Its DOI record ({d.get('doi')}) is not {what} yet: {e}\n  Running `{command}` again finishes it.")
+        say(f"✗ Its DOI record ({d.get('doi')}) is not {what} yet: {e}\n  `{command}` finishes it.")
         sys.exit(1)
     except Exception as e:  # noqa: BLE001
         say(f"✗ Its DOI record ({d.get('doi')}) is not {what} yet: {getattr(e, 'message', None) or e}\n"
-            f"  Running `{command}` again finishes it.")
+            f"  `{command}` finishes it.")
         sys.exit(1)
     if out.get('marked'):
         say(f"  Its DOI record ({d.get('doi')}) is marked withdrawn.")
@@ -4001,8 +4006,12 @@ def dr_retire(tag, yes, keep_archive, local):
     if not resuming:
         try:
             unmet = retire_guideline_unmet(retire_facts(sb, tag))
-        except Exception:  # noqa: BLE001 - a server from before the facts: no guideline to state
-            unmet = None
+        except Exception as e:  # noqa: BLE001
+            msg = str(getattr(e, 'message', None) or e)
+            if getattr(e, 'code', None) == 'PGRST202' or 'dr_retire_facts' in msg and 'not find' in msg.lower():
+                unmet = None      # a server from before the facts: no guideline to state
+            else:                 # said, never skipped in silence: what follows cannot be undone
+                unmet = f"The retirement guideline could not be checked ({msg[:160]})."
         if unmet:
             click.echo(f"  {unmet}")
         if not yes:

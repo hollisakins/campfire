@@ -343,7 +343,10 @@ BEGIN
   IF p_body IS NULL OR length(btrim(p_body)) = 0 THEN
     RAISE EXCEPTION 'an erratum needs a text';
   END IF;
-  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR SHARE;
+  -- FOR UPDATE: the trigger rewrites this row's known_issues from the errata,
+  -- so two changes to one release's errata go one after the other (two
+  -- shared locks would deadlock there, or mirror a stale list)
+  SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'no release %', p_tag; END IF;
   IF r.state NOT IN ('published', 'retired', 'withdrawn') THEN
     RAISE EXCEPTION 'release % is % (errata are added once a release is published)', p_tag, r.state;
@@ -369,6 +372,8 @@ DECLARE
   e dr_errata%ROWTYPE;
 BEGIN
   PERFORM dr_require_admin();
+  -- the release first, as dr_erratum_add does: one change to its errata at a time
+  PERFORM 1 FROM dr_releases r WHERE r.tag = (SELECT x.tag FROM dr_errata x WHERE x.id = p_id) FOR UPDATE;
   DELETE FROM dr_errata WHERE id = p_id RETURNING * INTO e;
   IF NOT FOUND THEN RAISE EXCEPTION 'no erratum %', p_id; END IF;
   RETURN to_jsonb(e);

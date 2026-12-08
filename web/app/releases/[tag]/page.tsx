@@ -82,15 +82,12 @@ export default async function ReleasePage({ params }: Params) {
     );
   }
 
-  // RLS shows an unpublished tag to admins only (they review it here before
-  // publishing); everyone else gets the 404. A withdrawn release's row is
-  // hidden from readers too: its page is the notice (why, what is affected,
-  // its replacement), the same for every viewer.
-  const detail = await loadReleaseDetail(viewer, tag);
-  if (!detail || detail.release.state === 'withdrawn') {
-    // a failed read is an error, never a 404: the notice exists so that a withdrawn release still answers
-    const notice = await getReleaseNotice(viewer, tag);
-    if (!notice) notFound();
+  // A withdrawn release's page is its notice (why, what is affected, its replacement), the same
+  // for every viewer, and it depends on nothing else: asked first, before the release's details
+  // (an admin can read the withdrawn row, and a failure loading its files must not hide the
+  // notice). A failed read is an error, never a 404.
+  const notice = await getReleaseNotice(viewer, tag);
+  if (notice) {
     const readable = await listReleases(viewer.supabase, { publishedOnly: true }).catch(() => []);
     const replacement = releaseSuccessor({ ...notice, state: 'withdrawn' }, readable);
     return (
@@ -99,6 +96,10 @@ export default async function ReleasePage({ params }: Params) {
       </Shell>
     );
   }
+  // RLS shows an unpublished tag to admins only (they review it here before
+  // publishing); everyone else gets the 404.
+  const detail = await loadReleaseDetail(viewer, tag);
+  if (!detail) notFound();
   return (
     <Shell>
       <ReleaseBody detail={detail} />

@@ -743,6 +743,8 @@ def update_record(client, zenodo: zn.Zenodo, tag: str, directory, *, community: 
         return {'unchanged': True, 'directory': folder}
     if unfinished:
         log(f"  the record {d['deposition_id']} was left open for editing: finishing the edit")
+    _keep_community(fixed, dep)
+    _announce_marking(client, tag, fixed)
     meta = rec.zenodo_metadata(record_now, fixed, update=True)
     out = zenodo.update_published_metadata(d['deposition_id'], meta)
     if not zn.is_published(out or {}):      # the answer may be the action's echo: read the record
@@ -753,6 +755,24 @@ def update_record(client, zenodo: zn.Zenodo, tag: str, directory, *, community: 
     # a withdrawn release's record went out with its marking: what it states is recorded with it
     d = record(client, tag, step='metadata_updated', record_metadata=record_now, withdrawal=fixed.get('withdrawn'))
     return {'updated': True, 'deposit': d, 'directory': folder}
+
+
+def _announce_marking(client, tag: str, fixed: dict) -> None:
+    """Before a record is sent with the withdrawal marking, say so: from
+    here on the record may carry it. A run that stops between Zenodo and
+    this database then leaves a record known to be (perhaps) marked and not
+    confirmed, which the next run sends again, or unmarks if the release is
+    out again by then. Every path that sends the marking calls this first."""
+    if fixed.get('withdrawn'):
+        record(client, tag, step='withdrawal_marked', withdrawal={**fixed['withdrawn'], 'confirmed': False})
+
+
+def _keep_community(fixed: dict, dep: dict) -> None:
+    """An edit replaces the record's metadata whole: the community the record
+    is in stays the one it has, whatever this command's default is."""
+    have = [c.get('identifier') for c in (dep.get('metadata') or {}).get('communities') or [] if isinstance(c, dict)]
+    if have and have[0] and have[0] != fixed.get('community'):
+        fixed['community'] = have[0]
 
 
 def withdrawal_pending(client, release: dict, d: Optional[dict], *, site_url: str = SITE_URL) -> Optional[str]:
@@ -800,12 +820,9 @@ def mark_withdrawal(client, zenodo: zn.Zenodo, tag: str, *, community: Optional[
     proposal, fixed = record_proposal(client, release, d, community=community)
     record_now = d.get('record_metadata') or proposal      # the words as saved; the marking is added when sent
     facts = fixed.get('withdrawn') or {}
-    if withdrawn:
-        # Said before it is sent: from here on the record may carry the marking. A run that stops
-        # between Zenodo and this database then leaves a record known to be (perhaps) marked and not
-        # confirmed, which the next run sends again, or unmarks if the release is out again by then.
-        record(client, tag, step='withdrawal_marked', withdrawal={**facts, 'confirmed': False})
+    _announce_marking(client, tag, fixed)
     dep = zenodo.get(d['deposition_id'])
+    _keep_community(fixed, dep)
     if str(dep.get('state') or '') == 'inprogress':
         log(f"  the record {d['deposition_id']} was left open for editing: finishing the edit")
     out = zenodo.update_published_metadata(d['deposition_id'], rec.zenodo_metadata(record_now, fixed, update=True))
@@ -972,12 +989,12 @@ def format_deposit(d: Optional[dict], *, release_state: Optional[str] = None,
         lines.append(f"  {'✓' if release_state in (None, 'withdrawn') else '✗'} record marked withdrawn"
                      f"  {str(d['withdrawal_marked_at'])[:19]}")
         if release_state not in (None, 'withdrawn'):
-            lines.append(f"      the release is {release_state}: `campfire dr publish {d.get('tag')}` takes the "
-                         f"marking off")
+            lines.append(f"      the release is {release_state}: `campfire dr deposit sync {d.get('tag')}` takes the "
+                         f"marking off (needs {zn.TOKEN_ENV})")
         elif pending == 'mark':      # *pending*: withdrawal_pending()
-            lines.append(f"      ✗ not confirmed, or its reason or replacement is out of date: `campfire dr withdraw "
-                         f"{d.get('tag')} --reason ...` sends it again (needs {zn.TOKEN_ENV})")
+            lines.append(f"      ✗ not confirmed, or its reason or replacement is out of date: `campfire dr deposit "
+                         f"sync {d.get('tag')}` sends it again (needs {zn.TOKEN_ENV})")
     elif published_record and release_state == 'withdrawn':
-        lines.append(f"  ✗ record not marked withdrawn yet: `campfire dr withdraw {d.get('tag')} --reason ...` "
+        lines.append(f"  ✗ record not marked withdrawn yet: `campfire dr deposit sync {d.get('tag')}` "
                      f"marks it (needs {zn.TOKEN_ENV})")
     return lines

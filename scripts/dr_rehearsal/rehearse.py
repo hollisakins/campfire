@@ -245,6 +245,9 @@ def download_and_verify(bundle: Path, out: Path) -> None:
 
 
 def run(args) -> None:
+    # said before anything is touched
+    if args.lifecycle and not (args.deposit and set(LIFECYCLE_TAGS.values()) <= set(args.tags)):
+        raise SystemExit('--lifecycle needs --deposit and the seed releases ' + ', '.join(sorted(LIFECYCLE_TAGS.values())))
     stack = stack_mod.discover()
     stack_mod.find_psql()
     out = Path(args.out).expanduser().resolve() if args.out else Path(tempfile.mkdtemp(prefix='dr-rehearsal-'))
@@ -296,8 +299,6 @@ def run(args) -> None:
             dr_snapshot.dump_snapshot(sb, s3, BUCKET, tag, log=quiet)
             print(f"{tag}: index schema and snapshot built")
 
-    if args.lifecycle and not (args.deposit and set(LIFECYCLE_TAGS.values()) <= set(tags)):
-        raise SystemExit('--lifecycle needs --deposit and the seed releases ' + ', '.join(sorted(LIFECYCLE_TAGS.values())))
     if args.deposit:
         print(f"P(z) files: {fill_pz(sb, s3)}")
 

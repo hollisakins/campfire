@@ -201,7 +201,7 @@ def test_withdraw_without_the_token_withdraws_and_says_how_to_finish(z, monkeypa
     assert res.exit_code == 1, res.output
     assert db.release['state'] == 'withdrawn' and db.release['withdrawn_affects'] == 'F444W'
     assert 'not marked withdrawn yet' in res.output and 'CAMPFIRE_ZENODO_TOKEN' in res.output
-    assert f'campfire dr withdraw {db.tag}' in res.output
+    assert f'`campfire dr deposit sync {db.tag}`' in res.output      # a command safe to run as printed: no reason in it
     assert '[WITHDRAWN]' not in record_of(z)['metadata']['title']
     # the status says so too
     res = _cli(db, monkeypatch, 'deposit', 'status', db.tag)
@@ -282,6 +282,56 @@ def test_a_marking_sent_with_words_since_corrected_is_not_taken_for_current(z):
     assert db.deposit()['withdrawal_marked_at'] and dr_deposit.withdrawal_pending(db.client, db.release, db.deposit()) == 'mark'
 
 
+def test_deposit_sync_finishes_a_marking_and_changes_nothing_of_the_release(z, monkeypatch):
+    """`dr deposit sync` is what the hints name: it takes no reason, so the public reason is never
+    replaced by a retry, and it also takes the marking off a release retired before the retry."""
+    db = published(z)
+    assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point', '--yes').exit_code == 1      # no token
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    monkeypatch.setenv(zn.API_ENV, z.api)
+    res = _cli(db, monkeypatch, 'deposit', 'sync', db.tag)
+    assert res.exit_code == 0, res.output
+    assert 'is marked withdrawn' in res.output and '[WITHDRAWN]' in record_of(z)['metadata']['title']
+    assert db.release['withdrawn_reason'] == 'Wrong zero point' and 'Wrong zero point' in record_of(z)['metadata']['description']
+    assert 'nothing to send' in _cli(db, monkeypatch, 'deposit', 'sync', db.tag).output
+    # published again with no token, then retired before the retry: the marking still comes off
+    monkeypatch.delenv(zn.TOKEN_ENV)
+    assert _cli(db, monkeypatch, 'publish', db.tag, '--yes').exit_code == 1
+    db.release['state'] = 'retired'
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    res = _cli(db, monkeypatch, 'deposit', 'sync', db.tag)
+    assert res.exit_code == 0, res.output
+    assert '[WITHDRAWN]' not in record_of(z)['metadata']['title'] and not db.deposit()['withdrawal_marked_at']
+
+
+def test_an_edit_of_a_withdrawn_record_announces_its_marking_first_and_keeps_its_community(z, tmp_path):
+    """`dr deposit update` on a withdrawn release sends the marking too: the intent is recorded before
+    the send, as for `dr withdraw`, and the record stays in the community it is in."""
+    db = published(z)
+    record_of(z)['metadata']['communities'] = [{'identifier': 'another'}]
+    dr.withdraw_release(db.client, db.tag, 'Wrong zero point')          # withdrawn, its record not marked yet
+    folder = tmp_path / 'u'
+    dr_deposit.update_record(db.client, client_of(z), db.tag, folder)
+    (folder / 'description.md').write_text('Corrected words.\n')
+    seen = []
+    real = dr_deposit.record
+
+    def watch(client, tag, **patch):
+        seen.append((patch.get('step'), (patch.get('withdrawal') or {}).get('confirmed', True),
+                     '[WITHDRAWN]' in record_of(z)['metadata']['title']))
+        return real(client, tag, **patch)
+    dr_deposit.record = watch
+    try:
+        assert dr_deposit.update_record(db.client, client_of(z), db.tag, folder)['updated']
+    finally:
+        dr_deposit.record = real
+    assert seen[0] == ('withdrawal_marked', False, False)      # said before anything was sent
+    assert seen[-1][0] == 'metadata_updated' and db.deposit()['withdrawal_marked_at']
+    assert 'confirmed' not in db.deposit()['withdrawal_sent']
+    meta = record_of(z)['metadata']
+    assert '[WITHDRAWN]' in meta['title'] and meta['communities'] == [{'identifier': 'another'}]
+
+
 def test_publish_again_takes_the_marking_off_or_says_how_to_finish(z, monkeypatch):
     db = published(z)
     monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
@@ -290,7 +340,7 @@ def test_publish_again_takes_the_marking_off_or_says_how_to_finish(z, monkeypatc
     monkeypatch.delenv(zn.TOKEN_ENV)
     res = _cli(db, monkeypatch, 'publish', db.tag, '--yes')
     assert res.exit_code == 1 and db.release['state'] == 'published'
-    assert 'freed of its withdrawal marking' in res.output and f'campfire dr publish {db.tag}' in res.output
+    assert 'freed of its withdrawal marking' in res.output and f'campfire dr deposit sync {db.tag}' in res.output
     res = _cli(db, monkeypatch, 'deposit', 'status', db.tag)
     assert '✗ record marked withdrawn' in res.output and 'takes the marking off' in res.output
     monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)

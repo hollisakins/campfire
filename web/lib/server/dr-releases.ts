@@ -230,7 +230,8 @@ export async function loadReleaseDetail(viewer: ReleaseViewer, tag: string): Pro
     fetchImagingShapes(viewer.supabase, [tag]).catch(() => new Map<string, ImagingShape>()),
     // a database from before release docs has no such table: no docs
     listReleaseDocs(viewer.supabase, tag).catch(() => [] as ReleaseDoc[]),
-    listReleaseErrata(viewer.supabase, tag).catch(() => [] as ReleaseErratum[]),
+    // not caught: a release whose corrections cannot be read is not shown as having none
+    listReleaseErrata(viewer.supabase, tag),
     readable ? listReleases(viewer.supabase, { publishedOnly: true }).catch(() => [] as DrReleaseRow[]) : [],
     releaseScope(release) === 'nirspec' && readable ? releaseBrowsable(viewer.supabase, tag).catch(() => false) : true,
   ]);
