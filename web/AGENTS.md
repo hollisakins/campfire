@@ -179,8 +179,8 @@ programs they may read).
   version DOI is the one cited and linked, the concept DOI is "All versions",
   and a rehearsal DOI (a sandbox deposit, prefix `10.5072`) is labelled and
   never linked, cited or put in structured data.
-- Never write "bytes" in public copy about a retired release; its files are
-  "no longer available for download".
+- Never write "bytes" in public copy about a retired release: "Data is no
+  longer available for download."
 - A withdrawn release's page is built from `dr_release_notice` alone
   (`getReleaseNotice`, as the viewer), for admins too: never read its row
   for readers or show its counts, files, bundle, browser or JSON-LD. Its

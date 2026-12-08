@@ -1389,7 +1389,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
     from .dr_store import read_release_json
     if ((read_release_json(release_dir(data_dir, tag)) or {}).get('state') == 'retired'
             and sel.modality is not SPECTROSCOPY and sel.scoped):
-        click.echo(f"✗ Release {tag} is retired: its files are no longer available for download.", err=True)
+        click.echo(f"✗ Release {tag} is retired: its data is no longer available for download.", err=True)
         sys.exit(1)
     if report.rebuilt:
         counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())

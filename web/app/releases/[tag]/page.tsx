@@ -355,8 +355,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         </div>
         {retired && (
           <p className="mt-3 text-sm text-warning">
-            Retired{r.retired_at ? ` ${formatUpdateDate(r.retired_at)}` : ''}. Its files are no longer available for
-            download.
+            Retired{r.retired_at ? ` ${formatUpdateDate(r.retired_at)}` : ''}. Data is no longer available for download.
           </p>
         )}
         {successor && (
