@@ -563,12 +563,15 @@ def withdrawal_facts(client, release: dict, *, site_url: str = SITE_URL) -> Opti
     when = _parse(row.get('withdrawn_at')) or datetime.now(timezone.utc)
     replacement = None
     if row.get('replaced_by'):
-        repl = (client.table('dr_releases').select('tag,doi,doi_rehearsal').eq('tag', row['replaced_by'])
+        repl = (client.table('dr_releases').select('tag,state,doi,doi_rehearsal').eq('tag', row['replaced_by'])
                 .limit(1).execute().data) or []
-        doi = (repl[0].get('doi') if repl else None) or None
-        rehearsal = bool(repl and (repl[0].get('doi_rehearsal') or str(doi or '').startswith('10.5072/')))
-        replacement = (f"https://doi.org/{doi}" if doi and not rehearsal
-                       else urls(row['replaced_by'], site_url)[0])
+        # named only while it is out, as on the release's page (dr_release_notice): a public
+        # record never points at a release readers cannot open
+        if repl and repl[0].get('state') in ('published', 'retired'):
+            doi = repl[0].get('doi') or None
+            rehearsal = bool(repl[0].get('doi_rehearsal') or str(doi or '').startswith('10.5072/'))
+            replacement = (f"https://doi.org/{doi}" if doi and not rehearsal
+                           else urls(row['replaced_by'], site_url)[0])
     return {'date': when.astimezone(timezone.utc).strftime('%Y-%m-%d'),
             'reason': str(row.get('withdrawn_reason') or '').strip() or None,
             'replacement': replacement}

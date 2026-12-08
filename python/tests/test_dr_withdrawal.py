@@ -145,6 +145,9 @@ def test_a_replacement_without_a_registered_doi_is_named_by_its_page(z):
     w = rec.withdrawal_facts(db.client, db.release)
     assert w['replacement'] == 'https://campfire-jwst.org/releases/a2744-v9' and w['reason'] == 'Wrong zero point'
     assert rec.withdrawal_facts(db.client, {'tag': 'a2744-v9'}) is None      # not withdrawn: nothing to state
+    # a replacement that is not out yet is not named: the public record never points at a page readers cannot open
+    next(r for r in db.tables['dr_releases'] if r['tag'] == 'a2744-v9')['state'] = 'ready'
+    assert rec.withdrawal_facts(db.client, db.release)['replacement'] is None
 
 
 def test_a_release_without_a_record_has_nothing_to_mark(z):
