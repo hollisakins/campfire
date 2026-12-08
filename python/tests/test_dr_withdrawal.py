@@ -196,11 +196,59 @@ def test_withdraw_without_the_token_withdraws_and_says_how_to_finish(z, monkeypa
     monkeypatch.delenv(zn.TOKEN_ENV)
     res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point in F444W and F356W')
     assert res.exit_code == 1 and 'not marked withdrawn yet' in res.output
-    assert 'and F356W' not in record_of(z)['metadata']['description'] and not db.deposit()['withdrawal_marked_at']
+    # the record still carries its marking, with the old words: both facts are kept
+    assert 'and F356W' not in record_of(z)['metadata']['description'] and db.deposit()['withdrawal_marked_at']
+    assert db.deposit()['withdrawal_sent']['reason'] == 'Wrong zero point in F444W'
+    res = _cli(db, monkeypatch, 'deposit', 'status', db.tag)
+    assert 'record marked withdrawn' in res.output and 'out of date' in res.output
     monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
     res = _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Wrong zero point in F444W and F356W')
     assert res.exit_code == 0, res.output
     assert 'and F356W' in record_of(z)['metadata']['description'] and db.deposit()['withdrawal_marked_at']
+    assert db.deposit()['withdrawal_sent']['reason'] == 'Wrong zero point in F444W and F356W'
+    assert 'out of date' not in _cli(db, monkeypatch, 'deposit', 'status', db.tag).output
+
+
+def test_a_correction_that_did_not_reach_zenodo_does_not_hide_the_marking_from_a_later_publish(z, monkeypatch):
+    """Withdrawn and marked; the reason corrected with no token; then published again. The record still
+    says [WITHDRAWN] on Zenodo, so the publication must take it off, and the status must say so until it has."""
+    db = published(z)
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    monkeypatch.setenv(zn.API_ENV, z.api)
+    assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'First words', '--yes').exit_code == 0
+    monkeypatch.delenv(zn.TOKEN_ENV)
+    assert _cli(db, monkeypatch, 'withdraw', db.tag, '--reason', 'Corrected words').exit_code == 1
+    res = _cli(db, monkeypatch, 'publish', db.tag, '--yes')
+    assert res.exit_code == 1 and db.release['state'] == 'published' and 'freed of its withdrawal marking' in res.output
+    assert '[WITHDRAWN]' in record_of(z)['metadata']['title']
+    assert '✗ record marked withdrawn' in _cli(db, monkeypatch, 'deposit', 'status', db.tag).output
+    monkeypatch.setenv(zn.TOKEN_ENV, TOKEN)
+    assert _cli(db, monkeypatch, 'publish', db.tag, '--yes').exit_code == 0
+    assert '[WITHDRAWN]' not in record_of(z)['metadata']['title']
+    assert not db.deposit()['withdrawal_marked_at'] and not db.deposit()['withdrawal_sent']
+
+
+def test_a_replacement_published_later_is_named_by_the_next_run(z):
+    db = published(z)
+    add_release(db, 'a2744-v9', state='ready')
+    dr.withdraw_release(db.client, db.tag, 'Wrong zero point', replaced_by='a2744-v9')
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['marked']
+    assert 'Replaced by' not in record_of(z)['metadata']['description']      # not out yet: not named
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['unchanged']
+    next(r for r in db.tables['dr_releases'] if r['tag'] == 'a2744-v9')['state'] = 'published'
+    assert dr_deposit.withdrawal_pending(db.client, db.release, db.deposit()) == 'mark'
+    assert dr_deposit.mark_withdrawal(db.client, client_of(z), db.tag)['marked']
+    assert '/releases/a2744-v9' in record_of(z)['metadata']['description']
+
+
+def test_a_marking_sent_with_words_since_corrected_is_not_taken_for_current(z):
+    """One run sends the record while another corrects the reason: what was sent is what is recorded."""
+    db = published(z)
+    dr.withdraw_release(db.client, db.tag, 'First words')
+    sent = rec.withdrawal_facts(db.client, db.release)
+    dr.withdraw_release(db.client, db.tag, 'Corrected words')          # meanwhile
+    dr_deposit.record(db.client, db.tag, step='withdrawal_marked', withdrawal=sent)
+    assert db.deposit()['withdrawal_marked_at'] and dr_deposit.withdrawal_pending(db.client, db.release, db.deposit()) == 'mark'
 
 
 def test_publish_again_takes_the_marking_off_or_says_how_to_finish(z, monkeypatch):

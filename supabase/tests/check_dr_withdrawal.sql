@@ -255,31 +255,36 @@ BEGIN
           now() - interval '200 days', now(), now(), now(), now(), now(), meta::jsonb),
          ('a2744-v0.3', 'none', false, 'imaging/a2744', NULL, NULL, NULL, now(), NULL, now(), NULL, NULL, now(), NULL);
   -- v0.2 is withdrawn: its record is marked, with no new words
-  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked", "record_metadata": %s}')$q$, meta));
+  got := pg_temp.zzz_try(format($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}, "record_metadata": %s}')$q$, meta));
   IF got NOT LIKE 'ERR: the step withdrawal_marked names no record_metadata%' THEN RAISE EXCEPTION 'MARK: with words: %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_unmarked"}')$q$);
   IF got NOT LIKE 'ERR: release a2744-v0.2 is withdrawn; its record keeps the marking%' THEN RAISE EXCEPTION 'MARK: unmarked while withdrawn: %', got; END IF;
   got := pg_temp.zzz_as('authenticated', '22222222-2222-2222-2222-222222222222',
-                        $q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}')::text$q$);
+                        $q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}}')::text$q$);
   IF got NOT LIKE 'ERR: Access denied%' THEN RAISE EXCEPTION 'MARK: a non-admin marked it: %', got; END IF;
-  PERFORM dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}');
+  PERFORM dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}}');
   IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL THEN RAISE EXCEPTION 'MARK: not recorded'; END IF;
   -- a record that is not ours, or a release that is not withdrawn, is not marked
-  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.3', '{"step": "withdrawal_marked"}')$q$);
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.3', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}}')$q$);
   IF got NOT LIKE 'ERR: release a2744-v0.3 has no published DOI record to mark%' THEN RAISE EXCEPTION 'MARK: provider none: %', got; END IF;
   -- an edit of the published record's words keeps the mark while withdrawn
   PERFORM dr_deposit_set('a2744-v0.2', format('{"step": "metadata_updated", "record_metadata": %s}', meta)::jsonb);
   IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL THEN RAISE EXCEPTION 'MARK: lost on an edit'; END IF;
-  -- a corrected reason or replacement takes the mark back with the correction (the record states
-  -- both, and a run that stopped before resending must not pass for done); the same words keep it
-  PERFORM dr_withdraw('a2744-v0.2', (SELECT withdrawn_reason FROM dr_releases WHERE tag = 'a2744-v0.2'));
-  IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL THEN RAISE EXCEPTION 'MARK: lost on an unchanged withdrawal'; END IF;
+  -- what the record was sent is kept beside the mark; a corrected reason leaves both as they were
+  -- (the client sees the difference and sends the record again), and never clears the mark
+  IF (SELECT withdrawal_sent->>'reason' FROM dr_deposits WHERE tag = 'a2744-v0.2') IS DISTINCT FROM 'as sent' THEN
+    RAISE EXCEPTION 'MARK: what was sent is not recorded: %', (SELECT withdrawal_sent FROM dr_deposits WHERE tag = 'a2744-v0.2');
+  END IF;
   PERFORM dr_withdraw('a2744-v0.2', 'Astrometry off by 0.5 arcsec');
-  IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NOT NULL THEN RAISE EXCEPTION 'MARK: kept on a corrected reason'; END IF;
-  PERFORM dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}');
+  IF (SELECT withdrawal_marked_at FROM dr_deposits WHERE tag = 'a2744-v0.2') IS NULL
+     OR (SELECT withdrawal_sent->>'reason' FROM dr_deposits WHERE tag = 'a2744-v0.2') <> 'as sent' THEN
+    RAISE EXCEPTION 'MARK: a corrected reason changed what the record is known to say';
+  END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}')$q$);
+  IF got NOT LIKE 'ERR: the step withdrawal_marked names what the record states%' THEN RAISE EXCEPTION 'MARK: without what was sent: %', got; END IF;
   -- published again: the mark is taken off (by the step, or by an edit of the words)
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'a2744-v0.2';
-  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked"}')$q$);
+  got := pg_temp.zzz_try($q$SELECT dr_deposit_set('a2744-v0.2', '{"step": "withdrawal_marked", "withdrawal": {"reason": "as sent"}}')$q$);
   IF got NOT LIKE 'ERR: release a2744-v0.2 is published; only the record of a withdrawn release is marked%' THEN
     RAISE EXCEPTION 'MARK: marked while published: %', got;
   END IF;

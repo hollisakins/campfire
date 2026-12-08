@@ -3579,8 +3579,11 @@ def dr_deposit_status(tag, local):
 
     _config, sb = _dr_client(local, what="`campfire dr deposit status`")
     click.echo(tag)
+    from .dr_deposit import withdrawal_pending
+
     row = fetch_release(sb, tag) or {}
-    for line in format_deposit(fetch_deposit(sb, tag), release_state=row.get('state')):
+    d = fetch_deposit(sb, tag)
+    for line in format_deposit(d, release_state=row.get('state'), pending=withdrawal_pending(sb, {**row, 'tag': tag}, d)):
         click.echo(line)
 
 
@@ -3805,25 +3808,27 @@ def dr_withdraw(tag, reason, affects, replaced_by, yes, as_json, local):
         say(f"✗ Could not withdraw {tag}: {getattr(e, 'message', None) or e}")
         sys.exit(1)
     click.echo(_json.dumps(row, indent=2, sort_keys=True, default=str) if as_json else format_release(row))
-    # a corrected reason or replacement took the record's marking back (dr_withdraw), so this
-    # sends it again, now or on any later run
+    # the record is sent again whenever what it states is not the release's (a corrected reason,
+    # a replacement since published), on this run or any later one
     _dr_sync_withdrawal_mark(sb, tag, say=say, command=f'campfire dr withdraw {tag} --reason "..."')
 
 
-def _dr_sync_withdrawal_mark(sb, tag, *, say, command: str, force: bool = False) -> None:
+def _dr_sync_withdrawal_mark(sb, tag, *, say, command: str) -> None:
     """Make the release's published DOI record say whether it is withdrawn
-    (``dr_deposit.mark_withdrawal``). Without the token, or when Zenodo
-    fails, the command ends saying the record is not marked yet and that
-    running *command* again finishes it."""
-    from .dr_deposit import DepositError, fetch_deposit, mark_withdrawal
+    (``dr_deposit.mark_withdrawal``), when it does not, or says it with a
+    reason or replacement that is no longer the release's
+    (``withdrawal_pending``). Without the token, or when Zenodo fails, the
+    command ends saying the record is not marked yet and that running
+    *command* again finishes it."""
+    from .dr_deposit import DepositError, fetch_deposit, mark_withdrawal, withdrawal_pending
     from .zenodo import Zenodo, ZenodoConfigError, ZenodoError
 
     d = fetch_deposit(sb, tag) or {}
     if d.get('provider') != 'zenodo' or not d.get('record_published_at'):
         return
-    row = (sb.table('dr_releases').select('state').eq('tag', tag).limit(1).execute().data or [{}])[0]
+    row = (sb.table('dr_releases').select('tag,state').eq('tag', tag).limit(1).execute().data or [{}])[0]
     withdrawn = row.get('state') == 'withdrawn'
-    if not force and withdrawn == bool(d.get('withdrawal_marked_at')):
+    if withdrawal_pending(sb, {**row, 'tag': tag}, d) is None:
         return
     what = 'marked withdrawn' if withdrawn else 'freed of its withdrawal marking'
     where = 'sandbox.zenodo.org' if d.get('sandbox') else 'zenodo.org'
@@ -3834,7 +3839,7 @@ def _dr_sync_withdrawal_mark(sb, tag, *, say, command: str, force: bool = False)
             f"`{command}` again.")
         sys.exit(1)
     try:
-        out = mark_withdrawal(sb, zenodo, tag, force=force, log=say)
+        out = mark_withdrawal(sb, zenodo, tag, log=say)
     except (DepositError, ZenodoError) as e:
         say(f"✗ Its DOI record ({d.get('doi')}) is not {what} yet: {e}\n  Running `{command}` again finishes it.")
         sys.exit(1)

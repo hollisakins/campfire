@@ -14892,7 +14892,8 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key)
              WHERE x.key NOT IN ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url',
-                                 'bundle_sha256', 'files_sha256', 'planned_published_at', 'record_metadata', 'step')) THEN
+                                 'bundle_sha256', 'files_sha256', 'planned_published_at', 'record_metadata', 'step',
+                                 'withdrawal')) THEN
     RAISE EXCEPTION 'unknown key in p_patch';
   END IF;
   IF v_step IS NOT NULL AND v_step NOT IN ('reserved', 'built', 'reviewed', 'deposited', 'record_published',
@@ -14908,7 +14909,8 @@ BEGIN
   -- among them the marking of a withdrawal
   IF d.activated_at IS NOT NULL
      AND (v_step IS NULL OR v_step NOT IN ('metadata_updated', 'withdrawal_marked', 'withdrawal_unmarked')
-          OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key) WHERE x.key NOT IN ('record_metadata', 'step'))) THEN
+          OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) x(key)
+                     WHERE x.key NOT IN ('record_metadata', 'step', 'withdrawal'))) THEN
     RAISE EXCEPTION 'release % is published; its publish record is closed', p_tag;
   END IF;
   -- the marking is sent with the record's metadata as it is, never with new words
@@ -14925,6 +14927,21 @@ BEGIN
     IF v_step = 'withdrawal_unmarked' AND r.state = 'withdrawn' THEN
       RAISE EXCEPTION 'release % is withdrawn; its record keeps the marking until it is published again', p_tag;
     END IF;
+  END IF;
+  -- `withdrawal`: what the record was sent saying of the withdrawal (date,
+  -- reason, replacement). Kept beside the mark, so that a record whose words
+  -- are out of date (a corrected reason, a replacement since published) is
+  -- told from one that is current, without losing that it is marked.
+  IF p_patch ? 'withdrawal' THEN
+    IF jsonb_typeof(p_patch->'withdrawal') <> 'object' THEN
+      RAISE EXCEPTION 'withdrawal must be an object (what the record states of it)';
+    END IF;
+    IF v_step IS NULL OR v_step NOT IN ('withdrawal_marked', 'metadata_updated') OR r.state <> 'withdrawn' THEN
+      RAISE EXCEPTION 'withdrawal goes with the record of a withdrawn release (step withdrawal_marked or metadata_updated)';
+    END IF;
+  END IF;
+  IF v_step = 'withdrawal_marked' AND NOT p_patch ? 'withdrawal' THEN
+    RAISE EXCEPTION 'the step withdrawal_marked names what the record states (withdrawal)';
   END IF;
 
   -- identities: written once
@@ -15067,6 +15084,10 @@ BEGIN
                                        THEN COALESCE(x.withdrawal_marked_at, now())
                                      WHEN v_step = 'metadata_updated' THEN NULL
                                      ELSE x.withdrawal_marked_at END,
+         withdrawal_sent = CASE WHEN v_step = 'withdrawal_unmarked' THEN NULL
+                                WHEN v_step = 'metadata_updated' AND r.state <> 'withdrawn' THEN NULL
+                                WHEN p_patch ? 'withdrawal' THEN p_patch->'withdrawal'
+                                ELSE x.withdrawal_sent END,
          updated_at = now()
    WHERE x.tag = p_tag
   RETURNING * INTO d;
@@ -15451,15 +15472,6 @@ BEGIN
   IF r.state = 'withdrawn' THEN
     -- withdrawn already (a run that goes on, or a correction): its date stays;
     -- what is given replaces what it said, what is not given is kept
-    -- Its DOI record states the reason and the replacement. When either
-    -- changes, the record no longer says what the release does: its marking
-    -- is taken back here, in the same transaction, so that whatever runs
-    -- next sends it again, however the run that made the correction ended.
-    IF btrim(p_reason) IS DISTINCT FROM r.withdrawn_reason
-       OR COALESCE(v_replaced_by, r.replaced_by) IS DISTINCT FROM r.replaced_by THEN
-      UPDATE dr_deposits SET withdrawal_marked_at = NULL, updated_at = now()
-       WHERE tag = p_tag AND withdrawal_marked_at IS NOT NULL;
-    END IF;
     UPDATE dr_releases
        SET withdrawn_reason = btrim(p_reason),
            withdrawn_affects = COALESCE(v_affects, withdrawn_affects),

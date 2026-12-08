@@ -120,7 +120,7 @@ class ReleaseDb:
                  'checks': None, 'checks_passed': None, 'checks_bundle_sha256': None, 'checked_at': None,
                  'reserved_at': None, 'built_at': None, 'deposited_at': None, 'record_published_at': None,
                  'activated_at': None, 'record_metadata': None, 'reviewed_at': None, 'metadata_updated_at': None,
-                 'withdrawal_marked_at': None}
+                 'withdrawal_marked_at': None, 'withdrawal_sent': None}
             self.tables['dr_deposits'].append(d)
         elif d['provider'] != provider or d['sandbox'] != sandbox:
             if d['deposition_id'] or d['doi']:
@@ -135,7 +135,7 @@ class ReleaseDb:
             _refuse(f"release {self.tag} has no publish record (dr_deposit_begin)")
         step = patch.get('step')
         marks = ('withdrawal_marked', 'withdrawal_unmarked')
-        if d['activated_at'] and (step not in ('metadata_updated',) + marks or set(patch) - {'record_metadata', 'step'}):
+        if d['activated_at'] and (step not in ('metadata_updated',) + marks or set(patch) - {'record_metadata', 'step', 'withdrawal'}):
             _refuse(f"release {self.tag} is published; its publish record is closed")
         if step in marks:
             if 'record_metadata' in patch:
@@ -146,6 +146,10 @@ class ReleaseDb:
                 _refuse(f"release {self.tag} is {r['state']}; only the record of a withdrawn release is marked withdrawn")
             if step == 'withdrawal_unmarked' and r['state'] == 'withdrawn':
                 _refuse(f"release {self.tag} is withdrawn; its record keeps the marking until it is published again")
+        if 'withdrawal' in patch and (step not in ('withdrawal_marked', 'metadata_updated') or r['state'] != 'withdrawn'):
+            _refuse('withdrawal goes with the record of a withdrawn release (step withdrawal_marked or metadata_updated)')
+        if step == 'withdrawal_marked' and 'withdrawal' not in patch:
+            _refuse('the step withdrawal_marked names what the record states (withdrawal)')
         for k in ('deposition_id', 'doi', 'concept_recid', 'concept_doi', 'record_url'):
             if patch.get(k) and d[k] and str(d[k]) != str(patch[k]):
                 _refuse(f"release {self.tag} already has {k} {d[k]} (not {patch[k]}); a release keeps one DOI record")
@@ -217,10 +221,14 @@ class ReleaseDb:
         if step == 'metadata_updated':
             d['metadata_updated_at'] = _now()
             d['withdrawal_marked_at'] = (d.get('withdrawal_marked_at') or _now()) if r['state'] == 'withdrawn' else None
+            if r['state'] != 'withdrawn':
+                d['withdrawal_sent'] = None
         if step == 'withdrawal_marked':
             d['withdrawal_marked_at'] = _now()
         if step == 'withdrawal_unmarked':
-            d['withdrawal_marked_at'] = None
+            d['withdrawal_marked_at'] = d['withdrawal_sent'] = None
+        if 'withdrawal' in patch:
+            d['withdrawal_sent'] = copy.deepcopy(patch['withdrawal'])
         if 'planned_published_at' in patch:
             d['planned_published_at'] = (datetime.fromisoformat(patch['planned_published_at'])
                                          .replace(microsecond=0).isoformat())
@@ -301,11 +309,6 @@ class ReleaseDb:
             _refuse(f"no release {repl} (the replacement names an existing release)")
         affects = (p.get('p_affects') or '').strip() or None
         if r['state'] == 'withdrawn':
-            # a correction of what the DOI record states takes its marking back (as the server does)
-            if reason != r.get('withdrawn_reason') or (repl or r.get('replaced_by')) != r.get('replaced_by'):
-                d = self.deposit()
-                if d and d.get('withdrawal_marked_at'):
-                    d['withdrawal_marked_at'] = None
             r.update(withdrawn_reason=reason, withdrawn_affects=affects or r.get('withdrawn_affects'),
                      replaced_by=repl or r.get('replaced_by'))
         else:

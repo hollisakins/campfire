@@ -2434,6 +2434,10 @@ CREATE TABLE IF NOT EXISTS "public"."dr_deposits" (
     -- when the published record was last sent marked as withdrawn (title and
     -- notice; `campfire dr withdraw`); NULL while it is not marked
     "withdrawal_marked_at" timestamp with time zone,
+    -- what the record was last sent saying of the withdrawal (date, reason,
+    -- replacement): compared with the release, to tell a marking whose words
+    -- are out of date from a current one; NULL while it is not marked
+    "withdrawal_sent" "jsonb",
     CONSTRAINT "dr_deposits_pkey" PRIMARY KEY ("tag"),
     CONSTRAINT "dr_deposits_provider_check" CHECK (("provider" = ANY (ARRAY['zenodo'::"text", 'none'::"text"])))
 );

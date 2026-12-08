@@ -70,7 +70,7 @@ _DEPOSIT_COLUMNS = ('tag,provider,sandbox,collection,deposition_id,record_url,do
                     'checked_at,reserved_at,built_at,deposited_at,record_published_at,activated_at,'
                     'record_metadata,reviewed_at,metadata_updated_at')
 #: Read when the server has it (a server from before withdrawal marking does not).
-_DEPOSIT_MARK_COLUMN = 'withdrawal_marked_at'
+_DEPOSIT_MARK_COLUMN = 'withdrawal_marked_at,withdrawal_sent'
 
 
 class DepositError(RuntimeError):
@@ -750,20 +750,40 @@ def update_record(client, zenodo: zn.Zenodo, tag: str, directory, *, community: 
     if not zn.is_published(out):
         raise DepositError(f"Zenodo did not publish the edit of the record {d['deposition_id']} of {tag}; "
                            f"run the command again")
-    d = record(client, tag, step='metadata_updated', record_metadata=record_now)
+    # a withdrawn release's record went out with its marking: what it states is recorded with it
+    d = record(client, tag, step='metadata_updated', record_metadata=record_now, withdrawal=fixed.get('withdrawn'))
     return {'updated': True, 'deposit': d, 'directory': folder}
 
 
+def withdrawal_pending(client, release: dict, d: Optional[dict], *, site_url: str = SITE_URL) -> Optional[str]:
+    """What the published DOI record of *release* still needs so that it
+    says what the release is: ``'mark'`` (the release is withdrawn and the
+    record does not say so, or says it with a reason or replacement that is
+    no longer the release's), ``'unmark'`` (the record says withdrawn and
+    the release is out again), or None. Decided from what the record was
+    last sent (``dr_deposits.withdrawal_sent``), never from whether a
+    command just changed something: a run that stopped is finished by any
+    later one."""
+    if not d or d.get('provider') != 'zenodo' or not d.get('record_published_at'):
+        return None
+    marked = bool(d.get('withdrawal_marked_at'))
+    if release.get('state') != 'withdrawn':
+        return 'unmark' if marked else None
+    if not marked:
+        return 'mark'
+    return 'mark' if d.get('withdrawal_sent') != rec.withdrawal_facts(client, release, site_url=site_url) else None
+
+
 def mark_withdrawal(client, zenodo: zn.Zenodo, tag: str, *, community: Optional[str] = COMMUNITY,
-                    force: bool = False, log: Callable[[str], None] = lambda m: None) -> dict:
+                    log: Callable[[str], None] = lambda m: None) -> dict:
     """Make *tag*'s published DOI record say whether the release is
     withdrawn: while it is, the record saved at the review (or since) is sent
     with ``[WITHDRAWN]`` before its title and a notice with the date, the
     reason and the replacement above its description; once it is published
     again, without them. Its files and DOI stay, and it is never deleted.
-    Recorded (``dr_deposits.withdrawal_marked_at``), so a run that stopped
-    is finished by running again; *force* sends it although recorded (the
-    reason or the replacement changed).
+    What was sent is recorded (``withdrawal_marked_at``, ``withdrawal_sent``),
+    so a run that stopped, or a reason corrected since, is finished by
+    running again (:func:`withdrawal_pending`).
 
     Returns ``{no_record}`` (no published DOI record), ``{unchanged}``,
     ``{marked}`` or ``{unmarked}``."""
@@ -773,7 +793,7 @@ def mark_withdrawal(client, zenodo: zn.Zenodo, tag: str, *, community: Optional[
         return {'no_record': True}
     release = fetch_bundle_release(client, tag)
     withdrawn = release.get('state') == 'withdrawn'
-    if not force and withdrawn == bool(d.get('withdrawal_marked_at')):
+    if withdrawal_pending(client, release, d) is None:
         return {'unchanged': True, 'deposit': d}
     if bool(d.get('sandbox')) != zenodo.sandbox:
         raise DepositError(f"the record of {tag} is on the {'sandbox' if d.get('sandbox') else 'real site'}")
@@ -788,7 +808,10 @@ def mark_withdrawal(client, zenodo: zn.Zenodo, tag: str, *, community: Optional[
     if not zn.is_published(out):
         raise DepositError(f"Zenodo did not publish the edit of the record {d['deposition_id']} of {tag}; "
                            f"run the command again")
-    d = record(client, tag, step='withdrawal_marked' if withdrawn else 'withdrawal_unmarked')
+    if withdrawn:      # with what was sent: a correction made meanwhile is seen by the next run
+        d = record(client, tag, step='withdrawal_marked', withdrawal=fixed.get('withdrawn') or {})
+    else:
+        d = record(client, tag, step='withdrawal_unmarked')
     return {'marked' if withdrawn else 'unmarked': True, 'deposit': d}
 
 
@@ -911,7 +934,8 @@ def set_doi(client, tag: str, doi: Optional[str], *, concept_doi: Optional[str] 
     return _rpc(client, 'dr_doi_set', {'p_tag': tag, 'p_doi': doi, 'p_concept_doi': concept_doi})
 
 
-def format_deposit(d: Optional[dict], *, release_state: Optional[str] = None) -> list[str]:
+def format_deposit(d: Optional[dict], *, release_state: Optional[str] = None,
+                   pending: Optional[str] = None) -> list[str]:
     """The publish record, for ``dr deposit status``. With *release_state*,
     whether the published record says what the release's state is
     (withdrawn or not)."""
@@ -944,6 +968,9 @@ def format_deposit(d: Optional[dict], *, release_state: Optional[str] = None) ->
         if release_state not in (None, 'withdrawn'):
             lines.append(f"      the release is {release_state}: `campfire dr publish {d.get('tag')}` takes the "
                          f"marking off")
+        elif pending == 'mark':      # *pending*: withdrawal_pending()
+            lines.append(f"      ✗ its reason or replacement is out of date: `campfire dr withdraw {d.get('tag')} "
+                         f"--reason ...` sends it again (needs {zn.TOKEN_ENV})")
     elif published_record and release_state == 'withdrawn':
         lines.append(f"  ✗ record not marked withdrawn yet: `campfire dr withdraw {d.get('tag')} --reason ...` "
                      f"marks it (needs {zn.TOKEN_ENV})")
