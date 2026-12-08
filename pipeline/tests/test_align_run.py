@@ -20,7 +20,7 @@ from campfire_pipeline.nircam.association import (
     ExposureGroup, ExposureMember, split_pools,
 )
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.nircam.orchestrate import _active_process_steps, run_step
+from campfire_pipeline.nircam.orchestrate import run_step
 from campfire_pipeline.nircam.refcat.io import write_refcat
 
 _TOKEN = 'jw01727028001_04101_00003'
@@ -99,18 +99,26 @@ def test_visit_membership_detects_dropped_member():
         manifest, 'jw001', all_members + ['/w/jw001_001_003_nrca1.fits'])
 
 
-def test_active_process_steps_drop_jhat_for_an_align_field():
-    off = [n for n, _ in _active_process_steps({}, _field(False))]
-    on = [n for n, _ in _active_process_steps({}, _field(True))]
-    # align off (default): the JHAT path runs, no align step
-    assert 'jhat' in off and 'align' not in off
-    # align on: jhat is dropped (exactly one alignment engine) and align is
-    # not a process step either: it is the phase after process
-    assert 'jhat' not in on and 'align' not in on
-    # wcs_shift is KEPT in both (manual offsets for corrupted metadata)
-    assert 'wcs_shift' in off and 'wcs_shift' in on
-    # everything else untouched
-    assert 'bkg' in on and 'detector1' in on
+def test_process_steps_never_align():
+    from campfire_pipeline.nircam.orchestrate import PROCESS_STEPS
+    names = [n for n, _ in PROCESS_STEPS]
+    # alignment is the phase after process: neither the retired jhat step nor
+    # align is a process step. wcs_shift stays (manual offsets feeding align).
+    assert 'jhat' not in names and 'align' not in names
+    assert 'wcs_shift' in names
+
+
+def test_a_nircam_field_is_always_aligned():
+    from campfire_pipeline.config import align_enabled
+    import types
+    # NIRCam has one alignment method and no switch; a leftover
+    # ``enabled = false`` in a field's table changes nothing.
+    assert align_enabled({}, _field(False))
+    assert align_enabled({}, _field(True))
+    # MIRI and Roman still read the switch in their own align table.
+    other = types.SimpleNamespace(instrument='miri', step_overrides={})
+    assert not align_enabled({'miri': {'align': {'enabled': False}}}, other)
+    assert align_enabled({'miri': {'align': {'enabled': True}}}, other)
 
 
 def test_align_cfp_key_resolves_and_shows_in_status():
@@ -119,10 +127,8 @@ def test_align_cfp_key_resolves_and_shows_in_status():
     from campfire_pipeline.nircam.cli import _step_to_cfp_key
     from campfire_pipeline.nircam.orchestrate import CFP_STEPS
     assert _step_to_cfp_key('align') == 'CFP_ALGN'
-    assert _step_to_cfp_key('jhat') == 'CFP_JHAT'      # jhat still resolvable
     assert ('align', 'CFP_ALGN') in CFP_STEPS
-    on = [k for n, k in _active_process_steps({}, _field(True)) if k]
-    assert 'CFP_JHAT' not in on
+    assert 'CFP_JHAT' not in [k for _, k in CFP_STEPS]
 
 
 # --- pool splitting (fast, no FITS) -----------------------------------------
@@ -225,15 +231,6 @@ def test_align_step_end_to_end(tmp_path):
         m.close()
         _, d2d, _ = SkyCoord(ra, dec, unit='deg').match_to_catalog_sky(ref)
         assert float(np.median(d2d.arcsec)) < 0.05     # corrected onto refcat
-
-
-@pytestmark_e2e
-def test_align_step_disabled_is_noop(tmp_path):
-    field, _, xy_by_path = _build_field(tmp_path, enabled=False)
-    _align(field)
-    for path in xy_by_path:
-        with fits.open(path) as h:
-            assert 'CFP_ALGN' not in h[0].header
 
 
 @pytestmark_e2e

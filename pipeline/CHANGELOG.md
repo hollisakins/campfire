@@ -27,7 +27,27 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+- **The empirical NIRSpec wavelength zero-point correction is on by default**
+  (`[nirspec.stage2].empirical_wavecorr = true`, was `false`): the JADES DR4
+  correction of Scholtz et al. 2025 is added to the CRDS `wavecorr` reference in
+  stage 2. Wavelengths change for spectra reduced from stage 2 on with this
+  default; spectra reduced before it used the plain CRDS file unless an
+  observation set the option. The file a spectrum was reduced with is in its
+  `R_WAVCOR` header keyword.
+
 ### Algorithm
+- **NIRCam mosaics no longer carry the drizzle context extension by default**
+  (`[nircam.resample].write_context = false`, was `true`).
+- **NIRCam fields are always aligned by `align`; the `jhat` step is retired.**
+  `[nircam.align]` has no `enabled` switch any more: every NIRCam field runs the
+  align phase and must name its catalog in `[<field>.align]` (a field that names
+  none gets an error from `cfpipe nircam align`). `jhat` is no longer a process
+  step or a command; its module is kept, marked deprecated. No pixel changes for a
+  field that already had `enabled = true`. A field that was still aligned by `jhat`
+  must be aligned again before it can be combined: combine leaves out exposures
+  with no align solution (`--include-unaligned` overrides). `[miri.align]` and
+  `[romanwfi.align]` keep their `enabled` switch.
 - **Step config hashes for the imaging instruments, and mosaic manifest schema 2.** No
   pixel changes for the same input and config; categorized Algorithm (not Infrastructure)
   because `combine` can now refuse and `process` can now reprocess.

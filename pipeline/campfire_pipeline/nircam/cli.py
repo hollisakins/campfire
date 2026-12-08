@@ -3,7 +3,7 @@ NIRCam CLI — Click entry point for the canonical-exposure pipeline.
 
 Top-level commands:
 
-    cfpipe nircam process    # per-exposure phase (detector1 → jhat)
+    cfpipe nircam process    # per-exposure phase (detector1 → preview)
     cfpipe nircam combine    # ensemble phase    (apply_mask → resample)
     cfpipe nircam <step>     # any individual step
     cfpipe nircam run --all  # whole pipeline
@@ -29,7 +29,7 @@ from campfire_pipeline.common import cfp as cfp_mod
 from campfire_pipeline.common.cli import VariadicOption
 from campfire_pipeline.nircam.orchestrate import (
     STEP_NAMES, ALL_STEPS, CFP_STEPS, PROCESS_STEPS, COMBINE_STEPS,
-    _active_process_steps, run_align, run_process, run_combine, run_step,
+    run_align, run_process, run_combine, run_step,
 )
 from campfire_pipeline.nircam.refcat.cli import refcat as refcat_group
 
@@ -60,7 +60,6 @@ _STEP_LABELS = {
     'diag_striping': 'strp',
     'wcs_shift':   'shft',
     'preview':     'prev',
-    'jhat':        'jhat',
     'align':       'algn',
     'apply_mask':  'mask',
     'spike_mask':  'spke',
@@ -226,7 +225,7 @@ def clean_version_string(config, field, filters, to, apply_):
 @processing_options
 @tile_option
 def process(config, field, filters, processes, overwrite, tiles):
-    """Run the per-exposure process phase (detector1 → jhat).
+    """Run the per-exposure process phase (detector1 → preview).
 
     ``--tiles`` restricts the phase to exposures overlapping the named tile(s)
     (detector1 gates on the uncal S_REGION footprint), so a single tile can be
@@ -245,7 +244,7 @@ def process(config, field, filters, processes, overwrite, tiles):
 def align(config, field, filters, processes, overwrite):
     """Run the align phase: after process, before combine.
 
-    For align-enabled fields ([<field>.align].enabled = true). One filter at a
+    One filter at a
     time, over the whole field: each visit is fitted to the catalog, then the
     filter's visits are tied to each other ([nircam.align].tie_visits, on by
     default). The catalog is [<field>.align].reference when the config names
@@ -267,7 +266,7 @@ def align(config, field, filters, processes, overwrite):
 @epoch_option
 @click.option('--include-unaligned', is_flag=True,
               help='Include exposures the align phase left NOT_ALIGNED in the '
-                   'combine (default: quarantine them for align-enabled fields).')
+                   'combine (default: quarantine them).')
 @config_check_options
 def combine(config, field, filters, processes, overwrite, tiles, epoch,
             include_unaligned, allow_unhashed, allow_config_mismatch):
@@ -294,9 +293,9 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
 @epoch_option
 @click.option('--process', 'do_process', is_flag=True,
               help='Run the process phase (per-exposure calibration; it does '
-                   'not align an align-enabled field).')
+                   'not align).')
 @click.option('--align', 'do_align', is_flag=True,
-              help='Run the align phase (fields with [<field>.align].enabled; '
+              help='Run the align phase ('
                    'always over the whole field, --tiles does not apply).')
 @click.option('--combine', 'do_combine', is_flag=True,
               help='Run the combine phase.')
@@ -304,7 +303,7 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
               help='Run all phases: process, align, combine.')
 @click.option('--include-unaligned', is_flag=True,
               help='Include NOT_ALIGNED exposures in the combine (default: '
-                   'quarantine them for align-enabled fields).')
+                   'quarantine them).')
 @config_check_options
 def run(config, field, filters, processes, overwrite, tiles, epoch,
         do_process, do_align, do_combine, do_all, include_unaligned,
@@ -312,7 +311,7 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
     """Run process, align, and/or combine in one invocation.
 
     Three phases, in that order: process (per-exposure calibration), align
-    (align-enabled fields: each filter's visits fitted to the catalog and tied
+    (each filter's visits fitted to the catalog and tied
     to each other) and combine. ``--all`` runs all three. ``--tiles`` applies
     to process and combine; align always works on the whole field. ``--epoch``
     applies only to the combine phase (process and align produce the shared
@@ -450,7 +449,7 @@ def rgb(config, field, tiles, pixel_scale, preview_max_dim, processes, overwrite
 @click.option('--stage', type=click.Choice(['uncal', 'canonical']),
               default='canonical', show_default=True,
               help='Source files: uncal (raw quick-look) or canonical '
-                   '(processed exposures post-jhat).')
+                   '(processed exposures).')
 @click.option('--pixel-scale', type=float, default=0.5, show_default=True,
               help='Output pixel scale in arcsec/pix.')
 @click.option('--padding', type=float, default=30.0, show_default=True,
@@ -611,16 +610,8 @@ def status(config, field, filters):
     cfg, field_obj = _setup(config, field)
     filter_list = _resolve_filters(filters, field_obj)
 
-    # Steps that stamp a CFP key (resample doesn't — it produces mosaics). Use
-    # the field's ACTIVE process steps so an align-enabled field shows the
-    # CFP_ALGN column (and jhat-fields show CFP_JHAT) rather than a dead column.
-    # Process, then (align-enabled fields) the align phase, then combine.
-    from campfire_pipeline.config import get_nircam_step_config
-    align_on = get_nircam_step_config('align', cfg, field_obj).get('enabled', False)
-    active = (_active_process_steps(cfg, field_obj)
-              + ([('align', 'CFP_ALGN')] if align_on else [])
-              + COMBINE_STEPS)
-    steps_with_cfp = [(n, k) for n, k in active if k is not None]
+    # Steps that stamp a CFP key (resample doesn't — it produces mosaics).
+    steps_with_cfp = [(n, k) for n, k in CFP_STEPS if k is not None]
     col_width = 5
 
     for filt in filter_list:
@@ -811,8 +802,7 @@ def reset(config, field, filters, from_step, uncal, yes):
 def _step_to_cfp_key(step_name):
     """Look up the CFP_* key for a step (raises if it has none, e.g. resample).
 
-    Uses ``CFP_STEPS`` so both ``jhat`` and ``align`` resolve (a field runs one
-    or the other; ``reset --from`` on the absent one clears nothing)."""
+    Uses ``CFP_STEPS`` so ``align`` resolves too."""
     for name, key in CFP_STEPS:
         if name == step_name:
             if key is None:
