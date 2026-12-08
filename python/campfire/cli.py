@@ -3096,6 +3096,11 @@ def _release_page_step(sb, s3, bucket, release, page_dir, *, yes):
         click.echo(f"  Release page drafted in {d}/ (README.md"
                    + (f", docs/ with {len(draft['docs'])} page(s)" if draft['docs'] else ', no docs/: not run from a checkout')
                    + ").")
+        for rel, reason in draft.get('missing_docs') or []:
+            # the docs are frozen with the release as its method documentation: a page that is not
+            # written is left out, and said, so that a release does not go out without it unnoticed
+            click.echo(f"  ⚠ the documentation page {rel} is not included ({reason}): write it under "
+                       f"web/lib/docs/content/, then copy it into {d}/docs/ before the page is pushed")
         if not yes:
             click.echo("  Edit it now: it is the release's public page. It can also be edited after publishing.")
             if not click.confirm("  Push the page as it is on disk now?", default=True):

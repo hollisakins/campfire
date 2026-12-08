@@ -1,95 +1,22 @@
 # Flags
 
-In addition to redshift quality and spectral features, you can tag objects with classification flags and data quality flags. These help categorize the catalog and document issues.
+Data quality flags record problems with a spectrum that affect how far it, or its redshift, can be relied on. They are assigned during visual inspection, and some are set automatically by the pipeline. In the catalog they are stored as a bitmask, `dq_flags`, in which each flag is one bit.
 
-## Object Type Flags
+| Value | Flag |
+|-------|------|
+| 1 | Chip Gap |
+| 2 | Contamination |
+| 4 | Stuck Closed Shutter |
+| 8 | Multiple Sources |
+| 16 | No Detection |
+| 32 | Low S/N |
+| 64 | Spectral Overlap |
+| 128 | PRISM Corrupted |
+| 256 | Grating Corrupted |
 
-These flags classify the physical nature of the object. Select all that apply.
+A spectrum with several flags has the sum of their values: a `dq_flags` of 34 means Contamination and Low S/N.
 
-### Little Red Dot
-
-Compact, red sources that are candidate high-redshift AGN. Characteristics:
-
-- Very red in rest-frame optical (steep red continuum)
-- Compact/unresolved in imaging
-- May show broad emission lines
-- Typically at z > 4
-
-### Broad Line
-
-Objects showing broad emission lines indicative of AGN activity:
-
-- FWHM > 1000 km/s
-- Common in Hα, Hβ, MgII, CIV
-- Indicates Type 1 AGN / quasar
-- May be combined with "Little Red Dot" if both apply
-
-### Lyα Emitter (LAE)
-
-Galaxies identified primarily by Lyman-alpha emission:
-
-- Strong Lyα emission line
-- Often asymmetric line profile
-- Usually at z > 2
-- May show Lyman break
-
-### Balmer Break Galaxy (BBG)
-
-Galaxies with prominent Balmer break:
-
-- Clear 4000 Å / Balmer break
-- Indicates intermediate-age stellar population
-- Often at z ~ 1-3
-- May show Balmer absorption lines
-
-### [OIII] Emitter
-
-Galaxies with strong [OIII] emission:
-
-- Prominent [OIII] 4959, 5007 Å doublet
-- High equivalent width
-- Common at z ~ 1-3
-- Often indicates high ionization / low metallicity
-
-### Hα Emitter
-
-Galaxies with strong Hα emission:
-
-- Prominent Hα 6563 Å emission
-- Star-forming indicator
-- May show [NII] companions
-- Common at z ~ 0.5-2.5 in NIRSpec
-
-### Quiescent
-
-Galaxies with little or no ongoing star formation:
-
-- Red continuum
-- Absorption-dominated spectrum
-- Strong 4000 Å break
-- No or weak emission lines
-
-### Dusty
-
-Galaxies with significant dust content:
-
-- Very red continuum
-- May show silicate absorption
-- Attenuated UV/optical emission
-- Can obscure emission lines
-
-### Star
-
-Stellar contaminants in the sample:
-
-- Point source in imaging
-- Stellar absorption features
-- No redshift (z = 0)
-- Mark as "Impossible" for redshift quality
-
-## Data Quality Flags
-
-These flags document issues with the data that may affect the reliability of the spectrum or redshift.
+## The flags
 
 ### Chip Gap
 
@@ -174,7 +101,9 @@ Data quality issues in one or more grating spectra:
 - Specify which grating in comments
 - Check other gratings for alternative
 
-## Best Practices
+## For inspectors
+
+### Good practice
 
 1. **Be thorough** - Flag all relevant issues, not just the most obvious
 2. **Check the 2D spectrum** - Many issues are clearer in 2D
@@ -182,7 +111,7 @@ Data quality issues in one or more grating spectra:
 4. **Consider impact** - Does this flag affect redshift reliability?
 5. **Update as needed** - Return to add flags if you notice issues later
 
-## Combining Quality and Flags
+### Combining quality and flags
 
 Data quality flags should influence your redshift quality rating:
 
@@ -196,3 +125,88 @@ Data quality flags should influence your redshift quality rating:
 | No detection | Mark Impossible |
 
 Remember: flags document what you observed; quality reflects your confidence in the redshift.
+
+## Object classifications
+
+The physical nature of an object (for example a little red dot or a broad-line source) is not a flag. It is recorded with tags, which group objects into named lists that can be browsed and filtered on in the portal. The classes below are the ones inspectors use.
+
+### Little Red Dot
+
+Compact, red sources that are candidate high-redshift AGN. Characteristics:
+
+- Very red in rest-frame optical (steep red continuum)
+- Compact/unresolved in imaging
+- May show broad emission lines
+- Typically at z > 4
+
+### Broad Line
+
+Objects showing broad emission lines indicative of AGN activity:
+
+- FWHM > 1000 km/s
+- Common in Hα, Hβ, MgII, CIV
+- Indicates Type 1 AGN / quasar
+- May be combined with "Little Red Dot" if both apply
+
+### Lyα Emitter (LAE)
+
+Galaxies identified primarily by Lyman-alpha emission:
+
+- Strong Lyα emission line
+- Often asymmetric line profile
+- Usually at z > 2
+- May show Lyman break
+
+### Balmer Break Galaxy (BBG)
+
+Galaxies with prominent Balmer break:
+
+- Clear 4000 Å / Balmer break
+- Indicates intermediate-age stellar population
+- Often at z ~ 1-3
+- May show Balmer absorption lines
+
+### [OIII] Emitter
+
+Galaxies with strong [OIII] emission:
+
+- Prominent [OIII] 4959, 5007 Å doublet
+- High equivalent width
+- Common at z ~ 1-3
+- Often indicates high ionization / low metallicity
+
+### Hα Emitter
+
+Galaxies with strong Hα emission:
+
+- Prominent Hα 6563 Å emission
+- Star-forming indicator
+- May show [NII] companions
+- Common at z ~ 0.5-2.5 in NIRSpec
+
+### Quiescent
+
+Galaxies with little or no ongoing star formation:
+
+- Red continuum
+- Absorption-dominated spectrum
+- Strong 4000 Å break
+- No or weak emission lines
+
+### Dusty
+
+Galaxies with significant dust content:
+
+- Very red continuum
+- May show silicate absorption
+- Attenuated UV/optical emission
+- Can obscure emission lines
+
+### Star
+
+Stellar contaminants in the sample:
+
+- Point source in imaging
+- Stellar absorption features
+- No redshift (z = 0)
+- Mark as "Impossible" for redshift quality

@@ -1,10 +1,8 @@
 # Spectral Features
 
-When inspecting a spectrum, it can be helpful to tag the features that informed your redshift assessment. 
-This documents the evidence behind each measurement and enables more granular filtering for redshift confidence. 
-The automatic redshift fitter implicitly considers these features in its fitting routine, but identifying them explicitly in manual inspection ensures that the redshift fit has been properly validated. 
+Alongside the redshift quality, an inspector records which features of the spectrum support the redshift. This documents the evidence behind each redshift and allows a catalog to be selected on it, for example to keep only redshifts confirmed by multiple emission lines. The automated redshift fit uses these features implicitly; recording them in the inspection states that a person has checked them.
 
-## Available Feature Tags
+## The features
 
 | Feature | Description |
 |---------|-------------|
@@ -15,26 +13,26 @@ The automatic redshift fitter implicitly considers these features in its fitting
 | **Single Emission Line** | One clearly detected emission line |
 | **Multiple Emission Lines** | Two or more emission lines detected |
 
-You can select multiple tags: choose all that apply to your assessment.
+More than one feature can be recorded for an object.
 
 ### Note on Continuum Shape
 
 The overall shape of the spectral continuum can constrain the redshift even without discrete features, e.g. a red continuum slope for a dust-obscured stellar population or the 1.6µm stellar bump in low-z galaxies. 
 
-Use this tag when the continuum color or shape significantly influenced your redshift determination, even if combined with other features.
+This feature is recorded when the continuum color or shape significantly influenced the redshift, even in combination with other features.
 
-### Common Single-Line Identifications
+### Note on single emission lines
 
-Use this tag when you detect **exactly one** emission line. Single-line identifications are inherently uncertain due to line confusion. Bright single emission lines are typically Hα, but not always. 
+This feature is recorded when **exactly one** emission line is detected. Single-line identifications are inherently uncertain due to line confusion. Bright single emission lines are typically Hα, but not always. 
 
-**Tips for single-line identification:**
+**Guidance for inspectors on identifying a single line:**
 1. Check line profile - Lyα often asymmetric, Hα often has [NII] wings
 2. Check for faint companion lines/doublets (e.g., [OIII]5007,4959 and Hβ, [NII] and [SII] around Hα)
 3. Check photometric redshift information, if available
 
 > **Important:** Single emission lines typically warrant a "Tentative" quality rating unless other evidence strongly supports the identification.
 
-## Tips for Feature Identification
+## For inspectors: identifying features
 
 1. **Enable emission line overlay** - Use the "Show emission lines" toggle in the plot controls
 2. **Adjust the redshift slider** - See if lines align at different redshifts

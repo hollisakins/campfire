@@ -1,32 +1,41 @@
 # CAMPFIRE Documentation
 
-Welcome to the CAMPFIRE documentation. CAMPFIRE (the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions) is a platform for accessing and inspecting reduced JWST imaging & spectroscopic data, primarily in the COSMOS field but inclusive of other fields as well. 
-The CAMPFIRE portal and data products are developed and maintained by [Hollis Akins](mailto:hollis.akins@gmail.com). 
+CAMPFIRE, the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions, is a platform distributing reduced JWST imaging and spectroscopy in extragalactic deep fields. It began with spectroscopy in the COSMOS field and now covers several fields and programs, public and proprietary, reduced uniformly with one pipeline.
 
-## Quick Links
+## What CAMPFIRE provides
 
-- [Getting Started](/docs/getting-started) - Set up your account and access data
-- [Visual Inspection Guide](/docs/inspection) - Instructions & best practices for visually inspection spectra
-- [Data Reduction](/docs/reduction) - Information about how the data is processed
-- [Data Products](/docs/data-products) - Reference for data products available and file formats
+- **NIRSpec spectroscopy.** One- and two-dimensional spectra from the micro-shutter assembly, with automated redshift fits, emission-line measurements, and redshifts assessed by visual inspection.
+- **NIRCam imaging.** Mosaics in each filter, with error, weight and exposure maps, organized by field.
+- **Data releases.** Frozen, versioned and citable sets of the public data, each with its own DOI, documentation and data model.
+- **A web portal.** Search and filtering of the spectroscopic database, interactive spectrum plots, imaging browsers and a sky map.
+- **Programmatic access.** A Python client and command-line tool, a REST API, and a read-only SQL login for the public data.
 
-## What/who is CAMPFIRE for?
+## Where to start
 
-CAMPFIRE was designed primarily to provide the COSMOS team access to spectra from several cycle 4 programs (EMBER, ZENITH) obtaining large spectroscopic samples. 
-Other public datasets (CAPERS, RUBIES, etc) are included as well to provide a uniformly-reduced and inspected sample of objects with JWST spectroscopy. 
+| If you want to | Read |
+|---|---|
+| Download or cite a data release | [Data Releases](/docs/api/releases) |
+| Create an account and find your way around the portal | [Getting Started](/docs/getting-started) |
+| Know how the data were reduced | [Data Reduction](/docs/reduction) |
+| Know what the files and tables contain | [Data Products](/docs/data-products) |
+| Understand redshift quality and flags | [Visual Inspection](/docs/inspection) |
+| Query the data from Python, the command line, HTTP or SQL | [Programmatic Access](/docs/api) |
+| Know how to cite CAMPFIRE and what is expected of users | [Usage Guidelines](/docs/usage) |
 
-Some NIRCam imaging data is provided through CAMPFIRE as well, though a proper integration between images > photometric catalogs > spectroscpic catalogs is still to come. 
+## Data releases and the live archive
 
-> **Usage:** If you're interested in using CAMPFIRE data products for your work, check out the [Usage Guidelines](/docs/usage). 
+CAMPFIRE holds two things, and it is worth knowing which one you are looking at.
 
-## Key Features
+The **live archive** is the working database. New reductions are added to it, and redshift quality, flags and comments change as objects are inspected. It is what the portal shows under NIRSpec and Imaging.
 
-- Uniform reduction of >15,000 spectra with automatic redshift fits
-- Advanced search & filtering options (including coordinate search) to query the spectroscopic database
-- Bulk download options (python API coming soon!)
-- Interactive spectrum plots and inspection tools
-- Collaborative object flagging, redshift grading, and comments all going to a centralized database
+A **data release** is a copy of the public data frozen on a given date. Its spectra, mosaics and tables do not change after publication, and it has a DOI. Use a release for published work, so that the data you cite can be retrieved again exactly.
 
-## Getting Help 
+## Public and proprietary data
 
-If you have questions or encounter issues, first check this documentation, but otherwise don't hesitate to reach out to Hollis on [email](mailto:hollis.akins@gmail.com) or Slack. 
+Each JWST program in CAMPFIRE is either public or proprietary. Public data can be browsed with a free account, and the data releases can be read without one. Proprietary data, from programs still in their exclusive access period, are visible only to accounts that have been given access to that program. A data release contains public programs only.
+
+## Getting help
+
+Questions and problems can be reported as [GitHub issues](https://github.com/hollisakins/campfire/issues). Members of the collaboration can also ask in the CAMPFIRE Slack.
+
+CAMPFIRE is developed and maintained by Hollis Akins.

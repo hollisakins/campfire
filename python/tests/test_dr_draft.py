@@ -136,7 +136,7 @@ def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use()
 def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):
     site = tmp_path / 'site'
     (site / 'reduction').mkdir(parents=True)
-    (site / 'reduction' / 'nircam.md').write_text('# NIRCam Pipeline\n\nHow.\n', encoding='utf-8')
+    (site / 'reduction' / 'nircam.md').write_text('# NIRCam Pipeline\n\n' + 'How the mosaics are made. ' * 30, encoding='utf-8')
     out = tmp_path / 'cosmos-v1.3-page'
 
     made = dr_draft.write_draft(_client(), FIELD, out, what_changed='x', docs_source=site)
@@ -152,6 +152,28 @@ def test_write_draft_copies_the_site_docs_and_never_overwrites(tmp_path):
     # without a checkout there are no docs to copy, and the draft is still written
     bare = dr_draft.write_draft(_client(), FIELD, tmp_path / 'bare', docs_source=tmp_path / 'nowhere')
     assert bare['created'] and bare['docs'] == [] and not (tmp_path / 'bare' / 'docs').exists()
+
+
+def test_a_docs_page_that_is_not_written_is_left_out_and_named(tmp_path):
+    """A release freezes its docs as its method documentation: a stub or a page with a placeholder
+    is not copied, and the draft names it, as it names a page that does not exist."""
+    site = tmp_path / 'site'
+    (site / 'reduction').mkdir(parents=True)
+    written = '# NIRCam Pipeline\n\n' + 'How the mosaics are made. ' * 30
+    (site / 'reduction' / 'nircam.md').write_text(written, encoding='utf-8')
+    both = {**FIELD, 'components': ['miri/cosmos', 'nircam/cosmos']}
+    made = dr_draft.write_draft(_client(), both, tmp_path / 'a', docs_source=site)
+    assert made['docs'] == [('reduction-nircam', 'NIRCam Pipeline')]
+    assert made['missing_docs'] == [('reduction/miri.md', 'no such page')]
+    for text, reason in (('# FITS File Reference\n\n*Documentation coming soon.*\n', 'contains "coming soon"'),
+                         (written + '\n[work in progress]\n', 'contains "work in progress"'),
+                         ('# Title\n\nA line.\n', 'a stub'), ('   \n', 'empty')):
+        assert dr_draft.unwritten_reason(text) == reason
+        (site / 'reduction' / 'nircam.md').write_text(text, encoding='utf-8')
+        out = tmp_path / reason.replace(' ', '-').replace('"', '')
+        made = dr_draft.write_draft(_client(), FIELD, out, docs_source=site)
+        assert made['docs'] == [] and made['missing_docs'] == [('reduction/nircam.md', reason)] and not (out / 'docs').exists()
+    assert dr_draft.unwritten_reason(written) is None
 
 
 def test_the_release_page_step_drafts_asks_and_pushes(tmp_path, monkeypatch):
