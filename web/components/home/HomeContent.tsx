@@ -30,7 +30,7 @@ export function HomeContent() {
           COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions
         </p>
         <p className="text-lg text-text-secondary">
-          Internal archive for JWST imaging and NIRSpec spectroscopy data
+          Reduced JWST imaging and spectroscopy of extragalactic deep fields
         </p>
       </div>
 
