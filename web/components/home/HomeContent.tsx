@@ -27,7 +27,7 @@ export function HomeContent() {
           CAMPFIRE
         </h1>
         <p className="text-xl text-text-secondary mb-2">
-          COSMOS Archive of MultiPle-Field Internal Reductions & Extractions
+          COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions
         </p>
         <p className="text-lg text-text-secondary">
           Internal archive for JWST imaging and NIRSpec spectroscopy data

@@ -1,6 +1,6 @@
 # CAMPFIRE
 
-**COSMOS Archive of MultiPle-Field Internal Reductions & Extractions**
+**COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions**
 
 CAMPFIRE is a data reduction pipeline and web portal for JWST spectroscopy and imaging. 
 It contains tools for processing raw JWST data (NIRSpec MSA spectroscopy, NIRCam imaging) 

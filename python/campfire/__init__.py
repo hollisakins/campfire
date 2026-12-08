@@ -2,7 +2,7 @@
 CAMPFIRE Python API Client
 
 Python interface for querying and downloading NIRSpec spectroscopic data
-from the CAMPFIRE archive (COSMOS Archive of MultiPle-Field Internal Reductions & Extractions).
+from the CAMPFIRE archive (COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions).
 """
 
 from .client import Campfire
