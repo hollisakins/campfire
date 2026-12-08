@@ -1,139 +1,235 @@
 # CLI Reference
 
-The `campfire` command-line tool manages authentication, catalog sync, and FITS downloads. After installing the Python package, the `campfire` command is available in your terminal.
+The `campfire` command is installed with the Python package (`pip install campfire-jwst`). It keeps a local copy of the catalog, downloads spectra and mosaics, downloads data releases, and writes citations and provenance files.
 
-## Quick Start
+Most commands need a free account (`campfire login`). These work without one: `campfire identify --offline`, `campfire verify`, `campfire provenance` (from a catalog already synced), and `campfire cite` for a release already downloaded. Data of proprietary programs need an account with access to them; see [Getting Started](/docs/getting-started).
+
+## Quick start
 
 ```bash
-campfire login                        # Authenticate
-campfire sync                         # Sync the full catalog (metadata only)
-campfire pull spec --obs ember_uds_p4  # Download spectra
-campfire status                       # Check catalog and download status
+campfire login                          # authenticate
+campfire sync                           # the catalog, metadata only
+campfire pull spec --obs ceers1         # the spectra of one observation
+campfire status                         # credentials, catalog and downloads
 ```
 
 ---
 
-## Catalog Sync
+## Authentication
+
+```bash
+campfire login              # asks for the method
+campfire login --browser    # opens the browser (also works over SSH: open the printed address on any machine)
+campfire login --api-key    # paste an API key, for machines without a browser
+campfire whoami             # the current account, and the latest data release
+campfire logout             # remove the stored credentials
+```
+
+API keys are generated at [/profile/api-keys](/profile/api-keys) and start with `sk_`. Credentials are stored in `~/.campfire/credentials` and are used by the CLI, the Python client and the REST API. See [Getting Started](/docs/api/getting-started#2-authenticate).
+
+---
+
+## Catalog sync
 
 ### `campfire sync`
 
-Sync the full object/spectra catalog from the server. This is a **metadata-only** operation — it pulls all accessible observations' metadata into a local SQLite database and regenerates CSV catalogs. No FITS files are downloaded.
+Copies the catalog of every program your account can read into the local catalog (`meta/campfire.db`) and writes the CSV tables under `meta/`. Metadata only: no data files.
 
 ```bash
 campfire sync
+campfire sync --full           # a complete sync instead of only what changed
+campfire sync --full --no-snapshot
 ```
 
-**What it does:**
+| Option | Description |
+|---|---|
+| `--full` | Sync the whole catalog instead of only what changed since the last sync |
+| `--no-snapshot` | With a full sync, read every row from the API instead of starting from the server's nightly copy of the catalog |
 
-1. Fetches all objects and spectra metadata you have access to
-2. Upserts into the local SQLite database
-3. Exports `objects.csv` and `spectra.csv` catalogs
-4. Detects stale local files (FITS files that have been reprocessed on the server)
-
-**Output:**
+The first sync is a full one. A sync also checks the downloaded files against the catalog, and reports files that were replaced on the server since you downloaded them:
 
 ```
-Syncing catalog...
-✓ Synced 8 observations, 2450 objects, 7200 spectra
+Syncing catalog (updating existing)...
+✓ Incremental sync complete: 146 observations, 212 objects, 530 spectra updated.
 
 ⚠ 3 local file(s) have been updated on the server.
   Run: campfire pull --stale
 ```
 
-Sync is fast and safe to run often — it refreshes inspection results, redshifts, flags, and any new objects added to the database.
+It also names the latest data release, and says when your program access has changed since the last full sync (run `campfire sync --full` then).
 
 ---
 
-## Downloading Files
+## Downloading files
 
 ### `campfire pull`
 
-Download data products into your local tree. Pick a modality first, then what to download. `pull` syncs the catalog before it plans; `campfire download` is the same command.
+Downloads data files into the local data directory. Choose a modality, then what to download. `pull` syncs the catalog first. `campfire download` is the same command.
 
 ```bash
-campfire pull spectroscopy ...   # short: campfire pull spec ...
-campfire pull imaging ...        # short: campfire pull im ...
+campfire pull spectroscopy ...   # or: campfire pull spec ...
+campfire pull imaging ...        # or: campfire pull im ...
 ```
 
-**Spectroscopy** (spectra and their exposures):
+**Spectroscopy** (spectra and the exposures they were extracted from):
 
 ```bash
-campfire pull spec --obs ember_uds_p4                       # By observation
-campfire pull spec --program EMBER-UDS                      # By program
-campfire pull spec --field cosmos --grating PRISM           # By field, one grating
-campfire pull spec --obs ember_uds_p4 --products spectra,exposures
-campfire pull spec --all                                    # Every observation you can read
-campfire pull spec --obs ember_uds_p4 --dry-run             # Preview without downloading
+campfire pull spec --obs ceers1                        # one observation
+campfire pull spec --program capers                    # one program
+campfire pull spec --field cosmos --grating PRISM      # one field, one grating
+campfire pull spec --obs ceers1 --products spectra,exposures
+campfire pull spec --all                               # every observation you can read
+campfire pull spec --obs ceers1 --dry-run              # show what would be downloaded
 ```
 
 **Imaging** (mosaics, exposures and exposure maps):
 
 ```bash
-campfire pull im --field cosmos                             # Mosaics of a field
+campfire pull im --field cosmos                        # the mosaics of a field
 campfire pull im --field cosmos --filters f277w f444w --tile A1
-campfire pull im --field nep --products exposures,expmaps   # Inputs for your own mosaics
+campfire pull im --field cosmos --products exposures,expmaps
 ```
 
-**Across both:**
+**Any modality:**
 
 ```bash
-campfire pull --stale                                       # Re-download files updated on the server
+campfire pull --stale                          # files replaced on the server since you downloaded them
+campfire pull --provenance paper.campfire.json # the files a provenance file records
 ```
 
-**Options:**
-
 | Option | Applies to | Description |
-|--------|------------|-------------|
-| `--obs NAME` | spec | Observation name(s) |
-| `--program NAME` | spec | Program slug(s) |
-| `--field NAME` | spec, im | Field name(s) |
+|---|---|---|
+| `--obs NAME` | spec | Observations |
+| `--program NAME` | spec | Programs (slugs) |
+| `--field NAME` | spec, im | Fields |
 | `--all` | spec, im | Everything you can read |
 | `--products A,B` | spec, im | spec: `spectra` (default), `exposures`; im: `mosaics` (default), `exposures`, `expmaps` |
 | `--instrument NAME` | spec, im | Only these instruments (default: all) |
-| `--grating NAME` | spec | Narrow spectra to these gratings |
-| `--filters NAME` | im | Narrow to these filters |
-| `--tile NAME` | im | Narrow mosaics to these tiles |
-| `--workers N` | all | Parallel download workers (default: 4) |
-| `--yes` | all | Skip confirmation prompt |
-| `--dry-run` | all | Show plan without downloading |
+| `--grating NAME` | spec | Only spectra of these gratings |
+| `--filters NAME` | im | Only these filters |
+| `--tile NAME` | im | Only mosaics of these tiles |
+| `--dr TAG` | spec, im | From a data release (see [Data releases](#data-releases)) |
+| `--workers N` | all | Parallel downloads (default 4) |
+| `--yes` | all | Do not ask for confirmation |
+| `--dry-run` | all | Show what would be downloaded, without downloading |
 
-A narrowing option that matches nothing is an error that lists what is available. Downloads are incremental (only new or changed files) and verified with SHA-256 hashes.
-
-**Output:**
+An option that takes names accepts several, separated by spaces or by repeating the option. A narrowing option that matches nothing is an error that lists what is available. Only new or changed files are downloaded, and each is checked against its sha256.
 
 ```
 Checking files...
-  ember_uds_p4: 12 new (450.2 MB)
-  capers_cosmos_p1: up to date
+  ceers1: 12 new (48.2 MB)
+  rubies_uds_p13: up to date
 
-Download 12 files (450.2 MB)?
+Download 12 files (48.2 MB)?
 Proceed? [Y/n]: y
-
-ember_uds_p4: 100%|██████████| 12/12 [00:45<00:00]
 
 ✓ Download complete
   Files downloaded: 12
-  Total size: 450.2 MB
+  Total size: 48.2 MB
 ```
 
----
+### Listing what is available
 
-## Listing What's Available
-
-`campfire pull spec` or `campfire pull im` with nothing selected lists what you can download and how much is already local:
+`campfire pull spec` or `campfire pull im` with nothing selected lists what you can download and how much of it is already on disk:
 
 ```bash
 campfire pull spec
 ```
 
-**Output:**
+```
+Available observations (3 total):
+
+  OBSERVATION               PROGRAM         FIELD       SPECTRA   LOCAL
+  capers_cosmos_p1          capers          cosmos          960   480/960
+  ceers1                    ceers           egs             312   312 (complete)
+  rubies_uds_p13            rubies          uds             598
+```
+
+---
+
+## Data releases
+
+A data release is downloaded into its own directory, `$CAMPFIRE_ROOT/dr/<tag>/`, never into the live tree. See [Data Releases](/docs/api/releases) for what a release is.
+
+### `campfire dr list`
+
+The releases you can read, with their name, tag, state, dates, number of spectra and DOI. `--json` prints them as JSON.
+
+### `campfire pull ... --dr TAG`
+
+```bash
+campfire pull spec --dr nirspec-26.12                      # the release's catalog; lists its observations
+campfire pull spec --dr nirspec-26.12 --program capers     # and the spectra of a program
+campfire pull spec --dr nirspec-26.12 --all
+campfire pull im --dr cosmos-27.01 --field cosmos --filters f444w
+```
+
+It takes the selection options of a live pull. A release holds final products only, so `--products` accepts `spectra` or `mosaics` only. Every file is checked against the release's sha256, and a pull that stops resumes where it left off. The release's directory holds:
 
 ```
-  OBSERVATION               PROGRAM         FIELD       SPECTRA   LOCAL
-  ember_uds_p4              EMBER-UDS       UDS            1350   1350 (complete)
-  capers_cosmos_p1          CAPERS          COSMOS          960   480/960
-  rubies_egs_p2             RUBIES          EGS             600
+dr/<tag>/
+├── README.md            # the release's citation, and how to open it
+├── release.json         # the release's record
+├── exports/             # the release's catalog files, as downloaded
+├── meta/campfire.db     # the release's catalog, read by Campfire(dr=tag)
+└── products/            # the data files, at the same paths as in the live tree
 ```
+
+### `campfire cite TAG`
+
+Prints the release's citation. It reads a downloaded release without contacting the server; otherwise it asks the server (which needs an account).
+
+| Option | Description |
+|---|---|
+| `--program SLUG` | Cite the release as read through these programs only |
+| `--obs NAME` | Through the programs of these observations (needs the downloaded release) |
+| `--json` | The tag, DOI, programs and citation as JSON |
+
+---
+
+## Provenance and identification
+
+### `campfire provenance`
+
+Writes a provenance file for work done from the live archive: the objects of a selection as they are now (redshift, redshift quality) and, for each of their spectra, the sha256 of the file on your disk beside the archive's, with its pipeline version and CRDS context. It is built from the local catalog (run `campfire sync` first) and is not sent anywhere.
+
+```bash
+campfire provenance --obs ceers1 -o paper.campfire.json
+campfire provenance --list yourname/high-z --object J141934.14+525238.7 -o paper.campfire.json
+```
+
+| Option | Description |
+|---|---|
+| `--list SLUG` | The objects of a tag |
+| `--obs NAME` | The objects of an observation |
+| `--program SLUG` | The objects of a program |
+| `--object NAME` | One object |
+| `-o, --output FILE` | Write the file here (default: print it) |
+
+### `campfire provenance check FILE`
+
+Reads a provenance file again: whether each file on disk is still the bytes recorded, what the archive says about it now, and whether each object's redshift has changed. It exits with status 1 when a file was modified or can no longer be found in the archive.
+
+| Option | Description |
+|---|---|
+| `--dr TAG` | Also say whether this downloaded release holds the same data for each file |
+| `--offline` | Use only the catalogs on this machine |
+| `--json` | Machine-readable output |
+
+`campfire pull --provenance FILE` downloads the recorded files again: from the live archive while it still holds those bytes, otherwise from a release that holds them.
+
+### `campfire identify FILE...`
+
+Says what the archive knows about files you have, from their bytes: whether a file is in a release and still current in the live archive, in a release but replaced in the live archive since (with the date), in the live archive only, or unknown. It looks in the catalogs on your machine first, then asks the server; without an account it uses only the catalogs on your machine.
+
+```bash
+campfire identify ~/campfire/products/nirspec/ceers1/*_spec.fits
+```
+
+| Option | Description |
+|---|---|
+| `--offline` | Use only the catalogs on this machine |
+| `--json` | The hashes, every match and the sentence, as JSON |
 
 ---
 
@@ -141,82 +237,92 @@ campfire pull spec
 
 ### `campfire tag`
 
-Add objects to, or remove them from, a tag you created:
+Adds objects to, or removes them from, a tag you created:
 
 ```bash
-campfire tag add yourname/high-z CAMPFIRE-J095850.12+021234.5 CAMPFIRE-J100012.34+022345.6
+campfire tag add yourname/high-z J141934.14+525238.7 J100023.14+021530.8
 campfire tag add yourname/high-z --from-file ids.txt      # one object ID per line
-campfire tag remove yourname/high-z CAMPFIRE-J095850.12+021234.5
+campfire tag remove yourname/high-z J100023.14+021530.8
 ```
 
 | Option | Description |
-|--------|-------------|
-| `--from-file FILE` | Read object IDs from a file, one per line (`-` for stdin, `#` starts a comment) |
+|---|---|
+| `--from-file FILE` | Read object IDs from a file, one per line (`-` for standard input, `#` starts a comment) |
 | `--json` | Print the IDs changed, unchanged, in conflict and not found as JSON |
 
-Tags are created in the [web portal](/nirspec/tags). Shared and community tags are edited there too.
+Tags are created in the [portal](/nirspec/tags), where shared and community tags are also edited. Editing tags needs an account that may create tags; a group account cannot.
 
 ---
 
-## Status
+## Status and verification
 
 ### `campfire status`
 
-Check credentials, catalog, and download status.
-
-```bash
-campfire status
-```
-
-**Output:**
+Checks the credentials, the local catalog and the downloaded files.
 
 ```
 ✓ Credentials valid
-  User: user@example.com
+  User: you@example.org
 
-Data directory: /Users/you/.campfire/data
-Catalog: 8 observations (last synced 2026-03-15 14:30)
+Data directory: /Users/you/campfire
+Catalog: 146 observations (last synced 2026-12-01 14:30)
 
-  OBSERVATION               DOWNLOADED     SIZE
-  ember_uds_p4              1350           2.1 GB
-  capers_cosmos_p1          480            750 MB
+  OBSERVATION               FINALS       INTERMEDIATES   SIZE
+  capers_cosmos_p1          480/960      —               750.0 MB
+  ceers1                    312/312      —               118.4 MB
 
 ⚠ 3 local file(s) updated on server. Run: campfire pull --stale
 
-Disk usage: 2.9 GB
+Disk usage: 868.4 MB
 ```
+
+`FINALS` counts the downloaded spectra and mosaics against those available.
+
+### `campfire verify`
+
+Checks the local data directory against the local catalog: files that have disappeared, changed, or are present but not yet recorded. It reads no file contents unless asked.
+
+```bash
+campfire verify                       # the whole data directory
+campfire verify spec --obs ceers1     # the spectra and exposures of observations
+campfire verify im --field cosmos     # the mosaics, exposures and exposure maps of fields
+campfire verify --deep                # also compute the sha256 of changed and new files
+```
+
+`--json` prints the result as JSON.
 
 ---
 
-## Authentication
+## Local data layout
 
-`campfire login` for browser OAuth, `campfire login --api-key` for headless environments. `campfire whoami` shows the current user; `campfire logout` clears credentials. See [Getting Started](/docs/api/getting-started#2-authenticate) for the full walkthrough.
-
----
-
-## Local Data Layout
-
-The data directory defaults to `$CAMPFIRE_ROOT` if set, otherwise `~/campfire`. This matches the pipeline's directory structure, so pipeline users can access reduced spectra without re-downloading.
+The data directory is `$CAMPFIRE_ROOT`, or `~/campfire` when it is not set. It has the same layout as the CAMPFIRE pipeline's, so spectra reduced there are not downloaded again.
 
 ```
-$CAMPFIRE_ROOT/            # or ~/campfire/
+$CAMPFIRE_ROOT/
 ├── meta/
-│   ├── campfire.db        # SQLite database (full catalog + download tracking)
-│   ├── objects.csv        # Object catalog (for pandas/astropy)
-│   └── spectra.csv        # Spectra catalog (for pandas/astropy)
-└── products/
-    ├── ember_uds_p4/
-    │   ├── ember_uds_p4_prism_clear_123456_spec.fits
-    │   └── ...
-    └── capers_cosmos_p1/
-        └── ...
+│   ├── campfire.db                  # the local catalog, with what is downloaded
+│   ├── objects.csv
+│   ├── spectra.csv
+│   ├── photometry.csv
+│   └── lines.csv
+├── products/
+│   ├── nirspec/
+│   │   └── ceers1/
+│   │       ├── ceers1_prism_clear_1027_spec.fits
+│   │       └── ...
+│   └── nircam/
+│       └── cosmos/
+│           └── f444w/
+│               └── mosaic_..._sci.fits
+├── cutouts/                         # cutouts and shutter outlines, cached by the Python client
+└── dr/<tag>/                        # downloaded data releases
 ```
 
-Credentials are stored separately in `~/.campfire/credentials`.
+Credentials are stored in `~/.campfire/credentials`.
 
-### CSV Catalogs
+### CSV tables
 
-The CSV catalogs are regenerated after each `campfire sync`:
+The CSV tables are written again on every `campfire sync`:
 
 ```python
 from astropy.table import Table
@@ -227,71 +333,57 @@ spectra = Table.read('~/campfire/meta/spectra.csv')
 high_z = objects[objects['redshift'] > 3.0]
 ```
 
-Three CSVs are generated: `objects.csv` (one row per sky-object, with inspection state), `spectra.csv` (one row per spectrum, with FITS paths), and `photometry.csv` (wide-format broadband photometry).
-
-**objects.csv columns:**
+**objects.csv**, one row per object:
 
 | Column | Type | Description |
-|--------|------|-------------|
-| `object_id` | str | Unique sky-object identifier |
-| `field` | str | Field name (cosmos, uds, egs, …) |
-| `ra`, `dec` | float | Coordinates (J2000, degrees) |
-| `redshift` | float | Best redshift (inspected > auto) |
-| `redshift_auto` | float | Automated (zfit) redshift |
-| `redshift_inspected` | float | Manually inspected redshift |
-| `redshift_quality` | int | 0 (not inspected), 1 (impossible), 2 (tentative), 3 (probable), 4 (secure) |
-| `n_targets`, `n_spectra` | int | Cross-program counts |
-| `programs`, `gratings`, `observations` | str | Semicolon-separated lists |
-| `member_target_ids` | str | Semicolon-separated per-program target IDs |
-| `max_snr`, `max_exposure_time` | float | Aggregates across spectra |
-| `has_photometry` | bool | Whether a photometry match exists |
-| `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photo-z (if matched) |
+|---|---|---|
+| `object_id` | str | Object name, from its coordinates |
+| `field` | str | Field (cosmos, uds, egs, ...) |
+| `ra`, `dec` | float | Coordinates (ICRS, degrees) |
+| `redshift` | float | Adopted redshift: the inspected one when there is one, else the automatic one |
+| `redshift_auto` | float | Automatic (template-fit) redshift |
+| `redshift_inspected` | float | Redshift set at visual inspection |
+| `redshift_quality` | int | 0 (not inspected), 1 (impossible to determine), 2 (tentative), 3 (probable), 4 (secure) |
+| `n_targets`, `n_spectra` | int | Numbers of targets and spectra |
+| `programs`, `gratings`, `observations` | str | Lists, separated by semicolons |
+| `member_target_ids` | str | Target IDs, separated by semicolons |
+| `max_snr`, `max_exposure_time` | float | Highest S/N and longest exposure time (s) among the spectra |
+| `has_photometry` | bool | Whether the object is matched to a photometric catalog |
+| `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photometric redshift of the match |
 | `last_inspected_at`, `last_inspected_by` | str | Time of the last inspection and the inspector's name |
-| `needs_review` | bool | Needs-review badge: a quality 1–3 object whose published member spectra changed since its last sign-off |
-| `last_data_change_at`, `staleness_reason` | str | Legacy staleness columns (no longer written; removed in a later release) |
+| `needs_review` | bool | An object of quality 1–3 whose spectra changed since its last inspection |
+| `last_data_change_at`, `staleness_reason` | str | Bookkeeping columns, no longer filled |
 
-Tags are not denormalized into `objects.csv` — use `cf.query_objects(tags=[...])` or `cf.get_tags()` from the Python client.
+Tags are not in `objects.csv`: use `cf.query_objects(tags=[...])` or `cf.get_tags()` in Python.
 
-**spectra.csv columns:**
+**spectra.csv**, one row per spectrum:
 
 | Column | Type | Description |
-|--------|------|-------------|
-| `spectrum_id` | str | Stable per-spectrum identifier |
-| `target_id` | str | Per-program target ID |
-| `object_id` | str | Parent sky-object ID |
-| `grating` | str | Grating (PRISM, G140M, G235M, G395M, …) |
-| `filter` | str | NIRSpec filter paired with the grating (CLEAR, F070LP, F100LP, F170LP, F290LP) |
-| `fits_path` | str | Remote FITS file path |
-| `file_hash`, `file_size` | — | Remote file metadata |
-| `signal_to_noise`, `exposure_time` | float | Per-spectrum quality |
-| `cfpipe_version` | str | campfire-pipeline version (FITS `CMPFRVER`) |
-| `crds_context`, `jwst_version` | str | CRDS pmap + `jwst` version that pinned the calibration |
-| `date_obs`, `reduced_at` | str | Observation date + reduction time (FITS `CMPFRTIM`) |
-| `redshift_auto` | float | Per-spectrum automated redshift |
-| `dq_flags` | int | Per-spectrum DQ bitmask (see [Flags](/docs/inspection/flags)) |
-| `program_slug`, `observation`, `field` | str | Provenance |
-| `local_path` | str | Relative path to downloaded FITS |
+|---|---|---|
+| `spectrum_id` | str | Spectrum ID: observation, grating, filter and MSA ID |
+| `target_id` | str | Target ID: observation and MSA ID |
+| `object_id` | str | The object's name |
+| `grating` | str | Grating (PRISM, G140M, G235M, G395M, ...) |
+| `filter` | str | NIRSpec filter (CLEAR, F070LP, F100LP, F170LP, F290LP) |
+| `fits_path` | str | The file's storage key |
+| `file_hash`, `science_hash`, `file_size` | | sha256 of the file and of its science content, size in bytes |
+| `signal_to_noise`, `exposure_time` | float | S/N, and exposure time (s) |
+| `cfpipe_version` | str | CAMPFIRE pipeline version (FITS `CMPFRVER`) |
+| `crds_context`, `jwst_version` | str | CRDS context and `jwst` version of the calibration |
+| `date_obs`, `reduced_at` | str | Observation date and reduction time (FITS `CMPFRTIM`) |
+| `redshift_auto` | float | Automatic redshift of this spectrum |
+| `dq_flags` | int | Data quality bitmask (see [Flags](/docs/inspection/flags)) |
+| `program_slug`, `observation`, `field` | str | Program, observation and field |
+| `local_path` | str | Path of the downloaded file under `products/`, if downloaded |
 
-**photometry.csv** is wide-format: one row per `(object_id, catalog_name)` with identification columns (`object_id`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`), photo-z columns (`photo_z`, `photo_z_err_lo`, `photo_z_err_hi`), and per-band `f_<band>` / `e_<band>` pairs in μJy.
+**photometry.csv** has one row per object and photometric catalog: `object_id`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`, `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, then `f_<band>` and `e_<band>` for each band, in µJy.
 
----
-
-## Global Options
-
-| Option | Description |
-|--------|-------------|
-| `--base-url URL` | Override API URL (for development) |
-| `--version` | Show version |
-| `--help` | Show help |
+**lines.csv** has one row per fitted spectrum: the fit's redshift, kinematics and versions, then `f_<line>`, `e_<line>` (flux and uncertainty, erg s⁻¹ cm⁻²), `ew_<line>`, `ewe_<line>` (rest-frame equivalent width and uncertainty, Å) and `flag_<line>` for each line.
 
 ---
 
-## Admin Commands
+## Common options
 
-The `campfire deploy` subgroup provides archive-maintainer tooling — deploying reduced products to Supabase + R2, generating RGB cutouts and map tiles, and reconciling object associations. These commands are intended for archive maintainers only:
+Commands that contact the server take `--base-url URL` to use another API address; `CAMPFIRE_API_URL` sets it for every command. `campfire --version` prints the version, and `campfire COMMAND --help` lists a command's options.
 
-```bash
-campfire deploy --help
-```
-
-If you're not a maintainer, you can ignore this subgroup.
+The `campfire` command also has commands for the archive's maintainers (publishing reductions and releases); they are not documented here.
