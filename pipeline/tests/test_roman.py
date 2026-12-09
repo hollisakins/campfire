@@ -17,7 +17,7 @@ from campfire_pipeline.config import get_nircam_step_config, load_config
 from campfire_pipeline.imaging import exposure as seam
 from campfire_pipeline.nircam import association
 from campfire_pipeline.nircam.field import Field
-from campfire_pipeline.roman import constants, fetch, readout
+from campfire_pipeline.roman import constants, readout
 from campfire_pipeline.roman import exposure as rx
 from campfire_pipeline.roman.field import RomanField
 from campfire_pipeline.roman.steps import bkg, ingest
@@ -483,7 +483,7 @@ def test_striping_separates_rows_and_columns():
         assert np.median(vcol[0, cols]) == pytest.approx(0, abs=1e-12)
     # terms can be switched off
     vcol0, h0 = readout.striping(data, sources, columns=False, rows=False)
-    assert not vcol0.any() and not h0.any()
+    assert np.all(vcol0 == 0) and np.all(h0 == 0)
 
 
 def test_rows_and_columns_with_too_few_pixels():
@@ -739,57 +739,195 @@ def test_ingest_refuses_a_file_without_photometry(tmp_path):
         ingest.convert(other, str(tmp_path / 'x.fits'))
 
 
-# --- fetch --------------------------------------------------------------------
-
-SIDECAR = b"""#ASDF 1.0.0
-%YAML 1.1
---- !core/asdf-1.1.0
-roman:
-  meta:
-    wcsinfo:
-      s_region: POLYGON ICRS  10.000000 -45.300000 10.130000 -45.300000 10.130000
-        -45.180000 10.000000 -45.180000
-      v2_ref: 1.0
-"""
 
 
-def test_sidecar_footprint_reads_a_folded_yaml_string():
-    assert fetch.sidecar_footprint(SIDECAR) == [
-        (10.0, -45.3), (10.13, -45.3), (10.13, -45.18), (10.0, -45.18)]
-    quoted = SIDECAR.replace(b'POLYGON ICRS  10.000000', b"'POLYGON ICRS 10.0")
-    assert fetch.sidecar_footprint(quoted)[0] == (10.0, -45.3)
-    assert fetch.sidecar_footprint(b'no footprint here') is None
-    assert fetch.sidecar_footprint(b's_region: POLYGON ICRS 1 2 3') is None
+# --- download -----------------------------------------------------------------
+
+def _square(ra, dec, half=0.06):
+    return (f'POLYGON ICRS {ra - half} {dec - half} {ra + half} {dec - half} '
+            f'{ra + half} {dec + half} {ra - half} {dec + half}')
 
 
-def test_select_by_glob_filter_and_footprint(fields_file):
-    f = RomanField.load('deep', fields_file)      # tile t1 at (10.01, -45.28)
-    base = 'roman/sims/r00342/l2/'
-    far = SIDECAR.replace(b'10.', b'20.')
-    keys = [(base + f'{VISIT}_0001_wfi12_f087_cal.asdf', 100),
-            (base + f'{VISIT}_0001_wfi12_f087_wcs.asdf', 1),
-            (base + f'{VISIT}_0001_wfi01_f087_cal.asdf', 100),    # off the tile
-            (base + f'{VISIT}_0001_wfi01_f087_wcs.asdf', 1),
-            (base + f'{VISIT}_0001_wfi05_f087_cal.asdf', 100),    # no sidecar
-            (base + f'{VISIT}_0003_wfi13_f087_cal.asdf', 100),    # skip list
-            (base + f'{VISIT}_0001_wfi12_f213_cal.asdf', 100),    # other filter
-            (base + 'r0034201001001001002_0001_wfi12_f087_cal.asdf', 100)]
-    asked = []
+class _FakeMissions:
+    """Stands in for ``MastMissions(mission='roman')``."""
 
-    def read_head(bucket, key):
-        asked.append(key)
-        if 'wfi01' in key:
-            return far
-        if 'wfi05' in key:
-            return b'unreadable'
-        return SIDECAR
+    def __init__(self, rows):
+        from astropy.table import Table
+        self.rows = Table(rows=rows, names=(
+            'fileSetName', 'optical_element', 'exposure_time', 's_region',
+            'visit_start_time'))
+        self.asked_products = None
 
-    got = fetch.select(keys, f, bucket='b', n_threads=1, read_head=read_head)
-    assert [(os.path.basename(k), filt, pid) for k, _, filt, pid in got] == [
-        (f'{VISIT}_0001_wfi12_f087_cal.asdf', 'f087', '342'),
-        # a footprint that cannot be read keeps the file
-        (f'{VISIT}_0001_wfi05_f087_cal.asdf', 'f087', '342')]
-    # the sidecar is read where there is one, else the head of the file
-    assert base + f'{VISIT}_0001_wfi12_f087_wcs.asdf' in asked
-    assert base + f'{VISIT}_0001_wfi05_f087_cal.asdf' in asked
-    assert len(asked) == 3
+    def query_criteria(self, **criteria):
+        assert criteria['program'] == '342'
+        return self.rows
+
+    def get_product_list(self, names):
+        from astropy.table import Table
+        self.asked_products = list(names['fileSetName'])
+        out = []
+        for n in self.asked_products:
+            for suffix in ('_cal.asdf', '_uncal.asdf', '_wcs.asdf'):
+                out.append((n + suffix, f'{n}/{n}{suffix}', 1000))
+        out.append(('roman_wfi_dark_0632.asdf', 'x/roman_wfi_dark_0632.asdf',
+                    5))
+        return Table(rows=out, names=('filename', 'uri', 'size'))
+
+
+_ROWS = [
+    (f'{VISIT}_0001_wfi01_f158', 'F158', 193.0, _square(150.1, 2.2), '-'),
+    (f'{VISIT}_0001_wfi02_f158', 'F158', 193.0, _square(151.0, 2.2), '-'),
+    (f'{VISIT}_0001_wfi01_f062', 'F062', 225.0, _square(150.1, 2.2), '-'),
+    (f'{VISIT}_0001_wfi01_grism', 'GRISM', 190.0, _square(150.1, 2.2), '-'),
+    (f'{VISIT}_0001_wfi01_dark', 'DARK', 9.0, '', '-'),
+    ('r00342_p_v01001001001001_149p03x27y36_f158', 'F158', 200.0,
+     _square(150.1, 2.2), '-'),                              # a Level 3 sky cell
+    (f'{VISIT}_0002_wfi03_f158', 'F158', 193.0, 'garbled', '-'),
+]
+
+
+def test_download_selects_level2_imaging_by_filter_and_cone():
+    from campfire_pipeline.roman import download
+    rows = _FakeMissions(_ROWS).rows
+    everything = download.select_filesets(rows)
+    assert sorted(everything) == sorted([
+        f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0001_wfi02_f158',
+        f'{VISIT}_0001_wfi01_f062', f'{VISIT}_0002_wfi03_f158'])
+    cone = [download.resolve_target('150.1 2.2', 5 / 60)]
+    got = download.select_filesets(rows, ['F158'], cone)
+    # off the cone dropped; an unreadable footprint kept
+    assert sorted(got) == [f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0002_wfi03_f158']
+    assert got[f'{VISIT}_0001_wfi01_f158']['filter'] == 'f158'
+    # a cone that only grazes the detector's corner still selects it
+    corner = [download.resolve_target('150.17, 2.27', 1 / 60)]
+    assert f'{VISIT}_0001_wfi01_f158' in download.select_filesets(
+        rows, ['f158'], corner)
+
+
+def test_download_target_can_be_a_sky_cell():
+    from campfire_pipeline.roman import download
+    # 149p03x33y40 is centred near (150.093, 2.206), 4.6 arcmin across
+    rows = _FakeMissions([
+        (f'{VISIT}_0001_wfi01_f158', 'F158', 193.0, _square(150.093, 2.206, 0.01), '-'),
+        (f'{VISIT}_0001_wfi02_f158', 'F158', 193.0, _square(150.18, 2.206, 0.01), '-'),
+        (f'{VISIT}_0001_wfi03_f158', 'F158', 193.0, _square(150.14, 2.206, 0.01), '-'),
+    ]).rows
+    got = download.select_filesets(
+        rows, None, [download.resolve_target('149p03x33y40', 0.0)])
+    assert sorted(got) == [f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0001_wfi03_f158']
+
+
+def test_download_sky_cell_across_ra_zero():
+    from campfire_pipeline.roman import download
+    # 000p00x50y50 spans RA 359.962 to 0.038: a footprint either side of 0
+    # touches it, one 0.2 deg away does not
+    rows = _FakeMissions([
+        (f'{VISIT}_0001_wfi01_f158', 'F158', 193.0, _square(359.99, 0.0, 0.01), '-'),
+        (f'{VISIT}_0001_wfi02_f158', 'F158', 193.0, _square(0.01, 0.0, 0.01), '-'),
+        (f'{VISIT}_0001_wfi03_f158', 'F158', 193.0, _square(0.2, 0.0, 0.01), '-'),
+    ]).rows
+    got = download.select_filesets(
+        rows, None, [download.resolve_target('000p00x50y50', 0.0)])
+    assert sorted(got) == [f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0001_wfi02_f158']
+
+
+def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
+    from campfire_pipeline.common import query
+    from campfire_pipeline.roman import download
+    fake = _FakeMissions(_ROWS)
+    fetched = []
+
+    def fake_download(files, token=None, workers=4, desc=''):
+        for f in files:
+            assert f['_retrieve_url'] == download.RETRIEVE_URL
+            f['_path'].parent.mkdir(parents=True, exist_ok=True)
+            f['_path'].write_bytes(b'x' * f['size'])
+            fetched.append(f['_path'])
+        return 0
+
+    monkeypatch.setattr(query, 'download_files', fake_download)
+    raw = tmp_path / 'raw'
+    errors = download.download_roman_data(
+        342, str(raw), filters=['f158'], targets=['150.1 2.2'],
+        radius_arcmin=5, client=fake)
+    assert errors == 0
+    names = sorted(p.relative_to(raw).as_posix() for p in fetched)
+    assert names == [
+        f'romanwfi/342/f158/{VISIT}_0001_wfi01_f158_cal.asdf',
+        f'romanwfi/342/f158/{VISIT}_0002_wfi03_f158_cal.asdf']
+    from astropy.table import Table
+    manifest = Table.read(raw / 'romanwfi' / '342' / 'manifest.ecsv')
+    assert sorted(manifest['detector']) == ['wfi01', 'wfi03']
+    # a second run finds everything on disk and downloads nothing
+    fetched.clear()
+    download.download_roman_data(342, str(raw), filters=['f158'],
+                                 targets=['150.1 2.2'], radius_arcmin=5,
+                                 client=fake)
+    assert fetched == []
+
+
+# --- sky cells as tiles --------------------------------------------------------
+
+# 149p03x27y36 as the CRDS sky map (roman_wfi_skycells_0002) lists it
+_CELL = '149p03x27y36'
+_CELL_X_TANGENT, _CELL_Y_TANGENT = 112899.5, 69699.5
+_CELL_CORNERS = [(150.57111943, 1.87394698), (150.49476905, 1.87402046),
+                 (150.49488175, 1.95035317), (150.57123735, 1.95027669)]
+
+
+def test_skycell_grid_follows_from_its_name():
+    from campfire_pipeline.imaging import skycells
+    tile = skycells.skycell_tile(_CELL)
+    assert tile['tangent_point'] == pytest.approx([148.84615384615384,
+                                                   2.93953448643434])
+    assert tile['rotation'] == 0.0
+    assert tile['55mas'] == {'crpix': [_CELL_X_TANGENT + 1, _CELL_Y_TANGENT + 1],
+                             'naxis': [5000, 5000]}
+    got = np.array(skycells.skycell_corners(_CELL))
+    dra = (got[:, 0] - np.array(_CELL_CORNERS)[:, 0]) * np.cos(np.radians(1.9))
+    ddec = got[:, 1] - np.array(_CELL_CORNERS)[:, 1]
+    assert np.hypot(dra, ddec).max() * 3.6e6 < 1.0   # mas
+    assert skycells.region_prefix(148.846, 2.94) == '149p03'
+    assert skycells.region_prefix(325.0, -0.4) == '325m00'
+    with pytest.raises(ValueError, match='no projection region'):
+        skycells.skycell_tile('149p04x27y36')
+    assert not skycells.is_skycell('A1')
+
+
+def test_a_sky_cell_is_a_tile_of_any_field_and_always_55mas(fields_file):
+    f = RomanField.load('deep', fields_file)
+    assert _CELL not in f.tiles          # not drizzled unless named
+    assert f.tile_pixel_scale(_CELL) == '55mas'
+    assert f.tile_pixel_scale('t1') is None
+    crpix, crval, shape, rotation = f.get_tile_wcs(_CELL, '55mas')
+    assert crpix == [_CELL_X_TANGENT, _CELL_Y_TANGENT]    # 0-based
+    assert shape == [5000, 5000] and rotation == 0.0
+    with pytest.raises(ValueError, match='Roman sky cell'):
+        f.get_tile_wcs(_CELL, '30mas')
+    corners = np.array(f.get_tile_corners(_CELL))
+    assert np.abs(corners - np.array(_CELL_CORNERS)).max() < 1e-5  # pixel centres
+    with pytest.raises(ValueError, match='not found'):
+        f.get_tile_corners('nope')
+
+
+def test_resample_drizzles_a_sky_cell_at_55mas(fields_file, monkeypatch,
+                                               tmp_path):
+    from campfire_pipeline.nircam.steps import resample
+    f = RomanField.load('deep', fields_file)
+    monkeypatch.setattr(f, 'filter_dir', lambda *a, **k: str(tmp_path))
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def stop(name, fieldname, scale, tile, **kw):
+        seen[tile] = scale
+        raise Stop
+
+    monkeypatch.setattr('campfire_pipeline.nircam.manifest.build_mosaic_name',
+                        stop)
+    for tile in (_CELL, 't1'):
+        with pytest.raises(Stop):
+            resample.resample_step('f158', [], f, {'pixel_scale': '60mas'},
+                                   'v', tiles=[tile])
+    assert seen == {_CELL: '55mas', 't1': '60mas'}

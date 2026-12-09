@@ -186,9 +186,12 @@ published to PyPI when that PR merges.
   NIRCam and MIRI. A field's Roman filters live in `[<field>.romanwfi]` of
   `fields.toml` (tangent point and tiles are the field's) and its settings in
   `[romanwfi.*]`. `romancal` and `roman_datamodels` are not needed.
-  - `cfpipe romanwfi fetch` downloads, from a public S3 bucket, the Level 2
-    files the field's globs name whose footprint overlaps one of its tiles
-    (read from the `_wcs.asdf` sidecars) into `raw/romanwfi/<pid>/<filter>/`.
+  - `cfpipe download --instrument romanwfi` downloads a program's Level 2
+    imaging into `raw/romanwfi/<pid>/<filter>/`, found through MAST's Roman
+    mission search (the CAOM catalog listed one visit of a program whose
+    every exposure the mission search had). `--filters` applies, and
+    `--target` / `--radius` keep the detectors whose footprint touches the
+    cone.
   - *process*: `ingest`, `bkg`, `preview`. `ingest` writes one FITS file per
     detector, `<exposure>_wfiNN.fits`, in MJy/sr, with the data quality flags
     remapped to the JWST bit convention, the Level 2 gwcs (and a TAN-SIP
@@ -218,11 +221,11 @@ published to PyPI when that PR merges.
     `campfire-layout` gains the Roman exposure, mosaic, mask and raw
     products.
   - Checked on the simulated High Latitude survey exposures (program 342,
-    F087, four detectors of one visit): the reduction runs from fetch to
-    mosaic. With a readout pattern measured on thermal-vacuum darks added to
-    one detector, `bkg` leaves row medians at 1.15x and column medians at
-    1.15x the white-noise floor (from 11.8x and 4.6x) and 4.4-arcsec means at
-    1.5x (from 6.5x); in the mosaic the pattern's 4.4-arcsec scatter drops to
+    F087, four detectors of one visit): the reduction runs from the Level 2
+    files to the mosaic. With a readout pattern measured on thermal-vacuum
+    darks added to one detector, `bkg` leaves row medians at 1.15x and
+    column medians at 1.15x the white-noise floor (from 11.8x and 4.6x) and
+    4.4-arcsec means at 1.5x (from 6.5x); in the mosaic the pattern's 4.4-arcsec scatter drops to
     a third of what it is without the row and column terms. With each
     exposure's WCS moved by 0.3 to 0.6 arcsec (a shift and a roll of up to 80
     arcsec), `align` returns it to within 2 mas of where aligning the unmoved
@@ -235,12 +238,32 @@ published to PyPI when that PR merges.
     instrument-aware: `Field` (how a file glob names its program, the raw
     suffix), the exposure association (`WFI_IMAGE`, `wfi01`-`wfi18`), and the
     places align, masks and previews open an exposure (`model_io`).
+- **A Roman sky cell is a tile of every field, for every imaging instrument.**
+  `--tiles 149p03x33y40` builds the mosaic on that cell of the Roman sky map
+  (CRDS `roman_wfi_skycells_0002`): its tangent point, north up, 5000 x 5000
+  pixels of 55 mas. A sky cell is always drizzled at 55 mas, whatever the
+  instrument's `pixel_scale`, so NIRCam and MIRI mosaics can be made on the
+  same grid as Roman's, and as the archive's Level 3 products. Only named
+  cells are built; a field's own tile of the same name takes precedence. The
+  grid follows from the cell's name and its projection region, so the package
+  carries only the region table (`data/roman_skycells.json`, from
+  `scripts/sync_roman_skycells.py`). `cfpipe download --instrument romanwfi
+  --target <cell>` downloads the detectors that touch a cell.
 - **A pointing folded from visits either side of PA 0 gets the right angle.**
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **The per-exposure `bkg` chain holds less memory, with identical output.**
+  Each round frees its full-frame terms before the next allocates its own; the
+  Roman row and column terms are views of their 1-D profiles; on one thread the
+  disk dilation runs in row bands and the biweight statistics take their
+  chunked path (both already used on several threads, and bit-identical). On a
+  Roman detector: 5.0 to 3.5 GB peak, 17 to 14 s. NIRCam and MIRI outputs are
+  unchanged.
+- **`lz4` is a dependency:** Roman Level 2 files store their arrays as
+  lz4-compressed ASDF blocks.
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
   catalogs its exposures were aligned to (the align step's `reference` and `absolute`
   catalogs, or jhat's) are each

@@ -40,6 +40,8 @@ dependencies = [
     # first-party code imports them. Versions ride with the jwst pin.
     "crds",
     "asdf",
+    # Roman Level 2 files store their arrays as lz4-compressed ASDF blocks.
+    "lz4",
     "stdatamodels",
     # NIRCam drizzles with this library directly (and through stcal); 3.0.0 is the
     # version validated against 2.1 (bit-identical for the square kernel).
@@ -58,7 +60,7 @@ dependencies = [
     "regions>=0.6",
     "JWST_FOV_plotter>=0.4",
     "sep>=1.4.1",
-    "astroquery>=0.4.7",
+    "astroquery>=0.4.10",  # MastMissions.get_product_list (Roman download)
     "pyvo>=1.5",
     "tweakwcs>=0.8",  # NIRCam align: JWSTWCSCorrector/align_wcs/XYXYMatch (also transitive via jwst)
 ]
