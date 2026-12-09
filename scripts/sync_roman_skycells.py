@@ -12,7 +12,8 @@ of the file, 357 kB) is read, with two HTTP range requests, and written out.
     python scripts/sync_roman_skycells.py            # the pinned file
     python scripts/sync_roman_skycells.py --check    # verify cells against it
 
-``--check`` reads the cell tables of 15 regions (the poles among them) and
+``--check`` reads the cell tables of 15 regions (the poles among them), in
+both map versions, and
 verifies the derived tangent point and reference pixel of every cell in them.
 """
 
@@ -28,6 +29,9 @@ import numpy as np
 
 SKYMAP = 'roman_wfi_skycells_0002.asdf'
 URL = f'https://stpubdata.s3.amazonaws.com/roman/crds/references/roman/{SKYMAP}'
+# Version 1 of the map: the same regions, the cells laid out mirrored
+# (campfire_pipeline/imaging/skycells.py). --check verifies both.
+URLS = {1: URL.replace('_0002.asdf', '_0001.asdf'), 2: URL}
 OUT = (Path(__file__).resolve().parent.parent / 'pipeline' / 'campfire_pipeline'
        / 'data' / 'roman_skycells.json')
 
@@ -44,8 +48,8 @@ CELL_DTYPE = np.dtype(
 _BLOCK_MAGIC = b'\xd3BLK'
 
 
-def _get(start, stop):
-    req = urllib.request.Request(URL, headers={'Range': f'bytes={start}-{stop - 1}'})
+def _get(start, stop, url=URL):
+    req = urllib.request.Request(url, headers={'Range': f'bytes={start}-{stop - 1}'})
     with urllib.request.urlopen(req, timeout=120) as resp:
         return resp.read()
 
@@ -60,9 +64,9 @@ def _block(head, offset):
     return offset + 6 + header_size, used
 
 
-def read_tables(head_bytes=1_500_000):
+def read_tables(head_bytes=1_500_000, url=URL):
     """The region table, and where the cell table starts in the file."""
-    head = _get(0, head_bytes)
+    head = _get(0, head_bytes, url)
     if b'nxy_skycell: 5000' not in head or b'pixel_scale: 0.055' not in head \
             or b'skycell_border_pixels: 100' not in head:
         raise RuntimeError('the sky map no longer has 5000-pixel cells of 55 mas '
@@ -88,27 +92,42 @@ def main():
     regions, cells_start = read_tables()
 
     if args.check:
+        tables = {v: read_tables(url=u) for v, u in URLS.items()}
+        for k in REGION_DTYPE.names:
+            if not np.array_equal(tables[1][0][k], regions[k]):
+                raise RuntimeError(f'the version 1 and 2 region tables differ '
+                                   f'in {k}: the shared JSON no longer holds')
         rng = np.random.default_rng(0)
         picks = list(rng.choice(len(regions), 12, replace=False))
         picks += [int(np.argmin(np.abs(regions['dec_tangent'] - 90))),
                   int(np.argmin(np.abs(regions['dec_tangent'] + 90))),
                   int(np.flatnonzero(regions['index'] == 1916)[0])]
         n = 0
-        for i in picks:
-            r = regions[i]
-            a, b = int(r['skycell_start']), int(r['skycell_end'])
-            cells = np.frombuffer(_get(cells_start + a * CELL_DTYPE.itemsize,
-                                       cells_start + b * CELL_DTYPE.itemsize),
-                                  dtype=CELL_DTYPE)
-            for c in cells:
-                tile = skycells.skycell_tile(str(c['name']))
-                crpix = tile[skycells.PIXEL_SCALE]['crpix']
-                assert tile['tangent_point'] == [float(r['ra_tangent']),
+        for version, (_, start) in sorted(tables.items()):
+            for i in picks:
+                r = regions[i]
+                a, b = int(r['skycell_start']), int(r['skycell_end'])
+                cells = np.frombuffer(_get(start + a * CELL_DTYPE.itemsize,
+                                           start + b * CELL_DTYPE.itemsize,
+                                           URLS[version]), dtype=CELL_DTYPE)
+                for c in cells:
+                    name = str(c['name'])
+                    w = skycells.skycell_wcs(name, version)
+                    assert list(w.wcs.crval) == [float(r['ra_tangent']),
                                                  float(r['dec_tangent'])], c
-                assert abs(crpix[0] - 1 - c['x_tangent']) < 1e-6, c
-                assert abs(crpix[1] - 1 - c['y_tangent']) < 1e-6, c
-            n += len(cells)
-        print(f'checked {n} cells in {len(picks)} regions: all derived exactly')
+                    # the map's x_tangent / y_tangent are 0-based crpix
+                    assert abs(w.wcs.crpix[0] - 1 - c['x_tangent']) < 1e-6, c
+                    assert abs(w.wcs.crpix[1] - 1 - c['y_tangent']) < 1e-6, c
+                    corners = np.array(skycells.skycell_corners(name, version))
+                    table = np.array([(c[f'ra_corn{k}'], c[f'dec_corn{k}'])
+                                      for k in range(1, 5)])
+                    d = corners - table
+                    d[:, 0] = (d[:, 0] + 180) % 360 - 180
+                    d[:, 0] *= np.cos(np.radians(table[:, 1]))
+                    assert np.abs(d).max() * 3.6e6 < 1.0, (version, name, d)
+                n += len(cells)
+        print(f'checked {n} cells in {len(picks)} regions of map versions 1 '
+              'and 2: crpix exact, corners within 1 mas')
         return
 
     if not np.all(regions['orientat'] == 0):
