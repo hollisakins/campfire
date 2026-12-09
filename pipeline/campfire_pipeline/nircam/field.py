@@ -1045,12 +1045,13 @@ class Field:
             (crpix, crval, shape, rotation). ``crpix`` is 0-indexed; all
             other values match the tile config directly.
         """
-        if tile_name not in self.tiles:
+        tile = self._tile(tile_name)
+        forced = self.tile_pixel_scale(tile_name)
+        if forced is not None and pixel_scale != forced:
             raise ValueError(
-                f"Tile '{tile_name}' not found for field '{self.name}'. "
-                f"Available: {list(self.tiles.keys())}"
+                f"Tile '{tile_name}' is a Roman sky cell: its grid is "
+                f"{forced}, not {pixel_scale} (see tile_pixel_scale)."
             )
-        tile = self.tiles[tile_name]
 
         m = _PIXEL_SCALE_RE.match(pixel_scale)
         if not m:
@@ -1078,6 +1079,31 @@ class Field:
         rotation = tile.get('rotation', 0)
         crval = list(tile.get('tangent_point', list(self.tangent_point)))
         return crpix, crval, shape, rotation
+
+    def _tile(self, tile_name):
+        """The tile table of *tile_name*: the field's own, or else, for a
+        name like ``149p03x33y40``, that Roman sky cell
+        (``imaging/skycells.py``). Sky cells are not added to ``tiles``, so
+        they are drizzled only when named."""
+        if tile_name in self.tiles:
+            return self.tiles[tile_name]
+        from campfire_pipeline.imaging import skycells
+        if skycells.is_skycell(tile_name):
+            return skycells.skycell_tile(tile_name)
+        raise ValueError(
+            f"Tile '{tile_name}' not found for field '{self.name}'. "
+            f"Available: {list(self.tiles.keys())}, or a Roman sky cell "
+            f"(e.g. 149p03x33y40)"
+        )
+
+    def tile_pixel_scale(self, tile_name):
+        """The pixel scale *tile_name* must be drizzled at whatever the
+        instrument's ``pixel_scale`` (``'55mas'`` for a Roman sky cell), or
+        ``None`` for a tile of the field."""
+        if tile_name in self.tiles:
+            return None
+        from campfire_pipeline.imaging import skycells
+        return skycells.PIXEL_SCALE if skycells.is_skycell(tile_name) else None
 
     def _reference_pixel_scale(self, tile_name, tile):
         """Return ``(scale_mas, section_dict)`` for the first WCS subsection."""
@@ -1148,12 +1174,7 @@ class Field:
             List of [RA, Dec] corners (4 entries, FITS pixel order:
             (1,1), (nx,1), (nx,ny), (1,ny)).
         """
-        if tile_name not in self.tiles:
-            raise ValueError(
-                f"Tile '{tile_name}' not found for field '{self.name}'. "
-                f"Available: {list(self.tiles.keys())}"
-            )
-        tile = self.tiles[tile_name]
+        tile = self._tile(tile_name)
         if 'corners' in tile:
             return tile['corners']
         return self._compute_corners_from_wcs(tile_name, tile)

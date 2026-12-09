@@ -196,13 +196,17 @@ Operations Center calibrates. A field's Roman filters go in
 `[<field>.romanwfi]` of `fields.toml`; settings are `[romanwfi.*]`.
 
 ```bash
-# Level 2 files that overlap the field's tiles, from a public S3 bucket
+# Level 2 files of a program, from MAST's Roman mission search; --target keeps
+# the detectors that touch a Roman sky cell, or a cone ("RA Dec" and --radius)
 # → $CAMPFIRE_ROOT/raw/romanwfi/{PID}/{filter}/*_cal.asdf
-cfpipe romanwfi fetch --field <field> --prefix roman/nexus/soc_simulations/r00342/l2/ --dry-run
-cfpipe romanwfi fetch --field <field> --prefix roman/nexus/soc_simulations/r00342/l2/
+cfpipe download --instrument romanwfi --program 1049 --filters f158 \
+    --target 149p03x33y40 --dry-run
 
 # Full reduction (align runs only for a field that enables it)
 cfpipe romanwfi run --field <field> --all --processes 3
+
+# A Roman sky cell is a tile of any field (always 55 mas), for any instrument
+cfpipe romanwfi combine --field <field> --tiles 149p03x33y40
 
 # One phase, or one step
 cfpipe romanwfi process --field <field> --filters f087 --processes 3

@@ -1,7 +1,7 @@
 """
-Roman WFI imaging CLI.
+Roman WFI imaging CLI. Level 2 files are downloaded by
+``cfpipe download --instrument romanwfi`` (``roman/download.py``).
 
-    cfpipe romanwfi fetch      # download a field's Level 2 files from S3
     cfpipe romanwfi process    # per-exposure phase (ingest -> bkg -> preview)
     cfpipe romanwfi align      # align phase (fields with [<field>.romanwfi.align].enabled)
     cfpipe romanwfi combine    # ensemble phase (apply_mask -> resample)
@@ -63,33 +63,6 @@ def _filters(filters, field_obj):
 @click.version_option(package_name='campfire-pipeline')
 def main():
     """CAMPFIRE Roman WFI imaging reduction pipeline."""
-
-
-@main.command()
-@common_options
-@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
-              help='Filters to fetch (default: all from field).')
-@click.option('--prefix', required=True,
-              help='Key prefix in the bucket, e.g. '
-                   'roman/nexus/soc_simulations/r00342/')
-@click.option('--bucket', default='stpubdata', show_default=True,
-              help='Public S3 bucket.')
-@click.option('--dry-run', is_flag=True, help='List what would be downloaded.')
-@click.option('-p', '--processes', default=4, show_default=True,
-              help='Parallel downloads.')
-def fetch(config, field, filters, prefix, bucket, dry_run, processes):
-    """Download the field's Level 2 files (*_cal.asdf) from S3.
-
-    Selects the files the field's globs name, in the field's filters, whose
-    footprint overlaps one of its tiles, and puts them under
-    raw/romanwfi/<program>/<filter>/.
-    """
-    from campfire_pipeline.roman.fetch import fetch as _fetch
-
-    cfg, field_obj = _setup(config, field)
-    _fetch(field_obj, prefix, bucket=bucket,
-           filters=_filters(filters, field_obj), dry_run=dry_run,
-           n_threads=processes)
 
 
 @main.command()

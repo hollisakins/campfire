@@ -49,6 +49,7 @@ def setup(tmp_path, monkeypatch):
 
     field = types.SimpleNamespace(
         name='rxcj2211', tiles={'main': None},
+        tile_pixel_scale=lambda tile: None,
         filter_dir=lambda f, work=False: str(tmp_path),
         get_tile_corners=lambda t: [(0, 0), (0, 1), (1, 1), (1, 0)],
         get_tile_wcs=lambda t, pixel_scale: (None, None, None, 0),
@@ -121,6 +122,7 @@ def test_a_schema2_alias_manifest_names_its_own_files_and_epoch(setup):
         'f444w', ['/w/a_cal.fits', '/w/b_cal.fits'],
         types.SimpleNamespace(
             name='rxcj2211', tiles={'main': None},
+            tile_pixel_scale=lambda tile: None,
             epochs={'ep01': {'files': ['jw01*']}},
             filter_dir=lambda f, work=False: str(d),
             get_tile_corners=lambda t: [(0, 0), (0, 1), (1, 1), (1, 0)],

@@ -40,6 +40,8 @@ dependencies = [
     # first-party code imports them. Versions ride with the jwst pin.
     "crds",
     "asdf",
+    # Roman Level 2 files store their arrays as lz4-compressed ASDF blocks.
+    "lz4",
     "stdatamodels",
     # NIRCam drizzles with this library directly (and through stcal); 3.0.0 is the
     # version validated against 2.1 (bit-identical for the square kernel).

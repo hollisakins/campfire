@@ -148,14 +148,14 @@ def info(config_path):
 
 @main.command()
 @click.option('--program', type=int, required=True,
-              help='JWST program ID.')
-@click.option('--instrument', type=click.Choice(['nirspec', 'nircam', 'miri'],
-              case_sensitive=False), default='nirspec',
-              help='Instrument (default: nirspec).')
+              help='JWST or Roman program ID.')
+@click.option('--instrument', type=click.Choice(
+              ['nirspec', 'nircam', 'miri', 'romanwfi'], case_sensitive=False),
+              default='nirspec', help='Instrument (default: nirspec).')
 @click.option('--obs-id', 'obs_ids', type=int, multiple=True,
               help='JWST observation number(s); repeat for multiple (e.g. --obs-id 1 --obs-id 2).')
 @click.option('--filters', 'filters', multiple=True,
-              help='NIRCam, MIRI: restrict to these filters (repeat for multiple). Ignored for NIRSpec.')
+              help='NIRCam, MIRI, Roman WFI: restrict to these filters (repeat for multiple). Ignored for NIRSpec.')
 @click.option('--target', 'targets', multiple=True,
               help='Cone-search center: object name (e.g. "M1") or "RA Dec" in '
                    'decimal degrees (e.g. "150.1163 2.2070"). Repeat for multiple.')
@@ -184,13 +184,18 @@ def info(config_path):
                    'under load. --target always uses "search".')
 def download(program, instrument, obs_ids, filters, targets, radius, radius_units,
              exp_types, download_dir, dry_run, token, processes, backend):
-    """Download raw JWST data from MAST.
+    """Download raw JWST data, or Roman WFI Level 2 data, from MAST.
 
     NIRSpec layout: $CAMPFIRE_ROOT/raw/nirspec/{PID}/{filename}
     NIRCam layout:  $CAMPFIRE_ROOT/raw/nircam/{PID}/{filter}/{filename}
                     plus a manifest.ecsv per PID directory.
     MIRI layout:    $CAMPFIRE_ROOT/raw/miri/{PID}/{filter}/{filename}
                     plus a manifest.ecsv per PID directory.
+    Roman layout:   $CAMPFIRE_ROOT/raw/romanwfi/{PID}/{filter}/*_cal.asdf
+                    plus a manifest.ecsv per PID directory. Found through the
+                    Roman mission search; --target/--radius keep the detectors
+                    whose footprint touches the cone. --obs-id, --exp-type and
+                    --backend do not apply.
 
     Auxiliary metafiles (e.g. NIRSpec MSA metadata) are fetched first so
     reduction can begin while uncal files are still downloading.
@@ -202,6 +207,9 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
     )
 
     instrument_upper = instrument.upper()
+    if instrument_upper == 'ROMANWFI' and (obs_ids or exp_types):
+        raise click.BadParameter(
+            '--obs-id and --exp-type do not apply to Roman WFI.')
     try:
         exp_types = normalize_exp_types(exp_types, instrument_upper)
     except ValueError as e:
@@ -213,7 +221,7 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
 
     token = token or os.environ.get('MAST_API_TOKEN')
 
-    if filters and instrument_upper not in ('NIRCAM', 'MIRI'):
+    if filters and instrument_upper not in ('NIRCAM', 'MIRI', 'ROMANWFI'):
         click.echo("Warning: --filters is ignored for NIRSpec.")
         filters = ()
 
@@ -225,15 +233,35 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
     ]
     if radius is not None and not targets:
         raise click.BadParameter('--radius requires --target.')
+    radius_arcmin = None
     if radius is not None:
         if radius <= 0:
             raise click.BadParameter('--radius must be positive.')
         radius_arcmin = radius if radius_units_full == 'arcminutes' else radius / 60.0
-        if radius_arcmin > 30:
+        # the Roman cone is applied here, to the footprints, so has no cap
+        if radius_arcmin > 30 and instrument_upper != 'ROMANWFI':
             raise click.BadParameter(
                 f'--radius {radius} {radius_units_full} exceeds the MAST '
                 f'server-side cap of 30 arcminutes.'
             )
+
+    if instrument_upper == 'ROMANWFI':
+        from campfire_pipeline.roman.download import download_roman_data
+        try:
+            download_roman_data(
+                program, download_dir,
+                filters=list(filters) if filters else None,
+                targets=list(targets) if targets else None,
+                radius_arcmin=radius_arcmin, dry_run=dry_run, token=token,
+                workers=processes,
+            )
+        except (requests.RequestException, RuntimeError) as e:
+            raise click.ClickException(f"Roman download failed: {e}")
+        except KeyboardInterrupt:
+            click.echo("\n\nInterrupted. Re-run to resume (existing files "
+                       "will be skipped).")
+            sys.exit(130)
+        return
 
     try:
         download_jwst_data(

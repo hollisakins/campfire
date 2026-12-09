@@ -676,7 +676,10 @@ def _download_one(file_info, token, pbar, pbar_lock):
     if uri.startswith("mast:"):
         url, params = MAST_DOWNLOAD_URL, {"uri": uri}
     else:
-        url, params = f"{BASE_URL}/retrieve_product", {"product_name": uri}
+        # A mission search's "<fileset>/<filename>" name, retrieved from that
+        # mission's endpoint (the JWST one unless the file names another).
+        url = file_info.get("_retrieve_url") or f"{BASE_URL}/retrieve_product"
+        params = {"product_name": uri}
 
     try:
         resp = requests.get(
