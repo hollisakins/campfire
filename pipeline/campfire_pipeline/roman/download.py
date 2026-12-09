@@ -11,7 +11,9 @@ selects detectors, not whole exposures. Only imaging is kept
 (``f<NNN>`` elements; the grism, prism and darks are not reduced).
 
 Files land in ``raw/romanwfi/<pid>/<filter>/``, the layout ``ingest`` reads,
-with a ``manifest.ecsv`` per program as for NIRCam and MIRI. They are
+with a ``manifest.ecsv`` per program as for NIRCam and MIRI. The selected
+detectors' files are listed through the mission's ``list_products`` in
+batches, checked so that none goes missing (``cal_products``), and
 retrieved from the mission's ``retrieve_product`` endpoint by the shared
 downloader, which skips files already on disk at the archive's size.
 """
@@ -24,7 +26,8 @@ from campfire_layout import Scope, raw_path
 from campfire_pipeline.roman.exposure import parse_l2_name
 
 MISSION = 'roman'
-RETRIEVE_URL = 'https://mast.stsci.edu/search/roman/api/v0.1/retrieve_product'
+SEARCH_URL = 'https://mast.stsci.edu/search/roman/api/v0.1'
+RETRIEVE_URL = f'{SEARCH_URL}/retrieve_product'
 # Generous: a program's search rows are one per detector per exposure plus
 # the Level 3 sky cells, and a full cap means rows were left out.
 QUERY_LIMIT = 50_000
@@ -174,29 +177,51 @@ def _float(row, col):
         return float('nan')
 
 
-def cal_products(filesets, client=None):
+def cal_products(filesets, token=None, workers=4, max_rounds=3):
     """The ``*_cal.asdf`` products of *filesets* (``select_filesets``'s
     output) as the shared downloader's dicts: ``filename``, ``uri``,
-    ``size``, plus ``filter`` and the fileset info for the manifest."""
-    from astropy.table import Table
+    ``size``, plus ``filter`` and the fileset info for the manifest.
 
-    if not filesets:
-        return []
-    client = client or _missions()
-    names = Table({'fileSetName': sorted(filesets)})
-    products = client.get_product_list(names)
-    out = []
-    for p in products:
-        filename = str(p['filename'])
-        if not filename.endswith('_cal.asdf'):
-            continue
-        fs = filesets.get(filename.removesuffix('_cal.asdf'))
-        if fs is None:
-            continue
-        out.append({'filename': filename, 'uri': str(p['uri']),
-                    'size': int(p['size']), 'filter': fs['filter'],
-                    '_fileset': fs, '_retrieve_url': RETRIEVE_URL})
-    return out
+    Product lists come from the mission's ``list_products`` in parallel
+    batches with retries (``list_products_batched``, as for JWST). MAST can
+    answer a batch with some of its file sets missing, so the answer is
+    checked per file set: those without a ``_cal.asdf`` are asked for again,
+    up to *max_rounds* times, and if any are still missing this raises
+    ``MastTransientError`` rather than download an incomplete selection."""
+    from campfire_pipeline.common.query import (
+        MastTransientError, list_products_batched,
+    )
+
+    out = {}
+    missing = sorted(filesets)
+    for _ in range(max_rounds):
+        if not missing:
+            break
+        products = list_products_batched(
+            [{'fileSetName': n} for n in missing], token=token,
+            workers=workers, base_url=SEARCH_URL)
+        for p in products:
+            filename = str(p['filename'])
+            if not filename.endswith('_cal.asdf'):
+                continue
+            fs = filesets.get(filename.removesuffix('_cal.asdf'))
+            if fs is None:
+                continue
+            out[filename] = {
+                'filename': filename, 'uri': str(p['uri']),
+                'size': int(p['size']), 'filter': fs['filter'],
+                '_fileset': fs, '_retrieve_url': RETRIEVE_URL}
+        missing = [n for n in missing if n + '_cal.asdf' not in out]
+        if missing:
+            print(f'  {len(missing)} file set(s) came back without a '
+                  '_cal.asdf; asking again')
+    if missing:
+        shown = ', '.join(missing[:5]) + (' ...' if len(missing) > 5 else '')
+        raise MastTransientError(
+            f'MAST listed no _cal.asdf for {len(missing)} of {len(filesets)} '
+            f'selected file sets after {max_rounds} rounds ({shown}). Re-run '
+            'the download, or wait and retry when MAST is less loaded.')
+    return [out[k] for k in sorted(out)]
 
 
 def _manifest_row(f):
@@ -239,7 +264,7 @@ def download_roman_data(program_id, download_dir, filters=None, targets=None,
     filesets = select_filesets(rows, filters, areas)
     print(f'{len(rows)} search rows, {len(filesets)} Level 2 imaging '
           'detector(s) selected')
-    files = cal_products(filesets, client=client)
+    files = cal_products(filesets, token=token, workers=workers)
     if not files:
         print('No Level 2 files found. Exiting.')
         return 0

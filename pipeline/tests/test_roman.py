@@ -850,16 +850,46 @@ class _FakeMissions:
         assert criteria['program'] == '342'
         return self.rows
 
-    def get_product_list(self, names):
-        from astropy.table import Table
-        self.asked_products = list(names['fileSetName'])
-        out = []
-        for n in self.asked_products:
-            for suffix in ('_cal.asdf', '_uncal.asdf', '_wcs.asdf'):
-                out.append((n + suffix, f'{n}/{n}{suffix}', 1000))
-        out.append(('roman_wfi_dark_0632.asdf', 'x/roman_wfi_dark_0632.asdf',
-                    5))
-        return Table(rows=out, names=('filename', 'uri', 'size'))
+    def query_products(self, monkeypatch, drop=()):
+        """Serve the mission's ``list_products`` for these rows; the file
+        sets in *drop* are left out of the first answer naming them."""
+        from campfire_pipeline.common import query
+        from campfire_pipeline.roman import download
+        self.asked_products = []
+        dropped = set()
+
+        class Response:
+            status_code = 200
+            headers = {}
+
+            def __init__(self, products):
+                self.products = products
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {'products': self.products}
+
+        def get(url, params=None, headers=None, timeout=None):
+            assert url == f'{download.SEARCH_URL}/list_products'
+            names = params['dataset_ids'].split(',')
+            self.asked_products.append(names)
+            out = []
+            for n in names:
+                if n in drop and n not in dropped:
+                    dropped.add(n)
+                    continue
+                for suffix in ('_cal.asdf', '_uncal.asdf', '_wcs.asdf'):
+                    out.append({'filename': n + suffix,
+                                'uri': f'{n}/{n}{suffix}', 'size': 1000})
+            out.append({'filename': 'roman_wfi_dark_0632.asdf',
+                        'uri': 'x/roman_wfi_dark_0632.asdf', 'size': 5})
+            return Response(out)
+
+        monkeypatch.setattr(query.requests, 'get', get)
+        monkeypatch.setattr(query.time, 'sleep', lambda *a, **k: None)
+        return self
 
 
 _ROWS = [
@@ -934,6 +964,7 @@ def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
         return 0
 
     monkeypatch.setattr(query, 'download_files', fake_download)
+    fake.query_products(monkeypatch)
     raw = tmp_path / 'raw'
     errors = download.download_roman_data(
         342, str(raw), filters=['f158'], targets=['150.1 2.2'],
@@ -952,6 +983,52 @@ def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
                                  targets=['150.1 2.2'], radius_arcmin=5,
                                  client=fake)
     assert fetched == []
+
+
+def _many(n):
+    return {f'{VISIT}_{i:04d}_wfi01_f158': {
+        'fileSetName': f'{VISIT}_{i:04d}_wfi01_f158', 'filter': 'f158'}
+        for i in range(1, n + 1)}
+
+
+def test_download_lists_products_in_batches(monkeypatch):
+    from campfire_pipeline.roman import download
+    fake = _FakeMissions(_ROWS).query_products(monkeypatch)
+    filesets = _many(60)
+    files = download.cal_products(filesets, workers=2)
+    assert [f['filename'] for f in files] == sorted(
+        n + '_cal.asdf' for n in filesets)
+    assert sorted(len(b) for b in fake.asked_products) == [10, 25, 25]
+
+
+def test_download_asks_again_for_file_sets_a_batch_left_out(monkeypatch):
+    from campfire_pipeline.roman import download
+    filesets = _many(30)
+    short = sorted(filesets)[3:7]
+    fake = _FakeMissions(_ROWS).query_products(monkeypatch, drop=short)
+    files = download.cal_products(filesets)
+    assert len(files) == 30
+    assert fake.asked_products[-1] == short
+
+
+def test_download_refuses_an_incomplete_product_list(monkeypatch):
+    from campfire_pipeline.common.query import MastTransientError
+    from campfire_pipeline.roman import download
+    filesets = _many(5)
+    gone = sorted(filesets)[2]
+    _FakeMissions(_ROWS).query_products(monkeypatch, drop=[gone])
+    # dropped from every answer: three rounds, then an error naming it
+    from campfire_pipeline.common import query
+    real_get = query.requests.get
+
+    def always_drop(url, params=None, **kw):
+        r = real_get(url, params=params, **kw)
+        r.products = [p for p in r.products
+                      if not p['filename'].startswith(gone)]
+        return r
+    monkeypatch.setattr(query.requests, 'get', always_drop)
+    with pytest.raises(MastTransientError, match=gone):
+        download.cal_products(filesets)
 
 
 # --- sky cells as tiles --------------------------------------------------------

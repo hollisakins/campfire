@@ -255,8 +255,9 @@ def search_filesets(program_id, instrument="NIRSPEC", exp_type=None,
     return merged
 
 
-def _list_products_request(batch, headers, max_retries=5, timeout=120):
-    """GET /list_products for one batch with exponential backoff on 429/5xx,
+def _list_products_request(batch, headers, max_retries=5, timeout=120,
+                           base_url=BASE_URL):
+    """GET ``{base_url}/list_products`` for one batch with exponential backoff on 429/5xx,
     on transient network errors (Timeout, ConnectionError), and on an empty
     ``200`` response for a non-empty batch.
 
@@ -268,7 +269,7 @@ def _list_products_request(batch, headers, max_retries=5, timeout=120):
     for attempt in range(max_retries):
         try:
             resp = requests.get(
-                f"{BASE_URL}/list_products",
+                f"{base_url}/list_products",
                 params={"dataset_ids": ",".join(batch)},
                 headers=headers,
                 timeout=timeout,
@@ -316,8 +317,11 @@ def _list_products_request(batch, headers, max_retries=5, timeout=120):
 
 
 def list_products_batched(filesets, batch_size=25, token=None, workers=4,
-                          max_rounds=3):
+                          max_rounds=3, base_url=BASE_URL):
     """Retrieve product lists for filesets in parallel batches.
+
+    *base_url* is the mission's Search API (JWST by default; the Roman
+    download passes its own).
 
     Returns a flat list of all product dicts across all filesets. Batches
     are dispatched concurrently via a ThreadPoolExecutor; each request
@@ -362,7 +366,8 @@ def list_products_batched(filesets, batch_size=25, token=None, workers=4,
             with concurrent.futures.ThreadPoolExecutor(
                     max_workers=round_workers) as ex:
                 future_to_batch = {
-                    ex.submit(_list_products_request, b, headers): b
+                    ex.submit(_list_products_request, b, headers,
+                              base_url=base_url): b
                     for b in pending
                 }
                 try:
