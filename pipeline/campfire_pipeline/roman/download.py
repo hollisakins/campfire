@@ -54,13 +54,15 @@ def search(program_id, client=None):
     return rows if len(rows) else None
 
 
-def resolve_target(target, radius_deg):
+def resolve_target(target, radius_deg, skycell_version=2):
     """The area of one ``--target``: ``(ra0, dec0, shape)`` with *shape* a
     shapely geometry on the tangent plane at ``(ra0, dec0)``, in degrees.
 
-    A Roman sky cell name (``149p03x33y40``) is that cell; anything else is
-    a cone of *radius_deg* about ``"RA Dec"`` (degrees) or a resolvable
-    name."""
+    A Roman sky cell name (``149p03x33y40``) is that cell, read in sky map
+    ``skycell_version``: the same name is a different cell in versions 1 and
+    2, and archive coadds made before romancal 1.2.0 use version 1
+    (``imaging/skycells.py``). Anything else is a cone of *radius_deg* about
+    ``"RA Dec"`` (degrees) or a resolvable name."""
     from shapely.geometry import Point, Polygon
 
     from campfire_pipeline.imaging import skycells
@@ -68,7 +70,7 @@ def resolve_target(target, radius_deg):
         # Projected about its region's tangent point, the cell's own TAN
         # projection centre: averaging corner RAs fails across RA 0.
         ra0, dec0 = skycells.skycell_tile(target)['tangent_point']
-        corners = skycells.skycell_corners(target)
+        corners = skycells.skycell_corners(target, version=skycell_version)
         return ra0, dec0, Polygon(_project(corners, ra0, dec0))
     parts = str(target).replace(',', ' ').split()
     radec = None
@@ -216,10 +218,11 @@ def _manifest_row(f):
 
 def download_roman_data(program_id, download_dir, filters=None, targets=None,
                         radius_arcmin=None, dry_run=False, token=None,
-                        workers=4, client=None):
+                        workers=4, client=None, skycell_version=2):
     """Download a program's Level 2 imaging into
     ``{download_dir}/romanwfi/<pid>/<filter>/``. Returns the number of
-    files that failed."""
+    files that failed. A sky-cell target is read in sky map
+    ``skycell_version`` (:func:`resolve_target`)."""
     from campfire_pipeline.common.query import (
         _split_existing, _write_manifest, download_files, format_size,
     )
@@ -227,7 +230,8 @@ def download_roman_data(program_id, download_dir, filters=None, targets=None,
     client = client or _missions()
     pid = str(int(program_id))
     radius_deg = (radius_arcmin if radius_arcmin is not None else 3.0) / 60.0
-    areas = [resolve_target(t, radius_deg) for t in targets or ()]
+    areas = [resolve_target(t, radius_deg, skycell_version)
+             for t in targets or ()]
     rows = search(program_id, client=client)
     if rows is None:
         print(f'No Roman observations found for program {pid}.')

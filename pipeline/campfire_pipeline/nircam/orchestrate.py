@@ -1029,6 +1029,22 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
     sregions = _read_sregions(exposures)
     log(f"outlier: {len(pending_visits)} visits for {filtname}")
 
+    scope = cfg.get('scope', 'visit')
+    if scope == 'filter':
+        # One pass per program over every pending visit; it runs its own
+        # worker processes (steps/outlier.py:outlier_filter_campfire).
+        from campfire_pipeline.nircam.steps.outlier import (
+            outlier_filter_campfire)
+        outlier_filter_campfire(pending_visits, exposures, sregions, field,
+                                cfg, processes=n_processes,
+                                overwrite=overwrite, status=status)
+        for _, visit_files in pending_visits.items():
+            status.mark_all(visit_files, 'CFP_OUT')
+        return
+    if scope != 'visit':
+        raise ValueError(f"outlier: scope must be 'visit' or 'filter', not "
+                         f"{scope!r}")
+
     tasks = [(visit, visit_files)
              for visit, visit_files in sorted(pending_visits.items())]
     dispatch(outlier_step_campfire, tasks, n_processes=n_processes,

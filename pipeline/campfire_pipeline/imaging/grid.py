@@ -46,6 +46,10 @@ class TileGrid:
         w = WCS(naxis=2)
         w.wcs.crpix = [self.crpix[0] + 1.0, self.crpix[1] + 1.0]
         w.wcs.crval = [float(self.crval[0]), float(self.crval[1])]
+        # 180, as gwcs and the Roman sky map have it. astropy's default is the
+        # same except at a tangent point on the north pole, where it is 0 and
+        # turns the grid by 180 degrees (the sky cells of region 135p90).
+        w.wcs.lonpole = 180.0
         w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
         w.wcs.cunit = ['deg', 'deg']
         w.wcs.cd = np.array([[-scale * cos_t, scale * sin_t],

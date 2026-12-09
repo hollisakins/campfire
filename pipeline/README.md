@@ -202,6 +202,11 @@ Operations Center calibrates. A field's Roman filters go in
 cfpipe download --instrument romanwfi --program 1049 --filters f158 \
     --target 149p03x33y40 --dry-run
 
+# A cell name read off an archive coadd made before romancal 1.2.0 is in the
+# version 1 sky map, a different cell: say so (mosaics are always version 2)
+cfpipe download --instrument romanwfi --program 1028 \
+    --target 261p72x68y60 --skycell-version 1 --dry-run
+
 # Full reduction (align runs only for a field that enables it)
 cfpipe romanwfi run --field <field> --all --processes 3
 

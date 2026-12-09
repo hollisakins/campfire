@@ -249,6 +249,36 @@ published to PyPI when that PR merges.
   carries only the region table (`data/roman_skycells.json`, from
   `scripts/sync_roman_skycells.py`). `cfpipe download --instrument romanwfi
   --target <cell>` downloads the detectors that touch a cell.
+- **Sky-cell names in both versions of the Roman sky map.** CRDS
+  `roman_wfi_skycells_0001` and `_0002` share their projection regions but lay
+  a named cell out differently: version 1 swaps the cell's indices and puts
+  east to the right, so `261p72x68y60` is about 2 degrees from its version 2
+  namesake. MAST holds coadds of both (romancal before 1.2.0: version 1), so a
+  name read off an older coadd found no files. `cfpipe download --instrument
+  romanwfi --target <cell> --skycell-version 1` reads the name in version 1;
+  mosaics are still made on version 2 grids only. `sync_roman_skycells.py
+  --check` now compares centres and corners of every cell of 15 regions in
+  both maps (before, only the reference pixel).
+- **A grid whose tangent point is the north pole is no longer turned by 180
+  degrees.** astropy's default `LONPOLE` is 0 there (180 everywhere else);
+  tile grids and sky cells now set 180, as gwcs and the sky map do. Only the
+  sky cells of region `135p90` change.
+- **Roman's outlier pass drizzles each exposure once (`scope = "filter"`).**
+  The per-visit pass builds a grid for each group of a visit (one detector's
+  dithers) and drizzles onto it every exposure that can reach the group. A
+  Roman detector is larger than a sky cell, so every exposure near a cell
+  reached every group and was drizzled tens of times over (a 179-exposure
+  F158 cell: about 7,600 single drizzles, 2.5 h). The new pass drizzles each
+  exposure once onto a grid covering all of them, builds one median, and tests
+  every exposure against it, one pass per program, in `--processes` workers.
+  The flags stay whole-chip and in the shared work directory, so every tile
+  reuses them, and each visit keeps its manifest. On the COSMOS cell
+  149p03x33y40 (24 exposures): 1.5 min instead of 6, 96% of the per-visit
+  pass's flags found again; the rest are rims and near-threshold groups, as
+  many found only by the new pass. It is the Roman default; NIRCam and MIRI
+  keep the per-visit pass. `[romanwfi.outlier].scratch_dir` moves the
+  temporary files (default: the work directory). The changed setting marks
+  existing Roman outlier flags stale, so the next combine flags again.
 - **A pointing folded from visits either side of PA 0 gets the right angle.**
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);

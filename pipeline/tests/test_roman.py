@@ -447,6 +447,94 @@ def test_outlier_pass_flags_a_cosmic_ray_and_spares_the_star(tmp_path):
     assert not again[40, 61] and again[10, 10]
 
 
+
+@pytest.mark.parametrize('processes', [1, 2])
+def test_one_pass_flags_as_the_visit_pass_does(tmp_path, processes):
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.imaging.outlier import (flag_chips_once,
+                                                   flag_visit_chips)
+
+    paths = _dithered_chips(tmp_path, n=4)
+    with fits.open(paths[1], mode='update') as hdul:
+        hdul['SCI'].data[40:42, 60:63] += 3.0             # 150 sigma
+    planes = {}
+    for scope in ('visit', 'once'):
+        flags_dir = str(tmp_path / scope)
+        for p in paths:
+            flags.ensure(flags_dir, p)
+        chips = seam.open_chips(paths, flags_dir=flags_dir)
+        if scope == 'visit':
+            flag_visit_chips(chips, paths, flags_dir, snr=(5.0, 4.0),
+                             scale=(1.2, 0.7))
+        else:
+            # two of the four flagged: the other two are only compared with
+            counts = flag_chips_once(chips, paths[:2], flags_dir,
+                                     snr=(5.0, 4.0), scale=(1.2, 0.7),
+                                     processes=processes)
+            assert set(counts) == set(paths[:2])
+            assert not flags.has_step(flags_dir, paths[2], 'CFP_OUT')
+            assert not [n for n in os.listdir(flags_dir)
+                        if n.startswith('.outlier_')]     # scratch removed
+        planes[scope] = [flags.read_plane(flags_dir, p, 'OUT') != 0
+                         for p in paths[:2]]
+    hit = planes['once'][1]
+    assert hit[40:42, 60:63].all() and hit.sum() < 40
+    assert planes['once'][0].mean() < 2e-3
+    # the same grid here (one detector), so the same flags
+    for a, b in zip(planes['visit'], planes['once']):
+        assert np.array_equal(a, b)
+
+
+def test_filter_scope_flags_once_and_then_skips(tmp_path):
+    from campfire_pipeline.imaging import flags
+    from campfire_pipeline.nircam.steps.outlier import outlier_filter_campfire
+
+    (tmp_path / 'f158').mkdir()
+    paths = _dithered_chips(tmp_path / 'f158', n=4)
+    work, prod = tmp_path / 'work', tmp_path / 'prod'
+
+    class _Field:
+        name = 'f'
+
+        def filter_dir(self, filtname, work=False):
+            return str(tmp_path / ('work' if work else 'prod'))
+
+    prod.mkdir()
+    for p in paths:
+        flags.ensure(str(work), p)
+    chips = seam.open_chips(paths)
+    sregions = []
+    for c in chips:
+        ra, dec = c.pixel_to_world(np.array([0, 95, 95, 0.]), np.array([0, 0, 95, 95.]))
+        sregions.append('POLYGON ICRS ' + ' '.join(
+            f'{a} {d}' for a, d in zip(np.asarray(ra), np.asarray(dec))))
+    visits = {'v1': paths[:2], 'v2': paths[2:]}
+    cfg = {'scope': 'filter', 'snr': '5.0 4.0', 'scale': '1.2 0.7'}
+    outlier_filter_campfire(visits, paths, sregions, _Field(), cfg)
+    assert all(flags.has_step(str(work), p, 'CFP_OUT') for p in paths)
+    assert sorted(os.listdir(prod)) == ['outlier_v1_manifest.json',
+                                        'outlier_v2_manifest.json']
+    stamps = [flags.read_header(str(work), p)['CFP_OUT'] for p in paths]
+    outlier_filter_campfire(visits, paths, sregions, _Field(), cfg)  # up to date
+    assert [flags.read_header(str(work), p)['CFP_OUT'] for p in paths] == stamps
+
+
+def test_filter_scope_needs_chip_inputs(tmp_path):
+    from campfire_pipeline.nircam.steps.outlier import outlier_filter_campfire
+
+    class _Field:
+        name = 'f'
+
+        def filter_dir(self, filtname, work=False):
+            return str(tmp_path / ('work' if work else 'prod'))
+
+    files = [str(tmp_path / 'f444w' / 'jw01234001001_02101_00001_nrcalong_cal.fits')]
+    sreg = ['POLYGON ICRS 10 10 10.1 10 10.1 10.1 10 10.1']
+    with pytest.raises(ValueError, match='scope = "filter"'):
+        outlier_filter_campfire({'v1': files}, files, sreg, _Field(),
+                                {'scope': 'filter'}, overwrite=True)
+
+
 # --- readout pattern and the bkg step -----------------------------------------
 
 def _pattern_frame(n=512, seed=5):
@@ -892,6 +980,57 @@ def test_skycell_grid_follows_from_its_name():
     with pytest.raises(ValueError, match='no projection region'):
         skycells.skycell_tile('149p04x27y36')
     assert not skycells.is_skycell('A1')
+
+
+def test_the_two_sky_map_versions_name_different_cells():
+    from campfire_pipeline.imaging import skycells
+
+    # centres of 261p72x68y60 in the two CRDS maps' own cell tables
+    def centre(version):
+        w = skycells.skycell_wcs('261p72x68y60', version)
+        return np.asarray(w.all_pix2world([[2500.5, 2500.5]], 1)[0])
+    assert centre(2) == pytest.approx([256.5788753, 72.6168999], abs=1e-6)
+    assert centre(1) == pytest.approx([263.5425114, 73.2364173], abs=1e-6)
+    # version 1 is mirrored: east to the right
+    assert skycells.skycell_wcs('261p72x68y60', 1).wcs.cdelt[0] > 0
+    assert skycells.skycell_wcs('261p72x68y60', 2).wcs.cdelt[0] < 0
+    # tiles (mosaics) are version 2 only
+    v2 = skycells.skycell_wcs('261p72x68y60', 2)
+    assert skycells.skycell_tile('261p72x68y60')['55mas']['crpix'] == list(v2.wcs.crpix)
+    with pytest.raises(ValueError, match='version'):
+        skycells.skycell_corners(_CELL, version=3)
+
+
+def test_a_north_pole_grid_has_lonpole_180():
+    from campfire_pipeline.imaging import skycells
+    from campfire_pipeline.imaging.grid import TileGrid
+
+    # 135p90x25y51 in the version 2 map's cell table
+    corner = skycells.skycell_corners('135p90x25y51')[0]
+    assert corner == pytest.approx((226.0756311, 88.1288079), abs=1e-6)
+    grid = TileGrid(crval=(135.0, 90.0), crpix=(0.0, 0.0), shape=(10, 10),
+                    rotation=0.0, pixel_scale=0.055)
+    assert grid.wcs.wcs.lonpole == 180.0
+
+
+def test_download_reads_a_sky_cell_in_either_version():
+    from campfire_pipeline.roman import download
+    rows = _FakeMissions([
+        (f'{VISIT}_0001_wfi01_f158', 'F158', 193.0, _square(256.579, 72.617, 0.01), '-'),
+        (f'{VISIT}_0001_wfi02_f158', 'F158', 193.0, _square(263.543, 73.236, 0.01), '-'),
+    ]).rows
+    for version, keep in ((2, 'wfi01'), (1, 'wfi02')):
+        got = download.select_filesets(rows, None, [
+            download.resolve_target('261p72x68y60', 0.0, skycell_version=version)])
+        assert [k.split('_')[2] for k in got] == [keep]
+
+
+def test_skycell_version_is_for_roman_only():
+    from click.testing import CliRunner
+    from campfire_pipeline.cli import download
+    result = CliRunner().invoke(download, ['--program', '1234', '--instrument',
+                                           'nircam', '--skycell-version', '1'])
+    assert result.exit_code != 0 and 'Roman WFI' in result.output
 
 
 def test_a_sky_cell_is_a_tile_of_any_field_and_always_55mas(fields_file):

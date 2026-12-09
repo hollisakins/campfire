@@ -940,11 +940,19 @@
         detector_shift = "none"
 
 [romanwfi.outlier]
-    # The chip pass (imaging/outlier.py), per visit, in groups of chips that
-    # lie on top of each other. snr and scale are the two-pass thresholds of
-    # the stcal test. The ramp fit of the Level 2 file has already removed
-    # most cosmic rays; what is left is what it missed and what moves between
-    # dithers.
+    # The chip pass (imaging/outlier.py). snr and scale are the two-pass
+    # thresholds of the stcal test. The ramp fit of the Level 2 file has
+    # already removed most cosmic rays; what is left is what it missed and
+    # what moves between dithers.
+    # scope = "filter": one pass per program over every pending visit, each
+    # exposure drizzled once (flag_chips_once). "visit" is NIRCam's pass, per
+    # visit in groups of chips; a Roman detector is larger than a sky cell,
+    # so there every chip is drizzled again for every group.
+    scope = "filter"
+    # Where the single drizzles and the median's arrays go while a pass runs
+    # (default: the filter's work directory). A full-field pass needs about
+    # 70 MB per exposure plus 14 bytes per grid pixel at the native scale.
+    scratch_dir = ""
     good_bits = "~DO_NOT_USE"
     pixfrac = 1.0
     kernel = "square"

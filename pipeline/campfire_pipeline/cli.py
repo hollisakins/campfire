@@ -159,6 +159,12 @@ def info(config_path):
 @click.option('--target', 'targets', multiple=True,
               help='Cone-search center: object name (e.g. "M1") or "RA Dec" in '
                    'decimal degrees (e.g. "150.1163 2.2070"). Repeat for multiple.')
+@click.option('--skycell-version', type=click.Choice(['1', '2']), default='2',
+              show_default=True,
+              help='Roman: the sky map version a sky-cell --target is read in. '
+                   'The same name is a different cell in the two; archive '
+                   'coadds made before romancal 1.2.0 use version 1. Mosaics '
+                   'are always made on version 2.')
 @click.option('--radius', type=float, default=None,
               help='Cone-search radius (default: 3 arcmin server-side; max: 30 arcmin). '
                    'Requires --target.')
@@ -182,8 +188,9 @@ def info(config_path):
                    'in one request; "search" uses the JWST Search API '
                    '(/search + /list_products), which can take very long '
                    'under load. --target always uses "search".')
-def download(program, instrument, obs_ids, filters, targets, radius, radius_units,
-             exp_types, download_dir, dry_run, token, processes, backend):
+def download(program, instrument, obs_ids, filters, targets, skycell_version,
+             radius, radius_units, exp_types, download_dir, dry_run, token,
+             processes, backend):
     """Download raw JWST data, or Roman WFI Level 2 data, from MAST.
 
     NIRSpec layout: $CAMPFIRE_ROOT/raw/nirspec/{PID}/{filename}
@@ -194,8 +201,9 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
     Roman layout:   $CAMPFIRE_ROOT/raw/romanwfi/{PID}/{filter}/*_cal.asdf
                     plus a manifest.ecsv per PID directory. Found through the
                     Roman mission search; --target/--radius keep the detectors
-                    whose footprint touches the cone. --obs-id, --exp-type and
-                    --backend do not apply.
+                    whose footprint touches the cone or sky cell
+                    (--skycell-version: which map names the cell). --obs-id,
+                    --exp-type and --backend do not apply.
 
     Auxiliary metafiles (e.g. NIRSpec MSA metadata) are fetched first so
     reduction can begin while uncal files are still downloading.
@@ -210,6 +218,9 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
     if instrument_upper == 'ROMANWFI' and (obs_ids or exp_types):
         raise click.BadParameter(
             '--obs-id and --exp-type do not apply to Roman WFI.')
+    if instrument_upper != 'ROMANWFI' and skycell_version != '2':
+        raise click.BadParameter(
+            '--skycell-version applies to Roman WFI sky-cell targets only.')
     try:
         exp_types = normalize_exp_types(exp_types, instrument_upper)
     except ValueError as e:
@@ -253,7 +264,7 @@ def download(program, instrument, obs_ids, filters, targets, radius, radius_unit
                 filters=list(filters) if filters else None,
                 targets=list(targets) if targets else None,
                 radius_arcmin=radius_arcmin, dry_run=dry_run, token=token,
-                workers=processes,
+                workers=processes, skycell_version=int(skycell_version),
             )
         except (requests.RequestException, RuntimeError) as e:
             raise click.ClickException(f"Roman download failed: {e}")
