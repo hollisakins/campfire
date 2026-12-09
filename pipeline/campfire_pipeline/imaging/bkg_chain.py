@@ -162,6 +162,10 @@ def run_chain(sci, err, dq, dq_fit, *, sb, sb_det, n_iter, remask,
             components_out['b2d'] += b2d
             components_out['det_struct'] = (
                 det_struct if detrend_on else np.zeros_like(resid))
+        # Free this round's full-frame temporaries before the next round
+        # allocates its own: held over, they doubled the step's peak memory.
+        fitmask = fitmask_1f = cond = ped = b2d = meas = vcol = h = step = None
+        src_only = grown = b2d_mask = None
 
     return {'resid': resid, 'correction': correction, 'srcmask': srcmask,
             'srcbits': srcbits, 'det_struct': det_struct}
