@@ -623,9 +623,13 @@ def flag_chips_once(chips, target_files, flags_dir, *, snr, scale,
     field: its arrays are memory-mapped files and the median is built block
     by block, so memory holds one block's stack and one chip. The single
     drizzles (each chip's footprint) and those arrays go to a private
-    directory under ``workdir`` (default: ``flags_dir``), removed at the end.
-    ``processes`` drizzles and tests chips in that many worker processes,
-    and builds the median on that many threads.
+    directory under ``workdir`` (default: ``flags_dir``), removed at the end:
+    about 70 MB per 4k x 4k exposure at the native scale, plus 14 bytes per
+    grid pixel for the arrays. ``processes`` drizzles and tests chips in that
+    many worker processes, and builds the median on that many threads. Each
+    chip's flags are written as soon as its test is done, with at most
+    ``2 * processes`` results waiting, so memory does not grow with the
+    number of chips.
     """
     chips = list(chips)
     keys = [c.key for c in chips]
@@ -656,18 +660,37 @@ def flag_chips_once(chips, target_files, flags_dir, *, snr, scale,
         kwargs = dict(snr=snr, scale=scale, min_contributors=min_contributors)
         median_path = os.path.join(tmp, 'median.npy')
         count_path = os.path.join(tmp, 'count.npy')
+        counts = {}
         pool = _pool(processes, len(targets))
         if pool is None:
-            results = [_test_chip(c, grid, out_shape, out['median'],
-                                  out['count'], **kwargs) for c in targets]
+            for c in targets:
+                mask, stats = _test_chip(c, grid, out_shape, out['median'],
+                                         out['count'], **kwargs)
+                counts[c.path] = _record(c, mask, stats, flags_dir, plot)
         else:
+            from concurrent.futures import FIRST_COMPLETED, wait
+
+            # a bounded window of tests in flight: each chip's mask is
+            # written and dropped as it arrives, not held to the end
+            todo = iter(targets)
+            running = {}
             with pool:
-                futures = [pool.submit(_test_chip_on_disk, c, grid, out_shape,
-                                       median_path, count_path, kwargs)
-                           for c in targets]
-                results = [f.result() for f in futures]
-        counts = {c.path: _record(c, mask, stats, flags_dir, plot)
-                  for c, (mask, stats) in zip(targets, results)}
+                while True:
+                    while len(running) < 2 * int(processes):
+                        c = next(todo, None)
+                        if c is None:
+                            break
+                        running[pool.submit(_test_chip_on_disk, c, grid,
+                                            out_shape, median_path,
+                                            count_path, kwargs)] = c
+                    if not running:
+                        break
+                    done, _ = wait(running, return_when=FIRST_COMPLETED)
+                    for f in done:
+                        c = running.pop(f)
+                        mask, stats = f.result()
+                        counts[c.path] = _record(c, mask, stats, flags_dir,
+                                                 plot)
         del out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
