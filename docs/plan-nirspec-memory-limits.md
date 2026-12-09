@@ -35,6 +35,7 @@ campaign (§4); the measurement harness is built and smoke-brung-up, no campaign
 | Oversized task | If one task of a step does not fit the budget: **warn and run serial**. |
 | `-mem` surface | Applies to the individual stage commands too, exactly like `-p`. |
 | Measurement strategy (2026-12-08) | **Sampled campaign, no full chains** (owner): stage1 = one file per size class; stage2a = one file per grating type; owner supplies full pre-computed stage1+stage2a products afterwards; stage2b/3 measured on a handful of objects per observation. See §4. |
+| Scale model & headroom (2026-12-09) | stage1.detector1's budget model is the **old-era OLS line** (peak ≈ 6.68 + 4.81·GiB, R² 0.978 on the 20 old-era points), used when the input size is known. The NIRSpec darks set the baseline (6.8 GB old programs vs 3.4 GB new), so new-era programs (ember, daje, spurs) are excluded from the fit and over-predicted by ~3.4 GiB = safe direction. Default margin 10% → **15%**. Static `per_task_mb` stays the fallback when the size is unknown. |
 
 ## 3. Steps to budget (every parallel dispatch site in the NIRSpec path)
 
@@ -49,6 +50,7 @@ Stable step IDs, used in profiles and in the log line each step prints:
 | `stage2a.resample` | `stage2.py:309` | `resample_single_exposure` (s2d) |
 | `stage2a.plots` | `stage2.py:318` | `plot_stage2a_results` per source |
 | `stage2a.stuck` | `stage2.py:331` | `detect_stuck_shutters` |
+| `stage2a.stamp` | `stage2.py:389` | `stamp_exp_group_single` (CFEXPGRP) per canonical — runs on every `run_stage2a` invocation |
 | `stage2b.bkgsub` | `stage2.py:471` | nodded bkgsub per bkg_group (`run_stage2b_single_slitlet`) |
 | `stage2b.stamp` | `stage2.py:481` | `stamp_exp_group_single` |
 | `stage2b.plots` | `stage2.py:494` | optional bkgsub plots |
@@ -145,9 +147,29 @@ Headlines: `stage1.detector1` peaks scale with the cube — 8.1 GB on 157–170 
 Two notes: `stage2a.stamp`/`stuck` have no spurs/aurora samples (those runs died at the
 plots step first) — accepted, both are program-independent baseline-weight steps; and
 `plots.py:368-369` crashes on sources with degenerate data (MAD == 0 empties the 10σ mask,
-`ZScaleInterval` raises) — 5 sources, out of scope for this work per owner. Run B awaits
-the owner's supplied products (scoped to `capers_egs_p1` + `aurora_gdn`, owner decision
-2026-12-08).
+`ZScaleInterval` raises) — 5 sources, out of scope for this work per owner.
+
+**Run B complete (2026-12-08, evening).** Owner delivered the full stage2a product trees for
+`capers_egs_p1` + `aurora_gdn` (real tree and both lab roots, verified identical: capers
+3,609 canonicals / 411 sources, aurora 1,605 / 51). Ingestion checks all pass: every
+canonical carries `CFP_CAL` + `SRCFLUX` and CRDS `jwst_1614.pmap`, **zero** carry `CFP_BKG`
+/ `CFP_S2D` (so stage2b actually ran, no false skips); gratings are capers PRISM/CLEAR
+and aurora G140M/G235M/G395M. Both roots' `observations.toml` restored to the full globs
+(narrowed Run A copies kept as `observations.runA.toml`). Harness gained the `--source-ids`
+pass-through, and its `--overwrite` no longer wipes the workspace (now matches `cli.py`:
+bypass per-product skip checks only — the old behavior would have deleted the stage2a inputs
+the combine pass reads).
+
+Owner approved 8 sources per observation (capers spread over 1/2/4/6 exposure groups and
+nrs1/nrs2/dual; aurora over file count, including one nrs2-only source; all 16 pre-screened
+clean for the `plots.py` MAD==0 crash). Ran in parallel, each pass1 (`stage2b,stage3`,
+default 2d) → pass2 (`stage3` 1d combine `--overwrite`): **759 task records, 6 steps, zero
+unmapped, zero failed.** Per-step peak MB (max/median): `stage2b.bkgsub` 343/297,
+`stage2b.plots` 302/240, `stage2b.stamp` 99/90, `stage3.spec3` 633/359, `stage3.optext`
+220/212, `stage3.combine` **698**/528 (fired on all 31 multi-group source×grating pairs).
+Every Run B step is light (≤ 0.7 GB) — the binding constraint for `-mem` stays
+`stage1.detector1` (27 GB). Results: `/home/ataylor/campfire-memory-lab/results/runB-results.{md,json}`
+(`summarize_run.py --campaign runB --file-pattern 'runB-*.jsonl'`; Run A records untouched).
 
 ### Phase 2 — Static profiles
 
@@ -160,20 +182,101 @@ the owner's supplied products (scoped to `capers_egs_p1` + `aurora_gdn`, owner d
 - Re-measure when `jwst==3.0.0` / `stcal==1.21.0` pins change (the profile metadata makes a
   stale file visible); no CI guard needed.
 
+**Phase 2 complete (2026-12-08).** `pipeline/scripts/build_memory_profiles.py` (stdlib-only,
+re-runnable) turns every `<lab>/*/results/*.jsonl` into `campfire_pipeline/data/memory_profiles.json`
+(package data, `data/*.json`; loads via the same `Path(__file__).parent/'data'` pattern as
+`template_grids.json`). 14 steps in plan order (added the omitted `stage2a.stamp`,
+`stage2.py:389`, to the §3 table), 3,459 ok tasks + 5 failed counted, per-task peaks reconcile
+exactly with the JSONL and `summarize_run.py`. Per step: `per_task_mb` (worst successful peak,
+rounded up — what `resolve` divides by), `base_mb` (min observed peak), stats, coverage, and an
+optional `scale` fit (only `stage1.detector1`: peak ≈ 5,963 + 4,815·GiB, R²=0.90, with the
+inversion caveat). Pins are one uniform block (jwst 3.0.0 / stcal 1.21.0 / crds 13.1.14 /
+`jwst_1614.pmap`); per-campaign git provenance rides in the campaign blocks. Deterministic
+(byte-identical rebuilds). Binding step stays `stage1.detector1` (27,574 MB/task). `not_measured`
+lists `detect-stuck.*` (same workers as stage2a) and `linefit.fit` (Run C, after the dispatch
+migration). Uncommitted on `memory-limits`.
+
+**Phase 2 revised (2026-12-09).** The builder era-filters the `stage1.detector1` scale fit to the
+old-era programs (owner ruling in Phase 1): the block now reads 6,838 + 4,929·GiB, R² 0.978, with
+`n_fit_points` (20), `fit_era`, `excluded_programs` and the readout caveat in its provenance;
+`per_task_mb` (27,574) and `base_mb` (5,187) still cover all 33 tasks in both eras. Rebuilds stay
+deterministic, and retest records are now tagged campaign `retest` (they had been folded into
+`runA` by the filename rule).
+
 ### Phase 3 — Resolution helper
 
 New `pipeline/campfire_pipeline/common/` module (name TBD, `memory.py`), zero-dependency:
 
 - Parse `-mem XG` (integer GB; also accept a bare integer as GB) → bytes.
-- Parse the margin: `N%` of budget or `NG` headroom — one option, both forms (§2). Proposed
-  default: 10% of budget; confirm at implementation.
+- Parse the margin: `N%` of budget or `NG` headroom — one option, both forms (§2). Default:
+  15% of budget (owner, 2026-12-09; originally proposed 10%).
 - `resolve(step, max_p, budget, margin)`:
   `effective = budget − margin`; `n = min(max_p, max(1, floor(effective / per_task)))`;
   if `per_task > effective`, warn once and return 1 (serial).
 - A small policy object (max `-p`, budget, margin, profiles) built once in the CLI and passed
   into stage functions as an optional kwarg; `None` policy keeps today's behavior exactly.
   `dispatch`'s signature is unchanged — resolution happens at the orchestration call sites,
-  which log the decision, e.g. `stage2a.spec2: 6 workers (16G budget − 10% margin, ~2.4G/task)`.
+  which log the decision, e.g. `stage2a.spec2: 6 workers (16G budget − 15% margin, ~2.4G/task)`.
+
+**Phase 3 complete (2026-12-09).** `campfire_pipeline/common/memory.py` (stdlib + `common.io`
+only): `parse_memory` — a bare number (int/float, or a string of one) is GB; a suffix with **no
+space** selects the unit (`G`/`g`→GB, `M`/`m`→MB, `T`/`t`→TB), all binary (1024-based) to match
+the MiB profiles, fractions allowed (`'1.5G'`), single-letter suffixes only (`'16M'`=MB,
+`'16MB'` rejected); non-positive/`inf`/non-number raise. `parse_margin` — `'N%'` of the budget
+(fractional, no space before the sign; `'0%'` valid) or a fixed headroom via `parse_memory`
+(`'2G'`/`'512M'`/`'2T'`/bare number = GB); `DEFAULT_MARGIN = '10%'` (owner-confirmed).
+`load_profiles` (cached package-data read; unreadable file → `{}` + warning, every step then
+honors `-p`), `resolve(step, max_p, budget, margin, profiles, warned)` per the formula above,
+`MemoryPolicy` (built once from `--processes`/`--memory`/`--memory-margin`; `workers(step)` logs
+the decision line and warns at most once per step per run via its `_warned` set), and
+`workers_for(step, n_processes, policy)` — the call-site seam, `None` policy → `n_processes`
+untouched.
+
+Owner decisions (2026-12-09): **(1)** only stage1/2a/2b/3 are memory-intensive and were
+measured; every other step is light-weight and, having no profile, **honors the full `-p`** (a
+warning keeps genuinely new unmeasured dispatch sites visible) — so `linefit.fit` (raw Pool
+until Run C) and any future unmeasured site just uses `-p`; **(2)** `detect-stuck.resample`/
+`.plots` **alias** to the stage2a profiles (same worker functions, per the §3 table);
+**(3)** the `-mem` parsing above. `pipeline/tests/test_memory.py`: 66 tests (parsing forms and
+rejections incl. numeric types and the no-space rule, resolve arithmetic + all edge cases,
+aliases, policy, seam, shipped-profile shape, detector1 binding). No existing code touched —
+threading and call-site resolution are Phase 4.
+
+**Phase 3 revised (2026-12-09).** `DEFAULT_MARGIN` 10% → 15%. `resolve`, `MemoryPolicy.workers` and
+`workers_for` take an optional `input_bytes` — the largest input a dispatch's tasks will see (a
+batch can mix sizes; the count must cover the worst task in it) — and when the step's profile
+carries a `scale` block the per-task estimate becomes the size fit `intercept_mb +
+slope_mb_per_gib · GiB`, logged as `(size fit)`; without a size the static `per_task_mb` backstops
+exactly as before. At 64G with `-p 128` and the 15% margin: 7 workers for PRISM-class uncals, 2
+for the 3.967 GiB config, 2 when the size is unknown. 71 tests (parsing, resolve, size-fit basis,
+aliases, policy, seam, shipped-profile invariants incl. the era-filtered scale block).
+
+**Stage1 retest complete (2026-12-09).** Owner-directed re-measurement of `stage1.detector1`
+over a 23-uncal sample (Run A's 10 files as replicates + new size classes from ember/daje/
+bluejay + mode variants), run through `measure_nirspec_memory.py` in size-sorted concurrent
+waves under a 180 GiB budget (`/home/ataylor/campfire-memory-lab/stage1-retest/`, one
+observation entry per uncal so wave concurrency is exact; measured wave sums 7.9/73.3/112.0/
+53.8 GiB, zero failures, 51 min). Merged with Run A: 33 points. Findings: replicates reproduce
+Run A to ±0.05 GiB; the 3.967 GiB G235M-RAPID config reproduces at 26.92/26.93 GiB on both
+detectors (the +13.5% "outlier" is config-real); the 8 GiB pinned baseline is not a floor
+(0.18–0.46 GiB uncals peak at 5.1–5.8 GiB); peaks at near-identical sizes differ by 3+ GiB on
+grating/mode alone (0.952 G235M 7.54 vs 0.977 G140M 10.96), so no size-only model is safe and
+the pinned-8-GiB refit is worse than the shipped OLS (RMS 2.68 vs 1.83 GiB, max +4.10). Profiles
+rebuilt from all three runs: `per_task_mb` unchanged (27574), `base_mb` 5187. Results:
+`<lab>/stage1-retest/results-retest.{md,json}`, plots `<lab>/results/stage1-detector1-scaling-retest.png`
+and the era decision view `<lab>/results/stage1-detector1-decision-era.png` (the era view is
+committed for review as `docs/stage1-detector1-scaling-era.png`).
+
+**Owner ruling (2026-12-09), after inspecting the dark reference files.** The stage1 baseline is set
+by the NIRSpec darks — 6.8 GB on older programs vs 3.4 GB on newer — which splits detector1 peaks
+into two tracks ~3.4 GiB apart (old era: aurora, bluejay, uncover, capers; new era: ember, daje,
+spurs; the gap shows at matched size and grating, e.g. G140M ~1.2 GiB: aurora 11.8 vs daje 8.45).
+Adopted: the **old-era OLS line** (peak ≈ 6.68 + 4.81·GiB, R² 0.978 on the 20 old-era points, RMS
+0.95 GiB) as the stage1 budget model when the input size is known — new-era programs excluded from
+the fit, over-predicted by ~3.4 GiB = safe direction — with the default margin raised 10% → **15%**
+as headroom (the raw line's one positive residual, +1.15 GiB at 3.967 GiB RAPID, sits inside it).
+Static `per_task_mb` stays the fallback when the size is unknown. The earlier "size-only models
+unsafe" finding stands for a mixed-era sample; the era split is what makes the old-era line tight.
 
 ### Phase 4 — CLI plumbing
 
@@ -183,6 +286,26 @@ New `pipeline/campfire_pipeline/common/` module (name TBD, `memory.py`), zero-de
 - `run` builds the policy and threads it to every stage; the two Pool/serial exceptions are
   normalized as in §3 (linefit onto `dispatch`; zfit untouched).
 - Without `-mem`, behavior is byte-identical to today (parity is a test, §5).
+
+**Phase 4 complete (2026-12-09).** `--memory/-mem` and `--memory-margin` land on `run`,
+`stage1/2a/2b/3`, `zfit`, `linefit` and `detect-stuck` (the last two carry their own `-p`, so the
+options are added explicitly; the help text is one shared constant). A single `_memory_policy()`
+helper builds one `MemoryPolicy` per command — `None` without the flag — and `run` builds it once
+per invocation, threading `memory_policy=` into `run_stage1/2a/2b/3`, `detect_stuck_shutters` and
+`run_linefit`; every dispatch site in the §3 table resolves through `workers_for`. Only
+`stage1.detector1` passes `input_bytes` (the batch's largest uncal, since a batch mixes sizes and
+the count must cover the worst task in it), which is the only step with a scale fit; the rest keep
+`per_task_mb`. linefit's raw Pool consumes the resolved count, so the budget binds without the
+dispatch migration (owner choice (b), 2026-12-09): the resolver now honors `-p` *silently* for
+steps the shipped profiles document in their `not_measured` block (today only `linefit.fit`, until
+Run C measures it), while genuinely new unmeasured sites still warn; the decision line reads
+`no profile: honors -p`. `zfit` accepts the flags, stays serial, and announces its inertness once.
+New `pipeline/tests/test_cli_memory.py` (16 tests): option surface on all eight commands, policy
+threading and `None`-parity for `run`/`stage1`/`linefit`/`zfit`, an end-to-end budget at a real
+dispatch site (detect-stuck: `-p 4 -mem 512M` → 1 worker), and the documented-unmeasured silence.
+Full suite: the same 26 pre-existing environment-only failures as before this phase (photutils
+3.0.0 drift in the imaging-bkg code, unrelated), +16 passing. README usage lines, the manual
+tight-budget validation run and the CHANGELOG entry remain Phase 5 / PR time.
 
 ### Phase 5 — Tests, validation, docs
 
@@ -194,6 +317,27 @@ New `pipeline/campfire_pipeline/common/` module (name TBD, `memory.py`), zero-de
 - `pipeline/CHANGELOG.md` entry under Unreleased — Infrastructure (PATCH): worker-count
   selection only, no scientific output change (confirmed by the parity check).
 - `pipeline/README.md`: usage lines for `-mem`.
+
+**Phase 5 complete (2026-12-09).** Manual validation on a real observation: fresh lab root
+`mem-validate` — capers_egs_p1 narrowed to the Run A sample's two uncals (both 0.159 GiB PRISM,
+~8.0 GiB measured peak each), raw symlinked read-only, CRDS cache shared with the capers root —
+run as `cfpipe nirspec stage1 -p 4 --overwrite` under four regimes:
+
+| flags | `stage1.detector1` | `stage1.bkgsub` | exercises |
+|---|---|---|---|
+| (none) | no policy lines; dispatches across 4 | 4 | parity: today's behavior exactly |
+| `-mem 20G` | `2 workers (20G budget - 15% margin, ~7.4G/task (size fit))` | 4 (`~1.3G/task`) | size-fit reduction |
+| `-mem 3G` | warn `task peak ~7.4G does not fit the effective budget (2.6G = budget - margin); running serial`, then 1 worker | 1 | oversized-task serial |
+| `-mem 64G` | 4 workers (fit allows 7; `-p` caps) | 4 | `-p` ceiling |
+
+All four passes completed: bkgsub's diagnostics (bkg.pdf) carry the rate files' timestamps on
+every pass (owner-confirmed); two logs lack forkserver-worker stdout under conda's buffered
+pipe but carry their decision and dispatch lines, and a fifth pass rerun for exit codes was
+cancelled on owner's instruction once the products proved completion. README gained the usage
+line and a `-mem` paragraph; CHANGELOG carries the Infrastructure entry under Unreleased.
+Test coverage: 71 resolver tests + 16 CLI wiring/parity tests; the full suite's delta is +16
+passes over the 26 pre-existing environment-only failures (photutils 3.0.0 drift, unrelated).
+Nothing outstanding on `memory-limits`: the PR can open on instruction.
 
 ## 5. Order of work
 
@@ -220,8 +364,10 @@ Steps 4–8 are implementation and can start before Run B lands; 1–3 produce t
   (must match the measurement config, or the gating cards disagree — owner to confirm).
 - Whether the parent's growing RSS (stage2a result accumulation) approaches the budget on
   large observations; if so the accounting needs a parent term beyond the measured baseline.
-- The margin default (proposed 10%) and whether `-mem` should also accept MB for tight
-  budgets — implementation detail, owner's call.
+- The margin default — resolved 2026-12-09: 15% (was proposed 10%), and `-mem`/margin accept MB
+  and TB suffixes for tight budgets. What stays open: whether the old-era size line holds outside
+  its measured 0.147–3.967 GiB range (extrapolation is unbounded by design), and whether a
+  third era of darks ever appears — the static fallback covers unknown *sizes*, not unknown eras.
 
 ## 7. Future work (not this upgrade)
 

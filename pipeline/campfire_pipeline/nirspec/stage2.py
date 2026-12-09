@@ -210,7 +210,7 @@ def _prefetch_crds_references(rate_files):
 
 def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
                 n_processes=1, plot=True, data_dir=None, products_dir=None,
-                _skip_stuck_detection=False, cfg=None):
+                _skip_stuck_detection=False, cfg=None, memory_policy=None):
     """Orchestrate stage 2a: WCS assignment + unit fixing + optional resampling/plotting.
 
     Parameters
@@ -226,8 +226,12 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
     cfg : dict, optional
         Top-level config dict (used for mask auto-apply staleness check). If
         None, loaded on demand only if manual masks are defined.
+    memory_policy : MemoryPolicy, optional
+        Resolves the worker count per step against the memory budget; None
+        keeps n_processes everywhere.
     """
     from campfire_pipeline.common.parallel import dispatch
+    from campfire_pipeline.common.memory import workers_for
     from campfire_pipeline.nirspec.plots import plot_stage2a_results
 
     log(f"Stage 2a config for {obs.name}: {stage_config}")
@@ -287,7 +291,7 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
     results = dispatch(
         run_stage2a_single_rate,
         obs.rate_files,
-        n_processes=n_processes,
+        n_processes=workers_for('stage2a.spec2', n_processes, memory_policy),
         retry=True,
         obs=obs,
         **kwargs,
@@ -300,14 +304,18 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
     files = obs.discover_files(ext='canonical', source_ids=source_ids_processed)
     files = Observation.group_files(files)
 
-    dispatch(fix_units, list(files), n_processes=n_processes)
+    dispatch(fix_units, list(files),
+             n_processes=workers_for('stage2a.fix_units', n_processes,
+                                     memory_policy))
 
     # Resample to s2d if plotting or stuck shutter detection needs it
     detect_enabled = (stage_config.get('detect_stuck_shutters', False)
                       and not _skip_stuck_detection)
     if plot or detect_enabled:
-        dispatch(resample_single_exposure, list(files), n_processes=n_processes,
-                overwrite=overwrite)
+        dispatch(resample_single_exposure, list(files),
+                 n_processes=workers_for('stage2a.resample', n_processes,
+                                         memory_policy),
+                 overwrite=overwrite)
 
     if plot:
         stuck_dict = _stuck_table_to_dict(obs.stuck_closed_shutters)
@@ -315,7 +323,9 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
         # grating/filter selection) have no canonical file: nothing to plot.
         plot_inputs = [files[files['source_id'] == sid] for sid in source_ids_processed]
         plot_inputs = [f for f in plot_inputs if len(f) > 0]
-        dispatch(plot_stage2a_results, plot_inputs, n_processes=n_processes,
+        dispatch(plot_stage2a_results, plot_inputs,
+                 n_processes=workers_for('stage2a.plots', n_processes,
+                                         memory_policy),
                  stuck_shutters=stuck_dict)
 
     # --- Stuck shutter auto-detection ---
@@ -329,7 +339,8 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
         import toml as _toml
 
         detected = detect_stuck_shutters(obs, files, stage_config,
-                                        n_processes=n_processes)
+                                        n_processes=n_processes,
+                                        memory_policy=memory_policy)
 
         if detected:
             # Merge with existing TOML entries, preserving each entry's
@@ -374,6 +385,7 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
                 data_dir=data_dir,
                 products_dir=products_dir,
                 _skip_stuck_detection=True,
+                memory_policy=memory_policy,
             )
 
             # The re-run can drop canonicals (a source whose detected stuck
@@ -386,11 +398,14 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
     # header (§4.2) so deploy populates the nods grid with the exact grouping. Runs
     # on every run_stage2a invocation (incl. the stuck-shutter re-run above, which
     # regenerates its canonicals), so all files end up stamped.
-    dispatch(stamp_exp_group_single, list(files), n_processes=n_processes)
+    dispatch(stamp_exp_group_single, list(files),
+             n_processes=workers_for('stage2a.stamp', n_processes,
+                                     memory_policy))
 
 
 def run_stage2b(obs, stage_config, source_ids='all', overwrite=False,
-                n_processes=1, data_dir=None, products_dir=None):
+                n_processes=1, data_dir=None, products_dir=None,
+                memory_policy=None):
     """Orchestrate stage 2b: nodded background subtraction.
 
     Parameters
@@ -403,8 +418,12 @@ def run_stage2b(obs, stage_config, source_ids='all', overwrite=False,
     n_processes : int
     data_dir, products_dir : str
         Used for workspace setup if not already done.
+    memory_policy : MemoryPolicy, optional
+        Resolves the worker count per step against the memory budget; None
+        keeps n_processes everywhere.
     """
     from campfire_pipeline.common.parallel import dispatch
+    from campfire_pipeline.common.memory import workers_for
     from campfire_pipeline.nirspec.plots import plot_stage2a_results
 
     log(f"Stage 2b config for {obs.name}: {stage_config}")
@@ -471,14 +490,16 @@ def run_stage2b(obs, stage_config, source_ids='all', overwrite=False,
     dispatch(
         run_stage2b_single_slitlet,
         tasks,
-        n_processes=n_processes,
+        n_processes=workers_for('stage2b.bkgsub', n_processes, memory_policy),
         use_starmap=True,
         rectify=rectify,
     )
 
     # Re-stamp exp_group (CFEXPGRP) after bkgsub's canonical re-saves — this is the
     # final on-disk state deploy reads (§4.2). Idempotent with the stage2a stamp.
-    dispatch(stamp_exp_group_single, list(files), n_processes=n_processes)
+    dispatch(stamp_exp_group_single, list(files),
+             n_processes=workers_for('stage2b.stamp', n_processes,
+                                     memory_policy))
 
     # Optional: plot background-subtracted 2D cutouts
     if plot_bkgsub and rectify:
@@ -494,7 +515,8 @@ def run_stage2b(obs, stage_config, source_ids='all', overwrite=False,
             dispatch(
                 plot_stage2a_results,
                 plot_tasks,
-                n_processes=n_processes,
+                n_processes=workers_for('stage2b.plots', n_processes,
+                                        memory_policy),
                 use_starmap=True,
                 stuck_shutters=stuck_dict,
             )

@@ -25,7 +25,8 @@ def bkgsub_done(rate_file: str) -> bool:
         return bool(hdul[0].header.get('CFBKGSUB', False))
 
 
-def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None, products_dir=None):
+def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None, products_dir=None,
+               memory_policy=None):
     """Orchestrate stage 1: Detector1Pipeline + background subtraction.
 
     Parameters
@@ -35,13 +36,17 @@ def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None,
     stage_config : dict
         Merged stage1 configuration (from get_stage_config).
     n_processes : int
-        Number of parallel workers.
+        Number of parallel workers (ceiling; a memory policy can only lower it).
     overwrite : bool
         Overwrite existing products.
     data_dir, products_dir : str
         Used for workspace setup if not already done.
+    memory_policy : MemoryPolicy, optional
+        Resolves the worker count per step against the memory budget; None
+        keeps n_processes everywhere.
     """
     from campfire_pipeline.common.parallel import dispatch
+    from campfire_pipeline.common.memory import workers_for
 
     log(f"Stage 1 config for {obs.name}: {stage_config}")
 
@@ -70,7 +75,11 @@ def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None,
         flicker_n_sigma=stage_config.get('flicker_n_sigma', 1.5),
     )
 
-    # Phase 1: Run Detector1Pipeline on all uncal files
+    # Phase 1: Run Detector1Pipeline on all uncal files. The batch can mix
+    # uncal sizes, and a worker count must cover the worst task in it, so the
+    # size fit is priced against the largest uncal in the batch.
+    input_bytes = max((os.path.getsize(os.path.join(obs.workspace_dir, f))
+                       for f in uncals_to_process), default=None)
     if n_processes > 1 and uncals_to_process:
         _prefetch_detector1_references(
             [os.path.join(obs.workspace_dir, f) for f in uncals_to_process],
@@ -79,7 +88,8 @@ def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None,
     dispatch(
         run_stage1_single_uncal,
         uncals_to_process,
-        n_processes=n_processes,
+        n_processes=workers_for('stage1.detector1', n_processes, memory_policy,
+                                input_bytes=input_bytes),
         workspace_dir=obs.workspace_dir,
         **kwargs,
     )
@@ -110,7 +120,7 @@ def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None,
         dispatch(
             bkgsub_with_masks,
             rates_to_subtract,
-            n_processes=n_processes,
+            n_processes=workers_for('stage1.bkgsub', n_processes, memory_policy),
             manual_masks=obs.manual_masks,
             **bkg_kwargs,
         )
@@ -118,7 +128,7 @@ def run_stage1(obs, stage_config, n_processes=1, overwrite=False, data_dir=None,
         dispatch(
             subtract_background_from_rate_file,
             rates_to_subtract,
-            n_processes=n_processes,
+            n_processes=workers_for('stage1.bkgsub', n_processes, memory_policy),
             **bkg_kwargs,
         )
 

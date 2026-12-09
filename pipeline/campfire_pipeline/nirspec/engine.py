@@ -98,7 +98,8 @@ class ReductionEngine:
             n_processes=n_processes,
         )
 
-    def run_linefit(self, obs, source_ids=None, n_processes=1, overwrite=False, allow_auto=False):
+    def run_linefit(self, obs, source_ids=None, n_processes=1, overwrite=False, allow_auto=False,
+                    memory_policy=None):
         from campfire_pipeline.nirspec.linefit_stage import run_linefit
         return run_linefit(
             obs, self.config,
@@ -106,6 +107,7 @@ class ReductionEngine:
             overwrite=overwrite,
             n_processes=n_processes,
             allow_auto=allow_auto,
+            memory_policy=memory_policy,
         )
 
     def run_summarize(self, obs):

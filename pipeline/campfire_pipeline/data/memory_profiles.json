@@ -1,0 +1,610 @@
+{
+  "schema_version": 1,
+  "generated_by": "pipeline/scripts/build_memory_profiles.py",
+  "units": "MiB (1024-based; the kernel reports VmHWM in KiB)",
+  "how_to_read": {
+    "resolve": "n_workers = min(max_p, max(1, floor((budget - margin) / per_task_mb))); if per_task_mb exceeds the effective budget, warn and run the step serial",
+    "per_task_mb": "worst observed successful-task peak including the worker floor, rounded up; the number resolve() divides the effective budget by",
+    "base_mb": "minimum observed task peak for the step - the least memory any of its tasks occupied. For light steps that is essentially the ~82 MiB worker preload baseline; for heavy steps it is the lightest task, well above the baseline. Context for log lines, not budget arithmetic"
+  },
+  "measurement": {
+    "method": "measure_nirspec_memory.py runs each real stage task alone in a fresh forkserver worker (processes=1, maxtasksperchild=1) and records that worker's kernel-tracked peak RSS (VmHWM); one task per worker, so each peak belongs to exactly one task and includes the preload baseline as in production",
+    "campaigns": {
+      "retest": {
+        "files": [
+          "stage1-retest/rt01.jsonl",
+          "stage1-retest/rt02.jsonl",
+          "stage1-retest/rt03.jsonl",
+          "stage1-retest/rt04.jsonl",
+          "stage1-retest/rt05.jsonl",
+          "stage1-retest/rt06.jsonl",
+          "stage1-retest/rt07.jsonl",
+          "stage1-retest/rt08.jsonl",
+          "stage1-retest/rt09.jsonl",
+          "stage1-retest/rt10.jsonl",
+          "stage1-retest/rt11.jsonl",
+          "stage1-retest/rt12.jsonl",
+          "stage1-retest/rt13.jsonl",
+          "stage1-retest/rt14.jsonl",
+          "stage1-retest/rt15.jsonl",
+          "stage1-retest/rt16.jsonl",
+          "stage1-retest/rt17.jsonl",
+          "stage1-retest/rt18.jsonl",
+          "stage1-retest/rt19.jsonl",
+          "stage1-retest/rt20.jsonl",
+          "stage1-retest/rt21.jsonl",
+          "stage1-retest/rt22.jsonl",
+          "stage1-retest/rt23.jsonl"
+        ],
+        "stages": [
+          "stage1"
+        ],
+        "observations": [
+          "rt01",
+          "rt02",
+          "rt03",
+          "rt04",
+          "rt05",
+          "rt06",
+          "rt07",
+          "rt08",
+          "rt09",
+          "rt10",
+          "rt11",
+          "rt12",
+          "rt13",
+          "rt14",
+          "rt15",
+          "rt16",
+          "rt17",
+          "rt18",
+          "rt19",
+          "rt20",
+          "rt21",
+          "rt22",
+          "rt23"
+        ],
+        "window": [
+          "2026-12-09T15:21:07-0600",
+          "2026-12-09T16:12:16-0600"
+        ],
+        "reduction_versions": [
+          "1.0.6.dev33+gb65f8a4.d20261209"
+        ],
+        "git_heads": [
+          "b65f8a432c74a0933a4c5615c2bd357155a066c6"
+        ]
+      },
+      "runA": {
+        "files": [
+          "aurora_gdn/aurora_gdn.jsonl",
+          "capers_egs_p1/capers_egs_p1.jsonl",
+          "spurs_egs/spurs_egs.jsonl",
+          "uncover2/uncover2.jsonl"
+        ],
+        "stages": [
+          "stage1,stage2a"
+        ],
+        "observations": [
+          "aurora_gdn",
+          "capers_egs_p1",
+          "spurs_egs",
+          "uncover2"
+        ],
+        "window": [
+          "2026-12-08T14:31:09-0600",
+          "2026-12-08T15:50:37-0600"
+        ],
+        "reduction_versions": [
+          "1.0.6.dev32+g47450ca.d20261208",
+          "1.0.6.dev33+g933e157"
+        ],
+        "git_heads": [
+          "47450ca6e919ee8f94fe50a8897e11fa60eb826e",
+          "933e15749a939de10f366aad7172ebbb5688e693"
+        ]
+      },
+      "runB": {
+        "files": [
+          "aurora_gdn/runB-pass1.jsonl",
+          "aurora_gdn/runB-pass2.jsonl",
+          "capers_egs_p1/runB-pass1.jsonl",
+          "capers_egs_p1/runB-pass2.jsonl"
+        ],
+        "stages": [
+          "stage2b,stage3",
+          "stage3"
+        ],
+        "observations": [
+          "aurora_gdn",
+          "capers_egs_p1"
+        ],
+        "window": [
+          "2026-12-08T17:57:44-0600",
+          "2026-12-08T18:50:39-0600"
+        ],
+        "reduction_versions": [
+          "1.0.6.dev33+gb65f8a4.d20261208",
+          "1.0.6.dev33+gb65f8a4.d20261209"
+        ],
+        "git_heads": [
+          "b65f8a432c74a0933a4c5615c2bd357155a066c6"
+        ],
+        "note": "stage2b/stage3 measured on an owner-approved source sample (8 sources per observation), not the full source set; per-task peaks are unbiased by the sampling, coverage of rare source sizes is limited"
+      }
+    },
+    "pins": {
+      "campfire-pipeline": "1.0.6.dev1+g749a4a5d",
+      "campfire-layout": "0.1.0",
+      "jwst": "3.0.0",
+      "stcal": "1.21.0",
+      "crds": "13.1.14",
+      "numpy": "2.2.6",
+      "scipy": "1.17.1",
+      "astropy": "7.2.0",
+      "stdatamodels": "6.0.0",
+      "spectres": "2.2.2",
+      "numba": "0.65.0",
+      "crds_context": "jwst_1614.pmap"
+    },
+    "machine": {
+      "platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
+      "python": "3.12.13",
+      "cpu_count": 24
+    },
+    "caveats": [
+      "Peaks are the task worker's kernel-tracked VmHWM, measured on Linux with the production forkserver start method; the preload baseline (~82 MiB worker floor) is included in every peak, as in production.",
+      "Failed tasks are excluded from peaks and counted in n_failed. The five Run A stage2a.plots crashes are the known degenerate-data bug (ZScaleInterval on a fully masked source), out of scope per owner.",
+      "Measured on Linux only. macOS workers spawn and re-import per task, so their floor is higher than these numbers for light steps; the profiles are a Linux-validated starting point there, not a guarantee.",
+      "Re-measure and re-run this builder when the jwst/stcal/crds pins change; the pins block makes a stale file visible. No CI guard."
+    ]
+  },
+  "steps": {
+    "stage1.detector1": {
+      "per_task_mb": 27574,
+      "base_mb": 5187,
+      "peak_mb": {
+        "min": 5187.1,
+        "median": 9243.4,
+        "mean": 11153.5,
+        "max": 27573.4
+      },
+      "n_tasks": 33,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1",
+        "rt01",
+        "rt02",
+        "rt03",
+        "rt04",
+        "rt05",
+        "rt06",
+        "rt07",
+        "rt08",
+        "rt09",
+        "rt10",
+        "rt11",
+        "rt12",
+        "rt13",
+        "rt14",
+        "rt15",
+        "rt16",
+        "rt17",
+        "rt18",
+        "rt19",
+        "rt20",
+        "rt21",
+        "rt22",
+        "rt23",
+        "spurs_egs",
+        "uncover2"
+      ],
+      "campaigns": [
+        "retest",
+        "runA"
+      ],
+      "input": "one uncal file (Detector1Pipeline)",
+      "scale": {
+        "model": "peak_mb ~ intercept_mb + slope_mb_per_gib * input_gib",
+        "input": "uncal file",
+        "intercept_mb": 6837.9,
+        "slope_mb_per_gib": 4929.1,
+        "r2": 0.9785,
+        "n_fit_points": 20,
+        "fit_era": "old-era programs: aurora, bluejay, capers, uncover",
+        "excluded_programs": {
+          "ember": "7076",
+          "spurs": "9214",
+          "daje": "9645"
+        },
+        "input_gib_range": [
+          0.147,
+          3.967
+        ],
+        "points": [
+          [
+            0.1465,
+            8103.2
+          ],
+          [
+            0.1465,
+            8104.3
+          ],
+          [
+            0.1465,
+            8127.6
+          ],
+          [
+            0.1465,
+            8128.4
+          ],
+          [
+            0.1587,
+            8178.9
+          ],
+          [
+            0.1587,
+            8182.5
+          ],
+          [
+            0.1587,
+            8182.9
+          ],
+          [
+            0.1587,
+            8189.2
+          ],
+          [
+            0.2442,
+            8328.9
+          ],
+          [
+            0.4883,
+            9243.4
+          ],
+          [
+            0.9766,
+            11219.6
+          ],
+          [
+            1.2208,
+            12043.7
+          ],
+          [
+            1.2208,
+            12079.8
+          ],
+          [
+            1.2208,
+            12134.5
+          ],
+          [
+            2.0753,
+            15211.3
+          ],
+          [
+            2.0753,
+            15215.1
+          ],
+          [
+            2.0753,
+            15224.4
+          ],
+          [
+            3.9674,
+            27565.4
+          ],
+          [
+            3.9674,
+            27572.3
+          ],
+          [
+            3.9674,
+            27573.4
+          ]
+        ],
+        "note": "input-file size is a proxy for the cube: peaks also vary with cube geometry (a 0.59 GiB uncal peaked lower than a 0.15 GiB one), and readout pattern splits the old era (2.075 GiB RAPID sits 1.8 GiB below the line, 3.967 GiB RAPID 1.2 above). Adopted stage1 budget model when the input size is known (owner, 2026-12-09); per_task_mb stays the fallback when it is not."
+      }
+    },
+    "stage1.bkgsub": {
+      "per_task_mb": 1375,
+      "base_mb": 985,
+      "peak_mb": {
+        "min": 985.4,
+        "median": 1006.2,
+        "mean": 1074.5,
+        "max": 1374.3
+      },
+      "n_tasks": 33,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1",
+        "rt01",
+        "rt02",
+        "rt03",
+        "rt04",
+        "rt05",
+        "rt06",
+        "rt07",
+        "rt08",
+        "rt09",
+        "rt10",
+        "rt11",
+        "rt12",
+        "rt13",
+        "rt14",
+        "rt15",
+        "rt16",
+        "rt17",
+        "rt18",
+        "rt19",
+        "rt20",
+        "rt21",
+        "rt22",
+        "rt23",
+        "spurs_egs",
+        "uncover2"
+      ],
+      "campaigns": [
+        "retest",
+        "runA"
+      ],
+      "input": "one rate file (background subtraction)"
+    },
+    "stage2a.spec2": {
+      "per_task_mb": 2116,
+      "base_mb": 1760,
+      "peak_mb": {
+        "min": 1760.1,
+        "median": 1895.1,
+        "mean": 1914.3,
+        "max": 2115.9
+      },
+      "n_tasks": 14,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1",
+        "spurs_egs",
+        "uncover2"
+      ],
+      "campaigns": [
+        "runA"
+      ],
+      "input": "one rate file (Spec2Pipeline)"
+    },
+    "stage2a.fix_units": {
+      "per_task_mb": 89,
+      "base_mb": 85,
+      "peak_mb": {
+        "min": 85.2,
+        "median": 85.5,
+        "mean": 86.0,
+        "max": 88.7
+      },
+      "n_tasks": 689,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1",
+        "spurs_egs",
+        "uncover2"
+      ],
+      "campaigns": [
+        "runA"
+      ],
+      "input": "one canonical row (unit fix)"
+    },
+    "stage2a.resample": {
+      "per_task_mb": 272,
+      "base_mb": 241,
+      "peak_mb": {
+        "min": 241.8,
+        "median": 245.1,
+        "mean": 249.5,
+        "max": 271.7
+      },
+      "n_tasks": 689,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1",
+        "spurs_egs",
+        "uncover2"
+      ],
+      "campaigns": [
+        "runA"
+      ],
+      "input": "one canonical row (s2d resample)"
+    },
+    "stage2a.plots": {
+      "per_task_mb": 238,
+      "base_mb": 168,
+      "peak_mb": {
+        "min": 168.7,
+        "median": 169.5,
+        "mean": 180.2,
+        "max": 237.8
+      },
+      "n_tasks": 500,
+      "n_failed": 5,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1",
+        "spurs_egs",
+        "uncover2"
+      ],
+      "campaigns": [
+        "runA"
+      ],
+      "input": "one source (stage2a plots)"
+    },
+    "stage2a.stuck": {
+      "per_task_mb": 86,
+      "base_mb": 85,
+      "peak_mb": {
+        "min": 85.5,
+        "median": 85.5,
+        "mean": 85.6,
+        "max": 85.6
+      },
+      "n_tasks": 389,
+      "n_failed": 0,
+      "observations": [
+        "capers_egs_p1",
+        "uncover2"
+      ],
+      "campaigns": [
+        "runA"
+      ],
+      "input": "one source (stuck-shutter analysis)"
+    },
+    "stage2a.stamp": {
+      "per_task_mb": 88,
+      "base_mb": 86,
+      "peak_mb": {
+        "min": 87.0,
+        "median": 87.5,
+        "mean": 87.4,
+        "max": 87.7
+      },
+      "n_tasks": 399,
+      "n_failed": 0,
+      "observations": [
+        "capers_egs_p1",
+        "uncover2"
+      ],
+      "campaigns": [
+        "runA"
+      ],
+      "input": "one canonical row (CFEXPGRP exp-group stamping)"
+    },
+    "stage2b.bkgsub": {
+      "per_task_mb": 344,
+      "base_mb": 280,
+      "peak_mb": {
+        "min": 280.4,
+        "median": 296.8,
+        "mean": 303.5,
+        "max": 343.1
+      },
+      "n_tasks": 123,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1"
+      ],
+      "campaigns": [
+        "runB"
+      ],
+      "input": "one background-subtraction group (2-3 nod canonicals)"
+    },
+    "stage2b.stamp": {
+      "per_task_mb": 100,
+      "base_mb": 86,
+      "peak_mb": {
+        "min": 86.4,
+        "median": 90.3,
+        "mean": 91.2,
+        "max": 99.4
+      },
+      "n_tasks": 369,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1"
+      ],
+      "campaigns": [
+        "runB"
+      ],
+      "input": "one canonical row (CFEXPGRP exp-group stamping)"
+    },
+    "stage2b.plots": {
+      "per_task_mb": 302,
+      "base_mb": 193,
+      "peak_mb": {
+        "min": 193.3,
+        "median": 239.7,
+        "mean": 246.3,
+        "max": 301.8
+      },
+      "n_tasks": 16,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1"
+      ],
+      "campaigns": [
+        "runB"
+      ],
+      "input": "one source (bkgsub plots)"
+    },
+    "stage3.spec3": {
+      "per_task_mb": 634,
+      "base_mb": 284,
+      "peak_mb": {
+        "min": 284.3,
+        "median": 358.6,
+        "mean": 367.3,
+        "max": 633.4
+      },
+      "n_tasks": 110,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1"
+      ],
+      "campaigns": [
+        "runB"
+      ],
+      "input": "one source x grating (Spec3Pipeline + 2d spectra)"
+    },
+    "stage3.optext": {
+      "per_task_mb": 221,
+      "base_mb": 204,
+      "peak_mb": {
+        "min": 204.5,
+        "median": 212.1,
+        "mean": 213.2,
+        "max": 220.4
+      },
+      "n_tasks": 110,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1"
+      ],
+      "campaigns": [
+        "runB"
+      ],
+      "input": "one source x grating (optimal extraction)"
+    },
+    "stage3.combine": {
+      "per_task_mb": 698,
+      "base_mb": 450,
+      "peak_mb": {
+        "min": 450.3,
+        "median": 527.5,
+        "mean": 517.5,
+        "max": 697.7
+      },
+      "n_tasks": 31,
+      "n_failed": 0,
+      "observations": [
+        "aurora_gdn",
+        "capers_egs_p1"
+      ],
+      "campaigns": [
+        "runB"
+      ],
+      "input": "one source x grating (combines its exp-group spectra)"
+    }
+  },
+  "not_measured": {
+    "detect-stuck.resample": "same worker function as stage2a.resample; the standalone detect-stuck command was not run in the campaign",
+    "detect-stuck.plots": "same worker function as stage2a.plots; the standalone detect-stuck command was not run in the campaign",
+    "linefit.fit": "raw multiprocessing.Pool today; measured in Run C after its migration onto dispatch"
+  }
+}

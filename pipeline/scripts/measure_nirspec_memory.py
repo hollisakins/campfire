@@ -28,6 +28,20 @@ Usage:
         --obs capers_egs_p1 \
         --stages stage1,stage2a,stage2b,stage3 \
         --out /home/ataylor/campfire-memory-lab/results/capers_egs_p1.jsonl
+
+Run B (stage2b/stage3 on a source sample of pre-computed stage2a products):
+    # pass 1 — default combine method ('2d'): stage2b + the stage3 main path
+    python pipeline/scripts/measure_nirspec_memory.py \
+        --root /home/ataylor/campfire-memory-lab/capers_egs_p1 \
+        --obs capers_egs_p1 \
+        --stages stage2b,stage3 \
+        --source-ids 360,915,1008
+    # pass 2 — '1d' combine on the multi-group sources (stage3.combine fires)
+    python pipeline/scripts/measure_nirspec_memory.py \
+        --root /home/ataylor/campfire-memory-lab/capers_egs_p1 \
+        --obs capers_egs_p1 \
+        --stages stage3 --source-ids 915,1008 \
+        --stage3-combine-method 1d --overwrite
 """
 
 import argparse
@@ -362,6 +376,10 @@ def _parse_args():
     p.add_argument('--stage3-combine-method', default=None, choices=['2d', '1d'],
                    help="override [nirspec.stage3].combine_method ('1d' exercises "
                         'stage3.combine)')
+    p.add_argument('--source-ids', default=None,
+                   help='comma-separated source IDs; restricts stage2a/stage2b/'
+                        "stage3 to these sources (default: 'all'). Run B uses it "
+                        'to measure a sample of sources per observation.')
     return p.parse_args()
 
 
@@ -370,6 +388,14 @@ def main():
     root = os.path.abspath(args.root)
     # Must be set before any campfire import resolves paths.
     os.environ['CAMPFIRE_ROOT'] = root
+
+    # --source-ids: restrict the per-source stages to a sample. stage1 is
+    # uncal-level and has no source concept; stage2a/stage2b/stage3 honor it.
+    source_ids = 'all'
+    if args.source_ids:
+        source_ids = [int(s) for s in args.source_ids.split(',') if s.strip()]
+        if not source_ids:
+            raise SystemExit('--source-ids given but no valid IDs parsed')
 
     import campfire_pipeline.common.parallel as parallel_mod
     from campfire_pipeline.common.io import log
@@ -394,8 +420,13 @@ def main():
     setup_environment(config)
     paths = resolve_paths(config)
     obs = Observation.load(args.obs)
+    # Production semantics (cli.py): --overwrite bypasses per-product skip
+    # checks inside the stages; it never wipes the workspace — that would
+    # delete the very products the stages consume (stage2b/stage3 read the
+    # canonical files stage2a wrote). Wipe the products dir by hand for a
+    # fresh start.
     obs.setup_workspace_directory(paths['data_dir'], paths['products_dir'],
-                                  overwrite=args.overwrite)
+                                  overwrite=False)
     measurer.workspace_dir = obs.workspace_dir
 
     # --- run metadata ---------------------------------------------------------
@@ -416,6 +447,7 @@ def main():
         'obs': args.obs,
         'obs_entry': obs_entry,
         'stages': args.stages,
+        'source_ids': source_ids,
         'overwrite': args.overwrite,
         'stage3_combine_method': args.stage3_combine_method,
         'campfire_root': root,
@@ -450,17 +482,17 @@ def main():
                            products_dir=paths['products_dir'])
             elif stage == 'stage2a':
                 sc = get_stage_config('stage2', config, obs)
-                run_stage2a(obs, sc, source_ids='all', n_processes=args.processes,
+                run_stage2a(obs, sc, source_ids=source_ids, n_processes=args.processes,
                             overwrite=args.overwrite, plot=True, cfg=config)
             elif stage == 'stage2b':
                 sc = get_stage_config('stage2', config, obs)
-                run_stage2b(obs, sc, source_ids='all', n_processes=args.processes,
+                run_stage2b(obs, sc, source_ids=source_ids, n_processes=args.processes,
                             overwrite=args.overwrite)
             elif stage == 'stage3':
                 sc = get_stage_config('stage3', config, obs)
                 if args.stage3_combine_method:
                     sc['combine_method'] = args.stage3_combine_method
-                run_stage3(obs, sc, config, source_ids='all',
+                run_stage3(obs, sc, config, source_ids=source_ids,
                            n_processes=args.processes, overwrite=args.overwrite,
                            data_dir=paths['data_dir'],
                            products_dir=paths['products_dir'])

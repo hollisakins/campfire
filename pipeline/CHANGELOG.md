@@ -221,6 +221,16 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **Memory budgets for NIRSpec parallelism (`cfpipe nirspec -mem`).** `--memory/-mem` and
+  `--memory-margin` cap each parallel step's worker count by its measured per-task peak:
+  static profiles ship with the package (measured in production-like forkserver workers),
+  and `stage1.detector1` additionally prices the batch's largest uncal against a measured
+  size fit. `-p` stays the ceiling; the margin is headroom inside the budget (default 15%
+  of it). Steps with no profile honor `-p` (warning once, except steps the profiles
+  document as unmeasured, e.g. `linefit.fit` until Run C measures it); a step that does
+  not fit one task runs serial with a warning; `zfit` accepts `-mem` but stays serial.
+  Without the flag, behavior is unchanged (parity tested). Worker-count selection only —
+  no scientific output change.
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
   catalogs its exposures were aligned to (the align step's `reference` and `absolute`
   catalogs, or jhat's) are each

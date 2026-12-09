@@ -68,9 +68,38 @@ def processing_options(f):
                      help='Source IDs to process (default: all).')(f)
     f = click.option('--processes', '-p', default=1, type=int,
                      help='Number of parallel processes.')(f)
+    f = click.option('--memory', '-mem', default=None, type=str,
+                     help=_MEMORY_HELP)(f)
+    f = click.option('--memory-margin', default=None, type=str,
+                     help=_MARGIN_HELP)(f)
     f = click.option('--overwrite', is_flag=True,
                      help='Overwrite existing products.')(f)
     return f
+
+
+#: Shared help for the two budget options (processing_options, stage1 and
+#: detect-stuck carry their own -p, so they add the options explicitly).
+_MEMORY_HELP = ('Memory budget for parallel steps, e.g. 64G or 64 (GB); a step '
+                'runs no more workers than fit its measured per-task peak '
+                '(default: no budget).')
+_MARGIN_HELP = ('Headroom inside the budget: "N%" of it, or a fixed headroom '
+                'like 2G (default: 15%).')
+
+
+def _memory_policy(processes, memory, memory_margin):
+    """The :class:`MemoryPolicy` for one command, or None without ``--memory``.
+
+    None keeps today's behavior exactly (no budget, no logging); a bad value
+    becomes a CLI error naming the offending token.
+    """
+    if memory is None:
+        return None
+    from campfire_pipeline.common.memory import MemoryPolicy
+    try:
+        return MemoryPolicy(max_p=processes, budget=memory,
+                            margin=memory_margin)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc))
 
 
 def _parse_names(valid, kind):
@@ -167,65 +196,75 @@ def main():
 @main.command()
 @common_options
 @click.option('--processes', '-p', default=1, type=int)
+@click.option('--memory', '-mem', default=None, type=str, help=_MEMORY_HELP)
+@click.option('--memory-margin', default=None, type=str, help=_MARGIN_HELP)
 @click.option('--overwrite', is_flag=True)
 @mode_options
-def stage1(config, obs, processes, overwrite, gratings, filters):
+def stage1(config, obs, processes, memory, memory_margin, overwrite, gratings, filters):
     """Run stage 1: Detector1Pipeline + background subtraction."""
     from campfire_pipeline.nirspec.stage1 import run_stage1
 
+    policy = _memory_policy(processes, memory, memory_margin)
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage1', cfg, obs_obj)
-        run_stage1(obs_obj, stage_config, n_processes=processes, overwrite=overwrite)
+        run_stage1(obs_obj, stage_config, n_processes=processes, overwrite=overwrite,
+                   memory_policy=policy)
 
 
 @main.command()
 @common_options
 @processing_options
 @mode_options
-def stage2a(config, obs, source_ids, processes, overwrite, gratings, filters):
+def stage2a(config, obs, source_ids, processes, memory, memory_margin, overwrite, gratings, filters):
     """Run stage 2a: WCS assignment + rectification."""
     from campfire_pipeline.nirspec.stage2 import run_stage2a as _run_stage2a
 
+    policy = _memory_policy(processes, memory, memory_margin)
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
-        _run_stage2a(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite, cfg=cfg)
+        _run_stage2a(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite, cfg=cfg,
+                     memory_policy=policy)
 
 
 @main.command()
 @common_options
 @processing_options
 @mode_options
-def stage2b(config, obs, source_ids, processes, overwrite, gratings, filters):
+def stage2b(config, obs, source_ids, processes, memory, memory_margin, overwrite, gratings, filters):
     """Run stage 2b: nodded background subtraction."""
     from campfire_pipeline.nirspec.stage2 import run_stage2b as _run_stage2b
 
+    policy = _memory_policy(processes, memory, memory_margin)
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
-        _run_stage2b(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite)
+        _run_stage2b(obs_obj, stage_config, source_ids=sids, n_processes=processes, overwrite=overwrite,
+                     memory_policy=policy)
 
 
 @main.command()
 @common_options
 @processing_options
 @mode_options
-def stage3(config, obs, source_ids, processes, overwrite, gratings, filters):
+def stage3(config, obs, source_ids, processes, memory, memory_margin, overwrite, gratings, filters):
     """Run stage 3: Spec3Pipeline + optimal extraction."""
     from campfire_pipeline.nirspec.stage3 import run_stage3
 
+    policy = _memory_policy(processes, memory, memory_margin)
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage3', cfg, obs_obj)
         sids = _resolve_source_ids(source_ids)
-        run_stage3(obs_obj, stage_config, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite)
+        run_stage3(obs_obj, stage_config, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite,
+                   memory_policy=policy)
 
 
 def _fit_redshifts(**kwargs):
@@ -242,8 +281,10 @@ def _fit_redshifts(**kwargs):
 @common_options
 @processing_options
 @mode_options
-def zfit(config, obs, source_ids, processes, overwrite, gratings, filters):
+def zfit(config, obs, source_ids, processes, memory, memory_margin, overwrite, gratings, filters):
     """Run redshift fitting."""
+    if memory is not None:
+        log('zfit runs serially; -mem is accepted for uniformity but inert')
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
@@ -269,7 +310,7 @@ def zfit(config, obs, source_ids, processes, overwrite, gratings, filters):
                    'inspected redshift (QA only; the product is stamped ZSRC=auto '
                    'and `campfire deploy lines` refuses it without --allow-auto-z).')
 @mode_options
-def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings, filters):
+def linefit(config, obs, source_ids, processes, memory, memory_margin, overwrite, allow_auto, gratings, filters):
     """Fit emission-line fluxes at the inspected redshift.
 
     Reads reference/nirspec/<obs>/redshifts.toml (materialized by
@@ -284,6 +325,7 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings,
     """
     from campfire_pipeline.nirspec.linefit_stage import resolve_linefit_observation, run_linefit
 
+    policy = _memory_policy(processes, memory, memory_margin)
     for obs_name in obs:
         # Unlike the reduction stages, linefit needs only the observation
         # name: its inputs live at layout-derived paths. observations.toml
@@ -300,6 +342,7 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings,
             overwrite=overwrite,
             n_processes=processes,
             allow_auto=allow_auto,
+            memory_policy=policy,
             gratings=_as_list(gratings),
             filters=_as_list(filters),
         )
@@ -311,6 +354,8 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings,
 @common_options
 @click.option('--processes', '-p', default=1, type=int,
               help='Number of parallel processes.')
+@click.option('--memory', '-mem', default=None, type=str, help=_MEMORY_HELP)
+@click.option('--memory-margin', default=None, type=str, help=_MARGIN_HELP)
 @click.option('--source-ids', multiple=True, type=str, default=None,
               cls=_VariadicOption, callback=_parse_source_ids,
               help='Source IDs to analyze (default: all).')
@@ -318,7 +363,7 @@ def linefit(config, obs, source_ids, processes, overwrite, allow_auto, gratings,
               help='Refresh the auto-detected entries of the analysed sources '
                    '(hand and web entries are kept).')
 @mode_options
-def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filters):
+def detect_stuck(config, obs, processes, memory, memory_margin, source_ids, overwrite, gratings, filters):
     """Run stuck shutter detection on existing s2d files.
 
     Detects stuck shutters, writes results to the observation's TOML file,
@@ -343,6 +388,7 @@ def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filter
     import toml as _toml
     from astropy.io import fits
     from campfire_pipeline.common.parallel import dispatch
+    from campfire_pipeline.common.memory import workers_for
     from campfire_pipeline.nirspec.stage2 import resample_single_exposure
     from campfire_pipeline.nirspec.stuck_shutters import (
         detect_stuck_shutters, merge_stuck_shutters,
@@ -356,6 +402,7 @@ def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filter
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
         stage_config = get_stage_config('stage2', cfg, obs_obj)
+        policy = _memory_policy(processes, memory, memory_margin)
 
         # Force detection enabled (the user explicitly asked for it)
         stage_config['detect_stuck_shutters'] = True
@@ -385,11 +432,14 @@ def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filter
             continue
 
         # Ensure s2d files exist (skips if already present)
-        dispatch(resample_single_exposure, list(files), n_processes=processes)
+        dispatch(resample_single_exposure, list(files),
+                 n_processes=workers_for('detect-stuck.resample', processes,
+                                         policy))
 
         analysed = set()
         detected = detect_stuck_shutters(obs_obj, files, stage_config,
                                          n_processes=processes,
+                                         memory_policy=policy,
                                          analysed=analysed)
 
         if overwrite:
@@ -452,7 +502,9 @@ def detect_stuck(config, obs, processes, source_ids, overwrite, gratings, filter
                            for sid in affected_sids]
             plot_inputs = [f for f in plot_inputs if len(f) > 0]
             dispatch(plot_stage2a_results, plot_inputs,
-                     n_processes=processes, stuck_shutters=stuck_dict)
+                     n_processes=workers_for('detect-stuck.plots', processes,
+                                             policy),
+                     stuck_shutters=stuck_dict)
 
             # Print affected source IDs for easy copy-paste
             log(f'\nAffected source IDs ({len(affected_sids)}): '
@@ -681,7 +733,7 @@ def clean_version_string(config, obs, to, apply_):
                    'needs `campfire pull` after inspection).')
 @click.option('--all', 'do_all', is_flag=True, help='Run all reduction stages (not linefit).')
 @mode_options
-def run(config, obs, source_ids, processes, overwrite,
+def run(config, obs, source_ids, processes, memory, memory_margin, overwrite,
         do_stage1, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary, do_linefit, do_all,
         gratings, filters):
     """Run multiple pipeline stages in sequence.
@@ -699,6 +751,10 @@ def run(config, obs, source_ids, processes, overwrite,
     if not any([do_stage1, do_stage2a, do_stage2b, do_stage3, do_zfit, do_summary, do_linefit]):
         raise click.UsageError("Specify at least one stage flag, or use --all.")
 
+    policy = _memory_policy(processes, memory, memory_margin)
+    if memory is not None and do_zfit:
+        log('zfit runs serially; -mem is accepted for uniformity but inert')
+
     for obs_name in obs:
         cfg, obs_obj, paths = _setup(config, obs_name)
         _apply_modes(obs_obj, gratings, filters)
@@ -706,19 +762,23 @@ def run(config, obs, source_ids, processes, overwrite,
 
         if do_stage1:
             sc = get_stage_config('stage1', cfg, obs_obj)
-            _run_stage1(obs_obj, sc, n_processes=processes, overwrite=overwrite)
+            _run_stage1(obs_obj, sc, n_processes=processes, overwrite=overwrite,
+                        memory_policy=policy)
 
         if do_stage2a:
             sc = get_stage_config('stage2', cfg, obs_obj)
-            run_stage2a(obs_obj, sc, source_ids=sids, n_processes=processes, overwrite=overwrite, cfg=cfg)
+            run_stage2a(obs_obj, sc, source_ids=sids, n_processes=processes, overwrite=overwrite, cfg=cfg,
+                        memory_policy=policy)
 
         if do_stage2b:
             sc = get_stage_config('stage2', cfg, obs_obj)
-            run_stage2b(obs_obj, sc, source_ids=sids, n_processes=processes, overwrite=overwrite)
+            run_stage2b(obs_obj, sc, source_ids=sids, n_processes=processes, overwrite=overwrite,
+                        memory_policy=policy)
 
         if do_stage3:
             sc = get_stage_config('stage3', cfg, obs_obj)
-            _run_stage3(obs_obj, sc, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite)
+            _run_stage3(obs_obj, sc, cfg, source_ids=sids, n_processes=processes, overwrite=overwrite,
+                        memory_policy=policy)
 
         if do_summary:
             _run_summary(cfg, obs_obj)
@@ -743,7 +803,7 @@ def run(config, obs, source_ids, processes, overwrite,
             from campfire_pipeline.nirspec.linefit_stage import run_linefit
             sids_list = sids if sids != 'all' else None
             run_linefit(obs_obj, cfg, source_ids=sids_list, overwrite=overwrite,
-                        n_processes=processes,
+                        n_processes=processes, memory_policy=policy,
                         gratings=_as_list(gratings), filters=_as_list(filters))
 
 

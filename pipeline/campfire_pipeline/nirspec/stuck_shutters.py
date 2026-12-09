@@ -108,7 +108,7 @@ def _build_tasks(group_files, threshold):
 
 
 def detect_stuck_shutters(obs, files, stage_config, n_processes=1,
-                          analysed=None):
+                          analysed=None, memory_policy=None):
     """Detect stuck closed shutters from s2d files.
 
     Processes PRISM files by default and optionally grating files when
@@ -136,6 +136,9 @@ def detect_stuck_shutters(obs, files, stage_config, n_processes=1,
         is a source retired as nodata, which has no canonical to look at).
         ``refresh_auto_entries`` needs it: only an analysed source's earlier
         auto entry may be dropped as "no longer detected".
+    memory_policy : MemoryPolicy, optional
+        Resolves the worker count against the memory budget (step
+        ``stage2a.stuck``); None keeps n_processes.
 
     Returns
     -------
@@ -144,6 +147,7 @@ def detect_stuck_shutters(obs, files, stage_config, n_processes=1,
         stuck shutters. Shutter numbers are 1-indexed ordinals.
     """
     from campfire_pipeline.common.parallel import dispatch
+    from campfire_pipeline.common.memory import workers_for
 
     prism_threshold = stage_config.get('stuck_shutter_low_frac_threshold', 0.5)
     grating_enabled = stage_config.get('detect_stuck_shutters_grating', False)
@@ -188,7 +192,7 @@ def detect_stuck_shutters(obs, files, stage_config, n_processes=1,
     # Dispatch analysis in parallel (threshold is embedded in each task tuple)
     results = dispatch(
         _analyze_source_task, all_tasks,
-        n_processes=n_processes,
+        n_processes=workers_for('stage2a.stuck', n_processes, memory_policy),
         use_starmap=True,
     )
 

@@ -28,7 +28,8 @@ from campfire_pipeline.nirspec.extraction import (
 
 
 def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
-               overwrite=False, data_dir=None, products_dir=None):
+               overwrite=False, data_dir=None, products_dir=None,
+               memory_policy=None):
     """Orchestrate stage 3: Spec3Pipeline + optimal extraction + optional 1D combine.
 
     Parameters
@@ -42,8 +43,12 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     n_processes, overwrite : int, bool
     data_dir, products_dir : str
         Used for workspace setup if not already done.
+    memory_policy : MemoryPolicy, optional
+        Resolves the worker count per step against the memory budget; None
+        keeps n_processes everywhere.
     """
     from campfire_pipeline.common.parallel import dispatch
+    from campfire_pipeline.common.memory import workers_for
     from campfire_pipeline.nirspec.observation import Observation
 
     from campfire_pipeline.common.version import get_reduction_version
@@ -173,7 +178,7 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     dispatch(
         run_stage3_single_source,
         tasks,
-        n_processes=n_processes,
+        n_processes=workers_for('stage3.spec3', n_processes, memory_policy),
         use_starmap=True,
         **s3_kwargs,
     )
@@ -182,7 +187,7 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
     dispatch(
         opt_ext_single_source,
         optext_tasks,
-        n_processes=n_processes,
+        n_processes=workers_for('stage3.optext', n_processes, memory_policy),
         use_starmap=True,
         plot_profiles=plot_profiles,
         plot_optext=plot_optext,
@@ -210,7 +215,8 @@ def run_stage3(obs, stage_config, config, source_ids='all', n_processes=1,
         dispatch(
             combine_per_eg_spectra,
             phase2_tasks,
-            n_processes=n_processes,
+            n_processes=workers_for('stage3.combine', n_processes,
+                                    memory_policy),
             use_starmap=True,
             **combine_kwargs,
         )

@@ -74,6 +74,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Table
 
+from campfire_pipeline.common.memory import workers_for
 from campfire_pipeline.nirspec.linefit import (
     LINEFIT_VERSION, LineFitConfig, fit_lines, make_r_function,
 )
@@ -488,7 +489,8 @@ def _fit_one(args):
 
 
 def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
-                allow_auto=False, gratings=None, filters=None) -> dict:
+                allow_auto=False, gratings=None, filters=None,
+                memory_policy=None) -> dict:
     """Fit emission lines for every spectrum in *obs* at its inspected redshift.
 
     Parameters
@@ -509,6 +511,9 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
         Restrict to spectra of these gratings (case-insensitive).
     filters : list of str, optional
         Restrict to spectra of these filters (case-insensitive, issue #446).
+    memory_policy : MemoryPolicy, optional
+        Resolves the Pool's worker count against the memory budget (step
+        ``linefit.fit``); None keeps n_processes.
 
     Returns
     -------
@@ -584,9 +589,13 @@ def run_linefit(obs, config, source_ids=None, overwrite=False, n_processes=1,
     if not tasks:
         return counts
 
-    if n_processes > 1 and len(tasks) > 1:
+    # The raw Pool is budgeted like every other site: workers_for resolves the
+    # count (linefit.fit carries no profile yet, so it honors -p until Run C
+    # measures it - silently, the shipped profiles document it as unmeasured).
+    n_workers = workers_for('linefit.fit', n_processes, memory_policy)
+    if n_workers > 1 and len(tasks) > 1:
         from multiprocessing import Pool
-        with Pool(n_processes) as pool:
+        with Pool(n_workers) as pool:
             results = list(pool.imap_unordered(_fit_one, tasks))
     else:
         results = [_fit_one(t) for t in tasks]

@@ -57,6 +57,10 @@ cfpipe nirspec mask clear    --obs <obs> --exposure <basename>  # Remove a mask 
 
 # Build missing or stale redshift-fitting template grids (zfit also does this itself)
 cfpipe nirspec make-templates
+
+# Memory budget: cap each parallel step by its measured per-task peak
+# (-p stays the ceiling); margin is headroom inside the budget
+cfpipe nirspec run --obs <obs> --all --processes 4 --memory 64G --memory-margin 15%
 ```
 
 Every reduction command (`run`, `stage1`–`stage3`, `zfit`, `linefit`, `detect-stuck`)
@@ -66,6 +70,12 @@ takes `--grating` and `--filter` to process only exposures of those settings, e.
 flag are OR'd, the two flags AND'd, and they combine with `--source-ids`. A selection that
 matches nothing in the observation is an error that lists the settings present. `summary`
 always covers every product on disk.
+
+Every reduction command also takes `--memory/-mem` with `--memory-margin`: the budget caps
+each parallel step's worker count by its measured per-task peak (profiles ship with the
+package; `-p` stays the ceiling), and the margin is slack inside the budget — `15%` of it or
+a fixed headroom like `2G`, defaulting to `15%`. A step whose worst task does not fit runs
+serial with a warning; `zfit` accepts `-mem` but stays serial. Without `-mem`, nothing changes.
 
 #### Emission-line fluxes (post-inspection)
 
