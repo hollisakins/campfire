@@ -817,6 +817,20 @@ def test_download_target_can_be_a_sky_cell():
     assert sorted(got) == [f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0001_wfi03_f158']
 
 
+def test_download_sky_cell_across_ra_zero():
+    from campfire_pipeline.roman import download
+    # 000p00x50y50 spans RA 359.962 to 0.038: a footprint either side of 0
+    # touches it, one 0.2 deg away does not
+    rows = _FakeMissions([
+        (f'{VISIT}_0001_wfi01_f158', 'F158', 193.0, _square(359.99, 0.0, 0.01), '-'),
+        (f'{VISIT}_0001_wfi02_f158', 'F158', 193.0, _square(0.01, 0.0, 0.01), '-'),
+        (f'{VISIT}_0001_wfi03_f158', 'F158', 193.0, _square(0.2, 0.0, 0.01), '-'),
+    ]).rows
+    got = download.select_filesets(
+        rows, None, [download.resolve_target('000p00x50y50', 0.0)])
+    assert sorted(got) == [f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0001_wfi02_f158']
+
+
 def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
     from campfire_pipeline.common import query
     from campfire_pipeline.roman import download

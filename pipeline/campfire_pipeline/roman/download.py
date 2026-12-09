@@ -65,9 +65,10 @@ def resolve_target(target, radius_deg):
 
     from campfire_pipeline.imaging import skycells
     if skycells.is_skycell(target):
+        # Projected about its region's tangent point, the cell's own TAN
+        # projection centre: averaging corner RAs fails across RA 0.
+        ra0, dec0 = skycells.skycell_tile(target)['tangent_point']
         corners = skycells.skycell_corners(target)
-        ra0 = sum(c[0] for c in corners) / 4
-        dec0 = sum(c[1] for c in corners) / 4
         return ra0, dec0, Polygon(_project(corners, ra0, dec0))
     parts = str(target).replace(',', ' ').split()
     radec = None
