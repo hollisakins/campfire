@@ -34,6 +34,16 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
   list_not_found: { status: 404, error: 'Tag not found' },
 };
 
+/** The jsonb list_members_edit returns: a refusal `{ error }` or the partition. */
+interface ListMembersEditResult {
+  error?: unknown;
+  list?: { slug?: string; name?: string | null };
+  changed?: string[];
+  unchanged?: string[];
+  conflict?: string[];
+  not_found?: string[];
+}
+
 export async function POST(request: NextRequest) {
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
@@ -64,7 +74,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const supabase = createServiceClient();
-    const { data, error } = await supabase.rpc('list_members_edit', {
+    const { data: rawData, error } = await supabase.rpc('list_members_edit', {
       p_user_id: principal.userId,
       p_list_slug: list,
       p_action: action,
@@ -76,6 +86,7 @@ export async function POST(request: NextRequest) {
       console.error('list_members_edit failed:', error);
       return NextResponse.json({ error: 'Failed to edit tag members', details: error.message }, { status: 500, headers: noStore });
     }
+    const data = rawData as unknown as ListMembersEditResult | null;
     const code = typeof data?.error === 'string' ? data.error : null;
     if (code) {
       const refusal = REFUSALS[code] ?? { status: 400, error: code };

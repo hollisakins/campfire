@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import type { RequestPrincipal } from '@/lib/auth/identity';
 import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -37,7 +38,7 @@ import {
  * its docs, its mosaic index, and the manifest rows no program owns.
  */
 export interface ReleaseViewer {
-  supabase: SupabaseClient;
+  supabase: SupabaseClient<Database>;
   signedIn: boolean;
 }
 
@@ -61,7 +62,7 @@ const RELEASE_COLUMNS =
  * (published and retired releases) so they read the same for admins and readers; the admin page lists every
  * state RLS shows it.
  */
-export async function listReleases(supabase: SupabaseClient, opts: { publishedOnly?: boolean } = {}): Promise<DrReleaseRow[]> {
+export async function listReleases(supabase: SupabaseClient<Database>, opts: { publishedOnly?: boolean } = {}): Promise<DrReleaseRow[]> {
   let q = supabase.from('dr_releases').select(RELEASE_COLUMNS);
   if (opts.publishedOnly) q = q.in('state', [...READABLE_RELEASE_STATES]);
   const { data, error } = await q
@@ -72,7 +73,7 @@ export async function listReleases(supabase: SupabaseClient, opts: { publishedOn
   return (data as DrReleaseRow[] | null) ?? [];
 }
 
-export async function getRelease(supabase: SupabaseClient, tag: string): Promise<DrReleaseRow | null> {
+export async function getRelease(supabase: SupabaseClient<Database>, tag: string): Promise<DrReleaseRow | null> {
   const { data, error } = await supabase
     .from('dr_releases')
     .select(RELEASE_COLUMNS)
@@ -108,7 +109,7 @@ export interface ImagingShape {
  * four files, and what a reader asks is which filters and tiles there are.
  * A filter is an (instrument, filter) pair.
  */
-export async function fetchImagingShapes(supabase: SupabaseClient, tags: string[]): Promise<Map<string, ImagingShape>> {
+export async function fetchImagingShapes(supabase: SupabaseClient<Database>, tags: string[]): Promise<Map<string, ImagingShape>> {
   const out = new Map<string, ImagingShape>();
   if (tags.length === 0) return out;
   const { data, error } = await supabase
@@ -140,7 +141,7 @@ export interface ReleaseDoc {
 }
 
 /** The release's own docs pages, in order, read as the viewer. */
-export async function listReleaseDocs(supabase: SupabaseClient, tag: string): Promise<ReleaseDoc[]> {
+export async function listReleaseDocs(supabase: SupabaseClient<Database>, tag: string): Promise<ReleaseDoc[]> {
   const { data, error } = await supabase.from('dr_docs').select('slug, title').eq('tag', tag).order('position');
   if (error) throw new Error(`dr_docs lookup failed: ${error.message}`);
   return (data as ReleaseDoc[] | null) ?? [];
@@ -148,7 +149,7 @@ export async function listReleaseDocs(supabase: SupabaseClient, tag: string): Pr
 
 /** One of the release's docs pages, or null. */
 export async function getReleaseDoc(
-  supabase: SupabaseClient, tag: string, slug: string,
+  supabase: SupabaseClient<Database>, tag: string, slug: string,
 ): Promise<(ReleaseDoc & { markdown: string; updated_at: string | null }) | null> {
   const { data, error } = await supabase
     .from('dr_docs').select('slug, title, markdown, updated_at').eq('tag', tag).eq('slug', slug).maybeSingle();
@@ -169,7 +170,7 @@ export async function getReleaseNotice(viewer: ReleaseViewer, tag: string): Prom
 }
 
 /** The release's dated errata, newest first, read as the viewer. */
-export async function listReleaseErrata(supabase: SupabaseClient, tag: string): Promise<ReleaseErratum[]> {
+export async function listReleaseErrata(supabase: SupabaseClient<Database>, tag: string): Promise<ReleaseErratum[]> {
   const { data, error } = await supabase
     .from('dr_errata').select('dated, body').eq('tag', tag)
     .order('dated', { ascending: false }).order('id', { ascending: false });
@@ -182,7 +183,7 @@ export async function listReleaseErrata(supabase: SupabaseClient, tag: string): 
  * loaded and sealed. Read from the public registry (`public.releases`), which
  * names the sealed schema of a published or retired release, as the viewer.
  */
-export async function releaseBrowsable(supabase: SupabaseClient, tag: string): Promise<boolean> {
+export async function releaseBrowsable(supabase: SupabaseClient<Database>, tag: string): Promise<boolean> {
   const { data, error } = await supabase.from('releases').select('schema_name').eq('tag', tag).maybeSingle();
   if (error) throw new Error(`releases lookup failed: ${error.message}`);
   return typeof (data as { schema_name?: unknown } | null)?.schema_name === 'string';

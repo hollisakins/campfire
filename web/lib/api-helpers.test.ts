@@ -4,6 +4,7 @@
 // viewable_list_ids() would give the viewer: owned, public, or shared.
 import { describe, it, expect, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 
 vi.mock('@/lib/supabase/service', () => ({ createServiceClient: vi.fn() }));
 
@@ -37,7 +38,7 @@ function fakeClient(shares: { data: unknown; error: unknown }) {
       };
     },
   }));
-  return { from } as unknown as SupabaseClient;
+  return { from } as unknown as SupabaseClient<Database>;
 }
 
 const ALL_SLUGS = LISTS.map(l => l.slug);

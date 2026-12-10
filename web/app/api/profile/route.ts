@@ -201,7 +201,7 @@ export async function PATCH(request: NextRequest) {
         .eq('user_id', user.id)
         .single();
 
-      const currentPrefs = currentProfile?.preferences || {};
+      const currentPrefs = (currentProfile?.preferences || {}) as { spectrum?: Record<string, unknown>; [key: string]: unknown };
 
       // Deep merge preferences
       updates.preferences = {

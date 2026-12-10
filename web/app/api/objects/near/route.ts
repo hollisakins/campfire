@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
       p_radius_degrees: radiusArcsec / 3600,
       p_program_slugs: slugs,
       p_limit: limit,
-      p_exclude_object_id: exclude || null,
+      p_exclude_object_id: (exclude || null) as string,
     });
     if (error) {
       console.error('objects near error:', error);

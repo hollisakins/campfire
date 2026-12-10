@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
+import type { Database, Json } from '@/lib/supabase/database.types';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
@@ -147,10 +148,10 @@ export async function GET(request: NextRequest) {
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-    };
+    } as Database['public']['Functions']['get_filtered_objects_paginated']['Args'];
     const reference = distanceReference(searchParams);
     const { data, error } = tree.tree
-      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree, ...common, ...reference })
+      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree as Json, ...common, ...reference })
       : await supabase.rpc('get_filtered_objects_paginated', common);
 
     const rejected = treeRejection(error);
@@ -187,7 +188,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const objects: Record<string, unknown>[] = result.targets || [];
+    const objects: Record<string, unknown>[] = (result.targets || []) as Record<string, unknown>[];
     return NextResponse.json(
       { data: objects, pagination },
       { headers },

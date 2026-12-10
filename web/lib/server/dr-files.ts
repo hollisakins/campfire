@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { toCanonicalKey } from '@/lib/layout';
 import { createServiceClient } from '@/lib/supabase/service';
 import { frontUrlsForResolved } from '@/lib/server/cdn-front';
@@ -97,7 +98,7 @@ function toMember(row: ManifestRow): ReleaseMember | null {
 }
 
 async function fetchMembersByKey(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
   canonicalKeys: string[],
   scope?: { accessible: readonly string[]; isAdmin: boolean },
@@ -149,7 +150,7 @@ function quoteSlug(slug: string): string {
  * see lib/server/bearer-release.ts.
  */
 export async function resolveReleaseMembersAs(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
   keys: string[],
   scope: { accessible: readonly string[]; isAdmin: boolean },
@@ -168,7 +169,7 @@ export async function resolveReleaseMembersAs(
  * optionally narrowed to product types, as the viewer's client may read them.
  */
 export async function listReleaseMembers(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
   opts: { component: string; productTypes?: readonly string[] },
 ): Promise<ReleaseMember[]> {
@@ -220,7 +221,7 @@ async function everyRow<T>(
  * source of URLs: those come from the archived members only. Viewer-scoped.
  */
 export async function listReleaseInventory(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
   opts: { component: string; productTypes?: readonly string[] },
 ): Promise<ReleaseListing[]> {
@@ -247,7 +248,7 @@ export async function listReleaseInventory(
  * grid: every `nircam/<field>` layout in one query). Viewer-scoped.
  */
 export async function listReleaseMembersIn(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
   opts: { components: readonly string[]; productTypes?: readonly string[] },
 ): Promise<ReleaseMember[]> {

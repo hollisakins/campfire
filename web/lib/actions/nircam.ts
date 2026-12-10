@@ -99,7 +99,7 @@ export async function getNircamImages(field?: string): Promise<NircamImagesResul
   }
 
   try {
-    const { data, error } = await paginateQuery<NircamImage>(
+    const { data, error } = await paginateQuery(
       () => {
         let q = supabase
           .from('mosaics')
@@ -112,7 +112,7 @@ export async function getNircamImages(field?: string): Promise<NircamImagesResul
           .order('tile', { ascending: true })
           .order('id', { ascending: true });
       },
-    );
+    ) as { data: NircamImage[]; error: Error | null };
 
     if (error) {
       console.error('Error fetching NIRCam images:', error);
@@ -223,10 +223,7 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
   }
 
   try {
-    const { data, error } = await paginateQuery<{
-      field: string; filter: string | null; storage_key: string;
-      size_bytes: number | null; product_type: string;
-    }>(
+    const { data, error } = await paginateQuery(
       () => {
         let q = supabase
           .from('storage_objects')
@@ -239,7 +236,13 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
           .order('product_type', { ascending: true })
           .order('filter', { ascending: true });
       },
-    );
+    ) as {
+      data: {
+        field: string; filter: string | null; storage_key: string;
+        size_bytes: number | null; product_type: string;
+      }[];
+      error: Error | null;
+    };
 
     if (error) {
       console.error('Error fetching NIRCam expmaps:', error);

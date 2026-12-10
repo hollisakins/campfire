@@ -7,6 +7,12 @@ import { getS3ClientForBackend, getBucketNameForBackend, type DataBackend } from
 import { filenameSearchPattern } from '@/lib/admin/exposure-search';
 import { frontUrlsFor } from '@/lib/server/cdn-front';
 import type { NircamExposure, MaskRegionsPayload } from '@/lib/types';
+import type { Database, Json } from '@/lib/supabase/database.types';
+
+// The generated Args type marks defaulted RPC parameters optional and
+// non-null; these calls send explicit nulls, which the functions accept.
+type RpcArgs<F extends keyof Database['public']['Functions']> =
+  Database['public']['Functions'][F]['Args'];
 
 export interface ExposurePngUrls {
   preview: string | null;
@@ -97,7 +103,7 @@ export async function getNircamExposures(params?: ExposureFilters & ExposureSort
       ...rpcExposureParams(params),
       p_page: params?.page ?? 1,
       p_page_size: params?.pageSize ?? 50,
-    });
+    } as RpcArgs<'get_admin_exposures'>);
 
     if (error) {
       return { exposures: [], total: 0, error: error.message };
@@ -149,7 +155,7 @@ export async function getExposureNeighbors(
       p_current_id: currentId,
       ...rpcExposureParams(params),
       p_window: params?.window ?? 3,
-    });
+    } as RpcArgs<'get_admin_exposure_neighbors'>);
 
     if (error) return { ...empty, error: error.message };
     const rows = (data ?? []) as { id: number; nav_position: number; total_count: number }[];
@@ -189,7 +195,7 @@ export async function getNircamExposureById(id: number): Promise<{
       return { exposure: null, error: error.message };
     }
 
-    return { exposure: data };
+    return { exposure: data as NircamExposure };
   } catch (err) {
     return {
       exposure: null,
@@ -286,7 +292,7 @@ export async function getRelatedExposures(id: number): Promise<RelatedExposuresR
         filename: r.filename,
         filter: r.filter,
         detector: r.detector,
-        review_status: r.review_status,
+        review_status: r.review_status as RelatedExposure['review_status'],
         masked: ((r.mask_regions as MaskRegionsPayload | null)?.polygons?.length ?? 0) > 0,
       };
       const name = parseExposureName(r.filename);
@@ -469,7 +475,7 @@ export async function saveExposureMaskRegions(
     const { data, error } = await supabase
       .from('exposures')
       .update({
-        mask_regions: hasPolygons ? regions : null,
+        mask_regions: (hasPolygons ? regions : null) as Json,
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
@@ -479,7 +485,7 @@ export async function saveExposureMaskRegions(
     if (error) {
       return { exposure: null, error: error.message };
     }
-    return { exposure: data };
+    return { exposure: data as NircamExposure };
   } catch (err) {
     return {
       exposure: null,
@@ -529,7 +535,7 @@ export async function getReductionProgress(): Promise<{
       return { progress: [], error: error.message };
     }
 
-    return { progress: data || [] };
+    return { progress: (data || []) as ReductionProgress[] };
   } catch (err) {
     return {
       progress: [],

@@ -84,9 +84,9 @@ export async function GET(request: NextRequest) {
       supabase.rpc('get_activity_feed', {
         p_include_comments: includeComments,
         p_include_inspections: includeInspections,
-        p_user_ids: userIdFilters.length > 0 ? userIdFilters : null,
+        p_user_ids: (userIdFilters.length > 0 ? userIdFilters : null) as string[],
         p_include_system: includeSystemUser,
-        p_field_names: fieldNameFilters.length > 0 ? fieldNameFilters : null,
+        p_field_names: (fieldNameFilters.length > 0 ? fieldNameFilters : null) as string[],
         p_page: page,
         p_page_size: pageSize,
       }),

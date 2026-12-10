@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { READABLE_RELEASE_STATES, releaseReadable } from '@/lib/dr-releases';
 import { parseImagingComponent } from '@/lib/imaging-instruments';
 
@@ -121,7 +122,7 @@ export function releaseVisible(release: Pick<DrReleaseRow, 'state'>, isAdmin: bo
 
 /** The `dr_releases` row for a tag, or null. */
 export async function fetchRelease(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
 ): Promise<DrReleaseRow | null> {
   const { data, error } = await supabase
@@ -138,7 +139,7 @@ export async function fetchRelease(
  * `campfire dr list`): published ones; every state to admins (the shadow run).
  */
 export async function fetchVisibleReleases(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   isAdmin: boolean,
 ): Promise<DrReleaseRow[]> {
   let query = supabase
@@ -154,7 +155,7 @@ export async function fetchVisibleReleases(
 
 /** The export ledger of a tag. */
 export async function fetchLedger(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
 ): Promise<DrExportLedgerRow[]> {
   const { data, error } = await supabase
@@ -175,7 +176,7 @@ export async function fetchLedger(
  * releases are discovered on the web.
  */
 export async function fetchLatestPublishedRelease(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
 ): Promise<Pick<DrReleaseRow, 'tag' | 'doi' | 'published_at'> | null> {
   const { data, error } = await supabase
     .from('dr_releases')
@@ -205,7 +206,7 @@ export interface DrProgramRosterEntry {
  * every caller.
  */
 export async function fetchProgramRoster(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   tag: string,
 ): Promise<Record<string, DrProgramRosterEntry>> {
   const { data, error } = await supabase.rpc('dr_program_roster', { p_tag: tag });

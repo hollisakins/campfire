@@ -8,12 +8,14 @@ name: Database
 #                   (pg-delta) must produce NO migration: supabase/schemas/ and
 #                   supabase/migrations/ describe the same database.
 #   2. db reset     the full migration chain + seed.sql apply cleanly.
-#   3. guards       every supabase/tests/check_*.sql (BEGIN … ROLLBACK).
-#   4. harnesses    the seed-anchored python/tests SQL harnesses
+#   3. types        web/lib/supabase/database.types.ts regenerates unchanged
+#                   (scripts/sync_db_types.sh).
+#   4. guards       every supabase/tests/check_*.sql (BEGIN … ROLLBACK).
+#   5. harnesses    the seed-anchored python/tests SQL harnesses
 #                   (CAMPFIRE_LOCAL_DB_URL, see python/tests/_localdb.py).
-#   5. headers      every migration added by the PR starts with the
+#   6. headers      every migration added by the PR starts with the
 #                   lock_timeout / statement_timeout header.
-#   6. order        every migration added by the PR sorts after the newest one
+#   7. order        every migration added by the PR sorts after the newest one
 #                   already on the base branch (`supabase db push` refuses to
 #                   apply one older than the last applied).
 #
@@ -52,6 +54,8 @@ jobs:
             database:
               - 'supabase/**'
               - 'scripts/generate_seed.py'
+              - 'scripts/sync_db_types.sh'
+              - 'web/lib/supabase/database.types.ts'
               - 'python/tests/sql/**'
               - 'python/tests/_localdb.py'
               - 'python/tests/test_*_rls.py'
@@ -118,6 +122,16 @@ jobs:
           url=$(supabase status --output-format json | python3 -c 'import sys,json; print(json.load(sys.stdin)["env"]["DB_URL"])')
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "DB_URL=$url"
+
+      - name: Types drift gate (web/lib/supabase/database.types.ts)
+        env:
+          DB_URL: ${{ steps.db.outputs.url }}
+        run: |
+          bash scripts/sync_db_types.sh
+          if ! git diff --exit-code -- web/lib/supabase/database.types.ts; then
+            echo "::error::web/lib/supabase/database.types.ts does not match the schema. Run: bash scripts/sync_db_types.sh (after supabase db reset) and commit it."
+            exit 1
+          fi
 
       - name: Schema guards
         env:

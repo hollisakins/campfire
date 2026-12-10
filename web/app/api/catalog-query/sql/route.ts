@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { getRequestPrincipal } from '@/lib/auth/identity';
 import { parseTreeParam } from '@/lib/api-helpers';
 import { treeRejection } from '@/lib/server/catalog-query';
+import type { Json } from '@/lib/supabase/database.types';
 
 export interface CatalogQuerySqlResponse {
   /** The WHERE clause catalog_tree_sql compiles for the tree, without the access scope. */
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
   if (tree.error) return Response.json({ error: tree.error }, { status: 400 });
   if (!tree.tree) return Response.json({ error: 'q is required' }, { status: 400 });
 
-  const { data, error } = await principal.supabase.rpc('catalog_tree_sql', { p_tree: tree.tree, p_root: root });
+  const { data, error } = await principal.supabase.rpc('catalog_tree_sql', { p_tree: tree.tree as Json, p_root: root });
   const rejected = treeRejection(error);
   if (rejected) return Response.json({ error: rejected }, { status: 400 });
   if (error) {

@@ -156,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (error) throw error;
-      setUserProfile(data);
+      setUserProfile(data as unknown as UserProfile);
       setNeedsProfileSetup(false);
     } catch (error) {
       console.error('Error fetching user profile:', error);

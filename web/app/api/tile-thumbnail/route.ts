@@ -245,7 +245,7 @@ export async function GET(request: NextRequest) {
       layers.find(l => l.filter === 'rgb')
       || layers.find(l => l.is_default)
       || layers[0]
-    ) as MapLayerInfo;
+    ) as unknown as MapLayerInfo;
 
     // Composite the thumbnail
     const png = await compositeTileThumbnail({

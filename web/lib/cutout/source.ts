@@ -20,6 +20,7 @@ import {
   type TrilogyStats,
 } from '@fitsgl/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { loadManifest } from './manifest';
 import type { BandSource } from './index';
 import type { Limits } from './render';
@@ -246,7 +247,7 @@ export function displayDefaults(
  * intentionally see draft-backed datasets, matching the map).
  */
 async function fetchFieldDataset(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean },
 ): Promise<{
@@ -298,7 +299,7 @@ async function toBandSource(band: FitsglBand, sourceVersion: string): Promise<Ba
  * failure, so callers can fall back to the legacy path during the transition.
  */
 export async function resolveFieldCutoutSource(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean } = {},
 ): Promise<FieldCutoutSource | null> {
@@ -321,7 +322,7 @@ export interface FieldCutoutSourceResult {
 /** `resolveFieldCutoutSource`, keeping "no pyramid" and "could not tell"
  *  apart for callers that persist what they render. */
 export async function resolveFieldCutoutSourceResult(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean } = {},
 ): Promise<FieldCutoutSourceResult> {
@@ -411,7 +412,7 @@ export interface FieldScienceSource {
  * inventory (a client error, not a fallback case).
  */
 export async function resolveFieldScienceSource(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean; bands?: string[]; rgb?: CompositeRequest } = {},
 ): Promise<FieldScienceSource | null> {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { listAllAuthUsers } from './paginate';
 
 function fakeClient(total: number, failOnPage?: number) {
@@ -9,7 +10,7 @@ function fakeClient(total: number, failOnPage?: number) {
     const n = Math.max(0, Math.min(perPage, total - start));
     return { data: { users: Array.from({ length: n }, (_, i) => ({ id: `u${start + i}` })) }, error: null };
   });
-  return { client: { auth: { admin: { listUsers } } } as unknown as SupabaseClient, listUsers };
+  return { client: { auth: { admin: { listUsers } } } as unknown as SupabaseClient<Database>, listUsers };
 }
 
 describe('listAllAuthUsers', () => {

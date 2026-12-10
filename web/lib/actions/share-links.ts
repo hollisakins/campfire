@@ -72,8 +72,7 @@ export interface ShareLinksResult {
 // `authenticated`, but a `select('*')` would turn that into a hard error rather
 // than a silent omission, so name the columns.
 const LINK_COLUMNS =
-  'token, label, observation, field, include_drafts, allow_download, ' +
-  'created_at, expires_at, revoked_at, last_seen_at, view_count';
+  'token, label, observation, field, include_drafts, allow_download, created_at, expires_at, revoked_at, last_seen_at, view_count';
 
 export async function getShareLinks(): Promise<ShareLinksResult> {
   try {

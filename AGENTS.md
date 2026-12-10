@@ -44,7 +44,7 @@ Programs carry access control: proprietary programs are visible only to their me
 
 | Component | Command | CI check |
 |---|---|---|
-| web | `cd web && npm run typecheck && npm test && npm run build` (`npm run budget` for the bundle budget) | `web` |
+| web | `cd web && npm run typecheck && npm run db-check && npm test && npm run build` (`npm run budget` for the bundle budget) | `web` |
 | python client | `CAMPFIRE_ROOT=<scratch dir> pytest python -q` | `python` |
 | layout | `pytest pipeline/tests/test_layout.py -q` and `cd web && npx vitest run lib/layout.test.ts` | `python` |
 | pipeline | `pytest pipeline/tests -q` (informational in CI) | `python` |
@@ -69,6 +69,7 @@ Programs carry access control: proprietary programs are visible only to their me
 | `layout/campfire_layout/products.py` (+ `bijection.py` dispatch tables) | `web/lib/layout-products.json` | `python scripts/sync_layout_products.py` (checked by `pipeline/tests/test_layout.py`) |
 | `pipeline/campfire_pipeline/nirspec/linelist.py` | `web/lib/linelist.json` (read by `linelist.ts`) | `python scripts/sync_linelist.py` |
 | `etc/campfire_etc/models/` | `web/public/etc/models/` | `cd web && npm run etc-models` |
+| `supabase/schemas/*.sql` (a local database reset from them) | `web/lib/supabase/database.types.ts` | `bash scripts/sync_db_types.sh` |
 
 Never edit an applied migration, a published ETC model file, or a generated mirror by hand.
 

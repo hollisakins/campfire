@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
+import type { Database, Json } from '@/lib/supabase/database.types';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
@@ -136,11 +137,11 @@ export async function GET(request: NextRequest) {
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-    };
+    } as Database['public']['Functions']['get_filtered_spectra_paginated']['Args'];
     const reference = distanceReference(searchParams);
     const { data, error } = tree.tree
       ? await supabase.rpc('catalog_query_spectra', {
-          p_tree: tree.tree,
+          p_tree: tree.tree as Json,
           ...common,
           ...reference,
           // the tree runs on the service-role client: the key's user is the
@@ -167,7 +168,7 @@ export async function GET(request: NextRequest) {
     // the Python client wants a flat spectra list, so hoist the single
     // spectrum entry up to the top level.
     type RpcRow = Record<string, unknown> & { spectra?: unknown[] };
-    const flat = (result.targets || []).map((row: RpcRow) => {
+    const flat = ((result.targets || []) as RpcRow[]).map((row: RpcRow) => {
       const spectra = Array.isArray(row.spectra) ? row.spectra : [];
       const spec = (spectra[0] as Record<string, unknown> | undefined) ?? {};
       const { spectra: _drop, ...parent } = row;

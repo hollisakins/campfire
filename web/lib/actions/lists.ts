@@ -62,7 +62,7 @@ export async function getListsForObject(objectId: number): Promise<{
     return { memberships: [], error: error.message };
   }
 
-  return { memberships: data ?? [] };
+  return { memberships: (data ?? []) as (ObjectListMember & { list: ObjectList })[] };
 }
 
 /**
@@ -89,10 +89,10 @@ export async function getAvailableLists(): Promise<{
     return { lists: [], error: error.message };
   }
 
-  const lists: ObjectList[] = (data ?? []).map(list => ({
+  const lists = (data ?? []).map(list => ({
     ...list,
     shared_role: shareRoles.get(list.id) ?? null,
-  }));
+  })) as ObjectList[];
 
   return { lists };
 }
@@ -341,7 +341,7 @@ export async function createList(
     return { error: error.message };
   }
 
-  return { list: data };
+  return { list: data as ObjectList };
 }
 
 /**
@@ -475,7 +475,7 @@ export async function getListsOverview(): Promise<{
       creator_name: list.created_by ? nameMap.get(list.created_by) ?? null : null,
       shared_role: shareRoles.get(list.id) ?? null,
     };
-  });
+  }) as ObjectListOverview[];
 
   return { lists };
 }
@@ -524,12 +524,12 @@ export async function getListBySlug(
 
   const { object_list_members: countArr, ...listFields } = listData;
   const totalMembers = countArr?.[0]?.count ?? 0;
-  const list: ObjectListOverview = {
+  const list = {
     ...listFields,
     member_count: totalMembers,
     creator_name: listFields.created_by ? nameMap.get(listFields.created_by) ?? null : null,
     shared_role: (shareResult.data?.role as ListShareRole | undefined) ?? null,
-  };
+  } as ObjectListOverview;
 
   // Fetch paginated members with joined object data. NOTE: n_spectra / max_snr
   // are NOT read off the objects row — those stored aggregates are computed
@@ -619,7 +619,7 @@ export async function getMyLists(): Promise<{
       member_count: object_list_members?.[0]?.count ?? 0,
       creator_name: null, // Own lists, no need to show creator name
     };
-  });
+  }) as ObjectListOverview[];
 
   return { lists };
 }
@@ -667,7 +667,7 @@ export async function getListShares(listId: number): Promise<{
       ...s,
       username: profileMap.get(s.user_id)?.username ?? null,
       full_name: profileMap.get(s.user_id)?.full_name ?? null,
-    })),
+    })) as ObjectListShareWithUser[],
   };
 }
 

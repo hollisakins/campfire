@@ -2,6 +2,7 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import type { SyncStreamName } from '@/lib/server/sync-streams';
 
 /**
@@ -53,7 +54,7 @@ export interface SyncSnapshotRow {
 
 /** The newest `ready` snapshot, or null when none has been built yet. */
 export async function latestReadySnapshot(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
 ): Promise<SyncSnapshotRow | null> {
   const { data, error } = await supabase
     .from('sync_snapshots')
@@ -78,7 +79,7 @@ export async function latestReadySnapshot(
  * narrow scope; the catch-up after it is a normal incremental sync).
  */
 export async function resolveSnapshotExtras(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   snapshotParam: string,
   accessibleProgramSlugs: string[],
   searchParams: URLSearchParams,

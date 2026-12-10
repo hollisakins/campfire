@@ -5,7 +5,7 @@ are in `README.md`.
 
 ```bash
 npm install && npm run dev                       # needs .env.local
-npm run typecheck && npm test && npm run build   # what CI's `web` check runs (+ npm run budget)
+npm run typecheck && npm run db-check && npm test && npm run build   # what CI's `web` check runs (+ npm run budget)
 ```
 
 ## Where things are
@@ -45,6 +45,16 @@ behind every other action on the page and can't be aborted or cached. The patter
   QueryClient is cleared on sign-out.
 - Examples: `/api/shutters`, `/api/objects/adjacent`, `/api/filter-options`,
   `/api/metadata/*`, `/api/lists/membership`.
+
+**The database clients are typed.** `createClient()` and `createServiceClient()`
+return `SupabaseClient<Database>`; type a helper's client parameter the same way,
+never bare `SupabaseClient` or `any`. The typechecker then rejects an unknown
+table, RPC or RPC parameter and a read of a field a select did not return;
+`npm run db-check` checks what it lets through (the column names given to
+filters and sorts, and each select string). Keep a select a single string
+literal, or its columns are not checked. An RPC that returns `jsonb` is typed
+`Json`: cast it once, where it is called, to the shape the code reads. Don't
+widen a value to make a type fit (`?? false`): cast, so the same value is sent.
 
 **Auth.**
 - Server: resolve identity once per request with `getRequestIdentity()` /
@@ -207,6 +217,8 @@ Don't hand-edit these; regenerate them (CI fails on drift):
 - `lib/linelist.json`: from `pipeline/.../nirspec/linelist.py` via `scripts/sync_linelist.py`.
 - `lib/layout-products.json`: from `layout/` via `scripts/sync_layout_products.py`.
 - `public/etc/models/`: a verbatim copy of `etc/campfire_etc/models/` via `npm run etc-models`.
+- `lib/supabase/database.types.ts`: the database schema as TypeScript, via
+  `bash scripts/sync_db_types.sh` after a `supabase db reset`.
 - `components/plot/plotly-loadable-ids.json`: hand-maintained, but `npm run budget`
   fails if its ids no longer exist in the build's loadable manifest.
 

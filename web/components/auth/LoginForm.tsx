@@ -100,7 +100,7 @@ export const LoginForm: React.FC = () => {
           if (data.user) {
             const { data: profileData, error: profileError } = await supabase
               .from('user_profiles')
-              .select('id')
+              .select('user_id')
               .eq('user_id', data.user.id)
               .single();
 
