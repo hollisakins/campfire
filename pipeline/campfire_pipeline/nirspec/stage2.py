@@ -293,6 +293,9 @@ def run_stage2a(obs, stage_config, source_ids='all', overwrite=False,
         obs.rate_files,
         n_processes=workers_for('stage2a.spec2', n_processes, memory_policy),
         retry=True,
+        # A long-lived worker keeps ~275 MiB per rate file (see dispatch):
+        # one rate file per worker keeps every worker at its measured peak.
+        maxtasksperchild=1,
         obs=obs,
         **kwargs,
     )

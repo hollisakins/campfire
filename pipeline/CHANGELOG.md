@@ -232,6 +232,11 @@ published to PyPI when that PR merges.
   not fit one task runs serial with a warning; `zfit` accepts `-mem` but stays serial.
   Without the flag, behavior is unchanged (parity tested). Worker-count selection only —
   no scientific output change.
+- **stage2a Spec2 workers are replaced after every rate file.** A long-lived worker kept
+  ~275 MiB per rate file (about 1.6 MiB per `Spec2Pipeline` call, not released), so a
+  worker that ran several rate files grew past its one-task peak, with or without `-mem`.
+  `dispatch` gains `maxtasksperchild`, and the stage2a Spec2 call uses `1`: every worker
+  stays at its measured peak, at a cost of a few seconds per rate file.
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
   catalogs its exposures were aligned to (the align step's `reference` and `absolute`
   catalogs, or jhat's) are each

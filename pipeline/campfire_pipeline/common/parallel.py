@@ -142,7 +142,7 @@ class _RetryOnIOError:
 
 
 def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
-             initializer=None, initargs=(), **kwargs):
+             initializer=None, initargs=(), maxtasksperchild=None, **kwargs):
     """Run *func* over *tasks* serially or in parallel.
 
     Parameters
@@ -164,6 +164,16 @@ def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
         before it takes tasks (and once in this process for a serial run).
         Workers are spawned, not forked, so module state set in the parent
         does not reach them any other way.
+    maxtasksperchild : int or None
+        Replace each pool worker after this many tasks (None: workers live
+        for the whole call). For worker functions whose memory a worker keeps
+        between tasks: stage2a's ``run_stage2a_single_rate`` retains ~275 MiB
+        per rate file in a long-lived worker (jwst-side, ~1.6 MiB per
+        Spec2Pipeline call, not released), so a worker that runs many rate
+        files outgrows the one-task peak the ``-mem`` profiles measure. With
+        a value set, tasks are handed out one at a time (``chunksize=1``):
+        the pool counts a chunk as one task, so a larger chunk would let a
+        worker run several tasks before it is replaced. Ignored serially.
     **kwargs
         Extra keyword arguments bound to *func* via functools.partial.
 
@@ -182,12 +192,15 @@ def dispatch(func, tasks, n_processes=1, use_starmap=False, retry=False,
 
     if n_processes > 1:
         log(f"Dispatching {len(tasks)} tasks across {n_processes} workers")
+        # chunksize=None keeps Pool's default chunking when workers persist.
+        chunksize = 1 if maxtasksperchild else None
         with _MP_CTX.Pool(processes=n_processes, initializer=initializer,
-                          initargs=initargs) as pool:
+                          initargs=initargs,
+                          maxtasksperchild=maxtasksperchild) as pool:
             if use_starmap:
-                return pool.starmap(worker, tasks)
+                return pool.starmap(worker, tasks, chunksize=chunksize)
             else:
-                return pool.map(worker, tasks)
+                return pool.map(worker, tasks, chunksize=chunksize)
     else:
         log(f"Processing {len(tasks)} tasks serially")
         if initializer is not None:
