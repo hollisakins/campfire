@@ -32,7 +32,11 @@ RETRIEVE_URL = f'{SEARCH_URL}/retrieve_product'
 # the Level 3 sky cells, and a full cap means rows were left out.
 QUERY_LIMIT = 50_000
 _COLUMNS = ['fileSetName', 'optical_element', 'exposure_time', 's_region',
-            'visit_start_time']
+            'visit_start_time', 'exposure_type']
+# Only science imaging. The search also lists wavefront-sensing exposures
+# (WFI_WFSC: commissioning data through imaging filters, which romancal does
+# not align to Gaia) and spectroscopy (WFI_SPECTRAL).
+IMAGING_EXPOSURE_TYPE = 'WFI_IMAGE'
 _IMAGING_FILTER_RE = re.compile(r'^f\d{3}$')
 
 
@@ -136,16 +140,24 @@ def touches(s_region, areas):
     return False
 
 
-def select_filesets(rows, filters=None, areas=None):
-    """``{fileSetName: info}`` of the Level 2 imaging detectors among
-    *rows*, in *filters* (all imaging filters when empty) and touching one
-    of *areas* (``resolve_target``'s output; anywhere when empty)."""
+def select_filesets(rows, filters=None, areas=None, skipped=None):
+    """``{fileSetName: info}`` of the Level 2 science imaging detectors
+    (``exposure_type`` WFI_IMAGE) among *rows*, in *filters* (all imaging
+    filters when empty) and touching one of *areas* (``resolve_target``'s
+    output; anywhere when empty). A dict passed as *skipped* counts the
+    Level 2 imaging-filter rows of other exposure types, by type."""
     wanted = {f.lower() for f in filters} if filters else None
     out = {}
     for row in rows:
         name = str(row['fileSetName'])
         parts = parse_l2_name(name + '_cal.asdf')
         if parts is None or not _IMAGING_FILTER_RE.match(parts['filter']):
+            continue
+        exp_type = _str(row, 'exposure_type')
+        if exp_type != IMAGING_EXPOSURE_TYPE:
+            if skipped is not None:
+                key = exp_type or 'unknown'
+                skipped[key] = skipped.get(key, 0) + 1
             continue
         if wanted is not None and parts['filter'] not in wanted:
             continue
@@ -274,9 +286,13 @@ def download_roman_data(program_id, download_dir, filters=None, targets=None,
     if rows is None:
         print(f'No Roman observations found for program {pid}.')
         return 0
-    filesets = select_filesets(rows, filters, areas)
+    skipped = {}
+    filesets = select_filesets(rows, filters, areas, skipped=skipped)
     print(f'{len(rows)} search rows, {len(filesets)} Level 2 imaging '
           'detector(s) selected')
+    if skipped:
+        print('Skipped, not science imaging: ' + ', '.join(
+            f'{n} {t}' for t, n in sorted(skipped.items())))
     files = cal_products(filesets, token=token, workers=workers)
     if not files:
         print('No Level 2 files found. Exiting.')

@@ -43,6 +43,7 @@ from campfire_pipeline.imaging.exposure import model_io
 from campfire_pipeline.nircam.align.detect import (
     DETECT_DQ_BITS,
     ab_zeropoint_from_sci_header,
+    detect_dq_bits,
     detect_sources,
 )
 from campfire_pipeline.nircam.align.solve import (
@@ -376,12 +377,12 @@ def _propagate_refcat(refcat, path, key):
         return refcat
 
 
-def _detect_mask(model):
+def _detect_mask(model, dq_bits=DETECT_DQ_BITS):
     mask = ~np.isfinite(np.asarray(model.data, dtype=float))
     if getattr(model, 'err', None) is not None:
         mask |= ~np.isfinite(np.asarray(model.err, dtype=float))
     if getattr(model, 'dq', None) is not None:
-        mask |= (np.asarray(model.dq).astype(np.uint32) & DETECT_DQ_BITS) != 0
+        mask |= (np.asarray(model.dq).astype(np.uint32) & dq_bits) != 0
     return mask
 
 
@@ -402,10 +403,14 @@ def _detect_fingerprint(header, detect_cfg):
     steps = {k: str(header.get(k, '')) for k in _PIXEL_STEPS}
     steps.update({k: str(header[k]) for k in _OPTIONAL_PIXEL_STEPS
                   if k in header})
-    token = json.dumps(
-        {'steps': steps,
-         'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}},
-        sort_keys=True, default=str)
+    parts = {'steps': steps,
+             'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}}
+    # The masked DQ bits enter only when they differ from the default, so the
+    # lists stored before they were recorded (NIRCam, MIRI) stay valid.
+    dq_bits = detect_dq_bits(header)
+    if dq_bits != DETECT_DQ_BITS:
+        parts['dq_bits'] = int(dq_bits)
+    token = json.dumps(parts, sort_keys=True, default=str)
     return hashlib.sha1(token.encode()).hexdigest()[:16]
 
 
@@ -443,6 +448,7 @@ def _load_detector(path, detector, detect_cfg, ImageModel):
     # fallback, objmag_lim skipped loudly) — read cheaply before the datamodel.
     with fits.open(path, memmap=False) as hdul:
         zeropoint = ab_zeropoint_from_sci_header(hdul['SCI'].header)
+        dq_bits = detect_dq_bits(hdul[0].header)
         fingerprint = _detect_fingerprint(hdul[0].header, detect_cfg)
         cat = _stored_detections(hdul, fingerprint)
 
@@ -456,7 +462,7 @@ def _load_detector(path, detector, detect_cfg, ImageModel):
             err = (np.asarray(model.err, dtype=float)
                    if getattr(model, 'err', None) is not None else None)
             cat = detect_sources(np.asarray(model.data, dtype=float), err,
-                                 mask=_detect_mask(model),
+                                 mask=_detect_mask(model, dq_bits),
                                  zeropoint=zeropoint, **detect_cfg)
         cat.meta['detect_fp'] = fingerprint
     finally:
