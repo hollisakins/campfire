@@ -419,30 +419,6 @@ class Field:
         file_patterns = [p for raw in file_patterns for p in _expand_braces(raw)]
         file_patterns = list(np.unique(file_patterns))
 
-        # Validate: every pattern must start with jwNNNNN so we can locate
-        # the PID-organized raw directory.
-        bad = [p for p in file_patterns if _extract_pid(p, cls.pid_re) is None]
-        if bad:
-            raise ValueError(
-                f"Field '{name}': every entry in `files` must start with "
-                f"{cls.pid_hint}. Offending patterns: {bad}"
-            )
-
-        # Field-level skip list: applied to every step that resolves files via
-        # get_uncal_files / get_exposure_files. Stacks with caller-passed skip.
-        skip_patterns = ic.get('skip', [])
-        if isinstance(skip_patterns, str):
-            skip_patterns = [skip_patterns]
-        skip_patterns = [p for raw in skip_patterns for p in _expand_braces(raw)]
-        skip_patterns = list(np.unique(skip_patterns))
-        bad_skip = [p for p in skip_patterns
-                    if _extract_pid(p, cls.pid_re) is None]
-        if bad_skip:
-            raise ValueError(
-                f"Field '{name}': every entry in `skip` must start with "
-                f"{cls.pid_hint}. Offending patterns: {bad_skip}"
-            )
-
         from campfire_pipeline.imaging import skycells
         region = fc.get('region')
         if region is not None and not skycells.is_region(region):
@@ -451,6 +427,18 @@ class Field:
                 "of the Roman sky map (e.g. 261p72)")
         if region is None and skycells.is_region(name):
             region = name
+
+        cls._check_globs(name, 'files', file_patterns, region)
+
+        # Field-level skip list: applied to every step that resolves files via
+        # get_uncal_files / get_exposure_files. Stacks with caller-passed skip.
+        skip_patterns = ic.get('skip', [])
+        if isinstance(skip_patterns, str):
+            skip_patterns = [skip_patterns]
+        skip_patterns = [p for raw in skip_patterns for p in _expand_braces(raw)]
+        skip_patterns = list(np.unique(skip_patterns))
+        cls._check_globs(name, 'skip', skip_patterns, region)
+
         if 'tangent_point' in fc:
             tangent_point = tuple(fc['tangent_point'])
         elif region is not None:
@@ -532,6 +520,16 @@ class Field:
             fiducial_tiles=list(raw_fiducial),
             region=region,
         )
+
+    @classmethod
+    def _check_globs(cls, name, key, patterns, region):
+        """Refuse a `files` / `skip` glob that doesn't start with a program
+        (``jwNNNNN``): the raw tree is searched by program directory."""
+        bad = [p for p in patterns if _extract_pid(p, cls.pid_re) is None]
+        if bad:
+            raise ValueError(
+                f"Field '{name}': every entry in `{key}` must start with "
+                f"{cls.pid_hint}. Offending patterns: {bad}")
 
     @classmethod
     def _instrument_table(cls, name, fc):

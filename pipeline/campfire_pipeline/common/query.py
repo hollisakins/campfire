@@ -696,14 +696,21 @@ def _download_one(file_info, token, pbar, pbar_lock):
         )
         resp.raise_for_status()
 
+        written = 0
         with open(tmp_path, "wb") as f:
             for chunk in resp.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
                     continue
                 f.write(chunk)
+                written += len(chunk)
                 with pbar_lock:
                     pbar.update(len(chunk))
 
+        # A stream can end early without an error: never let a short file
+        # take the place of a whole one.
+        expected = int(file_info.get("size") or 0)
+        if expected and written != expected:
+            raise OSError(f"truncated: got {written} of {expected} bytes")
         tmp_path.rename(output_path)
         return "downloaded", filename, None
 
@@ -716,7 +723,8 @@ def _download_one(file_info, token, pbar, pbar_lock):
         return "error", filename, str(e)
 
 
-def download_files(files, token=None, workers=4, desc="downloading"):
+def download_files(files, token=None, workers=4, desc="downloading",
+                   failed=None):
     """Download a list of files concurrently with a single aggregate progress bar.
 
     Each file_info must have ``_path`` precomputed (see ``_output_path_for``).
@@ -731,6 +739,9 @@ def download_files(files, token=None, workers=4, desc="downloading"):
         Number of parallel download streams.
     desc : str
         Label shown in the progress bar.
+
+    failed : list or None
+        If given, the file dicts that errored are appended to it.
 
     Returns the number of files that errored.
     """
@@ -752,15 +763,17 @@ def download_files(files, token=None, workers=4, desc="downloading"):
         dynamic_ncols=True,
     ) as pbar:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = [
-                ex.submit(_download_one, f, token, pbar, pbar_lock)
+            futures = {
+                ex.submit(_download_one, f, token, pbar, pbar_lock): f
                 for f in files
-            ]
+            }
             try:
                 for future in concurrent.futures.as_completed(futures):
                     status, name, err = future.result()
                     if status == "error":
                         errors += 1
+                        if failed is not None:
+                            failed.append(futures[future])
                         tqdm.write(f"    ERROR {name}: {err}")
             except KeyboardInterrupt:
                 ex.shutdown(wait=False, cancel_futures=True)

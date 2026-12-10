@@ -95,6 +95,7 @@ def _run_ingest(field, config, filtname, n_processes, overwrite, status,
                 tiles=None):
     from campfire_pipeline.roman.exposure import canonical_name
 
+    field.l2_index(processes=n_processes)
     l2_files = field.get_l2_files(filtname)
     if not l2_files:
         log(f"ingest: no Level 2 files for {filtname} under {field.raw_root}")

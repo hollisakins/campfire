@@ -104,6 +104,17 @@ def region_tangent_point(prefix):
     return (region['ra_tangent'], region['dec_tangent'])
 
 
+def region_box(prefix):
+    """``(ra_min, ra_max, dec_min, dec_max)`` of a projection region: its
+    share of the sky in the map. ``ra_min > ra_max`` for a box across RA 0;
+    a polar region spans RA 0-360. The region's edge cells reach past it."""
+    region = _regions().get(str(prefix))
+    if region is None:
+        raise ValueError(f"no projection region '{prefix}' in the Roman sky map")
+    return (region['ra_min'], region['ra_max'],
+            region['dec_min'], region['dec_max'])
+
+
 def is_cells(name):
     """True if *name* has the form :func:`expand_cells` reads."""
     return bool(_CELLS_RE.match(str(name)))

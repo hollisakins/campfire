@@ -137,10 +137,15 @@ def main():
         'pixel_scale_arcsec': 0.055,
         'nxy': 5000,
         'border': 100,
-        'columns': ['prefix', 'ra_tangent', 'dec_tangent'],
+        # The box is the region's share of the sky (ra_min > ra_max across RA
+        # 0; RA 0-360 at a pole); its edge cells reach past it.
+        'columns': ['prefix', 'ra_tangent', 'dec_tangent',
+                    'ra_min', 'ra_max', 'dec_min', 'dec_max'],
         'regions': [
             [skycells.region_prefix(r['ra_tangent'], r['dec_tangent']),
-             float(r['ra_tangent']), float(r['dec_tangent'])]
+             float(r['ra_tangent']), float(r['dec_tangent']),
+             float(r['ra_min']), float(r['ra_max']),
+             float(r['dec_min']), float(r['dec_max'])]
             for r in regions],
     }
     prefixes = [row[0] for row in table['regions']]

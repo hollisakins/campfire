@@ -18,6 +18,7 @@ retrieved from the mission's ``retrieve_product`` endpoint by the shared
 downloader, which skips files already on disk at the archive's size.
 """
 
+import os
 import re
 from pathlib import Path
 
@@ -32,7 +33,7 @@ RETRIEVE_URL = f'{SEARCH_URL}/retrieve_product'
 # the Level 3 sky cells, and a full cap means rows were left out.
 QUERY_LIMIT = 50_000
 _COLUMNS = ['fileSetName', 'optical_element', 'exposure_time', 's_region',
-            'visit_start_time', 'exposure_type']
+            'visit_start_time', 'exposure_type', 'filedate']
 # Only science imaging. The search also lists wavefront-sensing exposures
 # (WFI_WFSC: commissioning data through imaging filters, which romancal does
 # not align to Gaia) and spectroscopy (WFI_SPECTRAL).
@@ -68,11 +69,14 @@ def resolve_target(target, radius_deg, skycell_version=2):
     A Roman sky cell name (``149p03x33y40``) is that cell, read in sky map
     ``skycell_version``: the same name is a different cell in versions 1 and
     2, and archive coadds made before romancal 1.2.0 use version 1
-    (``imaging/skycells.py``). Anything else is a cone of *radius_deg* about
+    (``imaging/skycells.py``). A region prefix (``261p72``) is that region
+    (:func:`region_area`). Anything else is a cone of *radius_deg* about
     ``"RA Dec"`` (degrees) or a resolvable name."""
     from shapely.geometry import Point, Polygon
 
     from campfire_pipeline.imaging import skycells
+    if skycells.is_region(target):
+        return region_area(target)
     if skycells.is_skycell(target):
         # Projected about its region's tangent point, the cell's own TAN
         # projection centre: averaging corner RAs fails across RA 0.
@@ -91,6 +95,39 @@ def resolve_target(target, radius_deg, skycell_version=2):
         c = SkyCoord.from_name(target)
         radec = float(c.ra.deg), float(c.dec.deg)
     return radec[0], radec[1], Point(0.0, 0.0).buffer(radius_deg)
+
+
+# A region's edge cells reach up to one cell (4800 pixels of 55 mas) past its
+# box; a file reaching only those cells still belongs to the region.
+REGION_PAD_DEG = 4800 * 0.055 / 3600
+
+
+def region_area(prefix, pad_deg=REGION_PAD_DEG):
+    """A projection region as ``resolve_target`` gives an area: its sky map
+    box, drawn on the region's own tangent plane and grown by *pad_deg*."""
+    import numpy as np
+    from shapely.geometry import Polygon
+
+    from campfire_pipeline.imaging import skycells
+    ra0, dec0 = skycells.region_tangent_point(prefix)
+    ra_min, ra_max, dec_min, dec_max = skycells.region_box(prefix)
+    if ra_max <= ra_min:
+        ra_max += 360.0
+    if ra_max - ra_min >= 360.0:
+        # a polar cap: the circle at its other declination
+        edge = dec_min if dec0 > 0 else dec_max
+        ra = np.linspace(0.0, 360.0, 361)
+        corners = np.column_stack([ra, np.full_like(ra, edge)])
+    else:
+        n = 64  # lines of constant declination are curves on the plane
+        ra = np.linspace(ra_min, ra_max, n)
+        dec = np.linspace(dec_min, dec_max, n)
+        corners = np.concatenate([
+            np.column_stack([ra, np.full(n, dec_min)]),
+            np.column_stack([np.full(n, ra_max), dec]),
+            np.column_stack([ra[::-1], np.full(n, dec_max)]),
+            np.column_stack([np.full(n, ra_min), dec[::-1]])])
+    return ra0, dec0, Polygon(_project(corners, ra0, dec0)).buffer(pad_deg)
 
 
 def footprint(s_region):
@@ -170,6 +207,7 @@ def select_filesets(rows, filters=None, areas=None, skipped=None):
             's_region': _str(row, 's_region'),
             'date_obs': _str(row, 'visit_start_time'),
             'exposure_time': _float(row, 'exposure_time'),
+            'filedate': _str(row, 'filedate'),
         }
     return out
 
@@ -266,16 +304,131 @@ def _manifest_row(f):
     }
 
 
+def _raw_root(download_dir):
+    return Path(download_dir) / 'romanwfi'
+
+
+def _needs_download(filesets, index):
+    """The *filesets* to list and fetch: not on disk, unreadable on disk, or
+    stale by MAST's ``filedate`` (sizes are compared once listed). The rest
+    are current and need no product list."""
+    from campfire_pipeline.roman.disk_index import UNREADABLE, is_stale
+    out = {}
+    for name, fs in filesets.items():
+        row = index.get(name)
+        if (row is None or row['exposure_type'] == UNREADABLE
+                or is_stale(row, fs.get('filedate'), None)):
+            out[name] = fs
+    return out
+
+
+def _fetch(filesets, index, download_dir, *, token=None, workers=4,
+           dry_run=False, label='', failed=None):
+    """List the products of *filesets* that need it (:func:`_needs_download`)
+    and download what is missing or stale: a new file to
+    ``<pid>/<filter>/``, a stale one in place, wherever it sits. The files
+    that failed are appended to *failed*, for :func:`_retry_failed`."""
+    from campfire_pipeline.common.query import download_files, format_size
+    from campfire_pipeline.roman.disk_index import is_stale
+
+    todo = _needs_download(filesets, index)
+    current = len(filesets) - len(todo)
+    files = cal_products(todo, token=token, workers=workers) if todo else []
+    download_root = Path(download_dir)
+    root = download_root.parent  # download_dir == $CAMPFIRE_ROOT/raw
+    new, stale = [], []
+    for f in files:
+        name = f['filename'].removesuffix('_cal.asdf')
+        pid = str(int(f['_fileset']['fileSetName'][1:6]))
+        f['program_id'] = pid
+        row = index.get(name)
+        if row is None:
+            f['_path'] = raw_path('romanwfi', Scope(pid=pid, filt=f['filter']),
+                                  f['filename'], root=root)
+            new.append(f)
+        elif is_stale(row, f['_fileset'].get('filedate'), f['size']) \
+                or row['exposure_type'] == 'unreadable':
+            f['_path'] = Path(row['path'])
+            stale.append(f)
+        else:
+            current += 1
+    to_download = new + stale
+    print(f'{label}{len(filesets)} Level 2 file(s): {current} current, '
+          f'{len(new)} new, {len(stale)} stale on disk')
+    if dry_run:
+        for f in to_download:
+            tag = 'new  ' if f in new else 'stale'
+            print(f"  {tag} {f['filename']:60s}  {format_size(f['size']):>10s}")
+        return 0
+    if not to_download:
+        return 0
+    print(f"Downloading {len(to_download)} files "
+          f"({format_size(sum(f['size'] for f in to_download))}) with "
+          f"{workers} parallel stream{'s' if workers != 1 else ''}")
+    errs = []
+    download_files(to_download, token=token, workers=workers, desc='cal',
+                   failed=errs)
+    print(f'Complete: {len(to_download) - len(errs)} downloaded, '
+          f'{len(errs)} failed')
+    _write_manifests([f for f in to_download if f not in errs], download_root)
+    if failed is not None:
+        failed.extend(errs)
+    return len(errs)
+
+
+def _write_manifests(files, download_root):
+    from campfire_pipeline.common.query import _write_manifest
+    by_pid = {}
+    for f in files:
+        by_pid.setdefault(f['program_id'], []).append(_manifest_row(f))
+    for pid, rows in by_pid.items():
+        _write_manifest('ROMANWFI', Path(download_root), pid, rows)
+
+
+RETRY_WAIT_S = 30
+
+
+def _retry_failed(failed, download_dir, *, token=None, workers=4,
+                  wait_s=RETRY_WAIT_S):
+    """Try the files that failed once more, after the whole download, and
+    print the ones that still fail. Returns how many still fail. A file
+    that fails is never left in place of a whole one (``download_files``
+    checks sizes), so a stale file that could not be replaced stays as it
+    was, and a new one stays missing until the next run."""
+    import time
+
+    from campfire_pipeline.common.query import download_files
+    if not failed:
+        return 0
+    print(f'\nRetrying {len(failed)} failed file(s) in {wait_s} s...')
+    time.sleep(wait_s)
+    still = []
+    download_files(failed, token=token, workers=workers, desc='retry',
+                   failed=still)
+    _write_manifests([f for f in failed if f not in still], download_dir)
+    if still:
+        print(f'\n{len(still)} file(s) failed twice and were not '
+              'downloaded:')
+        for f in sorted(still, key=lambda f: f['filename']):
+            print(f"  {f['filename']}")
+        print('Re-run the same command to try them again (files already '
+              'current are skipped).')
+    else:
+        print(f'All {len(failed)} retried file(s) downloaded.')
+    return len(still)
+
+
 def download_roman_data(program_id, download_dir, filters=None, targets=None,
                         radius_arcmin=None, dry_run=False, token=None,
                         workers=4, client=None, skycell_version=2):
-    """Download a program's Level 2 imaging into
-    ``{download_dir}/romanwfi/<pid>/<filter>/``. Returns the number of
-    files that failed. A sky-cell target is read in sky map
-    ``skycell_version`` (:func:`resolve_target`)."""
-    from campfire_pipeline.common.query import (
-        _split_existing, _write_manifest, download_files, format_size,
-    )
+    """Download a program's Level 2 science imaging into
+    ``{download_dir}/romanwfi/<pid>/<filter>/``, skipping files already on
+    disk anywhere under ``romanwfi/`` and current, and replacing stale ones
+    in place (``roman/disk_index.py``). Returns the number of files that
+    failed. A sky-cell target is read in sky map ``skycell_version``
+    (:func:`resolve_target`)."""
+    from campfire_pipeline.common.io import log
+    from campfire_pipeline.roman import disk_index
 
     client = client or _missions()
     pid = str(int(program_id))
@@ -293,44 +446,167 @@ def download_roman_data(program_id, download_dir, filters=None, targets=None,
     if skipped:
         print('Skipped, not science imaging: ' + ', '.join(
             f'{n} {t}' for t, n in sorted(skipped.items())))
-    files = cal_products(filesets, token=token, workers=workers)
-    if not files:
+    if not filesets:
         print('No Level 2 files found. Exiting.')
         return 0
+    index = disk_index.scan(_raw_root(download_dir), log=log,
+                            processes=workers)
+    failed = []
+    _fetch(filesets, index, download_dir, token=token, workers=workers,
+           dry_run=dry_run, failed=failed)
+    return _retry_failed(failed, download_dir, token=token, workers=workers)
 
-    download_root = Path(download_dir)
-    root = download_root.parent  # download_dir == $CAMPFIRE_ROOT/raw
-    for f in files:
-        f['program_id'] = pid
-        f['_path'] = raw_path('romanwfi', Scope(pid=pid, filt=f['filter']),
-                              f['filename'], root=root)
-    to_download, to_skip = _split_existing(files)
-    by_filter = {}
-    for f in files:
-        by_filter[f['filter']] = by_filter.get(f['filter'], 0) + 1
-    print(f"Selected {len(files)} Level 2 files "
-          f"({format_size(sum(f['size'] for f in files))}): "
-          + ', '.join(f'{k} {v}' for k, v in sorted(by_filter.items())))
-    if to_skip:
-        print(f'  {len(to_skip)} already downloaded, will be skipped')
 
-    if dry_run:
-        for f in to_download:
-            rel = f['_path'].relative_to(download_root)
-            print(f"  {str(rel):70s}  {format_size(f['size']):>10s}")
+def _matches(name, globs):
+    from fnmatch import fnmatchcase
+    return any(fnmatchcase(name, g if g.endswith('*') else g + '*')
+               for g in globs)
+
+
+def _field_filesets(field, rows, filters):
+    """The file sets among search *rows* that the field would take: science
+    imaging in *filters*, matching a `files` glob and no `skip` glob, and
+    touching the field's region."""
+    areas = [region_area(field.region)] if field.region else None
+    filesets = select_filesets(rows, filters, areas)
+    return {n: fs for n, fs in filesets.items()
+            if _matches(n, field.files) and not _matches(n, field.skip)}
+
+
+def _admits(field, pid):
+    """True if a `files` glob can take files of program *pid*: one that
+    names no program (``*``), or one that starts with it."""
+    prefix = f'r{int(pid):05d}'
+    return any(not field.pid_re.match(g) or g.startswith(prefix)
+               for g in field.files)
+
+
+def discover(field, client=None, filters=None):
+    """``{program: {filter: n}}`` of the Level 2 science imaging MAST lists on
+    the field's region (``search_region``), for the field's filters, before
+    its globs."""
+    client = client or _missions()
+    rows = search_region(field.region, client=client)
+    out = {}
+    for fs in select_filesets(rows, filters or field.filters,
+                              [region_area(field.region)]).values():
+        pid = str(int(fs['fileSetName'][1:6]))
+        by_filter = out.setdefault(pid, {})
+        by_filter[fs['filter']] = by_filter.get(fs['filter'], 0) + 1
+    return out
+
+
+def search_region(prefix, client=None, pad_deg=REGION_PAD_DEG):
+    """Search rows near a region: its box grown by *pad_deg*, searched on
+    one range only, the declination band or the RA range, whichever covers
+    less sky (an RA range crossing 0 is two searches; a polar region always
+    takes the band). The other coordinate is left to the footprint test.
+
+    The mission search fails on an RA range and a declination range given
+    together (COSMOS, 2026-12-09: "invalid input" after 87 s, either alone
+    worked in about 20 s), and at the NEP the pair was three times slower
+    than the band. The ranges apply to row centres, so the pad keeps
+    detectors whose centre is just outside. Slow (minutes): for discovery
+    only."""
+    import math
+
+    from astropy.table import unique, vstack
+
+    from campfire_pipeline.imaging import skycells
+    client = client or _missions()
+    ra_min, ra_max, dec_min, dec_max = skycells.region_box(prefix)
+    dec = (max(-90.0, dec_min - pad_deg), min(90.0, dec_max + pad_deg))
+    ranges = [('dec', dec)]
+    if ra_max - ra_min < 360.0 and max(abs(dec[0]), abs(dec[1])) < 89.5:
+        cos = min(math.cos(math.radians(d)) for d in dec)
+        ra_pad = pad_deg / cos
+        span = (ra_max - ra_min) % 360.0 + 2 * ra_pad   # a box may cross RA 0
+        band_sky = (math.sin(math.radians(dec[1]))
+                    - math.sin(math.radians(dec[0]))) / 2
+        if span / 360.0 < band_sky:
+            lo = (ra_min - ra_pad) % 360.0
+            hi = lo + span
+            ranges = ([('ra', (lo, hi))] if hi <= 360.0
+                      else [('ra', (lo, 360.0)), ('ra', (0.0, hi - 360.0))])
+    tables = []
+    while ranges:
+        col, (lo, hi) = ranges.pop(0)
+        rows = client.query_criteria(limit=QUERY_LIMIT, select_cols=_COLUMNS,
+                                     **{col: f'{lo:.6f}..{hi:.6f}'})
+        if len(rows) >= QUERY_LIMIT:
+            # rows were left out: search each half instead
+            if hi - lo < 1e-3:
+                raise RuntimeError(
+                    f'The region search {col}={lo}..{hi} still returns '
+                    f'{len(rows)} rows, the cap.')
+            mid = (lo + hi) / 2
+            ranges[:0] = [(col, (lo, mid)), (col, (mid, hi))]
+            continue
+        if len(rows):
+            tables.append(rows)
+    if not tables:
+        return []
+    out = unique(vstack(tables), keys='fileSetName')   # a row on a split edge
+    return out
+
+
+def download_roman_field(field, download_dir, *, filters=None, discover_new=False,
+                         download_discovered=False, dry_run=False, token=None,
+                         workers=4, client=None):
+    """Bring a field's Level 2 files up to date with MAST.
+
+    **Refresh:** the programs the field's `files` globs name, plus, for globs
+    that name none (``*``), the programs of the field's files already on
+    disk; one mission search per program, the field's membership applied to
+    the rows, then what is missing or stale is downloaded (:func:`_fetch`).
+
+    **Discovery** (*discover_new*): a search on the region's box reports
+    every program with science imaging there. Its programs are downloaded
+    too only with *download_discovered*, and only those the globs admit.
+    Returns the number of files that failed."""
+    from campfire_pipeline.common.io import log
+
+    client = client or _missions()
+    filters = [f.lower() for f in (filters or field.filters)]
+    raw_root = str(_raw_root(download_dir))
+    if field.raw_root != raw_root:      # index the tree being downloaded to
+        field.raw_root, field._l2_rows = raw_root, None
+    index = field.l2_index(processes=workers)
+    programs = set(field.pids)
+    if any(not field.pid_re.match(g) for g in field.files):
+        for filt in filters:
+            programs |= {str(int(os.path.basename(p)[1:6]))
+                         for p in field.get_l2_files(filt)}
+    if discover_new:
+        if field.region is None:
+            raise ValueError(f"Field '{field.name}' has no region to search.")
+        log(f'Searching MAST over region {field.region} (this takes a minute '
+            'or more)...')
+        found = discover(field, client=client, filters=filters)
+        if not found:
+            print(f'No Level 2 science imaging on MAST in region {field.region}.')
+        for pid in sorted(found, key=int):
+            counts = ', '.join(f'{f} {n}' for f, n in sorted(found[pid].items()))
+            admitted = _admits(field, pid)
+            tag = '' if pid in programs else (
+                '  (new)' if admitted else '  (not in `files`)')
+            print(f'  program {pid}: {counts}{tag}')
+        if download_discovered:
+            programs |= {pid for pid in found if _admits(field, pid)}
+    if not programs:
+        print(f"Field '{field.name}': no programs to refresh. Name them in "
+              '`files`, or run with --discover.')
         return 0
-
-    errors = 0
-    if to_download:
-        print(f"\nDownloading {len(to_download)} files "
-              f"({format_size(sum(f['size'] for f in to_download))}) with "
-              f"{workers} parallel stream{'s' if workers != 1 else ''}")
-        errors = download_files(to_download, token=token, workers=workers,
-                                desc='cal')
-        print(f'\nComplete: {len(to_download) - errors} downloaded, '
-              f'{len(to_skip)} skipped, {errors} errors')
-    else:
-        print('\nNothing to download — all files already exist.')
-    _write_manifest('ROMANWFI', download_root, pid,
-                    [_manifest_row(f) for f in files if f['_path'].exists()])
-    return errors
+    failed = []
+    for pid in sorted(programs, key=int):
+        rows = search(pid, client=client)
+        if rows is None:
+            print(f'program {pid}: no search rows on MAST now')
+            continue
+        filesets = _field_filesets(field, rows, filters)
+        if not filesets:
+            print(f'program {pid}: nothing in the field')
+            continue
+        _fetch(filesets, index, download_dir, token=token, workers=workers,
+               dry_run=dry_run, label=f'program {pid}: ', failed=failed)
+    return _retry_failed(failed, download_dir, token=token, workers=workers)
