@@ -12,6 +12,13 @@ created, and children inherit that path from the forkserver helper.
 VmHWM is read at the end of the task body, before the result is pickled back
 and the worker tears down; the residual (result pickling, GC) is small and is
 not part of the recorded peak.
+
+Persistent mode (``payload['reset_hwm']``): the harness keeps one worker alive
+across many tasks, as the production pool does. Before each task the worker
+records its current RSS (memory carried over from earlier tasks) and resets
+VmHWM by writing ``5`` to ``/proc/self/clear_refs``, so the recorded peak is
+that task's own peak in a used worker - directly comparable with the
+fresh-worker peak of the same task.
 """
 
 import json
@@ -32,6 +39,31 @@ def vmhwm_kb():
     return -1
 
 
+def _status_kb(field):
+    try:
+        with open('/proc/self/status') as f:
+            for line in f:
+                if line.startswith(field + ':'):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return -1
+
+
+def _reset_hwm():
+    """Reset this process's VmHWM to its current RSS; False if unsupported."""
+    try:
+        with open('/proc/self/clear_refs', 'w') as f:
+            f.write('5')
+        return True
+    except OSError:
+        return False
+
+
+#: Tasks this worker process has run so far (persistent mode).
+_tasks_run = 0
+
+
 def run_measured_task(payload):
     """Run ``payload['func'](*payload['args'], **payload['kwargs'])``.
 
@@ -39,6 +71,11 @@ def run_measured_task(payload):
     the task succeeds or raises; the exception then propagates to the parent
     exactly as the production pool would deliver it.
     """
+    global _tasks_run
+    _tasks_run += 1
+    persistent = bool(payload.get('reset_hwm'))
+    rss_start = _status_kb('VmRSS')
+    hwm_reset = _reset_hwm() if persistent else None
     t0 = time.time()
     ok = True
     err = None
@@ -63,6 +100,14 @@ def run_measured_task(payload):
             'peak_rss_kb': vmhwm_kb(),
             'pid': os.getpid(),
         }
+        if persistent:
+            rec.update({
+                'worker_mode': 'persistent',
+                'worker_task_seq': _tasks_run,
+                'rss_start_kb': rss_start,
+                'rss_end_kb': _status_kb('VmRSS'),
+                'hwm_reset': hwm_reset,
+            })
         if tb is not None:
             rec['traceback'] = tb
         tmp = payload['rec_path'] + '.tmp'

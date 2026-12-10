@@ -18,6 +18,14 @@ is used as-is), ``reference/nirspec/<obs>`` (copied from the real tree),
 The pipeline's own skip logic makes an interrupted run resumable: rerun with
 the same arguments and completed work is skipped.
 
+``--worker-mode persistent`` answers a different question: does a long-lived
+pool worker (production ``dispatch`` keeps workers for the whole call, with no
+``maxtasksperchild``) peak higher than a fresh one? One worker then runs every
+task of a dispatch call in sequence; before each task it records its carried
+RSS and resets VmHWM (``/proc/self/clear_refs``), so each task's peak is
+measured in a used worker and can be compared task by task with a fresh-mode
+run of the same inputs.
+
 Not measured here: ``zfit`` and ``summary`` (serial, out of scope per the
 plan), ``linefit`` (separate command, raw Pool), and ``stage3.combine`` unless
 ``--stage3-combine-method 1d`` is passed (the default combine method is '2d').
@@ -211,7 +219,9 @@ class Measurer:
     ``dispatch`` returns, so the orchestration is unchanged.
     """
 
-    def __init__(self, out_path, records_root, workspace_dir=''):
+    def __init__(self, out_path, records_root, workspace_dir='',
+                 worker_mode='fresh'):
+        self.worker_mode = worker_mode
         self.out_path = out_path
         self.records_root = records_root
         self.workspace_dir = workspace_dir
@@ -283,12 +293,15 @@ class Measurer:
                 'task_index': i,
                 'label': label,
                 'sizes': sizes,
+                'reset_hwm': self.worker_mode == 'persistent',
             })
 
         results, error = None, None
         try:
+            # fresh: one task per worker; persistent: one worker for the call
+            mtpc = 1 if self.worker_mode == 'fresh' else None
             with parallel_mod._MP_CTX.Pool(
-                    processes=1, maxtasksperchild=1,
+                    processes=1, maxtasksperchild=mtpc,
                     initializer=initializer, initargs=initargs) as pool:
                 # map, not starmap: each payload is one dict argument.
                 results = pool.map(campfire_mem_worker.run_measured_task,
@@ -313,6 +326,7 @@ class Measurer:
                 rec['parent_rss_kb_after'] = parent_after
                 rec['call_wall_s'] = round(wall, 2)
                 rec['call_task_count'] = len(payloads)
+                rec.setdefault('worker_mode', self.worker_mode)
                 self.write(rec)
                 if rec.get('ok') and rec.get('peak_rss_kb', -1) > 0:
                     peaks.append(rec['peak_rss_kb'])
@@ -380,6 +394,11 @@ def _parse_args():
                    help='comma-separated source IDs; restricts stage2a/stage2b/'
                         "stage3 to these sources (default: 'all'). Run B uses it "
                         'to measure a sample of sources per observation.')
+    p.add_argument('--worker-mode', default='fresh',
+                   choices=['fresh', 'persistent'],
+                   help='fresh: every task in a new worker (the profile '
+                        'measurement); persistent: one long-lived worker per '
+                        'dispatch call, VmHWM reset before each task')
     return p.parse_args()
 
 
@@ -413,7 +432,7 @@ def main():
     records_root = os.path.join(root, 'results')
     os.makedirs(records_root, exist_ok=True)
 
-    measurer = Measurer(out_path, records_root)
+    measurer = Measurer(out_path, records_root, worker_mode=args.worker_mode)
     parallel_mod.dispatch = measurer.dispatch  # stage modules import lazily
 
     config = load_config(args.config)
@@ -447,6 +466,7 @@ def main():
         'obs': args.obs,
         'obs_entry': obs_entry,
         'stages': args.stages,
+        'worker_mode': args.worker_mode,
         'source_ids': source_ids,
         'overwrite': args.overwrite,
         'stage3_combine_method': args.stage3_combine_method,
