@@ -168,7 +168,8 @@ class RomanField(Field):
 
     def exposure_path(self, name, filter_name=None):
         """Canonical exposure path of a Level 2 file or canonical name, in
-        the shared tree ``products/romanwfi/exposures/<pid>/<filter>/``.
+        the shared tree ``products/romanwfi/exposures/<pid>/<filter>/`` under
+        :attr:`exposure_root`.
         *filter_name* is needed only for a canonical name (it has none)."""
         from campfire_pipeline.roman.exposure import (
             canonical_name, parse_l2_name,
@@ -183,7 +184,17 @@ class RomanField(Field):
             raise ValueError(f'{name}: no filter to place it by')
         scope = Scope(pid=str(int(base[1:6])), filt=filter_name.lower())
         return os.path.join(str(dir_for('romanwfi_exposure', scope,
-                                        root=self.campfire_root)), base)
+                                        root=self.exposure_root)), base)
+
+    @property
+    def exposure_root(self):
+        """The root the shared exposure tree is under: ``$CAMPFIRE_ROOT``, or
+        ``$CAMPFIRE_EXPOSURE_ROOT`` when it is set. The canonical exposures
+        can be made again from the Level 2 files, so they can live on fast
+        storage that is purged (TACC's scratch) while the Level 2 files and
+        the mosaics stay on slow, permanent storage (Corral): process makes
+        again whatever was purged. The layout under it is the same."""
+        return os.environ.get('CAMPFIRE_EXPOSURE_ROOT') or self.campfire_root
 
     def _exposure_candidates(self, filter_name):
         """The canonical exposures of the field's Level 2 files
@@ -310,10 +321,47 @@ class RomanField(Field):
             aligned = exclude_not_aligned or self.align_enabled
             wcs_maps = self.tie_maps(filter_name) if aligned else {}
         self._combine_maps = wcs_maps
-        return super().prepare_flags(
+        kept = super().prepare_flags(
             filter_name, status=status, overwrite=overwrite,
             exclude_not_aligned=exclude_not_aligned, fuse_spike=fuse_spike,
             wcs_maps=wcs_maps, **kwargs)
+        self._apply_masks(filter_name, kept)
+        if status is not None:
+            status.load_flags(kept, self.filter_dir(filter_name, work=True))
+        return kept
+
+    #: The field's user masks go to its flag files, not to the exposures,
+    #: which every field shares (``nircam.orchestrate`` skips ``apply_mask``).
+    MASKS_IN_FLAGS = True
+
+    def _apply_masks(self, filter_name, exposures):
+        """Bring the ``MASK`` plane of each exposure's flag file in line with
+        its region file under the field's mask directory
+        (``imaging.flags.write_mask``)."""
+        from campfire_pipeline.common.io import log
+        from campfire_pipeline.imaging import flags as _flags
+        from campfire_pipeline.nircam.steps import apply_masks as _am
+        work = self.filter_dir(filter_name, work=True)
+        changed = 0
+        for path in exposures:
+            reg = _am.reg_file_for(path, self.mask_dir)
+            current = _am.reg_hash(reg)
+            if current == _flags.mask_reg(work, path):
+                continue
+            mask = None
+            if current is not None:
+                from astropy.io import fits
+                from regions import Regions
+                shape = fits.getheader(path, 'SCI')
+                shape = (int(shape['NAXIS2']), int(shape['NAXIS1']))
+                mask = _am._rasterize_regions(
+                    Regions.read(reg), _am._exposure_fits_wcs(path), shape,
+                    reg_file=reg).astype(bool)
+            _flags.write_mask(work, path, mask, current)
+            changed += 1
+        if changed:
+            log(f"combine: user masks of {changed} exposure(s) of "
+                f"{filter_name} updated in the field's flag files")
 
     def _quarantine_not_aligned(self, canon, work_dir):
         from campfire_pipeline.common.io import log

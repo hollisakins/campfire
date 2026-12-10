@@ -255,6 +255,25 @@ never to the exposures, and the combine applies them. `combine` is NIRCam's
 `mosaic_romanwfi_<filter>_<field>_55mas_<tile>` under
 `products/romanwfi/<field>/<filter>/`.
 
+`process` runs the steps an exposure still needs in one pass: the Level 2
+file is read once and the canonical written once (`roman/steps/chain.py`).
+The canonical exposures can be made again from the Level 2 files, so they can
+live on fast storage that is purged: set `CAMPFIRE_EXPOSURE_ROOT` and the
+exposure tree goes under it (same layout), while the Level 2 files, flag files
+and mosaics stay under `CAMPFIRE_ROOT`. On TACC, for example:
+
+```bash
+export CAMPFIRE_ROOT=/corral/projects/<project>/campfire   # Level 2, mosaics
+export CAMPFIRE_EXPOSURE_ROOT=$SCRATCH/campfire            # exposure cache
+cfpipe romanwfi run --field <field> --all --processes 8
+```
+
+A purged exposure is made again by the next `process`. Measured per WFI
+detector: process reads 136 MB of the Level 2 file and writes the 351 MB
+canonical; the combine reads each canonical about three times (two drizzles
+for the outlier flags, one per tile, one hash) and writes only flag files and
+mosaics. A Roman field's user masks go to its flag files, not the exposures.
+
 Files already on disk go under `raw/romanwfi/{PID}/{filter}/` with their
 Level 2 names, the program number without leading zeros.
 

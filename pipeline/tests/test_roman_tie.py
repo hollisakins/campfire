@@ -250,6 +250,44 @@ def test_an_exposure_with_no_source_above_snr_min_is_left_out(env, monkeypatch):
     assert len(maps) == 2 and all(VISITS[0] in n for n in maps)
 
 
+def test_a_field_mask_goes_to_its_flag_files_not_the_exposure(env):
+    from astropy.wcs import WCS
+    _tie(env)
+    path = env.paths[0]
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval, w.wcs.crpix, w.wcs.cdelt = [10.0, -45.0], [2.5, 2.5], [-3e-5, 3e-5]
+    with fits.open(path, mode='update') as hdul:
+        hdul['SCI'].header.update(w.to_header())
+    before = os.path.getmtime(path)
+    reg = os.path.join(env.field.mask_dir, 'f087',
+                       os.path.basename(path).replace('.fits', '.reg'))
+    os.makedirs(os.path.dirname(reg), exist_ok=True)
+    with open(reg, 'w') as fh:
+        fh.write('image\nbox(1.5,1.5,2,2,0)\n')
+    work = env.field.filter_dir('f087', work=True)
+    env.field.prepare_flags('f087', exclude_not_aligned=True)
+    m = flags.read_plane(work, path, flags.MASK_PLANE)
+    assert m is not None and m.sum() == 4 and m[0, 0] == 1 and m[3, 3] == 0
+    dq = flags.fused_dq(path, np.zeros((4, 4), np.uint32), work)
+    assert dq[0, 0] & 1 and not dq[3, 3]
+    assert os.path.getmtime(path) == before          # the exposure untouched
+    assert 'CFP_MASK' not in fits.getheader(path)
+    # current: left alone; removed: the plane goes
+    flag = flags.flag_path(work, path)
+    t = os.path.getmtime(flag)
+    env.field.prepare_flags('f087', exclude_not_aligned=True)
+    assert os.path.getmtime(flag) == t
+    os.remove(reg)
+    env.field.prepare_flags('f087', exclude_not_aligned=True)
+    assert flags.read_plane(work, path, flags.MASK_PLANE) is None
+    # the NIRCam step that writes masks to the exposure does not run
+    from campfire_pipeline.nircam import orchestrate as nircam_orch
+    nircam_orch._run_per_exposure('apply_mask', env.field, load_config(),
+                                  'f087', 1, True, None)
+    assert os.path.getmtime(path) == before
+
+
 def test_a_field_without_align_drizzles_on_the_level2_wcs(tmp_path):
     f = _field(tmp_path, enabled=False)
     path = _exposure(f, VISITS[0], 'wfi01')
@@ -274,3 +312,16 @@ def test_a_field_cannot_override_detection(tmp_path):
     p.write_text(_fields_toml() + '\n[deep.romanwfi.detect]\nminarea = 9\n')
     with pytest.raises(ValueError, match='detect'):
         RomanField.load('deep', str(p))
+
+
+def test_the_exposure_tree_can_live_under_its_own_root(tmp_path, monkeypatch):
+    """$CAMPFIRE_EXPOSURE_ROOT moves the shared exposures (scratch on TACC);
+    the Level 2 files, flags and mosaics stay under $CAMPFIRE_ROOT."""
+    f = _field(tmp_path)
+    cache = tmp_path / 'scratch'
+    monkeypatch.setenv('CAMPFIRE_EXPOSURE_ROOT', str(cache))
+    path = _exposure(f, VISITS[0], 'wfi01')
+    assert path.startswith(str(cache / 'products' / 'romanwfi' / 'exposures'))
+    assert f.raw_root.startswith(str(tmp_path / 'root'))
+    assert f.get_exposure_files('f087') == [path]
+    assert f.filter_dir('f087', work=True).startswith(str(tmp_path / 'root'))

@@ -28,6 +28,18 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Infrastructure
+- **Roman process and combine read and write far less** (for TACC, where the
+  Level 2 files sit on storage that reads about 100 MB/s). `process` runs
+  the steps an exposure needs in one pass: per WFI detector, 136 MB read and
+  351 MB written, against 1.2 GB read and 1.4 GB written step by step (each
+  save also wrote the file twice; a Roman exposure is now saved in one
+  write). Output is identical. `CAMPFIRE_EXPOSURE_ROOT` puts the shared
+  exposure tree on other storage (scratch), as a cache that `process` fills
+  again. In the combine, manifests hash each input once per run instead of
+  once per manifest (the outlier pass wrote a manifest per visit, each
+  hashing every exposure of the program), and a Roman field's user masks go
+  to its flag files, so the combine never writes the shared exposures. On 25
+  exposures the combine read 27 GB instead of 93 GB and wrote 8.8 GB less.
 - **The tie (`align/tie.py`, NIRCam and Roman) scales to tens of thousands
   of exposures.** The source positions and stars' proper-motion errors are
   eliminated exactly before the factorization, sources are linked against

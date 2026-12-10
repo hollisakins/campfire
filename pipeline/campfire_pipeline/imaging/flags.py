@@ -16,6 +16,11 @@ small file per exposure, ``<flags_dir>/<rootname>_flags.fits``:
   exposure the flags were derived from. A flag file whose canonical exposure
   has since been rewritten (re-processed, re-aligned, mask changed) is stale
   and is reset, so the steps re-derive their flags;
+* ``MASK`` (optional): the user mask as ``DO_NOT_USE``, with ``MASKREG`` the
+  hash of the region file it was made from, for an instrument whose canonical
+  exposures are shared by fields and so cannot carry a field's mask (Roman:
+  ``RomanField.prepare_flags``). NIRCam and MIRI keep theirs on the canonical
+  (``CFMASK``);
 * ``SPKFUSED``: whether the diffraction-spike mask is applied for this combine;
 * ``FLAGID``: a token that changes on every write, recorded in mosaic manifests
   so a mosaic is rebuilt when its inputs' flags change;
@@ -42,6 +47,9 @@ PLANES = ('BPIX', 'OUT')
 STAMPS = {'BPIX': 'CFP_BPIX', 'OUT': 'CFP_OUT'}
 FLAG_KEYS = tuple(STAMPS.values())
 SUFFIX = '_flags.fits'
+MASK_PLANE = 'MASK'
+MASK_CARD = 'MASKREG'
+_ALL_PLANES = PLANES + (MASK_PLANE,)
 _MAP_KEYS = ('TIERA0', 'TIEDE0', 'TIERAC', 'TIEDEC', 'TIEDX', 'TIEDY',
              'TIEXX', 'TIEXY', 'TIEYX', 'TIEYY')
 
@@ -66,7 +74,7 @@ def _write(path, header, planes):
     header = header.copy()
     header['FLAGID'] = (uuid.uuid4().hex, 'changes on every write')
     hdus = [fits.PrimaryHDU(header=header)]
-    for name in PLANES:
+    for name in _ALL_PLANES:
         arr = planes.get(name)
         if arr is None:
             continue
@@ -166,7 +174,7 @@ def _read_all(path):
     with fits.open(path, memmap=False) as hdul:
         header = hdul[0].header.copy()
         planes = {h.name: np.asarray(h.data, dtype=np.uint32)
-                  for h in hdul[1:] if h.name in PLANES}
+                  for h in hdul[1:] if h.name in _ALL_PLANES}
     return header, planes
 
 
@@ -260,11 +268,35 @@ def fused_dq(exposure_path, dq, flags_dir, planes=PLANES):
     mask = mask_bits(exposure_path, bool(hdr.get('SPKFUSED', False)))
     if mask is not None:
         out |= mask
-    for name in planes:
+    for name in tuple(planes) + (MASK_PLANE,):
         bits = read_plane(flags_dir, exposure_path, name)
         if bits is not None:
             out |= bits
     return out
+
+
+def mask_reg(flags_dir, exposure_path):
+    """The region-file hash the flag file's ``MASK`` plane was made from, or
+    ``None`` (no mask, or no flag file)."""
+    hdr = read_header(flags_dir, exposure_path)
+    return None if hdr is None else hdr.get(MASK_CARD)
+
+
+def write_mask(flags_dir, exposure_path, mask, reg_stamp):
+    """Record the user mask (boolean array, or ``None`` to remove it) made
+    from the region file of hash *reg_stamp*. The outlier flags saw the
+    previous mask, so they are dropped and derived again."""
+    path = flag_path(flags_dir, exposure_path)
+    header, planes = _read_all(path)
+    if mask is None:
+        planes.pop(MASK_PLANE, None)
+        header.remove(MASK_CARD, ignore_missing=True)
+    else:
+        planes[MASK_PLANE] = np.asarray(mask, bool).astype(np.uint32) * _DO_NOT_USE
+        header[MASK_CARD] = reg_stamp
+    planes.pop('OUT', None)
+    _drop_stamp(header, 'OUT')
+    _write(path, header, planes)
 
 
 # ---------------------------------------------------------------------------

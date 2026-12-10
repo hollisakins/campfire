@@ -53,7 +53,13 @@ def atomic_save(model_or_hdul, path, header_updates=None, extra_hdus=None):
     # never leaves a truncated '<name>.tmp<ext>' behind for a later glob to pick
     # up as a phantom input (a truncated copy has no ASDF/WCS extension).
     try:
-        if hasattr(model_or_hdul, 'save'):
+        if getattr(model_or_hdul, 'SAVE_TAKES_UPDATES', False):
+            # one write: re-opening the file to stamp it rewrites all of it
+            # once the primary header grows
+            model_or_hdul.save(tmp, header_updates=header_updates,
+                               extra_hdus=extra_hdus)
+            header_updates = extra_hdus = None
+        elif hasattr(model_or_hdul, 'save'):
             model_or_hdul.save(tmp)
         else:
             model_or_hdul.writeto(tmp, overwrite=True)

@@ -19,6 +19,7 @@ from astropy.io import fits
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.config import (
+    get_nircam_step_config,
     HASHED_STEPS, _load_package_defaults, hashed_steps, resolve_imaging_config,
     step_config_hashes,
 )
@@ -187,16 +188,45 @@ def test_format_pairs_roman_cards_with_their_hashes():
 
 
 def test_process_activates_romans_hashes(config, field, monkeypatch):
-    ran = []
-    for name in roman_orchestrate._RUNNERS:
-        monkeypatch.setitem(roman_orchestrate._RUNNERS, name,
-                            lambda *a, _n=name, **k: ran.append(_n))
+    monkeypatch.setattr(roman_orchestrate, 'dispatch', lambda *a, **k: None)
     roman_orchestrate.run_process(field, config, filters=['f087'])
-    assert ran == [name for name, _ in roman_orchestrate.PROCESS_STEPS]
     assert cfp.config_hashes() == step_config_hashes(config, field)
     cfp.set_config_hashes(None)
     roman_orchestrate.run_step('bkg', field, config, filters=['f087'])
     assert cfp.config_hashes() == step_config_hashes(config, field)
+
+
+def test_process_plans_what_each_exposure_still_needs(config, field,
+                                                     monkeypatch):
+    from campfire_pipeline.nircam.steps.preview import preview_paths
+    from campfire_pipeline.roman.steps import detect
+    tasks = []
+    monkeypatch.setattr(roman_orchestrate, 'dispatch',
+                        lambda fn, t, **k: tasks.extend(t))
+    l2 = _write_level2(field)
+
+    def plan():
+        tasks.clear()
+        roman_orchestrate.run_process(field, config, filters=['f087'])
+        return [steps for _, steps in tasks]
+
+    # nothing made yet: every step, in one pass
+    assert plan() == [['ingest', 'bkg', 'preview']]
+    fp = detect.fingerprint(detect.settings(
+        get_nircam_step_config('detect', config, field), 'f087'))
+    expected = step_config_hashes(config, field)
+    path = _write_exposure(_canonical(field), hashes=_process_hashes(expected),
+                           stamps=['CFP_SRC', 'CFP_PREV'], cards={'SRCFP': fp})
+    for png in preview_paths(path):
+        open(png, 'w').close()
+    assert plan() == []                                  # done
+    os.remove(preview_paths(path)[0])
+    assert plan() == [['preview']]                       # a preview deleted
+    _write_exposure(path, hashes=_process_hashes(expected),
+                    stamps=['CFP_SRC', 'CFP_PREV'], cards={'SRCFP': 'other'})
+    open(preview_paths(path)[0], 'w').close()
+    assert plan() == [['detect', 'preview']]             # other detect settings
+    assert tasks[0][0] == l2
 
 
 def test_workers_take_the_hashes_with_them():

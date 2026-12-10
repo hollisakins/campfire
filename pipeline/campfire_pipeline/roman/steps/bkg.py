@@ -159,6 +159,60 @@ def variance_factor(resid, var_background, srcmask, good, var_cfg):
     return float(factor) if np.isfinite(factor) and factor > 0 else 1.0
 
 
+def bkg_model(model, step_config, components_out=None, detect_config=None):
+    """The background step on an open exposure (``roman.exposure.Model``), in
+    memory. Returns ``(header updates, extra extensions, level, variance
+    factor)`` for the caller to write with the exposure; with
+    *detect_config*, the sources detected on the result are among them
+    (``detect.py``)."""
+    rootname = os.path.basename(model.path).removesuffix('.fits')
+    sci0 = model.data.copy()
+    correction, srcmask, good, resid, level = reduce_frame(
+        sci0, model.err, model.dq, step_config,
+        components_out=components_out)
+    coefficient = poisson_coefficient(sci0, model.var_poisson,
+                                      good & ~srcmask)
+    if coefficient == 0:
+        log(f"  WARNING: {rootname}: no Poisson variance on the sky "
+            f"pixels; VAR_RNOISE keeps the read noise only")
+    var_bg, var_src = split_background_variance(
+        correction, model.var_rnoise, model.var_poisson, coefficient)
+    factor = variance_factor(resid, var_bg, srcmask, good,
+                             step_config.get('variance', {}))
+    var_bg = factor * var_bg
+
+    out = sci0 - correction
+    bad = ~np.isfinite(out)
+    out[bad] = 0
+    model.dq[bad] |= np.uint32(JWST_DQ['DO_NOT_USE'])
+    model.data = out.astype(np.float32)
+    model.err = np.sqrt(var_bg + var_src + model.var_flat).astype(
+        np.float32)
+    model.var_rnoise = var_bg.astype(np.float32)
+    model.var_poisson = var_src.astype(np.float32)
+    model.sci_header['BKGLEVEL'] = (
+        level, '[MJy/sr] mean background subtracted')
+    model.primary['VARRSRC'] = (
+        'background', 'VAR_RNOISE: read noise + sky, scaled to the sky')
+
+    b2d = step_config.get('bkg2d', {})
+    strp = step_config.get('striping', {})
+    stamp = (f"n_iter={int(step_config.get('n_iterations', 2))}, "
+             f"level={level:.5e}, var_factor={factor:.3f}, "
+             f"subtract_2d={bool(step_config.get('subtract_2d', True))}, "
+             f"bkg2d_box={int(b2d.get('box_size', 128))}, "
+             f"bkg2d_order={b2d.get('fit_order', 'first')}, "
+             f"per_amp={bool(strp.get('per_amp', False))}")
+    updates = cfp.format(keyset=cfp.ROMANWFI, CFP_BKG=stamp)
+    extra = [fits.ImageHDU(srcmask.astype('uint8'), name='SRCMASK')]
+    if detect_config is not None:
+        from campfire_pipeline.roman.steps.detect import detect
+        catalog, cards = detect(model, detect_config)
+        updates.update(cards)
+        extra.append(catalog)
+    return updates, extra, level, factor
+
+
 def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
              components_out=None, detect_config=None):
     """Run the background step on one canonical exposure. With
@@ -173,51 +227,10 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
 
     log(f"Running bkg on {rootname}")
     with Model(exposure_file) as model:
-        sci0 = model.data.copy()
-        correction, srcmask, good, resid, level = reduce_frame(
-            sci0, model.err, model.dq, step_config,
-            components_out=components_out)
-        coefficient = poisson_coefficient(sci0, model.var_poisson,
-                                          good & ~srcmask)
-        if coefficient == 0:
-            log(f"  WARNING: {rootname}: no Poisson variance on the sky "
-                f"pixels; VAR_RNOISE keeps the read noise only")
-        var_bg, var_src = split_background_variance(
-            correction, model.var_rnoise, model.var_poisson, coefficient)
-        factor = variance_factor(resid, var_bg, srcmask, good,
-                                 step_config.get('variance', {}))
-        var_bg = factor * var_bg
-
-        out = sci0 - correction
-        bad = ~np.isfinite(out)
-        out[bad] = 0
-        model.dq[bad] |= np.uint32(JWST_DQ['DO_NOT_USE'])
-        model.data = out.astype(np.float32)
-        model.err = np.sqrt(var_bg + var_src + model.var_flat).astype(
-            np.float32)
-        model.var_rnoise = var_bg.astype(np.float32)
-        model.var_poisson = var_src.astype(np.float32)
-        model.sci_header['BKGLEVEL'] = (
-            level, '[MJy/sr] mean background subtracted')
-        model.primary['VARRSRC'] = (
-            'background', 'VAR_RNOISE: read noise + sky, scaled to the sky')
-
-        b2d = step_config.get('bkg2d', {})
-        strp = step_config.get('striping', {})
-        stamp = (f"n_iter={int(step_config.get('n_iterations', 2))}, "
-                 f"level={level:.5e}, var_factor={factor:.3f}, "
-                 f"subtract_2d={bool(step_config.get('subtract_2d', True))}, "
-                 f"bkg2d_box={int(b2d.get('box_size', 128))}, "
-                 f"bkg2d_order={b2d.get('fit_order', 'first')}, "
-                 f"per_amp={bool(strp.get('per_amp', False))}")
-        updates = cfp.format(keyset=cfp.ROMANWFI, CFP_BKG=stamp)
-        extra = [fits.ImageHDU(srcmask.astype('uint8'), name='SRCMASK')]
-        if detect_config is not None:
-            from campfire_pipeline.roman.steps.detect import detect
-            catalog, cards = detect(model, detect_config)
-            updates.update(cards)
-            extra.append(catalog)
+        updates, extra, level, factor = bkg_model(
+            model, step_config, components_out=components_out,
+            detect_config=detect_config)
         atomic_save(model, exposure_file, header_updates=updates,
                     extra_hdus=extra)
-        log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "
+    log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "
             f"{rootname}")

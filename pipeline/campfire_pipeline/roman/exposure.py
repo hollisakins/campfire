@@ -178,10 +178,10 @@ def update_fits_wcsinfo(model):
 
 # --- writing a canonical file ----------------------------------------------
 
-def write_canonical(path, *, sci, err, dq, var_poisson, var_rnoise, wcs,
-                    primary_cards, sci_cards, var_flat=None):
-    """Write a canonical file (``ingest``). ``*_cards`` are lists of
-    ``(keyword, value, comment)``. Atomic: a ``.tmp.fits`` first."""
+def canonical_hdul(*, sci, err, dq, var_poisson, var_rnoise, wcs,
+                   primary_cards, sci_cards, var_flat=None):
+    """A canonical file in memory (``ingest``). ``*_cards`` are lists of
+    ``(keyword, value, comment)``."""
     primary = fits.PrimaryHDU()
     for key, value, comment in primary_cards:
         primary.header[key] = (value, comment)
@@ -206,11 +206,16 @@ def write_canonical(path, *, sci, err, dq, var_poisson, var_rnoise, wcs,
         hdu.header['BUNIT'] = ('' if hdu.name == 'DQ' else
                                'MJy/sr' if hdu.name == 'ERR' else '(MJy/sr)^2')
     hdus.append(gwcs_to_hdu(wcs))
+    return fits.HDUList(hdus)
 
+
+def write_canonical(path, **kwargs):
+    """Write a canonical file (:func:`canonical_hdul`). Atomic: a
+    ``.tmp.fits`` first."""
     base, ext = os.path.splitext(path)
     tmp = f'{base}.tmp{ext}'
     try:
-        fits.HDUList(hdus).writeto(tmp, overwrite=True)
+        canonical_hdul(**kwargs).writeto(tmp, overwrite=True)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -259,9 +264,16 @@ class Model:
     renames as it does for a datamodel.
     """
 
-    def __init__(self, path):
+    #: ``save`` takes the stamps and extra extensions, so ``atomic_save``
+    #: writes the file once (``common.io.atomic_save``).
+    SAVE_TAKES_UPDATES = True
+
+    def __init__(self, path, hdul=None):
+        """The canonical exposure at *path*: read from it, or, with *hdul*,
+        one made in memory (``ingest``) that will be written there."""
         self.path = str(path)
-        self._hdul = fits.open(self.path, memmap=False)
+        self._hdul = hdul if hdul is not None else fits.open(self.path,
+                                                              memmap=False)
         self.primary = self._hdul[0].header.copy()
         self.sci_header = self._hdul['SCI'].header.copy()
         self.shape = (int(self.sci_header['NAXIS2']),
@@ -317,8 +329,13 @@ class Model:
             self._wcs = gwcs_from_hdu(self._hdul[GWCS_EXTNAME])
         return self._wcs
 
-    def save(self, path):
+    def save(self, path, header_updates=None, extra_hdus=None):
+        """Write the exposure to *path* in one write: *header_updates* go to
+        the primary header, and each of *extra_hdus* replaces the extension of
+        its name or is appended."""
         primary = fits.PrimaryHDU(header=self.primary.copy())
+        for key, val in (header_updates or {}).items():
+            primary.header[key] = val
         kept = {c[0] for c in self.extra_fits.PRIMARY.header}
         for key in self._primary_keys - kept:
             primary.header.remove(key, ignore_missing=True)
@@ -339,9 +356,11 @@ class Model:
             hdus.append(hdu)
         hdus.append(gwcs_to_hdu(self._wcs) if self._wcs_changed
                     else self._hdul[GWCS_EXTNAME].copy())
+        replaced = {h.name for h in extra_hdus or ()}
         for name in self._extra_names:
-            if hasattr(self.extra_fits, name):
+            if hasattr(self.extra_fits, name) and name not in replaced:
                 hdus.append(self._hdul[name].copy())
+        hdus.extend(extra_hdus or ())
         fits.HDUList(hdus).writeto(path, overwrite=True)
 
     def close(self):

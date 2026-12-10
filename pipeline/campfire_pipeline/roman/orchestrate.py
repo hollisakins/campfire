@@ -59,6 +59,7 @@ _PER_EXPOSURE = {
     'preview': ('campfire_pipeline.nircam.steps.preview', 'preview_step'),
 }
 _CFP_KEY = dict(PROCESS_STEPS)
+PROCESS_STEP_ORDER = [name for name, _ in PROCESS_STEPS]
 
 # carries the run's config hashes into the worker processes (common/cfp.py)
 dispatch = _nircam.dispatch
@@ -250,20 +251,80 @@ _RUNNERS = {
 }
 
 
+def _process_plan(field, config, filt, status, overwrite, tiles=None):
+    """``{Level 2 file: [steps]}``: what each exposure of *filt* still needs
+    (``steps/chain.py``). A step runs again when an earlier one does."""
+    from campfire_pipeline.nircam.steps.preview import preview_paths
+    from campfire_pipeline.roman.steps import detect as _detect
+    fp = _detect.fingerprint(_detect.settings(
+        get_step_config('detect', config, field), filt))
+    in_tiles = (set(field.get_exposure_files(filt, tiles=tiles))
+                if tiles else None)
+    plan = {}
+    for l2 in field.get_l2_files(filt):
+        canon = field.exposure_path(l2)
+        exists = os.path.exists(canon)
+        if exists and in_tiles is not None and canon not in in_tiles:
+            continue
+        steps = []
+        if overwrite or not exists or not status.has(canon, 'CFP_ING'):
+            steps.append('ingest')
+        if steps or not status.has(canon, 'CFP_BKG'):
+            steps.append('bkg')                  # detects as well
+        elif not status.has(canon, 'CFP_SRC') or \
+                status.card(canon, _detect.FINGERPRINT_CARD) != fp:
+            steps.append('detect')
+        if steps or not status.has(canon, 'CFP_PREV') or not all(
+                map(os.path.exists, preview_paths(canon))):
+            steps.append('preview')
+        if steps:
+            plan[l2] = steps
+    return plan, fp
+
+
 def run_process(field, config, filters=None, n_processes=1, overwrite=False,
                 tiles=None):
-    """Run the process phase across each filter."""
+    """Run the process phase across each filter: each exposure in one pass,
+    read once and written once (``steps/chain.py``)."""
+    from collections import Counter
+
+    from campfire_pipeline.roman.steps import detect as _detect
+    from campfire_pipeline.roman.steps.chain import process_exposure
     filters = list(filters) if filters else list(field.filters)
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Roman WFI process phase: field={field.name}, "
         f"filters={filters} ===")
     field.l2_index(processes=n_processes)
     _activate(field, config, filters, status, overwrite=overwrite, tiles=tiles)
+    configs = {name: get_step_config(name, config, field)
+               for name in ('ingest', 'bkg', 'detect', 'preview')}
+    version = _nircam._resolve_reduction_version(config)
     for filt in filters:
         log(f"--- Process: {filt} ---")
-        for step_name, _ in PROCESS_STEPS:
-            _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
-                                status, tiles=tiles)
+        plan, fp = _process_plan(field, config, filt, status, overwrite,
+                                 tiles=tiles)
+        n_all = len(field.get_l2_files(filt))
+        if not plan:
+            log(f"process: all {n_all} exposure(s) of {filt} are done")
+            continue
+        counts = Counter(s for steps in plan.values() for s in steps)
+        log(f"process: {len(plan)} of {n_all} exposure(s) of {filt} to do ("
+            + ', '.join(f"{s} {counts[s]}" for s in PROCESS_STEP_ORDER
+                        if counts[s]) + ")")
+        tasks = [(l2, steps) for l2, steps in sorted(plan.items())]
+        dispatch(process_exposure, tasks, n_processes=n_processes,
+                 use_starmap=True, field=field, configs=configs,
+                 reduction_version=version)
+        for l2, steps in plan.items():
+            canon = field.exposure_path(l2)
+            if not os.path.exists(canon):
+                continue
+            status.add_paths([canon])
+            for name in steps:
+                status.mark(canon, _CFP_KEY[name])
+            if 'bkg' in steps or 'detect' in steps:
+                status.mark(canon, 'CFP_SRC')
+                status.set_card(canon, _detect.FINGERPRINT_CARD, fp)
 
 
 def align_enabled(field, config):
