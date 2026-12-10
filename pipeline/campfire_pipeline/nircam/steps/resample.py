@@ -217,7 +217,12 @@ def resample_step(filtname, exposure_files, field, step_config,
 
     flags_dir = field.filter_dir(filtname, work=True)
 
+    default_scale = (pixel_scale, pixel_scale_str)
     for tile in tiles:
+        # a Roman sky cell is always 55 mas, whatever the instrument's scale
+        forced = field.tile_pixel_scale(tile)
+        pixel_scale, pixel_scale_str = (
+            _resolve_pixel_scale(forced) if forced else default_scale)
         log(f"resample: tile {tile}, {filtname}, {pixel_scale_str}")
 
         mosaic_name = build_mosaic_name(

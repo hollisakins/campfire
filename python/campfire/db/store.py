@@ -47,6 +47,10 @@ FINAL_PRODUCT_TYPES = client_product_types(final=True)
 INTERMEDIATE_PRODUCT_TYPES = client_product_types(final=False)
 DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
 
+#: ``_meta`` key holding the catalog sync's storage-walk cursor
+#: (:meth:`LocalStore.get_storage_sync_cursor`).
+STORAGE_SYNC_CURSOR_META = "storage_sync_cursor"
+
 
 # Columns exposed on `objects` from `/sync/objects`.
 OBJECT_COLUMNS = [
@@ -1321,29 +1325,24 @@ class LocalStore:
         """Flush pending writes (for callers batching mark_object_* calls)."""
         self._conn.commit()
 
-    def get_max_storage_updated_at(
-        self, product_types: Optional[List[str]] = None,
-    ) -> Optional[str]:
-        """The incremental cursor for a storage walk: the newest ``updated_at``
-        among the mirror rows of ``product_types`` (all rows when None).
+    def get_storage_sync_cursor(self) -> Optional[str]:
+        """The incremental cursor for the catalog sync's storage walk: the
+        newest server ``updated_at`` that walk has seen (None until one has
+        completed, which makes the next walk a full one).
 
-        The catalog sync walks finals only, so its cursor must be computed over
-        finals only: the intermediates a `pull ... --products exposures` indexes on demand
-        carry their own (often newer) timestamps, and a cursor taken over the
-        whole mirror would skip a final update that landed between the last
-        catalog sync and that pull.
+        Kept in ``_meta`` rather than taken as ``MAX(updated_at)`` over the
+        mirror because the mirror has other writers: ``campfire deploy`` /
+        ``push`` record the rows they register (with fresh server timestamps),
+        and ``pull ... --products exposures`` indexes intermediates on demand. A cursor
+        read off the mirror jumped past every row another reducer registered
+        between this machine's last sync and its next deploy, and no later
+        incremental walk ever returned them.
         """
-        if product_types:
-            ph = ",".join("?" * len(product_types))
-            row = self._conn.execute(
-                f"SELECT MAX(updated_at) FROM storage_objects WHERE product_type IN ({ph})",
-                list(product_types),
-            ).fetchone()
-        else:
-            row = self._conn.execute(
-                "SELECT MAX(updated_at) FROM storage_objects"
-            ).fetchone()
-        return row[0] if row and row[0] else None
+        return self.get_meta(STORAGE_SYNC_CURSOR_META) or None
+
+    def set_storage_sync_cursor(self, updated_at: Optional[str]) -> None:
+        """Record the storage walk's cursor (see :meth:`get_storage_sync_cursor`)."""
+        self.set_meta(STORAGE_SYNC_CURSOR_META, updated_at or "")
 
     def purge_stale_storage_objects(
         self,

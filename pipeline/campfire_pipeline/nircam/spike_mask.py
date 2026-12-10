@@ -154,6 +154,10 @@ def star_amplitude(ab_mag, pixarea0_arcsec2):
 def query_gaia(ra, dec, radius_deg, g_max=19.5, max_rows=2000, nir=True):
     """Gaia DR3 cone query (synchronous; the archive's async queue can hang).
 
+    DR3, not DR4 as ``refcat.query_gaia``: the 2MASS and AllWISE magnitudes
+    come from the archive's cross-match tables, which exist for DR3 source ids
+    only, and a spike mask doesn't need DR4's better proper motions.
+
     Returns a dict of float arrays: ra, dec [deg, epoch 2016.0], g, bp_rp, rp,
     pmra, pmdec [mas/yr; 0 where Gaia has none] and, with ``nir``, the 2MASS
     ``j h ks`` and AllWISE ``w1 w2`` Vega magnitudes of the archive's own

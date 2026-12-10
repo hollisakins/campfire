@@ -3,6 +3,15 @@
 import click
 
 
+def resolve_tiles(field, tiles):
+    """``--tiles`` as full tile names (``Field.resolve_tiles``), or ``None``
+    for none; a name the field can't resolve is a usage error."""
+    try:
+        return field.resolve_tiles(list(tiles) if tiles else None)
+    except ValueError as e:
+        raise click.UsageError(str(e))
+
+
 class VariadicOption(click.Option):
     """Click option that consumes multiple space-separated values after a single flag.
 

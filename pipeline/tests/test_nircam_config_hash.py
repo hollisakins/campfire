@@ -47,14 +47,17 @@ def _make_field(tmp_path, **overrides):
     return f
 
 
-def _write_exposure(path, hashes=None, stamps=None):
+def _write_exposure(path, hashes=None, stamps=None, aligned=True):
     """A minimal canonical exposure carrying step cards and config hashes.
 
     *hashes* maps CFP key -> hash; *stamps* lists step cards written without a
-    hash (an exposure processed before the hashes existed).
+    hash (an exposure processed before the hashes existed). *aligned* gives it
+    an align solution, which combine requires.
     """
     os.makedirs(os.path.dirname(path), exist_ok=True)
     prim = fits.PrimaryHDU()
+    if aligned:
+        prim.header['CFP_ALGN'] = 'dof=shift n=40'
     for key in stamps or ():
         prim.header[key] = '2026-07-03T00:00:00'
     for key, value in (hashes or {}).items():
@@ -255,7 +258,7 @@ def test_a_step_that_has_not_run_is_not_a_mismatch(config, tmp_path):
     expected = nircam_config_hashes(config, field)
     path = _write_exposure(
         os.path.join(field.filter_dir('f444w'), f'{_ROOT}.fits'),
-        hashes={'CFP_DET1': expected['CFP_DET1']})
+        hashes={'CFP_DET1': expected['CFP_DET1']}, aligned=False)
     status = StepStatus.scan([path])
     assert orchestrate._config_state(
         status, path, expected,
@@ -270,7 +273,7 @@ def test_a_step_switched_on_after_the_exposure_went_past_it_is_a_mismatch(config
     done = {k: v for k, v in _process_hashes(nircam_config_hashes(config, off)).items()}
     assert 'CFP_DIAG' not in done
     path = _write_exposure(os.path.join(off.filter_dir('f444w'), f'{_ROOT}.fits'),
-                           hashes=done, stamps=['CFP_PREV'])
+                           hashes=done, stamps=['CFP_PREV'], aligned=False)
     on = _make_field(tmp_path, diag_striping={'enabled': True})
     expected = nircam_config_hashes(config, on)
     assert expected['CFP_DIAG']
@@ -280,7 +283,8 @@ def test_a_step_switched_on_after_the_exposure_went_past_it_is_a_mismatch(config
         _check(on, expected)
 
     # still mid-process (nothing after the step has run): it will simply run
-    mid = _write_exposure(os.path.join(off.filter_dir('f444w'), f'{_ROOT2}.fits'), hashes=done)
+    mid = _write_exposure(os.path.join(off.filter_dir('f444w'), f'{_ROOT2}.fits'), hashes=done,
+                          aligned=False)
     assert orchestrate._config_state(StepStatus.scan([mid]), mid, expected, keys) == ([], [])
 
     # an exposure from before the hashes existed stays "unhashed", not mismatched

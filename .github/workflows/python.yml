@@ -7,12 +7,13 @@ name: Python
 #            golden fixture (pipeline/tests/test_layout.py, the Python arm of
 #            layout/conformance/layout_golden.json). Triggered by changes under
 #            python/ or layout/.
-#   pipeline pipeline/tests (needs the full jwst stack; several minutes of
-#            install). Triggered by changes under pipeline/ or layout/, except
-#            Markdown files and pipeline/experiments/ (the suite reads neither),
-#            so a changelog-only release PR skips it.
-#            Informational until its CI runtime and flakiness are known
-#            (continue-on-error), then it joins the required aggregate.
+#   pipeline pipeline/tests (needs the full jwst stack), in parallel over the
+#            runner's cores, without the tests marked `slow` (those run after
+#            merge, in pipeline-full.yml). Triggered by changes under pipeline/
+#            or layout/, except Markdown files and pipeline/experiments/ (the
+#            suite reads neither), so a changelog-only release PR skips it.
+#            Informational: it reports as its own check, and the required
+#            aggregate does not wait for it.
 #
 # The `python` job is the only name branch protection should require: it runs
 # on every PR, even when nothing matched the filters, so a docs-only PR still
@@ -97,10 +98,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pipeline == 'true'
     runs-on: ubuntu-latest
-    # Informational for now: the jwst stack install is heavy and the suite's CI
-    # behaviour is unmeasured. Flip to false (and add it to the aggregate below)
-    # once it has run green for a few PRs.
-    continue-on-error: true
+    # Informational: not in the aggregate's `needs` (and not a required check),
+    # so it shows red on failure but a merge never waits on it. To make it a
+    # gate, add it there and fail the aggregate on its result.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -123,15 +123,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ./layout
-          pip install -e ./pipeline pytest
+          pip install -e ./pipeline pytest pytest-xdist
           pip install -e ./python "supabase>=2.0" "boto3>=1.28" "spectres>=2.2"
       - name: Pipeline tests
-        run: pytest pipeline/tests -q -p no:cacheprovider
+        # -n auto: one worker per runner core (pytest-xdist).
+        run: pytest pipeline/tests -q -p no:cacheprovider -n auto -m "not slow"
 
   python:
     # The single required status check. Succeeds when every triggered job
-    # succeeded or was skipped by the path filter; fails otherwise.
-    needs: [changes, client, pipeline]
+    # succeeded or was skipped by the path filter; fails otherwise. The
+    # informational pipeline job is deliberately not waited on.
+    needs: [changes, client]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -139,9 +141,8 @@ jobs:
         env:
           CLIENT: ${{ needs.client.result }}
           CHANGES: ${{ needs.changes.result }}
-          PIPELINE: ${{ needs.pipeline.result }}
         run: |
-          echo "client=$CLIENT pipeline=$PIPELINE (pipeline is informational)"
+          echo "client=$CLIENT"
           # A failed path-filter job skips every downstream job; "skipped" is
           # only an acceptable verdict when the filter itself ran and said no.
           [ "$CHANGES" = success ] || { echo "::error::changes job result: $CHANGES"; exit 1; }

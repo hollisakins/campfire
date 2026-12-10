@@ -31,12 +31,16 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 
 **Tests use the current model.** When a reference table or model is superseded, update the test to the current one and restate what it checks. Don't pin a failing test to the old table.
 
+**Tests that take more than ~5 s are marked `@pytest.mark.slow`.** PR CI deselects them and runs the rest in parallel (`-n auto -m "not slow"`, needs `pytest-xdist`); `.github/workflows/pipeline-full.yml` runs the whole suite on each merge to `dev`. Keep the rest fast: build synthetic images no larger than the code under test needs, and evaluate sources on stamps, not over the whole frame (`tests/_align_gwcs.py::inject_sources`).
+
 **The emission-line fitter runs only at inspected redshifts.** `cfpipe nirspec linefit` is not part of `run --all`:
 1. `campfire pull spec --obs X` writes `reference/nirspec/<obs>/redshifts.toml`.
 2. `linefit` fits spectra at `[nirspec.line_fitting].min_quality` or better into `<base>_lines.fits`, refitting only when the redshift, quality or spectrum bytes change.
 3. `campfire deploy lines --obs X` publishes them.
 
 Fits at the automatic redshift are opt-in end to end (`--allow-auto`). Line names come from `nirspec/linelist.py`. After editing it, run `python scripts/sync_linelist.py` so the web mirror matches. Why the fitter is a separate post-inspection step: the `linefit_stage.py` docstring.
+
+**`data/roman_skycells.json` is generated** from the CRDS Roman sky map by `python scripts/sync_roman_skycells.py` (`--check` verifies the cell-grid derivation in `imaging/skycells.py` against the map). Don't edit it by hand; regenerate it when the pinned sky map changes.
 
 **zfit's template grids are published, not built per machine.** A change that alters a default grid's fingerprint (`_SFHZ_CONTINUUM_PARAMS`, `SFHZ_GRID_VERSION`, `SFHZ_STELLAR_FILE` or a `[nirspec.template_grids.*]` default in `nirspec/templates.py` / `config_default.toml`) needs `python scripts/publish_template_grids.py` in the same PR, then the rewritten `data/template_grids.json` committed; `test_zfit_templates.py` fails until it is. Building needs the bagpipes fork (branch `custom`) with its BPASS grids; bagpipes is deliberately not a dependency. Bump `SFHZ_GRID_VERSION` when changing the build code in a way the fingerprint doesn't see.
 

@@ -1,7 +1,7 @@
 """
-Roman WFI imaging CLI.
+Roman WFI imaging CLI. Level 2 files are downloaded by
+``cfpipe download --instrument romanwfi`` (``roman/download.py``).
 
-    cfpipe romanwfi fetch      # download a field's Level 2 files from S3
     cfpipe romanwfi process    # per-exposure phase (ingest -> bkg -> preview)
     cfpipe romanwfi align      # align phase (fields with [<field>.romanwfi.align].enabled)
     cfpipe romanwfi combine    # ensemble phase (apply_mask -> resample)
@@ -18,7 +18,7 @@ import os
 import click
 
 from campfire_pipeline.common import cfp as cfp_mod
-from campfire_pipeline.common.cli import VariadicOption
+from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
 from campfire_pipeline.nircam.cli import (
@@ -67,33 +67,6 @@ def main():
 
 @main.command()
 @common_options
-@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
-              help='Filters to fetch (default: all from field).')
-@click.option('--prefix', required=True,
-              help='Key prefix in the bucket, e.g. '
-                   'roman/nexus/soc_simulations/r00342/')
-@click.option('--bucket', default='stpubdata', show_default=True,
-              help='Public S3 bucket.')
-@click.option('--dry-run', is_flag=True, help='List what would be downloaded.')
-@click.option('-p', '--processes', default=4, show_default=True,
-              help='Parallel downloads.')
-def fetch(config, field, filters, prefix, bucket, dry_run, processes):
-    """Download the field's Level 2 files (*_cal.asdf) from S3.
-
-    Selects the files the field's globs name, in the field's filters, whose
-    footprint overlaps one of its tiles, and puts them under
-    raw/romanwfi/<program>/<filter>/.
-    """
-    from campfire_pipeline.roman.fetch import fetch as _fetch
-
-    cfg, field_obj = _setup(config, field)
-    _fetch(field_obj, prefix, bucket=bucket,
-           filters=_filters(filters, field_obj), dry_run=dry_run,
-           n_threads=processes)
-
-
-@main.command()
-@common_options
 @processing_options
 @tile_option
 def process(config, field, filters, processes, overwrite, tiles):
@@ -101,7 +74,7 @@ def process(config, field, filters, processes, overwrite, tiles):
     cfg, field_obj = _setup(config, field)
     run_process(field_obj, cfg, filters=_filters(filters, field_obj),
                 n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None)
+                tiles=resolve_tiles(field_obj, tiles))
 
 
 @main.command()
@@ -129,7 +102,7 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
     _run_checked(run_combine, field_obj, cfg,
                  filters=_filters(filters, field_obj),
                  n_processes=processes, overwrite=overwrite,
-                 tiles=list(tiles) if tiles else None, epoch=epoch,
+                 tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
                  include_unaligned=include_unaligned,
                  allow_unhashed=allow_unhashed,
                  allow_config_mismatch=allow_config_mismatch)
@@ -164,7 +137,7 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
             "Specify --process, --align, --combine, or --all.")
     cfg, field_obj = _setup(config, field)
     filter_list = _filters(filters, field_obj)
-    tile_list = list(tiles) if tiles else None
+    tile_list = resolve_tiles(field_obj, tiles)
     if do_process:
         run_process(field_obj, cfg, filters=filter_list,
                     n_processes=processes, overwrite=overwrite,
@@ -188,7 +161,7 @@ def _make_step_command(step_name):
         _run_checked(run_step, step_name, field_obj, cfg,
                      filters=_filters(filters, field_obj),
                      n_processes=processes, overwrite=overwrite,
-                     tiles=list(tiles) if tiles else None, epoch=epoch,
+                     tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
                      **checks)
     if step_name == 'resample':
         # a standalone resample writes mosaic manifests, so it takes the

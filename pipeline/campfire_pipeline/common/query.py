@@ -255,8 +255,9 @@ def search_filesets(program_id, instrument="NIRSPEC", exp_type=None,
     return merged
 
 
-def _list_products_request(batch, headers, max_retries=5, timeout=120):
-    """GET /list_products for one batch with exponential backoff on 429/5xx,
+def _list_products_request(batch, headers, max_retries=5, timeout=120,
+                           base_url=BASE_URL):
+    """GET ``{base_url}/list_products`` for one batch with exponential backoff on 429/5xx,
     on transient network errors (Timeout, ConnectionError), and on an empty
     ``200`` response for a non-empty batch.
 
@@ -268,7 +269,7 @@ def _list_products_request(batch, headers, max_retries=5, timeout=120):
     for attempt in range(max_retries):
         try:
             resp = requests.get(
-                f"{BASE_URL}/list_products",
+                f"{base_url}/list_products",
                 params={"dataset_ids": ",".join(batch)},
                 headers=headers,
                 timeout=timeout,
@@ -316,8 +317,11 @@ def _list_products_request(batch, headers, max_retries=5, timeout=120):
 
 
 def list_products_batched(filesets, batch_size=25, token=None, workers=4,
-                          max_rounds=3):
+                          max_rounds=3, base_url=BASE_URL):
     """Retrieve product lists for filesets in parallel batches.
+
+    *base_url* is the mission's Search API (JWST by default; the Roman
+    download passes its own).
 
     Returns a flat list of all product dicts across all filesets. Batches
     are dispatched concurrently via a ThreadPoolExecutor; each request
@@ -362,7 +366,8 @@ def list_products_batched(filesets, batch_size=25, token=None, workers=4,
             with concurrent.futures.ThreadPoolExecutor(
                     max_workers=round_workers) as ex:
                 future_to_batch = {
-                    ex.submit(_list_products_request, b, headers): b
+                    ex.submit(_list_products_request, b, headers,
+                              base_url=base_url): b
                     for b in pending
                 }
                 try:
@@ -676,7 +681,10 @@ def _download_one(file_info, token, pbar, pbar_lock):
     if uri.startswith("mast:"):
         url, params = MAST_DOWNLOAD_URL, {"uri": uri}
     else:
-        url, params = f"{BASE_URL}/retrieve_product", {"product_name": uri}
+        # A mission search's "<fileset>/<filename>" name, retrieved from that
+        # mission's endpoint (the JWST one unless the file names another).
+        url = file_info.get("_retrieve_url") or f"{BASE_URL}/retrieve_product"
+        params = {"product_name": uri}
 
     try:
         resp = requests.get(
@@ -688,14 +696,21 @@ def _download_one(file_info, token, pbar, pbar_lock):
         )
         resp.raise_for_status()
 
+        written = 0
         with open(tmp_path, "wb") as f:
             for chunk in resp.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
                     continue
                 f.write(chunk)
+                written += len(chunk)
                 with pbar_lock:
                     pbar.update(len(chunk))
 
+        # A stream can end early without an error: never let a short file
+        # take the place of a whole one.
+        expected = int(file_info.get("size") or 0)
+        if expected and written != expected:
+            raise OSError(f"truncated: got {written} of {expected} bytes")
         tmp_path.rename(output_path)
         return "downloaded", filename, None
 
@@ -708,7 +723,8 @@ def _download_one(file_info, token, pbar, pbar_lock):
         return "error", filename, str(e)
 
 
-def download_files(files, token=None, workers=4, desc="downloading"):
+def download_files(files, token=None, workers=4, desc="downloading",
+                   failed=None):
     """Download a list of files concurrently with a single aggregate progress bar.
 
     Each file_info must have ``_path`` precomputed (see ``_output_path_for``).
@@ -723,6 +739,9 @@ def download_files(files, token=None, workers=4, desc="downloading"):
         Number of parallel download streams.
     desc : str
         Label shown in the progress bar.
+
+    failed : list or None
+        If given, the file dicts that errored are appended to it.
 
     Returns the number of files that errored.
     """
@@ -744,15 +763,17 @@ def download_files(files, token=None, workers=4, desc="downloading"):
         dynamic_ncols=True,
     ) as pbar:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = [
-                ex.submit(_download_one, f, token, pbar, pbar_lock)
+            futures = {
+                ex.submit(_download_one, f, token, pbar, pbar_lock): f
                 for f in files
-            ]
+            }
             try:
                 for future in concurrent.futures.as_completed(futures):
                     status, name, err = future.result()
                     if status == "error":
                         errors += 1
+                        if failed is not None:
+                            failed.append(futures[future])
                         tqdm.write(f"    ERROR {name}: {err}")
             except KeyboardInterrupt:
                 ex.shutdown(wait=False, cancel_futures=True)

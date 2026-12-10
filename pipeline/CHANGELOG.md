@@ -27,7 +27,45 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+- **Gaia queries use DR4 (`gaiadr4.gaia_source`, epoch 2017.5), not DR3.**
+  `refcat.query_gaia` serves `cfpipe nircam refcat query --backend gaia`, the
+  Gaia stars of `ls_dr10` catalogs (`--stars gaia`) and `refcat add-gaia`. DR4
+  proper motions are about three times more precise at G 18–20 (median error
+  0.17 against 0.51 mas/yr), and more stars have one. Catalogs already on disk
+  don't change; ones queried from now on do. Spike masks stay on DR3, which
+  alone has the archive's 2MASS and AllWISE cross-matches.
+
+- **The empirical NIRSpec wavelength zero-point correction is on by default**
+  (`[nirspec.stage2].empirical_wavecorr = true`, was `false`): the JADES DR4
+  correction of Scholtz et al. 2025 is added to the CRDS `wavecorr` reference in
+  stage 2. Wavelengths change for spectra reduced from stage 2 on with this
+  default; spectra reduced before it used the plain CRDS file unless an
+  observation set the option. The file a spectrum was reduced with is in its
+  `R_WAVCOR` header keyword.
+
 ### Algorithm
+- **`cfpipe romanwfi align` works on romancal Level 2 WCSs.** tweakwcs
+  refused to refine the tangent-plane correction romancal's tweakreg leaves in
+  the gwcs (it carries a Roman name, not JWST's), so every exposure came out
+  NOT_ALIGNED; align now picks the corrector of the matching name. Source
+  detection on Roman files masks only DO_NOT_USE, not SATURATED: romancal fits
+  a saturated pixel from its unsaturated reads, and those star cores still
+  centroid to under 10 mas, so masking them dropped most Gaia stars brighter
+  than G ~ 18 and left residuals over the 0.1" gate. On program 1084 (25 F158
+  exposures, Gaia DR4) the Level 2 WCSs sit about 3 mas from Gaia, 9 mas at
+  worst; aligned and tied, under 1 mas.
+- **NIRCam mosaics no longer carry the drizzle context extension by default**
+  (`[nircam.resample].write_context = false`, was `true`).
+- **NIRCam fields are always aligned by `align`; the `jhat` step is retired.**
+  `[nircam.align]` has no `enabled` switch any more: every NIRCam field runs the
+  align phase and must name its catalog in `[<field>.align]` (a field that names
+  none gets an error from `cfpipe nircam align`). `jhat` is no longer a process
+  step or a command; its module is kept, marked deprecated. No pixel changes for a
+  field that already had `enabled = true`. A field that was still aligned by `jhat`
+  must be aligned again before it can be combined: combine leaves out exposures
+  with no align solution (`--include-unaligned` overrides). `[miri.align]` and
+  `[romanwfi.align]` keep their `enabled` switch.
 - **Fixed-slit stage 2a honours `set_stellarity`.** Standalone fixed-slit exposures have
   no MSA metafile, so `set_stellarity` was never applied and jwst's `srctype` fell back to
   the APT source type. An APT `EXTENDED` target got the uniform path-loss correction,
@@ -166,9 +204,12 @@ published to PyPI when that PR merges.
   NIRCam and MIRI. A field's Roman filters live in `[<field>.romanwfi]` of
   `fields.toml` (tangent point and tiles are the field's) and its settings in
   `[romanwfi.*]`. `romancal` and `roman_datamodels` are not needed.
-  - `cfpipe romanwfi fetch` downloads, from a public S3 bucket, the Level 2
-    files the field's globs name whose footprint overlaps one of its tiles
-    (read from the `_wcs.asdf` sidecars) into `raw/romanwfi/<pid>/<filter>/`.
+  - `cfpipe download --instrument romanwfi` downloads a program's Level 2
+    imaging into `raw/romanwfi/<pid>/<filter>/`, found through MAST's Roman
+    mission search (the CAOM catalog listed one visit of a program whose
+    every exposure the mission search had). `--filters` applies, and
+    `--target` / `--radius` keep the detectors whose footprint touches the
+    cone.
   - *process*: `ingest`, `bkg`, `preview`. `ingest` writes one FITS file per
     detector, `<exposure>_wfiNN.fits`, in MJy/sr, with the data quality flags
     remapped to the JWST bit convention, the Level 2 gwcs (and a TAN-SIP
@@ -198,11 +239,11 @@ published to PyPI when that PR merges.
     `campfire-layout` gains the Roman exposure, mosaic, mask and raw
     products.
   - Checked on the simulated High Latitude survey exposures (program 342,
-    F087, four detectors of one visit): the reduction runs from fetch to
-    mosaic. With a readout pattern measured on thermal-vacuum darks added to
-    one detector, `bkg` leaves row medians at 1.15x and column medians at
-    1.15x the white-noise floor (from 11.8x and 4.6x) and 4.4-arcsec means at
-    1.5x (from 6.5x); in the mosaic the pattern's 4.4-arcsec scatter drops to
+    F087, four detectors of one visit): the reduction runs from the Level 2
+    files to the mosaic. With a readout pattern measured on thermal-vacuum
+    darks added to one detector, `bkg` leaves row medians at 1.15x and
+    column medians at 1.15x the white-noise floor (from 11.8x and 4.6x) and
+    4.4-arcsec means at 1.5x (from 6.5x); in the mosaic the pattern's 4.4-arcsec scatter drops to
     a third of what it is without the row and column terms. With each
     exposure's WCS moved by 0.3 to 0.6 arcsec (a shift and a roll of up to 80
     arcsec), `align` returns it to within 2 mas of where aligning the unmoved
@@ -215,12 +256,113 @@ published to PyPI when that PR merges.
     instrument-aware: `Field` (how a file glob names its program, the raw
     suffix), the exposure association (`WFI_IMAGE`, `wfi01`-`wfi18`), and the
     places align, masks and previews open an exposure (`model_io`).
+- **A Roman sky cell is a tile of every field, for every imaging instrument.**
+  `--tiles 149p03x33y40` builds the mosaic on that cell of the Roman sky map
+  (CRDS `roman_wfi_skycells_0002`): its tangent point, north up, 5000 x 5000
+  pixels of 55 mas. A sky cell is always drizzled at 55 mas, whatever the
+  instrument's `pixel_scale`, so NIRCam and MIRI mosaics can be made on the
+  same grid as Roman's, and as the archive's Level 3 products. Only named
+  cells are built; a field's own tile of the same name takes precedence. The
+  grid follows from the cell's name and its projection region, so the package
+  carries only the region table (`data/roman_skycells.json`, from
+  `scripts/sync_roman_skycells.py`). `cfpipe download --instrument romanwfi
+  --target <cell>` downloads the detectors that touch a cell.
+- **Sky-cell names in both versions of the Roman sky map.** CRDS
+  `roman_wfi_skycells_0001` and `_0002` share their projection regions but lay
+  a named cell out differently: version 1 swaps the cell's indices and puts
+  east to the right, so `261p72x68y60` is about 2 degrees from its version 2
+  namesake. MAST holds coadds of both (romancal before 1.2.0: version 1), so a
+  name read off an older coadd found no files. `cfpipe download --instrument
+  romanwfi --target <cell> --skycell-version 1` reads the name in version 1;
+  mosaics are still made on version 2 grids only. `sync_roman_skycells.py
+  --check` now compares centres and corners of every cell of 15 regions in
+  both maps (before, only the reference pixel).
+- **A grid whose tangent point is the north pole is no longer turned by 180
+  degrees.** astropy's default `LONPOLE` is 0 there (180 everywhere else);
+  tile grids and sky cells now set 180, as gwcs and the sky map do. Only the
+  sky cells of region `135p90` change.
+- **Roman's outlier pass drizzles each exposure once (`scope = "filter"`).**
+  The per-visit pass builds a grid for each group of a visit (one detector's
+  dithers) and drizzles onto it every exposure that can reach the group. A
+  Roman detector is larger than a sky cell, so every exposure near a cell
+  reached every group and was drizzled tens of times over (a 179-exposure
+  F158 cell: about 7,600 single drizzles, 2.5 h). The new pass drizzles each
+  exposure once onto a grid covering all of them, builds one median, and tests
+  every exposure against it, one pass per program, in `--processes` workers.
+  The flags stay whole-chip and in the shared work directory, so every tile
+  reuses them, and each visit keeps its manifest. On the COSMOS cell
+  149p03x33y40 (24 exposures): 1.5 min instead of 6, 96% of the per-visit
+  pass's flags found again; the rest are rims and near-threshold groups, as
+  many found only by the new pass. It is the Roman default; NIRCam and MIRI
+  keep the per-visit pass. `[romanwfi.outlier].scratch_dir` moves the
+  temporary files (default: the work directory). The changed setting marks
+  existing Roman outlier flags stale, so the next combine flags again.
 - **A pointing folded from visits either side of PA 0 gets the right angle.**
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **Roman files are found by name, a field's are chosen by globs and
+  footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
+  to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits
+  (moved or merged directories work; a name on disk twice is an error), with
+  its `file_date`, versions, exposure type and footprint read from the file and
+  cached in `raw/romanwfi/index.ecsv`, which is checked against each file's
+  size and modification time and safe to delete. A field's files are those
+  matching its `files` globs and no `skip` glob, science imaging only
+  (wavefront-sensing files already on disk drop out), and touching its region,
+  padded by one cell, from the box each region has in the sky map (now in
+  `data/roman_skycells.json`). A glob need not name a program; `files = ["*"]`
+  needs a region. `--field` refreshes the programs the globs name (or, for
+  `*`, those on disk) with one search each, and downloads new files and those
+  MAST reprocessed since: its `filedate` later than the file's `file_date`, or
+  a different size (on 231 files the two always agreed; 4 had been reprocessed
+  under the same romancal and CRDS context). A stale file is replaced where it
+  sits; files MAST no longer lists are kept. `--discover` searches the region
+  (one coordinate range, the narrower; the mission search fails on both
+  together) and reports its programs; `--download-discovered` fetches those the
+  globs admit. `--program` downloads skip files already current anywhere on
+  disk and replace stale ones too. `--target <region>` is a region. A download
+  that ends short of the listed size is a failure, never put in place (for
+  JWST too); files that fail are tried once more after the whole download,
+  those that fail again are listed, and the command exits 1. `process` warns
+  about unreadable Level 2 files rather than leaving them out quietly. The
+  index stats files in threads, for network file systems: a scan of 30,000
+  files with 1 ms per operation takes 2 s, not 46.
+- **A field can sit on a Roman sky map region, and `--tiles` names its cells
+  relatively.** `region = "261p72"` in a field's table (or a field named after
+  the region) makes `--tiles x68y60` sky cell `261p72x68y60` and `--tiles
+  x66-70y58-62` the 25 cells of that block, for every instrument's commands;
+  full cell names, and full names with ranges, work in any field. The tangent
+  point defaults to the region's, so such a field needs no `tangent_point`.
+  Mosaics are named with the full cell name, however the tile was typed.
+- **`cfpipe download --instrument romanwfi` downloads science imaging only**
+  (`exposure_type` WFI_IMAGE in the mission search). Wavefront-sensing
+  exposures (WFI_WFSC), taken through the imaging filters in commissioning and
+  not aligned to Gaia by romancal, were downloaded with them; they are now
+  skipped with a count per type. Files already on disk are not touched.
+- **Faster test suite in CI.** Tests that take more than ~5 s on their own are
+  marked `slow` (13 tests); PRs run the rest in parallel (`-n auto -m "not slow"`),
+  and the whole suite runs on each merge to `dev` (`pipeline-full.yml`). The align
+  tests build their synthetic stars on stamps instead of over the whole detector
+  (bit-identical images). No pipeline code changed.
+- **`cfpipe download --instrument romanwfi` lists products in batches and
+  checks the answer.** Product lists come from the Roman `list_products` in
+  parallel batches of 25 with retries, as for JWST, instead of one request for
+  every selected detector, which hung on large selections. File sets a batch
+  leaves out are asked for again, and the download stops with an error if any
+  is still missing; file sets MAST lists without a `_cal.asdf` (not calibrated
+  yet, only an `_uncal.asdf`) are skipped with a count.
+- **The per-exposure `bkg` chain holds less memory, with identical output.**
+  Each round frees its full-frame terms before the next allocates its own; the
+  Roman row and column terms are views of their 1-D profiles; on one thread the
+  disk dilation runs in row bands and the biweight statistics take their
+  chunked path (both already used on several threads, and bit-identical). On a
+  Roman detector: 5.0 to 3.5 GB peak, 17 to 14 s. NIRCam and MIRI outputs are
+  unchanged.
+- **`lz4` is a dependency:** Roman Level 2 files store their arrays as
+  lz4-compressed ASDF blocks.
 - **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
   catalogs its exposures were aligned to (the align step's `reference` and `absolute`
   catalogs, or jhat's) are each

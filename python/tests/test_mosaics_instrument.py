@@ -247,7 +247,7 @@ def _store(meta=None, storage_cursor='2026-01-03T00:00:00Z'):
     store.set_meta.side_effect = lambda k, v: held.__setitem__(k, v)
     for name in ('objects', 'spectra', 'photometry', 'line_fits'):
         getattr(store, f'get_max_{name}_updated_at').return_value = '2026-01-01T00:00:00Z'
-    store.get_max_storage_updated_at.return_value = storage_cursor
+    store.get_storage_sync_cursor.return_value = storage_cursor
     for name in ('objects', 'spectra', 'storage_objects', 'photometry', 'line_fits'):
         getattr(store, f'upsert_{name}').side_effect = lambda rows: len(rows)
     store.upsert_tags.side_effect = lambda data: len(data)

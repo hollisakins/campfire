@@ -306,7 +306,7 @@ KNOWN_STEPS = frozenset({
 # reserved: ``[<field>.miri]`` is that instrument's table (its own ``filters``,
 # ``files``, ``skip``, ``epochs`` and step overrides), read by its Field class.
 RESERVED_KEYS = frozenset({
-    'filters', 'files', 'skip', 'tangent_point', 'rgb', 'epochs',
+    'filters', 'files', 'skip', 'tangent_point', 'region', 'rgb', 'epochs',
     'fiducial_tiles', 'miri', 'romanwfi',
 }) | KNOWN_STEPS
 
@@ -347,6 +347,11 @@ class Field:
     # (FitsGL, epic #337). Empty when undeclared; `fiducial_tile_set()` also honors
     # a per-tile `fiducial = true` fallback.
     fiducial_tiles: List[str] = field(default_factory=list)
+    # A projection region of the Roman sky map (``261p72``): the field's
+    # ``region`` key, or its own name when that is a region. Tile arguments
+    # then name its sky cells relatively (``x68y60``; :meth:`resolve_tiles`),
+    # and the tangent point defaults to the region's.
+    region: Optional[str] = None
 
     # Populated by setup_workspace()
     campfire_root: Optional[str] = None
@@ -414,14 +419,16 @@ class Field:
         file_patterns = [p for raw in file_patterns for p in _expand_braces(raw)]
         file_patterns = list(np.unique(file_patterns))
 
-        # Validate: every pattern must start with jwNNNNN so we can locate
-        # the PID-organized raw directory.
-        bad = [p for p in file_patterns if _extract_pid(p, cls.pid_re) is None]
-        if bad:
+        from campfire_pipeline.imaging import skycells
+        region = fc.get('region')
+        if region is not None and not skycells.is_region(region):
             raise ValueError(
-                f"Field '{name}': every entry in `files` must start with "
-                f"{cls.pid_hint}. Offending patterns: {bad}"
-            )
+                f"Field '{name}': region '{region}' is not a projection region "
+                "of the Roman sky map (e.g. 261p72)")
+        if region is None and skycells.is_region(name):
+            region = name
+
+        cls._check_globs(name, 'files', file_patterns, region)
 
         # Field-level skip list: applied to every step that resolves files via
         # get_uncal_files / get_exposure_files. Stacks with caller-passed skip.
@@ -430,15 +437,15 @@ class Field:
             skip_patterns = [skip_patterns]
         skip_patterns = [p for raw in skip_patterns for p in _expand_braces(raw)]
         skip_patterns = list(np.unique(skip_patterns))
-        bad_skip = [p for p in skip_patterns
-                    if _extract_pid(p, cls.pid_re) is None]
-        if bad_skip:
-            raise ValueError(
-                f"Field '{name}': every entry in `skip` must start with "
-                f"{cls.pid_hint}. Offending patterns: {bad_skip}"
-            )
+        cls._check_globs(name, 'skip', skip_patterns, region)
 
-        tangent_point = tuple(fc['tangent_point'])
+        if 'tangent_point' in fc:
+            tangent_point = tuple(fc['tangent_point'])
+        elif region is not None:
+            tangent_point = tuple(skycells.region_tangent_point(region))
+        else:
+            raise ValueError(
+                f"Field '{name}' needs a `tangent_point` or a `region`.")
 
         known_steps = cls.known_steps
 
@@ -511,7 +518,18 @@ class Field:
             wcs_shift_rules=wcs_shift_rules,
             epochs=epochs,
             fiducial_tiles=list(raw_fiducial),
+            region=region,
         )
+
+    @classmethod
+    def _check_globs(cls, name, key, patterns, region):
+        """Refuse a `files` / `skip` glob that doesn't start with a program
+        (``jwNNNNN``): the raw tree is searched by program directory."""
+        bad = [p for p in patterns if _extract_pid(p, cls.pid_re) is None]
+        if bad:
+            raise ValueError(
+                f"Field '{name}': every entry in `{key}` must start with "
+                f"{cls.pid_hint}. Offending patterns: {bad}")
 
     @classmethod
     def _instrument_table(cls, name, fc):
@@ -981,7 +999,7 @@ class Field:
           force it in with ``combine --include-unaligned``.
         * **no ``CFP_ALGN`` at all** — align has not solved this exposure (it was
           never run, was run over a different filter/tile subset, or its worker
-          died). Since an align-enabled field replaces ``jhat``, this exposure
+          died). This exposure
           has no automatic astrometric correction (at most a manual
           ``wcs_shift`` offset). Run ``cfpipe nircam align``.
 
@@ -1009,7 +1027,7 @@ class Field:
                 f"--include-unaligned`.")
         if unstamped:
             log(f"combine: quarantined {len(unstamped)} exposure(s) with NO "
-                f"alignment stamp — align is enabled but has not solved them "
+                f"alignment stamp — align has not solved them "
                 f"(raw WCS). Run `cfpipe nircam align`, or `combine "
                 f"--include-unaligned`.")
         return kept
@@ -1045,12 +1063,13 @@ class Field:
             (crpix, crval, shape, rotation). ``crpix`` is 0-indexed; all
             other values match the tile config directly.
         """
-        if tile_name not in self.tiles:
+        tile = self._tile(tile_name)
+        forced = self.tile_pixel_scale(tile_name)
+        if forced is not None and pixel_scale != forced:
             raise ValueError(
-                f"Tile '{tile_name}' not found for field '{self.name}'. "
-                f"Available: {list(self.tiles.keys())}"
+                f"Tile '{tile_name}' is a Roman sky cell: its grid is "
+                f"{forced}, not {pixel_scale} (see tile_pixel_scale)."
             )
-        tile = self.tiles[tile_name]
 
         m = _PIXEL_SCALE_RE.match(pixel_scale)
         if not m:
@@ -1078,6 +1097,55 @@ class Field:
         rotation = tile.get('rotation', 0)
         crval = list(tile.get('tangent_point', list(self.tangent_point)))
         return crpix, crval, shape, rotation
+
+    def _tile(self, tile_name):
+        """The tile table of *tile_name*: the field's own, or else, for a
+        name like ``149p03x33y40``, that Roman sky cell
+        (``imaging/skycells.py``). Sky cells are not added to ``tiles``, so
+        they are drizzled only when named."""
+        if tile_name in self.tiles:
+            return self.tiles[tile_name]
+        from campfire_pipeline.imaging import skycells
+        if skycells.is_skycell(tile_name):
+            return skycells.skycell_tile(tile_name)
+        raise ValueError(
+            f"Tile '{tile_name}' not found for field '{self.name}'. "
+            f"Available: {list(self.tiles.keys())}, or a Roman sky cell "
+            f"(e.g. 149p03x33y40)"
+        )
+
+    def resolve_tiles(self, names):
+        """The tile names a ``--tiles`` argument gives, with sky cells
+        spelled in full: a tile of the field stays as it is, a cell name or
+        range expands (:func:`~campfire_pipeline.imaging.skycells.expand_cells`,
+        relative to :attr:`region`). Order kept, duplicates dropped; ``None``
+        for no names. ``ValueError`` for a name that is neither."""
+        if not names:
+            return None
+        from campfire_pipeline.imaging import skycells
+        out = []
+        for name in names:
+            if name in self.tiles:
+                out.append(name)
+            elif skycells.is_cells(name):
+                out.extend(skycells.expand_cells(name, self.region))
+            else:
+                raise ValueError(
+                    f"Tile '{name}' not found for field '{self.name}'. "
+                    f"Available: {list(self.tiles.keys())}, or a Roman sky "
+                    "cell (e.g. 149p03x33y40"
+                    + (", x33y40 or x30-35y38-42" if self.region else "")
+                    + ")")
+        return list(dict.fromkeys(out))
+
+    def tile_pixel_scale(self, tile_name):
+        """The pixel scale *tile_name* must be drizzled at whatever the
+        instrument's ``pixel_scale`` (``'55mas'`` for a Roman sky cell), or
+        ``None`` for a tile of the field."""
+        if tile_name in self.tiles:
+            return None
+        from campfire_pipeline.imaging import skycells
+        return skycells.PIXEL_SCALE if skycells.is_skycell(tile_name) else None
 
     def _reference_pixel_scale(self, tile_name, tile):
         """Return ``(scale_mas, section_dict)`` for the first WCS subsection."""
@@ -1148,12 +1216,7 @@ class Field:
             List of [RA, Dec] corners (4 entries, FITS pixel order:
             (1,1), (nx,1), (nx,ny), (1,ny)).
         """
-        if tile_name not in self.tiles:
-            raise ValueError(
-                f"Tile '{tile_name}' not found for field '{self.name}'. "
-                f"Available: {list(self.tiles.keys())}"
-            )
-        tile = self.tiles[tile_name]
+        tile = self._tile(tile_name)
         if 'corners' in tile:
             return tile['corners']
         return self._compute_corners_from_wcs(tile_name, tile)
