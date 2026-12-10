@@ -15,6 +15,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { publicSupabaseCookieName, serverSupabaseUrl } from '@/lib/supabase/url';
+import { isGatedApiPath, rejectOldClient } from '@/lib/api-client-floor';
 
 function hasSupabaseAuthCookie(request: NextRequest): boolean {
   return request.cookies
@@ -30,6 +31,12 @@ function hasSupabaseAuthCookie(request: NextRequest): boolean {
 const NO_SESSION_REFRESH = new Set(['/api/health', '/api/status']);
 
 export async function middleware(request: NextRequest) {
+  // The enforced client floor (lib/api-client-floor.ts): refuses only a
+  // Python client below it, before any session work.
+  if (isGatedApiPath(request.nextUrl.pathname)) {
+    const refused = rejectOldClient(request);
+    if (refused) return refused;
+  }
   if (NO_SESSION_REFRESH.has(request.nextUrl.pathname)) return NextResponse.next({ request });
   if (!hasSupabaseAuthCookie(request)) return NextResponse.next({ request });
 

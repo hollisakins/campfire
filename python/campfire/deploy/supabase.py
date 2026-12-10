@@ -11,6 +11,7 @@ from supabase import create_client, Client
 from supabase.client import ClientOptions
 
 from campfire.auth._jwt import get_sub
+from campfire.catalog_model import CATALOG_MODEL_MAJOR, CatalogModelMismatch
 from campfire.deploy.summary import SpectrumKey, spectrum_key
 
 
@@ -413,8 +414,13 @@ def claim_deploy_scope(
 # finalize over the new holder. Only the busy refusal is a hard stop: every other failure
 # is advisory, like the CAS before it, so an older database or a flaky network
 # never blocks a deploy.
+#
+# begin also declares the catalog model this client writes (p_model_major,
+# campfire/catalog_model.py): a database serving another major refuses with
+# CF426 (CatalogModelMismatch), the second hard stop, before anything is written.
 
 DEPLOY_SCOPE_BUSY_SQLSTATE = 'CF409'
+CATALOG_MODEL_MISMATCH_SQLSTATE = 'CF426'
 
 
 class DeployScopeBusy(RuntimeError):
@@ -488,6 +494,35 @@ def _busy_error(exc: Exception) -> tuple[str, dict, str | None] | None:
     return str(message), holder, getattr(exc, 'hint', None)
 
 
+def _model_mismatch(exc: Exception) -> CatalogModelMismatch | None:
+    """The catalog-model refusal of ``begin_deploy_scope`` as
+    :class:`CatalogModelMismatch`, else None. DETAIL is
+    ``{"server_major": n, "client_major": m}``; duck-typed like ``_busy_error``."""
+    code = getattr(exc, 'code', None)
+    message = getattr(exc, 'message', None) or str(exc)
+    if code != CATALOG_MODEL_MISMATCH_SQLSTATE and 'catalog_model_mismatch' not in str(message):
+        return None
+    parsed: dict = {}
+    details = getattr(exc, 'details', None)
+    if details:
+        try:
+            import json as _json
+            value = _json.loads(details) if isinstance(details, str) else details
+            if isinstance(value, dict):
+                parsed = value
+        except Exception:
+            parsed = {}
+
+    def _int(value):
+        try:
+            return int(value) if value is not None and not isinstance(value, bool) else None
+        except (TypeError, ValueError):
+            return None
+    client_major = _int(parsed.get('client_major'))
+    return CatalogModelMismatch(_int(parsed.get('server_major')),
+                                CATALOG_MODEL_MAJOR if client_major is None else client_major)
+
+
 def begin_deploy_scope(
     client: Client, scope_type: str, scope_key: str, *,
     actor: str | None = None, host: str | None = None, steal: bool = False,
@@ -497,18 +532,34 @@ def begin_deploy_scope(
     Returns the RPC json ``{'version', 'took_over_stale', 'stolen', 'previous',
     'leased': True}`` — ``version`` is the CAS value to pass back to
     ``claim_deploy_scope`` at finalize. Raises :class:`DeployScopeBusy` when
-    another deploy holds a live lease and *steal* is False. Any other failure
+    another deploy holds a live lease and *steal* is False, and
+    :class:`CatalogModelMismatch` when the database serves another catalog
+    model than ``CATALOG_MODEL_MAJOR`` (the call declares it). Any other failure
     (RPC missing on an older database, network) returns ``{'version':
     get_deploy_scope_version(...), 'leased': False, 'error': ...}``, which
     :meth:`ScopeLease.begin` turns into :class:`DeployScopeUnavailable`: no
     deploy runs without its lease.
     """
+    params = {
+        'p_scope_type': scope_type, 'p_scope_key': scope_key,
+        'p_actor': actor, 'p_host': host, 'p_steal': bool(steal),
+        'p_model_major': CATALOG_MODEL_MAJOR,
+    }
     try:
-        resp = client.rpc('begin_deploy_scope', {
-            'p_scope_type': scope_type, 'p_scope_key': scope_key,
-            'p_actor': actor, 'p_host': host, 'p_steal': bool(steal),
-        }).execute()
+        try:
+            resp = client.rpc('begin_deploy_scope', params).execute()
+        except Exception as e:
+            # Shim for a database from before p_model_major: PostgREST finds
+            # no function with that argument (PGRST202), so call it without.
+            # Goes away once every database has the parameter.
+            if getattr(e, 'code', None) != 'PGRST202':
+                raise
+            legacy = {k: v for k, v in params.items() if k != 'p_model_major'}
+            resp = client.rpc('begin_deploy_scope', legacy).execute()
     except Exception as e:
+        mismatch = _model_mismatch(e)
+        if mismatch is not None:
+            raise mismatch from e
         busy = _busy_error(e)
         if busy is not None:
             message, holder, hint = busy
@@ -604,8 +655,8 @@ class ScopeLease:
 
     def begin(self) -> int:
         """Take the lease; returns the scope version to CAS at finalize.
-        Raises DeployScopeBusy (see begin_deploy_scope), or
-        DeployScopeUnavailable when the lease could not be taken at all: no
+        Raises DeployScopeBusy or CatalogModelMismatch (see
+        begin_deploy_scope), or DeployScopeUnavailable when the lease could not be taken at all: no
         deploy runs unleased (fail closed; Codex on #599)."""
         info = begin_deploy_scope(
             self.client, self.scope_type, self.scope_key,

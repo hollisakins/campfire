@@ -13,6 +13,7 @@ from typing import Optional
 
 import requests
 
+from .._version import USER_AGENT
 from ..exceptions import AuthenticationError
 
 
@@ -87,7 +88,7 @@ class DeviceFlowAuth:
         self.device_endpoint = f"{self.base_url}/auth/device"
         self.token_endpoint = f"{self.base_url}/auth/device/token"
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": "campfire-python/0.1.0"})
+        self.session.headers.update({"User-Agent": USER_AGENT})
 
     def initiate(self) -> DeviceCodeResponse:
         """

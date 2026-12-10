@@ -2,6 +2,10 @@
 
 For direct HTTP access without the Python client. All endpoints are under `https://campfire-jwst.org/api/v1/`.
 
+## Client versions
+
+The API refuses requests from Python clients older than the enforced minimum with status 426. `GET /api/v1/version` needs no authentication and reports the latest and minimum client versions (`latest`, `minimum`, `enforced_minimum`) and the version of the catalog model the database serves (`catalog_model`).
+
 ## Authentication
 
 All requests require an `Authorization` header:
@@ -322,6 +326,7 @@ Refresh an access token.
 | 401 | Invalid/missing authentication |
 | 403 | No access to resource |
 | 404 | Not found |
+| 426 | Python client too old |
 | 429 | Rate limited |
 | 500 | Server error |
 

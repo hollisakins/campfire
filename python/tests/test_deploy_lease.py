@@ -20,6 +20,8 @@ from campfire.deploy.supabase import (
 )
 from campfire.deploy.push import _HeartbeatingFlusher, registration_flusher  # noqa: F401
 
+from campfire.catalog_model import CATALOG_MODEL_MAJOR, CatalogModelMismatch
+
 from ._localdb import requires_local_db, run_sql
 
 SQL_FILE = Path(__file__).parent / "sql" / "deploy_lease.sql"
@@ -87,7 +89,8 @@ def test_begin_returns_version_and_lease_flags():
     name, params = client.calls[0]
     assert name == 'begin_deploy_scope'
     assert params == {'p_scope_type': 'observation', 'p_scope_key': 'obs_a',
-                      'p_actor': 'u1', 'p_host': 'h1', 'p_steal': False}
+                      'p_actor': 'u1', 'p_host': 'h1', 'p_steal': False,
+                      'p_model_major': CATALOG_MODEL_MAJOR}
 
 
 def test_begin_busy_raises_with_holder():
@@ -115,6 +118,56 @@ def test_begin_other_failure_degrades_to_version_read():
                           'get_deploy_scope_version': 7})
     info = begin_deploy_scope(client, 'observation', 'obs_a')
     assert info['version'] == 7 and info['leased'] is False and 'error' in info
+
+
+def test_begin_retries_without_the_model_on_an_older_database():
+    """A database from before p_model_major answers PGRST202 for the call that
+    passes it; the lease is taken with the old signature."""
+    def begin(params):
+        if 'p_model_major' in params:
+            return _APIError('PGRST202', 'Could not find the function public.begin_deploy_scope(...)')
+        return {'version': 5}
+    client = _FakeClient({'begin_deploy_scope': begin})
+    info = begin_deploy_scope(client, 'observation', 'obs_a', actor='u1', host='h1')
+    assert info['leased'] is True and info['version'] == 5
+    assert [('p_model_major' in p) for _, p in client.calls] == [True, False]
+
+
+def test_begin_does_not_retry_other_failures():
+    client = _FakeClient({'begin_deploy_scope': BUSY})
+    with pytest.raises(DeployScopeBusy):
+        begin_deploy_scope(client, 'observation', 'obs_a')
+    assert len(client.calls) == 1
+
+
+MISMATCH = _APIError(
+    'CF426', 'catalog_model_mismatch: the database serves catalog model 1, this client writes 0',
+    details='{"server_major": 1, "client_major": 0}')
+
+
+def test_begin_model_mismatch_raises_its_own_error():
+    client = _FakeClient({'begin_deploy_scope': MISMATCH, 'get_deploy_scope_version': 7})
+    with pytest.raises(CatalogModelMismatch) as ei:
+        begin_deploy_scope(client, 'observation', 'obs_a')
+    assert (ei.value.server_major, ei.value.client_major) == (1, 0)
+    assert not isinstance(ei.value, DeployScopeBusy)      # never the degraded leased=False path
+    assert 'pip install -U campfire-jwst' in str(ei.value)
+    assert [name for name, _ in client.calls] == ['begin_deploy_scope']
+
+
+def test_begin_model_mismatch_detected_by_message_without_details():
+    err = _APIError(None, 'catalog_model_mismatch: ...')
+    with pytest.raises(CatalogModelMismatch) as ei:
+        begin_deploy_scope(_FakeClient({'begin_deploy_scope': err}), 'field', 'cosmos')
+    assert ei.value.server_major is None and ei.value.client_major == CATALOG_MODEL_MAJOR
+
+
+def test_scope_lease_model_mismatch_takes_no_lease():
+    client = _FakeClient({'begin_deploy_scope': MISMATCH})
+    lease = ScopeLease(client, 'field', 'cosmos', heartbeat_interval_s=None)
+    with pytest.raises(CatalogModelMismatch):
+        lease.begin()
+    assert not lease.leased and lease not in sb_mod._ACTIVE_LEASES and lease._timer is None
 
 
 def test_begin_steal_passes_flag():

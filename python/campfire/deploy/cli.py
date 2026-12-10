@@ -221,11 +221,13 @@ def _run_deploy_flow(fn, *args, **kwargs):
 
     A live lease held by another deploy of the same scope is a clean refusal
     (exit 1 with who/where/since and the --steal-lease way out), not a
-    traceback. Any abnormal exit after the lease was taken — an exception,
+    traceback; so is a database refusing the lease because it serves another
+    catalog model than this client writes. Any abnormal exit after the lease was taken — an exception,
     Ctrl-C, a sys.exit inside the flow — releases the leases this process still
     holds, so a cleanly aborted deploy does not leave a 30-minute lease behind
     (a hard crash cannot release and simply goes stale).
     """
+    from campfire.catalog_model import CatalogModelMismatch
     from campfire.deploy.supabase import DeployScopeBusy, release_active_leases
     try:
         return fn(*args, **kwargs)
@@ -233,6 +235,13 @@ def _run_deploy_flow(fn, *args, **kwargs):
         release_active_leases()
         print()
         print(f"Error: {e.describe()}")
+        sys.exit(1)
+    except CatalogModelMismatch as e:
+        # The database refused the lease: this client writes another catalog
+        # model. Nothing was written.
+        release_active_leases()
+        print()
+        print(f"Error: {e}")
         sys.exit(1)
     except BaseException:
         n = release_active_leases()

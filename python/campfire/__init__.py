@@ -23,7 +23,9 @@ from .exceptions import (
     APIError,
     DRModeError,
     DRLoadError,
+    ClientTooOld,
 )
+from .catalog_model import CatalogModelMismatch
 from .flags import (
     RedshiftQuality,
     DQFlags,
@@ -68,6 +70,8 @@ __all__ = [
     "APIError",
     "DRModeError",
     "DRLoadError",
+    "ClientTooOld",
+    "CatalogModelMismatch",
     # Flags
     "RedshiftQuality",
     "DQFlags",

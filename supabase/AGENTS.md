@@ -51,6 +51,17 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   instrument's rows of a field filters on it. A new instrument's token goes
   into the instrument CHECKs and its product types into the `storage_objects`
   CHECK together with its layout.
+## Catalog model version
+
+`catalog_model_version()` is the version of the live catalog's tables, as
+`(major, minor)`. Clients compare the major with the one they were written
+for (`GET /api/v1/version` reports it; `begin_deploy_scope` refuses a writer
+that states another). A migration that renames or removes a catalog column or
+table, or changes what one means or a key, raises the major in the same
+migration, and the client (`python/campfire/catalog_model.py`) moves with it;
+one that only adds a column or a table raises the minor. Guard:
+`check_catalog_model.sql`.
+
 ## Release schemas
 
 The live catalog queries read the live tables only. There is no request

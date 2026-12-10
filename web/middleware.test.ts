@@ -23,6 +23,39 @@ describe('middleware: a `dr` parameter means nothing', () => {
   });
 });
 
+describe('middleware: the enforced client floor', () => {
+  const old = { 'user-agent': 'campfire-python/0.4.0' };
+
+  it('refuses an old Python client on a v1 route', async () => {
+    const { middleware } = await import('./middleware');
+    for (const path of ['/api/v1/objects', '/api/v1/sync/spectra?after=1', '/api/v1/auth/whoami']) {
+      const res = await middleware(req(path, old));
+      expect(res.status, path).toBe(426);
+      expect(res.headers.get('X-Campfire-Minimum-Client'), path).toBe('0.5.0');
+    }
+  });
+
+  it('answers an old client on /api/v1/version, the auth routes and non-v1 paths', async () => {
+    const { middleware } = await import('./middleware');
+    for (const [path, method] of [
+      ['/api/v1/version', 'GET'], ['/api/v1/auth/device', 'POST'], ['/api/v1/auth/device/token', 'POST'],
+      ['/api/v1/auth/refresh', 'POST'], ['/nirspec', 'GET'], ['/api/objects/adjacent', 'GET'],
+    ] as const) {
+      expect((await middleware(req(path, old, method))).status, path).toBe(200);
+    }
+  });
+
+  it('serves a current client, a browser and a request with no agent', async () => {
+    const { middleware } = await import('./middleware');
+    const agents: Record<string, string>[] = [
+      { 'user-agent': 'campfire-python/1.0.0' }, { 'user-agent': 'Mozilla/5.0' }, {},
+    ];
+    for (const headers of agents) {
+      expect((await middleware(req('/api/v1/objects', headers))).status).toBe(200);
+    }
+  });
+});
+
 describe('middleware: the probe routes never refresh a session', () => {
   it('skips GoTrue for /api/health and /api/status, even with an auth cookie', async () => {
     const { middleware } = await import('./middleware');

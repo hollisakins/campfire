@@ -23,7 +23,8 @@ from .api.client import APIClient
 from .auth.credentials import CredentialManager
 from .auth.device_flow import run_device_flow
 from .auth.tokens import TokenManager
-from .exceptions import AuthenticationError
+from .catalog_model import CatalogModelMismatch, check_catalog_model
+from .exceptions import AuthenticationError, ClientTooOld
 from ._version import __version__
 from .modality import (
     IMAGING,
@@ -151,14 +152,18 @@ def _maybe_migrate_layout(store, migrate_layout: Optional[bool]) -> None:
                    "(see warnings/manifest above).")
 
 
-def _check_client_version(base_url: str) -> None:
-    """Check if a newer client version is available. Never raises."""
+def _check_client_version(base_url: str, data: Optional[dict] = None) -> None:
+    """Check if a newer client version is available. Never raises.
+
+    ``data`` is a ``/version`` answer already fetched in this run; without
+    one it is fetched here."""
     from packaging.version import Version
 
     try:
-        resp = requests.get(f"{base_url}/version", timeout=5)
-        resp.raise_for_status()
-        data = resp.json()
+        if data is None:
+            resp = requests.get(f"{base_url}/version", timeout=5)
+            resp.raise_for_status()
+            data = resp.json()
 
         current = Version(__version__)
         latest = Version(data.get("latest", __version__))
@@ -212,7 +217,21 @@ def _sync_tail(api, store, *, full: bool, say=click.echo) -> None:
             say("\n⚠ Your program access changed since the last full sync. Run: campfire sync --full")
 
 
-@click.group()
+class _CampfireGroup(click.Group):
+    """The ``campfire`` group: a refusal that only an upgrade fixes (the API
+    refusing this release, a catalog model of another major) prints as one
+    message and exits 1, whichever command it surfaces from, never as a
+    traceback."""
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except (ClientTooOld, CatalogModelMismatch) as e:
+            click.echo(f"✗ {e}", err=True)
+            sys.exit(1)
+
+
+@click.group(cls=_CampfireGroup)
 @click.version_option(version=__version__, prog_name="campfire")
 def cli():
     """CAMPFIRE — Python client and deployment tools for NIRSpec spectroscopic data."""
@@ -692,13 +711,23 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
     base_url = base_url or resolve_base_url()
 
     from .config import meta_dir as _meta_dir, products_dir as _products_dir
-    from .sync import sync_metadata
+    from .sync import fetch_server_version, sync_metadata
 
     try:
         api_session = APISession(base_url=base_url)
         api = APIClient(api_session)
     except AuthenticationError as e:
         click.echo(f"✗ {e}")
+        sys.exit(1)
+
+    # The server's catalog model, checked before the mirror is opened: a
+    # client written for another major stops here, with nothing touched. An
+    # unreadable /version never stops a sync.
+    try:
+        server_version = fetch_server_version(api)
+        check_catalog_model((server_version or {}).get("catalog_model"))
+    except (ClientTooOld, CatalogModelMismatch) as e:
+        click.echo(f"✗ {e}", err=True)
         sys.exit(1)
 
     store = _open_store()
@@ -719,6 +748,7 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
             show_progress=True,
             full=full,
             use_snapshot=not no_snapshot,
+            server_version=server_version,
         )
 
         if result.get("snapshot_id"):
@@ -758,10 +788,13 @@ def sync_cmd(full: bool, no_snapshot: bool, base_url: Optional[str],
             click.echo(f"\n⚠ {result['stale_count']} local file(s) have been updated on the server.")
             click.echo("  Run: campfire pull --stale")
 
-        # Check for client updates (non-blocking)
-        _check_client_version(base_url)
+        # Check for client updates (non-blocking), from the answer fetched above
+        _check_client_version(base_url, server_version)
         # The newest data release; a changed program set (non-blocking)
         _sync_tail(api, store, full=not is_incremental)
+    except (ClientTooOld, CatalogModelMismatch) as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
     except Exception as e:
         click.echo(f"✗ Sync failed: {e}", err=True)
         sys.exit(1)
@@ -1026,6 +1059,8 @@ def _sync_before_pull(api, store) -> None:
         if result.get("objects_purged"):
             parts.append(f"{result['objects_purged']} removed")
         click.echo(f"  {', '.join(parts)}" if parts else "  Up to date.")
+    except (ClientTooOld, CatalogModelMismatch):
+        raise  # pulling on a catalog this client cannot read would mislead
     except Exception as e:
         click.echo(f"  ⚠ Sync failed: {e}", err=True)
         click.echo("  Continuing with existing catalog data.")

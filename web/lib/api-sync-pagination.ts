@@ -20,9 +20,13 @@
  * than on the very first call.
  */
 import { NextResponse } from 'next/server';
+import { ENFORCED_CLIENT_FLOOR } from '@/lib/api-client-floor';
 
-/** Minimum Python client release whose sync walk is keyset-only. */
-export const SYNC_CLIENT_FLOOR = '0.5.0';
+/**
+ * Minimum Python client release whose sync walk is keyset-only. It is the
+ * enforced floor itself (lib/api-client-floor.ts), so the two cannot drift.
+ */
+export const SYNC_CLIENT_FLOOR = ENFORCED_CLIENT_FLOOR;
 
 export function rejectLegacyOffset(searchParams: URLSearchParams): NextResponse | null {
   const raw = searchParams.get('offset');

@@ -14,6 +14,7 @@ from typing import (
 from ..exceptions import (
     APIError,
     AuthenticationError,
+    ClientTooOld,
     DownloadError,
     NotFoundError,
     ValidationError,
@@ -232,6 +233,9 @@ def _build_query_params(
 
 def _handle_response_error(response, context: str = "") -> None:
     """Raise appropriate exception for non-200 responses."""
+    if response.status_code == 426:
+        # APISession raises this itself; kept here for sessions that don't.
+        raise ClientTooOld.from_response(response)
     if response.status_code == 401:
         raise AuthenticationError(
             "Invalid or expired token. Run 'campfire login' to re-authenticate."
@@ -542,6 +546,14 @@ class APIClient:
             raise APIError("This server does not support editing tags yet")
         _handle_response_error(response, f"editing tag {tag}")
         return {}
+
+    def get_version(self) -> dict:
+        """The server's ``/version`` answer: ``{latest, minimum,
+        enforced_minimum, catalog_model?: {major, minor}}`` (the route needs
+        no sign-in; the session's header is harmless)."""
+        response = self._session.get("/version", timeout=5)
+        _handle_response_error(response, "fetching the server version")
+        return response.json()
 
     def get_storage_budget(self) -> Optional[dict]:
         """Fetch the global storage budget (admin-only). Returns None if forbidden."""

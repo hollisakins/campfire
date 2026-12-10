@@ -1372,7 +1372,7 @@ isOneToOne: false
 { Args: { "p_match_id": number,"p_tag"?: string }; Returns: Json
                            },
 "begin_deploy_scope":
-{ Args: { "p_actor"?: string,"p_host"?: string,"p_scope_key": string,"p_scope_type": string,"p_steal"?: boolean }; Returns: Json
+{ Args: { "p_actor"?: string,"p_host"?: string,"p_model_major"?: number,"p_scope_key": string,"p_scope_type": string,"p_steal"?: boolean }; Returns: Json
                            },
 "bulk_set_target_object_fks":
 { Args: { "p_pairs": Json,"p_updated_at"?: string }; Returns: undefined
@@ -1388,6 +1388,11 @@ isOneToOne: false
                            },
 "catalog_matches_upsert":
 { Args: { "p_rows": Json }; Returns: number
+                           },
+"catalog_model_version":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "major": number,"minor": number
+            }[]
                            },
 "catalog_query_array_literal":
 { Args: { "p_elem_type": string,"p_v": Json }; Returns: string

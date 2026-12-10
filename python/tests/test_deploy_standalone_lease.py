@@ -265,3 +265,21 @@ def test_lifecycle_needs_exactly_one_target(monkeypatch, args):
     monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
     res = CliRunner().invoke(dcli.deploy_group, ['publish', *args, '--dry-run'], obj={})
     assert res.exit_code == 2 and 'exactly one of --obs or --field' in res.output
+
+
+def test_a_model_mismatch_refuses_the_writer_cleanly(patched, capsys):
+    """The database refusing the lease for another catalog model stops the
+    command (exit 1, one message), never the degraded path."""
+    class Mismatch(Exception):
+        code = 'CF426'
+        message = 'catalog_model_mismatch: database 1, client 0'
+        details = '{"server_major": 1, "client_major": 0}'
+    def refuse(params):
+        raise Mismatch(Mismatch.message)
+    c, order = _client(refuse)
+    patched(c)
+    ran = []
+    with pytest.raises(SystemExit) as exc:
+        dcli._under_scope_lease({}, 'field', 'cosmos', False, lambda *a: ran.append(a), 'x')
+    assert exc.value.code == 1 and not ran and order == ['begin']
+    assert 'Error: The CAMPFIRE catalog is now at model 1' in capsys.readouterr().out
