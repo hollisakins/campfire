@@ -70,6 +70,22 @@ def write_exposure(directory, exposure, detector, sci, *, wcs=None, sigma=0.02,
     return path
 
 
+def _fake_l2_reader(monkeypatch, types=None, footprints=None):
+    """Make the disk index read a placeholder Level 2 file as science
+    imaging (or *types*[name]) with footprint *footprints*[name]."""
+    from campfire_pipeline.roman import disk_index
+
+    def read(path):
+        st = os.stat(path)
+        name = disk_index.l2_name(path)
+        return {'name': name, 'path': str(path), 'size': st.st_size,
+                'mtime_ns': st.st_mtime_ns, 'file_date': '2026-12-01T00:00:00',
+                'cal_version': '1.2.0', 'crds_context': 'roman_0104.pmap',
+                'exposure_type': (types or {}).get(name, 'WFI_IMAGE'),
+                'footprint': (footprints or {}).get(name, '')}
+    monkeypatch.setattr(disk_index, 'read_file', read)
+
+
 # --- names -------------------------------------------------------------------
 
 def test_level2_name_and_canonical_name():
@@ -215,7 +231,7 @@ def test_a_jwst_glob_is_refused(tmp_path):
         RomanField.load('x', str(p))
 
 
-def test_workspace_and_raw_files(fields_file, tmp_path):
+def test_workspace_and_raw_files(fields_file, tmp_path, monkeypatch):
     f = RomanField.load('deep', fields_file)
     root = str(tmp_path / 'root')
     f.setup_workspace(root)
@@ -235,6 +251,7 @@ def test_workspace_and_raw_files(fields_file, tmp_path):
              'r0034201001001001002_0001_wfi12_f087_cal.asdf']   # another visit
     for name in names:
         open(os.path.join(raw, name), 'w').close()
+    _fake_l2_reader(monkeypatch)
     assert [os.path.basename(p) for p in f.get_l2_files('f087')] == names[:1]
 
 
@@ -1002,6 +1019,7 @@ def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
     manifest = Table.read(raw / 'romanwfi' / '342' / 'manifest.ecsv')
     assert sorted(manifest['detector']) == ['wfi01', 'wfi03']
     # a second run finds everything on disk and downloads nothing
+    _fake_l2_reader(monkeypatch)
     fetched.clear()
     download.download_roman_data(342, str(raw), filters=['f158'],
                                  targets=['150.1 2.2'], radius_arcmin=5,
@@ -1292,3 +1310,315 @@ def test_tiles_option_resolves_against_the_field(region_fields):
     assert resolve_tiles(f, ('x70y60',)) == ['261p72x70y60']
     with pytest.raises(click.UsageError):
         resolve_tiles(f, ('nope',))
+
+
+# --- the Level 2 files on disk --------------------------------------------------
+
+def test_disk_index_finds_files_by_name_and_caches_them(tmp_path, monkeypatch):
+    from campfire_pipeline.roman import disk_index
+    _fake_l2_reader(monkeypatch)
+    raw = tmp_path / 'romanwfi'
+    a = raw / '342' / 'f158' / f'{VISIT}_0001_wfi01_f158_cal.asdf'
+    b = raw / 'merged' / f'{VISIT}_0001_wfi02_f087_cal.asdf'   # not where the downloader puts it
+    for p in (a, b):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * 10)
+    (raw / '342' / 'f158' / f'{VISIT}_0001_wfi01_f158_wcs.asdf').write_bytes(b'')
+    reads = []
+    real = disk_index.read_file
+    monkeypatch.setattr(disk_index, 'read_file',
+                        lambda p: reads.append(p) or real(p))
+    rows = disk_index.scan(raw)
+    assert sorted(rows) == [f'{VISIT}_0001_wfi01_f158', f'{VISIT}_0001_wfi02_f087']
+    assert rows[f'{VISIT}_0001_wfi02_f087']['path'] == str(b)
+    assert len(reads) == 2 and (raw / 'index.ecsv').exists()
+    # unchanged files come from the index
+    assert disk_index.scan(raw) == rows and len(reads) == 2
+    # a changed, a moved and a deleted file are noticed
+    a.write_bytes(b'x' * 20)
+    moved = raw / 'elsewhere' / b.name
+    moved.parent.mkdir()
+    b.rename(moved)
+    rows = disk_index.scan(raw)
+    assert rows[f'{VISIT}_0001_wfi01_f158']['size'] == 20
+    assert rows[f'{VISIT}_0001_wfi02_f087']['path'] == str(moved)
+    assert len(reads) == 4
+    a.unlink()
+    assert list(disk_index.scan(raw)) == [f'{VISIT}_0001_wfi02_f087']
+    # a corrupt index is a cache miss, not an error
+    (raw / 'index.ecsv').write_text('garbage')
+    assert list(disk_index.scan(raw)) == [f'{VISIT}_0001_wfi02_f087']
+
+
+def test_disk_index_refuses_a_name_on_disk_twice(tmp_path):
+    from campfire_pipeline.roman import disk_index
+    for d in ('342/f158', 'copy'):
+        p = tmp_path / d / f'{VISIT}_0001_wfi01_f158_cal.asdf'
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b'')
+    with pytest.raises(disk_index.DuplicateFileError, match='on disk twice'):
+        disk_index.scan(tmp_path)
+
+
+def test_disk_index_flags_an_unreadable_file(tmp_path):
+    from campfire_pipeline.roman import disk_index
+    p = tmp_path / '342' / f'{VISIT}_0001_wfi01_f158_cal.asdf'
+    p.parent.mkdir()
+    p.write_bytes(b'not asdf')
+    row = disk_index.scan(tmp_path)[f'{VISIT}_0001_wfi01_f158']
+    assert row['exposure_type'] == disk_index.UNREADABLE
+
+
+def test_disk_index_reads_identity_and_footprint_from_the_file(tmp_path):
+    pytest.importorskip('asdf')
+    from campfire_pipeline.roman import disk_index
+    l2 = str(tmp_path / f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    _write_level2(l2)
+    row = disk_index.read_file(l2)
+    assert row['exposure_type'] == 'WFI_IMAGE'
+    assert row['name'] == f'{VISIT}_0002_wfi11_f087'
+    assert row['footprint'].startswith('POLYGON ICRS ')
+    assert len(row['footprint'].split()) == 2 + 8
+
+
+def test_a_file_is_stale_when_mast_is_newer_or_the_size_differs():
+    from campfire_pipeline.roman.disk_index import is_stale
+    row = {'size': 100, 'file_date': '2026-12-05T12:08:19'}
+    assert not is_stale(row, '2026-12-04T19:40:45.123', 100)   # current: file newer
+    assert is_stale(row, '2026-12-10T01:31:02', 100)            # reprocessed
+    assert is_stale(row, '2026-12-04T19:40:45', 101)            # size alone
+    assert not is_stale(row, '', None)                          # nothing to go by
+    assert not is_stale({'size': 100, 'file_date': ''}, '2026-12-10', 100)
+
+
+_IN_NEP = 'POLYGON ICRS 263.5 73.2 263.6 73.2 263.6 73.3 263.5 73.3'
+_OUT_NEP = 'POLYGON ICRS 263.5 74.5 263.6 74.5 263.6 74.6 263.5 74.6'
+
+
+def test_membership_is_globs_filters_imaging_and_footprint(tmp_path, monkeypatch):
+    p = tmp_path / 'fields.toml'
+    p.write_text('[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+                 'files = ["*"]\nskip = ["*_wfi13*"]\n'
+                 '[one]\nregion = "261p72"\n[one.romanwfi]\nfilters = ["f158"]\n'
+                 'files = ["r01084*"]\n')
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path / 'root'))
+    names = {
+        'r0108401001001001001_0001_wfi01_f158': ('WFI_IMAGE', _IN_NEP),   # in
+        'r0108401001001001001_0001_wfi13_f158': ('WFI_IMAGE', _IN_NEP),   # skipped
+        'r0108401001001001001_0001_wfi02_f087': ('WFI_IMAGE', _IN_NEP),   # other filter
+        'r0103501001001001001_0001_wfi01_f158': ('WFI_WFSC', _IN_NEP),    # wavefront sensing
+        'r0104901001001001001_0001_wfi01_f158': ('WFI_IMAGE', _OUT_NEP),  # off the region
+        'r0109501001001001001_0001_wfi01_f158': ('WFI_IMAGE', _IN_NEP),   # another program
+    }
+    raw = tmp_path / 'root' / 'raw' / 'romanwfi' / 'anywhere'
+    raw.mkdir(parents=True)
+    for n in names:
+        (raw / f'{n}_cal.asdf').write_bytes(b'')
+    _fake_l2_reader(monkeypatch, types={n: t for n, (t, _) in names.items()},
+                    footprints={n: fp for n, (_, fp) in names.items()})
+    f = RomanField.load('nep', str(p))
+    f.setup_workspace(str(tmp_path / 'root'))
+    got = [os.path.basename(x).removesuffix('_cal.asdf')
+           for x in f.get_l2_files('f158')]
+    assert got == ['r0108401001001001001_0001_wfi01_f158',
+                   'r0109501001001001001_0001_wfi01_f158']
+    one = RomanField.load('one', str(p))
+    one.setup_workspace(str(tmp_path / 'root'))
+    assert [os.path.basename(x) for x in one.get_l2_files('f158')] == [
+        'r0108401001001001001_0001_wfi01_f158_cal.asdf',
+        'r0108401001001001001_0001_wfi13_f158_cal.asdf']   # no skip glob here
+    # --tiles narrows to the named cells: the NEP files sit in 261p72x40y68
+    assert len(f.get_l2_files('f158', tiles=['261p72x40y68'])) == 2
+    assert f.get_l2_files('f158', tiles=['261p72x10y10']) == []
+
+
+def test_a_bare_glob_needs_a_region(tmp_path):
+    p = tmp_path / 'fields.toml'
+    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
+                 'files = ["*"]\n')
+    with pytest.raises(ValueError, match='need a `region`'):
+        RomanField.load('x', str(p))
+    # a skip glob may be anything
+    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\nfilters = ["f158"]\n'
+                 'files = ["r01084*"]\nskip = ["*_wfi13*"]\n')
+    assert RomanField.load('x', str(p)).skip == ['*_wfi13*']
+
+
+def test_a_region_target_is_the_padded_region_box():
+    from campfire_pipeline.roman import download
+    area = [download.resolve_target('261p72', 0.0)]
+    assert download.touches(_IN_NEP, area) and not download.touches(_OUT_NEP, area)
+    # just past the box's top edge (Dec 73.75), within one cell: kept
+    assert download.touches(
+        'POLYGON ICRS 263.5 73.78 263.6 73.78 263.6 73.85 263.5 73.85', area)
+    # across RA 0
+    zero = [download.region_area('000p00')]
+    assert download.touches('POLYGON ICRS 359.9 0 359.95 0 359.95 0.05 359.9 0.05', zero)
+    assert download.touches('POLYGON ICRS 0.1 0 0.15 0 0.15 0.05 0.1 0.05', zero)
+
+
+class _FieldMissions:
+    """A mission search for the field download: rows per program, and a
+    region search that returns all of them."""
+
+    def __init__(self, rows):
+        from astropy.table import Table
+        names = ('fileSetName', 'optical_element', 'exposure_time', 's_region',
+                 'visit_start_time', 'exposure_type', 'filedate')
+        self.tables = {}
+        for r in rows:
+            self.tables.setdefault(str(int(r[0][1:6])), []).append(r)
+        self.tables = {p: Table(rows=v, names=names)
+                       for p, v in self.tables.items()}
+        self.calls = []
+
+    def query_criteria(self, **criteria):
+        from astropy.table import vstack
+        self.calls.append({k: v for k, v in criteria.items()
+                           if k in ('program', 'ra', 'dec')})
+        if 'program' in criteria:
+            return self.tables.get(criteria['program'], self.tables[next(iter(self.tables))][:0])
+        return vstack(list(self.tables.values()))
+
+
+def _field_download_setup(tmp_path, monkeypatch, files):
+    from campfire_pipeline.common import query
+    from campfire_pipeline.roman import download
+    p = tmp_path / 'fields.toml'
+    p.write_text(f'[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+                 f'files = {files}\n')
+    root = tmp_path / 'root'
+    f = RomanField.load('nep', str(p))
+    f.setup_workspace(str(root))
+    fetched = []
+
+    def fake_download(todo, token=None, workers=4, desc=''):
+        for x in todo:
+            x['_path'].parent.mkdir(parents=True, exist_ok=True)
+            x['_path'].write_bytes(b'x' * x['size'])
+            fetched.append(x['_path'])
+        return 0
+
+    monkeypatch.setattr(query, 'download_files', fake_download)
+    sizes = {}
+
+    def list_products(batch, token=None, workers=4, base_url=None):
+        return [{'filename': b['fileSetName'] + '_cal.asdf',
+                 'dataset': b['fileSetName'],
+                 'uri': f"{b['fileSetName']}/{b['fileSetName']}_cal.asdf",
+                 'size': sizes.get(b['fileSetName'], 1000)} for b in batch]
+    monkeypatch.setattr(query, 'list_products_batched', list_products)
+    return f, root / 'raw', fetched, sizes
+
+
+def test_field_download_fetches_new_and_stale_files_only(tmp_path, monkeypatch):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, sizes = _field_download_setup(tmp_path, monkeypatch,
+                                                   '["r01084*"]')
+    n = lambda i: f'r0108401001001001001_{i:04d}_wfi01_f158'
+    rows = [(n(i), 'F158', 100.0, _IN_NEP, '-', 'WFI_IMAGE', '2026-12-05T10:00:00')
+            for i in range(1, 5)]
+    rows.append((n(5), 'F158', 100.0, _OUT_NEP, '-', 'WFI_IMAGE', '2026-12-05T10:00:00'))
+    rows.append(('r0108401001001001001_0006_wfi01_f158', 'F158', 100.0, _IN_NEP,
+                 '-', 'WFI_WFSC', '2026-12-05T10:00:00'))
+    client = _FieldMissions(rows)
+    # on disk: 1 current, 2 reprocessed since (MAST newer), 3 moved elsewhere
+    dates = {n(1): '2026-12-06T00:00:00', n(2): '2026-12-01T00:00:00',
+             n(3): '2026-12-06T00:00:00'}
+    for name, where in ((n(1), '1084/f158'), (n(2), '1084/f158'), (n(3), 'mine')):
+        p = raw / 'romanwfi' / where / f'{name}_cal.asdf'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * 1000)
+    from campfire_pipeline.roman import disk_index
+
+    def read(path):
+        st = os.stat(path)
+        name = disk_index.l2_name(path)
+        return {'name': name, 'path': str(path), 'size': st.st_size,
+                'mtime_ns': st.st_mtime_ns, 'file_date': dates.get(name, '2026-12-09T00:00:00'),
+                'cal_version': '1.2.0', 'crds_context': 'roman_0104.pmap',
+                'exposure_type': 'WFI_IMAGE', 'footprint': _IN_NEP}
+    monkeypatch.setattr(disk_index, 'read_file', read)
+    # one worker: a process pool would not see the patched reader
+    assert download.download_roman_field(f, str(raw), client=client,
+                                         workers=1) == 0
+    got = sorted(p.relative_to(raw / 'romanwfi').as_posix() for p in fetched)
+    assert got == [f'1084/f158/{n(2)}_cal.asdf',      # stale, replaced in place
+                   f'1084/f158/{n(4)}_cal.asdf']      # new, to the standard path
+    assert client.calls == [{'program': '1084'}]       # no region search
+    # moved file 3 was current where it sat; nothing written beside it
+    assert not (raw / 'romanwfi' / '1084' / 'f158' / f'{n(3)}_cal.asdf').exists()
+
+
+def test_field_download_with_a_bare_glob_refreshes_programs_on_disk(
+        tmp_path, monkeypatch):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch, '["*"]')
+    on_disk = 'r0108401001001001001_0001_wfi01_f158'
+    p = raw / 'romanwfi' / 'x' / f'{on_disk}_cal.asdf'
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b'')
+    _fake_l2_reader(monkeypatch, footprints={on_disk: _IN_NEP})
+    rows = [(on_disk, 'F158', 1.0, _IN_NEP, '-', 'WFI_IMAGE', ''),
+            ('r0109501001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
+             'WFI_IMAGE', '')]
+    client = _FieldMissions(rows)
+    download.download_roman_field(f, str(raw), client=client, workers=1)
+    assert client.calls == [{'program': '1084'}]       # 1095 is not on disk
+    assert fetched == []
+    # discovery reports 1095 and, asked to, downloads it
+    client.calls.clear()
+    download.download_roman_field(f, str(raw), client=client, discover_new=True,
+                                  download_discovered=True, workers=1)
+    assert list(client.calls[0]) == ['dec']             # one range, the band
+    assert [x.name for x in fetched] == [
+        'r0109501001001001001_0001_wfi01_f158_cal.asdf']
+
+
+def test_discovery_reports_programs_the_globs_leave_out(tmp_path, monkeypatch,
+                                                        capsys):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
+                                               '["r01084*"]')
+    _fake_l2_reader(monkeypatch)
+    rows = [('r0108401001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
+             'WFI_IMAGE', ''),
+            ('r0109501001001001001_0001_wfi01_f158', 'F158', 1.0, _IN_NEP, '-',
+             'WFI_IMAGE', '')]
+    download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
+                                  discover_new=True, download_discovered=True,
+                                  workers=1)
+    out = capsys.readouterr().out
+    assert 'program 1095: f158 1  (not in `files`)' in out
+    assert [x.name for x in fetched] == [
+        'r0108401001001001001_0001_wfi01_f158_cal.asdf']
+
+
+def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatch):
+    from astropy.table import Table
+    from campfire_pipeline.roman import download
+
+    class Client:
+        def __init__(self, cap_first=False):
+            self.calls, self.cap_first = [], cap_first
+
+        def query_criteria(self, limit=None, select_cols=None, **c):
+            self.calls.append(c)
+            n = limit if self.cap_first and len(self.calls) == 1 else 1
+            return Table({'fileSetName': [f'r{len(self.calls):05d}_x'] * n})
+
+    def cols(prefix, **kw):
+        c = Client(**kw)
+        download.search_region(prefix, client=c)
+        return c.calls
+
+    assert list(cols('261p72')[0]) == ['dec']           # high Dec: the band
+    assert list(cols('149p03')[0]) == ['ra']            # equator: the RA range
+    assert [list(c) for c in cols('000p00')] == [['ra'], ['ra']]  # across RA 0
+    assert list(cols('135p90')[0]) == ['dec']           # a pole
+    monkeypatch.setattr(download, 'QUERY_LIMIT', 3)
+    calls = cols('261p72', cap_first=True)
+    lo, hi = (float(x) for x in calls[0]['dec'].split('..'))
+    mid = (lo + hi) / 2
+    assert [c['dec'] for c in calls[1:]] == [f'{lo:.6f}..{mid:.6f}',
+                                            f'{mid:.6f}..{hi:.6f}']

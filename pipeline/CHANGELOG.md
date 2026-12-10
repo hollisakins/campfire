@@ -303,6 +303,27 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **Roman files are found by name, a field's are chosen by globs and
+  footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
+  to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits
+  (moved or merged directories work; a name on disk twice is an error), with
+  its `file_date`, versions, exposure type and footprint read from the file and
+  cached in `raw/romanwfi/index.ecsv`, which is checked against each file's
+  size and modification time and safe to delete. A field's files are those
+  matching its `files` globs and no `skip` glob, science imaging only
+  (wavefront-sensing files already on disk drop out), and touching its region,
+  padded by one cell, from the box each region has in the sky map (now in
+  `data/roman_skycells.json`). A glob need not name a program; `files = ["*"]`
+  needs a region. `--field` refreshes the programs the globs name (or, for
+  `*`, those on disk) with one search each, and downloads new files and those
+  MAST reprocessed since: its `filedate` later than the file's `file_date`, or
+  a different size (on 231 files the two always agreed; 4 had been reprocessed
+  under the same romancal and CRDS context). A stale file is replaced where it
+  sits; files MAST no longer lists are kept. `--discover` searches the region
+  (one coordinate range, the narrower; the mission search fails on both
+  together) and reports its programs; `--download-discovered` fetches those the
+  globs admit. `--program` downloads skip files already current anywhere on
+  disk and replace stale ones too. `--target <region>` is a region.
 - **A field can sit on a Roman sky map region, and `--tiles` names its cells
   relatively.** `region = "261p72"` in a field's table (or a field named after
   the region) makes `--tiles x68y60` sky cell `261p72x68y60` and `--tiles

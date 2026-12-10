@@ -147,8 +147,18 @@ def info(config_path):
 # ---------------------------------------------------------------------------
 
 @main.command()
-@click.option('--program', type=int, required=True,
-              help='JWST or Roman program ID.')
+@click.option('--program', type=int, default=None,
+              help='JWST or Roman program ID (Roman: or --field).')
+@click.option('--field', 'field_name', default=None,
+              help='Roman: bring a field of fields.toml up to date: the '
+                   'programs its `files` name (or that it has on disk), '
+                   'within its region; new and stale files are downloaded.')
+@click.option('--discover', is_flag=True,
+              help='Roman, with --field: also search the field\'s region on '
+                   'MAST and report every program with imaging there (slow).')
+@click.option('--download-discovered', is_flag=True,
+              help='With --discover: also download the programs found that '
+                   'the field\'s `files` globs admit.')
 @click.option('--instrument', type=click.Choice(
               ['nirspec', 'nircam', 'miri', 'romanwfi'], case_sensitive=False),
               default='nirspec', help='Instrument (default: nirspec).')
@@ -188,9 +198,9 @@ def info(config_path):
                    'in one request; "search" uses the JWST Search API '
                    '(/search + /list_products), which can take very long '
                    'under load. --target always uses "search".')
-def download(program, instrument, obs_ids, filters, targets, skycell_version,
-             radius, radius_units, exp_types, download_dir, dry_run, token,
-             processes, backend):
+def download(program, field_name, discover, download_discovered, instrument,
+             obs_ids, filters, targets, skycell_version, radius, radius_units,
+             exp_types, download_dir, dry_run, token, processes, backend):
     """Download raw JWST data, or Roman WFI Level 2 data, from MAST.
 
     NIRSpec layout: $CAMPFIRE_ROOT/raw/nirspec/{PID}/{filename}
@@ -215,6 +225,18 @@ def download(program, instrument, obs_ids, filters, targets, skycell_version,
     )
 
     instrument_upper = instrument.upper()
+    if field_name is not None and instrument_upper != 'ROMANWFI':
+        raise click.BadParameter('--field applies to Roman WFI only.')
+    if (discover or download_discovered) and field_name is None:
+        raise click.BadParameter('--discover needs --field.')
+    if download_discovered and not discover:
+        raise click.BadParameter('--download-discovered needs --discover.')
+    if field_name is not None and (program is not None or targets):
+        raise click.BadParameter(
+            '--field takes its programs and area from fields.toml: give '
+            'neither --program nor --target.')
+    if field_name is None and program is None:
+        raise click.BadParameter('give --program (or, for Roman, --field).')
     if instrument_upper == 'ROMANWFI' and (obs_ids or exp_types):
         raise click.BadParameter(
             '--obs-id and --exp-type do not apply to Roman WFI.')
@@ -255,6 +277,29 @@ def download(program, instrument, obs_ids, filters, targets, skycell_version,
                 f'--radius {radius} {radius_units_full} exceeds the MAST '
                 f'server-side cap of 30 arcminutes.'
             )
+
+    if field_name is not None:
+        from campfire_pipeline.roman.disk_index import DuplicateFileError
+        from campfire_pipeline.roman.download import download_roman_field
+        from campfire_pipeline.roman.field import RomanField
+        try:
+            field_obj = RomanField.load(field_name)
+            field_obj.setup_workspace()
+            download_roman_field(
+                field_obj, download_dir,
+                filters=list(filters) if filters else None,
+                discover_new=discover,
+                download_discovered=download_discovered, dry_run=dry_run,
+                token=token, workers=processes)
+        except (ValueError, DuplicateFileError) as e:
+            raise click.ClickException(str(e))
+        except (requests.RequestException, RuntimeError) as e:
+            raise click.ClickException(f"Roman download failed: {e}")
+        except KeyboardInterrupt:
+            click.echo("\n\nInterrupted. Re-run to resume (current files "
+                       "are skipped).")
+            sys.exit(130)
+        return
 
     if instrument_upper == 'ROMANWFI':
         from campfire_pipeline.roman.download import download_roman_data

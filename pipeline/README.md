@@ -202,6 +202,15 @@ Operations Center calibrates. A field's Roman filters go in
 cfpipe download --instrument romanwfi --program 1049 --filters f158 \
     --target 149p03x33y40 --dry-run
 
+# A field's files, brought up to date: the programs its `files` name (or, for
+# files = ["*"], that it has on disk), within its region; new files are
+# downloaded and files MAST has reprocessed since are replaced, wherever they
+# sit under raw/romanwfi/
+cfpipe download --instrument romanwfi --field nep --dry-run
+# Which programs have imaging in the field's region (a slow search, minutes);
+# --download-discovered also fetches those the `files` globs admit
+cfpipe download --instrument romanwfi --field nep --discover --dry-run
+
 # A cell name read off an archive coadd made before romancal 1.2.0 is in the
 # version 1 sky map, a different cell: say so (mosaics are always version 2)
 cfpipe download --instrument romanwfi --program 1028 \

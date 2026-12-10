@@ -170,7 +170,10 @@ def test_workers_take_the_hashes_with_them():
 
 # --- reprocessing --------------------------------------------------------------
 
-def test_process_forgets_a_mismatched_exposure_that_has_its_level2_file(config, field):
+def test_process_forgets_a_mismatched_exposure_that_has_its_level2_file(
+        config, field, monkeypatch):
+    from test_roman import _fake_l2_reader
+    _fake_l2_reader(monkeypatch)
     expected = step_config_hashes(config, field)
     stale = dict(_process_hashes(expected), CFP_BKG='0' * 12)
     path = _write_exposure(_canonical(field), hashes=stale)

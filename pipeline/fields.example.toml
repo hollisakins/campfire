@@ -189,6 +189,9 @@
 # A Roman field on a projection region of the sky map: its tiles are the
 # region's sky cells (`--tiles x68y60`, `--tiles x66-70y58-62`), drizzled at
 # 55 mas on the tangent point of the region.
+# Its files are those on disk that match `files` and touch the region:
+# files = ['*'] takes every program there (`cfpipe download --instrument
+# romanwfi --field nep --discover` lists them), ['r01084*'] one program.
 # [nep]
 #     region = "261p72"
 #     [nep.romanwfi]
