@@ -1184,3 +1184,111 @@ def test_resample_drizzles_a_sky_cell_at_55mas(fields_file, monkeypatch,
             resample.resample_step('f158', [], f, {'pixel_scale': '60mas'},
                                    'v', tiles=[tile])
     assert seen == {_CELL: '55mas', 't1': '60mas'}
+
+
+# --- region fields and relative tile names ---------------------------------------
+
+def test_cell_names_expand_relative_to_a_region():
+    from campfire_pipeline.imaging import skycells
+    assert skycells.expand_cells('261p72x68y60') == ['261p72x68y60']
+    assert skycells.expand_cells('x68y60', '261p72') == ['261p72x68y60']
+    assert skycells.expand_cells('x67-68y59-60', '261p72') == [
+        '261p72x67y59', '261p72x67y60', '261p72x68y59', '261p72x68y60']
+    # a full name with a range needs no region, and its own prefix wins
+    assert skycells.expand_cells('149p03x33y40-41', '261p72') == [
+        '149p03x33y40', '149p03x33y41']
+    with pytest.raises(ValueError, match='relative to a region'):
+        skycells.expand_cells('x68y60')
+    with pytest.raises(ValueError, match='low to high'):
+        skycells.expand_cells('x70-66y60', '261p72')
+    with pytest.raises(ValueError, match='no projection region'):
+        skycells.expand_cells('x68y60', '999p99')
+    assert not skycells.is_cells('t1') and not skycells.is_cells('x6-7y1')
+
+
+REGION_TOML = """
+[nep]
+region = "261p72"
+[nep.romanwfi]
+filters = ["f158"]
+files = ["r01084*"]
+[nep.x68y60.55mas]          # a tile of the field shadows the cell name
+crpix = [500.5, 500.5]
+naxis = [1000, 1000]
+
+[261p72]
+[261p72.romanwfi]
+filters = ["f158"]
+files = ["r01084*"]
+
+[cosmos]
+tangent_point = [150.1, 2.2]
+region = "149p03"
+[cosmos.romanwfi]
+filters = ["f158"]
+files = ["r01049*"]
+
+[nowhere.romanwfi]
+filters = ["f158"]
+files = ["r01049*"]
+"""
+
+
+@pytest.fixture
+def region_fields(tmp_path):
+    p = tmp_path / 'fields.toml'
+    p.write_text(REGION_TOML)
+    return str(p)
+
+
+def test_a_region_field_names_its_cells_relatively(region_fields):
+    from campfire_pipeline.imaging import skycells
+    f = RomanField.load('nep', region_fields)
+    assert f.region == '261p72'
+    assert f.tangent_point == skycells.region_tangent_point('261p72')
+    assert list(f.tiles) == ['x68y60']
+    assert f.resolve_tiles(None) is None
+    assert f.resolve_tiles(['x68y60', 'x69y60', '261p72x69y60', 'x69-70y60']) == [
+        'x68y60', '261p72x69y60', '261p72x70y60']
+    with pytest.raises(ValueError, match='not found'):
+        f.resolve_tiles(['t1'])
+    # resolved names are tiles the field can drizzle
+    crpix, crval, shape, _ = f.get_tile_wcs('261p72x69y60', '55mas')
+    assert shape == [5000, 5000] and crval == list(f.tangent_point)
+
+
+def test_a_field_named_after_a_region_is_on_it(region_fields):
+    f = RomanField.load('261p72', region_fields)
+    assert f.region == '261p72'
+    assert f.resolve_tiles(['x68y60']) == ['261p72x68y60']
+
+
+def test_a_region_keeps_an_explicit_tangent_point(region_fields):
+    f = RomanField.load('cosmos', region_fields)
+    assert f.tangent_point == (150.1, 2.2)
+    assert f.resolve_tiles(['x33y40']) == ['149p03x33y40']
+
+
+def test_a_field_needs_a_tangent_point_or_a_region(region_fields, tmp_path):
+    with pytest.raises(ValueError, match='tangent_point. or a .region'):
+        RomanField.load('nowhere', region_fields)
+    p = tmp_path / 'bad.toml'
+    p.write_text('[x]\nregion = "999p99"\n[x.romanwfi]\nfilters = ["f158"]\n'
+                 'files = ["r01049*"]\n')
+    with pytest.raises(ValueError, match='not a projection region'):
+        RomanField.load('x', str(p))
+    # without a region, a relative name says what is missing
+    p.write_text('[x]\ntangent_point = [1, 2]\n[x.romanwfi]\n'
+                 'filters = ["f158"]\nfiles = ["r01049*"]\n')
+    with pytest.raises(ValueError, match='relative to a region'):
+        RomanField.load('x', str(p)).resolve_tiles(['x68y60'])
+
+
+def test_tiles_option_resolves_against_the_field(region_fields):
+    import click
+    from campfire_pipeline.common.cli import resolve_tiles
+    f = RomanField.load('nep', region_fields)
+    assert resolve_tiles(f, ()) is None
+    assert resolve_tiles(f, ('x70y60',)) == ['261p72x70y60']
+    with pytest.raises(click.UsageError):
+        resolve_tiles(f, ('nope',))
