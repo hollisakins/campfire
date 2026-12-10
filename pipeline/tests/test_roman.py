@@ -841,9 +841,12 @@ class _FakeMissions:
 
     def __init__(self, rows):
         from astropy.table import Table
+        # A row without an exposure type is science imaging.
+        rows = [tuple(r) + ('WFI_IMAGE',) if len(r) == 5 else tuple(r)
+                for r in rows]
         self.rows = Table(rows=rows, names=(
             'fileSetName', 'optical_element', 'exposure_time', 's_region',
-            'visit_start_time'))
+            'visit_start_time', 'exposure_type'))
         self.asked_products = None
 
     def query_criteria(self, **criteria):
@@ -923,6 +926,24 @@ def test_download_selects_level2_imaging_by_filter_and_cone():
     corner = [download.resolve_target('150.17, 2.27', 1 / 60)]
     assert f'{VISIT}_0001_wfi01_f158' in download.select_filesets(
         rows, ['f158'], corner)
+
+
+def test_download_selects_science_imaging_only():
+    from campfire_pipeline.roman import download
+    rows = _FakeMissions([
+        (f'{VISIT}_0001_wfi01_f158', 'F158', 193.0, _square(150.1, 2.2), '-',
+         'WFI_IMAGE'),
+        (f'{VISIT}_0001_wfi02_f158', 'F158', 193.0, _square(150.1, 2.2), '-',
+         'WFI_WFSC'),
+        (f'{VISIT}_0001_wfi03_f158', 'F158', 193.0, _square(150.1, 2.2), '-',
+         'WFI_WFSC'),
+        (f'{VISIT}_0001_wfi01_grism', 'GRISM', 190.0, _square(150.1, 2.2), '-',
+         'WFI_SPECTRAL'),
+    ]).rows
+    skipped = {}
+    got = download.select_filesets(rows, skipped=skipped)
+    assert list(got) == [f'{VISIT}_0001_wfi01_f158']
+    assert skipped == {'WFI_WFSC': 2}
 
 
 def test_download_target_can_be_a_sky_cell():

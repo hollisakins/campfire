@@ -274,8 +274,24 @@ def _not_aligned(key, detectors, wcs_getter, *, n_refcat=None, diag=None):
     )
 
 
-def _make_corrector(wcs, wcsinfo, meta):
-    """The ``tweakwcs`` corrector for one detector's gwcs."""
+class _RomanWCSCorrector(JWSTWCSCorrector):
+    """``JWSTWCSCorrector`` for a WCS that romancal's tweakreg already
+    corrected: tweakwcs refines an existing ``v2v3corr`` correction only when
+    it carries the corrector's own name, and romancal names its own
+    differently. Same model, so the subclass changes the name only."""
+    corrector_name = 'Roman V2-V3 tangent-plane linear correction. v1'
+
+
+def make_corrector(wcs, wcsinfo, meta):
+    """The ``tweakwcs`` corrector for one detector's gwcs: Roman's when the WCS
+    already carries romancal's tangent-plane correction, else JWST's (also
+    for a Roman WCS without one; the correction it adds then gets JWST's
+    name, which this function picks up on the next fit)."""
+    frames = wcs.available_frames
+    if 'v2v3corr' in frames:
+        name = wcs.pipeline[frames.index('v2v3corr') - 1].transform.name
+        if name == _RomanWCSCorrector.corrector_name:
+            return _RomanWCSCorrector(wcs, wcsinfo, meta=meta)
     return JWSTWCSCorrector(wcs, wcsinfo, meta=meta)
 
 
@@ -289,7 +305,7 @@ def _pool_fit(detectors, wcs_by_det, refcat, match, *, key, fitgeom, nclip, sigm
     place on success, so the caller reads the corrected WCS back off them.
     """
     correctors = [
-        _make_corrector(
+        make_corrector(
             wcs_by_det[d.detector], d.wcsinfo,
             meta={'catalog': d.catalog, 'group_id': key, 'name': d.detector},
         )

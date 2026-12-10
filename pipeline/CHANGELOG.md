@@ -28,6 +28,14 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Calibration
+- **Gaia queries use DR4 (`gaiadr4.gaia_source`, epoch 2017.5), not DR3.**
+  `refcat.query_gaia` serves `cfpipe nircam refcat query --backend gaia`, the
+  Gaia stars of `ls_dr10` catalogs (`--stars gaia`) and `refcat add-gaia`. DR4
+  proper motions are about three times more precise at G 18–20 (median error
+  0.17 against 0.51 mas/yr), and more stars have one. Catalogs already on disk
+  don't change; ones queried from now on do. Spike masks stay on DR3, which
+  alone has the archive's 2MASS and AllWISE cross-matches.
+
 - **The empirical NIRSpec wavelength zero-point correction is on by default**
   (`[nirspec.stage2].empirical_wavecorr = true`, was `false`): the JADES DR4
   correction of Scholtz et al. 2025 is added to the CRDS `wavecorr` reference in
@@ -37,6 +45,16 @@ published to PyPI when that PR merges.
   `R_WAVCOR` header keyword.
 
 ### Algorithm
+- **`cfpipe romanwfi align` works on romancal Level 2 WCSs.** tweakwcs
+  refused to refine the tangent-plane correction romancal's tweakreg leaves in
+  the gwcs (it carries a Roman name, not JWST's), so every exposure came out
+  NOT_ALIGNED; align now picks the corrector of the matching name. Source
+  detection on Roman files masks only DO_NOT_USE, not SATURATED: romancal fits
+  a saturated pixel from its unsaturated reads, and those star cores still
+  centroid to under 10 mas, so masking them dropped most Gaia stars brighter
+  than G ~ 18 and left residuals over the 0.1" gate. On program 1084 (25 F158
+  exposures, Gaia DR4) the Level 2 WCSs sit about 3 mas from Gaia, 9 mas at
+  worst; aligned and tied, under 1 mas.
 - **NIRCam mosaics no longer carry the drizzle context extension by default**
   (`[nircam.resample].write_context = false`, was `true`).
 - **NIRCam fields are always aligned by `align`; the `jhat` step is retired.**
@@ -285,8 +303,13 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **`cfpipe download --instrument romanwfi` downloads science imaging only**
+  (`exposure_type` WFI_IMAGE in the mission search). Wavefront-sensing
+  exposures (WFI_WFSC), taken through the imaging filters in commissioning and
+  not aligned to Gaia by romancal, were downloaded with them; they are now
+  skipped with a count per type. Files already on disk are not touched.
 - **Faster test suite in CI.** Tests that take more than ~5 s on their own are
-  marked `slow` (13 of 1213); PRs run the rest in parallel (`-n auto -m "not slow"`),
+  marked `slow` (13 tests); PRs run the rest in parallel (`-n auto -m "not slow"`),
   and the whole suite runs on each merge to `dev` (`pipeline-full.yml`). The align
   tests build their synthetic stars on stamps instead of over the whole detector
   (bit-identical images). No pipeline code changed.
