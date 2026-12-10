@@ -284,6 +284,17 @@ class RomanField(Field):
             memo[filter_name] = (stamp, tie.read_maps(self, filter_name))
         return memo[filter_name][1]
 
+    #: Whether the resolved configuration enables the field's tie; the
+    #: orchestrator sets it before the combine (``roman.orchestrate``). The
+    #: field's own override decides when nothing has set it.
+    _align_enabled = None
+
+    @property
+    def align_enabled(self):
+        if self._align_enabled is not None:
+            return self._align_enabled
+        return bool((self.step_overrides.get('align') or {}).get('enabled'))
+
     def has_alignment(self, path, header):
         filt = str(header.get('FILTER', '') or '').lower()
         return os.path.basename(path) in self.tie_maps(filt)
@@ -296,8 +307,7 @@ class RomanField(Field):
         combine applies in memory; with *exclude_not_aligned* an exposure the
         tie did not reach is left out."""
         if wcs_maps is None:
-            aligned = exclude_not_aligned or bool(
-                (self.step_overrides.get('align') or {}).get('enabled'))
+            aligned = exclude_not_aligned or self.align_enabled
             wcs_maps = self.tie_maps(filter_name) if aligned else {}
         self._combine_maps = wcs_maps
         return super().prepare_flags(

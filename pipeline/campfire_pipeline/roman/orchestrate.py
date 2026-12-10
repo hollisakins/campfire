@@ -267,7 +267,11 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
 
 
 def align_enabled(field, config):
-    return bool(get_step_config('align', config, field).get('enabled', False))
+    enabled = bool(get_step_config('align', config, field).get('enabled', False))
+    # the combine's flag files take the maps whenever the tie is enabled,
+    # also with --include-unaligned (RomanField.prepare_flags)
+    field._align_enabled = enabled
+    return enabled
 
 
 def run_align(field, config, filters=None, n_processes=1, overwrite=False,
@@ -306,6 +310,7 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         return run_align(field, config, filters=filters,
                          n_processes=n_processes, overwrite=overwrite)
     if step_name not in _RUNNERS:
+        align_enabled(field, config)
         # the combine steps are NIRCam's
         return _nircam.run_step(step_name, field, config, filters=filters,
                                 n_processes=n_processes, overwrite=overwrite,

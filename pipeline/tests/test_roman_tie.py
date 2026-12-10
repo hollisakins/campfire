@@ -222,6 +222,34 @@ def test_the_combine_applies_the_field_tie_and_leaves_out_the_rest(env):
     assert flags.read_map(work, lonely) is None
 
 
+def test_include_unaligned_keeps_the_maps_when_align_is_enabled_globally(env):
+    from campfire_pipeline.roman import orchestrate as ro
+    _tie(env)
+    env.field.step_overrides.pop('align', None)       # no field override
+    cfg = load_config()
+    cfg['romanwfi']['align']['enabled'] = True
+    assert ro.align_enabled(env.field, cfg)
+    env.field.prepare_flags('f087', exclude_not_aligned=False)
+    second = env.field.exposure_path(f'{VISITS[1]}_0001_wfi02', 'f087')
+    work = env.field.filter_dir('f087', work=True)
+    assert flags.read_map(work, second)['dx'] == pytest.approx(3.5)
+
+
+def test_an_exposure_with_no_source_above_snr_min_is_left_out(env, monkeypatch):
+    from campfire_pipeline.nircam import orchestrate as nircam_orch
+    real = nircam_orch._read_tie_exposures
+
+    def none_bright(paths, snr_min, n):
+        out = real(paths, snr_min, n)
+        return [(p, {k: (v[:0] if VISITS[1] in p and hasattr(v, '__len__')
+                         and not isinstance(v, str) else v)
+                     for k, v in e.items()}) for p, e in out]
+    monkeypatch.setattr(nircam_orch, '_read_tie_exposures', none_bright)
+    _tie(env)
+    maps = env.field.tie_maps('f087')
+    assert len(maps) == 2 and all(VISITS[0] in n for n in maps)
+
+
 def test_a_field_without_align_drizzles_on_the_level2_wcs(tmp_path):
     f = _field(tmp_path, enabled=False)
     path = _exposure(f, VISITS[0], 'wfi01')

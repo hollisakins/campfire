@@ -86,9 +86,12 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
         log(f"tie[{filtname}]: no exposures")
         return None
     pairs = _nircam._read_tie_exposures(paths, tie_cfg['snr_min'], n_processes)
+    # an exposure with no source above snr_min has nothing to tie with
+    # (tie_field drops it too, so it would have no map)
+    pairs = [(p, e) for p, e in pairs if e is not None and len(e['ra'])]
     if len(pairs) < len(paths):
         log(f"tie[{filtname}]: {len(paths) - len(pairs)} of {len(paths)} "
-            f"exposure(s) carry no detections; they are left out of the tie "
+            f"exposure(s) carry no usable detections; they are left out of the tie "
             f"and the combine (run `cfpipe romanwfi process --field "
             f"{field.name}`)")
     if not pairs:
