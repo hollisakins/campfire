@@ -454,3 +454,30 @@ def test_read_exposure_counts_an_object_once(tmp_path):
     # the brightest of the three coincident detections is the one kept
     assert sorted(e['snr']) == [80.0, 90.0, 300.0]
     assert sorted(e['mag']) == [1.0, 3.0, 4.0]
+
+
+def test_eliminating_the_diagonal_block_gives_the_full_solution():
+    """The Schur-complement path of the solve (sources and stars eliminated
+    first) and the whole factorization agree, solutions and formal errors."""
+    from scipy.sparse import random as sprandom
+    from campfire_pipeline.nircam.align.tie import _solve_normal
+    rng = np.random.default_rng(3)
+    nk, ne = 12, 300                       # kept (units, detectors), eliminated
+    # rows like ties: one eliminated unknown and a few kept ones each
+    rows = []
+    for j in range(ne):
+        for _ in range(3):
+            r = np.zeros(nk + ne)
+            r[rng.choice(nk, 3, replace=False)] = rng.normal(size=3)
+            r[nk + j] = -1.0
+            rows.append(r)
+    A = np.array(rows + [np.r_[np.eye(nk)[i], np.zeros(ne)] for i in range(nk)])
+    from scipy.sparse import csc_matrix
+    N = csc_matrix(A.T @ A)
+    rhs = A.T @ rng.normal(size=len(A))
+    full, err_full = _solve_normal(N, rhs, None, 6, True)
+    fast, err_fast = _solve_normal(N, rhs, np.arange(nk, nk + ne), 6, True)
+    np.testing.assert_allclose(fast, full, rtol=1e-8, atol=1e-10)
+    np.testing.assert_allclose(err_fast, err_full, rtol=1e-8)
+    np.testing.assert_allclose(full, np.linalg.solve(A.T @ A, rhs), rtol=1e-8,
+                               atol=1e-10)

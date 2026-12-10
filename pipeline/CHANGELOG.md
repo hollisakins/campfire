@@ -27,6 +27,15 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Infrastructure
+- **The tie (`align/tie.py`, NIRCam and Roman) scales to tens of thousands
+  of exposures.** The source positions and stars' proper-motion errors are
+  eliminated exactly before the factorization, sources are linked against
+  the nearby ones only, and only the stars that can reach a visit are moved
+  to its epoch. Results are unchanged (program 1084: maps equal to 1e-13
+  mas). On synthetic Roman fields, 4,000 exposures took 1.8 s instead of 7.5
+  minutes, and 40,000 exposures 52 s in 3.7 GB.
+
 ### Algorithm
 - **Roman exposures are shared by every field, and a field's alignment is
   its own.** A canonical Roman exposure is made once, under
