@@ -41,7 +41,7 @@ import { NextResponse } from 'next/server';
  */
 export async function GET() {
   const response = NextResponse.json({
-    latest: '0.8.0',
+    latest: '1.0.0',
     minimum: '1.0.0',
   });
 

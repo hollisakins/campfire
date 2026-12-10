@@ -17,6 +17,8 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+## v1.0.0 — 2026-12-10
+
 - `campfire pull spec --products rates` fetches the archive's stage-1 rate
   files; they were push-only until now. Like exposures, rates are indexed on
   demand for the selection and placed under `products/nirspec/<obs>/`.

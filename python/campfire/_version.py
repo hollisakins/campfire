@@ -7,4 +7,4 @@ Written, with ``python/pyproject.toml`` and ``latest`` in ``/api/v1/version``,
 by ``scripts/release-pr.sh --client X.Y.Z``; don't bump it in a PR.
 """
 
-__version__ = "0.8.0"
+__version__ = "1.0.0"

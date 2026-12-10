@@ -27,6 +27,8 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+## v1.0.6 — 2026-12-10
+
 ### Calibration
 - **Gaia queries use DR4 (`gaiadr4.gaia_source`, epoch 2017.5), not DR3.**
   `refcat.query_gaia` serves `cfpipe nircam refcat query --backend gaia`, the
