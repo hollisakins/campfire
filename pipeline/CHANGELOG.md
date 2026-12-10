@@ -342,6 +342,11 @@ published to PyPI when that PR merges.
   exposures (WFI_WFSC), taken through the imaging filters in commissioning and
   not aligned to Gaia by romancal, were downloaded with them; they are now
   skipped with a count per type. Files already on disk are not touched.
+- **Faster test suite in CI.** Tests that take more than ~5 s on their own are
+  marked `slow` (13 tests); PRs run the rest in parallel (`-n auto -m "not slow"`),
+  and the whole suite runs on each merge to `dev` (`pipeline-full.yml`). The align
+  tests build their synthetic stars on stamps instead of over the whole detector
+  (bit-identical images). No pipeline code changed.
 - **`cfpipe download --instrument romanwfi` lists products in batches and
   checks the answer.** Product lists come from the Roman `list_products` in
   parallel batches of 25 with retries, as for JWST, instead of one request for

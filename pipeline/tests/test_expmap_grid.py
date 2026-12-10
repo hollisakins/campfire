@@ -116,6 +116,7 @@ def test_a_run_of_one_filter_lands_on_the_grid_of_the_full_run(tmp_path, monkeyp
     assert grid['naxis'] == [full[4], full[5]]
 
 
+@pytest.mark.slow
 def test_a_map_on_disk_is_rebuilt_when_its_grid_or_its_exposures_changed(
         tmp_path, monkeypatch, capsys):
     _stub_collect(monkeypatch)

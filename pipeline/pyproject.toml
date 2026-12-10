@@ -106,3 +106,11 @@ fallback_version = "0.0.0+unknown"
 # A bare `pytest` from pipeline/ collects only the suite, not experiments/ or
 # scripts/ (which carry pytest-named one-off harnesses that need local data).
 testpaths = ["tests"]
+markers = [
+    # PR CI deselects these (-m "not slow"); pipeline-full.yml runs them after merge.
+    "slow: takes more than a few seconds on its own",
+]
+# pytest-skip-slow (installed through jhat -> pytest-astropy) would skip every
+# `slow` test unless --slow is given, so a full run would pass them silently.
+# Switched off: `slow` is selected with -m only. Harmless when not installed.
+addopts = "-p no:skip_slow"
