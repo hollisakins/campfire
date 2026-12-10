@@ -110,3 +110,7 @@ markers = [
     # PR CI deselects these (-m "not slow"); pipeline-full.yml runs them after merge.
     "slow: takes more than a few seconds on its own",
 ]
+# pytest-skip-slow (installed through jhat -> pytest-astropy) would skip every
+# `slow` test unless --slow is given, so a full run would pass them silently.
+# Switched off: `slow` is selected with -m only. Harmless when not installed.
+addopts = "-p no:skip_slow"
