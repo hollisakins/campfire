@@ -106,3 +106,7 @@ fallback_version = "0.0.0+unknown"
 # A bare `pytest` from pipeline/ collects only the suite, not experiments/ or
 # scripts/ (which carry pytest-named one-off harnesses that need local data).
 testpaths = ["tests"]
+markers = [
+    # PR CI deselects these (-m "not slow"); pipeline-full.yml runs them after merge.
+    "slow: takes more than a few seconds on its own",
+]

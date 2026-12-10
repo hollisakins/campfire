@@ -31,6 +31,8 @@ For a NIRCam reduction end to end (field setup, alignment catalogs, tiles, inspe
 
 **Tests use the current model.** When a reference table or model is superseded, update the test to the current one and restate what it checks. Don't pin a failing test to the old table.
 
+**Tests that take more than ~5 s are marked `@pytest.mark.slow`.** PR CI deselects them and runs the rest in parallel (`-n auto -m "not slow"`, needs `pytest-xdist`); `.github/workflows/pipeline-full.yml` runs the whole suite on each merge to `dev`. Keep the rest fast: build synthetic images no larger than the code under test needs, and evaluate sources on stamps, not over the whole frame (`tests/_align_gwcs.py::inject_sources`).
+
 **The emission-line fitter runs only at inspected redshifts.** `cfpipe nirspec linefit` is not part of `run --all`:
 1. `campfire pull spec --obs X` writes `reference/nirspec/<obs>/redshifts.toml`.
 2. `linefit` fits spectra at `[nirspec.line_fitting].min_quality` or better into `<base>_lines.fits`, refitting only when the redshift, quality or spectrum bytes change.
