@@ -17,6 +17,9 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- `campfire pull spec --products rates` fetches the archive's stage-1 rate
+  files; they were push-only until now. Like exposures, rates are indexed on
+  demand for the selection and placed under `products/nirspec/<obs>/`.
 - `campfire sync` no longer misses file updates that another reducer deployed
   between your last sync and your own next `campfire deploy`. The storage walk
   used the newest row in the local mirror as its cursor, and a deploy writes
