@@ -1,10 +1,21 @@
 import { NextResponse } from 'next/server';
+import { ENFORCED_CLIENT_FLOOR } from '@/lib/api-client-floor';
+import { createServiceClient } from '@/lib/supabase/service';
 
 /**
  * GET /api/v1/version
  *
- * Returns the minimum recommended Python client version.
- * No authentication required. Heavily cached.
+ * Returns the latest and minimum recommended Python client versions, the
+ * enforced floor, and the catalog model the live database serves.
+ * No authentication required, and never refused for an old client.
+ *
+ * `enforced_minimum` (ENFORCED_CLIENT_FLOOR, lib/api-client-floor.ts): every
+ * other /api/v1 route answers a Python client below it with 426.
+ * `catalog_model` ({ major, minor }, from `catalog_model_version()`): the
+ * version of the catalog tables; major 0 is the tables as they were before
+ * the primary data model. It is omitted when the database cannot be read.
+ * Cached for 5 minutes, not longer: the model version changes with a
+ * migration, and clients must learn it promptly.
  *
  * `latest` is written by `scripts/release-pr.sh --client X.Y.Z` (with
  * python/campfire/_version.py); don't bump it in a PR. Client history is in
@@ -39,14 +50,36 @@ import { NextResponse } from 'next/server';
  * state (it names the old tables), so the floor moves with the rename. The
  * sync endpoints themselves did not change: SYNC_CLIENT_FLOOR stays 0.5.0.
  */
+
+// Read the database on each request. Without this the route is rendered once
+// at build time, where there is no database, and would never report the model.
+export const dynamic = 'force-dynamic';
 export async function GET() {
+  const catalogModel = await readCatalogModel();
   const response = NextResponse.json({
     latest: '1.0.0',
     minimum: '1.0.0',
+    enforced_minimum: ENFORCED_CLIENT_FLOOR,
+    ...(catalogModel ? { catalog_model: catalogModel } : {}),
   });
 
-  // Cache for 1 hour — version changes are infrequent
-  response.headers.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=600');
+  response.headers.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=60');
 
   return response;
+}
+
+interface CatalogModel {
+  major: number;
+  minor: number;
+}
+
+async function readCatalogModel(): Promise<CatalogModel | null> {
+  try {
+    const { data, error } = await createServiceClient().rpc('catalog_model_version');
+    const row = data?.[0];
+    if (error || !row || !Number.isInteger(row.major) || !Number.isInteger(row.minor)) return null;
+    return { major: row.major, minor: row.minor };
+  } catch {
+    return null;
+  }
 }

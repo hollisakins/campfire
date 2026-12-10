@@ -10055,6 +10055,25 @@ GRANT EXECUTE ON FUNCTION public.set_deployment_status(integer, text, uuid, text
 -- All four are SECURITY DEFINER behind the admin-or-service-role guard; the
 -- table itself is admin-readable only (RLS) and never written by a client.
 
+-- catalog_model_version: the version of the live catalog's tables. A client
+-- compares the major with the one it was written for (GET /api/v1/version
+-- reports it, and begin_deploy_scope checks a writer's): a rename, a removal
+-- or a change of what a column or key means is a new major; an added column
+-- or table is a minor, which an older client ignores. Major 0 is the tables
+-- as they were before the primary data model. The migration that changes the
+-- tables changes this function with them.
+CREATE OR REPLACE FUNCTION public.catalog_model_version()
+RETURNS TABLE (major integer, minor integer)
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$ SELECT 0, 0 $$;
+
+COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model.';
+
+REVOKE ALL ON FUNCTION public.catalog_model_version() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.catalog_model_version() TO authenticated, service_role;
+
+
 CREATE OR REPLACE FUNCTION public.deploy_lease_ttl()
 RETURNS interval
 LANGUAGE sql IMMUTABLE
@@ -10110,12 +10129,19 @@ GRANT EXECUTE ON FUNCTION public.get_deploy_scope_version(text, text) TO authent
 -- p_version of its heartbeats / release — so a later begin (steal or stale
 -- takeover) invalidates the displaced deploy's token by bumping again.
 -- previous is the displaced lease or null.
+-- p_model_major is the catalog model the writer was built for
+-- (catalog_model_version). A writer built for another major is refused with
+-- SQLSTATE CF426 / message 'catalog_model_mismatch: ...' (DETAIL = json
+-- {server_major, client_major}) before it takes the lease, so it cannot fail
+-- half-way on a column it does not know. A writer that does not say (a client
+-- from before the parameter) is accepted only while the major is 0.
 CREATE OR REPLACE FUNCTION public.begin_deploy_scope(
   p_scope_type text,
   p_scope_key text,
   p_actor uuid DEFAULT NULL,
   p_host text DEFAULT NULL,
-  p_steal boolean DEFAULT false
+  p_steal boolean DEFAULT false,
+  p_model_major integer DEFAULT NULL
 )
 RETURNS json
 LANGUAGE plpgsql SECURITY DEFINER
@@ -10127,6 +10153,7 @@ DECLARE
   v_live boolean;
   v_previous json;
   v_version integer;
+  v_model_major integer;
 BEGIN
   SELECT COALESCE(up.is_admin, false) INTO v_is_admin
   FROM user_profiles up WHERE up.user_id = auth.uid();
@@ -10136,6 +10163,15 @@ BEGIN
 
   IF p_scope_type NOT IN ('observation', 'field') THEN
     RAISE EXCEPTION 'Invalid scope_type: %', p_scope_type;
+  END IF;
+
+  SELECT m.major INTO v_model_major FROM catalog_model_version() m;
+  IF COALESCE(p_model_major, 0) <> v_model_major THEN
+    RAISE EXCEPTION 'catalog_model_mismatch: this database serves catalog model %, the client writes model %',
+        v_model_major, COALESCE(p_model_major::text, '0 (not stated)')
+      USING ERRCODE = 'CF426',
+            DETAIL = json_build_object('server_major', v_model_major,
+                                       'client_major', p_model_major)::text;
   END IF;
 
   -- Data-release interlock (P4a): a freeze snapshot must not see a deploy's
@@ -10211,8 +10247,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.begin_deploy_scope(text, text, uuid, text, boolean) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.begin_deploy_scope(text, text, uuid, text, boolean) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.begin_deploy_scope(text, text, uuid, text, boolean, integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.begin_deploy_scope(text, text, uuid, text, boolean, integer) TO authenticated, service_role;
 
 
 -- heartbeat_deploy_scope: refresh heartbeat_at, only when the caller still holds

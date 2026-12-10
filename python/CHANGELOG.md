@@ -17,6 +17,16 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- The client now knows which version of the catalog's tables it was written
+  for. `campfire sync` compares it with the one the server serves and stops,
+  before touching the local catalog, when they differ, saying whether to
+  upgrade; `campfire deploy` declares it when it takes its lease, so the
+  database refuses a client built for other tables before anything is
+  written. When the server refuses a client as too old, every command now
+  says so in one message with the upgrade command, instead of an HTTP error,
+  and login and token refresh now report the real client version (they sent
+  `0.1.0`).
+
 ## v1.0.0 — 2026-12-10
 
 - `campfire pull spec --products rates` fetches the archive's stage-1 rate
