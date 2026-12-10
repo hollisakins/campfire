@@ -242,6 +242,18 @@ def test_workers_for_with_policy_resolves():
     assert workers_for('fake.mid', 8, policy) == 6
 
 
+def test_workers_for_site_n_processes_stays_the_ceiling():
+    # A roomy budget must not lift a site above the n_processes it was given,
+    # even when the policy was built with a larger -p (programmatic callers).
+    policy = MemoryPolicy(16, '256G', '0%', _FAKE)
+    assert workers_for('fake.mid', 2, policy) == 2
+    assert workers_for('fake.tiny', 1, policy) == 1
+    # ... nor above the policy's own -p when the site passes more
+    assert workers_for('fake.tiny', 64, policy) == 16
+    # unmeasured steps honor the smaller ceiling too
+    assert workers_for('never.measured', 3, policy) == 3
+
+
 # -- size-fit basis ------------------------------------------------------------
 
 def test_resolve_size_fit_replaces_worst_case_when_size_known():
@@ -267,6 +279,25 @@ def test_resolve_size_fit_ignored_without_size_or_scale_block():
     assert resolve('fake.mid', 64, budget, 0, _FAKE_SCALED,
                    input_bytes=int(0.147 * GB)) == \
         resolve('fake.mid', 64, budget, 0, _FAKE_SCALED)
+
+
+def test_size_fit_pad_lifts_the_estimate():
+    padded = {'fake.scaled': {
+        'per_task_mb': 27574,
+        'scale': {'intercept_mb': 6837.9, 'slope_mb_per_gib': 4929.1,
+                  'pad_mb': 1180}}}
+    budget = parse_memory('64G')
+    big = int(3.967 * GB)
+    # 0% margin at 53G: the bare line (~25.8G) admits 2 workers, but the
+    # measured 3.967 GiB peak is ~26.9G; the padded envelope admits 1
+    assert resolve('fake.scaled', 64, parse_memory('53G'), 0, _FAKE_SCALED,
+                   input_bytes=big) == 2
+    assert resolve('fake.scaled', 64, parse_memory('53G'), 0, padded,
+                   input_bytes=big) == 1
+    # PRISM-class at 64G: line ~7.4G -> 8, envelope ~8.5G -> 7
+    small = int(0.147 * GB)
+    assert resolve('fake.scaled', 64, budget, 0, padded,
+                   input_bytes=small) == 7
 
 
 def test_workers_for_size_fit_selects_scale_basis(capsys):
@@ -317,14 +348,26 @@ def test_shipped_detector1_scale_is_the_old_era_fit():
     assert 'old-era' in scale['fit_era']
 
 
+def test_shipped_detector1_envelope_covers_every_fit_point():
+    # The estimate resolve() divides by must never undercut a measured task.
+    scale = load_profiles(memory.PROFILES_FILE)['stage1.detector1']['scale']
+    assert scale['pad_mb'] > 0
+    profiles = {'s': {'per_task_mb': 1, 'scale': scale}}
+    for gib, peak_mb in scale['points']:
+        est, basis = memory._estimate('s', profiles, int(gib * 2 ** 30))
+        assert basis == 'scale'
+        # int() truncation in _estimate costs < 1 MiB
+        assert est / MB >= peak_mb - 1
+
+
 def test_resolve_shipped_detector1_size_fit_at_64g():
     budget = parse_memory('64G')
     profiles = load_profiles(memory.PROFILES_FILE)
     margin = parse_margin(memory.DEFAULT_MARGIN, budget)  # 9.6G -> 54.4G eff
-    # PRISM-class uncal: line ~7.4G -> 7 workers (static would give 2)
+    # PRISM-class uncal: envelope ~8.5G -> 6 workers (static would give 2)
     assert resolve('stage1.detector1', 128, budget, margin, profiles,
-                   input_bytes=int(0.147 * GB)) == 7
-    # worst config: line ~25.8G -> 2 workers
+                   input_bytes=int(0.147 * GB)) == 6
+    # worst config: envelope ~26.9G -> 2 workers
     assert resolve('stage1.detector1', 128, budget, margin, profiles,
                    input_bytes=int(3.967 * GB)) == 2
     # no size known: static worst case backstops

@@ -213,6 +213,20 @@ def _r1(x):
     return round(x, 1)
 
 
+def _envelope_pad(points, a, b):
+    """Largest positive residual of *points* about ``a + b*x``, rounded up (MiB).
+
+    The fit is a mean line, so roughly half its points sit above it; the
+    resolver divides the budget by the estimate, so a line below a measured
+    task can start one worker more than fits. Adding this pad to the intercept
+    gives the parallel envelope that covers every measured fit point. Computed
+    from the shipped (rounded) points and coefficients, so it is reproducible
+    from the profile file alone.
+    """
+    worst = max(y - (a + b * x) for x, y in points)
+    return max(0, math.ceil(worst))
+
+
 def _step_entry(step, d):
     peaks = sorted(d['peaks'])
     n = len(peaks)
@@ -242,11 +256,15 @@ def _step_entry(step, d):
                          if (_pid_of(label) or '') in _OLD_ERA_PIDS)
         if len(fit_pts) >= 2:
             a, b, r2 = _linfit([p[0] for p in fit_pts], [p[1] for p in fit_pts])
+            points = [[round(x, 4), _r1(y)] for x, y in fit_pts]
             entry['scale'] = {
                 'model': 'peak_mb ~ intercept_mb + slope_mb_per_gib * input_gib',
                 'input': _SCALED_STEPS[step],
                 'intercept_mb': _r1(a),
                 'slope_mb_per_gib': _r1(b),
+                # resolve() prices tasks at intercept + pad + slope*GiB: the
+                # mean line lifted to cover every measured fit point.
+                'pad_mb': _envelope_pad(points, _r1(a), _r1(b)),
                 'r2': round(r2, 4) if r2 is not None else None,
                 'n_fit_points': len(fit_pts),
                 'fit_era': 'old-era programs: ' +
@@ -255,7 +273,7 @@ def _step_entry(step, d):
                                       in sorted(_NEW_ERA_PIDS.items())},
                 'input_gib_range': [round(fit_pts[0][0], 3),
                                     round(fit_pts[-1][0], 3)],
-                'points': [[round(x, 4), _r1(y)] for x, y in fit_pts],
+                'points': points,
                 'note': 'input-file size is a proxy for the cube: peaks also '
                         'vary with cube geometry (a 0.59 GiB uncal peaked '
                         'lower than a 0.15 GiB one), and readout pattern '

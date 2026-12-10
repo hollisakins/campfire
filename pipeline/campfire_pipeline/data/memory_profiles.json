@@ -210,6 +210,7 @@
         "input": "uncal file",
         "intercept_mb": 6837.9,
         "slope_mb_per_gib": 4929.1,
+        "pad_mb": 1180,
         "r2": 0.9785,
         "n_fit_points": 20,
         "fit_era": "old-era programs: aurora, bluejay, capers, uncover",

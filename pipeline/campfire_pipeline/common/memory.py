@@ -11,13 +11,19 @@ The profiles ship as package data (``data/memory_profiles.json``, built by
 The number the budget is divided by is the task's peak estimate: ``per_task_mb``,
 the worst successful-task peak measured in a production-like forkserver worker
 (preload baseline included), or - for steps whose peak tracks input size, and
-when the caller knows it - the step's size fit ``intercept_mb +
+when the caller knows it - the step's size fit ``intercept_mb + pad_mb +
 slope_mb_per_gib * GiB`` (the stage1.detector1 model the owner adopted on
 2026-12-09: fitted on the old-era programs, whose dark reference files set the
-higher baseline; see the profile's ``scale`` block):
+higher baseline; see the profile's ``scale`` block). The fit is a mean line,
+so about half its points sit above it; ``pad_mb`` (its largest positive
+residual) lifts it to an envelope that covers every measured fit point, since
+the count must not undercut a task the campaign actually saw:
 
     effective = budget - margin
-    n_workers = min(max_p, max(1, floor(effective / estimate)))
+    n_workers = min(n_processes, max(1, floor(effective / estimate)))
+
+``n_processes`` is the ceiling the dispatch site was given - ``-p`` from the
+CLI, or whatever a programmatic caller passed.
 
 Only the memory-intensive stages (1, 2a, 2b, 3) were measured; every other
 step is light-weight and, having no profile, simply honors ``-p`` (with a
@@ -226,9 +232,10 @@ def _estimate(step, profiles, input_bytes=None):
     The basis is ``'per_task'`` - the measured worst-task peak - unless
     *input_bytes* (the largest input the step's tasks will see) is given and the
     profile carries a ``scale`` block, in which case it is the size fit
-    ``intercept_mb + slope_mb_per_gib * GiB``: the stage1.detector1 model the
-    owner adopted on 2026-12-09. Returns ``(bytes, basis)`` or ``(None, None)``
-    when the step is unmeasured.
+    ``intercept_mb + pad_mb + slope_mb_per_gib * GiB``: the stage1.detector1
+    model the owner adopted on 2026-12-09, lifted by ``pad_mb`` (absent = 0)
+    from the mean line to an envelope over its measured points. Returns
+    ``(bytes, basis)`` or ``(None, None)`` when the step is unmeasured.
     """
     entry = _entry(step, profiles)
     if entry is None:
@@ -236,7 +243,8 @@ def _estimate(step, profiles, input_bytes=None):
     scale = entry.get('scale')
     if input_bytes is not None and scale:
         gib = int(input_bytes) / 2 ** 30
-        est = scale['intercept_mb'] + scale['slope_mb_per_gib'] * gib
+        est = (scale['intercept_mb'] + scale.get('pad_mb', 0)
+               + scale['slope_mb_per_gib'] * gib)
         return max(0, int(est)) * MB, 'scale'
     return int(entry['per_task_mb']) * MB, 'per_task'
 
@@ -309,13 +317,16 @@ class MemoryPolicy:
         self.profiles = load_profiles() if profiles is None else profiles
         self._warned = set()
 
-    def workers(self, step, input_bytes=None):
+    def workers(self, step, input_bytes=None, max_p=None):
         """Resolved worker count for one dispatch site of *step* (logged).
 
         *input_bytes* is the largest input the step's tasks will see - a dispatch
         batch can mix sizes, and the count must cover the worst task in it.
+        *max_p* is this site's own ceiling (its ``n_processes``); the count
+        never exceeds it nor the policy's ``-p``.
         """
-        n = resolve(step, self.max_p, self.budget, self.margin,
+        max_p = self.max_p if max_p is None else max(1, min(self.max_p, int(max_p)))
+        n = resolve(step, max_p, self.budget, self.margin,
                     self.profiles, warned=self._warned,
                     input_bytes=input_bytes)
         per_task, basis = _estimate(step, self.profiles, input_bytes)
@@ -338,7 +349,13 @@ def workers_for(step, n_processes, policy=None, input_bytes=None):
     ``stage2a.spec2: 6 workers (16G budget - 15% margin, ~2.1G/task)``.
     *input_bytes* (the largest input the tasks will see) selects the step's size
     fit when its profile carries one.
+
+    *n_processes* stays a ceiling with a policy too: the count is at most
+    ``min(n_processes, policy.max_p)``, and the budget can only lower it. The
+    CLI builds the policy from the same ``-p`` it passes down, but a
+    programmatic caller (or a site that caps by task count) can hand in a
+    smaller ``n_processes``, and that smaller number must win.
     """
     if policy is None:
         return n_processes
-    return policy.workers(step, input_bytes=input_bytes)
+    return policy.workers(step, input_bytes=input_bytes, max_p=n_processes)

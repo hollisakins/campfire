@@ -225,7 +225,8 @@ published to PyPI when that PR merges.
   `--memory-margin` cap each parallel step's worker count by its measured per-task peak:
   static profiles ship with the package (measured in production-like forkserver workers),
   and `stage1.detector1` additionally prices the batch's largest uncal against a measured
-  size fit. `-p` stays the ceiling; the margin is headroom inside the budget (default 15%
+  size fit, padded to cover every measured point. `-p` (and a caller's `n_processes`)
+  stays the ceiling; the margin is headroom inside the budget (default 15%
   of it). Steps with no profile honor `-p` (warning once, except steps the profiles
   document as unmeasured, e.g. `linefit.fit` until Run C measures it); a step that does
   not fit one task runs serial with a warning; `zfit` accepts `-mem` but stays serial.
