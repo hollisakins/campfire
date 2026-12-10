@@ -27,6 +27,14 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Infrastructure
+- **`cfpipe download --msa-only` fetches just the NIRSpec MSA metadata
+  files, leaving the uncal files on MAST.** Useful when a reduction already
+  has its rate products and the raw tree is missing a metafile: the MAST
+  query is unchanged (it finds both in one request), only the download list
+  shrinks. `--obs-id` still scopes the search. Other instruments reject the
+  flag.
+
 ## v1.0.6 — 2026-12-10
 
 ### Calibration
