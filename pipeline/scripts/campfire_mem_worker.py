@@ -19,6 +19,10 @@ records its current RSS (memory carried over from earlier tasks) and resets
 VmHWM by writing ``5`` to ``/proc/self/clear_refs``, so the recorded peak is
 that task's own peak in a used worker - directly comparable with the
 fresh-worker peak of the same task.
+
+Production mode (``payload['record_rss']``): the real ``dispatch`` pool runs
+the tasks, so VmHWM is not reset - it is the worker's peak so far, and the
+largest value per pid is that worker's peak. The carried RSS is recorded too.
 """
 
 import json
@@ -100,9 +104,9 @@ def run_measured_task(payload):
             'peak_rss_kb': vmhwm_kb(),
             'pid': os.getpid(),
         }
-        if persistent:
+        if persistent or payload.get('record_rss'):
             rec.update({
-                'worker_mode': 'persistent',
+                'worker_mode': 'persistent' if persistent else 'production',
                 'worker_task_seq': _tasks_run,
                 'rss_start_kb': rss_start,
                 'rss_end_kb': _status_kb('VmRSS'),

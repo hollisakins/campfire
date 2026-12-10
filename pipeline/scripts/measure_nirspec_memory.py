@@ -26,6 +26,15 @@ RSS and resets VmHWM (``/proc/self/clear_refs``), so each task's peak is
 measured in a used worker and can be compared task by task with a fresh-mode
 run of the same inputs.
 
+``--worker-mode production`` checks the real thing: the original
+``dispatch`` runs every call with the stage's ``-p`` and the call site's
+``maxtasksperchild`` (``--maxtasksperchild none`` forces long-lived workers,
+for an A/B against the site setting). Each task records its worker's VmHWM
+(not reset, so the per-pid maximum is that worker's peak) and carried RSS; a
+sampler thread records the summed RSS of all pool workers - the number a
+``-mem`` budget has to cover - and each call writes a ``dispatch`` record
+(wall time, workers seen, aggregate peak).
+
 Not measured here: ``zfit`` and ``summary`` (serial, out of scope per the
 plan), ``linefit`` (separate command, raw Pool), and ``stage3.combine`` unless
 ``--stage3-combine-method 1d`` is passed (the default combine method is '2d').
@@ -60,6 +69,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from functools import partial
 from pathlib import Path
@@ -206,6 +216,74 @@ def _package_versions():
     return out
 
 
+class _PoolSampler(threading.Thread):
+    """Sum the RSS of this process's pool workers every *interval* seconds.
+
+    Pool workers are children of the forkserver helper (itself a child of this
+    process); with spawn they are direct children. Records the peak summed RSS,
+    the most workers alive at once, and every worker pid seen.
+    """
+
+    def __init__(self, interval=0.5):
+        super().__init__(daemon=True)
+        self.interval = interval
+        self.peak_kb = 0
+        self.max_workers = 0
+        self._pids = set()
+        self._stop_evt = threading.Event()
+
+    @property
+    def workers_seen(self):
+        return len(self._pids)
+
+    @staticmethod
+    def _ppid_rss(pid):
+        ppid = rss = None
+        try:
+            with open(f'/proc/{pid}/status') as f:
+                for line in f:
+                    if line.startswith('PPid:'):
+                        ppid = int(line.split()[1])
+                    elif line.startswith('VmRSS:'):
+                        rss = int(line.split()[1])
+        except (OSError, ValueError):
+            pass
+        return ppid, rss
+
+    def _sample(self):
+        me = os.getpid()
+        procs = {}
+        for name in os.listdir('/proc'):
+            if name.isdigit():
+                ppid, rss = self._ppid_rss(int(name))
+                if ppid is not None:
+                    procs[int(name)] = (ppid, rss or 0)
+        helpers = {p for p, (pp, _) in procs.items() if pp == me}
+        workers = {p: rss for p, (pp, rss) in procs.items()
+                   if pp in helpers or (pp == me and rss > 0)}
+        # drop the forkserver helper / resource tracker themselves
+        for p in helpers:
+            try:
+                with open(f'/proc/{p}/cmdline', 'rb') as f:
+                    cmd = f.read()
+            except OSError:
+                cmd = b''
+            if b'forkserver' in cmd or b'resource_tracker' in cmd:
+                workers.pop(p, None)
+        self._pids.update(workers)
+        self.max_workers = max(self.max_workers, len(workers))
+        self.peak_kb = max(self.peak_kb, sum(workers.values()))
+
+    def run(self):
+        while not self._stop_evt.is_set():
+            self._sample()
+            self._stop_evt.wait(self.interval)
+
+    def stop(self):
+        self._stop_evt.set()
+        self.join(timeout=5)
+
+
 # ---------------------------------------------------------------------------
 # the measuring dispatcher
 # ---------------------------------------------------------------------------
@@ -220,8 +298,10 @@ class Measurer:
     """
 
     def __init__(self, out_path, records_root, workspace_dir='',
-                 worker_mode='fresh'):
+                 worker_mode='fresh', mtpc_override='site', orig_dispatch=None):
         self.worker_mode = worker_mode
+        self.mtpc_override = mtpc_override
+        self.orig_dispatch = orig_dispatch
         self.out_path = out_path
         self.records_root = records_root
         self.workspace_dir = workspace_dir
@@ -251,7 +331,7 @@ class Measurer:
         return None
 
     def dispatch(self, func, tasks, n_processes=1, use_starmap=False, retry=False,
-                 initializer=None, initargs=(), **kwargs):
+                 initializer=None, initargs=(), maxtasksperchild=None, **kwargs):
         import campfire_pipeline.common.parallel as parallel_mod
         import campfire_mem_worker
 
@@ -294,21 +374,36 @@ class Measurer:
                 'label': label,
                 'sizes': sizes,
                 'reset_hwm': self.worker_mode == 'persistent',
+                'record_rss': self.worker_mode == 'production',
             })
 
         results, error = None, None
+        sampler = None
+        mtpc = None
         try:
-            # fresh: one task per worker; persistent: one worker for the call
-            mtpc = 1 if self.worker_mode == 'fresh' else None
-            with parallel_mod._MP_CTX.Pool(
-                    processes=1, maxtasksperchild=mtpc,
-                    initializer=initializer, initargs=initargs) as pool:
+            if self.worker_mode == 'production':
+                mtpc = (maxtasksperchild if self.mtpc_override == 'site'
+                        else None)
+                sampler = _PoolSampler()
+                sampler.start()
                 # map, not starmap: each payload is one dict argument.
-                results = pool.map(campfire_mem_worker.run_measured_task,
-                                   payloads, chunksize=1)
+                results = self.orig_dispatch(
+                    campfire_mem_worker.run_measured_task, payloads,
+                    n_processes=n_processes, initializer=initializer,
+                    initargs=initargs, maxtasksperchild=mtpc)
+            else:
+                # fresh: one task per worker; persistent: one worker for the call
+                mtpc = 1 if self.worker_mode == 'fresh' else None
+                with parallel_mod._MP_CTX.Pool(
+                        processes=1, maxtasksperchild=mtpc,
+                        initializer=initializer, initargs=initargs) as pool:
+                    results = pool.map(campfire_mem_worker.run_measured_task,
+                                       payloads, chunksize=1)
         except BaseException as exc:  # noqa: BLE001 - recorded, then re-raised
             error = exc
         finally:
+            if sampler is not None:
+                sampler.stop()
             wall = time.time() - log_start
             parent_after = vmhwm_self()
             peaks = []
@@ -331,6 +426,18 @@ class Measurer:
                 if rec.get('ok') and rec.get('peak_rss_kb', -1) > 0:
                     peaks.append(rec['peak_rss_kb'])
             self._stats.setdefault(step, []).extend(peaks)
+            if self.worker_mode == 'production':
+                self.write({
+                    'type': 'dispatch', 'step': step, 'call_id': call_id,
+                    'n_tasks': len(payloads), 'n_processes': n_processes,
+                    'maxtasksperchild': mtpc,
+                    'site_maxtasksperchild': maxtasksperchild,
+                    'wall_s': round(wall, 2),
+                    'workers_seen': sampler.workers_seen if sampler else None,
+                    'max_concurrent_workers': sampler.max_workers if sampler else None,
+                    'aggregate_peak_rss_kb': sampler.peak_kb if sampler else None,
+                    'ok': error is None,
+                })
             shutil.rmtree(rec_dir, ignore_errors=True)
             if self._forkserver_kb is None:
                 self._forkserver_kb = _forkserver_helper_kb()
@@ -395,10 +502,15 @@ def _parse_args():
                         "stage3 to these sources (default: 'all'). Run B uses it "
                         'to measure a sample of sources per observation.')
     p.add_argument('--worker-mode', default='fresh',
-                   choices=['fresh', 'persistent'],
+                   choices=['fresh', 'persistent', 'production'],
                    help='fresh: every task in a new worker (the profile '
                         'measurement); persistent: one long-lived worker per '
-                        'dispatch call, VmHWM reset before each task')
+                        'dispatch call, VmHWM reset before each task; '
+                        'production: the real dispatch at the stage\'s -p')
+    p.add_argument('--maxtasksperchild', default='site',
+                   choices=['site', 'none'],
+                   help="production mode: 'site' uses each call site's "
+                        "maxtasksperchild, 'none' forces long-lived workers")
     return p.parse_args()
 
 
@@ -432,7 +544,9 @@ def main():
     records_root = os.path.join(root, 'results')
     os.makedirs(records_root, exist_ok=True)
 
-    measurer = Measurer(out_path, records_root, worker_mode=args.worker_mode)
+    measurer = Measurer(out_path, records_root, worker_mode=args.worker_mode,
+                        mtpc_override=args.maxtasksperchild,
+                        orig_dispatch=parallel_mod.dispatch)
     parallel_mod.dispatch = measurer.dispatch  # stage modules import lazily
 
     config = load_config(args.config)
@@ -467,6 +581,8 @@ def main():
         'obs_entry': obs_entry,
         'stages': args.stages,
         'worker_mode': args.worker_mode,
+        'maxtasksperchild': args.maxtasksperchild,
+        'processes': args.processes,
         'source_ids': source_ids,
         'overwrite': args.overwrite,
         'stage3_combine_method': args.stage3_combine_method,
