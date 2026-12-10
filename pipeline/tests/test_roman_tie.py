@@ -101,7 +101,7 @@ def env(tmp_path, monkeypatch):
     refcat = os.path.join(f.refcat_dir, 'deep_gaia.ecsv')
     with open(refcat, 'w') as fh:
         fh.write('catalog v1')
-    e = SimpleNamespace(field=f, refcat=refcat, ties=0, seen=None)
+    e = SimpleNamespace(field=f, refcat=refcat, ties=0, seen=None, shift=3.0)
     e.paths = [_exposure(f, v, d) for v in VISITS for d in ('wfi01', 'wfi02')]
 
     def fake_tie_field(exposures, refcat, field_name='', config=None):
@@ -115,7 +115,7 @@ def env(tmp_path, monkeypatch):
                                dx_mas=[0.5 if d == 'wfi02' else 0.0
                                        for _, d in dets],
                                dy_mas=np.zeros(len(dets))))
-        return SimpleNamespace(units=_units(units, 3.0), detectors=detectors,
+        return SimpleNamespace(units=_units(units, e.shift), detectors=detectors,
                                stats={'n_units': len(units)})
 
     monkeypatch.setattr(tie_mod, 'tie_field', fake_tie_field)
@@ -161,6 +161,39 @@ def test_the_tie_is_redone_only_when_what_it_depends_on_changed(env):
     cfg['tie'] = dict(cfg['tie'], sig_catalog=5.0)
     tie.tie_filter(env.field, cfg, 'f087', env.refcat, 1)
     assert env.ties == 4
+
+
+def test_a_visit_that_moved_less_than_the_tolerance_keeps_its_map(env):
+    _tie(env)
+    work = env.field.filter_dir('f087', work=True)
+    env.field.prepare_flags('f087', exclude_not_aligned=True)
+    flag = flags.flag_path(work, env.paths[-1])
+    before = os.path.getmtime(flag)
+    second = f'{VISITS[1]}_0001_wfi02.fits'
+    # 0.05 mas: under the 0.1 mas tolerance, the previous map is kept exactly
+    env.shift = 3.05
+    table = _tie(env, force=True)
+    assert table.meta['n_moved'] == 0
+    assert env.field.tie_maps('f087')[second]['dx'] == 3.5
+    assert not flags.ensure(work, env.paths[-1], wcs_map=env.field.tie_maps(
+        'f087')[os.path.basename(env.paths[-1])])
+    assert os.path.getmtime(flag) == before
+    # 2 mas: the visit takes its new map, the first (unmoved) keeps its own
+    env.shift = 5.0
+    table = _tie(env, force=True)
+    assert table.meta['n_moved'] == 1
+    assert env.field.tie_maps('f087')[second]['dx'] == pytest.approx(5.5)
+
+
+def test_a_new_exposure_moves_only_its_own_visit(env):
+    _tie(env)
+    _exposure(env.field, VISITS[1], 'wfi03')
+    env.field._l2_rows = None                  # a new run sees the new file
+    env.field.__dict__.pop('_l2_memo', None)
+    table = _tie(env)
+    assert table.meta['n_moved'] == 1
+    maps = env.field.tie_maps('f087')
+    assert f'{VISITS[1]}_0001_wfi03.fits' in maps
 
 
 def test_an_exposure_without_detections_is_left_out(env):

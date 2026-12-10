@@ -17,12 +17,19 @@ and keeps the result with itself:
   does not list is not aligned, and the combine leaves it out.
 
 The tie runs again when anything it depends on changed: the exposures (by
-name, size and modification time), the catalog or the tie settings.
+name, size and modification time), the catalog or the tie settings. A visit
+whose new map moves its sources by no more than ``tolerance`` (mas,
+``[romanwfi.align.tie]``) from its previous one keeps the previous map
+exactly, so its flag files stay current and the combine does not flag its
+outliers again: adding a visit to a large field changes the solution of every
+other one a little, and must not redo the whole field's combine.
 """
 
 import hashlib
 import json
 import os
+
+import numpy as np
 
 from astropy.table import Table
 
@@ -104,18 +111,35 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
                             config=tie_cfg)
     maps = tiemap.unit_maps(result.units, getattr(result, 'detectors', None))
     by_module = str(tie_cfg['unit']).lower() == 'module'
+    tolerance = float(tie_cfg.get('tolerance', 0.1))
+    previous = read_maps(field, filtname)
+    new_map, change = {}, {}
+    for p, e in pairs:
+        name, unit = os.path.basename(p), _tie.unit_key_of(e, by_module)
+        new_map[name] = tiemap.map_of(maps, e, by_module)
+        old = previous.get(name)
+        moved = (float('inf') if old is None or not len(e['ra']) else
+                 float(np.max(tiemap.difference_mas(e['ra'], e['dec'],
+                                                    new_map[name], old))))
+        change[unit] = max(change.get(unit, 0.0), moved)
+    moved = {u for u, c in change.items() if c > tolerance}
     rows = {'name': []}
     rows.update({k: [] for k in MAP_KEYS})
     for p, e in pairs:
-        m = tiemap.map_of(maps, e, by_module)
-        rows['name'].append(os.path.basename(p))
+        name = os.path.basename(p)
+        m = (new_map[name] if _tie.unit_key_of(e, by_module) in moved
+             else previous[name])
+        rows['name'].append(name)
         for k in MAP_KEYS:
             rows[k].append(float(m[k]))
+    log(f"tie[{filtname}]: {len(moved)} of {len(change)} visit(s) changed by "
+        f"more than {tolerance:g} mas; the others keep their maps")
     table = Table(rows)
     table.meta.update(
         fingerprint=fingerprint, filter=filtname,
         refcat=os.path.basename(refcat_path), refcat_rc=refcat_hash,
-        n_exposures=len(pairs),
+        n_exposures=len(pairs), tolerance_mas=tolerance,
+        n_moved=len(moved),
         tie={k: (list(v) if isinstance(v, tuple) else v)
              for k, v in result.stats.items()})
     os.makedirs(tie_dir(field), exist_ok=True)
