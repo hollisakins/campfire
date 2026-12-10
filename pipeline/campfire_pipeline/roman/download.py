@@ -183,16 +183,22 @@ def cal_products(filesets, token=None, workers=4, max_rounds=3):
     ``size``, plus ``filter`` and the fileset info for the manifest.
 
     Product lists come from the mission's ``list_products`` in parallel
-    batches with retries (``list_products_batched``, as for JWST). MAST can
-    answer a batch with some of its file sets missing, so the answer is
-    checked per file set: those without a ``_cal.asdf`` are asked for again,
-    up to *max_rounds* times, and if any are still missing this raises
-    ``MastTransientError`` rather than download an incomplete selection."""
+    batches with retries (``list_products_batched``, as for JWST). The answer
+    is checked per file set:
+
+    * a file set the answer leaves out entirely (MAST can answer a batch
+      short) is asked for again, up to *max_rounds* times, and if any is
+      still missing this raises ``MastTransientError`` rather than download
+      an incomplete selection;
+    * a file set listed without a ``_cal.asdf`` is not calibrated yet (MAST
+      holds some only as ``_uncal.asdf``; their search rows have no
+      ``crds_context``), and is skipped with a count."""
     from campfire_pipeline.common.query import (
         MastTransientError, list_products_batched,
     )
 
     out = {}
+    uncalibrated = set()
     missing = sorted(filesets)
     for _ in range(max_rounds):
         if not missing:
@@ -200,7 +206,9 @@ def cal_products(filesets, token=None, workers=4, max_rounds=3):
         products = list_products_batched(
             [{'fileSetName': n} for n in missing], token=token,
             workers=workers, base_url=SEARCH_URL)
+        listed = set()
         for p in products:
+            listed.add(str(p.get('dataset') or str(p['uri']).split('/')[0]))
             filename = str(p['filename'])
             if not filename.endswith('_cal.asdf'):
                 continue
@@ -211,16 +219,21 @@ def cal_products(filesets, token=None, workers=4, max_rounds=3):
                 'filename': filename, 'uri': str(p['uri']),
                 'size': int(p['size']), 'filter': fs['filter'],
                 '_fileset': fs, '_retrieve_url': RETRIEVE_URL}
-        missing = [n for n in missing if n + '_cal.asdf' not in out]
+        uncalibrated |= {n for n in missing
+                         if n in listed and n + '_cal.asdf' not in out}
+        missing = [n for n in missing if n not in listed]
         if missing:
-            print(f'  {len(missing)} file set(s) came back without a '
-                  '_cal.asdf; asking again')
+            print(f'  {len(missing)} file set(s) left out of the product '
+                  'lists; asking again')
     if missing:
         shown = ', '.join(missing[:5]) + (' ...' if len(missing) > 5 else '')
         raise MastTransientError(
-            f'MAST listed no _cal.asdf for {len(missing)} of {len(filesets)} '
+            f'MAST listed no products for {len(missing)} of {len(filesets)} '
             f'selected file sets after {max_rounds} rounds ({shown}). Re-run '
             'the download, or wait and retry when MAST is less loaded.')
+    if uncalibrated:
+        print(f'  {len(uncalibrated)} file set(s) have no _cal.asdf on MAST '
+              '(not calibrated yet); skipped')
     return [out[k] for k in sorted(out)]
 
 

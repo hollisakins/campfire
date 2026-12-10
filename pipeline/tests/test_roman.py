@@ -850,9 +850,10 @@ class _FakeMissions:
         assert criteria['program'] == '342'
         return self.rows
 
-    def query_products(self, monkeypatch, drop=()):
+    def query_products(self, monkeypatch, drop=(), uncalibrated=()):
         """Serve the mission's ``list_products`` for these rows; the file
-        sets in *drop* are left out of the first answer naming them."""
+        sets in *drop* are left out of the first answer naming them, and
+        those in *uncalibrated* have only an ``_uncal.asdf``."""
         from campfire_pipeline.common import query
         from campfire_pipeline.roman import download
         self.asked_products = []
@@ -880,8 +881,10 @@ class _FakeMissions:
                 if n in drop and n not in dropped:
                     dropped.add(n)
                     continue
-                for suffix in ('_cal.asdf', '_uncal.asdf', '_wcs.asdf'):
-                    out.append({'filename': n + suffix,
+                suffixes = (('_uncal.asdf',) if n in uncalibrated else
+                            ('_cal.asdf', '_uncal.asdf', '_wcs.asdf'))
+                for suffix in suffixes:
+                    out.append({'filename': n + suffix, 'dataset': n,
                                 'uri': f'{n}/{n}{suffix}', 'size': 1000})
             out.append({'filename': 'roman_wfi_dark_0632.asdf',
                         'uri': 'x/roman_wfi_dark_0632.asdf', 'size': 5})
@@ -1009,6 +1012,19 @@ def test_download_asks_again_for_file_sets_a_batch_left_out(monkeypatch):
     files = download.cal_products(filesets)
     assert len(files) == 30
     assert fake.asked_products[-1] == short
+
+
+def test_download_skips_file_sets_not_calibrated_yet(monkeypatch, capsys):
+    from campfire_pipeline.roman import download
+    filesets = _many(5)
+    raw_only = sorted(filesets)[1:3]
+    fake = _FakeMissions(_ROWS).query_products(monkeypatch,
+                                               uncalibrated=raw_only)
+    files = download.cal_products(filesets)
+    assert sorted(f['filename'] for f in files) == sorted(
+        n + '_cal.asdf' for n in filesets if n not in raw_only)
+    assert len(fake.asked_products) == 1          # not asked for again
+    assert '2 file set(s) have no _cal.asdf' in capsys.readouterr().out
 
 
 def test_download_refuses_an_incomplete_product_list(monkeypatch):

@@ -290,7 +290,8 @@ published to PyPI when that PR merges.
   parallel batches of 25 with retries, as for JWST, instead of one request for
   every selected detector, which hung on large selections. File sets a batch
   leaves out are asked for again, and the download stops with an error if any
-  selected detector still has no `_cal.asdf` listed.
+  is still missing; file sets MAST lists without a `_cal.asdf` (not calibrated
+  yet, only an `_uncal.asdf`) are skipped with a count.
 - **The per-exposure `bkg` chain holds less memory, with identical output.**
   Each round frees its full-frame terms before the next allocates its own; the
   Roman row and column terms are views of their 1-D profiles; on one thread the
