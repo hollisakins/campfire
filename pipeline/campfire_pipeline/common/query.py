@@ -1034,7 +1034,7 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
                        download_dir="data", dry_run=False, obs_ids=None,
                        filters=None, targets=None, radius=None,
                        radius_units=None, token=None, workers=4,
-                       backend="tap"):
+                       backend="tap", msa_only=False):
     """Download JWST level 1b data for a program.
 
     Layout:
@@ -1081,6 +1081,9 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
         How files are found: ``'tap'`` (default) queries MAST's CAOM catalog
         in one ADQL request; ``'search'`` uses the JWST Search API's
         /search + /list_products, which can take very long under load.
+    msa_only : bool
+        If True, download only the auxiliary MSA metadata files, leaving
+        the uncal files on MAST (NIRSpec only).
     """
     if backend not in BACKENDS:
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
@@ -1104,6 +1107,13 @@ def download_jwst_data(program_id, instrument="NIRSPEC", exp_type=None,
         if selected is None:
             return
         uncal_files, aux_files = selected
+
+    if msa_only:
+        # Keep the MSA metafiles, leave the ramps on MAST: the search still
+        # finds both (one query either way); only the download list changes.
+        if uncal_files:
+            print(f"--msa-only: skipping {len(uncal_files)} uncal file(s)")
+        uncal_files = []
 
     pid_str = str(int(program_id))
     for f in uncal_files + aux_files:

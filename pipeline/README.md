@@ -259,6 +259,9 @@ cfpipe info                                           # Show paths, CRDS, versio
 # NIRSpec → $CAMPFIRE_ROOT/raw/{PID}/*_uncal.fits
 cfpipe download --program 6585 --instrument nirspec
 
+# NIRSpec: just the MSA metafiles, no uncal files
+cfpipe download --program 6585 --instrument nirspec --msa-only
+
 # NIRCam  → $CAMPFIRE_ROOT/raw/nircam/{PID}/{filter}/*_uncal.fits
 #           (plus manifest.ecsv per PID directory)
 cfpipe download --program 1727 --instrument nircam
