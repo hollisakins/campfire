@@ -397,3 +397,12 @@ def test_identity_unknown_or_level2_gone_is_left(config, field, monkeypatch):
     assert not status.has(paths[new_l2], 'CFP_ING')
     for p in (old, gone, paths[cur_l2]):
         assert status.has(p, 'CFP_ING')
+    # changed, but no longer the field's (here: no longer science imaging;
+    # likewise a footprint that left the region): left alone, since ingest
+    # would not make it again
+    _fake_l2_reader(monkeypatch, types={new_l2.removesuffix('_cal.asdf'):
+                                        'WFI_WFSC'})
+    os.remove(os.path.join(field.raw_root, 'index.ecsv'))     # read again
+    field._l2_rows = None
+    status = roman_orchestrate._scan_status(field, ['f087'])
+    assert roman_orchestrate._reingest_changed(field, ['f087'], status) == 0

@@ -105,15 +105,20 @@ def _reingest_changed(field, filters, status, tiles=None):
     were made (:func:`l2_changed`; MAST reprocessed it and the download
     replaced it): forgotten in the status cache, so ``ingest`` makes them
     again and every later step follows. One whose Level 2 file is no longer
-    on disk is left as it is. Returns how many were queued."""
+    on disk, or no longer the field's, is left as it is. Returns how many
+    were queued."""
     from campfire_pipeline.roman.disk_index import l2_name
     index = field.l2_index()
     n_changed = n_unknown = 0
     for filt in filters:
+        # only files ingest will make again: a replaced file that left the
+        # field (its footprint moved) must not leave a canonical forgotten,
+        # or bkg would run again on its processed pixels
+        members = {l2_name(p) for p in field.get_l2_files(filt)}
         for path in field.get_exposure_files(filt, tiles=tiles):
             name = status.card(path, 'L2FILE')
             row = index.get(l2_name(name)) if name else None
-            if row is None:
+            if row is None or row['name'] not in members:
                 continue
             changed = l2_changed(status, path, row)
             if changed:
