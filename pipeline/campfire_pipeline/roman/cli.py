@@ -18,7 +18,7 @@ import os
 import click
 
 from campfire_pipeline.common import cfp as cfp_mod
-from campfire_pipeline.common.cli import VariadicOption
+from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
 from campfire_pipeline.nircam.cli import (
@@ -74,7 +74,7 @@ def process(config, field, filters, processes, overwrite, tiles):
     cfg, field_obj = _setup(config, field)
     run_process(field_obj, cfg, filters=_filters(filters, field_obj),
                 n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None)
+                tiles=resolve_tiles(field_obj, tiles))
 
 
 @main.command()
@@ -102,7 +102,7 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
     _run_checked(run_combine, field_obj, cfg,
                  filters=_filters(filters, field_obj),
                  n_processes=processes, overwrite=overwrite,
-                 tiles=list(tiles) if tiles else None, epoch=epoch,
+                 tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
                  include_unaligned=include_unaligned,
                  allow_unhashed=allow_unhashed,
                  allow_config_mismatch=allow_config_mismatch)
@@ -137,7 +137,7 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
             "Specify --process, --align, --combine, or --all.")
     cfg, field_obj = _setup(config, field)
     filter_list = _filters(filters, field_obj)
-    tile_list = list(tiles) if tiles else None
+    tile_list = resolve_tiles(field_obj, tiles)
     if do_process:
         run_process(field_obj, cfg, filters=filter_list,
                     n_processes=processes, overwrite=overwrite,
@@ -161,7 +161,7 @@ def _make_step_command(step_name):
         _run_checked(run_step, step_name, field_obj, cfg,
                      filters=_filters(filters, field_obj),
                      n_processes=processes, overwrite=overwrite,
-                     tiles=list(tiles) if tiles else None, epoch=epoch,
+                     tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
                      **checks)
     if step_name == 'resample':
         # a standalone resample writes mosaic manifests, so it takes the

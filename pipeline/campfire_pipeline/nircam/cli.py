@@ -26,7 +26,7 @@ from campfire_pipeline.config import load_config, setup_environment
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.common.io import log
 from campfire_pipeline.common import cfp as cfp_mod
-from campfire_pipeline.common.cli import VariadicOption
+from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.nircam.orchestrate import (
     STEP_NAMES, ALL_STEPS, CFP_STEPS, PROCESS_STEPS, COMBINE_STEPS,
     run_align, run_process, run_combine, run_step,
@@ -235,7 +235,7 @@ def process(config, field, filters, processes, overwrite, tiles):
     run_process(field_obj, cfg,
                 filters=_resolve_filters(filters, field_obj),
                 n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None)
+                tiles=resolve_tiles(field_obj, tiles))
 
 
 @main.command()
@@ -279,7 +279,7 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
     _run_checked(run_combine, field_obj, cfg,
                  filters=_resolve_filters(filters, field_obj),
                  n_processes=processes, overwrite=overwrite,
-                 tiles=list(tiles) if tiles else None,
+                 tiles=resolve_tiles(field_obj, tiles),
                  epoch=epoch,
                  include_unaligned=include_unaligned,
                  allow_unhashed=allow_unhashed,
@@ -324,10 +324,9 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
             "Specify --process, --align, --combine, or --all."
         )
 
-    tile_list = list(tiles) if tiles else None
-
     cfg, field_obj = _setup(config, field)
     filter_list = _resolve_filters(filters, field_obj)
+    tile_list = resolve_tiles(field_obj, tiles)
 
     if do_process:
         run_process(field_obj, cfg, filters=filter_list,
@@ -392,7 +391,7 @@ def resample(config, field, filters, processes, overwrite, tiles, epoch,
     _run_checked(run_step, 'resample', field_obj, cfg,
                  filters=_resolve_filters(filters, field_obj),
                  n_processes=processes, overwrite=overwrite,
-                 tiles=list(tiles) if tiles else None,
+                 tiles=resolve_tiles(field_obj, tiles),
                  epoch=epoch,
                  allow_unhashed=allow_unhashed,
                  allow_config_mismatch=allow_config_mismatch)
@@ -430,7 +429,7 @@ def rgb(config, field, tiles, pixel_scale, preview_max_dim, processes, overwrite
     from campfire_pipeline.nircam.rgb import run_rgb
     run_rgb(
         field_obj, cfg,
-        tiles=list(tiles) if tiles else None,
+        tiles=resolve_tiles(field_obj, tiles),
         pixel_scale=pixel_scale,
         preview_max_dim=preview_max_dim,
         n_processes=processes,
@@ -497,7 +496,7 @@ def mosaic_exp(config, field, filters, processes, overwrite, tiles):
     run_exp_backfill(
         field_obj,
         _resolve_filters(filters, field_obj),
-        tiles=list(tiles) if tiles else None,
+        tiles=resolve_tiles(field_obj, tiles),
         overwrite=overwrite,
         n_processes=processes,
     )
@@ -524,7 +523,7 @@ def check(config, field, filters, tiles, epoch):
 
     cfg, field_obj = _setup(config, field)
     filter_list = _resolve_filters(filters, field_obj)
-    tile_list = list(tiles) if tiles else None
+    tile_list = resolve_tiles(field_obj, tiles)
 
     _report_config_state(cfg, field_obj, filter_list, tile_list, epoch)
 

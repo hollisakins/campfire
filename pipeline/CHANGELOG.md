@@ -303,6 +303,13 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **A field can sit on a Roman sky map region, and `--tiles` names its cells
+  relatively.** `region = "261p72"` in a field's table (or a field named after
+  the region) makes `--tiles x68y60` sky cell `261p72x68y60` and `--tiles
+  x66-70y58-62` the 25 cells of that block, for every instrument's commands;
+  full cell names, and full names with ranges, work in any field. The tangent
+  point defaults to the region's, so such a field needs no `tangent_point`.
+  Mosaics are named with the full cell name, however the tile was typed.
 - **`cfpipe download --instrument romanwfi` downloads science imaging only**
   (`exposure_type` WFI_IMAGE in the mission search). Wavefront-sensing
   exposures (WFI_WFSC), taken through the imaging filters in commissioning and

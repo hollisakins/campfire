@@ -306,7 +306,7 @@ KNOWN_STEPS = frozenset({
 # reserved: ``[<field>.miri]`` is that instrument's table (its own ``filters``,
 # ``files``, ``skip``, ``epochs`` and step overrides), read by its Field class.
 RESERVED_KEYS = frozenset({
-    'filters', 'files', 'skip', 'tangent_point', 'rgb', 'epochs',
+    'filters', 'files', 'skip', 'tangent_point', 'region', 'rgb', 'epochs',
     'fiducial_tiles', 'miri', 'romanwfi',
 }) | KNOWN_STEPS
 
@@ -347,6 +347,11 @@ class Field:
     # (FitsGL, epic #337). Empty when undeclared; `fiducial_tile_set()` also honors
     # a per-tile `fiducial = true` fallback.
     fiducial_tiles: List[str] = field(default_factory=list)
+    # A projection region of the Roman sky map (``261p72``): the field's
+    # ``region`` key, or its own name when that is a region. Tile arguments
+    # then name its sky cells relatively (``x68y60``; :meth:`resolve_tiles`),
+    # and the tangent point defaults to the region's.
+    region: Optional[str] = None
 
     # Populated by setup_workspace()
     campfire_root: Optional[str] = None
@@ -438,7 +443,21 @@ class Field:
                 f"{cls.pid_hint}. Offending patterns: {bad_skip}"
             )
 
-        tangent_point = tuple(fc['tangent_point'])
+        from campfire_pipeline.imaging import skycells
+        region = fc.get('region')
+        if region is not None and not skycells.is_region(region):
+            raise ValueError(
+                f"Field '{name}': region '{region}' is not a projection region "
+                "of the Roman sky map (e.g. 261p72)")
+        if region is None and skycells.is_region(name):
+            region = name
+        if 'tangent_point' in fc:
+            tangent_point = tuple(fc['tangent_point'])
+        elif region is not None:
+            tangent_point = tuple(skycells.region_tangent_point(region))
+        else:
+            raise ValueError(
+                f"Field '{name}' needs a `tangent_point` or a `region`.")
 
         known_steps = cls.known_steps
 
@@ -511,6 +530,7 @@ class Field:
             wcs_shift_rules=wcs_shift_rules,
             epochs=epochs,
             fiducial_tiles=list(raw_fiducial),
+            region=region,
         )
 
     @classmethod
@@ -1095,6 +1115,30 @@ class Field:
             f"Available: {list(self.tiles.keys())}, or a Roman sky cell "
             f"(e.g. 149p03x33y40)"
         )
+
+    def resolve_tiles(self, names):
+        """The tile names a ``--tiles`` argument gives, with sky cells
+        spelled in full: a tile of the field stays as it is, a cell name or
+        range expands (:func:`~campfire_pipeline.imaging.skycells.expand_cells`,
+        relative to :attr:`region`). Order kept, duplicates dropped; ``None``
+        for no names. ``ValueError`` for a name that is neither."""
+        if not names:
+            return None
+        from campfire_pipeline.imaging import skycells
+        out = []
+        for name in names:
+            if name in self.tiles:
+                out.append(name)
+            elif skycells.is_cells(name):
+                out.extend(skycells.expand_cells(name, self.region))
+            else:
+                raise ValueError(
+                    f"Tile '{name}' not found for field '{self.name}'. "
+                    f"Available: {list(self.tiles.keys())}, or a Roman sky "
+                    "cell (e.g. 149p03x33y40"
+                    + (", x33y40 or x30-35y38-42" if self.region else "")
+                    + ")")
+        return list(dict.fromkeys(out))
 
     def tile_pixel_scale(self, tile_name):
         """The pixel scale *tile_name* must be drizzled at whatever the

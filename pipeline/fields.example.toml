@@ -26,6 +26,11 @@
 #                   Same brace syntax as `files`. Per-step `files_to_skip`
 #                   (e.g. under `[field.resample]`) stacks on top of this.
 #   tangent_point = [RA, Dec] for mosaic WCS reference
+#   region        = optional Roman sky map projection region (e.g. "261p72");
+#                   a field named after a region has it without the key.
+#                   `--tiles` then names its sky cells relatively (x68y60, or
+#                   a block x66-70y58-62), and tangent_point defaults to the
+#                   region's.
 #
 # Tile WCS definitions nest under the field:
 #   [field.tile_name]
@@ -179,3 +184,13 @@
 
         # [example_cosmos.romanwfi.bkg.striping]
         #     per_amp = true
+
+
+# A Roman field on a projection region of the sky map: its tiles are the
+# region's sky cells (`--tiles x68y60`, `--tiles x66-70y58-62`), drizzled at
+# 55 mas on the tangent point of the region.
+# [nep]
+#     region = "261p72"
+#     [nep.romanwfi]
+#         filters = ['f158']
+#         files = ['r01084*']

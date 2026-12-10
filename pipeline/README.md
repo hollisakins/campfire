@@ -212,6 +212,9 @@ cfpipe romanwfi run --field <field> --all --processes 3
 
 # A Roman sky cell is a tile of any field (always 55 mas), for any instrument
 cfpipe romanwfi combine --field <field> --tiles 149p03x33y40
+# On a field with `region = "261p72"`: cell 261p72x68y60, then a 3x3 block
+cfpipe romanwfi combine --field nep --tiles x68y60
+cfpipe romanwfi combine --field nep --tiles x67-69y59-61
 
 # One phase, or one step
 cfpipe romanwfi process --field <field> --filters f087 --processes 3

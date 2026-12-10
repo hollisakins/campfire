@@ -19,6 +19,14 @@ instrument's exposures and step overrides live in a sub-table::
     crpix = [...]
     naxis = [...]
 
+A field can instead sit on a projection region of the Roman sky map::
+
+    [nep]
+    region = "261p72"            # or name the field 261p72; no tangent_point
+
+Its tiles are then the region's sky cells, named relatively on the command
+line (``--tiles x68y60``, or a block ``x66-70y58-62``; ``Field.resolve_tiles``).
+
 File names are the archive's: ``r<program:5><plan:2><pass:3><segment:3>``
 ``<observation:3><visit:3>_<exposure:4>_wfi<NN>``. A glob must start with
 ``rNNNNN`` so the program, and with it the raw directory

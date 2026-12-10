@@ -84,6 +84,60 @@ def is_skycell(name):
     return bool(SKYCELL_RE.match(str(name)))
 
 
+# A tile argument naming cells: a full or region-relative name, each index a
+# number or an inclusive range (``x66-70y58-62``).
+_CELLS_RE = re.compile(r'^(?P<prefix>\d{3}[pm]\d{2})?'
+                       r'x(?P<x0>\d{2})(?:-(?P<x1>\d{2}))?'
+                       r'y(?P<y0>\d{2})(?:-(?P<y1>\d{2}))?$')
+
+
+def is_region(prefix):
+    """True if *prefix* names a projection region of the sky map."""
+    return str(prefix) in _regions()
+
+
+def region_tangent_point(prefix):
+    """``(ra, dec)`` of a projection region's tangent point."""
+    region = _regions().get(str(prefix))
+    if region is None:
+        raise ValueError(f"no projection region '{prefix}' in the Roman sky map")
+    return (region['ra_tangent'], region['dec_tangent'])
+
+
+def is_cells(name):
+    """True if *name* has the form :func:`expand_cells` reads."""
+    return bool(_CELLS_RE.match(str(name)))
+
+
+def expand_cells(name, region=None):
+    """The full sky cell names a tile argument names, in x then y order.
+
+    ``261p72x68y60`` is one cell; ``x68y60`` is that cell when *region* is
+    ``261p72``; ``x66-70y58-62`` is the 25 cells of that block (inclusive). A
+    full name with ranges works anywhere. ``ValueError`` for a relative name
+    without a region, a reversed range or a region not in the sky map.
+    """
+    m = _CELLS_RE.match(str(name))
+    if not m:
+        raise ValueError(f"'{name}' is not a sky cell name or range "
+                         "(e.g. 261p72x68y60, x68y60, x66-70y58-62)")
+    prefix = m['prefix'] or region
+    if prefix is None:
+        raise ValueError(f"'{name}' names cells relative to a region, and "
+                         "this field has none (give the full name, e.g. "
+                         f"261p72{name})")
+    if not is_region(prefix):
+        raise ValueError(f"'{name}': no projection region '{prefix}' in the "
+                         "Roman sky map")
+    xs = (int(m['x0']), int(m['x1'] or m['x0']))
+    ys = (int(m['y0']), int(m['y1'] or m['y0']))
+    if xs[1] < xs[0] or ys[1] < ys[0]:
+        raise ValueError(f"'{name}': a range runs from low to high")
+    return [f'{prefix}x{x:02d}y{y:02d}'
+            for x in range(xs[0], xs[1] + 1)
+            for y in range(ys[0], ys[1] + 1)]
+
+
 def _parse(name):
     m = SKYCELL_RE.match(str(name))
     if not m:
