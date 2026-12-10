@@ -59,7 +59,7 @@ export interface LinkSessionResult {
   error: { message: string } | null;
 }
 
-/** The slice of `SupabaseClient['auth']` the settlement needs (narrow so tests can fake it). */
+/** The slice of `SupabaseClient<Database>['auth']` the settlement needs (narrow so tests can fake it). */
 export interface LinkAuthClient {
   onAuthStateChange(
     callback: (event: string, session: LinkSession | null) => void,

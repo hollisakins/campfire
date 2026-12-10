@@ -97,7 +97,7 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
         ...c,
         user_profile: profiles?.find(p => p.user_id === c.user_id) || null,
         source_target_display_id: c.target_id ? (targetDisplayMap[c.target_id] || null) : null,
-      }));
+      })) as unknown as AggregatedComment[];
     },
   });
 

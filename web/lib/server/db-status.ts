@@ -69,7 +69,7 @@ async function probe(): Promise<void> {
     const { data, error } = await createServiceClient()
       .rpc('db_stall_status')
       .abortSignal(AbortSignal.timeout(PROBE_TIMEOUT_MS));
-    if (!error && data) counts = data as StallCounts;
+    if (!error && data) counts = data as unknown as StallCounts;
   } catch {
     counts = null;
   }

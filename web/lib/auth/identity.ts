@@ -22,6 +22,7 @@
 
 import { cache } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from '@/lib/supabase/server';
 import { verifySupabaseJwt, type SupabaseClaims, type VerifyFailure } from './supabase-jwt';
 import { getAccessContext, type AccessContext } from './access-context';
@@ -40,7 +41,7 @@ export interface RequestIdentity {
   /** null when the request carries no valid session. */
   user: RequestUser | null;
   /** Cookie-scoped client (RLS applies). Same instance for every caller in the request. */
-  supabase: SupabaseClient;
+  supabase: SupabaseClient<Database>;
 }
 
 function userFromClaims(claims: SupabaseClaims): RequestUser {
@@ -90,7 +91,7 @@ export const getRequestIdentity = cache(async (): Promise<RequestIdentity> => {
   return resolveIdentity(supabase);
 });
 
-async function resolveIdentity(supabase: SupabaseClient): Promise<RequestIdentity> {
+async function resolveIdentity(supabase: SupabaseClient<Database>): Promise<RequestIdentity> {
   // Local cookie parse. Refreshes through GoTrue only when the token is
   // inside the expiry margin (middleware.ts has usually done this already);
   // the `user` object on this session is intentionally never read — it is

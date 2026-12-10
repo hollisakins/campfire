@@ -60,6 +60,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
+      - name: Database column names (filters, sorts and selects against the schema types)
+        run: npm run db-check
       - name: Unit tests
         run: npm test
       - name: Build

@@ -82,7 +82,7 @@ export async function GET() {
     const programs: Program[] = accessiblePrograms.map((p) => ({
       ...p,
       jwst_pids: pidsBySlug[p.slug]?.sort((a, b) => a - b) || [],
-    }));
+    })) as Program[];
 
     if (filterError) {
       console.error('Error fetching filter options:', filterError);

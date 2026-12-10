@@ -5,6 +5,7 @@ import {
   type S3Client,
 } from '@aws-sdk/client-s3';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
 
@@ -111,7 +112,7 @@ function isRetainableRow(row: LiveRow, c: RetainCandidate): boolean {
  */
 export async function planRetain(
   candidates: RetainCandidate[],
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
 ): Promise<RetainDecision[]> {
   const canonicalByKey = new Map<string, string | null>();
   for (const c of candidates) {
@@ -187,7 +188,7 @@ export type RetainOutcome =
 export interface RetainDeps {
   s3: S3Client;
   bucket: string;
-  supabase: SupabaseClient;
+  supabase: SupabaseClient<Database>;
   actorId?: string | null;
   now?: () => Date;
 }
@@ -300,8 +301,9 @@ export async function executeRetain(
   try {
     await supabase.rpc('log_deploy_event', {
       p_action: 'archive',
-      p_actor: deps.actorId ?? null,
-      p_observation: row.observation,
+      // NULL is the SQL default; the generated Args type omits null.
+      p_actor: (deps.actorId ?? null) as string,
+      p_observation: row.observation as string,
       p_affected_count: 1,
       p_metadata: { live_key: row.storage_key, archive_key: ak, content_hash: row.content_hash, copied },
     });

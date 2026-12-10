@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { fetchLatestPublishedRelease, fileVisible, openComponentScopes, releaseVisible } from './dr-exports';
 
 describe('visibility', () => {
@@ -65,7 +66,7 @@ describe('fetchLatestPublishedRelease', () => {
       limit: () => chain,
       maybeSingle: async () => ({ data: { tag: 'nirspec-v1.0', doi: null, published_at: '2026-12-01T00:00:00Z' }, error: null }),
     };
-    const supabase = { from: () => chain } as unknown as SupabaseClient;
+    const supabase = { from: () => chain } as unknown as SupabaseClient<Database>;
     await expect(fetchLatestPublishedRelease(supabase)).resolves.toMatchObject({ tag: 'nirspec-v1.0' });
     expect(filters).toEqual([['state', 'published'], ['scope', 'nirspec']]);
   });

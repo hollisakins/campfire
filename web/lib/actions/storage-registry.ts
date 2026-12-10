@@ -12,6 +12,12 @@ import {
   getBucketNameForBackend,
   type DataBackend,
 } from '@/lib/storage';
+import type { Database } from '@/lib/supabase/database.types';
+
+// The generated Args type marks defaulted RPC parameters optional and
+// non-null; this call sends explicit nulls, which the function accepts.
+type RpcArgs<F extends keyof Database['public']['Functions']> =
+  Database['public']['Functions'][F]['Args'];
 
 // ---------------------------------------------------------------------------
 // Storage-registry (Axis A) admin actions — epic #210, B5.
@@ -82,7 +88,7 @@ export async function getStorageObjects(params?: {
       p_page: params?.page ?? 1,
       p_page_size: params?.pageSize ?? 50,
       p_search: params?.search ?? null,
-    });
+    } as RpcArgs<'get_admin_storage_objects'>);
 
     if (error) return { objects: [], total: 0, error: error.message };
     const rows = (data ?? []) as (StorageObjectRow & { total_count: number })[];
@@ -242,9 +248,7 @@ export async function getStorageObjectDetail(
     const { data: objectRaw, error } = await supabase
       .from('storage_objects')
       .select(
-        'id, storage_key, product_type, instrument, observation, field, exposure_ref, ' +
-        'size_bytes, content_hash, sci_dq_hash, wcs_hash, content_type, backend, bucket, status, ' +
-        'cfpipe_version, deployment_id, uploaded_by, created_at, updated_at',
+        'id, storage_key, product_type, instrument, observation, field, exposure_ref, size_bytes, content_hash, sci_dq_hash, wcs_hash, content_type, backend, bucket, status, cfpipe_version, deployment_id, uploaded_by, created_at, updated_at',
       )
       .eq('id', id)
       .single();
@@ -259,8 +263,7 @@ export async function getStorageObjectDetail(
       const { data: dep } = await supabase
         .from('deployments')
         .select(
-          'id, observation, field, status, cfpipe_version, jwst_version, crds_context, ' +
-          'deployed_at, published_at, revoked_at',
+          'id, observation, field, status, cfpipe_version, jwst_version, crds_context, deployed_at, published_at, revoked_at',
         )
         .eq('id', object.deployment_id)
         .single();

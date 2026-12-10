@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database, Json } from "@/lib/supabase/database.types";
 import { getRequestPrincipal } from '@/lib/auth/identity';
 import { drPagesAccess, drPagesMode } from '@/lib/dr-pages';
 import { createClient } from '@/lib/supabase/server';
@@ -72,7 +73,7 @@ export class SourceNotFound extends Error {}
 
 const PAGE = 1000;
 
-function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: string): SchemaReader {
+function reader(supabase: SupabaseClient<Database>, kind: 'release' | 'snapshot', tag: string): SchemaReader {
   const queryFn = kind === 'release' ? 'release_query' : 'snapshot_query';
   const summaryFn = kind === 'release' ? 'release_summary' : 'snapshot_summary';
   const neighborsFn = kind === 'release' ? 'release_neighbors' : 'snapshot_neighbors';
@@ -82,8 +83,9 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
     const { data, error } = await supabase.rpc(queryFn, {
       p_tag: tag,
       p_table: table,
-      p_tree: options.tree ?? null,
-      p_sort: options.sort ?? null,
+      // NULL is the SQL default; the generated Args types omit null.
+      p_tree: (options.tree ?? null) as Json,
+      p_sort: (options.sort ?? null) as string,
       p_direction: options.direction ?? 'asc',
       p_limit: options.limit ?? 50,
       p_after: null,
@@ -114,7 +116,7 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
     },
     async neighbors(table, options) {
       const { data, error } = await supabase.rpc(neighborsFn, {
-        p_tag: tag, p_table: table, p_tree: options.tree ?? null, p_sort: options.sort ?? null,
+        p_tag: tag, p_table: table, p_tree: (options.tree ?? null) as Json, p_sort: (options.sort ?? null) as string,
         p_direction: options.direction ?? 'asc', p_name_col: options.nameCol, p_name: options.name,
       });
       if (error) {
@@ -140,7 +142,7 @@ function reader(supabase: SupabaseClient, kind: 'release' | 'snapshot', tag: str
 }
 
 export type OpenResult =
-  | { ok: true; reader: SchemaReader; supabase: SupabaseClient }
+  | { ok: true; reader: SchemaReader; supabase: SupabaseClient<Database> }
   | { ok: false; status: 401 | 404 };
 
 /**

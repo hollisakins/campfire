@@ -2,6 +2,12 @@
 
 import { requireAdmin as requireAdminIdentity } from '@/lib/auth/identity';
 import type { ImagingInstrument } from '@/lib/imaging-instruments';
+import type { Database } from '@/lib/supabase/database.types';
+
+// The generated Args type marks defaulted RPC parameters optional and
+// non-null; these calls send explicit nulls, which the functions accept.
+type RpcArgs<F extends keyof Database['public']['Functions']> =
+  Database['public']['Functions'][F]['Args'];
 
 // ---------------------------------------------------------------------------
 // Intermediate-product lifecycle admin actions (epic #210, B3 / #219).
@@ -76,7 +82,7 @@ export async function getDeployments(params?: {
       p_sort_direction: params?.sortDirection ?? 'desc',
       p_page: params?.page ?? 1,
       p_page_size: params?.pageSize ?? 50,
-    });
+    } as RpcArgs<'get_admin_deployments'>);
 
     if (error) return { deployments: [], total: 0, error: error.message };
     const rows = (data ?? []) as (DeploymentRow & { total_count: number })[];
@@ -141,7 +147,7 @@ export async function getDeployEvents(params?: {
       p_sort_direction: params?.sortDirection ?? 'desc',
       p_page: params?.page ?? 1,
       p_page_size: params?.pageSize ?? 50,
-    });
+    } as RpcArgs<'get_admin_deploy_events'>);
 
     if (error) return { events: [], total: 0, error: error.message };
     const rows = (data ?? []) as (DeployEventRow & { total_count: number })[];
@@ -194,12 +200,17 @@ export async function setDeploymentLifecycle(
     });
 
     if (error) return { success: false, error: error.message };
+    const result = data as {
+      spectra?: { updated?: unknown };
+      mosaics?: { updated?: unknown };
+      nircam_images?: { updated?: unknown };
+    } | null;
     // The RPC's result shape depends on the scope: an observation deployment
     // reports {spectra: {updated}}, a field deployment (any imaging
     // instrument) {mosaics: {updated}}: the mosaic rows it flipped. A database
     // that predates the 2026-11 rename answers under `nircam_images`.
-    const spectraUpdated = data?.spectra?.updated as number | undefined;
-    const imagesUpdated = (data?.mosaics?.updated ?? data?.nircam_images?.updated) as number | undefined;
+    const spectraUpdated = result?.spectra?.updated as number | undefined;
+    const imagesUpdated = (result?.mosaics?.updated ?? result?.nircam_images?.updated) as number | undefined;
     const updated = spectraUpdated ?? imagesUpdated ?? 0;
     const updatedKind = spectraUpdated != null ? 'spectra' as const : 'images' as const;
     return { success: true, updated, updatedKind };

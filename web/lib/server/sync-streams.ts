@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 
 /**
  * One page of a `/api/v1/sync/*` catalog stream, as its RPC returns it.
@@ -148,7 +149,7 @@ function storageScopeArgs(r: SyncPageRequest): Record<string, string[]> {
  * requester's access.
  */
 export async function fetchSyncPage(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   stream: SyncStreamName,
   req: SyncPageRequest,
 ): Promise<{ page: SyncPage; error: null } | { page: null; error: PostgrestError }> {
@@ -157,7 +158,12 @@ export async function fetchSyncPage(
   const scopeArgs = stream === 'storage' ? storageScopeArgs(req) : {};
   const scoped = Object.keys(scopeArgs).length > 0;
 
-  let { data, error } = await supabase.rpc(spec.rpc, { ...baseArgs, ...scopeArgs });
+  // spec.rpc and its args are chosen at runtime from STREAMS, which the typed
+  // client cannot check: call through a view that takes a dynamic name.
+  const rpcClient = supabase as unknown as {
+    rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown[] | null; error: PostgrestError | null }>;
+  };
+  let { data, error } = await rpcClient.rpc(spec.rpc, { ...baseArgs, ...scopeArgs });
 
   // Deploy window: the Vercel build and the Supabase migration land
   // independently on merge. If this build runs against a storage RPC that does
@@ -166,7 +172,7 @@ export async function fetchSyncPage(
   // the only cost is an unfiltered page in that window.
   if (error && scoped && error.code === 'PGRST202') {
     console.warn('sync storage: RPC without scope parameters; retrying unscoped');
-    ({ data, error } = await supabase.rpc(spec.rpc, baseArgs));
+    ({ data, error } = await rpcClient.rpc(spec.rpc, baseArgs));
   }
 
   if (error) return { page: null, error };

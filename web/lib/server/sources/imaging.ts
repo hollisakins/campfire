@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import type { NircamFieldImagesResult } from '@/lib/actions/nircam';
 import { archivePool, parseKey, PUBLIC_ROOT } from '@/lib/layout';
 import { releaseProvenanceByInstrument } from '@/lib/dr-releases';
@@ -106,7 +107,7 @@ export function releaseFieldInstruments(components: unknown, field: string): str
   return found.length > 0 ? sortImagingInstruments(found) : ['nircam'];
 }
 
-export async function loadReleaseField(supabase: SupabaseClient, release: ReleaseFieldRow): Promise<ReleaseFieldPayload | null> {
+export async function loadReleaseField(supabase: SupabaseClient<Database>, release: ReleaseFieldRow): Promise<ReleaseFieldPayload | null> {
   const field = release.field;
   if (!field) return null;
   const tag = release.tag;

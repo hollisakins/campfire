@@ -221,7 +221,7 @@ export async function GET(request: NextRequest) {
       layers.find(l => l.filter === 'rgb')
       || layers.find(l => l.is_default)
       || layers[0]
-    ) as MapLayerInfo;
+    ) as unknown as MapLayerInfo;
 
     // Native resolution (pixels in FOV at the tile's pixel scale)
     const wcs = layer.wcs_params as WCSParams;

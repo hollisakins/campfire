@@ -102,8 +102,8 @@ export async function GET(request: NextRequest) {
       ? await supabase.rpc('filter_link_storage_keys', {
           p_keys: [key],
           p_program_slugs: principal.access.accessibleSlugs,
-          p_observation: linkScope.observation,
-          p_field: linkScope.field,
+          p_observation: linkScope.observation as string,
+          p_field: linkScope.field as string,
           p_include_drafts: linkScope.includeDrafts,
         })
       : await supabase.rpc('filter_accessible_storage_keys', {

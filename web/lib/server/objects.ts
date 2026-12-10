@@ -261,8 +261,8 @@ export async function loadObjectPhotometry(objectDbId: number): Promise<ObjectPh
     }
     return {
       catalog_name: data.catalog_name,
-      catalog_id: data.catalog_id,
-      match_distance_arcsec: data.match_distance_arcsec,
+      catalog_id: data.catalog_id as string,
+      match_distance_arcsec: data.match_distance_arcsec as number,
       photometry: { flux_unit: 'uJy', bands },
       photo_z: data.photo_z,
       photo_z_err_lo: data.photo_z_err_lo,
