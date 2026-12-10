@@ -175,6 +175,7 @@ def test_gp_full_frame_output_including_reference_rows():
     assert np.isfinite(horizontal[-1, c0])
 
 
+@pytest.mark.slow
 def test_median_estimator_path_unchanged():
     rng = np.random.default_rng(5)
     data, _ = _planted_frame(rng)

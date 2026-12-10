@@ -1,9 +1,9 @@
 # Alignment
 
-Use the `align` step. It is opt-in per field (`[<field>.align].enabled = true`;
-the package default is off), and when it is on, the process phase runs it in
-place of the older `jhat`. Every production field uses `align`; a `[<field>.jhat]`
-block left in an entry is unused once align is on.
+NIRCam fields are aligned by the `align` phase, which runs between process and
+combine. There is no switch: a field names its catalog in `[<field>.align]`.
+The older `jhat` step is retired; a `[<field>.jhat]` block left in an entry is
+unused.
 
 ## What align does
 
@@ -20,7 +20,6 @@ Healthy solutions leave residuals of about 0.02–0.03″; misregistrations show
 
 ```toml
 [myfield.align]
-    enabled = true
     refcat  = "<file>.ecsv"          # in reference/nircam/<field>/astrom_cats/
     max_residual_arcsec = 0.2        # default 0.1; cluster fields use 0.2
     # objmag_lim    = [19.0, 28.0]   # AB window on image detections (off by default)

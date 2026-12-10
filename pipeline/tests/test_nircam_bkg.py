@@ -357,6 +357,7 @@ def test_skymatch_invariant_and_banding_removal():
         assert after[amp] < 0.3 * before[amp]
 
 
+@pytest.mark.slow
 def test_b2d_fit_order_first_starves_amprow_of_halo():
     """The amp-blocky halo-oversubtraction mechanism and its fix.
 
@@ -497,6 +498,7 @@ def _tier_cfg(tier0=False, nsigma0=100.0, npixels0=30000):
                 tier_dilate_size=[33, 25, 21, 19])
 
 
+@pytest.mark.slow
 def test_tier0_removes_extended_source_oversubtraction_bowl():
     """A galaxy far larger than bg_box_size is over-subtracted even when fully
     masked at pixel level: Background2D keeps mesh cells up to

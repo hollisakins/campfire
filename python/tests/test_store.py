@@ -696,12 +696,31 @@ class TestTombstonesAndScopedPurge:
         left = store._conn.execute("SELECT spectrum_id FROM line_fits").fetchall()
         assert [r["spectrum_id"] for r in left] == [11]
 
-    def test_storage_cursor_scoped_to_product_types(self, store, sample_storage_objects):
-        finals = sample_storage_objects
-        inter = dict(finals[0], storage_key="products/nirspec/ember_uds_p4/jw01_nrs1_100.fits",
+    def test_storage_sync_cursor_ignores_mirror_writes(self, store, sample_storage_objects):
+        # No walk recorded yet: the next storage walk is a full one.
+        assert store.get_storage_sync_cursor() is None
+        store.set_storage_sync_cursor("2026-01-01T00:00:00Z")
+        # Rows written by other mirror writers (deploy, on-demand intermediate
+        # pulls) never move the walk's cursor.
+        inter = dict(sample_storage_objects[0],
+                     storage_key="products/nirspec/ember_uds_p4/jw01_nrs1_100.fits",
                      product_type="nirspec_spectrum_exposure", spectrum_id=None,
                      exposure_ref="jw01_nrs1_100", updated_at="2026-06-01T00:00:00Z")
-        store.upsert_storage_objects(finals + [inter])
-        # An on-demand intermediate row must not advance the finals walk's cursor.
-        assert store.get_max_storage_updated_at() == "2026-06-01T00:00:00Z"
-        assert store.get_max_storage_updated_at(product_types=["nirspec_spec"]) == "2026-01-01T00:00:00Z"
+        store.upsert_storage_objects(sample_storage_objects + [inter])
+        assert store.get_storage_sync_cursor() == "2026-01-01T00:00:00Z"
+        store.set_storage_sync_cursor(None)
+        assert store.get_storage_sync_cursor() is None
+
+
+def test_export_tolerates_spectrum_without_file_row(store, sample_spectra, tmp_path):
+    """A spectrum the storage mirror has no file row for (fits_path NULL from
+    the LEFT JOIN) exports with an empty path instead of failing the export."""
+    import csv
+    from campfire.db.export import export_catalogs
+
+    store.upsert_spectra(sample_spectra)          # no storage_objects rows at all
+    export_catalogs(store, tmp_path / "out")
+    with open(tmp_path / "out" / "spectra.csv") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == len(sample_spectra)
+    assert all(r["local_path"] == "" for r in rows)

@@ -379,6 +379,7 @@ def test_bkg_frame_removes_levels_rows_columns_and_gradient():
     assert 15 < level < 25
 
 
+@pytest.mark.slow
 def test_superbg_group_recovers_pattern_and_warm_pixels():
     from campfire_pipeline.miri.steps.superbg import reduce_group
     rng = np.random.default_rng(2)

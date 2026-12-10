@@ -292,13 +292,12 @@ def test_alignment_record_copies_the_catalog_into_the_products_tree(tmp_path, mo
     steps['align'] = {'enabled': True}
     assert O._alignment_record(field, {}, 'f444w') is None
 
-    # jhat's per-filter catalog; a catalog that is not on disk records no copy
-    steps['align'] = {'enabled': False}
-    steps['jhat'] = {'refcat_dict': {'f444w': 'missing.fits'}}
+    # a catalog that is not on disk records no copy
+    steps['align'] = {'absolute': 'missing.fits'}
     rec = O._alignment_record(field, {}, 'f444w')
-    assert rec == {'method': 'jhat', 'catalogs': [{'name': 'missing.fits', 'sha256': None, 'copy': None}]}
-    steps['jhat'] = {}
-    assert O._alignment_record(field, {}, 'f444w') is None
+    assert rec['method'] == 'align'
+    assert [(c['name'], c['sha256'], c['copy']) for c in rec['catalogs']] == [
+        ('missing.fits', None, None)]
 
 
 def _plain_exposure(path, **cards):

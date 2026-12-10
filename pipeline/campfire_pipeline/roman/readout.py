@@ -83,7 +83,7 @@ def column_term(data, mask, min_pixels=200):
     """One level per column: the masked median of the column, with the median
     of its amplifier's columns taken out (the amplifier's level belongs to the
     pedestal). A column with fewer than ``min_pixels`` unmasked pixels gets 0.
-    Returns a 2-D image."""
+    Returns a read-only 2-D view of the per-column levels (no full-frame copy)."""
     cm, count = _masked_median(data, mask, axis=0)
     cm[count < min_pixels] = np.nan
     for cols in amp_columns(data.shape[1]):
@@ -92,19 +92,20 @@ def column_term(data, mask, min_pixels=200):
         if ok.any():
             part -= np.median(part[ok])
     cm = np.nan_to_num(cm)
-    return np.broadcast_to(cm[None, :], data.shape).copy()
+    return np.broadcast_to(cm[None, :], data.shape)
 
 
 def row_term(data, mask, min_pixels=400):
     """One level per row, common to its 32 amplifiers: the masked median of
     the row, zero median over the rows. A row with fewer than ``min_pixels``
-    unmasked pixels is interpolated from its neighbours. Returns a 2-D image.
+    unmasked pixels is interpolated from its neighbours. Returns a read-only
+    2-D view of the per-row levels (no full-frame copy).
     """
     rm, count = _masked_median(data, mask, axis=1)
     rm[count < min_pixels] = np.nan
     rm = _fill(rm)
     rm = rm - np.median(rm)
-    return np.broadcast_to(rm[:, None], data.shape).copy()
+    return np.broadcast_to(rm[:, None], data.shape)
 
 
 def amp_row_term(data, mask, smooth=65, min_pixels=30):
@@ -128,8 +129,8 @@ def striping(data, mask, *, columns=True, rows=True, per_amp=False,
     """``(vcol, h)`` for the chain: the column term, then the row term (and
     the per-amplifier residual) on what is left."""
     vcol = (column_term(data, mask, min_pixels=column_min_pixels) if columns
-            else np.zeros(data.shape))
-    h = np.zeros(data.shape)
+            else 0.0)
+    h = 0.0
     if rows:
         h = row_term(data - vcol, mask, min_pixels=row_min_pixels)
         if per_amp:

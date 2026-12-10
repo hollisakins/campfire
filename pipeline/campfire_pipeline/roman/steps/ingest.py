@@ -22,6 +22,11 @@ layout (``roman/exposure.py``):
   flagged ``DO_NOT_USE``.
 * **WCS.** The Level 2 gwcs, unchanged, plus its TAN-SIP approximation and
   ``S_REGION`` in the ``SCI`` header.
+* **Identity.** The Level 2 file's name, ``meta.file_date`` and size
+  (``L2FILE``, ``L2DATE``, ``L2SIZE``), the identity ``roman/disk_index.py``
+  reads. When MAST reprocesses a file and the download replaces it, the
+  process phase finds the canonical's identity no longer matching and
+  ingests it again (``roman/orchestrate.py``).
 
 The Level 2 file under ``raw/`` is only read. Its reference-pixel arrays
 (``border_ref_pix_*``, ``amp33``) are not carried over: the ``bkg`` step
@@ -39,7 +44,10 @@ import numpy as np
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.roman import constants
-from campfire_pipeline.roman.exposure import canonical_name, write_canonical
+from campfire_pipeline.roman.disk_index import _iso
+from campfire_pipeline.roman.exposure import (
+    canonical_name, parse_l2_name, write_canonical,
+)
 
 _ARCSEC2_PER_SR = (180.0 / np.pi * 3600.0) ** 2
 
@@ -164,6 +172,10 @@ def convert(l2_path, out_path, reduction_version='unknown'):
              'exposure number within the visit'),
             ('FILENAME', os.path.basename(out_path), 'name of this file'),
             ('L2FILE', os.path.basename(l2_path), 'Level 2 file'),
+            ('L2DATE', _iso(_get(meta, 'file_date', default='')),
+             'file_date of the Level 2 file (UTC)'),
+            ('L2SIZE', int(os.stat(l2_path).st_size),
+             '[bytes] size of the Level 2 file'),
             ('CAL_VER', str(_get(meta, 'calibration_software_version',
                                  default='')), 'romancal version of the L2'),
             ('CRDS_CTX', str(_get(meta, 'ref_file', 'crds', 'context',
@@ -219,7 +231,7 @@ def ingest_step(l2_file, field, step_config, overwrite=False, status=None,
     """Ingest one Level 2 file into the field's canonical tree."""
     from astropy.io import fits
 
-    filt = os.path.basename(os.path.dirname(l2_file))
+    filt = parse_l2_name(l2_file)['filter']     # wherever the file sits
     out_path = os.path.join(field.filter_dir(filt), canonical_name(l2_file))
     rootname = os.path.basename(out_path).removesuffix('.fits')
     if not overwrite and os.path.exists(out_path) and (

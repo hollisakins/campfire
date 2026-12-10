@@ -417,3 +417,80 @@ def outlier_step_campfire(visit, visit_files, filter_files, sregions,
     )
 
     _write_outlier_manifest(visit, field, filtname, all_inputs, manifest_path)
+
+
+def outlier_filter_campfire(visits, filter_files, sregions, field, step_config,
+                            processes=1, overwrite=False, status=None):
+    """Outlier detection over many visits in one pass per program
+    (``scope = "filter"``; ``imaging/outlier.py:flag_chips_once``).
+
+    ``visits`` is ``{visit: visit_files}``. Each visit is judged up to date
+    and recorded exactly as :func:`outlier_step_campfire` does: the same
+    comparison set (``_compute_overlap_inputs``), the same manifest. What
+    changes is the work: the pending visits of one program are flagged
+    together, each exposure drizzled once onto a grid covering them and their
+    comparison exposures, against one median. Only programs are kept apart
+    (one pass each), as the per-visit pass keeps them apart unless
+    ``cross_program_overlap`` is set. Needs inputs with an exposure adapter
+    (Roman WFI): the JWST datamodel pass has no single-pass form.
+    """
+    from collections import defaultdict
+
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.outlier import flag_chips_once
+
+    visits = {v: files for v, files in visits.items() if files}
+    if not visits:
+        return
+    filtname = next(iter(visits.values()))[0].split('/')[-2]
+    flags_dir = field.filter_dir(filtname, work=True)
+    cross_program = step_config.get('cross_program_overlap', False)
+
+    todo = {}
+    for visit, visit_files in sorted(visits.items()):
+        all_inputs = _compute_overlap_inputs(
+            visit_files, filter_files, sregions, cross_program)
+        manifest_path = os.path.join(
+            field.filter_dir(filtname), f'outlier_{visit}_manifest.json')
+        if not overwrite and _visit_is_up_to_date(
+                visit, visit_files, all_inputs, manifest_path, status,
+                flags_dir=flags_dir):
+            continue
+        todo[visit] = (visit_files, all_inputs, manifest_path)
+    if not todo:
+        return
+
+    passes = defaultdict(list)
+    for visit, (visit_files, _, _) in todo.items():
+        passes['all' if cross_program else _program_id(visit_files[0])].append(
+            visit)
+
+    snr = tuple(float(x) for x in step_config.get('snr', '3.0 2.0').split())
+    scale = tuple(float(x) for x in step_config.get('scale', '1.2 0.7').split())
+    workdir = step_config.get('scratch_dir') or None
+    if workdir:
+        workdir = os.path.expandvars(os.path.expanduser(workdir))
+        os.makedirs(workdir, exist_ok=True)
+    for program, members in sorted(passes.items()):
+        targets = sorted({f for v in members for f in todo[v][0]})
+        material = sorted({f for v in members for f in todo[v][1]})
+        log(f"Outlier (campfire, one pass) on {len(members)} visits of "
+            f"program {program}: {len(targets)} exposures to flag, "
+            f"{len(material)} in the stack")
+        chips = open_chips(
+            material, flags_dir=flags_dir,
+            good_bits=step_config.get('good_bits', '~DO_NOT_USE'))
+        if chips is None:
+            raise ValueError(
+                'outlier: scope = "filter" needs exposures with an adapter '
+                '(Roman WFI); NIRCam and MIRI run per visit (scope = "visit")')
+        flag_chips_once(
+            chips, targets, flags_dir, snr=snr, scale=scale,
+            pixfrac=float(step_config.get('pixfrac', 1.0)),
+            kernel=step_config.get('kernel', 'square'),
+            processes=processes, workdir=workdir,
+            plot=step_config.get('plot', False))
+        for visit in members:
+            _, all_inputs, manifest_path = todo[visit]
+            _write_outlier_manifest(visit, field, filtname, all_inputs,
+                                    manifest_path)

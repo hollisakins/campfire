@@ -27,7 +27,7 @@ Requires Python 3.12+ and the following environment:
 
 Key dependencies: `jwst`, `astropy`, `numpy`, `scipy`, `matplotlib`, `click`
 - For redshift fitting: `numba`, `spectres`. The template grids are downloaded on first use; building them yourself (`cfpipe nirspec make-templates`) needs the [bagpipes fork](https://github.com/hollisakins/bagpipes) (branch `custom`) with the BPASS stellar grids, which is not installed with the pipeline
-- For NIRCam processing: `jhat`, `snowblind`, `photutils`
+- For NIRCam processing: `snowblind`, `photutils`
 
 ## CLI Usage
 
@@ -196,13 +196,34 @@ Operations Center calibrates. A field's Roman filters go in
 `[<field>.romanwfi]` of `fields.toml`; settings are `[romanwfi.*]`.
 
 ```bash
-# Level 2 files that overlap the field's tiles, from a public S3 bucket
+# Level 2 files of a program, from MAST's Roman mission search; --target keeps
+# the detectors that touch a Roman sky cell, or a cone ("RA Dec" and --radius)
 # → $CAMPFIRE_ROOT/raw/romanwfi/{PID}/{filter}/*_cal.asdf
-cfpipe romanwfi fetch --field <field> --prefix roman/nexus/soc_simulations/r00342/l2/ --dry-run
-cfpipe romanwfi fetch --field <field> --prefix roman/nexus/soc_simulations/r00342/l2/
+cfpipe download --instrument romanwfi --program 1049 --filters f158 \
+    --target 149p03x33y40 --dry-run
+
+# A field's files, brought up to date: the programs its `files` name (or, for
+# files = ["*"], that it has on disk), within its region; new files are
+# downloaded and files MAST has reprocessed since are replaced, wherever they
+# sit under raw/romanwfi/
+cfpipe download --instrument romanwfi --field nep --dry-run
+# Which programs have imaging in the field's region (a slow search, minutes);
+# --download-discovered also fetches those the `files` globs admit
+cfpipe download --instrument romanwfi --field nep --discover --dry-run
+
+# A cell name read off an archive coadd made before romancal 1.2.0 is in the
+# version 1 sky map, a different cell: say so (mosaics are always version 2)
+cfpipe download --instrument romanwfi --program 1028 \
+    --target 261p72x68y60 --skycell-version 1 --dry-run
 
 # Full reduction (align runs only for a field that enables it)
 cfpipe romanwfi run --field <field> --all --processes 3
+
+# A Roman sky cell is a tile of any field (always 55 mas), for any instrument
+cfpipe romanwfi combine --field <field> --tiles 149p03x33y40
+# On a field with `region = "261p72"`: cell 261p72x68y60, then a 3x3 block
+cfpipe romanwfi combine --field nep --tiles x68y60
+cfpipe romanwfi combine --field nep --tiles x67-69y59-61
 
 # One phase, or one step
 cfpipe romanwfi process --field <field> --filters f087 --processes 3

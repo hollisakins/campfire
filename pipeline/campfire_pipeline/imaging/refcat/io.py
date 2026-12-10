@@ -13,7 +13,7 @@ Optional **epoch / proper-motion** columns (the align phase propagates positions
 to each exposure's mid-time when they are present — see ``refcat/motion.py``):
 
     source_id  int      catalog identifier (e.g. Gaia source_id)
-    ref_epoch  float64  epoch of RA/DEC as a Julian year (e.g. 2016.0 for Gaia DR3)
+    ref_epoch  float64  epoch of RA/DEC as a Julian year (e.g. 2017.5 for Gaia DR4)
     pmra       float64  proper motion in RA*cos(dec), mas/yr (Gaia ``pmra`` sense)
     pmdec      float64  proper motion in Dec, mas/yr
     parallax   float64  mas (optional; carried for provenance)

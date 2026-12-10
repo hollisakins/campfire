@@ -73,7 +73,7 @@ def propagate_to_epoch(refcat, epoch_mjd):
         raise ValueError(
             f"refcat ref_epoch {float(mov_epoch[outside][0])!r} is outside the "
             f"plausible range ({_EPOCH_MIN_JYEAR:g}, {_EPOCH_MAX_JYEAR:g}); "
-            f"ref_epoch must be a Julian year (e.g. 2016.0 for Gaia DR3), not "
+            f"ref_epoch must be a Julian year (e.g. 2017.5 for Gaia DR4), not "
             f"MJD or years-since-2000."
         )
 

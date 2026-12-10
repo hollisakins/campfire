@@ -16,7 +16,8 @@ same combine phase).
 
 The same scan records each step's config hash (the ``CFH_*`` card beside
 its ``CFP_*`` card, see ``common/cfp.py``), read through
-:meth:`StepStatus.hash`.
+:meth:`StepStatus.hash`, and any other primary cards asked for (*cards*,
+such as Roman's Level 2 identity), read through :meth:`StepStatus.card`.
 """
 
 import os
@@ -26,41 +27,56 @@ from astropy.io import fits
 from campfire_pipeline.common import cfp
 
 
-def _read(path, keys):
-    """``(CFP keys present, {CFP key: config hash})`` from *path*'s header,
-    for the chain *keys*.
+def _read(path, keys, cards=()):
+    """``(CFP keys present, {CFP key: config hash}, {card: value})`` from
+    *path*'s header, for the chain *keys* and the other *cards*.
 
     A missing, corrupt or unreadable file reads as no keys present, so the
     step itself can decide to fail loudly instead of being silently skipped.
     """
     if not os.path.exists(path):
-        return set(), {}
+        return set(), {}, {}
     try:
         with fits.open(path, memmap=False) as hdul:
             hdr = hdul[0].header
             return ({k for k in keys if k in hdr},
-                    {k: v for k, v in cfp.get_hashes(hdr).items() if k in keys})
+                    {k: v for k, v in cfp.get_hashes(hdr).items() if k in keys},
+                    {c: hdr[c] for c in cards if c in hdr})
     except (OSError, IOError):
-        return set(), {}
+        return set(), {}, {}
 
 
 class StepStatus:
     """A path → set-of-CFP-keys snapshot, plus optional in-memory updates."""
 
-    def __init__(self, present=None, keys=None):
+    def __init__(self, present=None, keys=None, cards=()):
         self._present = dict(present) if present else {}
         # The chain this snapshot tracks: NIRCam's unless another imaging
         # instrument passes its own (``cfp.MIRI.keys``).
         self._keys = list(keys) if keys is not None else cfp.CFP_KEYS
         self._hashes = {}
+        self._card_names = tuple(cards)
+        self._cards = {}
 
     @classmethod
-    def scan(cls, paths, keys=None):
-        """Read primary headers once and record which CFP keys are present."""
-        status = cls(keys=keys)
+    def scan(cls, paths, keys=None, cards=()):
+        """Read primary headers once and record which CFP keys are present
+        (and the values of *cards*)."""
+        status = cls(keys=keys, cards=cards)
         for p in paths:
-            status._present[p], status._hashes[p] = _read(p, status._keys)
+            status._store(p)
         return status
+
+    def _store(self, path):
+        (self._present[path], self._hashes[path],
+         self._cards[path]) = _read(path, self._keys, self._card_names)
+
+    def card(self, path, name):
+        """The value of primary card *name* (one of the *cards* scanned) on
+        *path*, or None."""
+        if path not in self._cards:
+            self._cards[path] = _read(path, self._keys, self._card_names)[2]
+        return self._cards[path].get(name)
 
     @property
     def keys(self):
@@ -120,7 +136,7 @@ class StepStatus:
         for p in paths:
             if p in self._present:
                 continue
-            self._present[p], self._hashes[p] = _read(p, self._keys)
+            self._store(p)
 
     def load_flags(self, paths, flags_dir):
         """Take the combine stamps (``CFP_BPIX`` / ``CFP_OUT``) of ``paths``
@@ -146,4 +162,5 @@ class StepStatus:
         for p in paths:
             self._present.pop(p, None)
             self._hashes.pop(p, None)
+            self._cards.pop(p, None)
         self.add_paths(paths)

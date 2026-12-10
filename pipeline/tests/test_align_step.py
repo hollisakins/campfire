@@ -79,15 +79,11 @@ def test_a_named_catalog_that_is_missing_is_an_error_not_a_fallback(tmp_path):
 
 def test_process_never_aligns(tmp_path, monkeypatch):
     f = _field(tmp_path)
-    f.step_overrides = {'align': {'enabled': True}}
-    steps = [n for n, _ in orchestrate._active_process_steps({}, f)]
+    steps = [n for n, _ in orchestrate.PROCESS_STEPS]
     assert 'jhat' not in steps and 'align' not in steps and 'wcs_shift' in steps
-    f.step_overrides = {}
-    assert 'jhat' in [n for n, _ in orchestrate._active_process_steps({}, f)]
 
     order = []
-    monkeypatch.setattr(orchestrate, '_active_process_steps',
-                        lambda config, field: [('bkg', 'CFP_BKG')])
+    monkeypatch.setattr(orchestrate, 'PROCESS_STEPS', [('bkg', 'CFP_BKG')])
     monkeypatch.setitem(orchestrate._RUNNERS, 'bkg',
                         lambda field, config, filt, *a, **k: order.append(filt))
     monkeypatch.setattr(orchestrate, 'run_align',
@@ -148,12 +144,6 @@ def test_tie_visits_false_stops_after_the_per_visit_fit(tmp_path, stages):
     _touch(f, 'abs.ecsv')
     orchestrate.run_align(f, _config(tie_visits=False))
     assert [s[0] for s in stages.log] == ['fit'] * 3
-
-
-def test_align_disabled_does_nothing(tmp_path, stages):
-    f = _field(tmp_path)
-    orchestrate.run_align(f, {'nircam': {'align': {'enabled': False}}})
-    assert stages.log == []
 
 
 def test_the_jwst_engines_are_an_error(tmp_path):

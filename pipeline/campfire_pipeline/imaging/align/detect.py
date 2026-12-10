@@ -54,6 +54,20 @@ _DO_NOT_USE = np.uint32(1)
 _SATURATED = np.uint32(2)
 _NO_LIN_CORR = np.uint32(1 << 20)          # 1048576
 DETECT_DQ_BITS = _DO_NOT_USE | _SATURATED | _NO_LIN_CORR
+# Roman WFI: a pixel romancal flags SATURATED still carries a flux fitted from
+# the reads before it saturated, so it stays usable. On Level 2 files, star
+# cores flagged SATURATED at Gaia G 15-19 centroid to 7-9 mas against Gaia;
+# DO_NOT_USE takes over brighter than G ~ 14, where centroids fail. Masking
+# SATURATED as for JWST throws away most stars brighter than G ~ 18.
+ROMAN_DETECT_DQ_BITS = _DO_NOT_USE
+
+
+def detect_dq_bits(header):
+    """The DQ bits detection masks on the canonical file whose primary header
+    is *header*: ``ROMAN_DETECT_DQ_BITS`` for a Roman file (``CFINSTR``),
+    else ``DETECT_DQ_BITS``."""
+    roman = str(header.get('CFINSTR', '')).strip().lower() == 'romanwfi'
+    return ROMAN_DETECT_DQ_BITS if roman else DETECT_DQ_BITS
 
 _FLOAT_COLUMNS = ('x', 'y', 'flux', 'fluxerr', 'mag', 'snr')
 
@@ -225,12 +239,14 @@ def detect_in_exposure(path, **kwargs):
     detection is WCS-free and works in detector pixels). Masks off-detector
     pixels (non-finite ERR) and the ``DETECT_DQ_BITS`` DQ pixels (DO_NOT_USE +
     SATURATED + NO_LIN_CORR — unusable, saturated, or nonlinearity-uncorrected;
-    JUMP_DET etc. are already-corrected and kept). ERR/DQ are read defensively
+    JUMP_DET etc. are already-corrected and kept); on a Roman file
+    (``CFINSTR = 'romanwfi'``) only DO_NOT_USE (``ROMAN_DETECT_DQ_BITS``). ERR/DQ are read defensively
     (skipped if absent). The AB zeropoint is resolved from the SCI header
     (:func:`ab_zeropoint_from_sci_header`) unless the caller passes one. Extra
     keyword arguments pass through to :func:`detect_sources`.
     """
     with fits.open(path, memmap=False) as hdul:
+        dq_bits = detect_dq_bits(hdul[0].header)
         sci = np.asarray(hdul['SCI'].data, dtype=float)
         kwargs.setdefault('zeropoint',
                           ab_zeropoint_from_sci_header(hdul['SCI'].header))
@@ -241,5 +257,5 @@ def detect_in_exposure(path, **kwargs):
             mask |= ~np.isfinite(err)
         if 'DQ' in hdul and hdul['DQ'].data is not None:
             dq = np.asarray(hdul['DQ'].data).astype(np.uint32)
-            mask |= (dq & DETECT_DQ_BITS) != 0
+            mask |= (dq & dq_bits) != 0
     return detect_sources(sci, err, mask=mask, **kwargs)

@@ -62,9 +62,11 @@ def export_catalogs(store: LocalStore, output_dir: Path) -> Tuple[int, int]:
     spectra_rows = []
     for spec in spectra:
         row = {col: spec.get(col) for col in SPECTRA_EXPORT_COLUMNS}
-        if not row.get("local_path"):
+        # A spectrum whose file row the mirror lacks (fits_path NULL from the
+        # LEFT JOIN) exports with no path rather than failing the whole export.
+        if not row.get("local_path") and spec.get("fits_path"):
             obs = spec.get("observation") or ""
-            filename = Path(spec.get("fits_path", "")).name
+            filename = Path(spec["fits_path"]).name
             row["local_path"] = f"{obs}/{filename}" if obs else filename
         spectra_rows.append(row)
 

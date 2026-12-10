@@ -34,7 +34,6 @@ examples.
             naxis = [41800, 32000]
 
     [myfield.align]               # a per-field step override
-        enabled = true
         refcat  = "myfield_f444w_plus_lsdr10_refcat.ecsv"
 ```
 

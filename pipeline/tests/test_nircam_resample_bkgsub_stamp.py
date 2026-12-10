@@ -112,6 +112,7 @@ def _run(tmp_path, monkeypatch, step_config=None, **step_kwargs):
     field = types.SimpleNamespace(
         name='cosmos',
         tiles={'T1': None},
+        tile_pixel_scale=lambda tile: None,
         filter_dir=lambda f, work=False: str(tmp_path),
         get_tile_corners=lambda t: [(0, 0), (0, 1), (1, 1), (1, 0)],
     )

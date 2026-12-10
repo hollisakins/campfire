@@ -498,9 +498,9 @@ _NIRCAM_STEP_ENABLED_DEFAULT = HASHED_STEPS['nircam'].enabled_default
 # hashed step's section counts. Adding a key here stops a change to it from
 # reprocessing exposures; leaving a cosmetic key out makes a change to it
 # reprocess them. tests/test_nircam_config_hash.py pins the classification.
-# ``in_memory`` ([<instrument>.outlier]) only chooses where the median's
-# intermediate arrays are held.
-_NON_PIXEL_KEYS = frozenset({'plot', 'in_memory'})
+# ``in_memory`` and ``scratch_dir`` ([<instrument>.outlier]) only choose
+# where the median's intermediate arrays are held.
+_NON_PIXEL_KEYS = frozenset({'plot', 'in_memory', 'scratch_dir'})
 _NIRCAM_NON_PIXEL_KEYS = _NON_PIXEL_KEYS
 
 
@@ -535,6 +535,18 @@ def config_digest(value, length=12):
     """Short sha256 hex digest of *value*'s canonical JSON."""
     import hashlib
     return hashlib.sha256(canonical_json(value).encode()).hexdigest()[:length]
+
+
+def align_enabled(config, field):
+    """Whether *field* is aligned by the ``align`` phase.
+
+    A NIRCam field always is: ``align`` is its only alignment method. MIRI and
+    Roman fields still switch it with ``enabled`` in their own align table.
+    """
+    if getattr(field, 'instrument', 'nircam') == 'nircam':
+        return True
+    return bool(get_nircam_step_config('align', config, field).get(
+        'enabled', False))
 
 
 def step_enabled(step_name, config, field):

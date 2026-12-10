@@ -198,9 +198,12 @@ def median_filter(img, footprint, threads=1):
 
 def dilate(mask, radius, threads=1):
     """``distance_transform_edt(~mask) <= radius`` for a 2-D boolean ``mask``
-    holding at least one True pixel."""
-    if threads <= 1:
-        return distance_transform_edt(~mask) <= radius
+    holding at least one True pixel.
+
+    Always in row bands with a halo of the radius (identical: every mask pixel
+    within ``radius`` of a band's row is in its window), also on one thread:
+    a full-frame transform holds float64 distances and integer indices of the
+    whole image."""
     h = int(math.floor(radius)) + 1
     ny = mask.shape[0]
     out = np.zeros(mask.shape, dtype=bool)
@@ -214,7 +217,7 @@ def dilate(mask, radius, threads=1):
         out[y0:y1] = (distance_transform_edt(~win) <= radius)[
             y0 - w0:y1 - w0]
 
-    _run(band, _bands(ny, threads, h), threads)
+    _run(band, _bands(ny, max(threads, 8), h), threads)
     return out
 
 
@@ -289,7 +292,9 @@ def _as_float64(data, threads):
 
 
 def _fast_ok(data, threads):
-    return (threads > 1 and isinstance(data, np.ndarray)
+    # The chunked path matches astropy bit for bit and holds fewer full-size
+    # temporaries, so it is taken on one thread too.
+    return (isinstance(data, np.ndarray)
             and not isinstance(data, np.ma.MaskedArray)
             and data.ndim == 1 and data.size >= 4 * _SAMPLE)
 

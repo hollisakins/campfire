@@ -218,6 +218,36 @@ class TestDownloadEndpoint:
         assert seen == {"url": url, "params": {key: uri}}
 
 
+def test_download_one_refuses_a_truncated_stream(monkeypatch, tmp_path):
+    """A stream that ends short of the listed size, with no error, is a
+    failure, and leaves no file behind."""
+    from campfire_pipeline.common import query
+
+    class Streamed:
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size=None):
+            yield b"data"
+
+    monkeypatch.setattr(query.requests, "get", lambda *a, **k: Streamed())
+
+    class Bar:
+        def update(self, n):
+            pass
+
+    out = tmp_path / "f_cal.asdf"
+    info = {"filename": out.name, "uri": "a/f_cal.asdf", "size": 10,
+            "_path": out}
+    status, _, err = query._download_one(info, None, Bar(),
+                                         query.threading.Lock())
+    assert status == "error" and "truncated: got 4 of 10 bytes" in err
+    assert not out.exists() and not out.with_suffix(".tmp").exists()
+    info["size"] = 4
+    assert query._download_one(info, None, Bar(),
+                               query.threading.Lock())[0] == "downloaded"
+
+
 class TestDownloadBackendRouting:
     def test_target_falls_back_to_search(self, monkeypatch, tmp_path):
         seen = []

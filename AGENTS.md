@@ -57,6 +57,8 @@ Programs carry access control: proprietary programs are visible only to their me
 
 **Real data is not a test fixture.** Machines running agents often hold the production data tree (under `$CAMPFIRE_ROOT`). Run tests and experiments with `CAMPFIRE_ROOT` pointed at a scratch directory. A test that misses a patch can otherwise write into the real tree. 
 
+**Tests are fast.** A test never waits on the clock or the network: patch sleeps, timeouts and retry waits. Synthetic data is no larger than the code under test needs. Check a new test's time with `--durations` before pushing; in `pipeline/`, one that still takes more than ~5 s is marked `slow` (see `pipeline/AGENTS.md`).
+
 **Secrets are never committed.** They live in the VM's `ops/.env` / `ops/web.env`, 1Password, or gitignored config (`web/.env.local`, `$CAMPFIRE_ROOT/config/deploy.toml`). Never print them.
 
 **Single sources of truth, with generated mirrors.** Edit the source, regenerate the mirror, and commit both. CI fails on drift.
@@ -89,6 +91,7 @@ Never edit an applied migration, a published ETC model file, or a generated mirr
 
 - **The code is the documentation of current behavior.** Rationale lives in module docstrings and comments next to the code it explains; invariants live in tests (`supabase/tests/check_*.sql`, `python/tests/`).
 - **Permanent docs live with their component:** each directory's `README.md` (usage) and `AGENTS.md` (rules), plus a few contracts read by people outside the code: `python/dr-format-v1.md` (data-release format), `supabase/reader-role.md` (public SQL access), `web/design-system.md` (visual language), `ops/README.md` (production runbook). User-facing docs for the portal are in `web/lib/docs/content/`.
+- **Config comments are not documentation.** A comment on a setting in a config file (`pipeline/campfire_pipeline/data/config_default.toml`, `fields.toml`, ...) says what the setting does, in a line. How the feature works, why it was built and how it was tuned belong in the module's docstring, never around the setting.
 - **`docs/` is temporary.** It holds design docs and plans for work in progress, and nothing in it is a source of truth. A design doc may be out of date the day its work merges: never cite it as current behavior, and don't link to it from code. When the work lands, move whatever rationale is still needed into docstrings, comments or the component's `AGENTS.md`, then delete the doc (git history keeps it).
 
 ## Maintaining these files

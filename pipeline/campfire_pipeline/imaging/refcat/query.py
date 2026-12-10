@@ -6,7 +6,7 @@ returns an astropy ``Table`` with the standard refcat columns
 (``RA``, ``DEC``, ``mag``, ``mag_err``).
 
 Backends:
-    gaia      Gaia DR3 via astroquery.gaia. Defaults to filtering for
+    gaia      Gaia DR4 via astroquery.gaia. Defaults to filtering for
               point sources with finite magnitude errors.
     ls_dr10   DESI Legacy Surveys DR10 ``tractor`` table via the NOIRLab
               Astro Data Lab TAP service (``ls_dr10.tractor``), or with
@@ -60,12 +60,19 @@ def query(backend, center, radius_deg, **kwargs):
 
 
 # ---------------------------------------------------------------------------
-# Gaia DR3
+# Gaia DR4
 # ---------------------------------------------------------------------------
+
+# DR4 over DR3: proper motions about three times more precise at G 18-20
+# (median error 0.17 against 0.51 mas/yr) and more stars with one, which
+# matters once the epoch gap is ten years (Roman).
+GAIA_TABLE = "gaiadr4.gaia_source"
+
 
 def query_gaia(center, radius_deg, *, mag_band="G", mag_max=None,
                row_limit=-1):
-    """Gaia DR3 cone search via astroquery.
+    """Gaia DR4 cone search via astroquery (``gaiadr4.gaia_source``,
+    positions at epoch 2017.5).
 
     Parameters
     ----------
@@ -103,7 +110,7 @@ def query_gaia(center, radius_deg, *, mag_band="G", mag_max=None,
         SELECT source_id, ra, dec, ref_epoch, pmra, pmdec, parallax,
                pmra_error, pmdec_error,
                {mag_col}, {flux_col}, {flux_err_col}
-        FROM gaiadr3.gaia_source
+        FROM {GAIA_TABLE}
         WHERE 1 = CONTAINS(
             POINT('ICRS', ra, dec),
             CIRCLE('ICRS', {ra:.6f}, {dec:.6f}, {radius_deg:g}))

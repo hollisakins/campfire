@@ -444,6 +444,7 @@ def workspace(tmp_path, monkeypatch):
     return _Obs('obs1', ws, ref), ref, z
 
 
+@pytest.mark.slow
 def test_stage_writes_reads_and_skips(workspace, monkeypatch):
     monkeypatch.setattr('campfire_pipeline.common.version._resolved_version', lambda: '9.9.9')
     from campfire_pipeline.nirspec.linefit_stage import (
