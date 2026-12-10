@@ -138,9 +138,11 @@ def test_the_roman_table_is_romans_own_steps_on_its_own_chain(config, field):
     assert table.process == {'ingest': 'CFP_ING', 'bkg': 'CFP_BKG'}
     assert table.combine == {'outlier': 'CFP_OUT'}
     assert table.enabled_default == {}
-    # the process table is the process chain without the preview
+    # the process table is the process chain without the preview and detect
+    # (its settings are fingerprinted: a change detects again, not ingests)
     assert list(table.process) == [
-        name for name, _ in roman_orchestrate.PROCESS_STEPS if name != 'preview']
+        name for name, _ in roman_orchestrate.PROCESS_STEPS
+        if name not in ('preview', 'detect')]
     # every hashed key is a key of Roman's chain, and has a [romanwfi.<step>] table
     assert set(table.steps.values()) <= set(cfp.ROMANWFI.keys)
     assert set(table.steps) <= set(config['romanwfi'])

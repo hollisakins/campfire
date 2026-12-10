@@ -233,18 +233,27 @@ cfpipe romanwfi bkg     --field <field> --overwrite
 cfpipe romanwfi status  --field <field>
 ```
 
-`process` is `ingest -> bkg -> preview`. `ingest` writes one FITS file per
-detector under `products/romanwfi/<field>/<filter>/`, in MJy/sr, with the
-Level 2 WCS; the ASDF file under `raw/` is only read, and `romancal` is not
-needed. `bkg` removes the readout pattern (a level per amplifier, per column
-and per row), the sky, and puts the variances in the form the combine weights
-by. It works on full detectors in double precision: allow about 4 GB per
-process.
+`process` is `ingest -> bkg -> detect -> preview`. `ingest` writes one FITS
+file per detector under `products/romanwfi/exposures/<PID>/<filter>/`, shared
+by every field whose Level 2 files include it, in MJy/sr, with the Level 2
+WCS; the ASDF file under `raw/` is only read, and `romancal` is not needed.
+`bkg` removes the readout pattern (a level per amplifier, per column and per
+row), the sky, and puts the variances in the form the combine weights by. It
+works on full detectors in double precision: allow about 4 GB per process. It
+also detects the sources (`[romanwfi.detect]`) and stores them with the
+exposure; `detect` runs on its own only when those settings change. Process
+steps are shared, so a field cannot override them.
 
 A Level 2 file is already tied to Gaia, so `align` is off unless the field
-turns it on and names a catalog in `[<field>.romanwfi.align]`. `combine` is
-NIRCam's (masks, outlier flags, drizzle, mosaic background); mosaics are
-`mosaic_romanwfi_<filter>_<field>_55mas_<tile>`.
+turns it on and names a catalog in `[<field>.romanwfi.align]`. Align is the
+field's tie of its own exposures, from the Level 2 WCS: a linear map per visit
+and a shift per detector, against the catalog's stars and the sources the
+exposures share. The maps are written to
+`reference/nircam/<field>/astrom_cats/tie/<field>_<filter>_tie_maps.ecsv`,
+never to the exposures, and the combine applies them. `combine` is NIRCam's
+(masks, outlier flags, drizzle, mosaic background); mosaics are
+`mosaic_romanwfi_<filter>_<field>_55mas_<tile>` under
+`products/romanwfi/<field>/<filter>/`.
 
 Files already on disk go under `raw/romanwfi/{PID}/{filter}/` with their
 Level 2 names, the program number without leading zeros.

@@ -292,9 +292,9 @@ def test_step_config_routing(fields_file):
     assert o['scope'] == 'filter'                    # the Roman default
     a = get_nircam_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
-    assert a['dva_repivot'] is False                 # [romanwfi.align]
-    assert a['psf_fwhm_by_filter']['f158'] == 1.6
-    assert 'tie_visits' in a                         # inherited from NIRCam's
+    assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
+    d = get_nircam_step_config('detect', cfg, f)
+    assert d['minarea'] == 5 and d['fwhm_by_filter']['f158'] == 1.6
     r = get_nircam_step_config('resample', cfg, f)
     assert r['pixel_scale'] == '55mas'
     assert 'romanwfi' in r['mosaic_name']
@@ -311,7 +311,7 @@ def test_align_is_off_unless_the_field_enables_it(fields_file):
 
 def test_keyset_order_and_stamp(tmp_path):
     keys = cfp.ROMANWFI.keys
-    assert keys[:3] == ['CFP_ING', 'CFP_BKG', 'CFP_PREV']
+    assert keys[:4] == ['CFP_ING', 'CFP_BKG', 'CFP_SRC', 'CFP_PREV']
     assert keys.index('CFP_ALGN') < keys.index('CFP_OUT')
     assert set(keys) <= set(cfp.ROMANWFI.comments)
     card = cfp.format(keyset=cfp.ROMANWFI, CFP_ING='photmjsr=0.82')['CFP_ING']
@@ -751,6 +751,38 @@ def test_bkg_step_writes_the_background_limited_variance(tmp_path):
     bkg.bkg_step(path, f, _bkg_config())
     assert os.path.getmtime(path) == before
 
+
+
+def test_bkg_detects_the_sources_in_the_same_write(tmp_path):
+    from campfire_pipeline.roman.steps import detect
+    n = 512
+    frame, row, column, pedestal, sources = _pattern_frame(n=n)
+    wcs = tan_gwcs(shape=(n, n))
+    path = write_exposure(tmp_path, 1, 'wfi12', frame, sigma=0.02, wcs=wcs)
+    with fits.open(path, mode='update') as hdul:
+        hdul[0].header['FILTER'] = 'F087'
+    f = type('F', (), {'name': 'deep'})()
+    cfg = load_config()['romanwfi']['detect']
+    bkg.bkg_step(path, f, _bkg_config(), detect_config=cfg)
+    with fits.open(path) as hdul:
+        hdr, cat = hdul[0].header, hdul['ALGNCAT'].data
+    assert cfp.step_value(hdr, 'CFP_SRC', keyset=cfp.ROMANWFI)
+    assert hdr['SRCFP'] == detect.fingerprint(detect.settings(cfg, 'f087'))
+    assert len(cat) > 0
+    # sky positions under the exposure's own WCS
+    ra, dec = wcs(cat['x'], cat['y'])
+    np.testing.assert_allclose(cat['ra'], ra, atol=1e-9)
+    np.testing.assert_allclose(cat['dec'], dec, atol=1e-9)
+    assert detect.current(hdr, cfg)
+    assert not detect.current(hdr, dict(cfg, minarea=9))
+    # other settings: detect on its own, on the same pixels
+    with fits.open(path) as hdul:
+        sci = hdul['SCI'].data.copy()
+    detect.detect_step(path, f, dict(cfg, minarea=9))
+    with fits.open(path) as hdul:
+        assert detect.current(hdul[0].header, dict(cfg, minarea=9))
+        np.testing.assert_array_equal(hdul['SCI'].data, sci)
+        assert cfp.has_step(path, 'CFP_BKG', keyset=cfp.ROMANWFI)
 
 # --- ingest -------------------------------------------------------------------
 

@@ -2,15 +2,18 @@
 
 Three phases, as for NIRCam and MIRI:
 
-* **process** (here): ``ingest -> bkg -> preview``. ``ingest`` turns each
-  Level 2 file under ``raw/romanwfi/`` into a canonical per-detector FITS
-  file; the other two mutate it in place.
-* **align** and **combine**: NIRCam's own (``nircam.orchestrate.run_align`` /
-  ``run_combine``), which only need a field and its config and read
-  ``[romanwfi.<step>]`` because the config getter follows
-  ``field.instrument``. They open a Roman file through the exposure adapter
-  (``imaging/exposure.py``). ``spike_mask`` and ``bad_pixel`` are NIRCam's
-  and stay off.
+* **process** (here): ``ingest -> bkg -> detect -> preview``. ``ingest``
+  turns each Level 2 file under ``raw/romanwfi/`` into a canonical
+  per-detector FITS file in the tree every field shares; the others mutate it
+  in place. ``bkg`` also detects the sources (``steps/detect.py``), so
+  ``detect`` only runs where the detection settings changed.
+* **align**: the field's own tie (``roman/tie.py``). Its result is kept with
+  the field and applied by its combine; no exposure is rewritten.
+* **combine**: NIRCam's (``nircam.orchestrate.run_combine``), which only
+  needs a field and its config and reads ``[romanwfi.<step>]`` because the
+  config getter follows ``field.instrument``. It opens a Roman file through
+  the exposure adapter (``imaging/exposure.py``). ``spike_mask`` and
+  ``bad_pixel`` are NIRCam's and stay off.
 
 Each hashed step (``config.HASHED_STEPS['romanwfi']``: ingest, bkg, outlier)
 stamps a hash of its config beside its card. The cards are written with
@@ -39,6 +42,7 @@ from campfire_pipeline.nircam.status import StepStatus
 PROCESS_STEPS = [
     ('ingest',  'CFP_ING'),
     ('bkg',     'CFP_BKG'),
+    ('detect',  'CFP_SRC'),
     ('preview', 'CFP_PREV'),
 ]
 COMBINE_STEPS = [
@@ -71,6 +75,9 @@ def _l2_roots(field, filt, tiles=None):
 # Primary cards of a canonical exposure that name its Level 2 file's version
 # (``roman/steps/ingest.py``), read by the status scan.
 L2_IDENTITY = ('L2FILE', 'L2DATE', 'L2SIZE')
+# Primary cards the status scan also reads: the identity of the Level 2 file
+# and the fingerprint of the detection settings (``steps/detect.py``).
+_STATUS_CARDS = L2_IDENTITY + ('SRCFP',)
 
 
 def _activate(field, config, filters, status, overwrite=False, tiles=None):
@@ -148,12 +155,12 @@ def _scan_status(field, filters, overwrite=False):
     """``StepStatus`` over the field's canonical exposures, on Roman's chain
     (see ``nircam.orchestrate._scan_status`` for the overwrite rule)."""
     if overwrite:
-        return StepStatus(keys=cfp.ROMANWFI.keys, cards=L2_IDENTITY)
+        return StepStatus(keys=cfp.ROMANWFI.keys, cards=_STATUS_CARDS)
     paths = []
     for filt in filters:
         paths.extend(field.get_exposure_files(filt))
     log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
-    return StepStatus.scan(paths, keys=cfp.ROMANWFI.keys, cards=L2_IDENTITY)
+    return StepStatus.scan(paths, keys=cfp.ROMANWFI.keys, cards=_STATUS_CARDS)
 
 
 def _run_ingest(field, config, filtname, n_processes, overwrite, status,
@@ -196,15 +203,49 @@ def _run_per_exposure(step_name, field, config, filtname, n_processes,
     module, func = _PER_EXPOSURE[step_name]
     fn = getattr(importlib.import_module(module), func)
     cfg = get_step_config(step_name, config, field)
+    extra = {}
+    if step_name == 'bkg':
+        # the sources are detected on the pixels bkg has just made
+        extra['detect_config'] = get_step_config('detect', config, field)
     log(f"{step_name}: dispatching {len(pending)} exposures for {filtname}")
     dispatch(fn, sorted(pending), n_processes=n_processes, field=field,
-             step_config=cfg, overwrite=overwrite, status=status)
+             step_config=cfg, overwrite=overwrite, status=status, **extra)
     status.mark_all(pending, key)
+    if step_name == 'bkg':
+        from campfire_pipeline.roman.steps import detect as _detect
+        fp = _detect.fingerprint(_detect.settings(extra['detect_config'],
+                                                  filtname))
+        status.mark_all(pending, 'CFP_SRC')
+        for path in pending:
+            status.set_card(path, _detect.FINGERPRINT_CARD, fp)
+
+
+def _run_detect(field, config, filtname, n_processes, overwrite, status,
+                tiles=None):
+    """Detect again where the stored detections are missing or were made
+    with other settings (``bkg`` makes them otherwise)."""
+    from campfire_pipeline.roman.steps import detect as _detect
+    exposures = field.get_exposure_files(filtname, tiles=tiles)
+    cfg = get_step_config('detect', config, field)
+    fp = _detect.fingerprint(_detect.settings(cfg, filtname))
+    pending = [p for p in exposures if status.has(p, 'CFP_BKG') and (
+        overwrite or not status.has(p, 'CFP_SRC')
+        or status.card(p, _detect.FINGERPRINT_CARD) != fp)]
+    if not pending:
+        return
+    log(f"detect: {len(pending)} exposure(s) of {filtname} have no detections "
+        f"made with the current [romanwfi.detect]; detecting")
+    dispatch(_detect.detect_step, sorted(pending), n_processes=n_processes,
+             field=field, step_config=cfg, overwrite=True, status=status)
+    status.mark_all(pending, 'CFP_SRC')
+    for path in pending:
+        status.set_card(path, _detect.FINGERPRINT_CARD, fp)
 
 
 _RUNNERS = {
     'ingest':  _run_ingest,
     'bkg':     functools.partial(_run_per_exposure, 'bkg'),
+    'detect':  _run_detect,
     'preview': functools.partial(_run_per_exposure, 'preview'),
 }
 
@@ -231,17 +272,17 @@ def align_enabled(field, config):
 
 def run_align(field, config, filters=None, n_processes=1, overwrite=False,
               **kwargs):
-    """NIRCam's align phase on the field's Roman exposures, when
-    ``[<field>.romanwfi.align]`` is enabled; otherwise a note that the
-    Level 2 WCS is kept."""
+    """The field's tie (``roman/tie.py``), when ``[<field>.romanwfi.align]``
+    is enabled; otherwise a note that the Level 2 WCS is kept."""
     filters = list(filters) if filters else list(field.filters)
     if not align_enabled(field, config):
         log(f"align: not enabled for field '{field.name}' "
             f"([{field.name}.romanwfi.align].enabled); the Level 2 WCS is "
             f"used as delivered")
         return
-    _nircam.run_align(field, config, filters=filters, n_processes=n_processes,
-                      overwrite=overwrite, **kwargs)
+    from campfire_pipeline.roman import tie
+    tie.run_align(field, config, filters, n_processes=n_processes,
+                  overwrite=overwrite)
 
 
 def run_combine(field, config, filters=None, **kwargs):

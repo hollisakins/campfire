@@ -899,32 +899,23 @@
 
 [romanwfi.apply_mask]
 
-[romanwfi.align]
-    # Keys not set here are [nircam.align]'s: the align phase is NIRCam's.
-    #
-    # Off by default. A Level 2 file carries the WCS romancal's tweakreg tied
-    # to Gaia, and the combine uses it as delivered. A field turns the phase
-    # on, and names its catalog, in [<field>.romanwfi.align] (absolute /
-    # reference, files in the field's astrometric-catalog directory, as for
-    # NIRCam).
-    enabled = false
-    # The differential velocity aberration re-pivot rewrites a JWST WCS; the
-    # WFI's WCS applies one aberration scale about the focal plane's centre.
-    dva_repivot = false
-    # Detection. The PSF is undersampled (FWHM 0.6-1.5 detector pixels), so a
-    # star at the limit covers a handful of pixels.
+[romanwfi.detect]
+    # Sources detected on each exposure once, for every field (inside bkg;
+    # roman/steps/detect.py): what a field's tie works from. A process step,
+    # so a field cannot override it.
+    snr_thresh = 3.0
+    # The PSF is undersampled (FWHM 0.6-1.5 detector pixels), so a star at
+    # the limit covers a handful of pixels.
     minarea = 5
-    # One exposure is up to eighteen detectors read at once; they are fitted
-    # as one body, then each with enough sources on its own.
-    pool_modules = true
-    # Each exposure is fitted to the catalog on its own. An exposure is a
-    # pointing of its own with thousands of sources over its detectors; tying
-    # the exposures of a visit by shifts first ("visit") assumes they differ
-    # by a shift, and left 6 mas on a test with a different roll per exposure.
-    pool = "exposure"
+    deblend_nthresh = 32
+    deblend_cont = 0.001
+    snr_min = 10.0
+    centroid_sigma = 1.5
+    edge = 8
+    fwhm = 1.5
 
-    # Detection FWHM in detector pixels (0.11"): the PSF and the pixel.
-    [romanwfi.align.psf_fwhm_by_filter]
+    # Kernel FWHM in detector pixels (0.11"): the PSF and the pixel.
+    [romanwfi.detect.fwhm_by_filter]
         f062 = 1.2
         f087 = 1.2
         f106 = 1.3
@@ -934,10 +925,23 @@
         f184 = 1.7
         f213 = 1.9
 
+[romanwfi.align]
+    # Off by default. A Level 2 file carries the WCS romancal's tweakreg tied
+    # to Gaia, and the combine uses it as delivered. A field turns the phase
+    # on, and names its catalog, in [<field>.romanwfi.align] (absolute /
+    # reference, files in the field's astrometric-catalog directory, as for
+    # NIRCam).
+    #
+    # The phase is the field's tie of its exposures (roman/tie.py), from the
+    # Level 2 WCS: nothing is fitted to the catalog per exposure, and the
+    # result is kept with the field. Only `enabled`, the catalog keys and
+    # [romanwfi.align.tie] apply; keys not set here are [nircam.align]'s.
+    enabled = false
+
     [romanwfi.align.tie]
-        # A shift per detector on top of the visit's map is NIRCam's
-        # short-wavelength mode.
-        detector_shift = "none"
+        # A linear map per visit and a shift of its own per detector: where
+        # the eighteen detectors sit against each other is not taken as known.
+        detector_shift = "all"
 
 [romanwfi.outlier]
     # The chip pass (imaging/outlier.py). snr and scale are the two-pass

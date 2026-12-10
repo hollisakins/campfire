@@ -42,7 +42,8 @@ queried here: ``cfpipe download --field`` brings the files up to date.
 :class:`RomanField` is the NIRCam :class:`~campfire_pipeline.nircam.field.Field`
 reading that sub-table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
-directory, so the instruments of a field share one.
+directory, so the instruments of a field share one; its tie is kept there too
+(``roman/tie.py``), never on the shared exposures.
 """
 
 import os
@@ -60,10 +61,11 @@ from campfire_pipeline.roman.constants import INSTRUMENT
 _CANONICAL_RE = re.compile(r'^r\d{19}_\d{4}_wfi\d{2}\.fits$')
 
 # Steps that write the shared canonical exposure (roman/orchestrate.py).
-PROCESS_STEPS = frozenset({'ingest', 'bkg', 'preview'})
+PROCESS_STEPS = frozenset({'ingest', 'bkg', 'detect', 'preview'})
 
 KNOWN_STEPS = frozenset({
-    'ingest', 'bkg', 'preview', 'align', 'apply_mask', 'outlier', 'resample',
+    'ingest', 'bkg', 'detect', 'preview', 'align', 'apply_mask', 'outlier',
+    'resample',
 })
 
 
@@ -266,6 +268,56 @@ class RomanField(Field):
             else:
                 self._areas = []
         return self._areas or None
+
+    # alignment: the field's tie, kept with the field (roman/tie.py) --------
+    def tie_maps(self, filter_name):
+        """``{exposure basename: map}``: the WCS corrections the field's last
+        tie gave its exposures of *filter_name*."""
+        from campfire_pipeline.roman import tie
+        path = tie.maps_path(self, filter_name)
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except FileNotFoundError:
+            return {}
+        memo = self.__dict__.setdefault('_tie_memo', {})
+        if memo.get(filter_name, (None,))[0] != stamp:
+            memo[filter_name] = (stamp, tie.read_maps(self, filter_name))
+        return memo[filter_name][1]
+
+    def has_alignment(self, path, header):
+        filt = str(header.get('FILTER', '') or '').lower()
+        return os.path.basename(path) in self.tie_maps(filt)
+
+    def prepare_flags(self, filter_name, status=None, overwrite=False,
+                      exclude_not_aligned=False, fuse_spike=False,
+                      wcs_maps=None, **kwargs):
+        """NIRCam's gate into the combine. When the field aligns, each
+        exposure's flag file carries its map from the field's tie, which the
+        combine applies in memory; with *exclude_not_aligned* an exposure the
+        tie did not reach is left out."""
+        if wcs_maps is None:
+            aligned = exclude_not_aligned or bool(
+                (self.step_overrides.get('align') or {}).get('enabled'))
+            wcs_maps = self.tie_maps(filter_name) if aligned else {}
+        self._combine_maps = wcs_maps
+        return super().prepare_flags(
+            filter_name, status=status, overwrite=overwrite,
+            exclude_not_aligned=exclude_not_aligned, fuse_spike=fuse_spike,
+            wcs_maps=wcs_maps, **kwargs)
+
+    def _quarantine_not_aligned(self, canon, work_dir):
+        from campfire_pipeline.common.io import log
+        from campfire_pipeline.imaging import flags as _flags
+        maps = getattr(self, '_combine_maps', None) or {}
+        kept = [p for p in canon if os.path.basename(p) in maps]
+        left = [p for p in canon if os.path.basename(p) not in maps]
+        for p in left:
+            _flags.remove(work_dir, p)
+        if left:
+            log(f"combine: {len(left)} exposure(s) are not in the field's tie "
+                f"and are left out of the mosaic. Run `cfpipe romanwfi align "
+                f"--field {self.name}`, or `combine --include-unaligned`.")
+        return kept
 
     def _tile_area(self, tile_name):
         """A tile as ``download.resolve_target`` gives an area."""

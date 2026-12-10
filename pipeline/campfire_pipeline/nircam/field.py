@@ -988,6 +988,12 @@ class Field:
             status.load_flags(canon, work_dir)
         return sorted(canon)
 
+    def has_alignment(self, path, header):
+        """Whether the exposure *path* (primary header *header*) carries a
+        completed alignment: a real ``CFP_ALGN`` solution."""
+        from campfire_pipeline.common import cfp
+        return cfp.step_value(header, 'CFP_ALGN') not in (None, cfp.NOT_ALIGNED)
+
     def _quarantine_not_aligned(self, canon, work_dir):
         """Drop exposures without a completed alignment from the combine input.
 
