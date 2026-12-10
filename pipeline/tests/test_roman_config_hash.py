@@ -315,3 +315,85 @@ def test_ingest_stamps_its_hash_and_a_changed_config_ingests_again(config, field
     with fits.open(canonical) as hdul:
         assert 'CFP_BKG' not in hdul[0].header and 'CFH_BKG' not in hdul[0].header
         assert hdul[0].header['CFH_ING'] == expected['CFP_ING']
+
+
+# --- the Level 2 identity ----------------------------------------------------
+
+def _ingest_once(field, config):
+    cfp.set_config_hashes(None)
+    field._l2_rows = None                  # a new run reads the disk again
+    status = roman_orchestrate._scan_status(field, ['f087'])
+    roman_orchestrate._activate(field, config, ['f087'], status)
+    roman_orchestrate._run_ingest(field, config, 'f087', 1, False, status)
+    return status
+
+
+def test_a_replaced_level2_file_is_ingested_again(config, field, caplog):
+    """MAST reprocessed the file and the download replaced it: the canonical
+    no longer matches its identity and is made again, the rest following."""
+    pytest.importorskip('asdf')
+    from test_roman import _write_level2 as write_level2_tree
+
+    from campfire_pipeline.roman import disk_index
+
+    # where a user put it, not where the downloader would
+    raw = os.path.join(field.raw_root, 'merged')
+    os.makedirs(raw)
+    l2 = os.path.join(raw, f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    write_level2_tree(l2, file_date='2026-12-01T10:00:00')
+    canonical = _canonical(field, rx.canonical_name(l2).removesuffix('.fits'))
+    _ingest_once(field, config)
+    with fits.open(canonical) as hdul:      # in f087/, not merged/
+        h = hdul[0].header
+        assert h['L2FILE'] == os.path.basename(l2)
+        assert h['L2DATE'] == '2026-12-01T10:00:00'
+        assert h['L2SIZE'] == os.path.getsize(l2)
+    row = disk_index.read_file(l2)
+    assert (h['L2DATE'], h['L2SIZE']) == (row['file_date'], row['size'])
+
+    # unchanged: kept
+    with fits.open(canonical, mode='update') as hdul:
+        hdul[0].header['CFP_BKG'] = 'done'
+    mtime = os.path.getmtime(canonical)
+    _ingest_once(field, config)
+    assert os.path.getmtime(canonical) == mtime
+
+    # replaced by a newer version: ingested again, bkg's card gone with it
+    write_level2_tree(l2, file_date='2026-12-08T10:00:00')
+    status = _ingest_once(field, config)
+    with fits.open(canonical) as hdul:
+        assert hdul[0].header['L2DATE'] == '2026-12-08T10:00:00'
+        assert 'CFP_BKG' not in hdul[0].header
+    assert not status.has(canonical, 'CFP_BKG')
+
+
+def test_identity_unknown_or_level2_gone_is_left(config, field, monkeypatch):
+    from test_roman import _fake_l2_reader
+    _fake_l2_reader(monkeypatch)
+    expected = step_config_hashes(config, field)
+    hashes = _process_hashes(expected)
+    # ingested before the identity cards existed
+    old = _write_exposure(_canonical(field), hashes=hashes,
+                          cards={'L2FILE': _L2})
+    _write_level2(field)
+    # its Level 2 file is gone from disk
+    gone_l2 = f'{VISIT}_0003_wfi12_f087_cal.asdf'
+    gone = _write_exposure(
+        _canonical(field, rx.canonical_name(gone_l2).removesuffix('.fits')),
+        hashes=hashes, cards={'L2FILE': gone_l2, 'L2DATE': '2026-01-01T00:00:00',
+                              'L2SIZE': 1})
+    # current, and changed (the fake reader dates every file 2026-12-01)
+    cur_l2 = f'{VISIT}_0004_wfi12_f087_cal.asdf'
+    new_l2 = f'{VISIT}_0005_wfi12_f087_cal.asdf'
+    paths = {}
+    for name, date in ((cur_l2, '2026-12-01T00:00:00'),
+                       (new_l2, '2026-11-01T00:00:00')):
+        _write_level2(field, name=name)
+        paths[name] = _write_exposure(
+            _canonical(field, rx.canonical_name(name).removesuffix('.fits')),
+            hashes=hashes, cards={'L2FILE': name, 'L2DATE': date, 'L2SIZE': 0})
+    status = roman_orchestrate._scan_status(field, ['f087'])
+    assert roman_orchestrate._reingest_changed(field, ['f087'], status) == 1
+    assert not status.has(paths[new_l2], 'CFP_ING')
+    for p in (old, gone, paths[cur_l2]):
+        assert status.has(p, 'CFP_ING')

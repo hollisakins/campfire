@@ -744,7 +744,7 @@ def test_split_variance():
                               np.ones((4, 4), np.float16))
 
 
-def _write_level2(path, *, with_rnoise=False):
+def _write_level2(path, *, with_rnoise=False, file_date=None):
     """A Level 2 file as a plain ASDF tree (what ``asdf`` hands back without
     ``roman_datamodels``)."""
     import asdf
@@ -780,6 +780,8 @@ def _write_level2(path, *, with_rnoise=False):
         }}}
     if with_rnoise:
         tree['roman']['var_rnoise'] = np.full((n, n), 2e-4, np.float16)
+    if file_date is not None:
+        tree['roman']['meta']['file_date'] = Time(file_date, scale='utc')
     asdf.AsdfFile(tree).write_to(path)
     return data, err, vp
 

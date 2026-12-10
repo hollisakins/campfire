@@ -303,6 +303,17 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **A Roman exposure is ingested again when its Level 2 file changes.**
+  Ingest records the Level 2 file's `file_date` and size in the canonical
+  header (`L2DATE`, `L2SIZE`, beside `L2FILE`), and the process phase compares
+  them with the file on disk: when MAST reprocessed a file and the download
+  replaced it, the exposure is ingested again and every later step follows.
+  Exposures ingested before these cards existed are reported and left as
+  they are (`--overwrite` ingests them again); one whose Level 2 file is gone
+  from disk is kept. The cards are read by the status scan that already
+  opens every header. Ingest now takes the filter from the file name, so a
+  Level 2 file in a moved or merged directory lands in its filter's
+  directory.
 - **Roman files are found by name, a field's are chosen by globs and
   footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
   to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits
