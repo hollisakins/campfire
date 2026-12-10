@@ -303,6 +303,20 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **A Roman exposure is ingested again when its Level 2 file changes.**
+  Ingest records the Level 2 file's `file_date` and size in the canonical
+  header (`L2DATE`, `L2SIZE`, beside `L2FILE`), and the process phase compares
+  them with the file on disk: when MAST reprocessed a file and the download
+  replaced it, the exposure is ingested again and every later step follows.
+  Exposures ingested before these cards existed are reported and left as
+  they are (`--overwrite` ingests them again); one whose Level 2 file is gone
+  from disk is kept. The cards are read by the status scan that already
+  opens every header. Ingest now takes the filter from the file name, so a
+  Level 2 file in a moved or merged directory lands in its filter's
+  directory. `cfpipe download --field` says why a program has nothing in the
+  field: its search rows counted by the first test each fails (not science
+  imaging, by exposure type; other filters; outside the region; `files` or
+  `skip`).
 - **The Roman download retry wait is read when the retry runs**, not bound as
   a default argument, so a test that sets `RETRY_WAIT_S` takes effect. Downloads
   still wait 30 s before retrying; the two retry tests drop from 30 s to under

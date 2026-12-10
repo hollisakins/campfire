@@ -16,7 +16,9 @@ Each hashed step (``config.HASHED_STEPS['romanwfi']``: ingest, bkg, outlier)
 stamps a hash of its config beside its card. The cards are written with
 ``cfp.format`` under Roman's key set, so the hash rides along; the process
 phase makes an exposure again when a step's config changed, and the combine
-checks its inputs (see ``nircam/orchestrate.py``).
+checks its inputs (see ``nircam/orchestrate.py``). It also makes one again
+when its Level 2 file changed: ingest records the file's ``file_date`` and
+size (``L2DATE``, ``L2SIZE``), and a replaced file no longer matches them.
 
 A Level 2 file already carries a WCS, tied to Gaia when ``romancal``'s
 tweakreg ran, so the align phase is optional: it runs for a field whose
@@ -66,29 +68,85 @@ def _l2_roots(field, filt, tiles=None):
             for f in field.get_l2_files(filt)}
 
 
+# Primary cards of a canonical exposure that name its Level 2 file's version
+# (``roman/steps/ingest.py``), read by the status scan.
+L2_IDENTITY = ('L2FILE', 'L2DATE', 'L2SIZE')
+
+
 def _activate(field, config, filters, status, overwrite=False, tiles=None):
     """Stamp each hashed step's config hash beside its card (the table is
     ``config.HASHED_STEPS['romanwfi']``), and queue the exposures made under
-    another config: ``ingest`` makes them again from their Level 2 files, so
-    ``bkg`` never runs twice on the same pixels."""
+    another config, or from another version of their Level 2 file: ``ingest``
+    makes them again from their Level 2 files, so ``bkg`` never runs twice on
+    the same pixels."""
     expected = _nircam._activate_config_hashes(config, field)
     if not overwrite:
+        _reingest_changed(field, filters, status, tiles=tiles)
         _nircam._reprocess_mismatched(field, filters, status, expected,
                                       tiles=tiles, source_roots=_l2_roots,
                                       source='Level 2 files')
     return expected
 
 
+def l2_changed(status, path, row):
+    """Whether the canonical exposure *path* was made from another version of
+    its Level 2 file than *row* (its ``disk_index`` row): the ``file_date``
+    or the size differs. None when it can't be told: the canonical predates
+    the identity cards, or the Level 2 file is unreadable."""
+    from campfire_pipeline.roman.disk_index import UNREADABLE
+    date, size = status.card(path, 'L2DATE'), status.card(path, 'L2SIZE')
+    if date is None or size is None or row['exposure_type'] == UNREADABLE:
+        return None
+    return str(date) != str(row['file_date']) or int(size) != int(row['size'])
+
+
+def _reingest_changed(field, filters, status, tiles=None):
+    """Queue the canonical exposures whose Level 2 file changed since they
+    were made (:func:`l2_changed`; MAST reprocessed it and the download
+    replaced it): forgotten in the status cache, so ``ingest`` makes them
+    again and every later step follows. One whose Level 2 file is no longer
+    on disk, or no longer the field's, is left as it is. Returns how many
+    were queued."""
+    from campfire_pipeline.roman.disk_index import l2_name
+    index = field.l2_index()
+    n_changed = n_unknown = 0
+    for filt in filters:
+        # only files ingest will make again: a replaced file that left the
+        # field (its footprint moved) must not leave a canonical forgotten,
+        # or bkg would run again on its processed pixels
+        members = {l2_name(p) for p in field.get_l2_files(filt)}
+        for path in field.get_exposure_files(filt, tiles=tiles):
+            name = status.card(path, 'L2FILE')
+            row = index.get(l2_name(name)) if name else None
+            if row is None or row['name'] not in members:
+                continue
+            changed = l2_changed(status, path, row)
+            if changed:
+                status.forget(path)
+                n_changed += 1
+            elif changed is None:
+                n_unknown += 1
+    if n_changed:
+        log(f"process: {n_changed} exposure(s) were made from an older "
+            f"version of their Level 2 file; ingesting them again")
+    if n_unknown:
+        log(f"process: {n_unknown} exposure(s) do not record which version of "
+            f"their Level 2 file they were made from (ingested before "
+            f"L2DATE/L2SIZE, or the file is unreadable); left as they are "
+            f"(--overwrite ingests them again)")
+    return n_changed
+
+
 def _scan_status(field, filters, overwrite=False):
     """``StepStatus`` over the field's canonical exposures, on Roman's chain
     (see ``nircam.orchestrate._scan_status`` for the overwrite rule)."""
     if overwrite:
-        return StepStatus(keys=cfp.ROMANWFI.keys)
+        return StepStatus(keys=cfp.ROMANWFI.keys, cards=L2_IDENTITY)
     paths = []
     for filt in filters:
         paths.extend(field.get_exposure_files(filt))
     log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
-    return StepStatus.scan(paths, keys=cfp.ROMANWFI.keys)
+    return StepStatus.scan(paths, keys=cfp.ROMANWFI.keys, cards=L2_IDENTITY)
 
 
 def _run_ingest(field, config, filtname, n_processes, overwrite, status,
@@ -154,6 +212,7 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Roman WFI process phase: field={field.name}, "
         f"filters={filters} ===")
+    field.l2_index(processes=n_processes)
     _activate(field, config, filters, status, overwrite=overwrite, tiles=tiles)
     for filt in filters:
         log(f"--- Process: {filt} ---")

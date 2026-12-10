@@ -177,28 +177,39 @@ def touches(s_region, areas):
     return False
 
 
-def select_filesets(rows, filters=None, areas=None, skipped=None):
+def select_filesets(rows, filters=None, areas=None, skipped=None,
+                    rejected=None):
     """``{fileSetName: info}`` of the Level 2 science imaging detectors
     (``exposure_type`` WFI_IMAGE) among *rows*, in *filters* (all imaging
     filters when empty) and touching one of *areas* (``resolve_target``'s
     output; anywhere when empty). A dict passed as *skipped* counts the
-    Level 2 imaging-filter rows of other exposure types, by type."""
+    Level 2 imaging-filter rows of other exposure types, by type; one passed
+    as *rejected* counts every row left out, by reason (:func:`_reasons`)."""
     wanted = {f.lower() for f in filters} if filters else None
     out = {}
+
+    def reject(reason):
+        if rejected is not None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+
     for row in rows:
         name = str(row['fileSetName'])
         parts = parse_l2_name(name + '_cal.asdf')
         if parts is None or not _IMAGING_FILTER_RE.match(parts['filter']):
+            reject('not imaging (grism, prism or not Level 2)')
             continue
         exp_type = _str(row, 'exposure_type')
         if exp_type != IMAGING_EXPOSURE_TYPE:
+            key = exp_type or 'unknown'
             if skipped is not None:
-                key = exp_type or 'unknown'
                 skipped[key] = skipped.get(key, 0) + 1
+            reject(f'{key}, not science imaging')
             continue
         if wanted is not None and parts['filter'] not in wanted:
+            reject('in other filters')
             continue
         if areas and not touches(_str(row, 's_region'), areas):
+            reject('outside the region')
             continue
         out[name] = {
             'fileSetName': name,
@@ -465,14 +476,31 @@ def _matches(name, globs):
                for g in globs)
 
 
-def _field_filesets(field, rows, filters):
+def _field_filesets(field, rows, filters, rejected=None):
     """The file sets among search *rows* that the field would take: science
     imaging in *filters*, matching a `files` glob and no `skip` glob, and
-    touching the field's region."""
+    touching the field's region. *rejected* counts the rest by reason."""
     areas = [region_area(field.region)] if field.region else None
-    filesets = select_filesets(rows, filters, areas)
-    return {n: fs for n, fs in filesets.items()
-            if _matches(n, field.files) and not _matches(n, field.skip)}
+    filesets = select_filesets(rows, filters, areas, rejected=rejected)
+    out = {}
+    for n, fs in filesets.items():
+        if not _matches(n, field.files):
+            reason = 'not matching `files`'
+        elif _matches(n, field.skip):
+            reason = 'matching `skip`'
+        else:
+            out[n] = fs
+            continue
+        if rejected is not None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+    return out
+
+
+def _reasons(rejected):
+    """``'4230 WFI_WFSC, not science imaging; 360 in other filters'``,
+    largest first."""
+    return '; '.join(f'{n} {r}' for r, n in
+                     sorted(rejected.items(), key=lambda x: (-x[1], x[0])))
 
 
 def _admits(field, pid):
@@ -605,9 +633,11 @@ def download_roman_field(field, download_dir, *, filters=None, discover_new=Fals
         if rows is None:
             print(f'program {pid}: no search rows on MAST now')
             continue
-        filesets = _field_filesets(field, rows, filters)
+        rejected = {}
+        filesets = _field_filesets(field, rows, filters, rejected=rejected)
         if not filesets:
-            print(f'program {pid}: nothing in the field')
+            print(f'program {pid}: nothing in the field ({len(rows)} search '
+                  f'row(s): {_reasons(rejected)})')
             continue
         _fetch(filesets, index, download_dir, token=token, workers=workers,
                dry_run=dry_run, label=f'program {pid}: ', failed=failed)
