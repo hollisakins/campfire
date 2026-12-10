@@ -303,6 +303,10 @@ published to PyPI when that PR merges.
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **The Roman download retry wait is read when the retry runs**, not bound as
+  a default argument, so a test that sets `RETRY_WAIT_S` takes effect. Downloads
+  still wait 30 s before retrying; the two retry tests drop from 30 s to under
+  0.1 s each.
 - **Roman files are found by name, a field's are chosen by globs and
   footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
   to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits

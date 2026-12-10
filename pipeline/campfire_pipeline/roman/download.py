@@ -389,7 +389,7 @@ RETRY_WAIT_S = 30
 
 
 def _retry_failed(failed, download_dir, *, token=None, workers=4,
-                  wait_s=RETRY_WAIT_S):
+                  wait_s=None):
     """Try the files that failed once more, after the whole download, and
     print the ones that still fail. Returns how many still fail. A file
     that fails is never left in place of a whole one (``download_files``
@@ -400,6 +400,8 @@ def _retry_failed(failed, download_dir, *, token=None, workers=4,
     from campfire_pipeline.common.query import download_files
     if not failed:
         return 0
+    if wait_s is None:          # read at call time, so RETRY_WAIT_S can be patched
+        wait_s = RETRY_WAIT_S
     print(f'\nRetrying {len(failed)} failed file(s) in {wait_s} s...')
     time.sleep(wait_s)
     still = []
