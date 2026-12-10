@@ -213,7 +213,8 @@ def apply_masks_step(exposure_file, field, step_config, overwrite=False,
         log(f"WARNING: re-applying masks on {rootname}: {reason} "
             f"(CFP_MASK was {stamp!r})")
 
-    from jwst.datamodels import ImageModel
+    from campfire_pipeline.imaging.exposure import model_io
+    ImageModel, _ = model_io(exposure_file)
 
     current = reg_hash(reg_file)
     if current is None:

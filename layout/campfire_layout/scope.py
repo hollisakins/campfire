@@ -23,6 +23,7 @@ class Instrument(str, Enum):
     NIRSPEC = "nirspec"
     NIRCAM = "nircam"
     MIRI = "miri"
+    ROMANWFI = "romanwfi"
 
 
 class LifecycleClass(str, Enum):

@@ -70,18 +70,61 @@ def _patch(monkeypatch, client):
     monkeypatch.setattr(dcli, '_gate_admin', lambda config, **k: None)
 
 
+def _patch_publish(monkeypatch, client, state='ready'):
+    """`dr publish` runs the publish sequence (tests/test_dr_deposit.py holds
+    it); here it is its last step alone, the dr_publish RPC."""
+    import sys
+    client.tables['dr_releases'] = [{'tag': TAG, 'state': state}]
+    monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: ('s3', 'data'))
+
+    def sequence(sb, s3, bucket, tag, *, zenodo, doi, known_issues, community, say, stop_after=None, **_kw):
+        try:
+            return dr.publish_release(sb, tag, doi=doi, known_issues=known_issues)
+        except Exception as e:  # noqa: BLE001
+            say(f"✗ Could not publish {tag}: {e}")
+            sys.exit(1)
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence', sequence)
+
+
 def test_cli_publish_withdraw(monkeypatch):
     c = _client(dr_publish=ROW, dr_withdraw={**ROW, 'state': 'withdrawn', 'withdrawn_at': '2026-10-13T13:00:00+00:00'})
     _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
     res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--doi', '10.5281/zenodo.1', '--yes'])
     assert res.exit_code == 0, res.output
     assert f'{TAG}: published' in res.output
     res = CliRunner().invoke(main_cli.cli, ['dr', 'withdraw', TAG, '--reason', 'calibration', '--yes'])
     assert res.exit_code == 0 and 'withdrawn at' in res.output
     # the prompt defaults to no
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG], input='\n')
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--no-doi'], input='\n')
     assert res.exit_code == 1 and 'Aborted' in res.output
     assert c.rpc_names().count('dr_publish') == 1
+    # a withdrawn release is published again as it is: no new record, no gate
+    c.tables['dr_releases'] = [{'tag': TAG, 'state': 'withdrawn'}]
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence', lambda *a, **k: pytest.fail('ran the sequence'))
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    assert res.exit_code == 0 and c.rpc_names().count('dr_publish') == 2
+
+
+def test_cli_publish_needs_the_token_or_a_choice(monkeypatch):
+    c = _client(dr_publish=ROW)
+    _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
+    monkeypatch.delenv('CAMPFIRE_ZENODO_TOKEN', raising=False)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    assert res.exit_code == 2 and 'CAMPFIRE_ZENODO_TOKEN' in res.output and '--no-doi' in res.output
+    assert 'dr_publish' not in c.rpc_names()
+    for args in (['--no-doi', '--doi', '10.1/x'], ['--no-doi', '--sandbox']):
+        assert CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', *args]).exit_code == 2
+    # with the token set, the sequence gets the site it deposits to
+    seen = {}
+    monkeypatch.setenv('CAMPFIRE_ZENODO_TOKEN', 'tok-0123456789')
+    monkeypatch.setattr(main_cli, '_dr_publish_sequence',
+                        lambda sb, s3, bucket, tag, *, zenodo, **k: seen.update(zenodo=zenodo) or ROW)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', '--sandbox'])
+    assert res.exit_code == 0 and seen['zenodo'].sandbox and 'tok-0123456789' not in res.output
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    assert res.exit_code == 0 and not seen['zenodo'].sandbox
 
 
 def test_cli_json_prompts_stay_off_stdout(monkeypatch):
@@ -89,7 +132,8 @@ def test_cli_json_prompts_stay_off_stdout(monkeypatch):
     import json
     c = _client(dr_publish=ROW, dr_withdraw={**ROW, 'state': 'withdrawn', 'withdrawn_at': '2026-10-13T13:00:00+00:00'})
     _patch(monkeypatch, c)
-    for args in (['publish', TAG], ['withdraw', TAG, '--reason', 'calibration']):
+    _patch_publish(monkeypatch, c)
+    for args in (['publish', TAG, '--no-doi'], ['withdraw', TAG, '--reason', 'calibration']):
         res = CliRunner().invoke(main_cli.cli, ['dr', *args, '--json'], input='y\n')
         assert res.exit_code == 0, res.output
         assert json.loads(res.stdout)['tag'] == TAG and '?' in res.stderr
@@ -98,8 +142,10 @@ def test_cli_json_prompts_stay_off_stdout(monkeypatch):
 def test_cli_publish_refused_is_one_line(monkeypatch):
     def refuse(params):
         raise RuntimeError('release DR is copying (publish needs ready)')
-    _patch(monkeypatch, _client(dr_publish=refuse))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    c = _client(dr_publish=refuse)
+    _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', '--no-doi'])
     assert res.exit_code == 1 and 'publish needs ready' in res.output
 
 
@@ -548,8 +594,10 @@ def test_a_failed_version_read_refuses_with_that_reason(monkeypatch, capsys):
 
 def test_publish_warns_when_live_moved_on(monkeypatch):
     diff = {'counts': {'spectrum_gone': 3, 'spectrum_unpublished': 0, 'spectrum_science_changed': 1}}
-    _patch(monkeypatch, _client(dr_diff=diff, dr_publish=ROW))
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes'])
+    c = _client(dr_diff=diff, dr_publish=ROW)
+    _patch(monkeypatch, c)
+    _patch_publish(monkeypatch, c)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', TAG, '--yes', '--no-doi'])
     assert res.exit_code == 0, res.output
     assert 'Live has moved on since' in res.output and '3 spectrum gone' in res.output
 

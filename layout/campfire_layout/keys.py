@@ -23,6 +23,13 @@ from .scope import KeyScheme, LayoutError, LifecycleClass, Scope
 #: server-side retain / freeze steps and never overwritten; no client may mint
 #: a PUT under it (see :func:`bijection.is_writable_key`).
 ARCHIVE_ROOT = "archive"
+#: The archive has two pools, two prefixes of the one bucket with the same key
+#: shape. ``public/<sha256 hex>/<relpath>`` holds the files of public data
+#: releases and is the only prefix served signed out; ``archive/`` holds
+#: everything else (proprietary release files, copies retained on supersede).
+#: A file moves to the public pool by a byte-for-byte copy, never the reverse.
+PUBLIC_ROOT = "public"
+ARCHIVE_POOLS = (ARCHIVE_ROOT, PUBLIC_ROOT)
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -105,9 +112,23 @@ def storage_key(product_type: str, scope: Scope, filename: Optional[str] = None,
     return f"{key_prefix(product_type, scope, scheme=scheme)}/{fname}"
 
 
+def archive_pool(key: str) -> Optional[str]:
+    """The pool an archive key is in (``'archive'`` or ``'public'``); None for any other key."""
+    head = key.split("/", 1)[0]
+    return head if head in ARCHIVE_POOLS and "/" in key else None
+
+
+def repool_key(key: str, pool: str) -> str:
+    """The same archive object's key in *pool* (the prefix swapped, nothing else)."""
+    if archive_pool(key) is None or pool not in ARCHIVE_POOLS:
+        raise LayoutError(f"not an archive key or pool: '{key}', '{pool}'")
+    return f"{pool}/{key.split('/', 1)[1]}"
+
+
 def archive_key(product_type: str, scope: Scope, filename: Optional[str] = None, *,
-                content_hash: str) -> str:
-    """Archive key for one object: ``archive/<sha256 hex>/<relpath>``.
+                content_hash: str, pool: str = ARCHIVE_ROOT) -> str:
+    """Archive key for one object: ``<pool>/<sha256 hex>/<relpath>``, *pool*
+    ``archive`` (the default) or ``public``.
 
     The relpath is the product's local relpath (so the key↔relpath bijection
     holds under the archive root too) with the same ``.gz`` rule as
@@ -115,10 +136,12 @@ def archive_key(product_type: str, scope: Scope, filename: Optional[str] = None,
     (NIRSpec finals and sidecars, NIRCam mosaics); key-only products raise.
     """
     spec = products.get(product_type)
+    if pool not in ARCHIVE_POOLS:
+        raise LayoutError(f"not an archive pool: '{pool}'")
     if not products.is_archivable(product_type):
         raise LayoutError(f"product '{product_type}' cannot be archived (not a mirrored data-bucket cloud product)")
     spec.validate(scope)
     fname = spec.resolve_filename(scope, filename)
     if any(fname.endswith(sfx) for sfx in spec.compressed_suffixes):
         fname = f"{fname}.gz"
-    return f"{ARCHIVE_ROOT}/{archive_hex(content_hash)}/{spec.rel_dir(scope)}/{fname}"
+    return f"{pool}/{archive_hex(content_hash)}/{spec.rel_dir(scope)}/{fname}"

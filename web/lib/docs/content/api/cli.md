@@ -88,7 +88,7 @@ campfire pull --stale                                       # Re-download files 
 | `--program NAME` | spec | Program slug(s) |
 | `--field NAME` | spec, im | Field name(s) |
 | `--all` | spec, im | Everything you can read |
-| `--products A,B` | spec, im | spec: `spectra` (default), `exposures`; im: `mosaics` (default), `exposures`, `expmaps` |
+| `--products A,B` | spec, im | spec: `spectra` (default), `exposures`, `rates`; im: `mosaics` (default), `exposures`, `expmaps` |
 | `--instrument NAME` | spec, im | Only these instruments (default: all) |
 | `--grating NAME` | spec | Narrow spectra to these gratings |
 | `--filters NAME` | im | Narrow to these filters |
@@ -134,6 +134,27 @@ campfire pull spec
   capers_cosmos_p1          CAPERS          COSMOS          960   480/960
   rubies_egs_p2             RUBIES          EGS             600
 ```
+
+---
+
+## Tags
+
+### `campfire tag`
+
+Add objects to, or remove them from, a tag you created:
+
+```bash
+campfire tag add yourname/high-z CAMPFIRE-J095850.12+021234.5 CAMPFIRE-J100012.34+022345.6
+campfire tag add yourname/high-z --from-file ids.txt      # one object ID per line
+campfire tag remove yourname/high-z CAMPFIRE-J095850.12+021234.5
+```
+
+| Option | Description |
+|--------|-------------|
+| `--from-file FILE` | Read object IDs from a file, one per line (`-` for stdin, `#` starts a comment) |
+| `--json` | Print the IDs changed, unchanged, in conflict and not found as JSON |
+
+Tags are created in the [web portal](/nirspec/tags). Shared and community tags are edited there too.
 
 ---
 
@@ -225,7 +246,7 @@ Three CSVs are generated: `objects.csv` (one row per sky-object, with inspection
 | `max_snr`, `max_exposure_time` | float | Aggregates across spectra |
 | `has_photometry` | bool | Whether a photometry match exists |
 | `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photo-z (if matched) |
-| `last_inspected_at`, `last_inspected_by` | str | Inspection metadata |
+| `last_inspected_at`, `last_inspected_by` | str | Time of the last inspection and the inspector's name |
 | `needs_review` | bool | Needs-review badge: a quality 1–3 object whose published member spectra changed since its last sign-off |
 | `last_data_change_at`, `staleness_reason` | str | Legacy staleness columns (no longer written; removed in a later release) |
 

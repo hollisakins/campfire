@@ -176,9 +176,9 @@ export function ObjectListsSection({ objectId, ra, dec, dropdownPlacement = 'bot
 
   const handleAdd = useCallback((list: ObjectListWithMembership) => {
     startTransition(async () => {
-      const { error } = await addObjectToList(list.id, objectId, ra, dec);
+      const { error, conflict } = await addObjectToList(list.id, objectId, ra, dec);
       if (error) {
-        setToast({ type: 'error', message: `Failed to tag with ${list.name}` });
+        setToast({ type: 'error', message: conflict ? error : `Failed to tag with ${list.name}` });
       } else {
         patchLists(prev => prev.map(l => l.id === list.id ? { ...l, is_member: true } : l));
         setSearchTerm('');

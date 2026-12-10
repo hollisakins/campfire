@@ -2,7 +2,7 @@
 
 import React, { useMemo } from 'react';
 import { FilterChip, type FilterOption } from '@/components/ui/FilterChip';
-import { useDrTag } from '@/lib/dr/client';
+import { useReadOnly } from '@/lib/sources/client';
 import type {
   MetadataFilters,
   MetadataTab,
@@ -44,7 +44,7 @@ export const MetadataFilterBar: React.FC<MetadataFilterBarProps> = ({
   observations,
   rightSlot,
 }) => {
-  const drTag = useDrTag();
+  const readOnly = useReadOnly();
   // Derive option lists from the data being filtered.
   const cycleOptions: FilterOption[] = useMemo(
     () =>
@@ -195,7 +195,7 @@ export const MetadataFilterBar: React.FC<MetadataFilterBarProps> = ({
       />
       {/* "Reduced in the last N days" is relative to now: a live notion. A
           release is a fixed snapshot, so the chip is omitted there. */}
-      {!drTag && (
+      {!readOnly && (
         <FilterChip
           label="Recency"
           options={RECENCY_OPTIONS}

@@ -5,15 +5,17 @@
  *   unset / anything else  pages 404 for everyone, no nav entry
  *   admin                  admins only (the rehearsal week)
  *   all                    every signed-in, non-link account
+ *   public                 everyone, signed in or not (link accounts excepted):
+ *                          a published release is public
  *
  * Next inlines NEXT_PUBLIC_* at build time, so the nav entry and the pages
  * agree within one deployment. No directive: importable from both sides.
  */
-export type DrPagesMode = 'off' | 'admin' | 'all';
+export type DrPagesMode = 'off' | 'admin' | 'all' | 'public';
 
 export function parseDrPagesMode(value: string | undefined | null): DrPagesMode {
   const v = (value ?? '').trim().toLowerCase();
-  return v === 'admin' || v === 'all' ? v : 'off';
+  return v === 'admin' || v === 'all' || v === 'public' ? v : 'off';
 }
 
 export function drPagesMode(): DrPagesMode {
@@ -36,6 +38,7 @@ export function drPagesAccess(
 ): 'show' | 'sign-in' | 'not-found' {
   if (mode === 'off' || viewer.isLinkAccount) return 'not-found';
   if (mode === 'admin') return viewer.signedIn && viewer.isAdmin ? 'show' : 'not-found';
+  if (mode === 'public') return 'show';
   return viewer.signedIn ? 'show' : 'sign-in';
 }
 

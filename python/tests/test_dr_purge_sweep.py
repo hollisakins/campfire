@@ -60,6 +60,20 @@ def test_purge_sweeps_then_purges_in_order(monkeypatch):
             < names.index('dr_archive_collect_finish') < names.index('dr_purge_release'))
 
 
+def test_purge_asks_zenodo_about_an_unpublished_doi_record_before_it_deletes_anything(monkeypatch):
+    """The record may be public on Zenodo with the answer lost: without asking (no token), nothing goes."""
+    rows = [_row(1)]
+    s3 = FakeS3([r['storage_key'] for r in rows])
+    purged = []
+    client, marked = _wire(monkeypatch, plan=rows, s3=s3, purge_log=purged)
+    client.tables['dr_deposits'] = [{'tag': TAG, 'provider': 'zenodo', 'sandbox': True, 'deposition_id': '7',
+                                     'doi': '10.5072/zenodo.7', 'record_published_at': None}]
+    monkeypatch.delenv('CAMPFIRE_ZENODO_TOKEN', raising=False)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG], input='y\n')
+    assert res.exit_code == 1 and f'Nothing of {TAG} was deleted' in res.output
+    assert s3.objects and marked == [] and purged == []
+
+
 def test_purge_declined_touches_nothing(monkeypatch):
     rows = [_row(1)]
     s3 = FakeS3([rows[0]['storage_key']])
@@ -89,6 +103,49 @@ def test_purge_keep_archive_skips_the_sweep(monkeypatch):
     assert res.exit_code == 0, res.output
     assert len(s3.objects) == 1 and marked == [] and purged == [TAG]
     assert 'dr_purge_archive_plan' not in [c.name for c in client.rpcs]
+
+
+def test_purge_deletes_every_file_area_of_the_tag_and_keep_exports_leaves_them(monkeypatch):
+    """The bundle and the snapshot dump (proprietary rows) go with the tag,
+    like the exports and the page figures; --keep-exports leaves all four,
+    also when the archive sweep ran (and so had the bucket client)."""
+    import campfire.deploy.tiles as tiles
+    rows = [_row(1)]
+    areas = [f'dr/{TAG}/exports/', f'dr/{TAG}/page/', f'dr/{TAG}/bundle/', f'dr/{TAG}/snapshot/', f'dr/{TAG}/']
+    for args, want in (([], areas), (['--keep-exports'], []), (['--keep-archive'], areas)):
+        purged, prefixes = [], []
+        s3 = FakeS3([r['storage_key'] for r in rows])
+        _wire(monkeypatch, plan=rows, s3=s3, purge_log=purged)
+        monkeypatch.setattr(tiles, 'delete_r2_prefix', lambda s3_, bucket, prefix: prefixes.append(prefix) or 2)
+        res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes', *args])
+        assert res.exit_code == 0, res.output
+        assert purged == [TAG] and prefixes == want, (args, prefixes)
+        # the archive sweep is its own switch
+        assert bool(s3.objects) == ('--keep-archive' in args)
+
+
+def test_purge_leaves_nothing_under_the_tag_and_says_when_a_file_stays(monkeypatch):
+    """Every file under dr/<tag>/ goes, a kind the purge does not name
+    included; a bulk delete that refuses a key is a failure, not a success
+    (S3 answers per key), and running again finishes."""
+    from campfire.deploy import tiles
+    real = tiles.delete_r2_prefix
+    keys = [f'dr/{TAG}/exports/spectra/public.jsonl.gz', f'dr/{TAG}/bundle/0123456789abcdef/{TAG}_objects.ecsv.gz',
+            f'dr/{TAG}/snapshot/0123456789abcdef/objects.jsonl.gz', f'dr/{TAG}/later-kind/x.json',
+            f'dr/{TAG}-other/exports/keep.jsonl.gz']
+    s3 = FakeS3(keys, errors={keys[2]: 'denied'})
+    purged = []
+    _wire(monkeypatch, plan=[], s3=s3, purge_log=purged)
+    monkeypatch.setattr(tiles, 'delete_r2_prefix', real)
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes'])
+    assert res.exit_code == 1 and f'dr/{TAG}/snapshot/' in res.output and 'still there' in res.output
+    assert keys[2] in s3.objects and purged == [TAG]
+    s3.errors.clear()
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', TAG, '--yes'])
+    assert res.exit_code == 0, res.output
+    # the release's prefix is empty; another tag that merely starts with the same letters is untouched
+    assert s3.objects == {f'dr/{TAG}-other/exports/keep.jsonl.gz'}
+    assert f'other file(s) under dr/{TAG}/' in res.output
 
 
 def test_purge_local_never_touches_the_bucket(monkeypatch):

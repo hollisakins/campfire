@@ -131,7 +131,7 @@ Get a signed URL for downloading a FITS file.
 
 ### GET /storage/download
 
-Download any product by its storage key — the primitive behind the NIRCam bulk-download script generated on each field page. Authorizes the key under your program access, then answers with a `302` to a fresh presigned URL on the object store, so a plain `curl -L` fetches the bytes directly. Ask for each file as you go: the link is minted at request time, so a long download never outlives it. Byte-range requests pass through to the store, so `curl -C -` resumes a partial file.
+Download any product by its storage key — the primitive behind the bulk-download script generated on each imaging field page. Authorizes the key under your program access, then answers with a `302` to a fresh presigned URL on the object store, so a plain `curl -L` fetches the bytes directly. Ask for each file as you go: the link is minted at request time, so a long download never outlives it. Byte-range requests pass through to the store, so `curl -C -` resumes a partial file.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -144,7 +144,7 @@ curl -L -C - -o mosaic_sci.fits.gz \
   "https://campfire-jwst.org/api/v1/storage/download?key=data%2Fproducts%2Fnircam%2Fcosmos%2Ff444w%2Fmosaic_..._sci.fits.gz"
 ```
 
-Keys you may not read, and keys that do not exist, both answer `404`. This is also the only endpoint that accepts the *download token* embedded in a generated NIRCam bulk-download script: a 30-day credential that can download what your account can download and nothing else (the script's `CAMPFIRE_API_KEY` override uses an ordinary API key instead). For bulk transfers prefer `campfire pull` (the CLI) — it plans against the local mirror and skips what you already have.
+Keys you may not read, and keys that do not exist, both answer `404`. This is also the only endpoint that accepts the *download token* embedded in a generated bulk-download script: a 30-day credential that can download what your account can download and nothing else (the script's `CAMPFIRE_API_KEY` override uses an ordinary API key instead). For bulk transfers prefer `campfire pull` (the CLI) — it plans against the local mirror and skips what you already have.
 
 ### GET /spectrum
 
@@ -230,6 +230,43 @@ List observations with stats.
   ]
 }
 ```
+
+### POST /lists/members
+
+Add objects to, or remove them from, one of your own tags. Only tags you created can be edited through the API; shared and community tags are edited in the portal.
+
+**Body:**
+
+```json
+{
+  "list": "yourname/lrd-candidates",
+  "action": "add",
+  "object_ids": ["CAMPFIRE-J095850.12+021234.5", "CAMPFIRE-J100012.34+022345.6"]
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `list` | string | Tag slug |
+| `action` | string | `add` or `remove` |
+| `object_ids` | string[] | Object IDs, at most 1000 per request |
+
+**Response:**
+
+```json
+{
+  "list": {"slug": "yourname/lrd-candidates", "name": "LRD candidates"},
+  "action": "add",
+  "changed": ["CAMPFIRE-J095850.12+021234.5"],
+  "unchanged": [],
+  "conflict": [],
+  "not_found": ["CAMPFIRE-J100012.34+022345.6"]
+}
+```
+
+Every ID sent appears in exactly one list: `changed` (tagged or untagged by this request), `unchanged` (already tagged, or did not carry the tag), `conflict` (not tagged: another object at exactly the same position already carries the tag), or `not_found` (unknown, or outside your access). Repeating a request is harmless.
+
+Errors carry a `code`: `not_owner` (403, the tag is not yours), `cannot_comment` (403, the account cannot edit tags), `list_not_found` (404), `bad_request` (400).
 
 ---
 

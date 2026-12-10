@@ -57,7 +57,7 @@ SET default_table_access_method = "heap";
 -- ---------------------------------------------------------------------------
 
 -- The reader schema (Catalog Read Model phase 4): views with the names and
--- columns of objects / dr_objects whose member aggregates (programs,
+-- columns of objects whose member aggregates (programs,
 -- observations, gratings, counts, maxima, search_text, evidence) are computed
 -- over the public, published members only. campfire_reader's search_path is
 -- `reader, public`, so `objects` resolves to reader.objects; the table itself
@@ -288,13 +288,13 @@ ALTER SEQUENCE "public"."map_layers_id_seq" OWNED BY "public"."map_layers"."id";
 -- FitsGL tile-pyramid datasets (epic #337, Phase 3). One row per *scoped* dataset
 -- deployed to the campfire-tiles bucket: a field's fiducial composite
 -- (kind='field') or a single standalone tile (kind='tile') — NOT one per
--- nircam_images extension. Thin pointer table the map viewer reads; the pyramid
+-- mosaics extension. Thin pointer table the map viewer reads; the pyramid
 -- itself (per-band manifest.json + .fits.fz supertiles + fitsgl.json) lives under
 -- `prefix` in R2. `bands`/`tiles` record what the dataset spans; `source_hashes`
 -- maps each backing mosaic (tile→filter→sha256, from storage_objects.content_hash)
 -- so a rebuild can skip byte-identical inputs. Deliberately carries NO
 -- deploy_status/deployment_id: public visibility DERIVES from the backing
--- nircam_images (RLS in policies.sql), so a deploy against draft mosaics never
+-- mosaics (RLS in policies.sql), so a deploy against draft mosaics never
 -- exposes a manifest.
 CREATE TABLE IF NOT EXISTS "public"."fitsgl_datasets" (
     "prefix" "text" NOT NULL,
@@ -552,7 +552,8 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
         END
     ) STORED,
     "last_inspected_at" timestamp with time zone,
-    "last_inspected_by" "uuid",
+    "last_inspected_by_uuid" "uuid",
+    "last_inspected_by" "text",
     "last_data_change_at" timestamp with time zone,
     "staleness_reason" "text",
     -- Needs-review: the published
@@ -863,8 +864,29 @@ CREATE TABLE IF NOT EXISTS "public"."deployments" (
     -- would only take that key dark until a re-deploy. Rows that predate the
     -- column are filled by scripts/backfill_deployments_completed_at.sql.
     "completed_at" timestamp with time zone,
-    -- Exactly one scope: a NIRSpec observation or a NIRCam field (epic #261, N1).
-    CONSTRAINT "deployments_scope_check" CHECK (("num_nonnulls"("observation", "field") = 1))
+    -- What changed in this deploy, in the deployer's words (`campfire deploy
+    -- --field F --changelog "..."`). Optional. A field deployment is one
+    -- instrument's, so an entry says what changed for that instrument. A field
+    -- page lists the entries of the published deploys since the field's latest
+    -- release, and `campfire dr release` seeds a release's notes from them.
+    "changelog" "text",
+    CONSTRAINT "deployments_changelog_check" CHECK (("changelog" IS NULL OR ("char_length"("changelog") BETWEEN 1 AND 2000))),
+    -- The imaging instrument of a field deployment: one deploy is one
+    -- instrument's products of a field (NIRCam, or the HST instruments ACS/WFC
+    -- and WFC3/IR), so a field carries a deployment history per instrument and
+    -- "the field's NIRCam provenance" is a question about this column. NULL on
+    -- an observation (NIRSpec) deployment. The deployments_set_instrument
+    -- trigger fills 'nircam' for a field row written without one, which is what
+    -- every field deployment was before the column existed.
+    "instrument" "text",
+    -- Exactly one scope: a NIRSpec observation or an imaging field (epic #261, N1).
+    CONSTRAINT "deployments_scope_check" CHECK (("num_nonnulls"("observation", "field") = 1)),
+    CONSTRAINT "deployments_instrument_check" CHECK ((
+        ("field" IS NULL AND "instrument" IS NULL)
+        OR ("field" IS NOT NULL AND "instrument" = ANY (ARRAY[
+            'nircam'::"text", 'miri'::"text", 'acswfc'::"text", 'wfc3ir'::"text"
+        ]))
+    ))
 );
 
 
@@ -937,7 +959,7 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     -- from <field>_layout.json. One value per field: expmap builds a single
     -- shared auto-WCS across every filter in the invocation, so all of a
     -- field's expmap FITS are pixel-registered on the same grid. Unlike the
-    -- mosaics (whose scale is a key axis in nircam_images) an expmap carries
+    -- mosaics (whose scale is a key axis in mosaics) an expmap carries
     -- its scale only in CDELT1/2, so the web table has nothing else to read.
     "expmap_pixel_scale_arcsec" double precision,
     "latest_deployment_id" integer,
@@ -948,6 +970,16 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     "config_hash" "text",
     "config_updated_at" timestamp with time zone,
     "retired_at" timestamp with time zone,
+    -- Coverage of the field's other imaging instruments, keyed by the layout
+    -- token: {"acswfc": {"area_arcmin2": .., "area_deg2": ..,
+    -- "pixel_scale_arcsec": .., "deployment_id": ..}}. Deploy-owned, from that
+    -- instrument's <field>_layout.json, written one key at a time by
+    -- set_field_coverage() and never by the config upsert. NIRCam's coverage
+    -- is the typed columns above (coverage_area_*, expmap_pixel_scale_arcsec),
+    -- which predate the other instruments and are part of the frozen release
+    -- rows; field_coverage() returns one map for every instrument, which is
+    -- what the readers use.
+    "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
     CONSTRAINT "fields_pkey" PRIMARY KEY ("name")
 );
 
@@ -955,14 +987,18 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
 ALTER TABLE "public"."fields" OWNER TO "postgres";
 
 
--- One logical mosaic per (field, tile, filter, pixel_scale, extension, epoch).
+-- The mosaic index of every imaging instrument (NIRCam, and the HST
+-- instruments ACS/WFC and WFC3/IR drizzled onto the same tiles). It was
+-- `nircam_images` until HST mosaics joined it.
+-- One logical mosaic per (instrument, field, tile, filter, pixel_scale,
+-- extension, epoch).
 -- The `version` axis is retired (epic #261, N2 / D3): the pipeline emits a
 -- single canonical mosaic name per slot and re-combine overwrites it in place.
 -- `epoch` names an exposure subset (fields.toml [<field>.epochs.<name>]) built
 -- into its own mosaic; `''` is the full-field mosaic. It is NOT NULL DEFAULT ''
 -- (never NULL) so the unique constraint still dedups full-field mosaics —
 -- Postgres treats NULLs as distinct, which would defeat the upsert.
-CREATE TABLE IF NOT EXISTS "public"."nircam_images" (
+CREATE TABLE IF NOT EXISTS "public"."mosaics" (
     "id" integer NOT NULL,
     "field" "text" NOT NULL,
     "tile" "text" NOT NULL,
@@ -978,15 +1014,24 @@ CREATE TABLE IF NOT EXISTS "public"."nircam_images" (
     -- `deployment_id` links the mosaic to its NIRCam field deployment (provenance +
     -- the batch the lifecycle transition acts on). `deploy_status` is the public
     -- visibility gate the RLS reads (published => everyone; draft/revoked => admin).
-    "deploy_status" "text" NOT NULL DEFAULT 'published' CONSTRAINT "nircam_images_deploy_status_check" CHECK (("deploy_status" = ANY (ARRAY['draft'::"text", 'published'::"text", 'revoked'::"text"]))),
-    "deployment_id" integer
+    "deploy_status" "text" NOT NULL DEFAULT 'published' CONSTRAINT "mosaics_deploy_status_check" CHECK (("deploy_status" = ANY (ARRAY['draft'::"text", 'published'::"text", 'revoked'::"text"]))),
+    "deployment_id" integer,
+    -- The instrument token of the layout contract and of `cfpipe <instrument>`
+    -- (campfire_layout.Instrument), the same vocabulary as exposures.instrument.
+    -- Part of the row's identity: two instruments may carry a filter of the
+    -- same name on the same tile. Last in the table because it was added to
+    -- existing rows, which are all NIRCam's.
+    "instrument" "text" NOT NULL DEFAULT 'nircam'::"text",
+    CONSTRAINT "mosaics_instrument_check" CHECK (("instrument" = ANY (ARRAY[
+        'nircam'::"text", 'miri'::"text", 'acswfc'::"text", 'wfc3ir'::"text"
+    ])))
 );
 
 
-ALTER TABLE "public"."nircam_images" OWNER TO "postgres";
+ALTER TABLE "public"."mosaics" OWNER TO "postgres";
 
 
-CREATE SEQUENCE IF NOT EXISTS "public"."nircam_images_id_seq"
+CREATE SEQUENCE IF NOT EXISTS "public"."mosaics_id_seq"
     AS integer
     START WITH 1
     INCREMENT BY 1
@@ -995,13 +1040,18 @@ CREATE SEQUENCE IF NOT EXISTS "public"."nircam_images_id_seq"
     CACHE 1;
 
 
-ALTER SEQUENCE "public"."nircam_images_id_seq" OWNER TO "postgres";
+ALTER SEQUENCE "public"."mosaics_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."nircam_images_id_seq" OWNED BY "public"."nircam_images"."id";
+ALTER SEQUENCE "public"."mosaics_id_seq" OWNED BY "public"."mosaics"."id";
 
 
-CREATE TABLE IF NOT EXISTS "public"."nircam_exposures" (
+-- Per-exposure review rows of every imaging instrument (the review queue,
+-- preview keys, reviewer masks and exclusions). Named `nircam_exposures` until
+-- 2026-11, when the HST instruments joined: `instrument` tells them apart and
+-- is part of a row's identity. Admin-only (RLS); deploy-populated, with the
+-- reviewer's columns preserved across deploys.
+CREATE TABLE IF NOT EXISTS "public"."exposures" (
     "id" integer NOT NULL,
     "field" "text" NOT NULL,
     "filter" "text" NOT NULL,
@@ -1029,14 +1079,29 @@ CREATE TABLE IF NOT EXISTS "public"."nircam_exposures" (
     -- unambiguously.
     "review_decided_at" timestamp with time zone,
     "created_at" timestamp without time zone DEFAULT "now"(),
-    "updated_at" timestamp without time zone DEFAULT "now"()
+    "updated_at" timestamp without time zone DEFAULT "now"(),
+    -- The instrument token of the layout contract and of `cfpipe <instrument>`
+    -- (campfire_layout.Instrument). Last in the table because it was added to
+    -- existing rows, which are all NIRCam's.
+    "instrument" "text" NOT NULL DEFAULT 'nircam'::"text",
+    -- A mask the pipeline found on its own (cfpipe's HST `trails` step writes
+    -- satellite trails as a region file) reaches `mask_regions` once, on the
+    -- deploy that first sees it: this is the content hash of the region file
+    -- that deploy seeded from. A later deploy seeing the same hash leaves
+    -- `mask_regions` alone, whatever a reviewer has done to it since
+    -- (reshaped it, or deleted it: a null `mask_regions` beside a non-null
+    -- seed hash means "reviewed, no mask", which a pull writes back to disk).
+    "mask_seed_hash" "text",
+    CONSTRAINT "exposures_instrument_check" CHECK (("instrument" = ANY (ARRAY[
+        'nircam'::"text", 'miri'::"text", 'acswfc'::"text", 'wfc3ir'::"text"
+    ])))
 );
 
 
-ALTER TABLE "public"."nircam_exposures" OWNER TO "postgres";
+ALTER TABLE "public"."exposures" OWNER TO "postgres";
 
 
-CREATE SEQUENCE IF NOT EXISTS "public"."nircam_exposures_id_seq"
+CREATE SEQUENCE IF NOT EXISTS "public"."exposures_id_seq"
     AS integer
     START WITH 1
     INCREMENT BY 1
@@ -1045,14 +1110,14 @@ CREATE SEQUENCE IF NOT EXISTS "public"."nircam_exposures_id_seq"
     CACHE 1;
 
 
-ALTER SEQUENCE "public"."nircam_exposures_id_seq" OWNER TO "postgres";
+ALTER SEQUENCE "public"."exposures_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."nircam_exposures_id_seq" OWNED BY "public"."nircam_exposures"."id";
+ALTER SEQUENCE "public"."exposures_id_seq" OWNED BY "public"."exposures"."id";
 
 
 -- NIRSpec rate-mask triage (P2, design §3.2). Detector-grain analogue of
--- nircam_exposures, keyed on (observation, exposure_root, detector). Admin-only
+-- exposures, keyed on (observation, exposure_root, detector). Admin-only
 -- (RLS); deploy-populated (split-ownership upsert preserves web review state).
 CREATE TABLE IF NOT EXISTS "public"."nirspec_rate_exposures" (
     "id" integer NOT NULL,
@@ -1407,12 +1472,13 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
     CONSTRAINT "storage_objects_bucket_check" CHECK (("bucket" = ANY (ARRAY['data'::"text", 'tiles'::"text"]))),
     CONSTRAINT "storage_objects_status_check" CHECK (("status" = ANY (ARRAY['active'::"text", 'superseded'::"text", 'revoked'::"text", 'archived'::"text", 'collecting'::"text", 'collected'::"text"]))),
     CONSTRAINT "storage_objects_root_check" CHECK (("root" = ANY (ARRAY['live'::"text", 'archive'::"text"]))),
-    -- An archive row is exactly an archived or collected object under archive/;
-    -- a live row never carries those statuses.
+    -- An archive row is exactly an archived or collected object under archive/
+    -- or public/ (the archive's two pools); a live row never carries those statuses.
     CONSTRAINT "storage_objects_root_status_check" CHECK (
         ("root" = 'live'::"text" AND "status" <> ALL (ARRAY['archived'::"text", 'collected'::"text"]))
-        OR ("root" = 'archive'::"text" AND "status" = ANY (ARRAY['archived'::"text", 'collecting'::"text", 'collected'::"text"]) AND "storage_key" LIKE 'archive/%')),
-    CONSTRAINT "storage_objects_instrument_check" CHECK (("instrument" IS NULL OR "instrument" = ANY (ARRAY['nirspec'::"text", 'nircam'::"text"]))),
+        OR ("root" = 'archive'::"text" AND "status" = ANY (ARRAY['archived'::"text", 'collecting'::"text", 'collected'::"text"]) AND ("storage_key" LIKE 'archive/%' OR "storage_key" LIKE 'public/%'))),
+    -- The layout contract's instrument tokens (campfire_layout.Instrument).
+    CONSTRAINT "storage_objects_instrument_check" CHECK (("instrument" IS NULL OR "instrument" = ANY (ARRAY['nirspec'::"text", 'nircam'::"text", 'miri'::"text", 'acswfc'::"text", 'wfc3ir'::"text"]))),
     -- content_hash is scheme-prefixed: 'sha256:<hex>' is authoritative (deploy hashes
     -- the local file; spectra backfill reuses spectra.file_hash); 'etag:<hex>' is
     -- provisional from an S3 LIST/HEAD (no GET) for backfilled objects with no stored
@@ -1436,10 +1502,16 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
         'nircam_exposure_full'::"text", 'nircam_mosaic'::"text", 'nircam_rgb'::"text",
         'nircam_expmap'::"text", 'nircam_expmap_plot'::"text",
         'nircam_mosaic_thumbnail'::"text", 'nircam_mosaic_quicklook'::"text", 'nircam_layout'::"text",
+        'nircam_mosaic_manifest'::"text", 'nircam_align_catalog'::"text",
         'tile'::"text", 'photometry_pz'::"text",
         'nirspec_manual_mask'::"text", 'nirspec_stuck_shutters'::"text",
         'nirspec_bkg_override'::"text", 'nircam_mask'::"text", 'nircam_astrom_cat'::"text",
-        'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text"
+        'nircam_bad_pixel'::"text", 'nircam_flat'::"text", 'nircam_wisp'::"text",
+        'miri_exposure'::"text", 'miri_exposure_preview'::"text", 'miri_exposure_full'::"text",
+        'miri_mosaic'::"text", 'miri_mosaic_thumbnail'::"text", 'miri_mosaic_quicklook'::"text",
+        'miri_expmap'::"text", 'miri_expmap_plot'::"text", 'miri_layout'::"text",
+        'miri_mosaic_manifest'::"text", 'miri_align_catalog'::"text",
+        'miri_mask'::"text", 'miri_superbg'::"text"
     ])))
 );
 
@@ -1510,7 +1582,7 @@ CREATE TABLE IF NOT EXISTS "public"."deploy_events" (
     "host" "text",
     "metadata" "jsonb",
     "occurred_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    CONSTRAINT "deploy_events_action_check" CHECK (("action" = ANY (ARRAY['upload'::"text", 'publish'::"text", 'revoke'::"text", 'recover'::"text", 'supersede'::"text", 'delete'::"text", 'config_sync'::"text", 'archive'::"text", 'collect'::"text", 'freeze'::"text", 'publish_dr'::"text", 'withdraw_dr'::"text", 'page_dr'::"text"])))
+    CONSTRAINT "deploy_events_action_check" CHECK (("action" = ANY (ARRAY['upload'::"text", 'publish'::"text", 'revoke'::"text", 'recover'::"text", 'supersede'::"text", 'delete'::"text", 'config_sync'::"text", 'archive'::"text", 'collect'::"text", 'freeze'::"text", 'publish_dr'::"text", 'withdraw_dr'::"text", 'page_dr'::"text", 'retire_dr'::"text"])))
 );
 
 
@@ -1657,6 +1729,10 @@ ALTER TABLE "public"."archive_collections" OWNER TO "postgres";
 --   purging (P4e): `campfire dr purge` has claimed the tag's archive objects
 --   and the only way out is the purge itself (publish, archive, export and
 --   re-freeze refuse the state).
+--   retired (field releases only): published → retired by dr_retire. The
+--   release stays visible with its notes, file list, previews and manifests;
+--   its mosaics and exposure maps (dr_retired_product_types) stop holding
+--   their archive objects, which are then collected. Terminal.
 CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     "tag" "text" NOT NULL,
     "state" "text" DEFAULT 'draft'::"text" NOT NULL,
@@ -1693,14 +1769,57 @@ CREATE TABLE IF NOT EXISTS "public"."dr_releases" (
     -- dr_manifest rows of component 'page' under dr/<tag>/page/.
     "page_md" "text",
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    -- One scope per release (set by dr_enqueue_freeze from the components):
+    -- 'nirspec' is the spectroscopic catalog with its photometry components,
+    -- 'imaging' is exactly one field (named in "field") with every imaging
+    -- instrument that had published mosaics of it at the freeze. NULL only on
+    -- rows that predate the rule.
+    "scope" "text",
+    "field" "text",
+    -- The version the reducer gave ("v1.3"), for display: the tag is the key
+    -- ("cosmos-v1.3") and is never parsed back into its parts.
+    "version_label" "text",
+    "retired_at" timestamp with time zone,
+    "retired_by" "uuid",
+    -- Who the release is cited as: an ordered JSON array of {"name": ...}.
+    -- Seeded at the freeze from the people whose deployments its files came
+    -- from, most files first, and edited by an admin (dr_set_authors) at any
+    -- time. NULL on a release that predates it (cited without names).
+    "authors" "jsonb",
+    -- When the written page or a frozen doc was last edited AFTER publication
+    -- (they stay editable; the data does not). NULL: not edited since.
+    "page_updated_at" timestamp with time zone,
+    -- The release bundle: one small archive (tables, written page, docs,
+    -- citation, file list, download script) built by `campfire dr bundle` and
+    -- recorded by dr_bundle_set as {storage_key, sha256, size_bytes, built_at}.
+    -- The thing a reader keeps, and what is deposited for a DOI. Rebuilt when
+    -- the page, the docs or the authors change. NULL: not built.
+    "bundle" "jsonb",
+    -- The DOI of every version of the release's collection (Zenodo's "concept
+    -- DOI"): shown as "all versions"; `doi` is this version's, the one cited.
+    "concept_doi" "text",
+    -- True while `doi` is a rehearsal DOI (a sandbox deposit, prefix
+    -- 10.5072): it does not resolve and is never shown or cited as a real one.
+    "doi_rehearsal" boolean DEFAULT false NOT NULL,
+    -- A withdrawal, as its public page states it (dr_withdraw; cleared when
+    -- the release is published again): why, what is affected (optional),
+    -- and the release that replaces it (optional; else the page names the
+    -- next release of the collection). The row itself stays hidden from
+    -- non-admins; dr_release_notice answers these and the release's name.
+    "withdrawn_reason" "text",
+    "withdrawn_affects" "text",
+    "replaced_by" "text",
     CONSTRAINT "dr_releases_pkey" PRIMARY KEY ("tag"),
+    CONSTRAINT "dr_releases_replaced_by_fkey" FOREIGN KEY ("replaced_by") REFERENCES "public"."dr_releases"("tag") ON DELETE SET NULL,
+    CONSTRAINT "dr_releases_replaced_by_check" CHECK (("replaced_by" IS DISTINCT FROM "tag")),
+    CONSTRAINT "dr_releases_scope_check" CHECK ((("scope" IS NULL) OR (("scope" = 'nirspec'::"text") AND ("field" IS NULL)) OR (("scope" = 'imaging'::"text") AND ("field" IS NOT NULL)))),
     CONSTRAINT "dr_releases_tag_check" CHECK (("tag" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'::"text")),
-    CONSTRAINT "dr_releases_state_check" CHECK (("state" = ANY (ARRAY['draft'::"text", 'freezing'::"text", 'frozen'::"text", 'failed'::"text", 'exporting'::"text", 'exported'::"text", 'copying'::"text", 'ready'::"text", 'purging'::"text", 'published'::"text", 'withdrawn'::"text"])))
+    CONSTRAINT "dr_releases_state_check" CHECK (("state" = ANY (ARRAY['draft'::"text", 'freezing'::"text", 'frozen'::"text", 'failed'::"text", 'exporting'::"text", 'exported'::"text", 'copying'::"text", 'ready'::"text", 'purging'::"text", 'published'::"text", 'withdrawn'::"text", 'retired'::"text"])))
 );
 
 ALTER TABLE "public"."dr_releases" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag with the freeze/export/byte-pass state machine, provenance (who, when, snapshot xmin, counts) and the publication fields. Readable by authenticated non-link accounts once published, by admins always; written only through the dr_* RPCs.';
+COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag with the freeze/export/byte-pass state machine, provenance (who, when, snapshot xmin, counts) and the publication fields. A release has one scope: the NIRSpec catalog (scope nirspec) or one imaging field with all its instruments (scope imaging, field); version_label is the version shown to users. Readable by authenticated non-link accounts once published, by admins always; written only through the dr_* RPCs.';
 
 -- ---------------------------------------------------------------------------
 -- Frozen catalog tables.
@@ -1711,8 +1830,9 @@ COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag
 -- name (`INSERT INTO dr_x (tag, c1, c2, ...) SELECT p_tag, x.c1, x.c2, ...`),
 -- and supabase/tests/check_dr_parity.sql fails CI when a live column is added
 -- without its copy or without its place in that INSERT. Values are copied
--- verbatim ("the catalog as it stood"), so the catalog RPCs can read a
--- release through the cat_* source views (P6b-2) exactly as they read live.
+-- verbatim ("the catalog as it stood"). The spectroscopy tables are the
+-- source of a release's exports, its index schema and its snapshot; readers
+-- query those, not these.
 -- ---------------------------------------------------------------------------
 
 -- dr_spectra: spectra.* of the published members at the freeze.
@@ -1821,7 +1941,8 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     -- generated on the live table; the value is copied
     "redshift" numeric(10,6),
     "last_inspected_at" timestamp with time zone,
-    "last_inspected_by" "uuid",
+    "last_inspected_by_uuid" "uuid",
+    "last_inspected_by" "text",
     "last_data_change_at" timestamp with time zone,
     "staleness_reason" "text",
     "reviewed_spectrum_ids" integer[],
@@ -1870,14 +1991,16 @@ CREATE TABLE IF NOT EXISTS "public"."dr_manifest" (
     -- Whole-file hash of the archived (stamped) bytes.
     "stamped_hash" "text",
     "byte_error" "text",
+    "delivered_hash" "text",
+    "delivered_size_bytes" bigint,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     CONSTRAINT "dr_manifest_pkey" PRIMARY KEY ("tag", "storage_key"),
-    CONSTRAINT "dr_manifest_byte_state_check" CHECK (("byte_state" = ANY (ARRAY['pending'::"text", 'copied'::"text", 'stamped'::"text", 'failed'::"text"])))
+    CONSTRAINT "dr_manifest_byte_state_check" CHECK (("byte_state" = ANY (ARRAY['pending'::"text", 'copied'::"text", 'stamped'::"text", 'failed'::"text", 'retired'::"text"])))
 );
 
 ALTER TABLE "public"."dr_manifest" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_manifest" IS 'Storage objects referenced by a data release (one row per live key at the freeze) and the archive copy the byte pass (P4c) makes for each: archive_key, byte_state pending → copied/stamped, stamped_hash. Program-scoped rows carry program_slug; field-level rows (mosaics) carry field.';
+COMMENT ON TABLE "public"."dr_manifest" IS 'Storage objects referenced by a data release (one row per live key at the freeze) and the archive copy the byte pass (P4c) makes for each: archive_key, byte_state pending → copied/stamped, stamped_hash; retired = a file a retired field release gave up (the row stays as the record, the file is unavailable). Program-scoped rows carry program_slug; field-level rows (mosaics) carry field.';
 
 -- dr_line_fits: line_fits.* of the frozen spectra, plus the
 -- staleness flags evaluated in the same snapshot.
@@ -2006,9 +2129,11 @@ ALTER TABLE "public"."dr_photometry" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_photometry" IS 'Frozen copy of photometry (the unnested photometry the catalog filters on) for the frozen photometry rows of a data release.';
 
--- dr_nircam_images: nircam_images.* of the published mosaics of the release's
--- NIRCam field components (the files themselves are dr_manifest rows).
-CREATE TABLE IF NOT EXISTS "public"."dr_nircam_images" (
+-- dr_mosaics: mosaics.* of the published mosaics of the release's imaging
+-- components, `<instrument>/<field>` (the files themselves are dr_manifest
+-- rows). It was `dr_nircam_images`; rows frozen before the instrument column
+-- existed are NIRCam's, which is the column default.
+CREATE TABLE IF NOT EXISTS "public"."dr_mosaics" (
     "tag" "text" NOT NULL,
     "id" integer NOT NULL,
     "field" "text" NOT NULL,
@@ -2022,12 +2147,13 @@ CREATE TABLE IF NOT EXISTS "public"."dr_nircam_images" (
     "file_size" bigint,
     "deploy_status" "text" NOT NULL,
     "deployment_id" integer,
-    CONSTRAINT "dr_nircam_images_pkey" PRIMARY KEY ("tag", "id")
+    "instrument" "text" NOT NULL DEFAULT 'nircam'::"text",
+    CONSTRAINT "dr_mosaics_pkey" PRIMARY KEY ("tag", "id")
 );
 
-ALTER TABLE "public"."dr_nircam_images" OWNER TO "postgres";
+ALTER TABLE "public"."dr_mosaics" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_nircam_images" IS 'Frozen copy of nircam_images (every live column, verbatim) for the published mosaics of a data release''s NIRCam field components at the freeze.';
+COMMENT ON TABLE "public"."dr_mosaics" IS 'Frozen copy of mosaics (every live column, verbatim) for the published mosaics of a data release''s imaging components (<instrument>/<field>) at the freeze.';
 
 -- dr_fields: fields.* of the release's NIRCam components and of the fields its
 -- frozen targets belong to (what the field pages read).
@@ -2053,6 +2179,9 @@ CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     "config_hash" "text",
     "config_updated_at" timestamp with time zone,
     "retired_at" timestamp with time zone,
+    -- fields.instrument_coverage at the freeze; '{}' on rows frozen before the
+    -- column existed (they had NIRCam alone, whose coverage is the typed columns).
+    "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
     CONSTRAINT "dr_fields_pkey" PRIMARY KEY ("tag", "name")
 );
 
@@ -2060,8 +2189,7 @@ ALTER TABLE "public"."dr_fields" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_fields" IS 'Frozen copy of fields (every live column, verbatim) for a data release''s NIRCam field components and the fields of its frozen targets.';
 
--- dr_filter_options: the mv_filter_options row computed over the frozen rows
--- (the catalog's dropdowns in browsing mode).
+-- dr_filter_options: the mv_filter_options row computed over the frozen rows.
 CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
     "tag" "text" NOT NULL,
     -- the matview's columns, nullable as there
@@ -2074,6 +2202,144 @@ CREATE TABLE IF NOT EXISTS "public"."dr_filter_options" (
 );
 
 ALTER TABLE "public"."dr_filter_options" OWNER TO "postgres";
+
+-- dr_programs, dr_observations, dr_shutters: the program and observation
+-- records and the slit apertures a spectroscopy release was frozen with. A
+-- release's `programs`, `observations`, `pointings` and `shutters` tables and
+-- its snapshot are built from these, so an edit or a re-deploy after the
+-- freeze changes neither.
+CREATE TABLE IF NOT EXISTS "public"."dr_programs" (
+    "tag" "text" NOT NULL,
+    "slug" "text" NOT NULL,
+    "program_name" "text" NOT NULL,
+    "pi_name" "text",
+    "description" "text",
+    "cycle" integer,
+    "is_public" boolean,
+    "created_at" timestamp with time zone,
+    "config" "jsonb",
+    "config_hash" "text",
+    "config_updated_at" timestamp with time zone,
+    "retired_at" timestamp with time zone,
+    CONSTRAINT "dr_programs_pkey" PRIMARY KEY ("tag", "slug")
+);
+
+ALTER TABLE "public"."dr_programs" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_programs" IS 'Frozen copy of programs (every live column, verbatim) for the programs of a data release''s frozen spectra.';
+
+CREATE TABLE IF NOT EXISTS "public"."dr_observations" (
+    "tag" "text" NOT NULL,
+    "name" "text" NOT NULL,
+    "program_slug" "text" NOT NULL,
+    "jwst_program_id" integer NOT NULL,
+    "field" "text" NOT NULL,
+    "created_at" timestamp with time zone,
+    "latest_deployment_id" integer,
+    "file_globs" "text"[] NOT NULL,
+    "gratings" "text"[] NOT NULL,
+    "data_subdir" "text",
+    "pointings" "jsonb",
+    "config" "jsonb",
+    "config_hash" "text",
+    "config_updated_at" timestamp with time zone,
+    "retired_at" timestamp with time zone,
+    CONSTRAINT "dr_observations_pkey" PRIMARY KEY ("tag", "name")
+);
+
+ALTER TABLE "public"."dr_observations" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_observations" IS 'Frozen copy of observations (every live column, verbatim, pointings included) for the observations a data release''s frozen spectra name.';
+
+CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
+    "tag" "text" NOT NULL,
+    "id" integer NOT NULL,
+    "field" "text" NOT NULL,
+    "observation" "text" NOT NULL,
+    "object_id" "text" NOT NULL,
+    "source_id" integer NOT NULL,
+    "center_ra" double precision NOT NULL,
+    "center_dec" double precision NOT NULL,
+    "position_angle" double precision NOT NULL,
+    "shutter_idx" smallint NOT NULL,
+    "dither_id" smallint NOT NULL,
+    "shutter_state" "text" NOT NULL,
+    "aperture_name" "text" NOT NULL,
+    "aperture_width_arcsec" double precision NOT NULL,
+    "aperture_height_arcsec" double precision NOT NULL,
+    "created_at" timestamp with time zone,
+    "has_published_spectrum" boolean NOT NULL,
+    CONSTRAINT "dr_shutters_pkey" PRIMARY KEY ("tag", "id")
+);
+
+ALTER TABLE "public"."dr_shutters" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_shutters" IS 'Frozen copy of shutters (every live column, verbatim) for the targets of a data release''s frozen spectra. object_id is the target''s id (targets.target_id), as on the live table.';
+
+-- dr_index_schemas: the index schemas built for releases (functions.sql,
+-- "The database index of a release"). One row per release and kind: the
+-- schema's name, the data model of its tables, and what it was loaded from
+-- (per table: key, declared rows, sha256 of the file). Operational state,
+-- admin-only; readers find schemas through the public.releases view.
+CREATE TABLE IF NOT EXISTS "public"."dr_index_schemas" (
+    "tag" "text" NOT NULL,
+    "kind" "text" DEFAULT 'release'::"text" NOT NULL,
+    "schema_name" "text" NOT NULL,
+    "data_model" "text" NOT NULL,
+    "state" "text" DEFAULT 'loading'::"text" NOT NULL,
+    "tables" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
+    "source" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "started_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "sealed_at" timestamp with time zone,
+    CONSTRAINT "dr_index_schemas_pkey" PRIMARY KEY ("tag", "kind"),
+    CONSTRAINT "dr_index_schemas_schema_name_key" UNIQUE ("schema_name"),
+    CONSTRAINT "dr_index_schemas_kind_check" CHECK (("kind" = ANY (ARRAY['release'::"text", 'snapshot'::"text"]))),
+    CONSTRAINT "dr_index_schemas_state_check" CHECK (("state" = ANY (ARRAY['loading'::"text", 'sealed'::"text"]))),
+    CONSTRAINT "dr_index_schemas_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag")
+);
+
+ALTER TABLE "public"."dr_index_schemas" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_index_schemas" IS 'Index schemas of data releases: one row per release and kind with the schema name (rel_<tag>), the data model, the load state (loading, sealed) and what it was loaded from. Written only by the dr_index_* functions; admin-only. Readers use the public.releases view.';
+
+-- dr_docs: the documentation a release was published with. The site's docs
+-- (/docs) describe the current reduction and change with it; a release keeps
+-- its own copy of the pages that describe it (reduction method, file
+-- contents), shown under /releases/<tag>/docs/<slug>. Text only, small, and
+-- editable at any time like the release's written page.
+CREATE TABLE IF NOT EXISTS "public"."dr_docs" (
+    "tag" "text" NOT NULL,
+    "slug" "text" NOT NULL,
+    "title" "text" NOT NULL,
+    "markdown" "text" NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_docs_pkey" PRIMARY KEY ("tag", "slug"),
+    CONSTRAINT "dr_docs_slug_check" CHECK (("slug" ~ '^[a-z0-9][a-z0-9-]{0,63}$'::"text")),
+    CONSTRAINT "dr_docs_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag") ON DELETE CASCADE
+);
+
+ALTER TABLE "public"."dr_docs" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_docs" IS 'The documentation pages a data release keeps as its own copy (slug, title, markdown), shown under /releases/<tag>/docs/<slug>. Written by dr_docs_set; editable at any time. Readable wherever the release is.';
+
+-- dr_errata: dated corrections and known issues of a release, shown on its
+-- page. Outside the frozen data: not in the bundle, and adding one changes
+-- nothing the release holds. Written only by dr_erratum_add / _remove.
+CREATE TABLE IF NOT EXISTS "public"."dr_errata" (
+    "id" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+    "tag" "text" NOT NULL,
+    "dated" "date" DEFAULT (("now"() AT TIME ZONE 'UTC'::"text"))::"date" NOT NULL,
+    "body" "text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_errata_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "dr_errata_body_check" CHECK ((length(btrim("body")) > 0)),
+    CONSTRAINT "dr_errata_tag_fkey" FOREIGN KEY ("tag") REFERENCES "public"."dr_releases"("tag") ON DELETE CASCADE
+);
+
+ALTER TABLE "public"."dr_errata" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_errata" IS 'Dated errata of a data release (date, text), shown on its page newest first. Not part of the frozen data or the bundle. Written by dr_erratum_add / dr_erratum_remove (admin); readable wherever the release''s docs are (a withdrawn release''s by admins only).';
 
 COMMENT ON TABLE "public"."dr_filter_options" IS 'The mv_filter_options row (fields, observations, gratings, photometry bands) computed over a data release''s frozen rows at the freeze.';
 
@@ -2104,6 +2370,103 @@ CREATE TABLE IF NOT EXISTS "public"."dr_exports" (
 ALTER TABLE "public"."dr_exports" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."dr_exports" IS 'Export ledger of a data release (P4b): one JSONL.gz per (stream, scope: program or component) under dr/<tag>/exports/, with sha256, size and row count once built. Admin-only; built by `campfire dr export`, read through /api/v1/dr/<tag>/files.';
+
+-- dr_release_totals: what a freeze held over every program, proprietary ones
+-- included (the counts the freeze computes). Admin-only: dr_releases is read
+-- by everyone once a release is published, so its `counts` carry the public
+-- numbers only (dr_release_counts_public).
+CREATE TABLE IF NOT EXISTS "public"."dr_release_totals" (
+    "tag" "text" NOT NULL,
+    "counts" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_release_totals_pkey" PRIMARY KEY ("tag")
+);
+
+ALTER TABLE "public"."dr_release_totals" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_release_totals" IS 'The counts of a data release''s freeze over every frozen program, proprietary ones included: rows per table, files per product type and per component. Written by dr_freeze_job, cleared by a re-freeze and a purge. Admin-only; the release row''s own counts describe the public data.';
+
+-- dr_deposits: the publication of a data release as a sequence that can stop
+-- and resume on any machine and never ends with a second DOI. One row per
+-- release: the DOI record it is deposited as (provider zenodo), or the
+-- deliberate choice to publish without one (provider none), the checks the
+-- publish gate reads, and when each step finished. Written through the
+-- dr_deposit_* RPCs; admin-only (the release row carries the DOIs).
+CREATE TABLE IF NOT EXISTS "public"."dr_deposits" (
+    "tag" "text" NOT NULL,
+    "provider" "text" NOT NULL,
+    -- a rehearsal on sandbox.zenodo.org: its DOIs (10.5072) do not resolve
+    "sandbox" boolean DEFAULT false NOT NULL,
+    -- the version series the record belongs to: spectroscopy, imaging/<field>
+    "collection" "text" NOT NULL,
+    "deposition_id" "text",
+    "record_url" "text",
+    "doi" "text",
+    "concept_doi" "text",
+    "concept_recid" "text",
+    -- the bundle that carries the DOI and the date below: the one deposited,
+    -- and the one served after publication (never rebuilt once deposited)
+    "bundle_sha256" "text",
+    -- sha256 of the bundle's file list (tables/files.ecsv): the checksum of
+    -- every data file, held by the DOI record
+    "files_sha256" "text",
+    -- the publication date written into the bundle; dr_publish stamps it
+    "planned_published_at" timestamp with time zone NOT NULL,
+    -- {<check>: {"ok": bool, "detail": text}} recorded by dr_publish_checks_set
+    "checks" "jsonb",
+    "checks_passed" boolean,
+    "checks_bundle_sha256" "text",
+    "checked_at" timestamp with time zone,
+    "reserved_at" timestamp with time zone,
+    "built_at" timestamp with time zone,
+    "deposited_at" timestamp with time zone,
+    "record_published_at" timestamp with time zone,
+    "activated_at" timestamp with time zone,
+    "created_by" "uuid",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    -- the record's metadata as approved at the review point, and as last sent
+    -- by `campfire dr deposit update`: {description_md, title, creators,
+    -- keywords}. The deposit sends exactly this, from any machine.
+    "record_metadata" "jsonb",
+    "reviewed_at" timestamp with time zone,
+    "metadata_updated_at" timestamp with time zone,
+    -- when the published record was last sent marked as withdrawn (title and
+    -- notice; `campfire dr withdraw`); NULL while it is not marked
+    "withdrawal_marked_at" timestamp with time zone,
+    -- what the record was last sent saying of the withdrawal (date, reason,
+    -- replacement): compared with the release, to tell a marking whose words
+    -- are out of date from a current one; NULL while it is not marked
+    "withdrawal_sent" "jsonb",
+    CONSTRAINT "dr_deposits_pkey" PRIMARY KEY ("tag"),
+    CONSTRAINT "dr_deposits_provider_check" CHECK (("provider" = ANY (ARRAY['zenodo'::"text", 'none'::"text"])))
+);
+
+ALTER TABLE "public"."dr_deposits" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_deposits" IS 'How a data release is published: its DOI record (provider zenodo; sandbox marks a rehearsal) or the recorded choice to publish without one (provider none), the bundle that was deposited, the results of the publish checks, the record''s metadata as approved at the review, and when each step (reserved, built, reviewed, deposited, record published, activated) finished, so the sequence resumes anywhere and never takes a second DOI. Written by the dr_deposit_* RPCs and dr_publish; admin-only.';
+
+-- dr_deposit_series: the version series of each collection on the DOI
+-- provider (Zenodo mints one "concept" DOI per series): spectroscopy,
+-- imaging/<field>, and the umbrella record every release is part of. The
+-- next version of a collection is made from the series' latest record.
+CREATE TABLE IF NOT EXISTS "public"."dr_deposit_series" (
+    "collection" "text" NOT NULL,
+    "sandbox" boolean DEFAULT false NOT NULL,
+    "provider" "text" DEFAULT 'zenodo'::"text" NOT NULL,
+    "concept_doi" "text",
+    "concept_recid" "text",
+    "latest_record_id" "text",
+    "latest_doi" "text",
+    "latest_tag" "text",
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "dr_deposit_series_pkey" PRIMARY KEY ("collection", "sandbox"),
+    CONSTRAINT "dr_deposit_series_collection_check" CHECK (("collection" ~ '^(umbrella|spectroscopy|imaging/[A-Za-z0-9][A-Za-z0-9._-]*)$'::"text"))
+);
+
+ALTER TABLE "public"."dr_deposit_series" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."dr_deposit_series" IS 'The version series of each release collection on the DOI provider: spectroscopy, imaging/<field>, and umbrella (the record every release is part of), per real / sandbox site, with the series'' concept DOI and its latest record. Admin-only.';
 
 
 
@@ -2562,11 +2925,11 @@ ALTER TABLE ONLY "public"."map_layers" ALTER COLUMN "id" SET DEFAULT "nextval"('
 
 
 
-ALTER TABLE ONLY "public"."nircam_images" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."nircam_images_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."mosaics" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."mosaics_id_seq"'::"regclass");
 
 
 
-ALTER TABLE ONLY "public"."nircam_exposures" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."nircam_exposures_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."exposures" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."exposures_id_seq"'::"regclass");
 
 
 ALTER TABLE ONLY "public"."nirspec_rate_exposures" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."nirspec_rate_exposures_id_seq"'::"regclass");
@@ -2713,8 +3076,8 @@ ALTER TABLE ONLY "public"."fitsgl_datasets"
 
 
 
-ALTER TABLE ONLY "public"."nircam_images"
-    ADD CONSTRAINT "nircam_images_pkey" PRIMARY KEY ("id");
+ALTER TABLE ONLY "public"."mosaics"
+    ADD CONSTRAINT "mosaics_pkey" PRIMARY KEY ("id");
 
 
 
@@ -2723,15 +3086,15 @@ ALTER TABLE ONLY "public"."nircam_images"
 -- dropped alongside the `version` axis. `epoch` ('' = full field) is part of the
 -- key so a subset mosaic gets its own row instead of colliding with the
 -- full-field mosaic of the same (field, tile, filter, pixel_scale, extension).
-ALTER TABLE ONLY "public"."nircam_images"
-    ADD CONSTRAINT "nircam_images_unique" UNIQUE ("field", "tile", "filter", "pixel_scale", "extension", "epoch");
+ALTER TABLE ONLY "public"."mosaics"
+    ADD CONSTRAINT "mosaics_unique" UNIQUE ("instrument", "field", "tile", "filter", "pixel_scale", "extension", "epoch");
 
 
-ALTER TABLE ONLY "public"."nircam_exposures"
-    ADD CONSTRAINT "nircam_exposures_pkey" PRIMARY KEY ("id");
+ALTER TABLE ONLY "public"."exposures"
+    ADD CONSTRAINT "exposures_pkey" PRIMARY KEY ("id");
 
-ALTER TABLE ONLY "public"."nircam_exposures"
-    ADD CONSTRAINT "nircam_exposures_unique" UNIQUE ("field", "filter", "filename");
+ALTER TABLE ONLY "public"."exposures"
+    ADD CONSTRAINT "exposures_unique" UNIQUE ("instrument", "field", "filter", "filename");
 
 ALTER TABLE ONLY "public"."nirspec_rate_exposures"
     ADD CONSTRAINT "nirspec_rate_exposures_pkey" PRIMARY KEY ("id");
@@ -3015,8 +3378,8 @@ ALTER TABLE ONLY "public"."storage_objects"
 ALTER TABLE ONLY "public"."storage_objects"
     ADD CONSTRAINT "storage_objects_deployment_id_fkey" FOREIGN KEY ("deployment_id") REFERENCES "public"."deployments"("id") ON DELETE SET NULL;
 
-ALTER TABLE ONLY "public"."nircam_images"
-    ADD CONSTRAINT "nircam_images_deployment_id_fkey" FOREIGN KEY ("deployment_id") REFERENCES "public"."deployments"("id") ON DELETE SET NULL;
+ALTER TABLE ONLY "public"."mosaics"
+    ADD CONSTRAINT "mosaics_deployment_id_fkey" FOREIGN KEY ("deployment_id") REFERENCES "public"."deployments"("id") ON DELETE SET NULL;
 
 
 
@@ -3187,7 +3550,7 @@ ALTER TABLE ONLY "public"."targets"
 
 
 ALTER TABLE ONLY "public"."objects"
-    ADD CONSTRAINT "objects_last_inspected_by_fkey" FOREIGN KEY ("last_inspected_by") REFERENCES "auth"."users"("id");
+    ADD CONSTRAINT "objects_last_inspected_by_fkey" FOREIGN KEY ("last_inspected_by_uuid") REFERENCES "auth"."users"("id");
 
 
 
@@ -3392,23 +3755,23 @@ GRANT ALL ON TABLE "public"."fields" TO "service_role";
 
 
 
-REVOKE ALL ON TABLE "public"."nircam_images" FROM "anon";
-GRANT ALL ON TABLE "public"."nircam_images" TO "authenticated";
-GRANT ALL ON TABLE "public"."nircam_images" TO "service_role";
+REVOKE ALL ON TABLE "public"."mosaics" FROM "anon";
+GRANT ALL ON TABLE "public"."mosaics" TO "authenticated";
+GRANT ALL ON TABLE "public"."mosaics" TO "service_role";
 
 
-REVOKE ALL ON TABLE "public"."nircam_exposures" FROM "anon";
-GRANT ALL ON TABLE "public"."nircam_exposures" TO "authenticated";
-GRANT ALL ON TABLE "public"."nircam_exposures" TO "service_role";
+REVOKE ALL ON TABLE "public"."exposures" FROM "anon";
+GRANT ALL ON TABLE "public"."exposures" TO "authenticated";
+GRANT ALL ON TABLE "public"."exposures" TO "service_role";
 
 
--- nirspec_rate_exposures is admin-only (RLS); not granted to anon. Mirrors nircam_exposures.
+-- nirspec_rate_exposures is admin-only (RLS); not granted to anon. Mirrors exposures.
 REVOKE ALL ON TABLE "public"."nirspec_rate_exposures" FROM "anon";
 GRANT ALL ON TABLE "public"."nirspec_rate_exposures" TO "authenticated";
 GRANT ALL ON TABLE "public"."nirspec_rate_exposures" TO "service_role";
 
 
--- spectrum_exposures is admin-only (RLS); not granted to anon. Mirrors nircam_exposures.
+-- spectrum_exposures is admin-only (RLS); not granted to anon. Mirrors exposures.
 REVOKE ALL ON TABLE "public"."spectrum_exposures" FROM "anon";
 GRANT ALL ON TABLE "public"."spectrum_exposures" TO "authenticated";
 GRANT ALL ON TABLE "public"."spectrum_exposures" TO "service_role";
@@ -3466,7 +3829,8 @@ GRANT ALL ON TABLE "public"."archive_collections" TO "service_role";
 -- Data releases (P4a): frozen tables are read under RLS by authenticated
 -- accounts (policies.sql) and written only through the SECURITY DEFINER
 -- dr_* RPCs, so authenticated gets SELECT alone; the export ledger is
--- admin-only through its policy. Never anon.
+-- admin-only through its policy. anon reads only what the release pages
+-- show signed out (granted after this block).
 REVOKE ALL ON TABLE "public"."dr_releases" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_releases" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_releases" TO "authenticated";
@@ -3495,6 +3859,18 @@ REVOKE ALL ON TABLE "public"."dr_targets" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_targets" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_targets" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_targets" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_programs" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_programs" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_programs" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_programs" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_observations" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_observations" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_observations" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_observations" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_shutters" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_shutters" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_shutters" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_shutters" TO "service_role";
 REVOKE ALL ON TABLE "public"."dr_lines" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_lines" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_lines" TO "authenticated";
@@ -3503,14 +3879,40 @@ REVOKE ALL ON TABLE "public"."dr_photometry" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_photometry" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_photometry" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_photometry" TO "service_role";
-REVOKE ALL ON TABLE "public"."dr_nircam_images" FROM "anon";
-REVOKE ALL ON TABLE "public"."dr_nircam_images" FROM "authenticated";
-GRANT SELECT ON TABLE "public"."dr_nircam_images" TO "authenticated";
-GRANT ALL ON TABLE "public"."dr_nircam_images" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_mosaics" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_mosaics" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_mosaics" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_mosaics" TO "service_role";
 REVOKE ALL ON TABLE "public"."dr_fields" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_fields" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_fields" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_fields" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_docs" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_docs" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_docs" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_docs" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_errata" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_errata" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_errata" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_errata" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_index_schemas" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_index_schemas" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_index_schemas" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_index_schemas" TO "service_role";
+
+-- What a release page shows a signed-out visitor, read as anon under the
+-- same rule as the public SQL reader (policies.sql, "anon and the release
+-- pages"): the release row, its docs, its mosaic index, and the manifest
+-- rows no program owns (page figures, field products). The frozen catalog
+-- tables stay closed to anon.
+GRANT SELECT ON TABLE "public"."dr_releases" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_docs" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_errata" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_mosaics" TO "anon";
+-- the field record of a published release (name, coverage, grid scale): what its public page shows
+GRANT SELECT ON TABLE "public"."dr_fields" TO "anon";
+GRANT SELECT ON TABLE "public"."dr_manifest" TO "anon";
+
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_filter_options" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_filter_options" TO "authenticated";
@@ -3519,6 +3921,20 @@ REVOKE ALL ON TABLE "public"."dr_exports" FROM "anon";
 REVOKE ALL ON TABLE "public"."dr_exports" FROM "authenticated";
 GRANT SELECT ON TABLE "public"."dr_exports" TO "authenticated";
 GRANT ALL ON TABLE "public"."dr_exports" TO "service_role";
+REVOKE ALL ON TABLE "public"."dr_release_totals" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_release_totals" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_release_totals" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_release_totals" TO "service_role";
+
+REVOKE ALL ON TABLE "public"."dr_deposits" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_deposits" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_deposits" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_deposits" TO "service_role";
+
+REVOKE ALL ON TABLE "public"."dr_deposit_series" FROM "anon";
+REVOKE ALL ON TABLE "public"."dr_deposit_series" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."dr_deposit_series" TO "authenticated";
+GRANT ALL ON TABLE "public"."dr_deposit_series" TO "service_role";
 
 
 
@@ -3617,14 +4033,14 @@ GRANT ALL ON SEQUENCE "public"."map_layers_id_seq" TO "service_role";
 
 
 
-REVOKE ALL ON SEQUENCE "public"."nircam_images_id_seq" FROM "anon";
-GRANT ALL ON SEQUENCE "public"."nircam_images_id_seq" TO "authenticated";
-GRANT ALL ON SEQUENCE "public"."nircam_images_id_seq" TO "service_role";
+REVOKE ALL ON SEQUENCE "public"."mosaics_id_seq" FROM "anon";
+GRANT ALL ON SEQUENCE "public"."mosaics_id_seq" TO "authenticated";
+GRANT ALL ON SEQUENCE "public"."mosaics_id_seq" TO "service_role";
 
 
-REVOKE ALL ON SEQUENCE "public"."nircam_exposures_id_seq" FROM "anon";
-GRANT ALL ON SEQUENCE "public"."nircam_exposures_id_seq" TO "authenticated";
-GRANT ALL ON SEQUENCE "public"."nircam_exposures_id_seq" TO "service_role";
+REVOKE ALL ON SEQUENCE "public"."exposures_id_seq" FROM "anon";
+GRANT ALL ON SEQUENCE "public"."exposures_id_seq" TO "authenticated";
+GRANT ALL ON SEQUENCE "public"."exposures_id_seq" TO "service_role";
 
 
 REVOKE ALL ON SEQUENCE "public"."nirspec_rate_exposures_id_seq" FROM "anon";
@@ -3712,14 +4128,16 @@ GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "authenticated";
 GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "service_role";
 
 -- campfire_reader (Catalog Read Model phase 4, supabase/roles.sql): SELECT on
--- the catalog and the published releases, under the reader_* policies in
--- policies.sql. Nothing else is granted to it: no other table, no sequence, no
+-- the catalog and the registry rows of published releases, under the
+-- reader_* policies in policies.sql. A release's catalog tables are read in
+-- its own schema (rel_<tag>, granted at the seal by dr_index_seal), not in
+-- the frozen dr_* tables. Nothing else is granted to it: no other table, no sequence, no
 -- function (postgres default privileges name only authenticated and
 -- service_role). check_reader_role.sql asserts this set is the whole grant.
 GRANT SELECT ON TABLE "public"."programs" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."observations" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."fields" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."nircam_images" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."mosaics" TO "campfire_reader";
 -- objects / dr_objects: every column except the member aggregates, which
 -- count hidden members (programs, observations, gratings, n_targets, n_spectra,
 -- max_snr, max_exposure_time, search_text; evidence_programs and
@@ -3733,16 +4151,11 @@ GRANT SELECT ON TABLE "public"."lines" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."catalog_matches" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."photometry" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_releases" TO "campfire_reader";
-GRANT SELECT ("tag", "id", "object_id", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "staleness_reason", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."dr_objects" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_targets" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_spectra" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_line_fits" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_lines" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_catalog_matches" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_photometry" TO "campfire_reader";
-GRANT SELECT ON TABLE "public"."dr_nircam_images" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."dr_mosaics" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_fields" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."dr_manifest" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."dr_docs" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."dr_errata" TO "campfire_reader";
 
 
 
@@ -3754,6 +4167,9 @@ GRANT SELECT ON TABLE "public"."dr_manifest" TO "campfire_reader";
 -- anon revoke lives here rather than beside one.
 REVOKE ALL ON SEQUENCE "public"."sync_deletions_id_seq" FROM "anon";
 REVOKE ALL ON SEQUENCE "public"."sync_snapshots_id_seq" FROM "anon";
+-- dr_errata is written only by its admin RPCs (SECURITY DEFINER)
+REVOKE ALL ON SEQUENCE "public"."dr_errata_id_seq" FROM "anon";
+REVOKE ALL ON SEQUENCE "public"."dr_errata_id_seq" FROM "authenticated";
 
 ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT ALL ON SEQUENCES TO "postgres";
 ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT ALL ON SEQUENCES TO "authenticated";

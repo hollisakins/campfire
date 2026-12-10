@@ -7,9 +7,18 @@ blackbody and modified-blackbody templates are cheap and built at fit time
 (``assemble_sfhz_template_grid``).
 
 Each grid file carries a fingerprint of the code and config that built it, and
-``load_template_grid`` rebuilds a missing or stale grid before zfit uses it.
+``load_template_grid`` replaces a missing or stale grid before zfit uses it:
+it downloads the published grid with that fingerprint if there is one, and
+otherwise builds it. The published grids are GitHub Release assets listed in
+``data/template_grids.json`` with their checksums, written by
+``scripts/publish_template_grids.py``. Building needs bagpipes with the stellar
+grids named by ``SFHZ_STELLAR_FILE``, which PyPI's bagpipes doesn't load (the
+hollisakins/bagpipes fork, branch ``custom``, does), so bagpipes is not a
+dependency of this package: with the published grids, nobody needs it.
 """
 
+import hashlib
+import json
 import os
 import pickle
 import numpy as np
@@ -144,6 +153,16 @@ def _make_rest_frame_wave_grid(dv, lam_obs_min=0.54, lam_obs_max=5.6, z_max=20):
 # Grids stamped with another version are stale and get rebuilt.
 SFHZ_GRID_VERSION = 1
 
+# The stellar population models the continuum SEDs are built from, as bagpipes
+# names their grid file. A build refuses a bagpipes configured with any other,
+# and the name is part of the fingerprint.
+SFHZ_STELLAR_FILE = 'bpass_2.2.1_bin_imf135_300_stellar_grids.fits'
+
+# Grids published for download, keyed by fingerprint (see the module docstring).
+PUBLISHED_GRIDS_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    'data', 'template_grids.json')
+
 
 class TemplateGridError(RuntimeError):
     """A template grid is missing or stale and could not be (re)built."""
@@ -183,15 +202,12 @@ def sfhz_grid_spec(grid_config):
 
 def sfhz_fingerprint(spec):
     """Hash of everything in this package that determines an sfhz grid's
-    contents: the grid version, the continuum parameters and ``spec``.
-
-    Not covered: the bagpipes install and its stellar grids. The grid records
-    the stellar file it was built with, for provenance only.
+    contents: the grid version, the stellar models, the continuum parameters
+    and ``spec``. Not covered: the bagpipes code itself.
     """
-    import hashlib
-    import json
     payload = {
         'version': SFHZ_GRID_VERSION,
+        'stellar': SFHZ_STELLAR_FILE,
         'continuum': _SFHZ_CONTINUUM_PARAMS,
         'spec': {k: spec[k] for k in ('z_min', 'z_max', 'dv', 'z_bin_edges')},
     }
@@ -209,10 +225,16 @@ def _import_bagpipes():
         raise TemplateGridError(
             f"cannot build template grids: importing bagpipes failed ({e})") from e
     from bagpipes import config as bp_config
+    stellar_file = getattr(bp_config, 'stellar_file', None)
+    if stellar_file != SFHZ_STELLAR_FILE:
+        raise TemplateGridError(
+            f"cannot build template grids: bagpipes uses the stellar grids "
+            f"{stellar_file}, but the templates are built from {SFHZ_STELLAR_FILE} "
+            "(install the hollisakins/bagpipes fork, branch custom)")
     if not hasattr(bp_config, 'live_frac'):
         raise TemplateGridError(
             "cannot build template grids: bagpipes has no stellar grids; place "
-            f"{getattr(bp_config, 'stellar_file', 'its stellar grid file')} in "
+            f"{stellar_file} in "
             f"{getattr(bp_config, 'grid_dir', 'bagpipes/models/grids/')}")
     return bp, bp_config
 
@@ -344,14 +366,61 @@ def template_grid_status(path, fingerprint):
     return grid, None
 
 
+def published_grid(fingerprint):
+    """The published grid with ``fingerprint`` (``{'url', 'sha256', 'bytes'}``),
+    or None if there is none."""
+    try:
+        with open(PUBLISHED_GRIDS_FILE) as f:
+            published = json.load(f)
+    except FileNotFoundError:
+        return None
+    return published.get('grids', {}).get(fingerprint)
+
+
+def download_template_grid(entry, path, timeout=60):
+    """Download the published grid ``entry`` to ``path``.
+
+    The file is written beside ``path`` and renamed into place only if its
+    SHA-256 matches the published one, so it is never unpickled unverified and
+    a failed download leaves any previous file alone.
+    """
+    import tempfile
+    import urllib.request
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, suffix='.part')
+    try:
+        digest = hashlib.sha256()
+        with os.fdopen(fd, 'wb') as out, \
+                urllib.request.urlopen(entry['url'], timeout=timeout) as response:
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != entry['sha256']:
+            raise TemplateGridError(
+                f"{entry['url']} does not match its published checksum")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def load_template_grid(name, grid_config, *, build=True):
-    """Load the sfhz grid ``grid_config`` describes, rebuilding it first if it
+    """Load the sfhz grid ``grid_config`` describes, replacing it first if it
     is missing or stale.
 
     The file at ``grid_config['file']`` is used only if its fingerprint matches
-    what the current code and config would build. Otherwise it is rebuilt in
-    place (``build=True``) or a ``TemplateGridError`` is raised. A failed
-    rebuild raises as well: an out-of-date grid is never used.
+    what the current code and config would build. Otherwise (``build=True``)
+    the published grid with that fingerprint is downloaded in its place, or,
+    if there is none or the download fails, the grid is built; with
+    ``build=False`` a ``TemplateGridError`` is raised. If neither works it
+    raises as well: an out-of-date grid is never used.
     """
     path = grid_config['file']
     spec = sfhz_grid_spec(grid_config)
@@ -361,12 +430,31 @@ def load_template_grid(name, grid_config, *, build=True):
         return grid
     if not build:
         raise TemplateGridError(f"template grid '{name}' at {path} is {problem}")
-    print(f"Template grid '{name}' at {path} is {problem}; rebuilding it")
+
+    failures = []
+    entry = published_grid(fingerprint)
+    if entry is None:
+        failures.append('no grid with its fingerprint is published')
+    else:
+        print(f"Template grid '{name}' at {path} is {problem}; downloading it "
+              f"({entry['bytes'] / 1e6:.1f} MB) from {entry['url']}")
+        try:
+            download_template_grid(entry, path)
+        except (TemplateGridError, OSError) as e:
+            failures.append(f"downloading it failed: {e}")
+        else:
+            grid, downloaded_problem = template_grid_status(path, fingerprint)
+            if downloaded_problem is None:
+                return grid
+            failures.append(f"the downloaded grid is {downloaded_problem}")
+
+    print(f"Template grid '{name}' at {path} is {problem}; building it")
     try:
         make_sfhz_template_grid(**spec, output_file=path)
     except TemplateGridError as e:
-        raise TemplateGridError(f"template grid '{name}' at {path} is {problem}, "
-                                f"and rebuilding it failed: {e}") from e
+        failures.append(f"building it failed: {e}")
+        raise TemplateGridError(f"template grid '{name}' at {path} is {problem}: "
+                                + '; '.join(failures)) from e
     grid, problem = template_grid_status(path, fingerprint)
     if problem is not None:  # pragma: no cover - make_sfhz_template_grid wrote it
         raise TemplateGridError(f"rebuilt template grid '{name}' at {path} is {problem}")

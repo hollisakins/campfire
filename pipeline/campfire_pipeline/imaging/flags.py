@@ -8,7 +8,10 @@ small file per exposure, ``<flags_dir>/<rootname>_flags.fits``:
 
 * ``BPIX`` / ``OUT`` image extensions (compressed): the data-quality bits the
   ``bad_pixel`` and ``outlier`` steps add;
-* ``CFP_BPIX`` / ``CFP_OUT`` in the primary header: those steps' stamps;
+* ``CFP_BPIX`` / ``CFP_OUT`` in the primary header: those steps' stamps, each
+  with the hash of the step's config beside it (``CFH_BPIX`` / ``CFH_OUT``,
+  see ``common/cfp.py``), so flags made under another config are derived
+  again (``orchestrate._stale_flags``);
 * ``CANSIZE`` / ``CANMTNS``: the size and modification time of the canonical
   exposure the flags were derived from. A flag file whose canonical exposure
   has since been rewritten (re-processed, re-aligned, mask changed) is stale
@@ -31,6 +34,8 @@ import uuid
 
 import numpy as np
 from astropy.io import fits
+
+from campfire_pipeline.common import cfp
 
 _DO_NOT_USE = 1
 PLANES = ('BPIX', 'OUT')
@@ -189,9 +194,16 @@ def write_plane(flags_dir, exposure_path, name, bits, stamp_value, drop=()):
     header, planes = _read_all(path)
     planes[name] = np.asarray(bits, dtype=np.uint32)
     header[STAMPS[name]] = stamp_value
+    # the active config hash of the step, beside its stamp (none is active
+    # outside a pipeline run, e.g. when an engine is driven directly)
+    step_hash = cfp.config_hashes().get(STAMPS[name])
+    if step_hash:
+        header[cfp.hash_key(STAMPS[name])] = step_hash
+    else:
+        header.remove(cfp.hash_key(STAMPS[name]), ignore_missing=True)
     for other in drop:
         planes.pop(other, None)
-        header.remove(STAMPS[other], ignore_missing=True)
+        _drop_stamp(header, other)
     _write(path, header, planes)
 
 
@@ -204,9 +216,14 @@ def clear_step(flags_dir, exposure_path, name):
     if name not in planes and STAMPS[name] not in header:
         return False
     planes.pop(name, None)
-    header.remove(STAMPS[name], ignore_missing=True)
+    _drop_stamp(header, name)
     _write(path, header, planes)
     return True
+
+
+def _drop_stamp(header, name):
+    for card in (STAMPS[name], cfp.hash_key(STAMPS[name])):
+        header.remove(card, ignore_missing=True)
 
 
 def mask_bits(exposure_path, fuse_spike):

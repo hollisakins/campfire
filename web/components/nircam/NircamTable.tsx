@@ -13,8 +13,9 @@ import {
   ColumnDef,
 } from '@tanstack/react-table';
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
-import { useDrTag } from '@/lib/dr/client';
+import { useReadOnly } from '@/lib/sources/client';
 import type { NircamProductRow } from '@/lib/types';
+import { imagingInstrumentLabel } from '@/lib/imaging-instruments';
 import type { NircamFilterOptions } from './NircamFilterBar';
 import { Card } from '@/components/ui/Card';
 import { TablePagination } from '@/components/ui/TablePagination';
@@ -33,11 +34,20 @@ interface NircamTableProps {
   thumbnails: Record<string, string>;
   /** mosaic base key -> presigned large quick-look URL (popup). */
   quicklooks: Record<string, string>;
+  /** mosaic base key -> presigned URL of the mosaic's manifest (sci rows). */
+  manifests?: Record<string, string>;
   /** Filters covered by a FitsGL dataset — enables the per-row map View. */
   viewableFilters: Set<string>;
   /** Under a release (P6c-2): the live keys whose archived copies the
    *  release holds, the only rows offered for download. Null = live (all). */
   downloadable?: string[] | null;
+  /** Under a release: storage key -> version of the release the file last
+   *  changed in. Null = no "Changed in" column (the live page). */
+  changedIn?: Record<string, string> | null;
+  /** A release read at its own address: storage key -> the file's public address. */
+  downloads?: Record<string, string>;
+  /** The version of the release being browsed (marks files it changed). */
+  version?: string | null;
   onSelectionChange?: (selected: NircamProductRow[]) => void;
 }
 
@@ -102,11 +112,11 @@ const compareTiles = (a: string | null, b: string | null): number => {
 // Per-row FITS download: authorizes + presigns the key server-side (routed by
 // product kind), then navigates the browser to the credential-free proxy URL.
 // Text-glyph action per the design (↓ FITS), not an icon button.
-const DownloadCell: React.FC<{ row: NircamProductRow; downloadable: string[] | null }> = ({ row, downloadable }) => {
+const DownloadCell: React.FC<{ row: NircamProductRow; downloadable: string[] | null; href?: string }> = ({ row, downloadable, href }) => {
   const [busy, setBusy] = useState(false);
   // Under a release only members the release holds archived are offered;
   // the actions then hand out the archived copies (P6c-2).
-  const readOnly = useDrTag() !== null;
+  const readOnly = useReadOnly();
   const offered = !readOnly || (downloadable?.includes(row.file_path) ?? false);
 
   const handleDownload = async () => {
@@ -134,6 +144,20 @@ const DownloadCell: React.FC<{ row: NircamProductRow; downloadable: string[] | n
   };
 
   if (!offered) return null;
+  // a published release's file has a public address: a plain link
+  if (href) {
+    return (
+      <a
+        href={href}
+        download={row.file_path.split('/').pop() || row.file_path}
+        title="Download FITS"
+        className="group/act inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-2 transition-colors"
+      >
+        <span className="font-mono text-text-tertiary group-hover/act:text-primary">↓</span>
+        <span>FITS</span>
+      </a>
+    );
+  }
   return (
     <button
       type="button"
@@ -153,8 +177,9 @@ export const NircamTable: React.FC<NircamTableProps> = ({
   filters,
   thumbnails,
   quicklooks,
+  manifests,
   viewableFilters,
-  onSelectionChange, downloadable,
+  onSelectionChange, downloadable, changedIn, version, downloads,
 }) => {
   const [sorting, setSorting] = useState<SortingState>([
     { id: 'filter', desc: false },
@@ -169,6 +194,9 @@ export const NircamTable: React.FC<NircamTableProps> = ({
   // epoch axis) drops out when one of those facets is active.
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
+      if (filters.instruments.length > 0 && !filters.instruments.includes(p.instrument)) {
+        return false;
+      }
       if (filters.filters.length > 0 && !filters.filters.includes(p.filter)) {
         return false;
       }
@@ -202,6 +230,13 @@ export const NircamTable: React.FC<NircamTableProps> = ({
   // the filter bar, which hides its Epoch facet in the same case.
   const hasNamedEpochs = useMemo(
     () => products.some((p) => (p.epoch ?? '') !== ''),
+    [products],
+  );
+
+  // Instrument is an axis only when the field has mosaics of more than one
+  // instrument; mirror the filter bar's facet.
+  const hasSeveralInstruments = useMemo(
+    () => new Set(products.map((p) => p.instrument)).size > 1,
     [products],
   );
 
@@ -248,6 +283,19 @@ export const NircamTable: React.FC<NircamTableProps> = ({
           );
         },
       },
+      ...(hasSeveralInstruments
+        ? [{
+            accessorKey: 'instrument',
+            header: ({ column }) => (
+              <SortableHeader column={column}>Instrument</SortableHeader>
+            ),
+            cell: ({ row }) => (
+              <span className="text-sm text-text-primary">
+                {imagingInstrumentLabel(row.original.instrument)}
+              </span>
+            ),
+          } satisfies ColumnDef<NircamProductRow>]
+        : []),
       {
         accessorKey: 'filter',
         header: ({ column }) => (
@@ -352,15 +400,51 @@ export const NircamTable: React.FC<NircamTableProps> = ({
         },
         sortingFn: 'basic',
       },
+      ...(changedIn
+        ? [{
+            id: 'changed_in',
+            accessorFn: (row) => changedIn[row.file_path] ?? '',
+            header: ({ column }) => (
+              <SortableHeader column={column}>Changed in</SortableHeader>
+            ),
+            cell: ({ row }) => {
+              const v = changedIn[row.original.file_path];
+              if (!v) return <span className="text-sm text-text-tertiary">—</span>;
+              // a file this release changed stands out from one it carried over
+              return (
+                <span className={`font-mono text-xs ${v === version ? 'font-semibold text-primary' : 'text-text-secondary'}`}>
+                  {v}
+                </span>
+              );
+            },
+          } satisfies ColumnDef<NircamProductRow>]
+        : []),
       {
         id: 'actions',
         header: () => <span className="block text-right">Actions</span>,
         enableSorting: false,
         cell: ({ row }) => {
           const p = row.original;
+          // A band of the field's map dataset, whatever its instrument (the
+          // dataset holds every instrument's mosaics of the field's tiles).
           const canView = p.extension === 'sci' && viewableFilters.has(p.filter);
+          // What the mosaic was built from, once per mosaic (its sci row).
+          const base = p.kind === 'mosaic' && p.extension === 'sci' ? mosaicBase(p) : null;
+          const manifestUrl = base ? manifests?.[base] : undefined;
           return (
             <div className="flex items-center justify-end gap-1">
+              {manifestUrl && (
+                <a
+                  href={manifestUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="What this mosaic was built from: inputs, configuration, software, alignment"
+                  className="group/act inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-2 transition-colors"
+                >
+                  <span className="font-mono text-text-tertiary group-hover/act:text-primary">{'{}'}</span>
+                  <span>Manifest</span>
+                </a>
+              )}
               {canView && (
                 <Link
                   href={`/map?field=${encodeURIComponent(p.field)}&filter=${encodeURIComponent(p.filter)}`}
@@ -371,13 +455,13 @@ export const NircamTable: React.FC<NircamTableProps> = ({
                   <span>View</span>
                 </Link>
               )}
-              <DownloadCell row={p} downloadable={downloadable ?? null} />
+              <DownloadCell row={p} downloadable={downloadable ?? null} href={downloads?.[p.file_path]} />
             </div>
           );
         },
       },
     ],
-    [thumbnails, quicklooks, viewableFilters, hasNamedEpochs, downloadable]
+    [thumbnails, quicklooks, manifests, viewableFilters, hasNamedEpochs, hasSeveralInstruments, downloadable, changedIn, version, downloads]
   );
 
   const table = useReactTable({

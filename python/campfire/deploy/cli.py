@@ -31,6 +31,10 @@ import sys
 import click
 
 from campfire.deploy.config import load_config, load_programs, resolve_imaging_config, resolve_photometry_config, resolve_tiles_dir
+from campfire.modality import (
+    IMAGING, SPECTROSCOPY, ModalityGroup, normalize_names, resolve_instruments,
+    resolve_products,
+)
 
 
 class _VariadicOption(click.Option):
@@ -158,6 +162,14 @@ def _lifecycle_options(f):
     f = click.option('--local', is_flag=True,
                      help='Use local Supabase (127.0.0.1:54321).')(f)
     return f
+
+
+def _lifecycle_instrument_option(f):
+    """``--instrument`` for publish / revoke --field, as `campfire push im` declares it."""
+    return click.option(
+        '--instrument', 'instruments', multiple=True, cls=_VariadicOption,
+        help=f"With --field: only these instruments' deployments "
+             f"({', '.join(IMAGING.instruments)}; default: every instrument of the field).")(f)
 
 
 def _resolve_local(ctx, local: bool) -> bool:
@@ -316,9 +328,23 @@ def source_ids_option(f):
     return f
 
 
-def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics):
+def _field_deploy_instruments(field, instrument_names):
+    """The imaging instruments one ``campfire deploy --field`` covers, one deploy
+    each: those named by ``--instrument``, else every instrument with products
+    of the field on this machine. With nothing on disk the first instrument of
+    the vocabulary is returned, so its deploy reports the directory it expected.
+    """
+    if instrument_names:
+        return resolve_instruments(IMAGING, instrument_names)
+    from campfire.deploy.nircam import instruments_on_disk
+    return instruments_on_disk(field) or list(IMAGING.instruments)[:1]
+
+
+def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics,
+                           instruments=('nircam',)):
     """Resolve a field deploy's ``--products`` / ``--no-mosaics`` / ``--tile``
-    against the `campfire push im` vocabulary, before any network call.
+    against the `campfire push im` vocabulary of ``instruments``, before any
+    network call.
 
     ``--no-mosaics`` is shorthand for every product but mosaics. ``--tile``
     narrows mosaics, so it needs them in the selection, and a tile that names no
@@ -327,7 +353,7 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
     if no_mosaics and product_names:
         raise click.UsageError('--no-mosaics is shorthand for --products exposures,expmaps; '
                                'use one or the other.')
-    products = resolve_products(IMAGING, ['nircam'], product_names, verb='push')
+    products = resolve_products(IMAGING, list(instruments), product_names, verb='push')
     if no_mosaics:
         products = [p for p in products if p != 'mosaics']
     tile_list = normalize_names(tiles)
@@ -338,7 +364,7 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
         from campfire.deploy.push import field_mosaic_tiles
         filters = [f.lower() for f in normalize_names(filter_names)] or None
         try:
-            have = field_mosaic_tiles(field, filters)
+            have = field_mosaic_tiles(field, filters, instruments=list(instruments))
         except ValueError as e:
             raise click.UsageError(str(e))
         missing = [t for t in tile_list if t not in have]
@@ -358,19 +384,30 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
 @click.option('--obs', default=None, multiple=True, type=str, cls=_VariadicOption,
               help='NIRSpec observation name(s) (e.g. ember_uds_p4).')
 @click.option('--field', default=None, type=str,
-              help='NIRCam field name (e.g. cosmos). Deploys exposures/mosaics for '
-                   'the field; mutually exclusive with --obs.')
+              help='Imaging field name (e.g. cosmos). Deploys exposures/mosaics for '
+                   'the field, one deploy per instrument; mutually exclusive with --obs.')
+@click.option('--instrument', 'instruments', multiple=True, cls=_VariadicOption,
+              help=f"--field only: these instruments ({', '.join(IMAGING.instruments)}; "
+                   "default: every one with products of the field on this machine).")
 @click.option('--filter', '--filters', 'filter_names', multiple=True, cls=_VariadicOption,
-              help='NIRCam --field only: narrow to these filters (default: all).')
+              help='--field only: narrow to these filters (default: all).')
 @click.option('--products', 'product_names', multiple=True, cls=_VariadicOption,
-              help='NIRCam --field only: what to deploy, as for `campfire push im`: '
+              help='--field only: what to deploy, as for `campfire push im`: '
                    'mosaics, exposures, expmaps (space or comma separated; default: all).')
 @click.option('--tile', 'tiles', multiple=True, type=str, cls=_VariadicOption,
-              help='NIRCam --field only: narrow mosaics to these fields.toml tiles.')
+              help='--field only: narrow mosaics to these fields.toml tiles.')
 @click.option('--no-mosaics', 'no_mosaics', is_flag=True,
-              help='NIRCam --field only: shorthand for --products exposures,expmaps. '
+              help='--field only: shorthand for --products exposures,expmaps. '
                    'For the inspect-then-rebuild loop, where mosaics built before '
                    'masking are superseded anyway.')
+@click.option('--changelog', 'changelog', default=None, metavar='TEXT',
+              help='--field only: what changed in this deploy. Shown on the field '
+                   'page until the next release of the field, whose notes it seeds. '
+                   'Recorded per instrument: with several instruments, on each one '
+                   'this run changes. Without it, a deploy that changes mosaics asks, '
+                   'once per instrument.')
+@click.option('--no-changelog', 'no_changelog', is_flag=True,
+              help='--field only: do not ask for a changelog.')
 @click.option('--dry-run', is_flag=True, help='Show what would happen without making changes.')
 @click.option('--source-ids', multiple=True, type=str, default=None,
               cls=_VariadicOption, callback=_parse_source_ids,
@@ -400,18 +437,18 @@ def _field_deploy_products(field, product_names, tiles, filter_names, no_mosaics
                    '(bypasses RLS + presigned URLs). For unattended / CI deploys. '
                    'Equivalent to CAMPFIRE_DEPLOY_MODE=service-role.')
 @click.pass_context
-def deploy_group(ctx, config_path, obs, field, filter_names, product_names, tiles,
-                 no_mosaics, dry_run,
+def deploy_group(ctx, config_path, obs, field, instruments, filter_names, product_names,
+                 tiles, no_mosaics, changelog, no_changelog, dry_run,
                  source_ids, supabase_only, force_overwrite, auto_approve, steal_lease,
                  no_shutters, no_photometry, skip_astrometry, draft, local,
                  service_role):
     """Deploy CAMPFIRE pipeline products to Supabase + object storage.
 
-    NIRSpec: `campfire deploy --obs <obs>`.  NIRCam:
-    `campfire deploy --field <field> [--products ...] [--filters ...] [--tile ...]
-    [--draft]` — first-class parity, recording a field-scoped deployment
-    (published by default; --draft holds it admin-only for review, then
-    `deploy publish --field`). --products takes the `campfire push im` names
+    NIRSpec: `campfire deploy --obs <obs>`.  Imaging:
+    `campfire deploy --field <field> [--instrument ...] [--products ...]
+    [--filters ...] [--tile ...] [--draft]` — first-class parity, recording a
+    field-scoped deployment per instrument (published by default; --draft holds
+    it admin-only for review, then `deploy publish --field`). --products takes the `campfire push im` names
     (mosaics, exposures, expmaps); --tile narrows mosaics.
     """
     ctx.ensure_object(dict)
@@ -428,37 +465,68 @@ def deploy_group(ctx, config_path, obs, field, filter_names, product_names, tile
         _gate_admin(load_config(config_path, local=local,
                                 service_role=ctx.obj['service_role']))
 
-    # When invoked without a subcommand: NIRCam field deploy (--field) or NIRSpec
+    # When invoked without a subcommand: imaging field deploy (--field) or NIRSpec
     # observation deploy (--obs).
     if ctx.invoked_subcommand is None:
         if field and obs:
-            print("Error: --field (NIRCam) and --obs (NIRSpec) are mutually exclusive.")
+            print("Error: --field (imaging) and --obs (NIRSpec) are mutually exclusive.")
             sys.exit(1)
         if no_mosaics and not field:
-            print("Error: --no-mosaics applies to the NIRCam field deploy; "
+            print("Error: --no-mosaics applies to the imaging field deploy; "
                   "use it with --field.")
             sys.exit(1)
-        if (product_names or tiles or filter_names) and not field:
+        if (product_names or tiles or filter_names or instruments) and not field:
             raise click.UsageError(
-                '--products, --filters and --tile apply to the NIRCam field deploy; '
-                'use them with --field.')
+                '--instrument, --products, --filters and --tile apply to the imaging '
+                'field deploy; use them with --field.')
+        if (changelog is not None or no_changelog) and not field:
+            print("Error: --changelog / --no-changelog apply to the imaging field "
+                  "deploy; use them with --field.")
+            sys.exit(1)
+        if changelog is not None and no_changelog:
+            print("Error: --changelog and --no-changelog are mutually exclusive.")
+            sys.exit(1)
+        if changelog is not None:
+            from campfire.deploy.supabase import normalize_changelog
+            try:
+                changelog = normalize_changelog(changelog)
+            except ValueError as e:
+                print(f"Error: {e}")
+                sys.exit(1)
+            if changelog is None:
+                print("Error: --changelog is empty; say what changed, or pass --no-changelog.")
+                sys.exit(1)
         if field:
+            chosen = _field_deploy_instruments(field, instruments)
             products = _field_deploy_products(field, product_names, tiles, filter_names,
-                                              no_mosaics)
+                                              no_mosaics, chosen)
             config = load_config(config_path, local=local,
                                  service_role=ctx.obj['service_role'])
             _announce_auth_mode(config)
             from campfire.deploy.nircam import deploy_nircam
-            _run_deploy_flow(
-                deploy_nircam, field, config,
-                filters=[f.lower() for f in normalize_names(filter_names)] or None,
-                dry_run=dry_run, draft=draft,
-                products=products, tiles=normalize_names(tiles) or None,
-                explicit_products=bool(product_names),
-                steal_lease=steal_lease, auto_approve=auto_approve)
+            # One deploy per instrument, one after another, each under the
+            # field's lease and with its own plan and confirmation. A
+            # deployment is one instrument's, and so is its changelog: one
+            # --changelog over several instruments is recorded on each
+            # instrument this run changes, and the question is asked per
+            # instrument.
+            if len(chosen) > 1:
+                print(f"Instruments of '{field}': {', '.join(chosen)} "
+                      f"(one deploy each; --instrument narrows)")
+            for instrument in chosen:
+                _run_deploy_flow(
+                    deploy_nircam, field, config,
+                    filters=[f.lower() for f in normalize_names(filter_names)] or None,
+                    dry_run=dry_run, draft=draft,
+                    products=products, tiles=normalize_names(tiles) or None,
+                    explicit_products=bool(product_names),
+                    steal_lease=steal_lease, auto_approve=auto_approve,
+                    changelog=changelog, no_changelog=no_changelog,
+                    changelog_if_changed=len(chosen) > 1,
+                    instrument=instrument)
             return
         if not obs:
-            print("Error: --obs (NIRSpec) or --field (NIRCam) is required for full deployment.")
+            print("Error: --obs (NIRSpec) or --field (imaging) is required for full deployment.")
             print("Usage: campfire deploy --obs <observation_name>")
             print("       campfire deploy --field <field> [--filter <f> ...] [--draft]")
             sys.exit(1)
@@ -541,11 +609,6 @@ def deploy_group(ctx, config_path, obs, field, filter_names, product_names, tile
 # The mirror of `campfire pull <modality>` (campfire/modality.py): the same
 # modalities, aliases, product names and narrowers, so a pull and a push of
 # the same selection read alike.
-
-from campfire.modality import (  # noqa: E402
-    IMAGING, SPECTROSCOPY, ModalityGroup, normalize_names, resolve_instruments,
-    resolve_products,
-)
 
 _PUSH_LEGACY_FLAGS = ('--obs', '--field', '--filter', '--filters', '--source-ids')
 
@@ -685,7 +748,8 @@ def push_imaging(ctx, fields, instruments, products, filter_names, tiles, config
         have: set[str] = set()
         for field in field_list:
             try:
-                have |= field_mosaic_tiles(field, filters)
+                have |= field_mosaic_tiles(field, filters,
+                                           instruments=insts if instruments else None)
             except ValueError as e:
                 raise click.UsageError(str(e))
         missing = [t for t in tile_list if t not in have]
@@ -696,7 +760,8 @@ def push_imaging(ctx, fields, instruments, products, filter_names, tiles, config
     for field in field_list:
         push_field(
             field, config, filters=filters, products=names,
-            tiles=tile_list or None, dry_run=dry_run, workers=workers)
+            tiles=tile_list or None, dry_run=dry_run, workers=workers,
+            instruments=insts if instruments else None)
 
 
 push_cmd.add_modality(push_spectroscopy, SPECTROSCOPY.alias)
@@ -803,35 +868,48 @@ def slits(ctx, config_path, obs, dry_run, local):
 
 
 def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, verb,
-                          field=None):
+                          field=None, instruments=()):
     """Shared body for the publish/revoke subcommands (epic #210, B2 / #261).
 
-    Resolves each observation's (or a NIRCam field's) latest deployment and calls
-    set_deployment_status, which flips the deployment + its spectra / nircam_images
-    + writes audit rows server-side.
+    Resolves each observation's (or an imaging field's) deployments and calls
+    set_deployment_status, which flips the deployment + its spectra / mosaics
+    + writes audit rows server-side. For a field, ``instruments`` (--instrument)
+    narrows the transition to those instruments' deployments; without it every
+    instrument the field has is flipped.
     """
     if bool(field) == bool(obs):
         raise click.UsageError("Pass exactly one of --obs or --field.")
+    if instruments and not field:
+        raise click.UsageError("--instrument narrows a field; use it with --field.")
+    named = resolve_instruments(IMAGING, instruments) if instruments else []
     config = load_config(config_path, local=_resolve_local(ctx, local))
     sb = get_supabase_client(config)
     actor = get_user_id_from_token(config)
     if field:
-        # Flip EVERY deployment the field has, not just the latest: a --filter
-        # subset re-deploy spreads a field's objects across deployments, so flipping
-        # only the newest would partially publish (or leave part of a revoked field
-        # public). set_deployment_status per deployment also flips its nircam_images.
+        scope = f"field {field}" + (f" ({', '.join(named)})" if named else "")
+
+        def deployment_ids():
+            if not named:
+                return get_field_deployment_ids(sb, field)
+            ids = {d for inst in named for d in get_field_deployment_ids(sb, field, inst)}
+            return sorted(ids, reverse=True)
+        # Flip EVERY deployment the field has (of the named instruments), not just
+        # the latest: a --filter subset re-deploy spreads a field's objects across
+        # deployments, so flipping only the newest would partially publish (or leave
+        # part of a revoked field public). set_deployment_status per deployment also
+        # flips its mosaics.
         if dry_run:
-            dep_ids = get_field_deployment_ids(sb, field)
+            dep_ids = deployment_ids()
             if not dep_ids:
-                print(f"  field {field}: no deployment found, skipping")
+                print(f"  {scope}: no deployment found, skipping")
                 return
-            print(f"  [dry-run] {verb} field {field} ({len(dep_ids)} deployment(s): "
+            print(f"  [dry-run] {verb} {scope} ({len(dep_ids)} deployment(s): "
                   f"{', '.join('#'+str(d) for d in dep_ids)})")
             return
         def flip_all():
             # resolved under the lease, so a field deploy that finished just before
             # (even the field's first) is included (Codex on #599)
-            current = get_field_deployment_ids(sb, field)
+            current = deployment_ids()
             return current, sum(1 for dep_id in current
                                 if set_deployment_status(sb, dep_id, to_status, actor=actor) is not None)
         # One RPC per deployment, so the field lease keeps a data-release
@@ -839,9 +917,9 @@ def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, v
         # field (an observation's flip is a single RPC and needs none).
         current, n_ok = _under_scope_lease(config, 'field', field, False, flip_all)
         if not current:
-            print(f"  field {field}: no deployment found, skipping")
+            print(f"  {scope}: no deployment found, skipping")
             return
-        print(f"  {verb}ed field {field}: {n_ok}/{len(current)} deployment(s) -> {to_status}")
+        print(f"  {verb}ed {scope}: {n_ok}/{len(current)} deployment(s) -> {to_status}")
         return
     for obs_name in obs:
         dep_id = get_latest_deployment_id(sb, obs_name)
@@ -862,22 +940,26 @@ def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, v
 
 @deploy_group.command()
 @_lifecycle_options
-@click.option('--field', default=None, help='NIRCam field to publish (instead of --obs).')
+@click.option('--field', default=None, help='Imaging field to publish (instead of --obs).')
+@_lifecycle_instrument_option
 @click.pass_context
-def publish(ctx, config_path, obs, dry_run, local, field):
-    """Publish draft observation(s) or a NIRCam field: make products public."""
+def publish(ctx, config_path, obs, dry_run, local, field, instruments):
+    """Publish draft observation(s) or an imaging field: make products public."""
     _lifecycle_transition(ctx, config_path, obs, dry_run, local,
-                          to_status='published', verb='Publish', field=field)
+                          to_status='published', verb='Publish', field=field,
+                          instruments=instruments)
 
 
 @deploy_group.command()
 @_lifecycle_options
-@click.option('--field', default=None, help='NIRCam field to revoke (instead of --obs).')
+@click.option('--field', default=None, help='Imaging field to revoke (instead of --obs).')
+@_lifecycle_instrument_option
 @click.pass_context
-def revoke(ctx, config_path, obs, dry_run, local, field):
-    """Revoke published observation(s) or a NIRCam field: hide products (bytes retained)."""
+def revoke(ctx, config_path, obs, dry_run, local, field, instruments):
+    """Revoke published observation(s) or an imaging field: hide products (bytes retained)."""
     _lifecycle_transition(ctx, config_path, obs, dry_run, local,
-                          to_status='revoked', verb='Revoke', field=field)
+                          to_status='revoked', verb='Revoke', field=field,
+                          instruments=instruments)
 
 
 @deploy_group.command('delete-local')
@@ -958,8 +1040,14 @@ def shutters(ctx, config_path, obs, dry_run, local, skip_astrometry):
     """Deploy shutters ECSV data to Supabase."""
     config = load_config(config_path, local=_resolve_local(ctx, local))
     for obs_name in obs:
-        deploy_shutters(obs_name, config, dry_run=dry_run,
-                        skip_astrometry=skip_astrometry)
+        # a release freezes the shutters of its targets, and this replaces an
+        # observation's over several requests (delete, then batches)
+        _under_observation_lease(
+            config, obs_name, dry_run, deploy_shutters,
+            obs_name, config,
+            dry_run=dry_run,
+            skip_astrometry=skip_astrometry,
+        )
 
 
 @deploy_group.command()
@@ -1493,7 +1581,7 @@ def nircam():
 
     Field deploy is the top-level `campfire deploy --field <field>`. The portal's
     reviewer masks and exposure triage status are two-way config, synced per
-    exposure with nircam_exposures by `campfire config push / pull / diff --masks`
+    exposure with the exposures table by `campfire config push / pull / diff --masks`
     (and by the deploy of the field). The old `pull` / `pull-masks` answer with
     that command.
     """

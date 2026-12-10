@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useInView } from '@/lib/hooks/useInView';
-import { useDrTag } from '@/lib/dr/client';
+import { useReadOnly } from '@/lib/sources/client';
 import type { CommentWithUser } from '@/lib/types';
 import { MessageSquare, Send } from 'lucide-react';
 
@@ -30,7 +30,7 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
   const { user, userProfile, loading: authLoading } = useAuth();
   const supabase = createClient();
   const queryClient = useQueryClient();
-  const readOnly = useDrTag() !== null;
+  const readOnly = useReadOnly();
   const canEdit = user && userProfile?.can_comment && !readOnly;
 
   const [newComment, setNewComment] = useState('');

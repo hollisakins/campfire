@@ -162,8 +162,9 @@ def corrected_wcs(wcs, wcsinfo, m, shape=(2048, 2048), undo=None):
     does not reproduce the map to :data:`_FIT_TOLERANCE_MAS`.
     """
     from astropy.table import Table
-    from tweakwcs.correctors import JWSTWCSCorrector
     from tweakwcs.imalign import align_wcs
+
+    from campfire_pipeline.nircam.align.solve import make_corrector
 
     x, y = _grid(shape)
     ra, dec = wcs(x, y)
@@ -177,7 +178,7 @@ def corrected_wcs(wcs, wcsinfo, m, shape=(2048, 2048), undo=None):
     # large one (an arcsecond-level per-visit fit) it leaves a few hundredths
     # of a mas, which a second fit to the same targets removes.
     for _ in range(4):
-        corr = JWSTWCSCorrector(
+        corr = make_corrector(
             out, dict(wcsinfo),
             meta={'catalog': Table({'x': x, 'y': y}), 'group_id': 'tiemap',
                   'name': 'tiemap'})

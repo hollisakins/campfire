@@ -5,6 +5,7 @@ spectra, storage, photometry) concurrently and then applies them to the local
 store serially, plus the ``CAMPFIRE_SYNC_PAGE_SIZE`` override.
 """
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -57,7 +58,7 @@ def _make_fake_store():
     # Full sync path: no incremental cursors.
     store.get_max_objects_updated_at.return_value = None
     store.get_max_spectra_updated_at.return_value = None
-    store.get_max_storage_updated_at.return_value = None
+    store.get_storage_sync_cursor.return_value = None
     store.get_max_photometry_updated_at.return_value = None
     store.get_max_line_fits_updated_at.return_value = None
     store.upsert_objects.side_effect = lambda rows: len(rows)
@@ -149,7 +150,7 @@ def test_sync_metadata_incremental_threads_cursor_and_skips_purge():
     store = _make_fake_store()
     store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
     store.get_max_spectra_updated_at.return_value = "2026-01-02T00:00:00Z"
-    store.get_max_storage_updated_at.return_value = "2026-01-03T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-03T00:00:00Z"
     store.get_max_photometry_updated_at.return_value = "2026-01-04T00:00:00Z"
     store.get_max_line_fits_updated_at.return_value = "2026-01-05T00:00:00Z"
     # server_total != local -> needs_full_sync path exercised
@@ -419,7 +420,7 @@ def test_incremental_sync_applies_tombstones():
     store = _make_fake_store()
     store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
     store.get_max_spectra_updated_at.return_value = "2026-01-01T00:00:00Z"
-    store.get_max_storage_updated_at.return_value = "2026-01-01T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-01T00:00:00Z"
     # local count equals the server's accessible count after the delta
     store._conn.execute.return_value.fetchone.return_value = [5]
 
@@ -533,16 +534,73 @@ def test_default_page_sizes():
     assert DEFAULT_STORAGE_SYNC_PAGE_SIZE == 10000
 
 
-def test_incremental_storage_cursor_is_finals_only():
-    api = _make_fake_api([], [], [], [], [])
+def test_storage_walk_uses_and_advances_its_own_cursor():
+    """The storage walk resumes from the cursor it recorded and advances it
+    to the newest row it fetched."""
+    storage = [{"storage_key": "a", "updated_at": "2026-01-05T00:00:00+00:00"},
+               {"storage_key": "b", "updated_at": "2026-01-07T00:00:00+00:00"}]
+    api = _make_fake_api([], [], storage, [], [])
     store = _make_fake_store()
     store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-03T00:00:00Z"
     store._conn.execute.return_value.fetchone.return_value = [0]
 
     sync_metadata(api, store, Path("/tmp/meta"), show_progress=False, full=False)
 
-    store.get_max_storage_updated_at.assert_called_once_with(
-        product_types=list(MIRRORED_PRODUCT_TYPES))
+    assert api.fetch_all_storage.call_args_list[0].kwargs["updated_since"] == "2026-01-03T00:00:00Z"
+    store.set_storage_sync_cursor.assert_called_once_with("2026-01-07T00:00:00+00:00")
+
+
+def test_empty_storage_walk_keeps_its_cursor():
+    api = _make_fake_api([], [], [], [], [])
+    store = _make_fake_store()
+    store.get_max_objects_updated_at.return_value = "2026-01-01T00:00:00Z"
+    store.get_storage_sync_cursor.return_value = "2026-01-03T00:00:00Z"
+    store._conn.execute.return_value.fetchone.return_value = [0]
+
+    sync_metadata(api, store, Path("/tmp/meta"), show_progress=False, full=False)
+
+    store.set_storage_sync_cursor.assert_called_once_with("2026-01-03T00:00:00Z")
+
+
+def test_deploy_written_rows_do_not_skip_other_reducers_rows(tmp_path):
+    """Regression: a deploy from this machine writes its registry rows (fresh
+    server timestamps) into the local mirror. The next incremental sync must
+    still return the rows another reducer registered before that deploy."""
+    from campfire.db.store import LocalStore
+
+    store = LocalStore(tmp_path / "campfire.db")
+    store.set_meta("mirrored_product_types", json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
+    # The last real sync, on Nov 25.
+    synced = {"storage_key": "spectra/old/old_prism_clear_1_spec.fits", "id": 0,
+              "product_type": "nirspec_spec", "status": "active",
+              "updated_at": "2026-11-25T00:00:00+00:00"}
+    store.upsert_storage_objects([synced])
+    store.set_storage_sync_cursor(synced["updated_at"])
+    # Another reducer deploys on Nov 30; this machine deploys on Dec 2 and
+    # records its own registry rows in the mirror.
+    theirs = {"storage_key": "spectra/theirs/theirs_prism_clear_1_spec.fits", "id": 1,
+              "product_type": "nirspec_spec", "status": "active",
+              "updated_at": "2026-11-30T00:00:00+00:00"}
+    mine = {"storage_key": "spectra/mine/mine_prism_clear_1_spec.fits", "id": 2,
+            "product_type": "nirspec_spec", "status": "active",
+            "updated_at": "2026-12-02T10:00:00+00:00"}
+    store.upsert_storage_objects([mine])
+    api = _make_fake_api([], [], [], [], [])
+
+    def storage_fetch(updated_since=None, on_page_complete=None, product_types=None,
+                      **_kwargs):
+        rows = [r for r in (synced, theirs, mine)
+                if (updated_since is None or r["updated_at"] > updated_since)
+                and (product_types is None or r["product_type"] in product_types)]
+        return SyncStream(rows, len(rows), [])
+    api.fetch_all_storage.side_effect = storage_fetch
+
+    sync_metadata(api, store, tmp_path / "meta", show_progress=False, full=False)
+
+    keys = {r[0] for r in store._conn.execute("SELECT storage_key FROM storage_objects")}
+    assert theirs["storage_key"] in keys
+    assert store.get_storage_sync_cursor() == "2026-12-02T10:00:00+00:00"
 
 
 def test_tombstones_yield_to_rows_refetched_by_the_same_walk():

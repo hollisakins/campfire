@@ -335,6 +335,41 @@
       "compressed_suffixes": []
     },
     {
+      "name": "nircam_mosaic_manifest",
+      "instrument": "nircam",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "nircam/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "nircam_align_catalog",
+      "instrument": "nircam",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "nircam/{field}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "nircam_layout",
       "instrument": "nircam",
       "tree": "products",
@@ -346,6 +381,314 @@
       "subdir": "nircam/{field}",
       "filename": null,
       "suffix": "_layout.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_exposure",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": ".fits",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_exposure_preview",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": "_preview.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_exposure_full",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": "_full.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_mosaic",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": [
+        ".fits"
+      ]
+    },
+    {
+      "name": "miri_mosaic_thumbnail",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": "_thumb.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_mosaic_quicklook",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": "_quicklook.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_expmap",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_expmap_plot",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_mosaic_manifest",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "miri/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_align_catalog",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "miri/{field}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_layout",
+      "instrument": "miri",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "miri/{field}",
+      "filename": null,
+      "suffix": "_layout.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_exposure",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": null,
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "romanwfi/{field}/{filt}",
+      "filename": null,
+      "suffix": ".fits",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_exposure_preview",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": null,
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "romanwfi/{field}/{filt}",
+      "filename": null,
+      "suffix": "_preview.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_exposure_full",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": null,
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "romanwfi/{field}/{filt}",
+      "filename": null,
+      "suffix": "_full.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_mosaic",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": null,
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "romanwfi/{field}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": [
+        ".fits"
+      ]
+    },
+    {
+      "name": "romanwfi_mosaic_thumbnail",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": null,
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "romanwfi/{field}/{filt}",
+      "filename": null,
+      "suffix": "_thumb.png",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_mosaic_quicklook",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "cloud-backed-product",
+      "bucket": null,
+      "scope_keys": [
+        "field",
+        "filt"
+      ],
+      "subdir": "romanwfi/{field}/{filt}",
+      "filename": null,
+      "suffix": "_quicklook.png",
       "legacy_prefix": null,
       "mirrored": true,
       "scheme_invariant": false,
@@ -578,6 +921,57 @@
       "compressed_suffixes": []
     },
     {
+      "name": "miri_mask",
+      "instrument": "miri",
+      "tree": "reference",
+      "lifecycle": "user-state",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "miri/{field}/masks",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "miri_superbg",
+      "instrument": "miri",
+      "tree": "reference",
+      "lifecycle": "user-state",
+      "bucket": "data",
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "miri/{field}/superbg",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "romanwfi_mask",
+      "instrument": "romanwfi",
+      "tree": "reference",
+      "lifecycle": "user-state",
+      "bucket": null,
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "romanwfi/{field}/masks",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "nircam_flat",
       "instrument": "nircam",
       "tree": "reference",
@@ -653,6 +1047,24 @@
         "filt"
       ],
       "subdir": "miri/{pid}/{filt}",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
+      "name": "raw_romanwfi",
+      "instrument": "romanwfi",
+      "tree": "raw",
+      "lifecycle": "external-MAST",
+      "bucket": null,
+      "scope_keys": [
+        "pid",
+        "filt"
+      ],
+      "subdir": "romanwfi/{pid}/{filt}",
       "filename": null,
       "suffix": null,
       "legacy_prefix": null,

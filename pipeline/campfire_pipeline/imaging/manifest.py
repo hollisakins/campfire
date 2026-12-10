@@ -3,6 +3,20 @@
 Each mosaic tile gets a JSON manifest recording the input files, their hashes,
 and processing parameters used.  This enables change detection so that only
 stale tiles need to be re-mosaicked when new data arrives.
+
+Schema 2 (``"schema": 2``) adds what is needed to describe how the mosaic was
+made: the instrument; per input the canonical exposure identity, program and
+calibration versions; the excluded exposures; the one resolved config of the
+instrument (true for every input because combine checks the exposures' config
+hashes); the tile definition; software versions; the alignment catalog; the
+output files; and an identity hash. The same shape for every imaging
+instrument: per input, ``program`` is the program ID as the archive names it,
+``cal_ver`` the version of the calibration software that made the exposure
+and ``crds_ctx`` the reference-file context it was calibrated under, each
+absent when the exposure's header does not say (an instrument whose
+calibration records no context has none). Every schema-1 key keeps its name and meaning, so readers
+and the staleness checks are unaffected, and a manifest without ``schema``
+is a schema-1 manifest.
 """
 
 import hashlib
@@ -16,6 +30,8 @@ from astropy.io import fits
 
 from campfire_pipeline import __version__ as pipeline_version
 from campfire_pipeline.common.io import log
+
+MANIFEST_SCHEMA = 2
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +136,48 @@ def compute_wcs_hash(filepath):
     except Exception:
         return None
     return f'sha256:{h.hexdigest()}' if found else None
+
+
+# (path, size, mtime_ns) -> digest. An exposure overlapping several tiles is an
+# input of each tile's manifest; hash its canonical once per run.
+_EXPOSURE_IDENTITY_MEMO = {}
+
+
+def compute_exposure_identity(filepath):
+    """SHA-256 over a canonical exposure's SCI, DQ, CFMASK and CFSPIKE arrays.
+
+    The pixel half of the identity the deploy uses for an exposure
+    (``campfire.storage.hashing.sci_dq_hash``; the client cannot import the
+    pipeline, so the recipe is written out in both places and
+    ``python/tests/test_nircam_deploy.py`` holds them together). Unlike
+    :func:`compute_file_hash` (SCI and DQ only), it covers the applied manual
+    and spike masks.
+
+    Returns ``None`` for an unreadable file or one with none of the arrays.
+    """
+    try:
+        memo_key = (filepath, *file_stat(filepath))
+    except OSError:
+        return None
+    if memo_key in _EXPOSURE_IDENTITY_MEMO:
+        return _EXPOSURE_IDENTITY_MEMO[memo_key]
+    h = hashlib.sha256()
+    hashed_any = False
+    try:
+        with fits.open(filepath, memmap=False,
+                       do_not_scale_image_data=True) as hdul:
+            for extname in ('SCI', 'DQ', 'CFMASK', 'CFSPIKE'):
+                if extname not in hdul:
+                    continue
+                data = hdul[extname].data
+                if data is not None:
+                    h.update(data.tobytes())
+                    hashed_any = True
+    except Exception:
+        return None
+    digest = f'sha256:{h.hexdigest()}' if hashed_any else None
+    _EXPOSURE_IDENTITY_MEMO[memo_key] = digest
+    return digest
 
 
 def file_stat(filepath):
@@ -300,6 +358,32 @@ def bkgsub_stamp_value(resample_cfg):
     return f'v{_BKGSUB_ALGORITHM_VERSION} cfg={digest}'
 
 
+# Drizzle settings the resample step reads that change mosaic pixels and are
+# hashed only when set away from these defaults (so existing hashes hold).
+RESAMPLE_DRIZZLE_DEFAULTS = {
+    'weight_type': 'ivm',
+    'good_bits': '~DO_NOT_USE',
+}
+
+# Keys of a resample section that do not change a mosaic's pixels, each with
+# the reason. Everything else in the section is hashed.
+RESAMPLE_NON_PIXEL_KEYS = {
+    'mode': "only 'tile' is supported; anything else is an error",
+    'mosaic_name': 'the file name',
+    'compress_context': 'how the CON extension is stored',
+    'write_context': 'whether the CON extension is written',
+    'blendheaders': 'header keywords only',
+    'keep_pre_bkgsub': 'keeps a rollback copy',
+    'crop_to_coverage': 'same pixels as the full-image path',
+    'split_extensions': 'which files are written',
+    'plot': 'plots', 'plot_downsample': 'plots',
+    'thumbnail_max_dim': 'preview images', 'quicklook_max_dim': 'preview images',
+    # scales the background settings of BKGSUB_PIXEL_DEFAULTS per filter
+    # before the hash is taken, so its effect is in the hash through them
+    'bkgsub_psf_scaling': 'resolved into the hashed background settings',
+}
+
+
 def _resample_config_hash(resample_cfg, pixel_scale):
     """Hash the resample config fields that affect mosaic pixels.
 
@@ -314,7 +398,12 @@ def _resample_config_hash(resample_cfg, pixel_scale):
     ``_i2d_before_bkgsub.fits``), so a stale hash is the *only* thing that
     reruns it.
     ``wht_aware`` is folded in only when *disabled* (non-default), keeping
-    historical hashes for the common case.
+    historical hashes for the common case; so are the drizzle's
+    ``weight_type`` and ``good_bits`` (:data:`RESAMPLE_DRIZZLE_DEFAULTS`).
+
+    Every key of a ``[<instrument>.resample]`` section is either folded in
+    here or listed in :data:`RESAMPLE_NON_PIXEL_KEYS`;
+    ``tests/test_nircam_manifest_hash.py`` pins the classification.
     """
     cfg = {
         'pixfrac': resample_cfg.get('pixfrac', 1),
@@ -324,6 +413,11 @@ def _resample_config_hash(resample_cfg, pixel_scale):
     }
     if not resample_cfg.get('wht_aware', True):
         cfg['wht_aware'] = False
+    # The drizzle's weighting and the DQ bits it keeps, when set away from
+    # their defaults (the packaged config does not carry them).
+    for key, default in RESAMPLE_DRIZZLE_DEFAULTS.items():
+        if resample_cfg.get(key, default) != default:
+            cfg[key] = resample_cfg[key]
     if cfg['background_subtract']:
         cfg['bkgsub_algorithm'] = _BKGSUB_ALGORITHM_VERSION
         for key, default in BKGSUB_PIXEL_DEFAULTS.items():
@@ -336,8 +430,58 @@ def _resample_config_hash(resample_cfg, pixel_scale):
 # Manifest creation / I/O
 # ---------------------------------------------------------------------------
 
+def _json_safe(value):
+    """*value* as plain JSON types (tuples, numpy scalars, dates -> JSON)."""
+    return json.loads(json.dumps(value, default=str))
+
+
+def software_versions(reduction_version=None):
+    """Versions of the pipeline and the packages that shape a mosaic.
+
+    Recorded for the reader; nothing in the pipeline decides anything from
+    them.
+    """
+    from importlib import metadata
+
+    packages = {}
+    for name in ('jwst', 'stcal', 'stdatamodels', 'drizzle', 'crds', 'numpy',
+                 'scipy', 'astropy', 'photutils', 'tweakwcs', 'snowblind',
+                 'nmfwisp', 'jhat', 'sep'):
+        try:
+            packages[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            continue
+    return {
+        'campfire_pipeline': reduction_version or pipeline_version,
+        'crds_context': os.environ.get('CRDS_CONTEXT'),
+        'packages': packages,
+    }
+
+
+def manifest_identity(manifest):
+    """Hash of what defines the mosaic: its inputs (canonical exposure identity
+    and WCS), the step config hashes, the resample config hash and the tile
+    WCS. Timestamps, versions and outputs are not part of it. Recorded so two
+    manifests can be compared at a glance; nothing acts on it."""
+    payload = {
+        'inputs': sorted(
+            (i['filename'], i.get('canonical_hash') or i.get('file_hash'),
+             i.get('wcs_hash'))
+            for i in manifest['inputs']),
+        'config_hashes': manifest.get('config_hashes'),
+        'resample': manifest.get('config_hash'),
+        'tile': (manifest.get('tile_def') or {}).get('wcs'),
+        'excluded': manifest.get('excluded'),
+    }
+    digest = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(',', ':'),
+                   default=str).encode()).hexdigest()
+    return f'sha256:{digest}'
+
+
 def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
-                    input_files, stage_config, epoch=None, flags_dir=None):
+                    input_files, stage_config, epoch=None, flags_dir=None, *,
+                    reduction_version=None, tile_wcs=None, provenance=None):
     """Build a manifest dict for a completed mosaic tile.
 
     Parameters
@@ -359,6 +503,15 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
     epoch : str, optional
         Epoch name for a subset mosaic, or ``None``/``''`` for the full field.
         Recorded verbatim (empty string when absent) so deploy can key on it.
+    reduction_version : str, optional
+        The resolved reduction version (``get_reduction_version(config)``, the
+        same string stamped as ``CMPFRVER``). Defaults to the package version.
+    tile_wcs : tuple, optional
+        ``(crpix, crval, shape, rotation)`` the tile was drizzled onto.
+    provenance : dict, optional
+        Run-level facts the orchestrator resolved: ``config`` (the resolved
+        config of the field's instrument), ``config_hashes``, ``alignment``, ``excluded`` and the
+        combine ``flags``. Recorded as given.
 
     Returns
     -------
@@ -369,32 +522,61 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
 
     inputs = []
     for f in sorted(input_files):
-        parts = os.path.basename(f).split('_')
+        # ``<visit>_..._<detector>.fits``: the first and the last part of the
+        # name, for every instrument (a Roman exposure name has fewer parts
+        # than a JWST one). The header's DETECTOR wins when it is there.
+        parts = os.path.basename(f).removesuffix('.fits').split('_')
         extra = {
-            'visit': parts[0] if len(parts) > 0 else '',
-            'detector': parts[3] if len(parts) > 3 else '',
+            'visit': parts[0] if len(parts) > 1 else '',
+            'detector': parts[-1].lower() if len(parts) > 1 else '',
         }
         try:
             with fits.open(f, memmap=False) as hdul:
-                date_obs = hdul[0].header.get('DATE-OBS')
-                if date_obs:
-                    extra['date_obs'] = date_obs
+                hdr = hdul[0].header
+                if hdr.get('DETECTOR'):
+                    extra['detector'] = str(hdr['DETECTOR']).lower()
+                for card, name in (('DATE-OBS', 'date_obs'),
+                                   ('PROGRAM', 'program'),
+                                   ('CAL_VER', 'cal_ver'),
+                                   ('CRDS_CTX', 'crds_ctx')):
+                    if hdr.get(card):
+                        extra[name] = str(hdr[card])
         except Exception:
             pass
+        # ``f`` is the canonical exposure, the file that gets deployed. Record
+        # the identity the deploy uses for it (which covers applied masks).
+        if os.path.exists(f):
+            extra['canonical_hash'] = compute_exposure_identity(f)
         inputs.append(input_entry(f, extra=extra, flags_dir=flags_dir))
 
     # Hash the relevant processing config so we can detect config changes too
     config_hash = _resample_config_hash(resample_cfg, pixel_scale)
 
-    return {
+    provenance = provenance or {}
+    tile_def = {'pixel_scale': pixel_scale}
+    raw_tile = getattr(field, 'tiles', {}).get(tile)
+    if raw_tile is not None:
+        tile_def['definition'] = _json_safe(raw_tile)
+    if tile_wcs is not None:
+        crpix, crval, shape, rotation = tile_wcs
+        tile_def['wcs'] = _json_safe({
+            'crpix': list(crpix), 'crval': list(crval),
+            'shape': list(shape), 'rotation': rotation,
+        })
+    if epoch:
+        tile_def['epoch'] = _json_safe(getattr(field, 'epochs', {}).get(epoch))
+
+    manifest = {
+        'schema': MANIFEST_SCHEMA,
         'mosaic_name': mosaic_name,
+        'instrument': getattr(field, 'instrument', 'nircam'),
         'field': field.name,
         'filter': filtname,
         'tile': tile,
         'pixel_scale': pixel_scale,
         'epoch': epoch or '',
         'created_at': datetime.now(timezone.utc).isoformat(),
-        'pipeline_version': pipeline_version,
+        'pipeline_version': reduction_version or pipeline_version,
         'config_hash': config_hash,
         'inputs': inputs,
         'processing': {
@@ -403,7 +585,31 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
             'pixfrac': resample_cfg.get('pixfrac', 1),
             'kernel': resample_cfg.get('kernel', 'square'),
         },
+        'excluded': _json_safe(provenance.get('excluded')),
+        'flags': _json_safe(provenance.get('flags')),
+        'config_hashes': _json_safe(provenance.get('config_hashes')),
+        'config': _json_safe(provenance.get('config')),
+        'tile_def': tile_def,
+        'alignment': _json_safe(provenance.get('alignment')),
+        'software': software_versions(reduction_version),
+        'outputs': [],
     }
+    manifest['identity'] = manifest_identity(manifest)
+    return manifest
+
+
+def record_outputs(manifest_path, output_paths):
+    """Record the files a mosaic's resample wrote (name and size) on its
+    manifest. A no-op for a missing manifest or one older than schema 2."""
+    manifest = load_manifest(manifest_path)
+    if manifest is None or manifest.get('schema', 1) < 2:
+        return
+    outputs = [{'filename': os.path.basename(p), 'size': os.path.getsize(p)}
+               for p in sorted(output_paths) if os.path.exists(p)]
+    if outputs == manifest.get('outputs'):
+        return
+    manifest['outputs'] = outputs
+    write_manifest(manifest, manifest_path)
 
 
 def write_manifest(manifest, manifest_dir_or_path):
@@ -424,8 +630,13 @@ def write_manifest(manifest, manifest_dir_or_path):
     else:
         os.makedirs(manifest_dir_or_path, exist_ok=True)
         path = os.path.join(manifest_dir_or_path, f'{manifest["mosaic_name"]}_manifest.json')
-    with open(path, 'w') as fp:
+    # Atomic: a crash mid-write must not leave a truncated manifest for the
+    # staleness checks and the deploy to trip over. The temporary name is
+    # hidden so that a leftover one is not read as a mosaic product.
+    tmp = os.path.join(os.path.dirname(path), f'.{os.path.basename(path)}.tmp')
+    with open(tmp, 'w') as fp:
         json.dump(manifest, fp, indent=2)
+    os.replace(tmp, path)
     log(f'Wrote manifest: {os.path.basename(path)}')
     return path
 

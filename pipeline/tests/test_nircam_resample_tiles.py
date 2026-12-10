@@ -61,6 +61,7 @@ def _visited_tiles(tiles_arg, monkeypatch):
     field = types.SimpleNamespace(
         name='cosmos',
         tiles={'A1': None, 'A2': None, 'B3': None},
+        tile_pixel_scale=lambda tile: None,
         filter_dir=lambda f, work=False: tempfile.gettempdir(),
         get_tile_corners=lambda t: [(0, 0), (0, 1), (1, 1), (1, 0)],
     )

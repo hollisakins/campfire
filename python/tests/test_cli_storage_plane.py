@@ -174,9 +174,12 @@ def test_verify_scopes_the_local_scan_by_modality(tmp_path, monkeypatch):
     assert runner.invoke(_cli(), ['verify']).exit_code == 0
     im, spec, whole = calls
     assert im['fields'] == ['nep'] and im['observations'] is None
-    assert set(im['product_types']) == {'nircam_mosaic', 'nircam_exposure', 'nircam_expmap'}
+    assert set(im['product_types']) == {'nircam_mosaic', 'nircam_mosaic_manifest', 'nircam_align_catalog',
+                                        'nircam_exposure', 'nircam_expmap',
+                                        'miri_mosaic', 'miri_mosaic_manifest', 'miri_align_catalog',
+                                        'miri_exposure', 'miri_expmap'}
     assert spec['observations'] == ['o1'] and spec['deep'] is True
-    assert set(spec['product_types']) == {'nirspec_spec', 'nirspec_spectrum_exposure'}
+    assert set(spec['product_types']) == {'nirspec_spec', 'nirspec_spectrum_exposure', 'nirspec_rate'}
     assert whole['product_types'] is None and whole['observations'] is None and whole['fields'] is None
 
 
@@ -229,7 +232,8 @@ def _field_deploy(monkeypatch, *args, tiles=None):
     monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
     monkeypatch.setattr(dcli, '_announce_auth_mode', lambda *a, **k: None)
     monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
-    monkeypatch.setattr(push, 'field_mosaic_tiles', lambda f, filters=None: set(tiles or ()))
+    monkeypatch.setattr(push, 'field_mosaic_tiles',
+                        lambda f, filters=None, instruments=None: set(tiles or ()))
     res = CliRunner().invoke(_cli(), ['deploy', *args])
     return res, seen
 
@@ -246,12 +250,74 @@ def test_no_mosaics_threads_through_to_deploy_nircam(monkeypatch):
     assert seen['filters'] == ['f070w']
 
 
+def test_changelog_threads_through_to_deploy_nircam(monkeypatch):
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--changelog', '  F444W re-reduced ')
+    assert res.exit_code == 0, res.output
+    assert seen['changelog'] == 'F444W re-reduced' and seen['no_changelog'] is False
+
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs', '--no-changelog')
+    assert res.exit_code == 0, res.output
+    assert seen['changelog'] is None and seen['no_changelog'] is True
+
+    res, seen = _field_deploy(monkeypatch, '--field', 'egs')
+    assert seen['changelog'] is None and seen['no_changelog'] is False
+
+
+def test_changelog_flags_are_checked_before_anything_runs(monkeypatch):
+    for args in (['--obs', 'ember_uds_p4', '--changelog', 'x'],
+                 ['--obs', 'ember_uds_p4', '--no-changelog'],
+                 ['--field', 'egs', '--changelog', 'x', '--no-changelog'],
+                 ['--field', 'egs', '--changelog', '   '],
+                 ['--field', 'egs', '--changelog', 'x' * 2001]):
+        res, seen = _field_deploy(monkeypatch, *args)
+        assert res.exit_code != 0 and seen == {}, args
+
+
 def test_mosaics_deployed_by_default(monkeypatch):
     """With no selection every product deploys — the default path is unchanged."""
     res, seen = _field_deploy(monkeypatch, '--field', 'egs')
     assert res.exit_code == 0, res.output
     assert seen['products'] == ['mosaics', 'exposures', 'expmaps']
     assert seen['tiles'] is None
+
+
+def _field_deploys(monkeypatch, on_disk, *args):
+    """Invoke `campfire deploy` and return (result, the instrument of each deploy)."""
+    import campfire.deploy.cli as dcli
+    import campfire.deploy.nircam as dn
+
+    ran = []
+    monkeypatch.setattr(dn, 'deploy_nircam',
+                        lambda field, config, **kw: ran.append(kw['instrument']))
+    monkeypatch.setattr(dn, 'instruments_on_disk', lambda field: list(on_disk))
+    monkeypatch.setattr(dcli, 'load_config', lambda *a, **k: {})
+    monkeypatch.setattr(dcli, '_announce_auth_mode', lambda *a, **k: None)
+    monkeypatch.setattr(dcli, '_gate_admin', lambda *a, **k: None)
+    return CliRunner().invoke(_cli(), ['deploy', *args]), ran
+
+
+def test_field_deploy_is_one_deploy_per_instrument_on_disk(monkeypatch, second_instrument):
+    res, ran = _field_deploys(monkeypatch, ['nircam', second_instrument], '--field', 'egs')
+    assert res.exit_code == 0, res.output
+    assert ran == ['nircam', second_instrument]
+    assert 'one deploy each' in res.output
+
+    # --instrument narrows, whatever is on disk
+    res, ran = _field_deploys(monkeypatch, ['nircam', second_instrument],
+                              '--field', 'egs', '--instrument', second_instrument)
+    assert res.exit_code == 0, res.output
+    assert ran == [second_instrument]
+
+
+def test_field_deploy_of_a_nircam_only_field_is_one_nircam_deploy(monkeypatch):
+    res, ran = _field_deploys(monkeypatch, ['nircam'], '--field', 'egs')
+    assert res.exit_code == 0, res.output
+    assert ran == ['nircam'] and 'one deploy each' not in res.output
+    # nothing on this machine: still NIRCam's, which reports the missing directory
+    res, ran = _field_deploys(monkeypatch, [], '--field', 'egs')
+    assert ran == ['nircam']
+    res, ran = _field_deploys(monkeypatch, ['nircam'], '--field', 'egs', '--instrument', 'nope')
+    assert res.exit_code != 0 and ran == []
 
 
 def test_field_deploy_products_use_the_push_vocabulary(monkeypatch):

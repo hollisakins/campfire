@@ -6,7 +6,11 @@ selected follows the modality, not the instrument: spectroscopy is chosen by
 observation, program and grating; imaging by field, filter and tile. An
 instrument is an option within a modality (``--instrument``, every instrument
 of the modality by default), so a new instrument (MIRI, HST) is a new entry
-here, never a new flag. A product name means the same thing whichever verb
+here, never a new flag. The lists of product types the rest of the client
+keeps (what the local index mirrors, which exposures dedup on their science
+arrays, which instruments a release component can name) are read from this
+vocabulary (:func:`client_product_types`, :func:`exposure_types`), so the entry
+is the only place an instrument's products are spelled out. A product name means the same thing whichever verb
 uses it, and ``exposures`` is unambiguous because the modality says which.
 
 Rules both verbs follow:
@@ -39,6 +43,9 @@ class ProductKind:
     types: tuple[str, ...]
     final: bool = False
     pullable: bool = True
+    #: Small files pulled along with ``types`` and never mirrored by the
+    #: catalog sync (indexed on demand): what a mosaic was built from.
+    companions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -75,7 +82,7 @@ class Modality:
                    instruments: Optional[Iterable[str]] = None) -> list[str]:
         types: list[str] = []
         for kind in self.kinds(products, instruments):
-            for t in kind.types:
+            for t in kind.types + kind.companions:
                 if t not in types:
                     types.append(t)
         return types
@@ -87,19 +94,77 @@ SPECTROSCOPY = Modality("spectroscopy", "spec", {
     "nirspec": {
         "spectra": ProductKind(("nirspec_spec",), final=True),
         "exposures": ProductKind(("nirspec_spectrum_exposure",)),
-        "rates": ProductKind(("nirspec_rate",), pullable=False),
+        "rates": ProductKind(("nirspec_rate",)),
     },
 })
 
 IMAGING = Modality("imaging", "im", {
     "nircam": {
-        "mosaics": ProductKind(("nircam_mosaic",), final=True),
+        # A mosaic comes with what it was built from: its manifest and the
+        # alignment catalog the field was reduced with (small; indexed on
+        # demand, since the catalog sync mirrors the mosaic FITS only).
+        "mosaics": ProductKind(("nircam_mosaic",), final=True,
+                               companions=("nircam_mosaic_manifest", "nircam_align_catalog")),
         "exposures": ProductKind(("nircam_exposure",)),
         "expmaps": ProductKind(("nircam_expmap",)),
+    },
+    "miri": {
+        "mosaics": ProductKind(("miri_mosaic",), final=True,
+                               companions=("miri_mosaic_manifest", "miri_align_catalog")),
+        "exposures": ProductKind(("miri_exposure",)),
+        "expmaps": ProductKind(("miri_expmap",)),
     },
 })
 
 MODALITIES = {m.name: m for m in (SPECTROSCOPY, IMAGING)}
+
+
+def client_product_types(*, final: bool) -> tuple[str, ...]:
+    """The layout product types ``pull`` can fetch, across every modality and
+    instrument in vocabulary order: the finals (what the catalog sync
+    mirrors), or the intermediates. A final kind's companions are
+    intermediates: fetchable, never mirrored."""
+    types: list[str] = []
+    for modality in MODALITIES.values():
+        for products in modality.instruments.values():
+            for kind in products.values():
+                if not kind.pullable:
+                    continue
+                if kind.final == final:
+                    types += [t for t in kind.types if t not in types]
+                if not final:
+                    types += [t for t in kind.companions if t not in types]
+    return tuple(types)
+
+
+def mosaic_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """The mosaic product types of a modality's instruments: what ``--tile``
+    narrows."""
+    return tuple(t for kind in modality.kinds(["mosaics"]) for t in kind.types)
+
+
+def mosaic_companion_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """What comes with the mosaics of a modality's instruments: manifests and
+    alignment catalogs. ``--tile`` narrows one only when its name carries a
+    tile (a manifest's does, a field's alignment catalog's does not)."""
+    return tuple(t for kind in modality.kinds(["mosaics"]) for t in kind.companions)
+
+
+def tile_keeps(product_type: str, field_name: str, basename: str, tiles) -> bool:
+    """Whether a ``--tile`` selection keeps a file. A mosaic is kept when its
+    tile is selected; a companion is dropped only when its name carries a tile
+    that is not; anything else is not narrowed."""
+    if product_type in mosaic_types():
+        return mosaic_tile(field_name, basename) in tiles
+    if product_type in mosaic_companion_types():
+        tile = mosaic_tile(field_name, basename)
+        return tile is None or tile in tiles
+    return True
+
+
+def exposure_types(modality: Modality = IMAGING) -> tuple[str, ...]:
+    """The canonical-exposure product types of a modality's instruments."""
+    return tuple(modality.pull_types(["exposures"]))
 
 
 # ---------------------------------------------------------------------------
@@ -175,11 +240,14 @@ def normalize_names(values: Sequence[str]) -> list[str]:
 def mosaic_tile(field_name: str, basename: str) -> Optional[str]:
     """The tile a mosaic filename names, or None.
 
-    Mosaic names follow ``mosaic_nircam_<filter>_<field>_<scale>_<tile>[_<epoch>]_<ext>``
-    (``[nircam.mosaic].mosaic_name``); the field is known, the filter and pixel
-    scale carry no underscore, and the tile is the next segment.
+    Mosaic names follow ``mosaic_<instrument>_<filter>_<field>_<scale>_<tile>[_<epoch>]_<ext>``
+    (``[nircam.mosaic].mosaic_name``) for any imaging instrument of the
+    vocabulary; the field is known, the filter and pixel scale carry no
+    underscore, and the tile is the next segment.
     """
-    m = re.match(rf"^mosaic_nircam_[^_]+_{re.escape(field_name)}_[^_]+_([^_.]+)", basename)
+    instruments = "|".join(re.escape(i) for i in IMAGING.instruments)
+    m = re.match(rf"^mosaic_(?:{instruments})_[^_]+_{re.escape(field_name)}_[^_]+_([^_.]+)",
+                 basename)
     return m.group(1) if m else None
 
 

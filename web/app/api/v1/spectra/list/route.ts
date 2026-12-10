@@ -3,7 +3,7 @@ import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidL
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
   cursorFingerprint,
   cursorRpcParams,
@@ -27,6 +27,9 @@ import {
  * deprecated — same contract as /api/v1/objects (perf T2-F, #511).
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
 
@@ -45,11 +48,7 @@ export async function GET(request: NextRequest) {
     }
 
     const searchParams = request.nextUrl.searchParams;
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Unpublished (draft/revoked) spectra are admin-only and gated behind an
     // explicit opt-in: admins must pass include_unpublished=true to see drafts.

@@ -1,0 +1,16 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"program_slug","datatype":"string","description":"CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it."}
+# - {"name":"program_name","datatype":"string","description":"Name of the program."}
+# - {"name":"pi_name","datatype":"string","description":"Principal investigator(s) of the program."}
+# - {"name":"cycle","datatype":"int64","description":"JWST cycle of the program."}
+# - {"name":"jwst_program_ids","datatype":"string","description":"JWST program numbers (STScI) of the program's observations in the release."}
+# - {"name":"description","datatype":"string","description":"Short description of the program."}
+# meta: {"release":"nirspec-v0.1","table":"programs","data_model":"spectroscopy/1"}
+# schema: astropy-2.0
+program_slug,program_name,pi_name,cycle,jwst_program_ids,description
+castellano3073,GO3073,M. Castellano,2,3073,
+ceers,CEERS,S. Finkelstein,1,1345,The Cosmic Evolution Early Release Science survey.
+go_1871,GO 1871,,1,1871,

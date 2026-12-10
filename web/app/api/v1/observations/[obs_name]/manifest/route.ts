@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 import { generateDownloadUrls } from '@/lib/r2';
-import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-files';
 
 /**
  * GET /api/v1/observations/{obs_name}/manifest
@@ -13,15 +12,14 @@ import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-fi
  * for all FITS files. Used by the CLI sync system.
  *
  * Signed URLs expire after 6 hours to allow time for slow connections.
- *
- * Under `dr=<tag>` (P6c-2) the list is the release's frozen spectra and every
- * url is the member's ARCHIVED copy; a member the byte pass has not archived
- * yet keeps its row with `download_url: null`. Never a live key.
  */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ obs_name: string }> }
 ) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
 
@@ -43,11 +41,7 @@ export async function GET(
       );
     }
 
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Admins syncing an observation need its full manifest, including
     // draft spectra; non-admins only ever see published rows. No-op in B1.
@@ -82,10 +76,8 @@ export async function GET(
     const totalSizeBytes = spectraList.reduce((sum: number, s: { file_size: number | null }) => sum + (s.file_size || 0), 0);
 
     // Lightweight query for program/field info (single row, indexed).
-    // cat_targets: the live row, or the release's frozen row (views carry no
-    // FK metadata, so the program name is a second small read).
     const { data: obsTarget } = await supabase
-      .from('cat_targets')
+      .from('targets')
       .select('program_slug, field')
       .eq('observation', obs_name)
       .in('program_slug', accessibleProgramSlugs)
@@ -103,19 +95,9 @@ export async function GET(
 
     // Generate signed URLs (6-hour expiry = 21600 seconds). Batched so dual-read
     // resolves every backend in a single registry query (not one per spectrum).
-    // Under a release: the archived copies only, null for a pending member.
     const urlExpiresAt = new Date(Date.now() + 21600 * 1000).toISOString();
     const paths = spectraList.map((s: { fits_path: string }) => s.fits_path);
-    let signedUrls: (string | null)[];
-    if (release.tag) {
-      const members = await resolveReleaseMembersAs(supabase, release.tag, paths, {
-        accessible: accessibleProgramSlugs, isAdmin: includeUnpublished,
-      });
-      const urls = await releaseDownloadUrls(members, 21600);
-      signedUrls = paths.map((p: string) => urls.get(p) ?? null);
-    } else {
-      signedUrls = await generateDownloadUrls(paths, 21600);
-    }
+    const signedUrls = await generateDownloadUrls(paths, 21600);
 
     // Build response with download URLs
     const spectraWithUrls = spectraList.map(
@@ -152,7 +134,7 @@ export async function GET(
         target_ids: targetIds,
         target_count: targetIds.length,
         file_count: spectraList.length,
-        filter_snapshot: { observation: obs_name, ...(release.tag ? { dr: release.tag } : {}) },
+        filter_snapshot: { observation: obs_name },
         ip_address: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
           || request.headers.get('x-real-ip')
           || null,
@@ -165,7 +147,6 @@ export async function GET(
 
     return NextResponse.json({
       observation: obs_name,
-      ...(release.tag ? { dr: release.tag } : {}),
       program_slug: obsTarget?.program_slug || null,
       program_name: programName,
       field: obsTarget?.field || null,

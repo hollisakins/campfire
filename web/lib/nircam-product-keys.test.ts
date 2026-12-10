@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { mosaicBase, thumbnailBase, quicklookBase } from './nircam-product-keys';
+import { alignCatalogName, manifestBase } from './nircam-product-keys';
 
 // Pins the thumbnail↔mosaic key contract. Production mosaics are gzipped
 // (`_sci.fits.gz`) — the original matcher only stripped `_sci.fits`, so no
@@ -60,5 +61,18 @@ describe('the two sides of the contract meet', () => {
       extension: 'sci',
     };
     expect(mosaicBase(mosaicRow)).toBe(thumbnailBase(thumbKey));
+  });
+});
+
+describe('manifest and alignment catalog keys', () => {
+  const base = 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1';
+  it('a manifest reduces to its mosaic base, like the thumbnail', () => {
+    expect(manifestBase(`${base}_manifest.json`)).toBe(base);
+    expect(manifestBase(`${base}_manifest.json`)).toBe(mosaicBase({ file_path: `${base}_sci.fits.gz`, extension: 'sci' }));
+  });
+  it('a catalog copy is named by the catalog it copies', () => {
+    expect(alignCatalogName('data/products/nircam/cosmos/astrom_cat_gaia_cosmos.fits')).toBe('gaia_cosmos.fits');
+    // the copy's name carries 12 hex digits of its content hash
+    expect(alignCatalogName('data/products/nircam/cosmos/astrom_cat_0123456789ab_gaia_cosmos.fits')).toBe('gaia_cosmos.fits');
   });
 });

@@ -43,8 +43,8 @@ def _resolve_pixel_scale_str(value):
             raise ValueError(f"pixel_scale must look like 'NNmas' (got {value!r})")
         return value
     if value > 1:
-        return f'{int(value)}mas'
-    return f'{int(value * 1000)}mas'
+        return f'{int(round(value))}mas'
+    return f'{int(round(value * 1000))}mas'
 
 
 def _find_mosaic(filter_dir, field_name, filtname, pixel_scale_str, tile):

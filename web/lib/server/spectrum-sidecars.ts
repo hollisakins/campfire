@@ -1,20 +1,12 @@
 import 'server-only';
 
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { QueryClient, dehydrate, type DehydratedState } from '@tanstack/react-query';
 import { deriveSibling } from '@/lib/layout';
 import { cdnFrontBase, frontUrlsForResolved } from '@/lib/server/cdn-front';
 import { resolveObjectBackends, type ResolvedObject } from '@/lib/r2';
-import { releaseFrontUrls, resolveReleaseMembers } from '@/lib/server/dr-files';
 import { spectrumSidecarsKey, type SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
 
 type SidecarKeys = [json: string, json1d: string, zfit: string, lines: string];
-
-/** The release a page is browsing: its manifest is read with the viewer's client. */
-export interface SidecarRelease {
-  supabase: SupabaseClient;
-  tag: string;
-}
 
 /**
  * Resolve every sidecar of a batch of spectra to delivery-front urls in ONE
@@ -32,7 +24,6 @@ export interface SidecarRelease {
  */
 export async function resolveSpectrumSidecars(
   fitsPaths: string[],
-  release?: SidecarRelease | null,
 ): Promise<Map<string, SpectrumSidecarUrls>> {
   const front = cdnFrontBase() !== null;
   const unknown = (): SpectrumSidecarUrls => ({
@@ -55,14 +46,6 @@ export async function resolveSpectrumSidecars(
     }
   }
   if (keysByPath.size === 0) return out;
-
-  if (release) {
-    // Under a release (P6c-2) a sidecar is the release's ARCHIVED copy of the
-    // member, or nothing: a pending member is definitively unavailable
-    // (`has_*: false`, no url), never the live file. The streaming routes
-    // make the same decision for the no-front fallback.
-    return resolveReleaseSidecars(keysByPath, release, out, front);
-  }
 
   const keys = [...keysByPath.values()].flat();
   let resolved: ResolvedObject[];
@@ -101,64 +84,17 @@ export async function resolveSpectrumSidecars(
   return out;
 }
 
-async function resolveReleaseSidecars(
-  keysByPath: Map<string, SidecarKeys>,
-  release: SidecarRelease,
-  out: Map<string, SpectrumSidecarUrls>,
-  front: boolean,
-): Promise<Map<string, SpectrumSidecarUrls>> {
-  const keys = [...keysByPath.values()].flat();
-  try {
-    const members = await resolveReleaseMembers(release.supabase, release.tag, keys);
-    const urls = await releaseFrontUrls(members);
-    for (const [p, [jsonKey, json1dKey, zfitKey, linesKey]] of keysByPath) {
-      const available = (k: string) => members.get(k) != null;
-      out.set(p, {
-        front,
-        // `front: true` with a null url for an available member means the
-        // front is off or the mint failed: the client streams the archive
-        // copy through the app route (which resolves the manifest again).
-        spectrum: available(jsonKey) ? urls.get(jsonKey) ?? null : null,
-        spectrum_1d: available(json1dKey) ? urls.get(json1dKey) ?? null : null,
-        zfit: available(zfitKey) ? urls.get(zfitKey) ?? null : null,
-        lines: available(linesKey) ? urls.get(linesKey) ?? null : null,
-        has_spectrum: available(jsonKey),
-        has_1d: available(json1dKey),
-        has_zfit: available(zfitKey),
-        has_lines: available(linesKey),
-      });
-    }
-  } catch (err) {
-    console.error('spectrum sidecars: release manifest resolve failed', err);
-    // Nothing is handed out: a release never falls back to live files.
-    for (const p of keysByPath.keys()) {
-      out.set(p, { front, spectrum: null, spectrum_1d: null, zfit: null, lines: null, has_spectrum: false, has_1d: false, has_zfit: false, has_lines: false });
-    }
-  }
-  return out;
-}
-
-/** Whether the release holds the spectrum's own JSON (the plot's payload);
- * the page omits the plot of a member whose copy is not archived yet. */
-export function releaseSpectrumAvailable(urls: SpectrumSidecarUrls | undefined): boolean {
-  if (!urls) return false;
-  // The archived full JSON is what plots; with the front off its url is null,
-  // so the presence flag decides (an archived member without a 1-D sidecar
-  // still plots through the streaming route).
-  return urls.has_spectrum === true || urls.spectrum !== null || urls.spectrum_1d !== null || urls.has_1d === true;
-}
-
 /**
  * The resolved urls as TanStack hydration state. The object page renders it
  * through a <HydrationBoundary> around the client tree, so every sidecar
  * query of those paths (MultiSpectrumViewer, SpectrumPlot, RedshiftFitSummary,
  * the inspection prefetch) finds `['spectrum-sidecars', path]` already
- * settled and fetches the payload straight away. Under a release the entries
- * carry the tag (lib/spectrum-sidecars keys).
+ * settled and fetches the payload straight away. `sourceKey` is the key
+ * suffix of a release or snapshot page's source (lib/spectrum-sidecars keys).
  */
-export function dehydrateSidecarUrls(sidecars: Map<string, SpectrumSidecarUrls>, dr?: string | null): DehydratedState {
+export function dehydrateSidecarUrls(sidecars: Map<string, SpectrumSidecarUrls>, sourceKey?: string | null): DehydratedState {
   const client = new QueryClient();
-  for (const [fitsPath, urls] of sidecars) client.setQueryData(spectrumSidecarsKey(fitsPath, dr), urls);
+  for (const [fitsPath, urls] of sidecars) client.setQueryData(spectrumSidecarsKey(fitsPath, sourceKey), urls);
   const state = dehydrate(client);
   client.clear();
   return state;

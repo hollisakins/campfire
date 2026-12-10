@@ -115,7 +115,7 @@ describe('generateNircamMosaicDownloadUrls', () => {
     // ...and no single query got near the URL limit.
     expect(queries.length).toBeGreaterThan(1);
     expect(Math.max(...queries.map((q) => q.keys.length))).toBeLessThanOrEqual(50);
-    expect(queries.every((q) => q.table === 'cat_nircam_images' && q.column === 'file_path')).toBe(true);
+    expect(queries.every((q) => q.table === 'mosaics' && q.column === 'file_path')).toBe(true);
   });
 
   it('presigns only the paths the caller may see', async () => {
@@ -155,7 +155,19 @@ describe('generateNircamExpmapDownloadUrls', () => {
     const { urls, error } = await generateNircamExpmapDownloadUrls(keys);
     expect(error).toBeNull();
     expect(Object.keys(urls)).toHaveLength(keys.length);
-    expect(queries.every((q) => q.table === 'storage_objects' && q.column === 'storage_key')).toBe(true);
+    expect(queries.every((q) => q.table === 'storage_objects')).toBe(true);
+    // every chunk is restricted to the exposure maps of the imaging instruments
+    const types = queries.filter((q) => q.column === 'product_type');
+    const chunks = queries.filter((q) => q.column === 'storage_key');
+    expect(types).toHaveLength(chunks.length);
+    expect(types.every((q) => q.keys.join() === 'nircam_expmap,miri_expmap,acswfc_expmap,wfc3ir_expmap')).toBe(true);
+  });
+
+  it("authorizes another instrument's exposure map like a NIRCam one", async () => {
+    const keys = ['data/products/miri/cosmos/f770w/expmap_cosmos_f770w.fits'];
+    const { urls, error } = await generateNircamExpmapDownloadUrls(keys);
+    expect(error).toBeNull();
+    expect(Object.keys(urls)).toEqual(keys);
   });
 
   it('chunks a large expmap selection too', async () => {
@@ -163,6 +175,6 @@ describe('generateNircamExpmapDownloadUrls', () => {
     const { urls, error } = await generateNircamExpmapDownloadUrls(keys);
     expect(error).toBeNull();
     expect(Object.keys(urls)).toHaveLength(120);
-    expect(queries).toHaveLength(3);
+    expect(queries.filter((q) => q.column === 'storage_key')).toHaveLength(3);
   });
 });

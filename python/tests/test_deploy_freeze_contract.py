@@ -23,6 +23,7 @@ LEASED = {
     'json': dcli.json_cmd,
     'zfit': dcli.zfit,
     'lines': dcli.lines,
+    'shutters': dcli.shutters,              # frozen with a release (dr_shutters); delete + batched inserts
     'photometry': dcli.photometry,
     'publish': dcli._lifecycle_transition,  # --field loops; --obs is one RPC
     'revoke': dcli._lifecycle_transition,
@@ -36,12 +37,11 @@ LEASED = {
 EXEMPT = {
     'thumbnails': 'thumbnail products are not release members',
     'slits': 'slit_regions are not frozen',
-    'shutters': 'shutters are not frozen',
-    'pointings': 'pointings are not frozen',
+    'pointings': 'one atomic request (an update of observations.pointings)',
     'delete-local': 'local files only',
     'rename-migrate': 'one atomic request (migrate_renamed_observation)',
-    'sync-programs': 'config tables, not frozen',
-    'sync-fields': 'config tables, not frozen',
+    'sync-programs': 'one atomic upsert per program row; a frozen row is whole',
+    'sync-fields': 'one atomic upsert per field row; a frozen row is whole',
     'fetch-config': 'retired (answers with its replacement)',
     'tiles': 'map tiles (R2) are not release members',
     'objects': 'group (defaults to reconcile)',

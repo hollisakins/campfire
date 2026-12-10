@@ -487,8 +487,20 @@ def push_observation(
             'skipped': len(plan.unchanged)}
 
 
-def field_mosaic_tiles(field: str, filters: Optional[list[str]] = None) -> set[str]:
-    """Tiles of the field's deployable mosaics on disk, as ``push_field`` scopes them.
+def _field_instruments(field: str, instruments: Optional[Iterable[str]] = None) -> list[str]:
+    """The imaging instruments a field push covers: those named, else every one
+    with products of the field on this machine (the default instrument when
+    none has, so its missing directory is what gets reported)."""
+    from campfire.deploy.nircam import imaging_instruments, instruments_on_disk
+    if instruments:
+        return list(instruments)
+    return instruments_on_disk(field) or list(imaging_instruments())[:1]
+
+
+def field_mosaic_tiles(field: str, filters: Optional[list[str]] = None,
+                       instruments: Optional[Iterable[str]] = None) -> set[str]:
+    """Tiles of the field's deployable mosaics on disk, as ``push_field`` scopes
+    them, across its imaging instruments (or ``instruments``).
 
     ``campfire push im --tile`` checks its selection against this for every named
     field before anything is uploaded, so a tile that matches no mosaic is a usage
@@ -496,19 +508,23 @@ def field_mosaic_tiles(field: str, filters: Optional[list[str]] = None) -> set[s
     ``ValueError`` when the mosaics cannot be scoped to fields.toml.
     """
     from campfire.deploy.nircam import (
-        _discover_filters, _resolve_nircam_dirs, deployable_mosaics,
-        discover_mosaics, scope_mosaics_to_fields_toml,
+        _discover_filters, _resolve_imaging_dirs, deployable_mosaics,
+        discover_mosaics, imaging_profile, scope_mosaics_to_fields_toml,
     )
-    dirs = _resolve_nircam_dirs(field)
-    if not dirs['products'].exists():
-        return set()
-    available = _discover_filters(dirs)
-    filters = [f for f in filters if f in available] if filters else available
-    if not filters:
-        return set()
-    mosaics = scope_mosaics_to_fields_toml(
-        deployable_mosaics(discover_mosaics(dirs, field, filters)), field)
-    return {m['tile'] for m in mosaics if m.get('tile')}
+    tiles: set[str] = set()
+    for instrument in _field_instruments(field, instruments):
+        dirs = _resolve_imaging_dirs(instrument, field)
+        if not dirs['products'].exists():
+            continue
+        available = _discover_filters(dirs)
+        chosen = [f for f in filters if f in available] if filters else available
+        if not chosen:
+            continue
+        mosaics = scope_mosaics_to_fields_toml(
+            deployable_mosaics(discover_mosaics(dirs, field, chosen,
+                                                imaging_profile(instrument))), field)
+        tiles |= {m['tile'] for m in mosaics if m.get('tile')}
+    return tiles
 
 
 def push_field(
@@ -521,8 +537,13 @@ def push_field(
     dry_run: bool = False,
     workers: Optional[int] = None,
     dry_run_note: bool = True,
+    instruments: Optional[Iterable[str]] = None,
 ) -> dict:
-    """Push a NIRCam field's tree products to OSN (bytes only).
+    """Push an imaging field's tree products to OSN (bytes only).
+
+    Every imaging instrument with products of the field on this machine, one
+    after another, or those named by ``instruments`` (``push im --instrument``);
+    the counts are summed.
 
     Covers, by ``campfire push im --products`` name (``None`` = all three):
     ``exposures`` (canonical exposures, sci_dq identity, plus their preview/full
@@ -532,19 +553,46 @@ def push_field(
     tile each mosaic's manifest names; a tile this field lacks pushes no mosaic
     of it, and the CLI rejects a tile no named field has before any upload, via
     ``field_mosaic_tiles``). No deployment is recorded and no
-    ``nircam_exposures``/``nircam_images`` rows are touched — a later
+    ``exposures``/``mosaics`` rows are touched — a later
     ``campfire deploy --field`` attaches everything to a deployment and
     dedup-skips the bytes this push landed.
     """
+    chosen = _field_instruments(field, instruments)
+    total = {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
+    for instrument in chosen:
+        counts = _push_field_instrument(
+            field, config, instrument, filters=filters, products=products, tiles=tiles,
+            dry_run=dry_run, workers=workers,
+            # the dry-run note once, after the last instrument
+            dry_run_note=dry_run_note and instrument == chosen[-1])
+        for k in total:
+            total[k] += counts.get(k, 0)
+    return total
+
+
+def _push_field_instrument(
+    field: str,
+    config: dict,
+    instrument: str,
+    *,
+    filters: Optional[list[str]] = None,
+    products: Optional[Iterable[str]] = None,
+    tiles: Optional[Iterable[str]] = None,
+    dry_run: bool = False,
+    workers: Optional[int] = None,
+    dry_run_note: bool = True,
+) -> dict:
+    """One instrument's share of :func:`push_field`."""
     from campfire.deploy.nircam import (
-        _discover_filters, _resolve_nircam_dirs, build_fits_upload_tasks,
+        _discover_filters, _resolve_imaging_dirs, build_fits_upload_tasks,
         build_upload_tasks, deployable_mosaics, discover_expmap_tasks,
-        discover_exposures, discover_layout_tasks, discover_mosaics,
+        discover_exposures, discover_layout_tasks, discover_mosaics, imaging_profile,
         mosaic_upload_tasks, scope_mosaics_to_fields_toml, _read_field_provenance,
     )
     from campfire.deploy.supabase import get_supabase_client, get_user_id_from_token
 
-    dirs = _resolve_nircam_dirs(field)
+    profile = imaging_profile(instrument)
+    dirs = _resolve_imaging_dirs(instrument, field)
     if not dirs['products'].exists():
         print(f"Error: Products directory not found: {dirs['products']}")
         return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
@@ -568,20 +616,20 @@ def push_field(
     want = set(products) if products is not None else {'exposures', 'expmaps', 'mosaics'}
     tasks: list[UploadTask] = []
     if 'exposures' in want:
-        exposures = discover_exposures(dirs, filters)
-        tasks += list(build_fits_upload_tasks(field, exposures))
-        tasks += [t[0] for t in build_upload_tasks(dirs, field, filters)]
+        exposures = discover_exposures(dirs, filters, profile)
+        tasks += list(build_fits_upload_tasks(field, exposures, profile))
+        tasks += [t[0] for t in build_upload_tasks(dirs, field, filters, profile)]
     if 'expmaps' in want:
         # The coverage maps and the field layout plot drawn from them: the same
         # files `campfire deploy --field --products expmaps` ships.
-        tasks += list(discover_expmap_tasks(dirs, field, filters))
-        tasks += list(discover_layout_tasks(dirs, field))
+        tasks += list(discover_expmap_tasks(dirs, field, filters, profile))
+        tasks += list(discover_layout_tasks(dirs, field, profile))
     if 'mosaics' in want:
         # Scope mosaics to the current fields.toml — a stray on-disk tile/epoch must
         # not have its bytes pushed to OSN (they would sit orphaned, un-indexed).
         try:
             scoped_mosaics = scope_mosaics_to_fields_toml(
-                deployable_mosaics(discover_mosaics(dirs, field, filters)), field)
+                deployable_mosaics(discover_mosaics(dirs, field, filters, profile)), field)
         except ValueError as e:
             print(f"Error: {e}")
             return {'planned': 0, 'pushed': 0, 'failed': 0, 'skipped': 0}
@@ -595,7 +643,7 @@ def push_field(
             scoped_mosaics = [m for m in scoped_mosaics if m.get('tile') in tile_set]
         tasks += mosaic_upload_tasks(scoped_mosaics)
 
-    print(f"Field: {field}")
+    print(f"Field: {field} ({profile.label})")
     print(f"  Filters: {', '.join(filters)}")
     print(f"  Products: {', '.join(sorted(want))}" + (f" (tiles: {', '.join(tiles)})" if tiles else ""))
     print(f"  Tree products discovered: {len(tasks)}")
@@ -617,7 +665,8 @@ def push_field(
         return {'planned': len(tasks), 'pushed': 0, 'failed': 0,
                 'skipped': len(plan.unchanged)}
 
-    cfpipe_version, _jwst, _crds = _read_field_provenance(dirs, field, filters)
+    cfpipe_version, _jwst, _crds = _read_field_provenance(dirs, field, filters,
+                                                          profile=profile)
     user_id = get_user_id_from_token(config)
     # Transport-compressed uploads (gzipped mosaics) report their stored byte
     # count; the flusher writes it to registry.stored_size_bytes. Wired here as

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readOnlyResponse } from '@/lib/dr/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 
@@ -24,8 +23,6 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const readOnly = await readOnlyResponse();
-  if (readOnly) return readOnly;
   const { id } = await params;
   const objectDbId = parseInt(id, 10);
 
@@ -84,18 +81,9 @@ export async function PATCH(
   }
 
   if (current.version !== expected_version) {
-    // Resolve the conflicting user's display name for the UI's attribution
-    // line. last_inspected_by is nullable for never-inspected objects —
-    // rare on the conflict path but safe-guarded.
-    let conflicting_user: string | null = null;
-    if (current.last_inspected_by) {
-      const { data: p } = await supabase
-        .from('user_profiles')
-        .select('username, email')
-        .eq('user_id', current.last_inspected_by)
-        .maybeSingle();
-      conflicting_user = p?.username || p?.email || null;
-    }
+    // last_inspected_by is the inspector's name (null for a never-inspected
+    // object): the UI's attribution line.
+    const conflicting_user: string | null = current.last_inspected_by ?? null;
     return NextResponse.json(
       {
         error: 'version_conflict',
@@ -110,9 +98,10 @@ export async function PATCH(
     );
   }
 
+  // The inspector (last_inspected_by, last_inspected_by_uuid) is stamped by
+  // the database from the signed-in user (stamp_inspector).
   const updates: Record<string, unknown> = {
     last_inspected_at: new Date().toISOString(),
-    last_inspected_by: user.id,
   };
 
   if (redshift_inspected !== undefined) {
@@ -173,15 +162,7 @@ export async function PATCH(
       .select('version, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by')
       .eq('id', objectDbId)
       .maybeSingle();
-    let conflicting_user: string | null = null;
-    if (latest?.last_inspected_by) {
-      const { data: p } = await supabase
-        .from('user_profiles')
-        .select('username, email')
-        .eq('user_id', latest.last_inspected_by)
-        .maybeSingle();
-      conflicting_user = p?.username || p?.email || null;
-    }
+    const conflicting_user: string | null = latest?.last_inspected_by ?? null;
     return NextResponse.json(
       {
         error: 'version_conflict',

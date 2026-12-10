@@ -6,7 +6,9 @@ import { getSpectra } from '@/lib/actions/spectra';
 import type { FilterOptions, PaginatedSpectraResult } from '@/lib/actions/spectra';
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import type { SortColumn, SortDirection, ViewMode } from '@/lib/actions/spectra-types';
-import { useDrTag } from '@/lib/dr/client';
+import { useSourceReads } from '@/lib/sources/client';
+import { filtersToURLParams } from '@/lib/utils/url-params';
+import type { AdvancedFilterOptions } from '@/components/spectra/SpectraFilterBar';
 
 /** True when any filter differs from its default (arrays non-empty, scalars set). */
 function hasActiveFilters(filters: Partial<FilterOptions>): boolean {
@@ -44,10 +46,10 @@ function scheduleIdleWork(callback: () => void): () => void {
 export function useSpectraQuery(params: UseSpectraQueryParams) {
   const { filters, page, pageSize, sortColumn, sortDirection, viewMode = 'objects', enabled = true } = params;
   const queryClient = useQueryClient();
-  // The release being browsed (P6c-1): the action posts to the page URL, so
-  // middleware stamps the release header itself; the keys carry the tag so
-  // live and release pages never share a cache entry.
-  const dr = useDrTag() ?? 'live';
+  // The source the page reads (lib/sources): the live catalog through the
+  // action, a release or snapshot through its own GET route. The keys carry
+  // the source so two sources never share a cache entry.
+  const { source, key: dr, get } = useSourceReads();
 
   // The exact total is a second full pass over the filter inside the RPC
   // (#501), and it only depends on the filters + view, not on page or sort.
@@ -57,9 +59,19 @@ export function useSpectraQuery(params: UseSpectraQueryParams) {
     async (p: number): Promise<PaginatedSpectraResult> => {
       const countKey = ['spectra-count', { filters, viewMode, dr }] as const;
       const known = queryClient.getQueryData<number>(countKey);
-      const result = await getSpectra(filters, p, pageSize, sortColumn, sortDirection, viewMode, {
-        includeCount: known === undefined,
-      });
+      const includeCount = known === undefined;
+      let result: PaginatedSpectraResult;
+      if (source.api) {
+        const params = filtersToURLParams(filters as AdvancedFilterOptions, p, pageSize, sortColumn, sortDirection, viewMode);
+        // the page URL leaves defaults out; the route needs them spelled
+        params.set('view', viewMode);
+        params.set('page', String(p));
+        params.set('pageSize', String(pageSize));
+        if (!includeCount) params.set('count', '0');
+        result = await get<PaginatedSpectraResult>(`/api/spectra?${params.toString()}`);
+      } else {
+        result = await getSpectra(filters, p, pageSize, sortColumn, sortDirection, viewMode, { includeCount });
+      }
       // Only a successful, authenticated response is an authoritative count:
       // the action resolves with total 0 (not a throw) on RPC errors and on
       // a lapsed session, and caching that would pin a "0 results" pager.
@@ -78,7 +90,7 @@ export function useSpectraQuery(params: UseSpectraQueryParams) {
       }
       return result;
     },
-    [filters, pageSize, sortColumn, sortDirection, viewMode, queryClient, dr],
+    [filters, pageSize, sortColumn, sortDirection, viewMode, queryClient, dr, source, get],
   );
 
   const query = useQuery<PaginatedSpectraResult>({

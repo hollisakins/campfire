@@ -4,38 +4,37 @@ Python package for querying, downloading, and analyzing NIRSpec spectroscopic da
 
 ## Installation
 
-The easiest path is the repo-root installer, which handles ordering, extras,
-and the conda environment for you: `python3 install.py` (see the top-level
-README). Manually:
-
-`campfire` depends on `campfire-layout` — a zero-dependency sibling package in
-the same repository that isn't on PyPI. From the repo root, install it first,
-then the client (editable):
-
 ```bash
-pip install -e ./layout      # campfire-layout — not on PyPI, must come first
-cd python
-pip install -e .             # base: client, CLI, cutouts, calibration, stacking
-
-# With interactive Plotly figures
-pip install -e ".[plotting]"
-
-# Everything (Plotly + specutils)
-pip install -e ".[all]"
+pip install campfire-jwst               # client, CLI, cutouts, calibration, stacking
+pip install "campfire-jwst[plotting]"   # with interactive Plotly figures
+pip install "campfire-jwst[all]"        # Plotly + specutils
 ```
 
-To install straight from GitHub without cloning the repo, see
+The package is `campfire-jwst` on PyPI; it installs the `campfire` command and
+the `campfire` Python package. It depends on `campfire-layout`, a
+zero-dependency package from the same repository, released with it. See
 [Getting Started](https://campfire-jwst.org/docs/api/getting-started).
 
-### Deploy machines (`campfire[deploy]`)
+### From a checkout
+
+The repo-root installer handles ordering, extras and the conda environment:
+`python3 install.py` (see the top-level README). Manually, install
+`campfire-layout` first so the editable copy satisfies the client's pin:
+
+```bash
+pip install -e ./layout
+pip install -e ./python            # or "./python[all]"
+```
+
+### Deploy machines (`[deploy]`)
 
 The `deploy` extra covers publication workflows (`campfire deploy`, the
-annotation round-trips in `campfire pull`). It depends on `campfire-pipeline` —
-deploy machines always carry the pipeline, since several deploy paths reuse
-pipeline code directly (the stuck-shutter TOML reader and writer that
-`campfire config push / pull` sync the lists with, the `Field` skip-glob
-loader, jwst-based WCS for mask imports). Like `campfire-layout`, the pipeline
-isn't on PyPI, so install it editable first:
+annotation round-trips in `campfire pull`). Deploy machines also need
+`campfire-pipeline`, since several deploy paths reuse pipeline code directly
+(the stuck-shutter TOML reader and writer that `campfire config push / pull`
+sync the lists with, the `Field` skip-glob loader, jwst-based WCS for mask
+imports). The pipeline isn't on PyPI, so the extra doesn't list it; install it
+editable from a checkout:
 
 ```bash
 pip install -e ./layout -e ./pipeline -e "./python[deploy]"
@@ -43,22 +42,20 @@ pip install -e ./layout -e ./pipeline -e "./python[deploy]"
 
 (`install.py --profiles deploy` does exactly this, in this order.)
 
-### FitsGL producer (`campfire[fitsgl]`)
+### FitsGL producer (`[fitsgl]`)
 
 The `fitsgl` extra pulls in [FitsGL](https://github.com/hollisakins/fitsgl)'s
-`fitsgl-py` producer, used by the map/cutout tile-pyramid deploy path (epic #337).
-FitsGL isn't on PyPI and lives in the repo's `fitsgl-py/` subdirectory, so the
-extra pins a git dependency as the reproducible fallback:
+`fitsgl-py` producer (`fitsgl` on PyPI), used by the map/cutout tile-pyramid
+deploy path (epic #337):
 
 ```bash
-# Reproducible / standalone (pulls fitsgl-py from git):
-pip install -e ".[fitsgl]"
+pip install -e "./python[fitsgl]"
 ```
 
 **Local co-development (recommended when editing FitsGL too):** check both repos
 out side by side and install `fitsgl-py` editable *first*, then the base client —
 pip then treats the `fitsgl` requirement as already satisfied and never fetches
-from git, so your local edits stay live:
+it from PyPI, so your local edits stay live:
 
 ```
 parent/
@@ -151,6 +148,68 @@ the DOI. It reads the pulled release when there is one (no network) and the
 server otherwise; every pulled release carries the same sentence in
 `dr/<tag>/README.md`.
 
+### 2c-bis. Publish a data release (admins)
+
+`campfire dr release` cuts a release end to end; its last step, also run on its
+own as `campfire dr publish TAG`, gives the release its DOI and makes it visible:
+
+```bash
+campfire dr publish nirspec-v1.0             # a DOI record on Zenodo, then published
+campfire dr publish nirspec-v1.0 --sandbox   # a rehearsal on sandbox.zenodo.org (test DOI, 10.5072/...)
+campfire dr publish nirspec-v1.0 --no-doi    # without a DOI (--doi DOI: one minted elsewhere)
+campfire dr deposit status nirspec-v1.0      # how far the publication is
+campfire dr deposit preview nirspec-v1.0     # the Zenodo record as it would be proposed, to read (preview.html)
+campfire dr deposit update nirspec-v1.0      # edit the metadata of a published record
+campfire dr deposit umbrella [--sandbox]     # once: the record every release is part of
+campfire dr authors nirspec-v1.0 --suggest   # a draft author list (deployers, inspectors); sets nothing
+campfire dr doi nirspec-v1.0 [DOI]           # show, or set / correct on a release that is out
+```
+
+Publishing is a sequence (reserve the DOI, build the bundle with it, check,
+review, deposit, activate), recorded step by step: stopped anywhere, the same
+command goes on from the first step that is not done, and a release never gets
+a second DOI.
+
+At the review the command stops and writes the proposed Zenodo record to
+`./<tag>-zenodo/` (`--review-dir DIR`): `description.md`, the description in
+Markdown, and `record.json`, whose `editable` keys (title, creators, keywords)
+may be changed and whose `fixed` keys may not; `preview.html` shows the result.
+Edit them, then run the same command again: what the folder holds is checked,
+saved with the release and deposited, from whichever machine goes on.
+`--no-review` deposits the proposal without stopping. The description is written
+from a template per kind of release, `campfire/data/zenodo_description_spectroscopy.md`
+and `zenodo_description_imaging.md` (what the release holds, with its numbers
+as placeholders, how to get the data, how to cite it); edit a template to
+change what every record says. The default release page `dr release` drafts
+is a template too (`campfire/data/release_page_*.md`). A published record's
+description, title, creators and keywords are changed with `dr deposit update`
+(run once to get the folder, edit, run again to send); its files and DOI stay. The Zenodo token is read from `CAMPFIRE_ZENODO_TOKEN` in the environment of
+that one command (for example `op run --env-file zenodo.env -- campfire dr
+publish ...`); it is never read from a file or printed. The real site and the
+sandbox are separate, with separate accounts and tokens.
+
+After publication:
+
+```bash
+campfire dr erratum add nirspec-v1.0 "Text" [--date YYYY-MM-DD]   # a dated erratum on the release's page
+campfire dr erratum list nirspec-v1.0                             # with their ids
+campfire dr erratum remove ID [--yes]
+campfire dr withdraw nirspec-v1.0 --reason "..." [--affects "..."] [--replaced-by TAG]
+campfire dr retire cosmos-v1.2                                    # a field release gives up its mosaics
+```
+
+Errata are shown on the release's page, newest first; they are not part of its
+data and do not change its bundle. A withdrawn release's page says why, what is
+affected and what replaces it (`--replaced-by`, else the next release of its
+collection), and nothing of its data; its Zenodo record is marked withdrawn
+(title and a notice above the description), never deleted. The marking needs
+`CAMPFIRE_ZENODO_TOKEN`: without it the release is withdrawn and the command
+says the record is not marked yet; running it again finishes, and also
+replaces the reason when you give another one. `dr publish` of a withdrawn
+release takes the marking off the same way. `dr retire` says when a release
+does not meet the retirement guideline (a year old, or two newer versions of
+its field published) and asks before going on.
+
 ### 2d. Record what you used from live
 
 ```bash
@@ -215,6 +274,10 @@ spectra = cf.query_spectra(gratings=['PRISM'])
 
 # Filter by tags (object-level)
 lrds = cf.query_objects(tags=['lrd', 'blagn'])
+
+# Tag objects with one of your own tags (created in the portal)
+cf.tag_objects('yourname/high-z', objects)      # a table, a list of ids, or one id
+cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
 
 # Download FITS files
 cf.download(observations=['ember_uds_p4'], gratings=['PRISM'])

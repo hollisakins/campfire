@@ -100,8 +100,23 @@ def nircam_work_dir(scope: Scope, *, root: Optional[Path] = None) -> Path:
     ``products/nircam/…``, not this sibling ``nircam_work``), and is never
     reverse-dispatched (:func:`~campfire_layout.bijection.parse_relpath`).
     """
+    return imaging_work_dir(Instrument.NIRCAM, scope, root=root)
+
+
+# The imaging instruments: one tree shape (``<inst>/<field>/<filter>/``), one
+# combine work tree, raw files by ``(pid, filter)``.
+_IMAGING = (Instrument.NIRCAM.value, Instrument.MIRI.value,
+            Instrument.ROMANWFI.value)
+
+
+def imaging_work_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> Path:
+    """Combine work dir of an imaging instrument:
+    ``products/<inst>_work/<field>/<filt>/`` (see :func:`nircam_work_dir`)."""
+    inst = _instrument_value(instrument)
+    if inst not in _IMAGING:
+        raise LayoutError(f"no imaging work tree for instrument '{inst}'")
     scope.require("field", "filt")
-    return roots(root).campfire_root / "products" / "nircam_work" / scope.field / scope.filt
+    return roots(root).campfire_root / "products" / f"{inst}_work" / scope.field / scope.filt
 
 
 # ---------------------------------------------------------------------------
@@ -114,9 +129,9 @@ def reference_dir(instrument, scope: Scope, *, root: Optional[Path] = None) -> P
     if inst == Instrument.NIRSPEC.value:
         scope.require("obs")
         rel = f"reference/nirspec/{scope.obs}"
-    elif inst == Instrument.NIRCAM.value:
+    elif inst in _IMAGING:
         scope.require("field")
-        rel = f"reference/nircam/{scope.field}"
+        rel = f"reference/{inst}/{scope.field}"
     else:
         raise LayoutError(f"unknown instrument '{inst}'")
     return roots(root).campfire_root / PurePosixPath(rel)
@@ -147,7 +162,7 @@ def raw_dir(instrument=None, scope: Optional[Scope] = None, *,
         if scope.data_subdir is None:
             return base / "nirspec"
         return base / "nirspec" / scope.data_subdir
-    if inst in (Instrument.NIRCAM.value, Instrument.MIRI.value):
+    if inst in _IMAGING:
         scope = scope or Scope()
         if scope.pid is None:
             return base / inst
@@ -197,11 +212,15 @@ def glob_pattern(product_type: str, scope: Scope, suffix: str, *,
 # ---------------------------------------------------------------------------
 
 DR_ROOT = "dr"
-_DR_TAG = re.compile(r"^DR\d{4}\.\d+$")
+# The release tag as the database accepts it (dr_enqueue_freeze): 2-64
+# characters of letters, digits, ``.``, ``_`` and ``-``, starting with a letter
+# or digit. A release is named by its scope and version (``cosmos-v1.3``,
+# ``nirspec-v1.0``); the older ``DR<year>.<n>`` form matches too.
+_DR_TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
 
 
 def is_dr_tag(tag: str) -> bool:
-    """``DR<year>.<n>`` (design §4.3)."""
+    """A valid data-release tag (the same pattern the database enforces)."""
     return bool(_DR_TAG.match(tag))
 
 

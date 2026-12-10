@@ -11,7 +11,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { MarkdownRenderer } from '@/components/docs';
 import { useProgramDetailQuery } from '@/lib/hooks/useProgramsQuery';
 import { LogIn, Telescope, ExternalLink, ArrowRight, AlertCircle, ChevronRight, ChevronDown, Download } from 'lucide-react';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCatalogLinks, useSourceAccess, useSourceCrumbs } from '@/lib/sources/client';
 import { pointingsToCsv, pointingsToDs9, flattenPointings, downloadBlob } from '@/lib/pointings';
 import { ProvenanceCell } from '@/components/metadata/ProvenanceCell';
 import type { Pointing } from '@/lib/types';
@@ -30,13 +30,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
 }
 
-const METADATA_HREF = '/nirspec/metadata';
 
 export default function ProgramDetailPage() {
   const params = useParams();
   const programSlug = params.slug as string;
-  const { user, loading: authLoading } = useAuth();
-  const { data, isLoading } = useProgramDetailQuery(programSlug, !authLoading && !!user);
+  const access = useSourceAccess();
+  const links = useCatalogLinks();
+  const crumbs = useSourceCrumbs();
+  const METADATA_HREF = links.metadata();
+  const { data, isLoading } = useProgramDetailQuery(programSlug, access.enabled);
   const program = data?.program ?? null;
   const observations = data?.observations ?? [];
   const error = data?.error ?? null;
@@ -78,18 +80,13 @@ export default function ProgramDetailPage() {
 
   const breadcrumbs = (label: string) => (
     <Breadcrumbs
-      items={[
-        { label: 'CAMPFIRE', href: '/' },
-        { label: 'NIRSpec', href: '/nirspec' },
-        { label: 'Metadata', href: METADATA_HREF },
-        { label },
-      ]}
+      items={[...crumbs, { label: 'Metadata', href: METADATA_HREF }, { label }]}
       className="mb-6"
     />
   );
 
   // Auth gate
-  if (!authLoading && !user) {
+  if (access.signIn) {
     return (
       <div className="container mx-auto px-4 py-8">
         {breadcrumbs(programSlug)}
@@ -310,7 +307,7 @@ export default function ProgramDetailPage() {
                           </td>
                           <td className="px-4 py-3 text-right">
                             <Link
-                              href={`/nirspec?programs=${program.slug}&observations=${obs.observation}`}
+                              href={links.list(`programs=${program.slug}&observations=${obs.observation}`)}
                               className="text-primary hover:text-primary-hover transition-colors"
                               title="View spectra"
                             >
@@ -343,7 +340,7 @@ export default function ProgramDetailPage() {
       {/* View All Link */}
       <div className="text-center">
         <Link
-          href={`/nirspec?programs=${program.slug}`}
+          href={links.list(`programs=${program.slug}`)}
           className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
         >
           View all spectra from this program

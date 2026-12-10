@@ -4,10 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "campfire-layout"
-version = "0.1.0"
+version = "1.0.0"
 description = "The single authority for the CAMPFIRE directory/key contract (paths, storage keys, key↔path bijection, tree lifecycle)."
+readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "CAMPFIRE Team" }]
+license = { text = "MIT" }
+# Released with the campfire-jwst client, at its version (scripts/release-pr.sh
+# --client writes both); the client pins it exactly.
 # Intentionally zero runtime dependencies: stdlib only, so both the local-only
 # pipeline (campfire-pipeline) and the client (campfire) can depend on it without
 # dragging in heavy or cloud-specific packages.
@@ -15,6 +19,10 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://campfire-jwst.org"
+Repository = "https://github.com/hollisakins/campfire"
 
 [tool.setuptools.packages.find]
 include = ["campfire_layout*"]

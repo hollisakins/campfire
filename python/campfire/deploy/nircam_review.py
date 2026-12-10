@@ -1,25 +1,30 @@
-"""NIRCam review state (reviewer masks and exposure triage) on the config plane.
+"""Imaging review state (reviewer masks and exposure triage) on the config plane.
 
-Two kinds of review decision drive ``cfpipe nircam combine`` for a field:
+Two kinds of review decision drive ``cfpipe <instrument> combine`` for a field,
+per imaging instrument (the module keeps its NIRCam name; every function takes
+an ``instrument``, NIRCam by default):
 
-- **masks**: ``reference/nircam/<field>/masks/<filter>/<rootname>.reg``, the
-  polygons ``apply_masks`` turns into CFMASK. In the cloud: ``nircam_exposures.mask_regions``.
-- **triage status**: ``reference/nircam/<field>/exposures.json``, which lists the
+- **masks**: ``reference/<instrument>/<field>/masks/<filter>/<rootname>.reg``, the
+  polygons ``apply_masks`` turns into CFMASK. In the cloud: ``exposures.mask_regions``.
+- **triage status**: ``reference/<instrument>/<field>/exposures.json``, which lists the
   ``excluded`` exposures (dropped from combine and outlier detection) and the
   ``approved`` ones (reviewed and clean); every other exposure is pending. In the
-  cloud: ``nircam_exposures.review_status``.
+  cloud: ``exposures.review_status``.
 
 Both are set in the portal and by hand (DS9, editing the JSON), so they are synced,
 not regenerated: ``campfire config push / pull / diff --masks`` reconcile them with
-``nircam_exposures``, by the rule :mod:`campfire.deploy.nirspec_flags` applies to the
-NIRSpec stuck-shutter lists.
+the instrument's rows of ``exposures``, by the rule :mod:`campfire.deploy.nirspec_flags`
+applies to the NIRSpec stuck-shutter lists.
 
 **The sync unit is the entry**: one channel (``mask`` or ``status``) of one exposure
-(filter, rootname). A field is only the scope named on the command line. Each entry
+(instrument, filter, rootname). A field is only the scope named on the command line:
+it covers every instrument with rows, review files or a base for it. Each entry
 is reconciled three-way against the *base*, the value this machine and the cloud
 last agreed on, kept per entry in ``$CAMPFIRE_ROOT/meta/config_sync_state.json``
-under ``nircam_review`` (per backend host, as a digest for masks). "No entry" is no
-mask, or the status ``pending``.
+under ``nircam_review`` (per backend host, as a digest for masks), keyed by
+``<field>`` for NIRCam, as it always was, and by ``<instrument>/<field>`` for any
+other instrument, so a state file written before the instrument axis stays
+valid. "No entry" is no mask, or the status ``pending``.
 
 ==================  ==================  =========================  ====================
 local vs base       cloud vs base       pull                       push
@@ -61,7 +66,7 @@ person's):
 Known limit: there are no tombstones. A machine that never synced an entry (no base
 for it) and still has it sends it again after it was removed elsewhere.
 
-``nircam_exposures`` is admin-only (RLS): a non-admin session reads zero rows, which
+``exposures`` is admin-only (RLS): a non-admin session reads zero rows, which
 must never be mistaken for an empty cloud. ``can_sync`` is the positive check every
 caller makes first.
 """
@@ -86,7 +91,8 @@ EXPOSURES_FILE = 'exposures.json'
 EXPOSURES_VERSION = 2
 LISTED = ('excluded', 'approved')      # what exposures.json lists; pending is the default
 STATUSES = ('pending',) + LISTED
-TABLE = 'nircam_exposures'
+TABLE = 'exposures'
+DEFAULT_INSTRUMENT = 'nircam'
 _APPLY_CHUNK = 200
 _PAGE = 1000
 
@@ -163,23 +169,46 @@ def campfire_root() -> Path:
     return _resolve_campfire_root()
 
 
-def ref_dir(field: str, root: Path | None = None) -> Path:
-    """reference/nircam/<field>/ — equals ``Field.reference_dir``."""
-    return Path(root or campfire_root()) / 'reference' / 'nircam' / field
+def instruments() -> tuple[str, ...]:
+    """The registered imaging instruments (``deploy.nircam.IMAGING_PROFILES``)."""
+    from campfire.deploy.nircam import imaging_instruments
+    return imaging_instruments()
 
 
-def masks_dir(field: str, root: Path | None = None) -> Path:
-    """reference/nircam/<field>/masks/ — equals ``Field.mask_dir``."""
-    return ref_dir(field, root) / 'masks'
+def scope_label(field: str, instrument: str = DEFAULT_INSTRUMENT) -> str:
+    """How a (field, instrument) scope is named: in reports, and as its key in
+    the base state. NIRCam's is the bare field name, which is what a state file
+    written before the other instruments holds; a field name has no ``/``."""
+    return field if instrument == DEFAULT_INSTRUMENT else f"{instrument}/{field}"
 
 
-def local_fields(root: Path | None = None) -> list[str]:
-    """Fields with masks or an ``exposures.json`` on disk."""
-    parent = ref_dir('_', root).parent
+def ref_dir(field: str, root: Path | None = None,
+            instrument: str = DEFAULT_INSTRUMENT) -> Path:
+    """reference/<instrument>/<field>/ — equals ``Field.reference_dir``."""
+    return Path(root or campfire_root()) / 'reference' / instrument / field
+
+
+def masks_dir(field: str, root: Path | None = None,
+              instrument: str = DEFAULT_INSTRUMENT) -> Path:
+    """reference/<instrument>/<field>/masks/ — equals ``Field.mask_dir``."""
+    return ref_dir(field, root, instrument) / 'masks'
+
+
+def has_local_files(field: str, root: Path | None = None,
+                    instrument: str = DEFAULT_INSTRUMENT) -> bool:
+    """Whether this machine holds masks or an ``exposures.json`` for the scope."""
+    d = ref_dir(field, root, instrument)
+    return (d / 'masks').is_dir() or (d / EXPOSURES_FILE).exists()
+
+
+def local_fields(root: Path | None = None,
+                 instrument: str = DEFAULT_INSTRUMENT) -> list[str]:
+    """Fields with masks or an ``exposures.json`` of ``instrument`` on disk."""
+    parent = ref_dir('_', root, instrument).parent
     if not parent.is_dir():
         return []
     return sorted(d.name for d in parent.iterdir()
-                  if d.is_dir() and ((d / 'masks').is_dir() or (d / EXPOSURES_FILE).exists()))
+                  if d.is_dir() and has_local_files(d.name, root, instrument))
 
 
 def read_reg(path) -> list | None:
@@ -248,11 +277,13 @@ def read_exposures_json(path) -> dict | None:
         raise ReviewError(f"{path}: cannot read it ({e})") from e
 
 
-def read_local(field: str, root: Path | None = None) -> Local:
-    """Every local entry of ``field``. An unreadable ``.reg`` is recorded in ``bad``
-    (the rest still reads); an unreadable ``exposures.json`` raises."""
-    status = read_exposures_json(ref_dir(field, root) / EXPOSURES_FILE)
-    mdir = masks_dir(field, root)
+def read_local(field: str, root: Path | None = None,
+               instrument: str = DEFAULT_INSTRUMENT) -> Local:
+    """Every local entry of one instrument's ``field``. An unreadable ``.reg`` is
+    recorded in ``bad`` (the rest still reads); an unreadable ``exposures.json``
+    raises."""
+    status = read_exposures_json(ref_dir(field, root, instrument) / EXPOSURES_FILE)
+    mdir = masks_dir(field, root, instrument)
     masks, filters, bad = {}, set(), {}
     if mdir.is_dir():
         for fdir in sorted(mdir.iterdir()):
@@ -285,10 +316,11 @@ def _replace(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def write_mask(field: str, key, entry, root: Path | None = None) -> Path:
+def write_mask(field: str, key, entry, root: Path | None = None,
+               instrument: str = DEFAULT_INSTRUMENT) -> Path:
     """Write (or, for None, retire to ``.reg.prev``) one exposure's ``.reg``."""
     from .nircam_masks import _serialize_regfile
-    path = masks_dir(field, root) / key[0] / f"{key[1]}.reg"
+    path = masks_dir(field, root, instrument) / key[0] / f"{key[1]}.reg"
     if entry is None:
         if path.exists():
             path.replace(path.with_name(path.name + '.prev'))
@@ -299,19 +331,20 @@ def write_mask(field: str, key, entry, root: Path | None = None) -> Path:
     return path
 
 
-def write_exposures_json(field: str, entries: dict, root: Path | None = None) -> Path:
+def write_exposures_json(field: str, entries: dict, root: Path | None = None,
+                         instrument: str = DEFAULT_INSTRUMENT) -> Path:
     """Rewrite ``exposures.json`` from ``{(filter, root): status}``. ``excluded`` is
     what ``Field._load_excluded_exposures`` reads; ``approved`` records the
     exposures reviewed and found clean."""
-    doc = {'version': EXPOSURES_VERSION, 'field': field, 'generated_at': _utcnow_iso(),
-           'generated_by': 'campfire config pull --masks'}
+    doc = {'version': EXPOSURES_VERSION, 'instrument': instrument, 'field': field,
+           'generated_at': _utcnow_iso(), 'generated_by': 'campfire config pull --masks'}
     for status in LISTED:
         table: dict[str, list] = {}
         for (filt, name), value in entries.items():
             if value == status:
                 table.setdefault(filt, []).append(name)
         doc[status] = {f: sorted(v) for f, v in sorted(table.items())}
-    path = ref_dir(field, root) / EXPOSURES_FILE
+    path = ref_dir(field, root, instrument) / EXPOSURES_FILE
     _replace(path, json.dumps(doc, indent=2) + '\n')
     return path
 
@@ -320,10 +353,12 @@ def write_exposures_json(field: str, entries: dict, root: Path | None = None) ->
 # Cloud rows
 # ---------------------------------------------------------------------------
 
-def fetch_cloud_rows(sb, fields: list[str] | None = None) -> dict[str, list[dict]]:
-    """``{field: [rows]}`` of the exposures that hold a review decision (a mask, or
-    a status other than pending), every field when ``fields`` is None. Paged on the
-    primary key: a field holds tens of thousands of exposures, past the row cap."""
+def fetch_cloud_rows(sb, fields: list[str] | None = None,
+                     instrument: str = DEFAULT_INSTRUMENT) -> dict[str, list[dict]]:
+    """``{field: [rows]}`` of one instrument's exposures that hold a review decision
+    (a mask, or a status other than pending), every field when ``fields`` is None.
+    Paged on the primary key: a field holds tens of thousands of exposures, past
+    the row cap."""
     cols = 'id, field, filter, filename, mask_regions, review_status'
     out: dict[str, list[dict]] = {f: [] for f in (fields or [])}
     if fields is not None and not fields:
@@ -333,7 +368,8 @@ def fetch_cloud_rows(sb, fields: list[str] | None = None) -> dict[str, list[dict
                    lambda q: q.neq('review_status', 'pending')):
         last = 0
         while True:
-            q = narrow(sb.table(TABLE).select(cols)).gt('id', last).order('id').limit(_PAGE)
+            q = (narrow(sb.table(TABLE).select(cols)).eq('instrument', instrument)
+                 .gt('id', last).order('id').limit(_PAGE))
             if fields is not None:
                 q = q.in_('field', list(fields))
             rows = q.execute().data or []
@@ -386,7 +422,9 @@ def cloud_entries(rows: list[dict]) -> Cloud:
 
 def apply_changes(sb, field: str, changes: list[dict]) -> dict:
     """Send guarded writes through ``nircam_review_apply`` (one transaction per
-    call). Returns ``{'applied', 'unchanged', 'refused': [...], 'missing': [...]}``."""
+    call). Each change names its exposure by ``instrument``, ``filter`` and
+    ``filename`` (the RPC reads a change without an instrument as NIRCam's).
+    Returns ``{'applied', 'unchanged', 'refused': [...], 'missing': [...]}``."""
     total = {'applied': 0, 'unchanged': 0, 'refused': [], 'missing': []}
     for i in range(0, len(changes), _APPLY_CHUNK):
         chunk = changes[i:i + _APPLY_CHUNK]
@@ -488,7 +526,7 @@ def _mask_payload(entry, raw, filename: str) -> dict | None:
     return {'version': 1, 'polygons': polygons}
 
 
-def _change(item: Item, cloud: Cloud) -> dict:
+def _change(item: Item, cloud: Cloud, instrument: str = DEFAULT_INSTRUMENT) -> dict:
     """The guarded write that makes the cloud hold this item's local value."""
     filt, name = item.key
     raw = cloud.raw(item.channel, item.key)
@@ -496,13 +534,14 @@ def _change(item: Item, cloud: Cloud) -> dict:
         new = _mask_payload(item.local, raw, name)
     else:
         new = item.local or 'pending'
-    return {'channel': item.channel, 'filter': filt, 'filename': name,
-            'expect': {'value': raw}, 'set': {'value': new}}
+    return {'channel': item.channel, 'instrument': instrument, 'filter': filt,
+            'filename': name, 'expect': {'value': raw}, 'set': {'value': new}}
 
 
 # ---------------------------------------------------------------------------
 # Base state ($CAMPFIRE_ROOT/meta/config_sync_state.json, key `nircam_review`)
 # ---------------------------------------------------------------------------
+# {backend: {<scope_label>: {channel: {"<filter>/<rootname>": digest}}}}
 
 def backend_state(state: dict, config: dict) -> dict:
     """The part of the sync state that belongs to the backend ``config`` talks to
@@ -515,8 +554,10 @@ def backend_state(state: dict, config: dict) -> dict:
     return {STATE_KEY: store}
 
 
-def _base_of(state: dict, field: str, channel: str) -> dict:
-    stored = state.get(STATE_KEY, {}).get(field, {}).get(channel, {})
+def _base_of(state: dict, field: str, channel: str,
+             instrument: str = DEFAULT_INSTRUMENT) -> dict:
+    stored = (state.get(STATE_KEY, {}).get(scope_label(field, instrument), {})
+              .get(channel, {}))
     out = {}
     for name, value in stored.items():
         filt, _, root = name.partition('/')
@@ -524,8 +565,9 @@ def _base_of(state: dict, field: str, channel: str) -> dict:
     return out
 
 
-def _set_base(state: dict, field: str, channel: str, base: dict) -> None:
-    per_field = state.setdefault(STATE_KEY, {}).setdefault(field, {})
+def _set_base(state: dict, field: str, channel: str, base: dict,
+              instrument: str = DEFAULT_INSTRUMENT) -> None:
+    per_field = state.setdefault(STATE_KEY, {}).setdefault(scope_label(field, instrument), {})
     per_field[channel] = {_key_name(k): base[k] for k in sorted(base)}
 
 
@@ -563,16 +605,17 @@ def _report_bad(say, bad: dict) -> None:
 # pull / push / diff for one field
 # ---------------------------------------------------------------------------
 
-def _plan(field, rows, state, root):
-    local = read_local(field, root)
+def _plan(field, rows, state, root, instrument=DEFAULT_INSTRUMENT):
+    local = read_local(field, root, instrument)
     cloud = cloud_entries(rows)
-    plan = {ch: plan_channel(ch, local, cloud, _base_of(state, field, ch)) for ch in CHANNELS}
+    plan = {ch: plan_channel(ch, local, cloud, _base_of(state, field, ch, instrument))
+            for ch in CHANNELS}
     return local, cloud, plan
 
 
-def _kept_base(state, field, channel, local, cloud) -> dict:
+def _kept_base(state, field, channel, local, cloud, instrument=DEFAULT_INSTRUMENT) -> dict:
     """Base entries this run does not decide (unreadable, or not stated here) stand."""
-    old = _base_of(state, field, channel)
+    old = _base_of(state, field, channel, instrument)
     return {k: v for k, v in old.items()
             if (channel, k) in local.bad or (channel, k) in cloud.bad
             or not local.states(channel, k)}
@@ -580,25 +623,27 @@ def _kept_base(state, field, channel, local, cloud) -> dict:
 
 def pull_field(field: str, rows: list[dict], state: dict, *, theirs: bool = False,
                prune: bool = False, interactive: bool = False, dry_run: bool = False,
-               root: Path | None = None, out=print) -> dict:
-    """Bring the cloud's review state of ``field`` into the local files.
+               root: Path | None = None, out=print,
+               instrument: str = DEFAULT_INSTRUMENT) -> dict:
+    """Bring the cloud's review state of one instrument's ``field`` (``rows``:
+    that instrument's) into its local files.
 
     Applies cloud additions and changes to entries this machine has not touched
     since the base, puts back entries the files lost, and keeps everything else,
     reporting it. ``theirs`` takes the cloud's side of a conflict; ``prune`` deletes
     local entries the cloud removed; an interactive session is asked instead.
     Returns counts: ``applied``, ``kept``."""
-    local, cloud, plan = _plan(field, rows, state, root)
-    say = _Report(field, out, dry_run)
+    local, cloud, plan = _plan(field, rows, state, root, instrument)
+    say = _Report(scope_label(field, instrument), out, dry_run)
     ask = interactive and not dry_run
     counts = {'applied': 0, 'kept': 0}
     _report_bad(say, {**local.bad, **cloud.bad})
     for channel in CHANNELS:
         items = plan[channel]
-        base = _kept_base(state, field, channel, local, cloud)
+        base = _kept_base(state, field, channel, local, cloud, instrument)
         if not items:
             if not dry_run:
-                _set_base(state, field, channel, base)
+                _set_base(state, field, channel, base, instrument)
             continue
         take = [it for it in items if it.verdict in (CLOUD_NEW, CLOUD_CHANGED)]
         lost = [it for it in items if _missing_here(it)]
@@ -670,9 +715,10 @@ def pull_field(field: str, rows: list[dict], state: dict, *, theirs: bool = Fals
             continue
         if channel == 'mask':
             for key, value in sorted(changed.items()):
-                write_mask(field, key, value, root)
+                write_mask(field, key, value, root, instrument)
             if changed:
-                say(f"    wrote {len(changed)} mask file(s) under {masks_dir(field, root)}")
+                say(f"    wrote {len(changed)} mask file(s) under "
+                    f"{masks_dir(field, root, instrument)}")
         elif changed:
             new = dict(local.status)
             for key, value in changed.items():
@@ -681,29 +727,31 @@ def pull_field(field: str, rows: list[dict], state: dict, *, theirs: bool = Fals
                 else:
                     new[key] = value
             if new != local.status or not local.has_status:
-                say(f"    wrote {write_exposures_json(field, new, root)}")
-        _set_base(state, field, channel, base)
+                say(f"    wrote {write_exposures_json(field, new, root, instrument)}")
+        _set_base(state, field, channel, base, instrument)
     return counts
 
 
 def push_field(field: str, rows: list[dict], state: dict, sb, *, force: bool = False,
                prune: bool = False, interactive: bool = False, dry_run: bool = False,
-               root: Path | None = None, out=print) -> dict:
-    """Send this machine's review state of ``field`` to the cloud.
+               root: Path | None = None, out=print,
+               instrument: str = DEFAULT_INSTRUMENT) -> dict:
+    """Send this machine's review state of one instrument's ``field`` to the cloud
+    (``rows``: that instrument's).
 
     Sends additions and edits. An entry the cloud also changed is refused unless
     ``force``. Entries the files no longer have are cleared in the cloud only on a
     yes: ``prune``, or the answer of an ``interactive`` session. Returns counts:
     ``pushed`` and ``pending``."""
-    local, cloud, plan = _plan(field, rows, state, root)
-    say = _Report(field, out, dry_run)
+    local, cloud, plan = _plan(field, rows, state, root, instrument)
+    say = _Report(scope_label(field, instrument), out, dry_run)
     counts = {'pushed': 0, 'pending': 0}
     _report_bad(say, {**local.bad, **cloud.bad})
     changes, sent = [], []
     bases = {}
     for channel in CHANNELS:
         items = plan[channel]
-        base = bases[channel] = _kept_base(state, field, channel, local, cloud)
+        base = bases[channel] = _kept_base(state, field, channel, local, cloud, instrument)
         if not items:
             continue
         conflicts = [it for it in items if it.verdict == CONFLICT]
@@ -734,7 +782,7 @@ def push_field(field: str, rows: list[dict], state: dict, sb, *, force: bool = F
             else:
                 send = v in (LOCAL_NEW, LOCAL_CHANGED) or (v == CONFLICT and force)
             if send:
-                changes.append(_change(it, cloud))
+                changes.append(_change(it, cloud, instrument))
                 sent.append(it)
                 n_send += 1
             else:
@@ -765,8 +813,13 @@ def push_field(field: str, rows: list[dict], state: dict, sb, *, force: bool = F
         return counts
     if changes:
         result = apply_changes(sb, field, changes)
-        refused = {(r['channel'], r['filter'], r['filename']) for r in result['refused']}
-        missing = {(r['channel'], r['filter'], r['filename']) for r in result['missing']}
+        # Every change of this call is this instrument's; an answer that names
+        # another's (it names NIRCam's when it names none) is not about them.
+        def idents(entries):
+            return {(r['channel'], r['filter'], r['filename']) for r in entries
+                    if r.get('instrument', DEFAULT_INSTRUMENT) == instrument}
+        refused = idents(result['refused'])
+        missing = idents(result['missing'])
         n_missing = 0
         for it in sent:
             ident = (it.channel, *it.key)
@@ -792,7 +845,7 @@ def push_field(field: str, rows: list[dict], state: dict, sb, *, force: bool = F
             say(f"    ! {n_missing} entr{'y' if n_missing == 1 else 'ies'} for exposures the "
                 f"cloud does not have (deploy the field first): not sent")
     for channel in CHANNELS:
-        _set_base(state, field, channel, bases[channel])
+        _set_base(state, field, channel, bases[channel], instrument)
     return counts
 
 
@@ -804,10 +857,12 @@ _DIFF_LABEL = {
 
 
 def diff_field(field: str, rows: list[dict], state: dict, *, show_all: bool = False,
-               root: Path | None = None) -> list[str]:
-    """Report lines for the entries of ``field`` that differ (read-only)."""
-    local, cloud, plan = _plan(field, rows, state, root)
-    lines = [f"  ! {field} {channel} {why}" for (channel, _k), why in sorted({**local.bad, **cloud.bad}.items())]
+               root: Path | None = None, instrument: str = DEFAULT_INSTRUMENT) -> list[str]:
+    """Report lines for the entries of one instrument's ``field`` that differ
+    (read-only)."""
+    local, cloud, plan = _plan(field, rows, state, root, instrument)
+    name = scope_label(field, instrument)
+    lines = [f"  ! {name} {channel} {why}" for (channel, _k), why in sorted({**local.bad, **cloud.bad}.items())]
     for channel in CHANNELS:
         for it in plan[channel]:
             if it.verdict == IN_SYNC and not show_all:
@@ -827,75 +882,123 @@ def diff_field(field: str, rows: list[dict], state: dict, *, show_all: bool = Fa
             if _missing_here(it):
                 label = _DIFF_LABEL[LOCAL_REMOVED]
                 detail = f"{f(it.cloud)} (pull restores it; push asks before removing it)"
-            lines.append(f"  {label:<18} {field} {channel} {it.where}: {detail}")
+            lines.append(f"  {label:<18} {name} {channel} {it.where}: {detail}")
     return lines
 
 
 # ---------------------------------------------------------------------------
-# Drivers over a scope of fields
+# Drivers over a scope of fields, across the imaging instruments
 # ---------------------------------------------------------------------------
 
-def _scope(fields, cloud, state, root, *, local: bool, remote: bool) -> list[str]:
+def _state_fields(state: dict, instrument: str) -> set[str]:
+    """Fields of ``instrument`` this machine holds a base for."""
+    out = set()
+    for name, chans in state.get(STATE_KEY, {}).items():
+        if not any((chans or {}).get(ch) for ch in CHANNELS):
+            continue
+        head, sep, rest = name.partition('/')
+        if not sep:
+            if instrument == DEFAULT_INSTRUMENT:
+                out.add(name)
+        elif head == instrument:
+            out.add(rest)
+    return out
+
+
+def _scope(fields, cloud, state, root, *, local: bool, remote: bool,
+           instrument: str = DEFAULT_INSTRUMENT, narrowed: bool = False) -> list[str]:
+    """The fields of one instrument a command covers.
+
+    A named field covers every instrument that has something for it (cloud rows,
+    review files here, or a base), so naming a NIRCam-only field never reports,
+    or writes an empty state for, an instrument the field does not have. An
+    instrument named explicitly (``narrowed``) is taken at its word."""
+    known = set(local_fields(root, instrument)) | _state_fields(state, instrument)
+    known |= {f for f, rows in cloud.items() if rows}
     if fields is not None:
-        return list(fields)
+        return [f for f in fields if narrowed or f in known]
     names = set()
     if local:
-        names |= set(local_fields(root))
+        names |= set(local_fields(root, instrument))
     if remote:
         names |= {f for f, rows in cloud.items() if rows}
         # ...and fields this machine synced before: an entry removed in the cloud
         # since then is only visible against the base.
-        names |= {f for f, chans in state.get(STATE_KEY, {}).items()
-                  if any(chans.get(ch) for ch in CHANNELS)}
+        names |= _state_fields(state, instrument)
     return sorted(names)
 
 
+def _instruments(kw: dict) -> tuple[tuple[str, ...], bool]:
+    """``(instruments, narrowed)`` from a driver's ``instruments=`` keyword
+    (removed from ``kw``): every registered one unless some are named."""
+    chosen = kw.pop('instruments', None)
+    return (tuple(chosen), True) if chosen else (instruments(), False)
+
+
 def sync_pull(sb, fields: list[str] | None, state: dict, **kw) -> dict:
-    """Pull every field in scope (None: every field with cloud entries)."""
+    """Pull every field in scope (None: every field with cloud entries), for
+    every imaging instrument (or ``instruments=[...]``)."""
     out = kw.get('out', print)
-    cloud = fetch_cloud_rows(sb, fields)
+    chosen, narrowed = _instruments(kw)
     totals = {'applied': 0, 'kept': 0, 'fields': 0, 'errors': 0}
-    for field in _scope(fields, cloud, state, kw.get('root'), local=False, remote=True):
-        try:
-            c = pull_field(field, cloud.get(field, []), state, **kw)
-        except ReviewError as e:
-            out(f"  ! {field}: {e} — skipped, nothing written")
-            totals['errors'] += 1
-            continue
-        totals['fields'] += 1
-        totals['applied'] += c['applied']
-        totals['kept'] += c['kept']
+    for instrument in chosen:
+        cloud = fetch_cloud_rows(sb, fields, instrument)
+        for field in _scope(fields, cloud, state, kw.get('root'), local=False, remote=True,
+                            instrument=instrument, narrowed=narrowed):
+            try:
+                c = pull_field(field, cloud.get(field, []), state, instrument=instrument, **kw)
+            except ReviewError as e:
+                out(f"  ! {scope_label(field, instrument)}: {e} — skipped, nothing written")
+                totals['errors'] += 1
+                continue
+            totals['fields'] += 1
+            totals['applied'] += c['applied']
+            totals['kept'] += c['kept']
     return totals
 
 
 def sync_push(sb, fields: list[str] | None, state: dict, **kw) -> dict:
-    """Push every field in scope (None: every field with local review files)."""
+    """Push every field in scope (None: every field with local review files), for
+    every imaging instrument (or ``instruments=[...]``)."""
     out = kw.get('out', print)
-    names = fields if fields is not None else local_fields(kw.get('root'))
-    cloud = fetch_cloud_rows(sb, list(names)) if names else {}
+    chosen, narrowed = _instruments(kw)
     totals = {'pushed': 0, 'pending': 0, 'fields': 0, 'errors': 0}
-    for field in names:
-        try:
-            c = push_field(field, cloud.get(field, []), state, sb, **kw)
-        except ReviewError as e:
-            out(f"  ! {field}: {e} — skipped, nothing sent")
-            totals['errors'] += 1
-            continue
-        totals['fields'] += 1
-        totals['pushed'] += c['pushed']
-        totals['pending'] += c['pending']
+    for instrument in chosen:
+        if fields is None:
+            names = local_fields(kw.get('root'), instrument)
+            cloud = fetch_cloud_rows(sb, list(names), instrument) if names else {}
+        else:
+            cloud = fetch_cloud_rows(sb, list(fields), instrument) if fields else {}
+            names = _scope(fields, cloud, state, kw.get('root'), local=True, remote=True,
+                           instrument=instrument, narrowed=narrowed)
+        for field in names:
+            try:
+                c = push_field(field, cloud.get(field, []), state, sb,
+                               instrument=instrument, **kw)
+            except ReviewError as e:
+                out(f"  ! {scope_label(field, instrument)}: {e} — skipped, nothing sent")
+                totals['errors'] += 1
+                continue
+            totals['fields'] += 1
+            totals['pushed'] += c['pushed']
+            totals['pending'] += c['pending']
     return totals
 
 
 def sync_diff(sb, fields: list[str] | None, state: dict, *, show_all: bool = False,
-              root: Path | None = None) -> list[str]:
-    cloud = fetch_cloud_rows(sb, fields)
+              root: Path | None = None, instruments: list[str] | None = None) -> list[str]:
+    kw = {'instruments': instruments}
+    chosen, narrowed = _instruments(kw)
     lines = []
-    for field in _scope(fields, cloud, state, root, local=True, remote=True):
-        try:
-            lines += diff_field(field, cloud.get(field, []), state, show_all=show_all, root=root)
-        except ReviewError as e:
-            lines.append(f"  ! {field}: {e}")
+    for instrument in chosen:
+        cloud = fetch_cloud_rows(sb, fields, instrument)
+        for field in _scope(fields, cloud, state, root, local=True, remote=True,
+                            instrument=instrument, narrowed=narrowed):
+            try:
+                lines += diff_field(field, cloud.get(field, []), state, show_all=show_all,
+                                    root=root, instrument=instrument)
+            except ReviewError as e:
+                lines.append(f"  ! {scope_label(field, instrument)}: {e}")
     return lines
 
 
@@ -903,28 +1006,34 @@ def sync_diff(sb, fields: list[str] | None, state: dict, *, show_all: bool = Fal
 # The non-interactive callers: `campfire deploy --field` and `campfire pull im`
 # ---------------------------------------------------------------------------
 
-def push_on_deploy(sb, field: str, config: dict) -> dict:
-    """Send the review state a field deploy just used. Additions and edits only: a
-    deploy never removes a cloud entry and never overrides one the cloud changed
-    (both reported for an explicit ``campfire config push / pull --masks``)."""
+def push_on_deploy(sb, field: str, config: dict,
+                   instrument: str = DEFAULT_INSTRUMENT) -> dict:
+    """Send the review state one instrument's field deploy just used. Additions and
+    edits only: a deploy never removes a cloud entry and never overrides one the
+    cloud changed (both reported for an explicit ``campfire config push / pull
+    --masks``)."""
     from . import config_sync as cs
     state = cs.load_state()
     lines: list[str] = []
-    counts = push_field(field, fetch_cloud_rows(sb, [field]).get(field, []),
-                        backend_state(state, config), sb, out=lines.append)
+    counts = push_field(field, fetch_cloud_rows(sb, [field], instrument).get(field, []),
+                        backend_state(state, config), sb, out=lines.append,
+                        instrument=instrument)
     cs.save_state(state)
     counts['lines'] = lines if counts['pending'] else []
     return counts
 
 
-def pull_on_pull(sb, field: str, config: dict, *, dry_run: bool = False, out=print) -> dict:
-    """The review part of ``campfire pull im --field``: cloud additions and changes to
-    entries this machine has not touched, and entries the files lost. Never removes
-    and never resolves a conflict (``campfire config pull --masks`` does)."""
+def pull_on_pull(sb, field: str, config: dict, *, dry_run: bool = False, out=print,
+                 instruments: list[str] | None = None) -> dict:
+    """The review part of ``campfire pull im --field``, for every imaging
+    instrument that has something for the field (or ``instruments``): cloud
+    additions and changes to entries this machine has not touched, and entries
+    the files lost. Never removes and never resolves a conflict (``campfire
+    config pull --masks`` does)."""
     from . import config_sync as cs
     state = cs.load_state()
-    counts = pull_field(field, fetch_cloud_rows(sb, [field]).get(field, []),
-                        backend_state(state, config), dry_run=dry_run, out=out)
+    counts = sync_pull(sb, [field], backend_state(state, config), dry_run=dry_run,
+                       out=out, instruments=instruments)
     if not dry_run:
         cs.save_state(state)
     return counts

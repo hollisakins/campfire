@@ -3,6 +3,7 @@
 import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { Search, Telescope, MapPin, Users, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useCatalogLinks } from '@/lib/sources/client';
 import type { ProgramOverview, ObservationOverview } from '@/lib/server/programs';
 
 type ResultKind = 'program' | 'observation' | 'pi';
@@ -47,6 +48,7 @@ export const MetadataSearchBar: React.FC<MetadataSearchBarProps> = ({
   onSelectPi,
 }) => {
   const router = useRouter();
+  const links = useCatalogLinks();
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -123,7 +125,7 @@ export const MetadataSearchBar: React.FC<MetadataSearchBarProps> = ({
     onChange('');
     setOpen(false);
     if (r.kind === 'program' && r.programSlug) {
-      router.push(`/nirspec/metadata/programs/${r.programSlug}`);
+      router.push(links.program(r.programSlug));
     } else if (r.kind === 'observation' && r.observationName) {
       onSelectObservation(r.observationName);
     } else if (r.kind === 'pi' && r.piName) {

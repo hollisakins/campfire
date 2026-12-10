@@ -21,6 +21,7 @@ import type { NircamProductRow } from '@/lib/types';
 import {
   API_KEYS_PATH,
   buildNircamDownloadScript,
+  buildPublicDownloadScript,
   downloadRouteUrl,
   expectedBytes,
   localFilename,
@@ -33,6 +34,7 @@ const ORIGIN = 'https://campfire.example.org';
 function mosaic(field: string, filt: string, name: string, size?: number): NircamProductRow {
   return {
     kind: 'mosaic',
+    instrument: 'nircam',
     field,
     filter: filt,
     tile: 'tile1',
@@ -48,6 +50,7 @@ function mosaic(field: string, filt: string, name: string, size?: number): Nirca
 function expmap(field: string, filt: string, name: string, size?: number): NircamProductRow {
   return {
     kind: 'expmap',
+    instrument: 'nircam',
     field,
     filter: filt,
     tile: null,
@@ -92,7 +95,8 @@ describe('buildNircamDownloadScript (text)', () => {
   it('downloads through the API route at the given origin and carries no presigned url', () => {
     const script = buildNircamDownloadScript(rows, `${ORIGIN}/`);
     expect(script).toContain(`BASE_URL='${ORIGIN}'`);
-    expect(script).toContain('"$BASE_URL/api/v1/storage/download?key=$key"');
+    // (DR_QUERY is empty for a live script, `&dr=<tag>` for a release's)
+    expect(script).toContain('"$BASE_URL/api/v1/storage/download?key=$key$DR_QUERY"');
     // The credential check hits the same route with no key.
     expect(script).toContain('"$BASE_URL/api/v1/storage/download")');
     // The bearer never rides in curl's argv (readable by other users on a
@@ -505,4 +509,85 @@ describe.skipIf(!haveTools)('generated script, end to end', () => {
     expect(r.stdout).toContain('exists with 100 bytes but the object is 65536; downloading again');
     expect(r.stdout).toContain('Done: 2 downloaded, 3 already present, 0 failed');
   });
+});
+
+describe('a release script', () => {
+  const rows: NircamProductRow[] = [{
+    kind: 'mosaic', instrument: 'nircam', field: 'cosmos', filter: 'f444w', tile: 'A1', pixel_scale: '30mas', extension: 'sci',
+    file_path: 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz',
+    file_size: 1000, file_size_stored: 400,
+  }];
+
+  it('asks the download route for the release and names files with its version', () => {
+    const script = buildNircamDownloadScript(rows, 'https://campfire.example', {
+      release: { tag: 'cosmos-v1.3', version: 'v1.3', label: 'COSMOS-v1.3' },
+    });
+    expect(script).toContain("DR_QUERY='&dr=cosmos-v1.3'");
+    expect(script).toContain('storage/download?key=$key$DR_QUERY');
+    expect(script).toContain("'cosmos/mosaic_nircam_f444w_cosmos_30mas_A1_v1.3_sci.fits.gz' 400");
+    expect(script).toContain('# Release: COSMOS-v1.3');
+  });
+
+  it('a live script asks for no release and keeps the stored names', () => {
+    const script = buildNircamDownloadScript(rows, 'https://campfire.example');
+    expect(script).toContain("DR_QUERY=''");
+    expect(script).toContain("'cosmos/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz' 400");
+    expect(script).not.toContain('# Release:');
+  });
+
+  it('a public script fetches a file two mosaic rows share once', () => {
+    const alias = { ...rows[0], epoch: 'ep01' } as NircamProductRow;
+    const script = buildPublicDownloadScript([rows[0], alias], { [rows[0].file_path]: '/api/dr/file/public/abc/x.fits.gz' },
+      'https://campfire.example', { release: { tag: 'cosmos-v1.3', version: 'v1.3' } });
+    expect(script.match(/^fetch /gm)).toHaveLength(1);
+    expect(script).toContain('# Files: 1');
+    expect(script).toContain('TOTAL=1');
+  });
+
+  it('a public script restarts a partial file the store refuses to resume, and finishes on the same run', async () => {
+    // A .part already as long as the file (a run stopped before the rename)
+    // or longer (an older copy): the store answers 416 to the resume, which
+    // would fail the same way on every attempt and every later run.
+    const body = Buffer.from('mosaic bytes '.repeat(400));
+    const asked: (string | null)[] = [];
+    const server = createServer((req, res) => {
+      const range = req.headers.range ?? null;
+      asked.push(range);
+      const start = range ? Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? 0) : 0;
+      if (start >= body.length) {
+        res.writeHead(416, { 'Content-Range': `bytes */${body.length}` });
+        res.end();
+        return;
+      }
+      res.writeHead(range ? 206 : 200, { 'Content-Length': String(body.length - start), 'Accept-Ranges': 'bytes' });
+      res.end(body.subarray(start));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const dir = mkdtempSync(join(tmpdir(), 'cf-public-'));
+    try {
+      const script = buildPublicDownloadScript([rows[0]], { [rows[0].file_path]: '/file' }, origin)
+        .replace('sleep $((try * 2))', 'sleep 0');
+      const out = join(dir, 'nircam_data', rows[0].field, script.match(/^fetch '[^']*' '[^/]*\/([^']*)'$/m)![1]);
+      mkdirSync(join(out, '..'), { recursive: true });
+      writeFileSync(`${out}.part`, Buffer.concat([body, Buffer.from('stale tail')]));
+      const scriptPath = join(dir, 'get.sh');
+      writeFileSync(scriptPath, script);
+      // async: the server answers from this process
+      const run = await new Promise<{ status: number | null; stderr: string }>((resolve) => {
+        const child = spawn('bash', [scriptPath], { cwd: dir });
+        let stderr = '';
+        child.stderr.on('data', (d) => { stderr += String(d); });
+        child.on('close', (status) => resolve({ status, stderr }));
+      });
+      expect(run.status, run.stderr).toBe(0);
+      expect(readFileSync(out).equals(body)).toBe(true);
+      expect(existsSync(`${out}.part`)).toBe(false);
+      // one refused resume, then the whole file
+      expect(asked).toEqual([`bytes=${body.length + 'stale tail'.length}-`, null]);
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
 });

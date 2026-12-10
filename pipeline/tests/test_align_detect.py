@@ -262,3 +262,12 @@ def test_detect_in_exposure_resolves_zeropoint_from_header(tmp_path):
     zp = ab_zeropoint_from_sci_header(fits.Header(cards))
     expected = zp - 2.5 * np.log10(np.asarray(cat['flux']))
     assert np.allclose(np.asarray(cat['mag']), expected, atol=1e-6)
+
+
+def test_roman_detection_keeps_saturated_pixels():
+    from astropy.io import fits
+    from campfire_pipeline.imaging.align.detect import (
+        DETECT_DQ_BITS, ROMAN_DETECT_DQ_BITS, detect_dq_bits)
+    roman = fits.Header({'CFINSTR': 'romanwfi'})
+    assert detect_dq_bits(roman) == ROMAN_DETECT_DQ_BITS == 1
+    assert detect_dq_bits(fits.Header()) == DETECT_DQ_BITS

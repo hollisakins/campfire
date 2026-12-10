@@ -43,6 +43,7 @@ from campfire_layout import (
 from campfire_layout.products import get as get_product
 
 from campfire.deploy.r2 import UploadTask
+from campfire.modality import exposure_types
 
 # Supabase upsert batch size — matches batch_upsert_spectra.
 UPSERT_BATCH = 500
@@ -105,6 +106,12 @@ def normalize_etag(etag: str | None) -> str | None:
 # Key → row mapping
 # ---------------------------------------------------------------------------
 
+# One current object per exposure: the kinds whose file name stem is the
+# exposure's natural key (every imaging instrument's canonical exposure).
+_EXPOSURE_REF_TYPES = frozenset(
+    {'nirspec_spectrum_exposure', 'nirspec_rate'} | set(exposure_types()))
+
+
 def _exposure_ref_for(product_type: str, filename: str) -> str | None:
     """Stable per-exposure reference for exposure-level intermediates (epic #210/#261).
 
@@ -117,7 +124,7 @@ def _exposure_ref_for(product_type: str, filename: str) -> str | None:
     contract (one current object per product/exposure). None for non-exposure products
     (their exposure_ref stays NULL; NULLs are distinct, so finals never collide).
     """
-    if product_type in ('nirspec_spectrum_exposure', 'nircam_exposure', 'nirspec_rate') and filename.endswith('.fits'):
+    if product_type in _EXPOSURE_REF_TYPES and filename.endswith('.fits'):
         return filename[: -len('.fits')]
     return None
 
@@ -350,6 +357,65 @@ def set_active_deployment(client, keys: list[str], deployment_id: int) -> int:
     return len(keys)
 
 
+def cloud_mosaic_keys(client, field: str, instrument: str) -> set[str]:
+    """The storage keys of the field's mosaics the cloud holds for
+    *instrument*: every tile, filter, pixel scale and epoch, draft or
+    published (a draft mosaic names its catalog too; a revoked one is in no
+    release). An epoch that is another mosaic under a second name shares its
+    key."""
+    out: set[str] = set()
+    page = 1000
+    for start in range(0, 1_000_000, page):
+        rows = (client.table('mosaics').select('file_path')
+                .eq('field', field).eq('instrument', instrument)
+                .neq('deploy_status', 'revoked')
+                .order('id').range(start, start + page - 1).execute().data) or []
+        out.update(r['file_path'] for r in rows if r.get('file_path'))
+        if len(rows) < page:
+            break
+    return out
+
+
+def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str], *,
+                                    product_type: str = 'nircam_align_catalog') -> int:
+    """Mark a field's live alignment catalog copies outside *keep_keys* as
+    superseded; returns how many. *product_type* is one instrument's
+    ``<instrument>_align_catalog``: another instrument's copies are not touched.
+
+    A copy is named by its content (``astrom_cat_<sha12>_<name>``), so a field
+    re-aligned to another catalog registers a new key and the old row would
+    stay active for good; a release freeze takes every active field row. The
+    bytes stay in the bucket, and releases that already froze the old copy keep
+    their archived one. A key that comes back is registered active again.
+
+    A copy a release has frozen and not archived yet is left active: the byte
+    pass reads a member from its live row, and a superseded row is no source
+    (the same reason a deploy copies such an object before overwriting it,
+    ``deploy/retain.py``; nothing is overwritten here, so nothing is copied).
+    The next whole-field deploy after that release is archived retires it. If
+    the server cannot say what releases still need, nothing is superseded.
+    """
+    resp = (client.table('storage_objects')
+            .select('id, storage_key, content_hash')
+            .eq('field', field).eq('product_type', product_type)
+            .eq('root', 'live').eq('status', 'active')
+            .execute())
+    stale = [r for r in (resp.data or []) if r['storage_key'] not in keep_keys]
+    if not stale:
+        return 0
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(client, [r['content_hash'] for r in stale if r.get('content_hash')])
+    except Exception:  # noqa: BLE001 - superseding is tidying; never worth stranding a release
+        return 0
+    ids = [r['id'] for r in stale if r.get('content_hash') not in needed]
+    if ids:
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', ids).eq('status', 'active').execute())
+    return len(ids)
+
+
 def backfill_wcs_hashes(client, pairs: list[tuple[str, str]]) -> int:
     """Record ``wcs_hash`` on legacy rows the push planner proved unchanged.
 
@@ -438,17 +504,88 @@ def fetch_active_sci_dq_hashes(client, keys: list[str]) -> dict[str, str]:
     return out
 
 
+class ExposureHeldByRelease(RuntimeError):
+    """An exposure's current registry row is one a data release still needs."""
+
+
+def supersede_exposure_conflicts(client, rows: list[dict]) -> dict[str, int]:
+    """Retire the active rows another key holds for the exposures in *rows*.
+
+    The registry keeps one current object per ``(product_type, exposure_ref)``
+    (``idx_storage_objects_product_exposure_active``), but the ref is the JWST
+    filename stem and carries no observation. A re-reduction deployed under a new
+    observation name (a rename, a split) re-uploads the same exposures under new
+    keys while the old observation is still live -- the window
+    ``deploy rename-migrate`` needs -- and its registry upsert would violate the
+    index. The incoming row is the current one, so the other key's row is marked
+    ``superseded``: its bytes stay where they are (nothing collects superseded
+    objects), and ``deploy remove`` of the old observation deletes them with the
+    rest of its live rows, whatever their status.
+
+    A row a data release has frozen and not archived yet is never superseded (the
+    byte pass reads a member from its live row; see :func:`supersede_align_catalog`).
+    That raises :class:`ExposureHeldByRelease` instead, as does a server that cannot
+    say what releases need. Returns ``{observation: rows superseded}``.
+    """
+    wanted: dict[str, dict[str, tuple]] = {}
+    for r in rows:
+        ref = r.get('exposure_ref')
+        if ref:
+            wanted.setdefault(r['product_type'], {})[ref] = (
+                r.get('backend'), r.get('bucket'), r['storage_key'])
+    stale: list[dict] = []
+    for product_type, refs in wanted.items():
+        for chunk in url_batches(sorted(refs)):
+            resp = (client.table('storage_objects')
+                    .select('id, backend, bucket, storage_key, exposure_ref, observation, content_hash')
+                    .eq('product_type', product_type).eq('status', 'active')
+                    .in_('exposure_ref', chunk)
+                    .execute())
+            stale.extend(
+                row for row in (resp.data or [])
+                if (row['backend'], row['bucket'], row['storage_key']) != refs[row['exposure_ref']])
+    if not stale:
+        return {}
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(client, [r['content_hash'] for r in stale if r.get('content_hash')])
+    except Exception as exc:  # noqa: BLE001 - surfaced as the refusal below
+        raise ExposureHeldByRelease(
+            f"{len(stale)} exposure file(s) are registered under another key and the server could "
+            f"not say whether a data release still needs them ({exc}); nothing was superseded") from exc
+    held = [r for r in stale if r.get('content_hash') in needed]
+    if held:
+        obs = sorted({r.get('observation') or '?' for r in held})
+        raise ExposureHeldByRelease(
+            f"{len(held)} exposure file(s) this deploy re-registers are held by a data release "
+            f"through observation(s) {', '.join(obs)} (first: {held[0]['storage_key']}). "
+            "Wait until the release's byte pass has archived them, then re-run the deploy")
+    for chunk in url_batches([r['id'] for r in stale]):
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', chunk).eq('status', 'active').execute())
+    out: dict[str, int] = {}
+    for r in stale:
+        out[r.get('observation') or '?'] = out.get(r.get('observation') or '?', 0) + 1
+    return out
+
+
 def upsert_storage_objects(client, rows: list[dict], batch_size: int = UPSERT_BATCH) -> int:
     """Upsert registry rows keyed on ``(backend, bucket, storage_key)``.
 
     Idempotent: a re-deploy of the same key overwrites the existing row in place
-    (stable legacy keys ⇒ no supersede churn in F1). Returns rows written.
+    (stable legacy keys ⇒ no supersede churn in F1). An exposure another key
+    still holds is taken over first (:func:`supersede_exposure_conflicts`).
+    Returns rows written.
     """
     if not rows:
         return 0
     from campfire.transient import retry_transient
     for i in range(0, len(rows), batch_size):
         batch = rows[i:i + batch_size]
+        taken = supersede_exposure_conflicts(client, batch)
+        for obs, n in sorted(taken.items()):
+            print(f"  Took over {n} exposure file(s) registered to {obs} (marked superseded)")
         # postgrest-py retries only GET/HEAD, so a POST written into a pooled
         # HTTP/2 connection the server already closed (e.g. one left idle at the
         # deploy's "Proceed?" prompt) surfaced as "Server disconnected" and
@@ -530,7 +667,7 @@ def compute_reconcile(
     identity**, reporting the original keys.
 
     ``live_pointers`` = the union of denormalized DB storage keys
-    (spectra.fits_path, nircam_images.file_path, nircam_exposures png paths) — all
+    (spectra.fits_path, mosaics.file_path, exposures png paths) — all
     LEGACY. ``registry_keys`` = storage_objects.storage_key (CANONICAL for objects
     A1 migrated to OSN; LEGACY for the rest). ``bucket_keys`` = actual object keys
     from a bucket LIST (optional; when None, dangling/orphan detection is skipped —
@@ -590,7 +727,7 @@ def _iter_rows(client, table: str, columns: str, *, order_by: str = 'id',
     scan under-covers a large table (and the gap varies run-to-run). That under-
     coverage is why a backfill over ~50k spectra registered only a partial, shifting
     subset. Ordering by a unique key (the PK ``id`` on every table this is used on:
-    spectra / nircam_images / nircam_exposures / storage_objects) makes the scan
+    spectra / mosaics / exposures / storage_objects) makes the scan
     complete and repeatable.
 
     Since perf T2-F (#511) the walk is a *keyset* on ``order_by`` — each page
@@ -629,17 +766,17 @@ def _iter_rows(client, table: str, columns: str, *, order_by: str = 'id',
 def live_pointers(client) -> dict[str, list[str]]:
     """Collect the live denormalized storage pointers, grouped by source table."""
     spectra = [r['fits_path'] for r in _iter_rows(client, 'spectra', 'fits_path') if r.get('fits_path')]
-    nircam_images = [r['file_path'] for r in _iter_rows(client, 'nircam_images', 'file_path') if r.get('file_path')]
-    nircam_exposures: list[str] = []
-    for r in _iter_rows(client, 'nircam_exposures', 'png_path, full_png_path'):
+    mosaics = [r['file_path'] for r in _iter_rows(client, 'mosaics', 'file_path') if r.get('file_path')]
+    exposures: list[str] = []
+    for r in _iter_rows(client, 'exposures', 'png_path, full_png_path'):
         if r.get('png_path'):
-            nircam_exposures.append(r['png_path'])
+            exposures.append(r['png_path'])
         if r.get('full_png_path'):
-            nircam_exposures.append(r['full_png_path'])
+            exposures.append(r['full_png_path'])
     return {
         'spectra': spectra,
-        'nircam_images': nircam_images,
-        'nircam_exposures': nircam_exposures,
+        'mosaics': mosaics,
+        'exposures': exposures,
     }
 
 
@@ -804,7 +941,7 @@ def cloud_reconcile_report(config: dict, client, *, include_buckets: bool = True
     the report (coverage is still checked).
     """
     pointers = live_pointers(client)
-    live = pointers['spectra'] + pointers['nircam_images'] + pointers['nircam_exposures']
+    live = pointers['spectra'] + pointers['mosaics'] + pointers['exposures']
     reg_keys = registry_keys(client)
 
     base = compute_reconcile(live, reg_keys, None)

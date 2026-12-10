@@ -12,8 +12,8 @@ does not know.
 dr/<tag>/exports/<stream>/<scope>.<sha16>.<claim8>.jsonl.gz
 ```
 
-on the private data bucket (OSN). One file per (stream, scope); the scope is a
-program slug, or a field-level component for the manifest. Each line is one JSON
+on the private data bucket (OSN). One file per (stream, scope); the scope is
+`public`, or a field-level component for the manifest. Each line is one JSON
 object; the file is gzip bytes (content type `application/gzip`, not
 `Content-Encoding`), hashed as stored. The same rows always give the same bytes.
 
@@ -34,13 +34,13 @@ reason).
 
 The keys are **not layout products**: never registered in `storage_objects`,
 never presignable through the storage routes. Readers obtain presigned urls from
-`/api/v1/dr/<tag>/files`, which returns only the files the caller may read, each
-with `stream`, `scope`, `sha256`, `size` and `rows` to verify against. A client
-merges a stream's files into one table (one row per id; an object in several of
-the reader's programs appears in each program's file).
+`/api/v1/dr/<tag>/files`, which returns the release's files, each with
+`stream`, `scope`, `sha256`, `size` and `rows` to verify against. They are the
+same for every caller, and the route needs no key where the release pages are
+public.
 
 `<scope>` in the key is the scope name when it is already key-safe
-(`[A-Za-z0-9._-]+`, every program slug); any other name (component names carry
+(`[A-Za-z0-9._-]+`, as `public` is); any other name (component names carry
 `/`, catalog names spaces) is sanitised to that alphabet **and suffixed with
 `-` plus the first 8 hex digits of its md5**, so names that sanitise alike
 (`CAT v1` / `CAT_v1`) still get distinct keys. The files route carries the
@@ -48,40 +48,131 @@ real name alongside the url, so a reader never inverts the mapping.
 
 ## Streams and scopes
 
+A release is public. It holds the programs that were **public when the release
+was frozen** (a program all of whose frozen spectra are public;
+`dr_public_programs`), in one file per table with the scope `public`. A
+proprietary program frozen at the same time is not exported with the release.
+
 | stream | scope | rows |
 |---|---|---|
-| `objects` | program slug | every frozen object whose `programs` contains the slug |
-| `spectra` | program slug | frozen published spectra of that program |
-| `line_fits` | program slug | frozen line fits of that program's spectra |
-| `photometry` | program slug | frozen photometry rows whose object's `programs` contains the slug |
-| `manifest` | program slug | NIRSpec finals + sidecars of that program |
-| `manifest` | `nircam/<field>` | the published mosaics of the field component |
+| `objects` | `public` | every frozen object with a spectrum in a public program |
+| `spectra` | `public` | frozen published spectra of the public programs |
+| `line_fits` | `public` | frozen line fits of those spectra |
+| `photometry` | `public` | frozen photometry rows of those objects |
+| `manifest` | `public` | NIRSpec finals + sidecars of the public programs |
+| `manifest` | `<instrument>/<field>` | the published mosaics and field products of one imaging component: one instrument of the field. A field release holds every instrument of its field, so it has one such file per instrument (`nircam/<field>`, `miri/<field>`), and they make one `files` table |
 
 P(z) sidecars are not in the manifest (they are key-only products the layout cannot
 archive; the `photometry` rows carry the catalog values).
 
-A file is produced only when it has rows. Program files are
-visible to a viewer holding that program (the same `accessible_program_slugs()`
-scope as live); the field-level manifest files are visible to every
-account, as published field deployments are live. Share-link accounts get
-nothing (the `/api/v1` bearer routes refuse them).
+A file is produced only when it has rows. Every file is visible to every
+account that can read the release. Share-link accounts get nothing (the
+`/api/v1` bearer routes refuse them).
 
-An object (or photometry row) that belongs to several programs appears in each
-of those programs' `objects` (`photometry`) files. The **aggregates on an
-objects row are scoped to the file's program** (`n_targets`, `n_spectra`,
-`gratings`, `observations`, `max_snr`, `max_exposure_time` count only that
-program's frozen spectra), exactly what the live scoped sync returns to a caller
-holding that one program. A reader holding several programs merges rows by `id`
-and recomputes the aggregates from the spectra it holds. Nothing in a program's
-file names another program or another program's spectra: `programs` and
-`evidence_programs` are `[<file program>]`, `reviewed_spectrum_ids` keeps
-that program's spectra only, and `z_source_spectrum_id` is null when the anchor
-spectrum belongs to another program (a reader holding several programs unions
-the arrays across its copies).
+One row per id. An object's program lists and aggregates (`n_targets`,
+`n_spectra`, `gratings`, `observations`, `max_snr`, `max_exposure_time`) cover
+its public programs only, as the live scoped sync returns to a caller holding
+exactly those programs (`supabase/tests/check_dr_exports.sql`). Nothing names
+a proprietary program or one of its spectra: `programs` and
+`evidence_programs` list public programs, `reviewed_spectrum_ids` keeps public
+spectra, and `z_source_spectrum_id` is null when the anchor spectrum is
+proprietary. The set of public programs is fixed at the freeze: a later change
+of a program's access does not move it in or out. `public` is a reserved scope
+name (the export refuses a release with a program slugged so).
+
+A release frozen before this rule may carry per-program files in its ledger;
+the files route no longer offers them.
 
 Within a file rows are ordered by the stream's key (`objects`: `object_id`
 name; `spectra`: `spectrum_id`; `line_fits`: `spectrum_id`; `photometry`: `id`;
 `manifest`: `storage_key`), the order `dr_export_rows` pages in.
+
+## What a reader downloads: ECSV and FITS tables
+
+The export files above are the format the client and the API read. A reader
+downloading a table gets it as ECSV instead (`campfire/dr_ecsv.py`), built
+once with the release; the release page redirects to that file. The bundle
+holds each table a second time as a FITS binary table (`campfire/dr_fits.py`):
+the same columns, units and descriptions (`TUNITn`, `TCOMMn`), a missing float
+as NaN, a missing integer as `TNULLn` (-2^63), a missing boolean as the FITS
+null of a logical. The columns
+are declared in `campfire/dr_tables.json`, the release's **data model**: every
+column's type, unit and description, and each table's key. A release carries
+it as `docs/data-model.md` (`dr_ecsv.data_model_markdown`), each ECSV column
+carries its unit and description, and each table's header names the model
+(`spectroscopy/1`, `imaging-field/1`). A release is not built while a column
+lacks a description. The tables name columns for a reader, the same way in
+every table: `object_id` and `spectrum_id` are numbers, `object_name` and
+`spectrum_name` are names. (The export rows below keep the live names, where
+`id` is the number and `object_id` / `spectrum_id` usually the name; the
+tables rename them, and `z_source_spectrum_id` becomes
+`redshift_auto_spectrum_id`, `target_id` `target_name`, a photometry row's
+`id` `match_id`.) The tables leave out `needs_review`, `version` and
+`object_version`: a release is frozen only when no object with a public
+spectrum needs review, and a fit's `stale_redshift` says what the counters
+would. In the tables:
+
+- a list column is a comma-separated string;
+- the line fits are two tables: `line_fits`, one row per fit, and `lines`,
+  one row per fit and emission line with every per-line field (`spectrum_id`,
+  `spectrum_name`, `object_name`, `line`, then flux, equivalent width,
+  continuum, kinematics, flags, blend and tie fields), a fit's lines in order
+  of rest wavelength. They join on `spectrum_id`. The table's columns do not
+  depend on which lines a release holds;
+- `photometry` has `<band>_flux` and `<band>_flux_err` per band and a
+  `flux_unit` column;
+- a missing value is an empty field; a column the declaration does not know
+  is kept after the declared ones;
+- `files` is the file list a reader acts on, not the manifest's export row:
+  `path` (the file's place in the release, the storage key without
+  `data/products/`), `url` (`<download base>/<the release's copy's key>`, a
+  key of the archive's public pool, `public/<sha256>/<relpath>`; a copy
+  outside that pool has no address; the download host redirects that address
+  to the portal's signed-out `/api/dr/file/<key>`, which redirects to a
+  short-lived link in the object store),
+  and `size_bytes` and `sha256` (hex) of the bytes as they download: the
+  stamped copy of a stamped FITS, the stored `.gz` of a mosaic (the byte pass
+  records both on the manifest row, `delivered_hash` / `delivered_size_bytes`,
+  which the export row carries). A file whose copy is not made has neither
+  address nor checksum;
+- every file names its `instrument` (`nirspec`, or the imaging instrument of
+  its component);
+- a field release also has `mosaics`, one row per mosaic (instrument,
+  telescope, field, tile, filter, pixel scale, epoch) with the path of each of
+  its images (`sci_path`, `err_path`, `wht_path`, `srcmask_path`), built from
+  the file list: a mosaic's manifest export row carries `mosaics`, a list of
+  `{instrument, tile, filter, pixel_scale, extension, epoch}`. A list, because
+  an epoch whose mosaic is the mosaic of all epochs is a second mosaic on the
+  same file: it has its own row in `mosaics`, naming the same paths, and the
+  file is in `files` once;
+- a field release also has `mosaic_inputs`, one row per exposure that went
+  into a mosaic (exposure name, visit, detector, date, `program_id`,
+  `calibration_software_version`, `calibration_context`: for JWST the program
+  number, the calibration pipeline's version and the CRDS context; the context
+  is empty for a telescope whose calibration records none). It has no export
+  stream: `campfire dr bundle` reads the release's copy of each mosaic
+  manifest file (`<instrument>_mosaic_manifest`), checked against its sha256.
+  A field is released only when every mosaic has a manifest of schema 2 or
+  later, the first that names these.
+
+`campfire dr bundle` writes each table of the `public` files this way into the
+bundle (`tables/<table>.ecsv`, `tables/<table>.fits`) and uploads the ECSV on
+its own (`dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz`, recorded in
+`dr_releases.bundle.tables`). The release page redirects every reader to that
+file.
+
+Beside the tables the bundle holds `release.json` (the release's facts; its
+`install` is the client that opens the release, `pip install
+campfire-jwst==X.Y.Z` with the first version that reads the data model, and a
+field release's `contents` are keyed by component), the citation,
+`LICENSE.txt` (CC BY 4.0), the data model as `docs/data-model.md` and
+`docs/data-model.json`, `download.sh` and `SHA256SUMS`. `download.sh` needs
+`curl` and a sha256 tool, nothing of CAMPFIRE: it reads the first four columns
+of `tables/files.ecsv` (`path`, `url`, `size_bytes`, `sha256`, which must stay
+the first four), saves each file at its path, verifies it, resumes, and takes
+a shell pattern for a subset. `SHA256SUMS` covers every other file of the
+bundle, the file list among them, so the bundle's own hash anchors every
+product.
 
 ## Row shapes
 
@@ -94,23 +185,43 @@ Frozen-only fields are added; live-only operational fields (`updated_at`,
 
 `id` (the live `objects.id` at the freeze), `object_id` (the public name),
 `field`, `ra`, `dec`, `programs`, `evidence_programs` (the file program),
-`observations`, `gratings`, `n_targets`, `n_spectra`,
-`max_snr`, `max_exposure_time` (the six scoped to the file program),
+`observations`, `gratings`, `filters` (the filters of those spectra),
+`n_targets`, `n_spectra`,
+`max_snr`, `max_exposure_time` (these aggregates scoped to the file program),
 `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, `has_photometry`,
-`z_source_spectrum_id` (the object's **global** redshift anchor: the `spectra.id`
-the `compute_object_redshift_auto` rule picks among *all* the object's published
-member spectra in the freeze snapshot, whichever program they belong to; it is
-written only in the partition of the program that owns that spectrum and is
-`null` in the object's other partitions, so a `null` means "the anchor is a
-spectrum of another program", not "no anchor"),
+`z_source_spectrum_id` (the automatic redshift's source spectrum, when it is one of
+the release's; empty when it is a spectrum outside the release),
 `redshift_auto`, `redshift_inspected`, `redshift`, `redshift_quality`,
-`inspected_used_auto`, `last_inspected_at`, `last_inspected_by`, `version`,
-`is_active` (always true), `needs_review`, `reviewed_spectrum_ids` (the file
-program's spectra among the review state at the freeze). Apart from the six
-scoped aggregates and the two program arrays, every value is the live
-`objects` row as it stood at the freeze (the frozen tables are verbatim copies
-since P6b): `photo_z*` / `has_photometry` are the live cross-match fields,
-`redshift_auto` the live column, whichever catalogs or spectra produced them.
+`inspected_used_auto`, `redshift_source`,
+`last_inspected_at`, `last_inspected_by` (the inspector's name), `version`, `is_active` (always
+true), `needs_review`, `reviewed_spectrum_ids` (the public spectra among the
+review state at the freeze). `photo_z*` / `has_photometry` are the live
+cross-match fields as they stood at the freeze.
+
+**Redshift, grade and where they come from.** An object's `redshift`,
+`redshift_inspected`, `redshift_auto`, `redshift_quality` and inspection
+fields are the collaboration's, exactly as they stood at the freeze, whichever
+spectra they rest on, including spectra of programs the release does not hold.
+`redshift_source` says whether the release holds the evidence
+(`dr_object_redshift_source`, `supabase/tests/check_dr_redshift_source.sql`):
+
+| `redshift_source` | meaning |
+|---|---|
+| a spectrum's name (`spectrum_name` in the `spectra` table; `spectrum_id` in the export rows) | the redshift is that spectrum's automatic redshift, and the spectrum is in the release |
+| `manual` | an inspector set it (typed it, or accepted an automatic value that no current spectrum still carries) |
+| `external` | it cannot be traced to a spectrum in the release: it is the automatic redshift of a spectrum outside the release, or an inspector set it with spectra outside the release in view and no release spectrum's automatic redshift agrees within 1% in (1+z) |
+| empty | the object has no redshift |
+
+"Spectra outside the release in view" means the sign-off set names a spectrum
+that is not one of the object's spectra in the release, or no set is recorded
+and the object has spectra of other programs. A reader who wants only
+redshifts they can check against the release's own spectra leaves out
+`external`.
+
+The program lists, the aggregates, `reviewed_spectrum_ids` and
+`z_source_spectrum_id` describe what is in the release and name its spectra
+only. Every line fit of a public program is published as it stood at the
+freeze.
 
 ### spectra
 
@@ -150,9 +261,13 @@ null in releases frozen before the column was backfilled), `fits_path`, `file_ha
 (whole-file hash of the stamped archive bytes). A reader downloads
 `archive_key` when `byte_state` is `copied` or `stamped`, else the live key.
 Field-level components also carry the field's exposure maps, their renders, the
-layout plot and the mosaic thumbnails / quick-looks (product types
-`nircam_expmap`, `nircam_expmap_plot`, `nircam_layout`, `nircam_mosaic_thumbnail`,
-`nircam_mosaic_quicklook`; P6b-3). The release page document's figures
+layout plot, the mosaic thumbnails / quick-looks, each mosaic's manifest and
+the alignment catalog (product types `<instrument>_expmap`,
+`<instrument>_expmap_plot`, `<instrument>_layout`,
+`<instrument>_mosaic_thumbnail`, `<instrument>_mosaic_quicklook`,
+`<instrument>_mosaic_manifest`, `<instrument>_align_catalog`). A mosaic's
+file also carries `mosaics`: which mosaics it is (see `mosaics` above). The
+release page document's figures
 (`dr_manifest` component `page`, product type `dr_page_asset`, content-addressed
 under `dr/<tag>/page/<first 16 hex of the sha256>/<name>`, never overwritten) are
 not exported: they belong to the release page, not the catalog.

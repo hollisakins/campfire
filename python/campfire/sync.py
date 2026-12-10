@@ -166,6 +166,27 @@ def _sync_tags(api, store, show_progress):
         return 0
 
 
+def _parse_ts(ts: str) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _next_storage_cursor(previous: Optional[str], rows) -> Optional[str]:
+    """The storage walk's cursor after applying ``rows``: the newest server
+    ``updated_at`` among them, never behind the cursor the walk started from.
+    Only rows this walk fetched count (see ``LocalStore.get_storage_sync_cursor``)."""
+    latest, latest_dt = previous, _parse_ts(previous) if previous else None
+    for r in rows:
+        ts = r.get("updated_at")
+        dt = _parse_ts(ts) if ts else None
+        if dt is not None and (latest_dt is None or dt > latest_dt):
+            latest, latest_dt = ts, dt
+    return latest
+
+
 def _apply_storage(store, fetched, updated_since, sync_ts):
     """Apply the fetched storage_objects mirror to the local store.
 
@@ -207,6 +228,27 @@ def _apply_storage(store, fetched, updated_since, sync_ts):
 #: what keeps the storage stream, the largest of the five, proportional to the
 #: spectra catalog instead of several times it.
 MIRRORED_PRODUCT_TYPES = FINAL_PRODUCT_TYPES
+
+# The kinds the local index was last synced with (``_meta``). The storage walk
+# is incremental on ``updated_at`` over the mirrored kinds, so a kind that
+# joins the set (another imaging instrument's mosaics, after NIRCam's) has
+# registry rows older than the cursor that an incremental walk would never
+# return. A sync that
+# finds the set grown walks the new kinds once, in full. An index written
+# before the set was recorded mirrored the two kinds below.
+_MIRRORED_META = "mirrored_product_types"
+_MIRRORED_BEFORE_RECORDED = ("nirspec_spec", "nircam_mosaic")
+
+
+def _newly_mirrored_types(store) -> List[str]:
+    """Mirrored kinds the local index has never walked."""
+    raw = store.get_meta(_MIRRORED_META)
+    try:
+        known = set(json.loads(raw)) if raw else set(_MIRRORED_BEFORE_RECORDED)
+    except (TypeError, ValueError):
+        known = set(_MIRRORED_BEFORE_RECORDED)
+    return [t for t in MIRRORED_PRODUCT_TYPES if t not in known]
+
 
 # The five independent /sync/* catalogs, each pinned to a fixed progress row
 # (option A): a stable stacked group so every count stays anchored to a real
@@ -446,10 +488,11 @@ def sync_metadata(
     cursors = {
         "objects": None if full else store.get_max_objects_updated_at(),
         "spectra": None if full else store.get_max_spectra_updated_at(),
-        # Finals only: the on-demand intermediate rows carry their own
-        # timestamps and must not advance the catalog walk's cursor.
-        "storage": None if full else store.get_max_storage_updated_at(
-            product_types=list(MIRRORED_PRODUCT_TYPES)),
+        # The walk's own recorded cursor, not the mirror's newest row: deploys
+        # and on-demand intermediate pulls also write the mirror, and their
+        # timestamps would skip rows other reducers registered meanwhile. An
+        # index with no recorded cursor walks storage in full once.
+        "storage": None if full else store.get_storage_sync_cursor(),
         "photometry": None if full else store.get_max_photometry_updated_at(),
         "line_fits": None if full else store.get_max_line_fits_updated_at(),
     }
@@ -484,6 +527,15 @@ def sync_metadata(
     storage_count, storage_purged, storage_orphaned = _apply_storage(
         store, fetched["storage"], cursors["storage"], sync_ts
     )
+    # An incremental walk never returns the older rows of a kind this client
+    # has only now begun to mirror: fetch those kinds whole, once. (A full walk
+    # or a snapshot bootstrap with its catch-up already covers every kind.)
+    if pending is None and cursors["storage"] is not None:
+        new_kinds = _newly_mirrored_types(store)
+        if new_kinds:
+            new_rows, _total, _deleted = api.fetch_all_storage(
+                updated_since=None, product_types=new_kinds)
+            storage_count += store.upsert_storage_objects(new_rows)
     phot_count, phot_purged = _apply_photometry(
         store, fetched["photometry"], cursors["photometry"], sync_ts
     )
@@ -536,6 +588,9 @@ def sync_metadata(
         store.set_meta("snapshot_started_at", pending["started_at"])
     # Every walk that got here completed: nothing left to recover.
     _set_bootstrap_state(store, None)
+    store.set_storage_sync_cursor(
+        _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
+    store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
 
     # 3. Sync tag metadata (single request), then export CSVs.
     tags_count = _sync_tags(api, store, show_progress)

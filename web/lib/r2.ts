@@ -25,7 +25,7 @@ import {
   getBucketNameForBackend,
   type DataBackend,
 } from './storage';
-import { ARCHIVE_ROOT, storageKey, toCanonicalKey, toLegacyKey } from './layout';
+import { archivePool, storageKey, toCanonicalKey, toLegacyKey } from './layout';
 import { createServiceClient } from './supabase/server';
 
 // Max keys per storage_objects lookup. The `.in()` list rides in the request URL,
@@ -46,10 +46,11 @@ function toLegacyKeySafe(key: string): string {
   }
 }
 
-/** True for a content-addressed archive key (`archive/<sha256>/<relpath>`).
- * Archive objects live on OSN only; there is no R2 form to fall back to. */
+/** True for a content-addressed archive key (`archive/<sha256>/<relpath>`, or
+ * the same under the public pool `public/`). Archive objects live on OSN only;
+ * there is no R2 form to fall back to. */
 function isArchiveKey(key: string): boolean {
-  return key.startsWith(`${ARCHIVE_ROOT}/`);
+  return archivePool(key) !== null;
 }
 
 /** The no-registry answer for one key: an archive key stays on OSN under its
@@ -340,16 +341,23 @@ export async function generateDownloadUrl(
  * downloads): the store then answers with `attachment; filename="<basename>"`
  * and the proxy forwards it, so the save dialog gets the real product name.
  * Leave it off for programmatic fetches (zip, JSON, <img> sources).
+ * `attachmentName` maps the key's basename to the name to save under.
  */
 export async function generateDownloadUrls(
   keys: string[],
   expiresIn: number = 3600,
-  opts: { attachment?: boolean } = {}
+  opts: { attachment?: boolean; attachmentName?: (basename: string) => string } = {}
 ): Promise<string[]> {
   const resolved = await resolveObjectBackends(keys);
+  // `attachmentName` renames the download (a release's files carry its
+  // version); the result is restricted to the same safe charset.
+  const nameOf = (key: string) => {
+    const base = attachmentFilename(key);
+    return opts.attachmentName ? attachmentFilename(opts.attachmentName(base)) : base;
+  };
   return Promise.all(
     resolved.map((o) =>
-      presignResolved(o, expiresIn, opts.attachment ? attachmentFilename(o.key) : undefined),
+      presignResolved(o, expiresIn, opts.attachment ? nameOf(o.key) : undefined),
     ),
   );
 }

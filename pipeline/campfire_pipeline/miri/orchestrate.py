@@ -1,0 +1,412 @@
+"""Orchestration of the MIRI imaging reduction.
+
+Three phases, as for NIRCam:
+
+* **process** (here): ``detector1 -> image2 -> edge -> superbg -> bkg ->
+  preview`` on the canonical per-exposure files. ``superbg`` is an ensemble
+  step over all of a filter's exposures; the rest are per exposure.
+* **align** and **combine**: NIRCam's own (``nircam.orchestrate.run_align`` /
+  ``run_combine``), which only need a field and its config. They read
+  ``[miri.<step>]`` because the config getter follows ``field.instrument``,
+  and run one filter at a time so that each takes settings scaled to its PSF.
+  ``spike_mask`` and ``bad_pixel`` are NIRCam's and stay off.
+"""
+
+import functools
+import importlib
+import os
+
+from campfire_pipeline.common import cfp
+from campfire_pipeline.common.io import log
+from campfire_pipeline.config import get_nircam_step_config as get_step_config
+from campfire_pipeline.nircam import orchestrate as _nircam
+from campfire_pipeline.nircam.status import StepStatus
+
+# carries the run's config hashes into the worker processes (common/cfp.py)
+dispatch = _nircam.dispatch
+
+# [miri.align] settings that are angles on the sky, and the same in its tie.
+_ALIGN_ANGLES = ('match_radius', 'd2d_max', 'max_residual_arcsec', 'tolerance')
+_TIE_ANGLES = ('link_radius', 'anchor_radius', 'star_radius', 'sig_detection',
+               'sig_floor')
+
+
+def _psf_factor(filt):
+    """``max(1, FWHM / FWHM(F770W))``: what a length sized for a narrow PSF
+    is multiplied by for *filt*."""
+    from campfire_pipeline.miri.constants import PSF_FWHM_ARCSEC
+    fwhm = PSF_FWHM_ARCSEC.get(filt.lower())
+    return 1.0 if fwhm is None else max(1.0, fwhm / PSF_FWHM_ARCSEC['f770w'])
+
+
+def scaled_align_config(cfg, filt):
+    """``[miri.align]`` with its matching radii and position errors scaled to
+    the filter's PSF (centroid errors grow with the PSF width, and so must the
+    radii that decide two positions are one source). Off with
+    ``psf_scaling = false``."""
+    from campfire_pipeline.nircam.align import tie as _tie
+    out = dict(cfg)
+    k = _psf_factor(filt)
+    if not cfg.get('psf_scaling', True) or k == 1.0:
+        return out
+    for key in _ALIGN_ANGLES:
+        if key in out:
+            out[key] = float(out[key]) * k
+    tie = {**_tie.DEFAULTS, **(out.get('tie') or {})}
+    for key in _TIE_ANGLES:
+        tie[key] = float(tie[key]) * k
+    out['tie'] = tie
+    return out
+
+
+def filter_align_config(cfg, filt):
+    """The align settings one filter runs with: ``[miri.align]`` scaled to its
+    PSF (:func:`scaled_align_config`), and its own reference catalog where
+    ``[<field>.miri.align.reference_by_filter]`` names one. That catalog
+    replaces ``reference`` for this filter only; the others keep the field's.
+    """
+    out = scaled_align_config(cfg, filt)
+    by_filter = {str(k).lower(): v for k, v in
+                 (cfg.get('reference_by_filter') or {}).items()}
+    if filt.lower() in by_filter:
+        out['reference'] = by_filter[filt.lower()]
+    return out
+
+
+def borrow_plan(field, config):
+    """``{borrower: donor}`` from ``[<field>.miri.align.borrow]``, checked: a
+    donor is one of the field's filters and does not itself borrow."""
+    plan = {str(b).lower(): str(d).lower() for b, d in
+            (get_step_config('align', config, field).get('borrow')
+             or {}).items()}
+    known = [f.lower() for f in field.filters]
+    for borrower, donor in plan.items():
+        if borrower not in known or donor not in known:
+            raise ValueError(
+                f"[{field.name}.miri.align.borrow] {borrower} = \"{donor}\": "
+                f"both must be filters of the field ({known})")
+        if donor in plan:
+            raise ValueError(
+                f"[{field.name}.miri.align.borrow] {borrower} = \"{donor}\": "
+                f"{donor} itself borrows (from {plan[donor]}); name a filter "
+                f"that is aligned on its own sources")
+    return plan
+
+
+def run_align(field, config, filters=None, n_processes=1, overwrite=False,
+              **kwargs):
+    """The align phase. Filters that align on their own sources go through
+    NIRCam's align, one at a time with settings scaled to their PSF; then each
+    filter named in ``[<field>.miri.align.borrow]`` takes its donor's
+    per-visit corrections (``nircam/align/borrow.py``). The donor only has to
+    be aligned already: it need not be among *filters*."""
+    filters = list(filters) if filters else list(field.filters)
+    plan = borrow_plan(field, config)
+    for filt in [f for f in filters if f.lower() not in plan]:
+        _nircam.run_align(_field_for_filter(field, config, filt), config,
+                          filters=[filt], n_processes=n_processes,
+                          overwrite=overwrite, **kwargs)
+    borrowers = [f for f in filters if f.lower() in plan]
+    if not borrowers:
+        return
+    align_cfg = get_step_config('align', config, field)
+    if not align_cfg.get('enabled', False):
+        return
+    from campfire_pipeline.nircam.align import borrow
+    for filt in borrowers:
+        donor = plan[filt.lower()]
+        log(f"--- Align: {filt} (visit corrections of {donor}) ---")
+        borrow.run_borrow(
+            field.get_exposure_files(filt), field.get_exposure_files(donor),
+            filt, donor,
+            outlier_mas=float(align_cfg.get('borrow_outlier_mas', 50.0)),
+            n_processes=n_processes, overwrite=overwrite)
+
+
+# [miri.resample] settings that are lengths (or areas) in mosaic pixels.
+_BKGSUB_LINEAR = ('ring_radius_in', 'ring_width', 'ring_clip_box_size',
+                  'bg_box_size')
+_BKGSUB_LINEAR_LIST = ('tier_kernel_size', 'guard_ceiling_boxes')
+_BKGSUB_ODD_LIST = ('tier_dilate_size',)
+_BKGSUB_AREA_LIST = ('tier_npixels',)
+
+
+def scaled_resample_config(cfg, filt):
+    """``[miri.resample]`` with its mosaic background-subtraction lengths
+    scaled to the filter's PSF.
+
+    The values are NIRCam's, sized for a PSF a few mosaic pixels wide: F560W
+    and F770W at 60 mas. A longer filter multiplies lengths by
+    ``k = FWHM / FWHM(F770W)`` and areas by ``k**2`` (the trough guard's
+    smoothing widths and area with them). Off with
+    ``bkgsub_psf_scaling = false``.
+    """
+    from campfire_pipeline.miri.constants import PSF_FWHM_ARCSEC
+    out = dict(cfg)
+    fwhm = PSF_FWHM_ARCSEC.get(filt.lower())
+    if not cfg.get('bkgsub_psf_scaling', True) or fwhm is None:
+        return out
+    k = max(1.0, fwhm / PSF_FWHM_ARCSEC['f770w'])
+    if k == 1.0:
+        return out
+    for key in _BKGSUB_LINEAR:
+        if key in out:
+            out[key] = int(round(out[key] * k))
+    for key in _BKGSUB_LINEAR_LIST:
+        if key in out:
+            out[key] = [max(2, int(round(v * k))) for v in out[key]]
+    for key in _BKGSUB_ODD_LIST:
+        if key in out:
+            out[key] = [int(2 * round((v * k - 1) / 2) + 1) for v in out[key]]
+    for key in _BKGSUB_AREA_LIST:
+        if key in out:
+            out[key] = [max(1, int(round(v * k * k))) for v in out[key]]
+    if 'guard_trough_sigmas' in out:
+        out['guard_trough_sigmas'] = [v * k for v in out['guard_trough_sigmas']]
+    if 'guard_trough_npix' in out:
+        out['guard_trough_npix'] = out['guard_trough_npix'] * k * k
+    return out
+
+
+def _field_for_filter(field, config, filt):
+    """A copy of *field* whose ``resample`` and ``align`` overrides are the
+    filter's scaled tables, so NIRCam's phases (which read one config per
+    field) run each MIRI filter with its own."""
+    import dataclasses
+    overrides = dict(field.step_overrides)
+    overrides['resample'] = scaled_resample_config(
+        get_step_config('resample', config, field), filt)
+    overrides['align'] = filter_align_config(
+        get_step_config('align', config, field), filt)
+    return dataclasses.replace(field, step_overrides=overrides)
+
+
+def run_combine(field, config, filters=None, **kwargs):
+    """NIRCam's combine phase, one filter at a time with that filter's
+    resample settings."""
+    for filt in (list(filters) if filters else list(field.filters)):
+        _nircam.run_combine(_field_for_filter(field, config, filt), config,
+                            filters=[filt], **kwargs)
+
+PROCESS_STEPS = [
+    ('detector1', 'CFP_DET1'),
+    ('image2',    'CFP_IMG2'),
+    ('edge',      'CFP_EDGE'),
+    ('superbg',   'CFP_SBKG'),
+    ('bkg',       'CFP_BKG'),
+    ('preview',   'CFP_PREV'),
+]
+COMBINE_STEPS = [
+    ('apply_mask', 'CFP_MASK'),
+    ('outlier',    'CFP_OUT'),
+    ('resample',   None),
+]
+CFP_STEPS = PROCESS_STEPS + [('align', 'CFP_ALGN')] + COMBINE_STEPS
+STEP_NAMES = [name for name, _ in PROCESS_STEPS + COMBINE_STEPS] + ['align']
+
+# step -> (module, worker). ``preview`` is NIRCam's, unchanged.
+_PER_EXPOSURE = {
+    'image2':  ('campfire_pipeline.miri.steps.image2', 'image2_step'),
+    'edge':    ('campfire_pipeline.miri.steps.edge', 'edge_step'),
+    'bkg':     ('campfire_pipeline.miri.steps.bkg', 'bkg_step'),
+    'preview': ('campfire_pipeline.nircam.steps.preview', 'preview_step'),
+}
+_CFP_KEY = dict(PROCESS_STEPS)
+
+
+def _scan_status(field, filters, overwrite=False):
+    """``StepStatus`` over the field's canonical exposures, on MIRI's chain
+    (see ``nircam.orchestrate._scan_status`` for the overwrite rule)."""
+    if overwrite:
+        return StepStatus(keys=cfp.MIRI.keys)
+    paths = []
+    aux = field.auxiliary_field()
+    for filt in filters:
+        paths.extend(field.get_exposure_files(filt))
+        if aux is not None:
+            paths.extend(aux.get_exposure_files(filt))
+    log(f"Pre-scanning CFP_* status for {len(paths)} canonical exposures")
+    return StepStatus.scan(paths, keys=cfp.MIRI.keys)
+
+
+def _run_detector1(field, config, filtname, n_processes, overwrite, status,
+                   tiles=None):
+    uncals = field.get_uncal_files(filtname, tiles=tiles)
+    if not uncals:
+        log(f"detector1: no uncal files for {filtname}")
+        return
+    canon = {u: field.get_exposure_path(
+        os.path.basename(u).removesuffix('_uncal.fits'), filtname)
+        for u in uncals}
+    pending = [u for u in uncals if overwrite or not (
+        os.path.exists(canon[u]) and status.has(canon[u], 'CFP_DET1'))]
+    if len(pending) < len(uncals):
+        log(f"detector1: {len(uncals) - len(pending)}/{len(uncals)} canonicals "
+            f"already have CFP_DET1; skipping those")
+    if not pending:
+        return
+    from campfire_pipeline.miri.steps.detector1 import detector1_step
+    cfg = get_step_config('detector1', config, field)
+    log(f"detector1: dispatching {len(pending)} files for {filtname}")
+    dispatch(detector1_step, sorted(pending), n_processes=n_processes,
+             field=field, step_config=cfg, overwrite=overwrite, status=status,
+             reduction_version=_nircam._resolve_reduction_version(config))
+    done = [canon[u] for u in pending]
+    status.add_paths(done)
+    status.mark_all([c for c in done if os.path.exists(c)], 'CFP_DET1')
+
+
+def _run_per_exposure(step_name, field, config, filtname, n_processes,
+                      overwrite, status, tiles=None):
+    exposures = field.get_exposure_files(filtname, tiles=tiles)
+    if not exposures:
+        log(f"{step_name}: no exposures for {filtname}")
+        return
+    key = _CFP_KEY[step_name]
+    pending, _ = _nircam._filter_pending(step_name, exposures, key, status,
+                                         overwrite)
+    if not pending:
+        return
+    module, func = _PER_EXPOSURE[step_name]
+    fn = getattr(importlib.import_module(module), func)
+    cfg = get_step_config(step_name, config, field)
+    log(f"{step_name}: dispatching {len(pending)} exposures for {filtname}")
+    dispatch(fn, sorted(pending), n_processes=n_processes, field=field,
+             step_config=cfg, overwrite=overwrite, status=status)
+    status.mark_all(pending, key)
+
+
+def _with_auxiliary(runner):
+    """Run a per-exposure step on the field, then on its auxiliary exposures
+    (all of them: they point elsewhere, so ``tiles`` does not select them)."""
+    @functools.wraps(runner)
+    def run(field, config, filtname, n_processes, overwrite, status,
+            tiles=None):
+        runner(field, config, filtname, n_processes, overwrite, status,
+               tiles=tiles)
+        aux = field.auxiliary_field()
+        if aux is not None:
+            log(f"auxiliary exposures for {filtname}:")
+            runner(aux, config, filtname, n_processes, overwrite, status)
+    return run
+
+
+def _run_superbg(field, config, filtname, n_processes, overwrite, status,
+                 tiles=None):
+    """Ensemble over the whole filter. ``tiles`` is ignored: an exposure's
+    template depends on the exposures nearest in time, wherever they point.
+    The field's auxiliary exposures join the pools and stop here."""
+    own = field.get_exposure_files(filtname)
+    if not own:
+        log(f"superbg: no exposures for {filtname}")
+        return
+    aux = field.auxiliary_field()
+    auxiliary = aux.get_exposure_files(filtname) if aux is not None else []
+    exposures = own + auxiliary
+    not_ready = [f for f in exposures if not status.has(f, 'CFP_EDGE')]
+    if not_ready:
+        log(f"superbg: {len(not_ready)}/{len(exposures)} exposures of "
+            f"{filtname} have not reached this step; skipping until the whole "
+            f"filter has")
+        return
+    # Exposures left under another config (outside the run's tiles, or with
+    # no uncal on disk to remake them from) are donors and are not rewritten:
+    # bkg already ran on the frame this step made for them, and a new stamp
+    # would hide the mismatch combine refuses them for.
+    hold = _nircam._held_exposures(field, own, status, overwrite=overwrite)
+    if aux is not None:
+        hold += _nircam._held_exposures(aux, auxiliary, status,
+                                        overwrite=overwrite)
+    held = set(hold)
+    if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures
+                             if f not in held):
+        log(f"superbg: CFP_SBKG already set on all {len(exposures)} exposures "
+            f"for {filtname}; skipping")
+        return
+    if hold:
+        log(f"superbg: {len(hold)} exposure(s) of {filtname} were processed "
+            f"under a different config and are left as they are (donors "
+            f"only)")
+    from campfire_pipeline.miri.steps.superbg import run_superbg
+    cfg = get_step_config('superbg', config, field)
+    mask_cfg = dict(get_step_config('bkg', config, field).get('mask', {}))
+    written = run_superbg(exposures, field, filtname, cfg, mask_cfg,
+                          n_processes=n_processes, auxiliary=auxiliary,
+                          hold=hold)
+    status.mark_all(written, 'CFP_SBKG')
+
+
+_RUNNERS = {
+    'detector1': _with_auxiliary(_run_detector1),
+    'image2':    _with_auxiliary(
+        functools.partial(_run_per_exposure, 'image2')),
+    'edge':      _with_auxiliary(
+        functools.partial(_run_per_exposure, 'edge')),
+    'superbg':   _run_superbg,
+    'bkg':       functools.partial(_run_per_exposure, 'bkg'),
+    'preview':   functools.partial(_run_per_exposure, 'preview'),
+}
+_CRDS_STEPS = {'detector1', 'image2'}
+
+
+def run_process(field, config, filters=None, n_processes=1, overwrite=False,
+                tiles=None):
+    """Run the process phase across each filter."""
+    from campfire_pipeline.nircam.prefetch import prefetch_process_references
+    filters = list(filters) if filters else list(field.filters)
+    status = _scan_status(field, filters, overwrite=overwrite)
+    log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
+    # Stamp each hashed step's config hash beside its card (the table is
+    # config.HASHED_STEPS['miri']), and reprocess what was made under another.
+    expected = _nircam._activate_config_hashes(config, field)
+    if not overwrite:
+        _nircam._reprocess_mismatched(field, filters, status, expected,
+                                      tiles=tiles)
+        if field.auxiliary_field() is not None:
+            _nircam._reprocess_mismatched(field.auxiliary_field(), filters,
+                                          status, expected)
+    prefetch_process_references(field, filters, status=status,
+                                overwrite=overwrite)
+    if field.auxiliary_field() is not None:
+        prefetch_process_references(field.auxiliary_field(), filters,
+                                    status=status, overwrite=overwrite)
+    for filt in filters:
+        log(f"--- Process: {filt} ---")
+        for step_name, _ in PROCESS_STEPS:
+            _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
+                                status, tiles=tiles)
+
+
+def run_step(step_name, field, config, filters=None, n_processes=1,
+             overwrite=False, tiles=None, epoch=None, **checks):
+    """Run one named step across the field's filters. ``checks`` are the
+    combine config-check overrides a standalone resample takes
+    (``allow_unhashed``, ``allow_config_mismatch``)."""
+    if step_name not in STEP_NAMES:
+        raise ValueError(f"Unknown step '{step_name}'. Known: {STEP_NAMES}")
+    filters = list(filters) if filters else list(field.filters)
+    if step_name == 'align':
+        return run_align(field, config, filters=filters,
+                         n_processes=n_processes, overwrite=overwrite)
+    if step_name not in _RUNNERS:
+        # align and the combine steps are NIRCam's
+        for filt in filters:
+            _nircam.run_step(step_name, _field_for_filter(field, config, filt),
+                             config, filters=[filt], n_processes=n_processes,
+                             overwrite=overwrite, tiles=tiles, epoch=epoch,
+                             **checks)
+        return
+    status = _scan_status(field, filters, overwrite=overwrite)
+    log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
+    _nircam._activate_config_hashes(config, field)
+    if step_name in _CRDS_STEPS:
+        from campfire_pipeline.nircam.prefetch import (
+            prefetch_process_references)
+        prefetch_process_references(field, filters, status=status,
+                                    overwrite=overwrite)
+        if field.auxiliary_field() is not None:
+            prefetch_process_references(field.auxiliary_field(), filters,
+                                        status=status, overwrite=overwrite)
+    for filt in filters:
+        _RUNNERS[step_name](field, config, filt, n_processes, overwrite,
+                            status, tiles=tiles)

@@ -374,45 +374,9 @@ export function computeNiceRestTicks(
 }
 
 /**
- * Extract the user's new observed x-range from a Plotly relayout event.
- *
- * Plotly emits ranges in different shapes depending on the interaction:
- * box zoom / pan / modebar zoom emit 'xaxis.range[0]' / 'xaxis.range[1]'
- * keys, some paths emit a single 'xaxis.range' array, and double-click
- * reset / the autoscale button emit 'xaxis.autorange: true'.
- *
- * @returns The new [min, max] range, 'reset' for a return to full range, or
- *          null when the event doesn't touch the x-range (y-only
- *          interactions, resize events, …).
- */
-export function parseXRangeFromRelayout(
-  event: Record<string, unknown>
-): [number, number] | 'reset' | null {
-  const r0 = event['xaxis.range[0]'];
-  const r1 = event['xaxis.range[1]'];
-  if (typeof r0 === 'number' && typeof r1 === 'number') return [r0, r1];
-  const arr = event['xaxis.range'];
-  if (Array.isArray(arr) && typeof arr[0] === 'number' && typeof arr[1] === 'number') {
-    return [arr[0], arr[1]];
-  }
-  if (event['xaxis.autorange'] === true) return 'reset';
-  return null;
-}
-
-/**
  * Build the rest-frame wavelength (Å) axis: an overlay on the primary
  * observed-wavelength axis (`matches: 'x'`) whose array ticks relabel the
  * observed μm coordinates into rest-frame Å at the given redshift.
- *
- * The uirevision keyed to the tick content is load-bearing:
- * - unchanged on unrelated re-renders (color scale, toggles, theme), so this
- *   axis is NOT reset while the primary axis restores the user's zoom from
- *   its own uirevision — a reset/restore mismatch inside a `matches` group
- *   is unspecified Plotly behavior and produced intermittently misplaced
- *   ticks;
- * - changed exactly when the ticks themselves change (a zoom captured via
- *   onRelayout, or a new redshift), so Plotly re-applies the tickvals
- *   instead of serving cached ones.
  */
 export function buildRestFrameAxis(options: {
   redshift: number;
@@ -441,7 +405,6 @@ export function buildRestFrameAxis(options: {
     zeroline: false,
     gridcolor: 'transparent',
     zerolinecolor: 'transparent',
-    uirevision: `${redshift.toFixed(6)}:${ticks.join(',')}`,
     ...(domain ? { domain } : {}),
     ...(anchor ? { anchor } : {}),
   };
@@ -493,6 +456,9 @@ export function buildEmissionLineTraces(
     type: 'scatter' as const,
     mode: 'lines' as const,
     name: line.name,
+    // Keeps a legend choice across redshift changes. Plotly puts uids in CSS
+    // selectors, so only [A-Za-z0-9_-] is safe.
+    uid: `eline-${Math.round(line.wave * 1e7)}`,
     line: { color: line.color, width: 1.5, dash: 'dash' },
     hovertemplate: `${line.name}<br>λ_rest: ${line.wave.toFixed(4)} μm<br>λ_obs: ${line.observedWave.toFixed(4)} μm<extra></extra>`,
     showlegend: options.showlegend ?? false,
@@ -514,7 +480,6 @@ export function buildEmissionLineOverlayAxis(overlaying = 'y'): any {
     showticklabels: false,
     visible: false,
     zeroline: false,
-    uirevision: 'constant',
   };
 }
 

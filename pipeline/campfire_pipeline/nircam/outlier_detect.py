@@ -147,6 +147,17 @@ def outlier_detect_for_visit(
         log("  outlier (per-visit): no inputs")
         return
 
+    # Files of an instrument with an exposure adapter (``imaging/exposure.py``;
+    # Roman WFI) are not JWST datamodels: the chip pass flags them.
+    from campfire_pipeline.imaging.exposure import open_chips
+    chips = (open_chips(all_inputs, flags_dir=flags_dir, good_bits=good_bits)
+             if flags_dir is not None else None)
+    if chips is not None:
+        from campfire_pipeline.imaging.outlier import flag_visit_chips
+        flag_visit_chips(chips, visit_files, flags_dir, snr=snr, scale=scale,
+                         pixfrac=pixfrac, kernel=kernel, plot=plot)
+        return
+
     output_wcs = _build_visit_wcs(all_inputs)
     nx, ny = output_wcs.pixel_shape
     out_shape = (ny, nx)

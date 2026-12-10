@@ -19,9 +19,19 @@ from campfire.dr import (components_from_options, enqueue_freeze, format_readine
 # ---------------------------------------------------------------------------
 
 def test_components_from_options_normalises():
-    comps = components_from_options(nirspec=True, fields=('egs', 'cosmos', 'egs'),
-                                    photometry=('cosmos/COSMOS v1.2',))
-    assert comps == ['nirspec', 'nircam/cosmos', 'nircam/egs', 'photometry/cosmos/COSMOS v1.2']
+    comps = components_from_options(nirspec=True,
+                                    photometry=('egs/EGS v1', 'cosmos/COSMOS v1.2', 'egs/EGS v1'))
+    assert comps == ['nirspec', 'photometry/cosmos/COSMOS v1.2', 'photometry/egs/EGS v1']
+    # a field given twice is one field
+    assert components_from_options(nirspec=False, fields=('cosmos', 'cosmos')) == ['imaging/cosmos']
+
+
+def test_components_from_options_allows_one_scope_only():
+    # the catalog and a field never share a release; an imaging release is one field
+    with pytest.raises(ValueError, match='one scope'):
+        components_from_options(nirspec=True, fields=('cosmos',))
+    with pytest.raises(ValueError, match='covers one field'):
+        components_from_options(nirspec=False, fields=('egs', 'cosmos'))
 
 
 def test_components_from_options_rejects_empty_and_bad_photometry():
@@ -156,6 +166,13 @@ def test_format_release_block():
     assert 'frozen at 2026-10-12 19:54 UTC in 0.0 s' in text
     assert 'error' not in text
     assert 'error: boom' in format_release({**FROZEN, 'state': 'failed', 'error': 'boom'})
+    # an admin's row carries the totals of the freeze: the diagnostics are
+    # about every frozen file, and the row's own (public) numbers follow
+    both = format_release({**FROZEN, 'counts': {'spectra': 138, 'objects': 91, 'manifest': 414},
+                           'totals': FROZEN['counts']})
+    assert 'frozen: 163 spectra · 101 objects · 19 line_fits · 0 photometry · 489 manifest files' in both
+    assert 'public: 138 spectra · 91 objects · 414 manifest files' in both
+    assert 'public:' not in format_release({**FROZEN, 'totals': FROZEN['counts']})      # nothing proprietary
 
 
 def test_format_releases_section_and_readiness_hook():
@@ -201,10 +218,12 @@ def test_cli_freeze_waits_for_cron_job(monkeypatch):
                     poll_rows=[{'tag': 'DR-t', 'state': 'freezing'}, FROZEN])
     _patch(monkeypatch, c)
     monkeypatch.setattr('time.sleep', lambda s: None)
-    res = CliRunner().invoke(main_cli.cli, ['dr', 'freeze', '--tag', 'DR-t', '--nirspec',
+    res = CliRunner().invoke(main_cli.cli, ['dr', 'freeze', '--tag', 'DR-t',
                                             '--field', 'cosmos', '--poll', '0', '--json'])
     assert res.exit_code == 0, res.output
-    assert c.rpc_calls[0][1]['p_components'] == ['nirspec', 'nircam/cosmos']
+    assert c.rpc_calls[0][1]['p_components'] == ['imaging/cosmos']
+    # a client that names no version sends none (an older server has no such parameter)
+    assert 'p_version_label' not in c.rpc_calls[0][1]
     assert c.rpc_calls[0][1]['p_inline'] is False
     payload = json.loads(res.stdout[res.stdout.index('{'):])   # the next-step hint goes to stderr
     assert payload['state'] == 'frozen'
@@ -234,12 +253,19 @@ def test_cli_freeze_needs_a_component(monkeypatch):
     assert 'nothing to freeze' in res.output
 
 
+class _EmptyBucket(str):
+    """The bucket client after the deletes: nothing is left under any prefix."""
+
+    def list_objects_v2(self, **_kw):
+        return {'KeyCount': 0}
+
+
 def _purge_env(monkeypatch, c, *, osn=True):
     import campfire.deploy.tiles as tiles
     swept = []
     _patch(monkeypatch, c)
     monkeypatch.setattr(main_cli, '_dr_osn_s3',
-                        lambda config, **kw: ('s3', 'campfire-data') if osn else (None, 'osn: no credentials'))
+                        lambda config, **kw: (_EmptyBucket('s3'), 'campfire-data') if osn else (None, 'osn: no credentials'))
 
     def fake_delete(client, bucket, prefix):
         swept.append((client, bucket, prefix, len(c.rpc_calls)))
@@ -260,12 +286,15 @@ def test_cli_purge(monkeypatch):
     assert 'Purged DR-t (was frozen): 163 spectra · 101 objects' in res.output
     assert [n for n, _ in c.rpc_calls] == ['dr_purge_archive_plan', 'dr_purge_release']
     # the export files go too, after the rows (Codex on #600), then the page document's (P6b-3)
-    assert swept == [('s3', 'campfire-data', 'dr/DR-t/exports/', 2), ('s3', 'campfire-data', 'dr/DR-t/page/', 2)]
+    # every area of the tag: the bundle and the snapshot dump go too
+    # ... and then anything else under the tag's prefix
+    assert swept == [('s3', 'campfire-data', f'dr/DR-t/{area}', 2)
+                     for area in ('exports/', 'page/', 'bundle/', 'snapshot/', '')]
     assert 'deleted 4 export file(s) under dr/DR-t/exports/' in res.output
     assert 'deleted 4 page file(s) under dr/DR-t/page/' in res.output
     res = CliRunner().invoke(main_cli.cli, ['dr', 'purge', 'DR-t'], input='n\n')
     assert res.exit_code == 1 and c.rpc_calls.count(('dr_purge_release', {'p_tag': 'DR-t'})) == 1
-    assert len(swept) == 2            # the declined run swept nothing more
+    assert len(swept) == 5            # the declined run swept nothing more
 
 
 def test_cli_purge_without_osn_credentials_refuses_before_the_rows(monkeypatch):

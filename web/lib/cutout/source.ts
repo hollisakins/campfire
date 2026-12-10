@@ -254,7 +254,7 @@ async function fetchFieldDataset(
   config: FitsglConfig;
   isPublic: boolean;
   sourceVersion: string;
-} | null> {
+} | 'withheld' | null> {
   const { data: rows, error } = await supabase
     .from('fitsgl_datasets')
     .select('prefix, field, kind, tiles, bands, pixel_scale, fitsgl_json_url, is_default, deployed_at')
@@ -276,7 +276,7 @@ async function fetchFieldDataset(
   if (pubErr) {
     throw new Error(`fitsgl_dataset_is_public failed for field ${field}: ${pubErr.message}`);
   }
-  if (opts.requirePublic && !isPublic) return null;
+  if (opts.requirePublic && !isPublic) return 'withheld';
 
   const sourceVersion = String(ds.deployed_at);
   const config = await loadFitsglConfig(ds.fitsgl_json_url, cachingFetchAtVersion(sourceVersion));
@@ -312,6 +312,10 @@ export interface FieldCutoutSourceResult {
    *  The legacy fallback render is still right to serve, but not to store
    *  under the key a FitsGL render will later want (#509). */
   failed: boolean;
+  /** True when the field has a pyramid that `requirePublic` held back (it is
+   *  backed by unpublished mosaics). A caller that may show public imagery
+   *  only must not fall back to the legacy tiles for such a field. */
+  withheld?: boolean;
 }
 
 /** `resolveFieldCutoutSource`, keeping "no pyramid" and "could not tell"
@@ -324,6 +328,7 @@ export async function resolveFieldCutoutSourceResult(
   try {
     const ds = await fetchFieldDataset(supabase, field, opts);
     if (!ds) return { source: null, failed: false };
+    if (ds === 'withheld') return { source: null, failed: false, withheld: true };
     const chosen = chooseBands(ds.config);
     const bands = await Promise.all(chosen.map((band) => toBandSource(band, ds.sourceVersion)));
     return {
@@ -414,7 +419,7 @@ export async function resolveFieldScienceSource(
     console.error(`FitsGL science source unavailable for field ${field}:`, err);
     return null;
   });
-  if (!ds) return null;
+  if (!ds || ds === 'withheld') return null;
 
   const inventory = ds.config.dataset.bands;
   const byName = new Map(inventory.map((b) => [b.name.toLowerCase(), b]));

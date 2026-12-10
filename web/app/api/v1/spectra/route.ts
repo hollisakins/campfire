@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/service';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { getAccessiblePrograms, isAdminUser } from '@/lib/api-helpers';
 import { generateDownloadUrl } from '@/lib/r2';
-import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-files';
 
 /**
  * GET /api/v1/spectra?path=<fits_path>
@@ -18,6 +17,9 @@ import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-fi
  * - redirect: if "true", redirects to the signed URL; otherwise returns JSON with URL
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   // Validate API key
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
@@ -54,21 +56,16 @@ export async function GET(request: NextRequest) {
 
     // Verify user has access to this file by checking if the spectrum exists
     // and belongs to a program the user has access to
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Service-role read bypasses RLS, so gate unpublished spectra here: a
     // non-admin must never resolve an draft/revoked FITS by path. No-op in B1.
     const isAdmin = await isAdminUser(userId);
 
-    // cat_spectra: the live row, or the release's frozen row under `dr=`
-    // (the views carry no FK metadata, so the program comes from the row's
-    // own program_slug, which the scope trigger keeps in step with targets).
+    // The program comes from the row's own program_slug, which the scope
+    // trigger keeps in step with targets.
     let spectrumQuery = supabase
-      .from('cat_spectra')
+      .from('spectra')
       .select('id, target_id, program_slug')
       .eq('fits_path', fitsPath);
     if (!isAdmin) {
@@ -92,21 +89,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Generate signed URL (expires in 1 hour). Under a release: the archived
-    // copy, or a 404 for a member not archived yet (P6c-2).
-    let signedUrl: string;
-    if (release.tag) {
-      const members = await resolveReleaseMembersAs(supabase, release.tag, [fitsPath], {
-        accessible: accessibleProgramSlugs, isAdmin,
-      });
-      const urls = await releaseDownloadUrls(members, 3600);
-      const archived = urls.get(fitsPath);
-      if (!archived) return NextResponse.json({ error: 'File not found' }, { status: 404 });
-      signedUrl = archived;
-    } else {
-      signedUrl = await generateDownloadUrl(fitsPath, 3600);
-    }
-
+    // Generate signed URL (expires in 1 hour)
+    const signedUrl = await generateDownloadUrl(fitsPath, 3600);
 
     // Either redirect or return JSON
     if (shouldRedirect) {

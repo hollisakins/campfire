@@ -1,0 +1,24 @@
+{
+  "release": "templates-57e091c5bea9",
+  "stellar_file": "bpass_2.2.1_bin_imf135_300_stellar_grids.fits",
+  "grids": {
+    "3a334ea85aaa4eb283acc41dd5b9f2b57f73bb095710a29720866887cb8cd886": {
+      "name": "prism",
+      "url": "https://github.com/hollisakins/campfire/releases/download/templates-57e091c5bea9/sfhz_prism_3a334ea85aaa.pickle",
+      "sha256": "4ba7eedcce9250fc6b0230dbad7d6387aeac1e0b80864f445d347be78240b6a6",
+      "bytes": 2441298
+    },
+    "dc509bdbed8fc5e8a7b6518464e2924ff99962999edca117ce01f9bc89dba017": {
+      "name": "medium",
+      "url": "https://github.com/hollisakins/campfire/releases/download/templates-57e091c5bea9/sfhz_medium_dc509bdbed8f.pickle",
+      "sha256": "0601059ea80f2e2a8b2b74264ed41f918fdbcc7988f4e854d26b5321e52b9522",
+      "bytes": 10544531
+    },
+    "a904f78131e0cdfa2aa458f9a7f32395a6ffc7a590a7561c872fd7d59ef65dc4": {
+      "name": "high",
+      "url": "https://github.com/hollisakins/campfire/releases/download/templates-57e091c5bea9/sfhz_high_a904f78131e0.pickle",
+      "sha256": "13634b78ed361993967158ee358aff4a140502d88e524bdd7e6f3b635d727cb8",
+      "bytes": 35144659
+    }
+  }
+}
