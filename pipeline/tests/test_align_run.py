@@ -15,7 +15,9 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import Table
 
-from _align_gwcs import HAVE_PERSISTABLE_WCS, build_canonical, make_persistable_wcs
+from _align_gwcs import (
+    HAVE_PERSISTABLE_WCS, build_canonical, inject_sources, make_persistable_wcs,
+)
 from campfire_pipeline.nircam.association import (
     ExposureGroup, ExposureMember, split_pools,
 )
@@ -165,14 +167,6 @@ pytestmark_e2e = pytest.mark.skipif(
     not HAVE_PERSISTABLE_WCS, reason="jwst persistable-gwcs builder unavailable")
 
 
-def _inject(shape, xy, rng, noise=1.0, fwhm=2.5, amp=400.0):
-    sigma = fwhm / 2.3548
-    img = rng.normal(0.0, noise, shape).astype(float)
-    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
-    for cx, cy in zip(*xy):
-        img += amp * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sigma ** 2))
-    return img
-
 
 def _build_field(tmp_path, enabled=True):
     """A field with one exposure spanning two filters: nrca1 in f200w +
@@ -194,7 +188,7 @@ def _build_field(tmp_path, enabled=True):
         ref_ra.append(np.asarray(rt, float))
         ref_dec.append(np.asarray(dt, float))
         off_ra = base_ra + 2.0 / 3600.0 / _COSD          # inject 2 arcsec
-        sci = _inject(_SHAPE, (x, y), rng)
+        sci = inject_sources(_SHAPE, (x, y), rng)
         path = os.path.join(field.filter_dir(filt), f'{_TOKEN}_{det}.fits')
         build_canonical(path, sci, ra_ref=off_ra, dec_ref=-30.0)
         xy_by_path[path] = (x, y)

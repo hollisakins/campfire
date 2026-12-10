@@ -134,6 +134,7 @@ def test_single_detector_group():
 
 # --- fine per-detector fit --------------------------------------------------
 
+@pytest.mark.slow
 def test_fine_frees_outlier_detector():
     # 4 aligned detectors + 1 carrying an extra per-detector dec offset. The pool
     # coarse ties the 4; the outlier is over tolerance and gets a gated fine fit.
@@ -152,6 +153,7 @@ def test_fine_frees_outlier_detector():
     assert outlier.residual_arcsec < 0.15
 
 
+@pytest.mark.slow
 def test_fine_ceiling_shift_only():
     # With fine_fitgeom='shift' the ceiling caps the ladder at a shift, so an
     # over-tolerance detector is corrected shift-only (never rshift/general).
@@ -162,6 +164,7 @@ def test_fine_ceiling_shift_only():
     assert sol.detectors[4].dof in ('shift', 'coarse')
 
 
+@pytest.mark.slow
 def test_few_matches_keeps_coarse():
     # A detector with too few matches for any fine geometry keeps the coarse
     # attitude rather than fitting an under-constrained per-detector correction.
@@ -371,6 +374,7 @@ def test_delta_mag_lim_plumbs_through_solve():
 
 # --- fine fit is no longer gated on tolerance --------------------------------
 
+@pytest.mark.slow
 def test_fine_groups_share_one_fit_per_detector_across_exposures():
     # A pool of two exposures of one visit (pool = "visit"). Detector 2 sits
     # 0.03" off in both. With `fine_groups` the two copies of each detector get
@@ -415,6 +419,7 @@ def test_fine_groups_share_one_fit_per_detector_across_exposures():
     assert sol.diagnostics['shared_tstat']['nrc2'] > 3.0
 
 
+@pytest.mark.slow
 def test_per_exposure_fit_on_top_of_the_shared_one_when_its_shift_is_significant():
     # Detector 2 sits +0.03" off in one exposure and -0.03" off in the other: the
     # fit shared by the visit cannot remove that. With `fine_individual` each

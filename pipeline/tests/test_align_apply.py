@@ -15,7 +15,9 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import Table
 
-from _align_gwcs import HAVE_PERSISTABLE_WCS, build_canonical, make_persistable_wcs
+from _align_gwcs import (
+    HAVE_PERSISTABLE_WCS, build_canonical, inject_sources, make_persistable_wcs,
+)
 from campfire_pipeline.common import cfp
 from campfire_pipeline.nircam.align.apply import align_exposure_group
 from campfire_pipeline.nircam.association import ExposureMember
@@ -28,14 +30,6 @@ _DETS = ['nrca1', 'nrca2', 'nrca3', 'nrca4', 'nrcb1']
 _COSD = float(np.cos(np.deg2rad(-30.0)))
 _SHAPE = (2048, 1024)
 
-
-def _inject(shape, xy, rng, noise=1.0, fwhm=2.5, amp=400.0):
-    sigma = fwhm / 2.3548
-    img = rng.normal(0.0, noise, shape).astype(float)
-    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
-    for cx, cy in zip(*xy):
-        img += amp * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sigma ** 2))
-    return img
 
 
 def _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0), per_det_extra=None,
@@ -58,7 +52,7 @@ def _make_exposure(tmp_path, n_det=2, offset=(2.0, 0.0), per_det_extra=None,
         ex, ey = per_det_extra.get(i, (0.0, 0.0))
         off_ra = base_ra + (dx + ex) / 3600.0 / _COSD
         off_dec = -30.0 + (dy + ey) / 3600.0
-        sci = _inject(_SHAPE, (x, y), rng)
+        sci = inject_sources(_SHAPE, (x, y), rng)
         sm = None
         if srcmask:
             sm = np.zeros(_SHAPE, 'uint8')
@@ -377,6 +371,7 @@ def test_algnver_records_the_code_that_solved_or_rejected(tmp_path, monkeypatch)
     assert all(fits.getheader(m.path, 0)['ALGNVER'] == '9.9.9+raised' for m in members)
 
 
+@pytest.mark.slow
 def test_algncat_replaced_not_accumulated_on_overwrite(tmp_path):
     from campfire_pipeline.nircam.align.apply import ALGNCAT_EXTNAME
     members, refcat, _ = _make_exposure(tmp_path, n_det=2)

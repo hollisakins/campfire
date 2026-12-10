@@ -317,6 +317,10 @@ published to PyPI when that PR merges.
   field: its search rows counted by the first test each fails (not science
   imaging, by exposure type; other filters; outside the region; `files` or
   `skip`).
+- **The Roman download retry wait is read when the retry runs**, not bound as
+  a default argument, so a test that sets `RETRY_WAIT_S` takes effect. Downloads
+  still wait 30 s before retrying; the two retry tests drop from 30 s to under
+  0.1 s each.
 - **Roman files are found by name, a field's are chosen by globs and
   footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
   to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits
@@ -356,6 +360,11 @@ published to PyPI when that PR merges.
   exposures (WFI_WFSC), taken through the imaging filters in commissioning and
   not aligned to Gaia by romancal, were downloaded with them; they are now
   skipped with a count per type. Files already on disk are not touched.
+- **Faster test suite in CI.** Tests that take more than ~5 s on their own are
+  marked `slow` (13 tests); PRs run the rest in parallel (`-n auto -m "not slow"`),
+  and the whole suite runs on each merge to `dev` (`pipeline-full.yml`). The align
+  tests build their synthetic stars on stamps instead of over the whole detector
+  (bit-identical images). No pipeline code changed.
 - **`cfpipe download --instrument romanwfi` lists products in batches and
   checks the answer.** Product lists come from the Roman `list_products` in
   parallel batches of 25 with retries, as for JWST, instead of one request for
