@@ -313,7 +313,10 @@ published to PyPI when that PR merges.
   from disk is kept. The cards are read by the status scan that already
   opens every header. Ingest now takes the filter from the file name, so a
   Level 2 file in a moved or merged directory lands in its filter's
-  directory.
+  directory. `cfpipe download --field` says why a program has nothing in the
+  field: its search rows counted by the first test each fails (not science
+  imaging, by exposure type; other filters; outside the region; `files` or
+  `skip`).
 - **Roman files are found by name, a field's are chosen by globs and
   footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
   to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits

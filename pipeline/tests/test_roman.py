@@ -1588,6 +1588,26 @@ def test_field_download_indexes_the_download_dir(tmp_path, monkeypatch):
         f'romanwfi/1084/f158/{name}_cal.asdf']
 
 
+def test_field_download_says_why_a_program_has_nothing_in_the_field(
+        tmp_path, monkeypatch, capsys):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch, '["r01084*"]')
+    _fake_l2_reader(monkeypatch)
+    n = lambda i, filt='f158': f'r0108401001001001001_{i:04d}_wfi01_{filt}'
+    rows = [(n(1), 'F158', 1.0, _IN_NEP, '-', 'WFI_WFSC', ''),
+            (n(2), 'F158', 1.0, _IN_NEP, '-', 'WFI_WFSC', ''),
+            (n(3, 'f062'), 'F062', 1.0, _IN_NEP, '-', 'WFI_IMAGE', ''),
+            (n(4), 'F158', 1.0, _OUT_NEP, '-', 'WFI_IMAGE', ''),
+            (n(5, 'grism'), 'GRISM', 1.0, _IN_NEP, '-', 'WFI_SPECTRAL', '')]
+    download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
+                                  workers=1)
+    assert fetched == []
+    assert ('program 1084: nothing in the field (5 search row(s): '
+            '2 WFI_WFSC, not science imaging; 1 in other filters; '
+            '1 not imaging (grism, prism or not Level 2); 1 outside the region)'
+            ) in capsys.readouterr().out
+
+
 @pytest.mark.parametrize('fails', [1, 2])
 def test_field_download_retries_failed_files_once_at_the_end(
         tmp_path, monkeypatch, capsys, fails):
