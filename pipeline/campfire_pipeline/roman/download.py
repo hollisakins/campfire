@@ -323,14 +323,12 @@ def _needs_download(filesets, index):
 
 
 def _fetch(filesets, index, download_dir, *, token=None, workers=4,
-           dry_run=False, label=''):
+           dry_run=False, label='', failed=None):
     """List the products of *filesets* that need it (:func:`_needs_download`)
     and download what is missing or stale: a new file to
-    ``<pid>/<filter>/``, a stale one in place, wherever it sits. Returns the
-    number of files that failed."""
-    from campfire_pipeline.common.query import (
-        _write_manifest, download_files, format_size,
-    )
+    ``<pid>/<filter>/``, a stale one in place, wherever it sits. The files
+    that failed are appended to *failed*, for :func:`_retry_failed`."""
+    from campfire_pipeline.common.query import download_files, format_size
     from campfire_pipeline.roman.disk_index import is_stale
 
     todo = _needs_download(filesets, index)
@@ -367,16 +365,57 @@ def _fetch(filesets, index, download_dir, *, token=None, workers=4,
     print(f"Downloading {len(to_download)} files "
           f"({format_size(sum(f['size'] for f in to_download))}) with "
           f"{workers} parallel stream{'s' if workers != 1 else ''}")
-    errors = download_files(to_download, token=token, workers=workers,
-                            desc='cal')
-    print(f'Complete: {len(to_download) - errors} downloaded, {errors} errors')
+    errs = []
+    download_files(to_download, token=token, workers=workers, desc='cal',
+                   failed=errs)
+    print(f'Complete: {len(to_download) - len(errs)} downloaded, '
+          f'{len(errs)} failed')
+    _write_manifests([f for f in to_download if f not in errs], download_root)
+    if failed is not None:
+        failed.extend(errs)
+    return len(errs)
+
+
+def _write_manifests(files, download_root):
+    from campfire_pipeline.common.query import _write_manifest
     by_pid = {}
-    for f in to_download:
-        if f['_path'].exists():
-            by_pid.setdefault(f['program_id'], []).append(_manifest_row(f))
+    for f in files:
+        by_pid.setdefault(f['program_id'], []).append(_manifest_row(f))
     for pid, rows in by_pid.items():
-        _write_manifest('ROMANWFI', download_root, pid, rows)
-    return errors
+        _write_manifest('ROMANWFI', Path(download_root), pid, rows)
+
+
+RETRY_WAIT_S = 30
+
+
+def _retry_failed(failed, download_dir, *, token=None, workers=4,
+                  wait_s=RETRY_WAIT_S):
+    """Try the files that failed once more, after the whole download, and
+    print the ones that still fail. Returns how many still fail. A file
+    that fails is never left in place of a whole one (``download_files``
+    checks sizes), so a stale file that could not be replaced stays as it
+    was, and a new one stays missing until the next run."""
+    import time
+
+    from campfire_pipeline.common.query import download_files
+    if not failed:
+        return 0
+    print(f'\nRetrying {len(failed)} failed file(s) in {wait_s} s...')
+    time.sleep(wait_s)
+    still = []
+    download_files(failed, token=token, workers=workers, desc='retry',
+                   failed=still)
+    _write_manifests([f for f in failed if f not in still], download_dir)
+    if still:
+        print(f'\n{len(still)} file(s) failed twice and were not '
+              'downloaded:')
+        for f in sorted(still, key=lambda f: f['filename']):
+            print(f"  {f['filename']}")
+        print('Re-run the same command to try them again (files already '
+              'current are skipped).')
+    else:
+        print(f'All {len(failed)} retried file(s) downloaded.')
+    return len(still)
 
 
 def download_roman_data(program_id, download_dir, filters=None, targets=None,
@@ -410,9 +449,12 @@ def download_roman_data(program_id, download_dir, filters=None, targets=None,
     if not filesets:
         print('No Level 2 files found. Exiting.')
         return 0
-    index = disk_index.scan(_raw_root(download_dir), log=log)
-    return _fetch(filesets, index, download_dir, token=token,
-                  workers=workers, dry_run=dry_run)
+    index = disk_index.scan(_raw_root(download_dir), log=log,
+                            processes=workers)
+    failed = []
+    _fetch(filesets, index, download_dir, token=token, workers=workers,
+           dry_run=dry_run, failed=failed)
+    return _retry_failed(failed, download_dir, token=token, workers=workers)
 
 
 def _matches(name, globs):
@@ -552,7 +594,7 @@ def download_roman_field(field, download_dir, *, filters=None, discover_new=Fals
         print(f"Field '{field.name}': no programs to refresh. Name them in "
               '`files`, or run with --discover.')
         return 0
-    errors = 0
+    failed = []
     for pid in sorted(programs, key=int):
         rows = search(pid, client=client)
         if rows is None:
@@ -562,7 +604,6 @@ def download_roman_field(field, download_dir, *, filters=None, discover_new=Fals
         if not filesets:
             print(f'program {pid}: nothing in the field')
             continue
-        errors += _fetch(filesets, index, download_dir, token=token,
-                         workers=workers, dry_run=dry_run,
-                         label=f'program {pid}: ')
-    return errors
+        _fetch(filesets, index, download_dir, token=token, workers=workers,
+               dry_run=dry_run, label=f'program {pid}: ', failed=failed)
+    return _retry_failed(failed, download_dir, token=token, workers=workers)

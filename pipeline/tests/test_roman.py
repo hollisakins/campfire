@@ -996,7 +996,7 @@ def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
     fake = _FakeMissions(_ROWS)
     fetched = []
 
-    def fake_download(files, token=None, workers=4, desc=''):
+    def fake_download(files, token=None, workers=4, desc='', failed=None):
         for f in files:
             assert f['_retrieve_url'] == download.RETRIEVE_URL
             f['_path'].parent.mkdir(parents=True, exist_ok=True)
@@ -1023,7 +1023,7 @@ def test_download_writes_cal_files_under_raw_romanwfi(tmp_path, monkeypatch):
     fetched.clear()
     download.download_roman_data(342, str(raw), filters=['f158'],
                                  targets=['150.1 2.2'], radius_arcmin=5,
-                                 client=fake)
+                                 client=fake, workers=1)
     assert fetched == []
 
 
@@ -1314,9 +1314,12 @@ def test_tiles_option_resolves_against_the_field(region_fields):
 
 # --- the Level 2 files on disk --------------------------------------------------
 
-def test_disk_index_finds_files_by_name_and_caches_them(tmp_path, monkeypatch):
+@pytest.mark.parametrize('threads', [32, 1])    # stats in turn, and in threads
+def test_disk_index_finds_files_by_name_and_caches_them(tmp_path, monkeypatch,
+                                                        threads):
     from campfire_pipeline.roman import disk_index
     _fake_l2_reader(monkeypatch)
+    monkeypatch.setattr(disk_index, 'STAT_THREADS', threads)
     raw = tmp_path / 'romanwfi'
     a = raw / '342' / 'f158' / f'{VISIT}_0001_wfi01_f158_cal.asdf'
     b = raw / 'merged' / f'{VISIT}_0001_wfi02_f087_cal.asdf'   # not where the downloader puts it
@@ -1492,7 +1495,7 @@ def _field_download_setup(tmp_path, monkeypatch, files):
     f.setup_workspace(str(root))
     fetched = []
 
-    def fake_download(todo, token=None, workers=4, desc=''):
+    def fake_download(todo, token=None, workers=4, desc='', failed=None):
         for x in todo:
             x['_path'].parent.mkdir(parents=True, exist_ok=True)
             x['_path'].write_bytes(b'x' * x['size'])
@@ -1548,6 +1551,43 @@ def test_field_download_fetches_new_and_stale_files_only(tmp_path, monkeypatch):
     assert client.calls == [{'program': '1084'}]       # no region search
     # moved file 3 was current where it sat; nothing written beside it
     assert not (raw / 'romanwfi' / '1084' / 'f158' / f'{n(3)}_cal.asdf').exists()
+
+
+@pytest.mark.parametrize('fails', [1, 2])
+def test_field_download_retries_failed_files_once_at_the_end(
+        tmp_path, monkeypatch, capsys, fails):
+    from campfire_pipeline.common import query
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch, '["r01084*"]')
+    _fake_l2_reader(monkeypatch)
+    monkeypatch.setattr(download, 'RETRY_WAIT_S', 0)
+    n = lambda i: f'r0108401001001001001_{i:04d}_wfi01_f158'
+    rows = [(n(i), 'F158', 1.0, _IN_NEP, '-', 'WFI_IMAGE', '') for i in (1, 2)]
+    calls = []
+
+    def flaky(todo, token=None, workers=4, desc='', failed=None):
+        calls.append(sorted(x['filename'] for x in todo))
+        for x in todo:
+            if x['filename'].startswith(n(2)) and len(calls) <= fails:
+                failed.append(x)            # failed; nothing left on disk
+                continue
+            x['_path'].parent.mkdir(parents=True, exist_ok=True)
+            x['_path'].write_bytes(b'x' * x['size'])
+        return 0
+
+    monkeypatch.setattr(query, 'download_files', flaky)
+    got = download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
+                                        workers=1)
+    assert calls[1] == [f'{n(2)}_cal.asdf']             # one retry, the failed file
+    assert len(calls) == 2
+    out = capsys.readouterr().out
+    if fails == 1:
+        assert got == 0 and 'All 1 retried file(s) downloaded' in out
+    else:
+        assert got == 1
+        assert f'failed twice' in out and f'  {n(2)}_cal.asdf' in out
+    manifest = (raw / 'romanwfi' / '1084' / 'manifest.ecsv').read_text()
+    assert n(1) in manifest and (n(2) in manifest) == (fails == 1)
 
 
 def test_field_download_with_a_bare_glob_refreshes_programs_on_disk(

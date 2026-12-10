@@ -20,6 +20,11 @@ footprint of 30,000 ASDF files takes a while. It is only a cache: a row is
 trusted only while the file's path, size and modification time match it, a
 row without a file is dropped, and deleting the index costs one rescan. The
 per-program ``manifest.ecsv`` the downloader writes is not read.
+
+The tree may sit on a network file system (NFS), where each operation waits
+a round trip. A scan stats every file, so it stats in threads; a first read
+of a file opens it and reads about 64 KB of a 200 MB file (the ASDF tree),
+and takes about 80 ms of CPU, so the reads are spread over processes.
 """
 
 import os
@@ -173,8 +178,7 @@ def scan(raw_root, read=None, log=None, processes=1):
     paths = find_files(raw_root) if raw_root.is_dir() else {}
     cached = _read_index(index_path(raw_root))
     rows, todo = {}, []
-    for name, path in paths.items():
-        st = os.stat(path)
+    for (name, path), st in zip(paths.items(), _stat_all(paths.values())):
         row = cached.get(name)
         if (row is not None and row['path'] == str(path)
                 and row['size'] == st.st_size
@@ -198,6 +202,20 @@ def scan(raw_root, read=None, log=None, processes=1):
     if n_read or set(rows) != set(cached):
         _write_index(index_path(raw_root), rows)
     return rows
+
+
+# Threads that stat the files at once: on a network file system each stat
+# waits a round trip, so 30,000 one after another take 30 s at 1 ms.
+STAT_THREADS = 32
+
+
+def _stat_all(paths):
+    from concurrent.futures import ThreadPoolExecutor
+    paths = list(paths)
+    if len(paths) < 2 * STAT_THREADS:
+        return [os.stat(p) for p in paths]
+    with ThreadPoolExecutor(STAT_THREADS) as pool:
+        return list(pool.map(os.stat, paths, chunksize=64))
 
 
 def _read_index(path):

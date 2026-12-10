@@ -110,6 +110,16 @@ class RomanField(Field):
             from campfire_pipeline.roman import disk_index
             self._l2_rows = disk_index.scan(self.raw_root, log=log,
                                             processes=processes)
+            bad = sorted(r['path'] for r in self._l2_rows.values()
+                         if r['exposure_type'] == disk_index.UNREADABLE)
+            if bad:
+                shown = '\n  '.join(bad[:10]) + (
+                    f'\n  ... and {len(bad) - 10} more' if len(bad) > 10
+                    else '')
+                log(f'WARNING: {len(bad)} Level 2 file(s) cannot be read and '
+                    f'are left out:\n  {shown}\nRe-download them with '
+                    f'`cfpipe download --instrument romanwfi --field '
+                    f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
 
     def get_l2_files(self, filter_name, skip=None, tiles=None):

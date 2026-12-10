@@ -285,7 +285,7 @@ def download(program, field_name, discover, download_discovered, instrument,
         try:
             field_obj = RomanField.load(field_name)
             field_obj.setup_workspace()
-            download_roman_field(
+            failed = download_roman_field(
                 field_obj, download_dir,
                 filters=list(filters) if filters else None,
                 discover_new=discover,
@@ -299,12 +299,14 @@ def download(program, field_name, discover, download_discovered, instrument,
             click.echo("\n\nInterrupted. Re-run to resume (current files "
                        "are skipped).")
             sys.exit(130)
+        if failed:
+            sys.exit(1)
         return
 
     if instrument_upper == 'ROMANWFI':
         from campfire_pipeline.roman.download import download_roman_data
         try:
-            download_roman_data(
+            failed = download_roman_data(
                 program, download_dir,
                 filters=list(filters) if filters else None,
                 targets=list(targets) if targets else None,
@@ -317,6 +319,8 @@ def download(program, field_name, discover, download_discovered, instrument,
             click.echo("\n\nInterrupted. Re-run to resume (existing files "
                        "will be skipped).")
             sys.exit(130)
+        if failed:
+            sys.exit(1)
         return
 
     try:

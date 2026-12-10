@@ -323,7 +323,13 @@ published to PyPI when that PR merges.
   (one coordinate range, the narrower; the mission search fails on both
   together) and reports its programs; `--download-discovered` fetches those the
   globs admit. `--program` downloads skip files already current anywhere on
-  disk and replace stale ones too. `--target <region>` is a region.
+  disk and replace stale ones too. `--target <region>` is a region. A download
+  that ends short of the listed size is a failure, never put in place (for
+  JWST too); files that fail are tried once more after the whole download,
+  those that fail again are listed, and the command exits 1. `process` warns
+  about unreadable Level 2 files rather than leaving them out quietly. The
+  index stats files in threads, for network file systems: a scan of 30,000
+  files with 1 ms per operation takes 2 s, not 46.
 - **A field can sit on a Roman sky map region, and `--tiles` names its cells
   relatively.** `region = "261p72"` in a field's table (or a field named after
   the region) makes `--tiles x68y60` sky cell `261p72x68y60` and `--tiles
