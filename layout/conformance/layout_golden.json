@@ -601,11 +601,11 @@
     {
       "product_type": "romanwfi_exposure",
       "scope": {
-        "field": "hlwas",
+        "pid": "342",
         "filt": "f158"
       },
       "filename": "r0034201001001001001_0001_wfi01.fits",
-      "relpath": "products/romanwfi/hlwas/f158/r0034201001001001001_0001_wfi01.fits",
+      "relpath": "products/romanwfi/exposures/342/f158/r0034201001001001001_0001_wfi01.fits",
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,
@@ -614,11 +614,11 @@
     {
       "product_type": "romanwfi_exposure_preview",
       "scope": {
-        "field": "hlwas",
+        "pid": "342",
         "filt": "f158"
       },
       "filename": "r0034201001001001001_0001_wfi01_preview.png",
-      "relpath": "products/romanwfi/hlwas/f158/r0034201001001001001_0001_wfi01_preview.png",
+      "relpath": "products/romanwfi/exposures/342/f158/r0034201001001001001_0001_wfi01_preview.png",
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,
@@ -627,11 +627,11 @@
     {
       "product_type": "romanwfi_exposure_full",
       "scope": {
-        "field": "hlwas",
+        "pid": "342",
         "filt": "f158"
       },
       "filename": "r0034201001001001001_0001_wfi01_full.png",
-      "relpath": "products/romanwfi/hlwas/f158/r0034201001001001001_0001_wfi01_full.png",
+      "relpath": "products/romanwfi/exposures/342/f158/r0034201001001001001_0001_wfi01_full.png",
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,

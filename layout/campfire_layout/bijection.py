@@ -191,13 +191,26 @@ def parse_relpath(relpath: str) -> ParsedKey:
             and seg[3].startswith(ALIGN_CATALOG_PREFIX)):
         return ParsedKey("miri_align_catalog", Scope(field=seg[2]), seg[3])
 
-    if tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi"):
-        # the NIRCam filter-directory dispatch, under the instrument's product names
+    if (tree == "products" and len(seg) == 6 and seg[1] == "romanwfi"
+            and seg[2] == "exposures"):
+        # the shared exposure tree, keyed like raw/ (products.py)
+        fname = seg[5]
+        scope = Scope(pid=seg[3], filt=seg[4])
+        for suffix, ptype in (("_preview.png", "romanwfi_exposure_preview"),
+                              ("_full.png", "romanwfi_exposure_full"),
+                              (".fits", "romanwfi_exposure")):
+            if fname.endswith(suffix):
+                return ParsedKey(ptype, scope, fname)
+
+    if (tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi")
+            and not (seg[1] == "romanwfi" and seg[2] == "exposures")):
+        # the NIRCam filter-directory dispatch, under the instrument's product
+        # names; a Roman field's directory holds no exposures (they are shared)
         inst = seg[1]
         fname = seg[4]
         scope = Scope(field=seg[2], filt=seg[3])
         ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
-        if ptype:
+        if ptype and not (inst == "romanwfi" and "_exposure" in ptype):
             return ParsedKey(f"{inst}_" + ptype.removeprefix("nircam_"), scope, fname)
         if inst == "miri" and fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
             return ParsedKey("miri_mosaic_manifest", scope, fname)
@@ -208,7 +221,7 @@ def parse_relpath(relpath: str) -> ParsedKey:
             return ParsedKey(
                 "miri_expmap_plot" if fname.endswith(".png") else "miri_expmap",
                 scope, fname)
-        if fname.endswith(".fits"):
+        if inst == "miri" and fname.endswith(".fits"):
             return ParsedKey(f"{inst}_exposure", scope, fname)
 
     if tree == "reference" and len(seg) >= 4 and seg[1] == "nirspec":

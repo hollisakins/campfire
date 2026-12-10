@@ -842,39 +842,18 @@ class Field:
         """
         from campfire_pipeline.nircam import flags as _flags
 
-        filter_dir = self.filter_dir(filter_name)
         flags_dir = self.filter_dir(filter_name, work=True) if work else None
-
-        result = []
-        for pattern in self.files:
-            full_pattern = os.path.join(filter_dir, pattern + '*.fits')
-            # Keep only canonical files — exclude transient sidecars and
-            # diagnostic outputs that share the directory.
-            for path in glob(full_pattern):
-                base = os.path.basename(path)
-                # Skip transient staging sidecars sharing the directory:
-                # atomic_save
-                # stages as '<name>.tmp.fits' ('.tmp' before the extension so
-                # the datamodel format dispatch still sees '.fits'). An
-                # interrupted atomic_save leaves a truncated, WCS-less
-                # '.tmp.fits' that the plain '*.fits' glob would otherwise pull
-                # in as a phantom input (missing meta.wcs blows up outlier).
-                if base.endswith('.tmp') or base.removesuffix('.fits').endswith('.tmp'):
-                    continue
-                if base.endswith('_jump.fits'):
-                    continue
-                result.append(path)
+        result = self._exposure_candidates(filter_name)
 
         effective_skip = (list(self.skip)
                           + list(self.excluded_exposures.get(filter_name, []))
                           + list(skip or []))
         effective_skip = [p for raw in effective_skip for p in _expand_braces(raw)]
         if effective_skip:
-            excluded = set()
-            for exc_pattern in effective_skip:
-                full_exc = os.path.join(filter_dir, exc_pattern + '*.fits')
-                excluded.update(glob(full_exc))
-            result = [f for f in result if f not in excluded]
+            from fnmatch import fnmatch
+            result = [f for f in result if not any(
+                fnmatch(os.path.basename(f), p + '*.fits')
+                for p in effective_skip)]
 
         if work:
             result = [f for f in result
@@ -897,6 +876,32 @@ class Field:
         if epoch:
             result = self.filter_files_to_epoch(result, epoch)
         return result
+
+    def _exposure_candidates(self, filter_name):
+        """The canonical exposure files of *filter_name* before the skip
+        lists and the other filters of :meth:`get_exposure_files`: the
+        field's `files` globs in its filter directory."""
+        filter_dir = self.filter_dir(filter_name)
+        result = []
+        for pattern in self.files:
+            full_pattern = os.path.join(filter_dir, pattern + '*.fits')
+            # Keep only canonical files — exclude transient sidecars and
+            # diagnostic outputs that share the directory.
+            for path in glob(full_pattern):
+                base = os.path.basename(path)
+                # Skip transient staging sidecars sharing the directory:
+                # atomic_save
+                # stages as '<name>.tmp.fits' ('.tmp' before the extension so
+                # the datamodel format dispatch still sees '.fits'). An
+                # interrupted atomic_save leaves a truncated, WCS-less
+                # '.tmp.fits' that the plain '*.fits' glob would otherwise pull
+                # in as a phantom input (missing meta.wcs blows up outlier).
+                if base.endswith('.tmp') or base.removesuffix('.fits').endswith('.tmp'):
+                    continue
+                if base.endswith('_jump.fits'):
+                    continue
+                result.append(path)
+        return list(dict.fromkeys(result))
 
     def get_exposure_path(self, rootname, filter_name, work=False):
         """Return the canonical path for a given exposure rootname.

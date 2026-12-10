@@ -80,6 +80,13 @@ def _activate(field, config, filters, status, overwrite=False, tiles=None):
     makes them again from their Level 2 files, so ``bkg`` never runs twice on
     the same pixels."""
     expected = _nircam._activate_config_hashes(config, field)
+    old = [p for filt in filters for p in field.stale_field_exposures(filt)]
+    if old:
+        log(f"process: {len(old)} canonical exposure(s) under "
+            f"{os.path.dirname(field.filter_dir(filters[0]))}/<filter>/ are "
+            f"from before exposures were shared and are no longer used "
+            f"(they now live in products/romanwfi/exposures/); delete them "
+            f"when this run has made the shared ones")
     if not overwrite:
         _reingest_changed(field, filters, status, tiles=tiles)
         _nircam._reprocess_mismatched(field, filters, status, expected,
@@ -151,15 +158,12 @@ def _scan_status(field, filters, overwrite=False):
 
 def _run_ingest(field, config, filtname, n_processes, overwrite, status,
                 tiles=None):
-    from campfire_pipeline.roman.exposure import canonical_name
-
     field.l2_index(processes=n_processes)
     l2_files = field.get_l2_files(filtname)
     if not l2_files:
         log(f"ingest: no Level 2 files for {filtname} under {field.raw_root}")
         return
-    canon = {f: os.path.join(field.filter_dir(filtname), canonical_name(f))
-             for f in l2_files}
+    canon = {f: field.exposure_path(f) for f in l2_files}
     pending = [f for f in l2_files if overwrite or not (
         os.path.exists(canon[f]) and status.has(canon[f], 'CFP_ING'))]
     if len(pending) < len(l2_files):

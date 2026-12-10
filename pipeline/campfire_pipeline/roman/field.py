@@ -51,13 +51,16 @@ from dataclasses import dataclass, field as dc_field
 from fnmatch import fnmatchcase
 from typing import ClassVar, Optional
 
-from campfire_layout import dir_for
+from campfire_layout import Scope, dir_for
 
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.roman.constants import INSTRUMENT
 
 # A canonical exposure file (roman/exposure.py canonical_name).
 _CANONICAL_RE = re.compile(r'^r\d{19}_\d{4}_wfi\d{2}\.fits$')
+
+# Steps that write the shared canonical exposure (roman/orchestrate.py).
+PROCESS_STEPS = frozenset({'ingest', 'bkg', 'preview'})
 
 KNOWN_STEPS = frozenset({
     'ingest', 'bkg', 'preview', 'align', 'apply_mask', 'outlier', 'resample',
@@ -79,15 +82,39 @@ class RomanField(Field):
     @classmethod
     def _check_globs(cls, name, key, patterns, region):
         """Roman files are found by name, not by program directory, so a
-        glob need not name a program. A `files` glob that doesn't (``*``)
-        takes everything that overlaps, so it needs a region."""
-        if key != 'files' or region is not None:
-            return
-        bad = [p for p in patterns if not cls.pid_re.match(p)]
-        if bad:
+        glob need not name a program (checked in :meth:`load`)."""
+
+    @classmethod
+    def load(cls, name, fields_file=None):
+        """:meth:`Field.load`, then what a Roman field needs:
+
+        * a `files` glob that names no program (``*``) takes everything that
+          overlaps the field, so the field needs a region or tiles to limit
+          it;
+        * the process steps (ingest, bkg, preview) write the canonical
+          exposures, which every field shares, so a field can't override
+          their settings (set them in ``[romanwfi.<step>]``);
+        * ``exposures`` is the shared exposure tree, not a field name."""
+        from campfire_layout.products import ROMANWFI_EXPOSURES_DIR
+        f = super().load(name, fields_file)
+        if name == ROMANWFI_EXPOSURES_DIR:
+            raise ValueError(f"'{name}' can't be a Roman field name: "
+                             f"products/romanwfi/{name}/ holds the shared "
+                             "exposures.")
+        bare = [p for p in f.files if not cls.pid_re.match(p)]
+        if bare and f.region is None and not f.tiles:
             raise ValueError(
                 f"Field '{name}': `files` entries that don't start with "
-                f"{cls.pid_hint} ({bad}) need a `region` to limit them.")
+                f"{cls.pid_hint} ({bare}) need a `region` or tiles to limit "
+                "them.")
+        shared = sorted(PROCESS_STEPS & set(f.step_overrides))
+        if shared:
+            raise ValueError(
+                f"Field '{name}': [{name}.{INSTRUMENT}.{shared[0]}] can't be "
+                f"set per field: the {', '.join(shared)} step(s) write the "
+                "canonical exposures, which every field shares. Set them in "
+                f"[{INSTRUMENT}.<step>] in your config.")
+        return f
 
     @classmethod
     def _instrument_table(cls, name, fc):
@@ -125,13 +152,52 @@ class RomanField(Field):
                     f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
 
-    def get_exposure_files(self, filter_name, *args, **kwargs):
-        """:meth:`Field.get_exposure_files`, keeping only canonical exposure
-        names (``<exposure>_wfi<NN>.fits``): a bare `files` glob (``*``) also
-        matches the mosaics and split products in the filter directory."""
-        got = super().get_exposure_files(filter_name, *args, **kwargs)
-        return list(dict.fromkeys(
-            p for p in got if _CANONICAL_RE.match(os.path.basename(p))))
+    def filter_dir(self, filter_name, work=False):
+        """The field's own products directory for a filter (mosaics,
+        manifests), or with *work* its combine work directory. Not where its
+        exposures are: they are shared (:meth:`exposure_path`)."""
+        if work or self.scratch_dir:
+            return super().filter_dir(filter_name, work=work)
+        if self.products_dir is None:
+            raise RuntimeError("setup_workspace() must be called first")
+        return str(dir_for('romanwfi_mosaic',
+                           Scope(field=self.name, filt=filter_name),
+                           root=self.campfire_root))
+
+    def exposure_path(self, name, filter_name=None):
+        """Canonical exposure path of a Level 2 file or canonical name, in
+        the shared tree ``products/romanwfi/exposures/<pid>/<filter>/``.
+        *filter_name* is needed only for a canonical name (it has none)."""
+        from campfire_pipeline.roman.exposure import (
+            canonical_name, parse_l2_name,
+        )
+        base = os.path.basename(str(name))
+        parts = parse_l2_name(base)
+        if parts is not None:
+            base, filter_name = canonical_name(base), parts['filter']
+        elif not base.endswith('.fits'):
+            base += '.fits'
+        if filter_name is None:
+            raise ValueError(f'{name}: no filter to place it by')
+        scope = Scope(pid=str(int(base[1:6])), filt=filter_name.lower())
+        return os.path.join(str(dir_for('romanwfi_exposure', scope,
+                                        root=self.campfire_root)), base)
+
+    def _exposure_candidates(self, filter_name):
+        """The canonical exposures of the field's Level 2 files
+        (:meth:`get_l2_files`) that exist: the shared tree holds every
+        field's, so membership comes from the Level 2 files, not a glob. A
+        scratch view (:meth:`Field.scratch_view`) globs its own links."""
+        if self.scratch_dir:
+            return [p for p in super()._exposure_candidates(filter_name)
+                    if _CANONICAL_RE.match(os.path.basename(p))]
+        paths = (self.exposure_path(f) for f in self.get_l2_files(filter_name))
+        return [p for p in paths if os.path.exists(p)]
+
+    def get_exposure_path(self, rootname, filter_name, work=False):
+        if work or self.scratch_dir:
+            return super().get_exposure_path(rootname, filter_name, work=work)
+        return self.exposure_path(rootname, filter_name)
 
     def get_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files (``*_cal.asdf``) of one filter: on disk
@@ -148,10 +214,17 @@ class RomanField(Field):
                  (list(self.skip)
                   + list(self.excluded_exposures.get(filter_name, []))
                   + list(skip or []))]
-        areas = [download.region_area(self.region)] if self.region else None
+        rows = self.l2_index()
+        # exposure lookups ask this often; the answer depends only on these
+        key = (id(rows), filter_name.lower(), tuple(globs), tuple(skips),
+               tuple(tiles or ()))
+        memo = self.__dict__.setdefault('_l2_memo', {})
+        if key in memo:
+            return list(memo[key])
+        areas = self.membership_areas()
         tile_areas = [self._tile_area(t) for t in tiles] if tiles else None
         out = []
-        for name, row in self.l2_index().items():
+        for name, row in rows.items():
             parts = parse_l2_name(name + SUFFIX)
             if parts is None or parts['filter'] != filter_name.lower():
                 continue
@@ -167,7 +240,32 @@ class RomanField(Field):
                                                    tile_areas):
                 continue
             out.append(row['path'])
-        return sorted(out)
+        memo[key] = sorted(out)
+        return list(memo[key])
+
+    def stale_field_exposures(self, filter_name):
+        """Canonical exposures left in the field's own directory from before
+        exposures were shared (``products/romanwfi/<field>/<filter>/``):
+        nothing reads them now."""
+        d = self.filter_dir(filter_name)
+        if not os.path.isdir(d):
+            return []
+        return sorted(os.path.join(d, n) for n in os.listdir(d)
+                      if _CANONICAL_RE.match(n))
+
+    def membership_areas(self):
+        """The sky the field's Level 2 files must touch: its region (padded
+        by one cell) when it has one, else its tiles, else anywhere (None).
+        Computed once."""
+        if getattr(self, '_areas', None) is None:
+            from campfire_pipeline.roman import download
+            if self.region:
+                self._areas = [download.region_area(self.region)]
+            elif self.tiles:
+                self._areas = [self._tile_area(t) for t in self.tiles]
+            else:
+                self._areas = []
+        return self._areas or None
 
     def _tile_area(self, tile_name):
         """A tile as ``download.resolve_target`` gives an area."""

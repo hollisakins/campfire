@@ -346,17 +346,27 @@ export function parseRelpath(relpath: string): ParsedKey {
   if (tree === 'products' && seg.length === 4 && seg[1] === 'miri' && seg[3].startsWith('astrom_cat_')) {
     return live({ productType: 'miri_align_catalog', scope: { field: seg[2] }, filename: seg[3] });
   }
-  if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')) {
-    // the NIRCam filter-directory dispatch, under the instrument's product names
+  if (tree === 'products' && seg.length === 6 && seg[1] === 'romanwfi' && seg[2] === 'exposures') {
+    // the shared exposure tree, keyed like raw/
+    const scope = { pid: seg[3], filt: seg[4] };
+    const fname = seg[5];
+    if (fname.endsWith('_preview.png')) return live({ productType: 'romanwfi_exposure_preview', scope, filename: fname });
+    if (fname.endsWith('_full.png')) return live({ productType: 'romanwfi_exposure_full', scope, filename: fname });
+    if (fname.endsWith('.fits')) return live({ productType: 'romanwfi_exposure', scope, filename: fname });
+  }
+  if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')
+      && !(seg[1] === 'romanwfi' && seg[2] === 'exposures')) {
+    // the NIRCam filter-directory dispatch, under the instrument's product
+    // names; a Roman field's directory holds no exposures (they are shared)
     const inst = seg[1];
     const scope = { field: seg[2], filt: seg[3] };
     const fname = seg[4];
     const pt = dispatch(fname, NIRCAM_FILTER_SUFFIXES);
-    if (pt) return live({ productType: `${inst}_` + pt.slice('nircam_'.length), scope, filename: fname });
+    if (pt && !(inst === 'romanwfi' && pt.includes('_exposure'))) return live({ productType: `${inst}_` + pt.slice('nircam_'.length), scope, filename: fname });
     if (inst === 'miri' && fname.startsWith('mosaic') && fname.endsWith('_manifest.json')) return live({ productType: 'miri_mosaic_manifest', scope, filename: fname });
     if (fname.startsWith('mosaic')) return live({ productType: `${inst}_mosaic`, scope, filename: plainFilename(`${inst}_mosaic`, fname) });
     if (inst === 'miri' && fname.startsWith('expmap')) return live({ productType: fname.endsWith('.png') ? 'miri_expmap_plot' : 'miri_expmap', scope, filename: fname });
-    if (fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
+    if (inst === 'miri' && fname.endsWith('.fits')) return live({ productType: `${inst}_exposure`, scope, filename: fname });
   }
   if (tree === 'reference' && seg.length >= 4 && seg[1] === 'nirspec') {
     const obs = seg[2];

@@ -200,8 +200,8 @@ def status(config, field, filters):
     for filt in _filters(filters, field_obj):
         exposures = sorted(field_obj.get_exposure_files(filt))
         if not exposures:
-            log(f'{filt}: no canonical exposure files in '
-                f'{field_obj.filter_dir(filt)}')
+            log(f'{filt}: no canonical exposures of the field\'s Level 2 '
+                'files yet (run process)')
             continue
         flags_dir = field_obj.filter_dir(filt, work=True)
         rows = {os.path.basename(f).removesuffix('.fits'):
