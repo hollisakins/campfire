@@ -568,6 +568,9 @@ def download_roman_field(field, download_dir, *, filters=None, discover_new=Fals
 
     client = client or _missions()
     filters = [f.lower() for f in (filters or field.filters)]
+    raw_root = str(_raw_root(download_dir))
+    if field.raw_root != raw_root:      # index the tree being downloaded to
+        field.raw_root, field._l2_rows = raw_root, None
     index = field.l2_index(processes=workers)
     programs = set(field.pids)
     if any(not field.pid_re.match(g) for g in field.files):

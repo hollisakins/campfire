@@ -3,6 +3,7 @@ routing, the canonical file and its adapter, and the step numerics on
 synthetic frames and small synthetic chips (no Level 2 data, no romancal)."""
 
 import os
+from pathlib import Path
 
 import astropy.units as u
 import numpy as np
@@ -1551,6 +1552,38 @@ def test_field_download_fetches_new_and_stale_files_only(tmp_path, monkeypatch):
     assert client.calls == [{'program': '1084'}]       # no region search
     # moved file 3 was current where it sat; nothing written beside it
     assert not (raw / 'romanwfi' / '1084' / 'f158' / f'{n(3)}_cal.asdf').exists()
+
+
+def test_bare_glob_exposures_leave_out_mosaics_and_split_products(tmp_path):
+    p = tmp_path / 'fields.toml'
+    p.write_text('[nep]\nregion = "261p72"\n[nep.romanwfi]\nfilters = ["f158"]\n'
+                 'files = ["*", "r01084*"]\n')
+    f = RomanField.load('nep', str(p))
+    f.setup_workspace(str(tmp_path / 'root'))
+    d = tmp_path / 'root' / 'products' / 'romanwfi' / 'nep' / 'f158'
+    exp = 'r0108401001001001001_0001_wfi01.fits'
+    for n in (exp, 'mosaic_romanwfi_nep_f158_x68y60.fits',
+              'mosaic_romanwfi_nep_f158_x68y60_sci.fits',
+              'r0108401001001001001_0001_wfi01_sci.fits'):
+        (d / n).write_bytes(b'')
+    assert [os.path.basename(x) for x in f.get_exposure_files('f158')] == [exp]
+
+
+def test_field_download_indexes_the_download_dir(tmp_path, monkeypatch):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch, '["r01084*"]')
+    _fake_l2_reader(monkeypatch)
+    name = 'r0108401001001001001_0001_wfi01_f158'
+    # current in the field's default tree, absent from the download dir
+    p = Path(f.raw_root) / '1084' / 'f158' / f'{name}_cal.asdf'
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b'x')
+    other = tmp_path / 'other' / 'raw'
+    rows = [(name, 'F158', 1.0, _IN_NEP, '-', 'WFI_IMAGE', '')]
+    download.download_roman_field(f, str(other), client=_FieldMissions(rows),
+                                  workers=1)
+    assert [x.relative_to(other).as_posix() for x in fetched] == [
+        f'romanwfi/1084/f158/{name}_cal.asdf']
 
 
 @pytest.mark.parametrize('fails', [1, 2])

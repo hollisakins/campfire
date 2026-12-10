@@ -56,6 +56,9 @@ from campfire_layout import dir_for
 from campfire_pipeline.nircam.field import Field
 from campfire_pipeline.roman.constants import INSTRUMENT
 
+# A canonical exposure file (roman/exposure.py canonical_name).
+_CANONICAL_RE = re.compile(r'^r\d{19}_\d{4}_wfi\d{2}\.fits$')
+
 KNOWN_STEPS = frozenset({
     'ingest', 'bkg', 'preview', 'align', 'apply_mask', 'outlier', 'resample',
 })
@@ -121,6 +124,14 @@ class RomanField(Field):
                     f'`cfpipe download --instrument romanwfi --field '
                     f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
+
+    def get_exposure_files(self, filter_name, *args, **kwargs):
+        """:meth:`Field.get_exposure_files`, keeping only canonical exposure
+        names (``<exposure>_wfi<NN>.fits``): a bare `files` glob (``*``) also
+        matches the mosaics and split products in the filter directory."""
+        got = super().get_exposure_files(filter_name, *args, **kwargs)
+        return list(dict.fromkeys(
+            p for p in got if _CANONICAL_RE.match(os.path.basename(p))))
 
     def get_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files (``*_cal.asdf``) of one filter: on disk
