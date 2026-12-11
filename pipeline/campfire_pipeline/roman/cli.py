@@ -27,8 +27,8 @@ from campfire_pipeline.nircam.cli import (
 )
 from campfire_pipeline.roman.field import RomanField
 from campfire_pipeline.roman.orchestrate import (
-    CFP_STEPS, STEP_NAMES, align_enabled, run_align, run_combine, run_process,
-    run_step,
+    CFP_STEPS, STEP_NAMES, align_enabled, parse_part, run_align, run_block,
+    run_combine, run_process, run_step,
 )
 
 # bkg's corrections are not stored, so it cannot be re-run on its own output;
@@ -69,12 +69,21 @@ def main():
 @common_options
 @processing_options
 @tile_option
-def process(config, field, filters, processes, overwrite, tiles):
+@click.option('--part', default=None, metavar='K/N',
+              help='Only for a run on several nodes; one job needs none. '
+                   'Process the K-th of N parts of the exposures: the parts '
+                   'share none, so N jobs can run at once, one per node '
+                   '(`cfpipe romanwfi plan --process-jobs N` writes them).')
+def process(config, field, filters, processes, overwrite, tiles, part):
     """Run the process phase (ingest -> bkg -> detect -> preview)."""
     cfg, field_obj = _setup(config, field)
+    try:
+        part = parse_part(part)
+    except ValueError as e:
+        raise click.UsageError(str(e))
     run_process(field_obj, cfg, filters=_filters(filters, field_obj),
                 n_processes=processes, overwrite=overwrite,
-                tiles=resolve_tiles(field_obj, tiles))
+                tiles=resolve_tiles(field_obj, tiles), part=part)
 
 
 @main.command()
@@ -119,11 +128,29 @@ def align(config, field, filters, processes, overwrite):
 @epoch_option
 @click.option('--include-unaligned', is_flag=True,
               help='Include exposures the align phase left NOT_ALIGNED.')
+@click.option('--block', default=None,
+              help='Combine one block of a region field\'s sky cells '
+                   '(e.g. x56-59y56-59, as `cfpipe romanwfi plan` names '
+                   'them), in a work directory of its own: jobs for '
+                   'different blocks can run at once.')
 @config_check_options
 def combine(config, field, filters, processes, overwrite, tiles, epoch,
-            include_unaligned, allow_unhashed, allow_config_mismatch):
+            include_unaligned, block, allow_unhashed, allow_config_mismatch):
     """Run the combine phase (apply_mask -> resample)."""
     cfg, field_obj = _setup(config, field)
+    if block:
+        if tiles or epoch:
+            raise click.UsageError('--block takes no --tiles or --epoch.')
+        for filt in _filters(filters, field_obj):
+            try:
+                _run_checked(run_block, field_obj, cfg, filt, block,
+                             n_processes=processes, overwrite=overwrite,
+                             include_unaligned=include_unaligned,
+                             allow_unhashed=allow_unhashed,
+                             allow_config_mismatch=allow_config_mismatch)
+            except (RuntimeError, ValueError) as e:
+                raise click.ClickException(str(e))
+        return
     _run_checked(run_combine, field_obj, cfg,
                  filters=_filters(filters, field_obj),
                  n_processes=processes, overwrite=overwrite,
@@ -212,6 +239,106 @@ def _steps_of(path, flags_dir):
         steps.pop(k, None)
     steps.update(flags_mod.steps(flags_dir, path))
     return steps
+
+
+@main.command()
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to plan (default: all from field).')
+@click.option('--process-jobs', default=1, type=int, show_default=True,
+              help='Split the process phase into this many jobs, to run it '
+                   'on several nodes at once. The default is one plain '
+                   '`process` command.')
+@click.option('--processes', '-p', default=1, type=int, show_default=True,
+              help='Processes each job runs with (written into the lines).')
+@click.option('--out', default=None,
+              help='Directory for the job lists (default: only print the '
+                   'plan).')
+@click.option('--all-blocks', 'all_blocks', is_flag=True,
+              help='List every block, also those whose cells are all '
+                   'current.')
+def plan(config, field, filters, process_jobs, processes, out, all_blocks):
+    """Cut a region field's run into jobs.
+
+    Prints the field's sky cells with coverage and their blocks, from the
+    Level 2 index alone, and the commands of the run in order: process,
+    align, then one combine per block. With --out it writes the combine
+    commands to `<field>_<filter>_combine.jobs`, one block per line; the
+    lines can run at once. Process is one command unless --process-jobs
+    splits it for several nodes, into `<field>_<filter>_process.jobs`.
+
+    A block whose cells are all current is left out: each cell's manifest
+    records what it was made from (Level 2 files, maps, masks, config), and
+    the plan compares that with now, without opening an exposure.
+    """
+    from campfire_pipeline.roman import plan as plan_mod
+    cfg, field_obj = _setup(config, field)
+    if not field_obj.region:
+        raise click.ClickException(
+            f"field '{field_obj.name}' has no region: only a field on a "
+            f"projection region of the Roman sky map is cut into sky cells "
+            f"and blocks.")
+    extra = f' --config {config}' if config else ''
+    for filt in _filters(filters, field_obj):
+        found = plan_mod.config_blocks(field_obj, cfg, filt)
+        n_l2 = len(field_obj.get_l2_files(filt))
+        cells = sum(len(b.cells) for b in found)
+        current = plan_mod.current_cells(field_obj, cfg, filt)
+        log(f'Field: {field_obj.name}  |  Filter: {filt}  |  {n_l2} Level 2 '
+            f'file(s), {cells} sky cell(s) with coverage ({len(current)} '
+            f'current), {len(found)} block(s)')
+        todo = []
+        for b in found:
+            done = sum(1 for c in b.cells if c in current)
+            if done == len(b.cells) and not all_blocks:
+                log(f'  {b.name}: {len(b.cells)} cell(s), all current')
+                continue
+            todo.append(b)
+            gone = len(plan_mod.missing_exposures(field_obj, b))
+            log(f'  {b.name}: {len(b.cells)} cell(s) ({done} current), '
+                f'{len(b.inputs)} input(s), {len(b.compared)} exposure(s) '
+                f'needed' + (f', {gone} not processed' if gone else ''))
+        found = todo
+        if not found:
+            log('  Every cell is current: nothing to run.')
+            continue
+        base = f'cfpipe romanwfi {{}} --field {field_obj.name} ' \
+               f'--filters {filt}{extra}'
+        n = max(1, min(int(process_jobs), n_l2 or 1))
+        process = ([f"{base.format('process')} -p {processes}"] if n == 1 else
+                   [f"{base.format('process')} -p {processes} --part {k}/{n}"
+                    for k in range(1, n + 1)])
+        combine = [f"{base.format('combine')} -p {processes} --block "
+                   f"{b.name[len(field_obj.region):]}" for b in found]
+        paths = {}
+        if out:
+            os.makedirs(out, exist_ok=True)
+            for kind, lines in (('process', process), ('combine', combine)):
+                path = os.path.join(
+                    out, f'{field_obj.name}_{filt}_{kind}.jobs')
+                if kind == 'process' and n == 1:
+                    if os.path.exists(path):
+                        os.remove(path)      # an earlier, split plan's
+                    continue
+                paths[kind] = path
+                with open(paths[kind], 'w') as fh:
+                    fh.write('\n'.join(lines) + '\n')
+        log('  The run, in order:')
+        if n == 1:
+            log(f'    1. {process[0]}')
+        else:
+            log(f"    1. the {n} lines of "
+                f"{paths.get('process', 'the process list (--out writes it)')}"
+                f", one per node, at once (they share no exposure)")
+        log(f"    2. {base.format('align')} -p {processes}")
+        log(f"    3. the {len(combine)} lines of "
+            f"{paths.get('combine', 'the combine list (--out writes it)')}, "
+            f"at once or in any order (one block each)")
+        log('  The download must be complete before step 1, and each step '
+            'done before the next.')
+        if align_enabled(field_obj, cfg):
+            log(f'  Step 2 needs the catalog: `cfpipe romanwfi refcat --field '
+                f'{field_obj.name}`, where there is a network connection.')
 
 
 def stage_counts(field_obj, filt):

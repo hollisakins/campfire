@@ -252,9 +252,28 @@ _RUNNERS = {
 }
 
 
-def _process_plan(field, config, filt, status, overwrite, tiles=None):
+def parse_part(part):
+    """``(k, n)`` of a ``k/n`` part (``--part 3/40``: the third of forty),
+    or ``None``."""
+    if not part:
+        return None
+    try:
+        k, n = (int(v) for v in str(part).split('/'))
+    except ValueError:
+        raise ValueError(f"part '{part}': give it as k/n, e.g. 3/40")
+    if not 1 <= k <= n:
+        raise ValueError(f"part '{part}': k runs from 1 to n")
+    return k, n
+
+
+def _process_plan(field, config, filt, status, overwrite, tiles=None,
+                  part=None):
     """``{Level 2 file: [steps]}``: what each exposure of *filt* still needs
-    (``steps/chain.py``). A step runs again when an earlier one does."""
+    (``steps/chain.py``). A step runs again when an earlier one does.
+
+    With *part* ``(k, n)`` only every n-th of the filter's Level 2 files,
+    starting at the k-th: the n parts share no exposure and together hold
+    them all, so n jobs can process a field at once."""
     from campfire_pipeline.nircam.steps.preview import preview_paths
     from campfire_pipeline.roman.steps import detect as _detect
     fp = _detect.fingerprint(_detect.settings(
@@ -262,7 +281,9 @@ def _process_plan(field, config, filt, status, overwrite, tiles=None):
     in_tiles = (set(field.get_exposure_files(filt, tiles=tiles))
                 if tiles else None)
     plan = {}
-    for l2 in field.get_l2_files(filt):
+    for i, l2 in enumerate(field.get_l2_files(filt)):
+        if part is not None and i % part[1] != part[0] - 1:
+            continue
         canon = field.exposure_path(l2)
         exists = os.path.exists(canon)
         if exists and in_tiles is not None and canon not in in_tiles:
@@ -284,7 +305,7 @@ def _process_plan(field, config, filt, status, overwrite, tiles=None):
 
 
 def run_process(field, config, filters=None, n_processes=1, overwrite=False,
-                tiles=None):
+                tiles=None, part=None):
     """Run the process phase across each filter: each exposure in one pass,
     read once and written once (``steps/chain.py``)."""
     from collections import Counter
@@ -302,9 +323,13 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     version = _nircam._resolve_reduction_version(config)
     for filt in filters:
         log(f"--- Process: {filt} ---")
+        part = parse_part(part) if isinstance(part, str) else part
         plan, fp = _process_plan(field, config, filt, status, overwrite,
-                                 tiles=tiles)
+                                 tiles=tiles, part=part)
         n_all = len(field.get_l2_files(filt))
+        if part is not None:
+            n_all = len(range(part[0] - 1, n_all, part[1]))
+            log(f"process: part {part[0]} of {part[1]}: {n_all} exposure(s)")
         if not plan:
             log(f"process: all {n_all} exposure(s) of {filt} are done")
             continue
@@ -352,8 +377,23 @@ def run_align(field, config, filters=None, n_processes=1, overwrite=False,
                     overwrite=overwrite)
 
 
-def run_combine(field, config, filters=None, **kwargs):
-    """NIRCam's combine phase (apply_mask -> outlier -> resample)."""
+def default_tiles(field, filtname, tiles):
+    """The tiles a combine of *filtname* makes when none are named: for a
+    field on a projection region with no tiles of its own, the region's sky
+    cells its Level 2 files cover (``plan.cell_coverage``). Otherwise
+    *tiles* as given (``None`` is the field's own tiles)."""
+    if tiles or not getattr(field, 'region', None) or field.tiles:
+        return tiles
+    from campfire_pipeline.roman import plan
+    cells = list(plan.cell_coverage(field, filtname))
+    log(f"combine[{filtname}]: no tiles named; the {len(cells)} sky cell(s) "
+        f"of {field.region} with coverage")
+    return cells or None
+
+
+def run_combine(field, config, filters=None, tiles=None, **kwargs):
+    """NIRCam's combine phase (apply_mask -> outlier -> resample). A region
+    field's tiles default to its covered sky cells (:func:`default_tiles`)."""
     filters = list(filters) if filters else list(field.filters)
     if not align_enabled(field, config):
         log("combine: align is not enabled for this field; mosaics are on "
@@ -361,8 +401,51 @@ def run_combine(field, config, filters=None, **kwargs):
     else:
         from campfire_pipeline.roman import align
         for filt in filters:
-            align.warn_level2(field, filt, 'combine')
-    _nircam.run_combine(field, config, filters=filters, **kwargs)
+            names = None
+            if getattr(field, '_job', None) is not None:
+                names = {os.path.basename(field.exposure_path(p))
+                         for p in field.get_l2_files(filt)}
+            align.warn_level2(field, filt, 'combine', names=names)
+    for filt in filters:
+        _nircam.run_combine(field, config, filters=[filt],
+                            tiles=default_tiles(field, filt, tiles), **kwargs)
+
+
+def run_block(field, config, filtname, name, **kwargs):
+    """The combine phase of one block of a region field's cells
+    (``roman/plan.py``), safe to run beside other blocks' jobs.
+
+    The block's exposures must be processed and aligned already: a job reads
+    exposures and writes only its own flag files, mosaics and manifests. It
+    stops when one of the exposures it needs is missing (after a scratch
+    purge), because the outlier flags of an exposure depend on every
+    exposure near it.
+    """
+    from campfire_pipeline.roman import plan
+    block = plan.find_block(field, config, filtname, name)
+    missing = plan.missing_exposures(field, block)
+    if missing:
+        shown = ', '.join(os.path.basename(p) for p in missing[:5])
+        raise RuntimeError(
+            f"block {block.name}: {len(missing)} of its {len(block.compared)} "
+            f"exposure(s) are not processed ({shown}"
+            f"{', ...' if len(missing) > 5 else ''}). Run `cfpipe romanwfi "
+            f"process --field {field.name} --filters {filtname}` first.")
+    if align_enabled(field, config):
+        maps = field.tie_maps(filtname)
+        bare = [p for p in block.compared
+                if os.path.basename(field.exposure_path(p)) not in maps]
+        if bare:
+            raise RuntimeError(
+                f"block {block.name}: {len(bare)} of its "
+                f"{len(block.compared)} exposure(s) are not in the field's "
+                f"map table. Run `cfpipe romanwfi align --field "
+                f"{field.name} --filters {filtname}` first.")
+    log(f"=== Block {block.name}: {len(block.cells)} cell(s), "
+        f"{len(block.inputs)} input(s), {len(block.compared)} exposure(s) "
+        f"compared ===")
+    run_combine(field.block_view(block), config, filters=[filtname],
+                tiles=list(block.cells), **kwargs)
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,
@@ -379,9 +462,12 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
     if step_name not in _RUNNERS:
         align_enabled(field, config)
         # the combine steps are NIRCam's
-        return _nircam.run_step(step_name, field, config, filters=filters,
-                                n_processes=n_processes, overwrite=overwrite,
-                                tiles=tiles, epoch=epoch, **checks)
+        for filt in filters:
+            _nircam.run_step(step_name, field, config, filters=[filt],
+                             n_processes=n_processes, overwrite=overwrite,
+                             tiles=default_tiles(field, filt, tiles),
+                             epoch=epoch, **checks)
+        return
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
     # a single step stamps its hash; it does not queue reprocessing (that is

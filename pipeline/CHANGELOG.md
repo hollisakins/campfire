@@ -99,6 +99,31 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
+  lists the field's sky cells with coverage and their blocks from the Level
+  2 index alone (`roman/plan.py`), and with `--out` writes two job lists:
+  `process --part K/N`, which share no exposure, and `combine --block
+  <block>`, one block of cells each. A block job combines on a view of the
+  field that holds the block's exposures alone (its inputs and every
+  exposure the outlier pass compares them with) and keeps its flag files in
+  a directory of its own (`products/romanwfi_work/<field>/<filter>/blocks/
+  <block>/`), so jobs running at once write no file in common. It only
+  reads exposures, and stops when one it needs is not processed or not in
+  the map table. On NEP F158 (49 detectors, 86 cells, 10 blocks) two block
+  jobs run at once gave the same 14 cells as one combine of them: all 56
+  sci/err/wht/srcmask planes and the 12 outlier planes bit-identical.
+  `plan` leaves out blocks whose cells are all current: a cell's manifest
+  records a `plan_token`, a digest of the Level 2 identity, map and mask of
+  each input and of each exposure it is compared with, and of the config,
+  which the plan recomputes without opening an exposure. Combining a
+  region field without `--tiles` makes its covered sky cells.
+- **A Roman sky cell keeps its separate files only** (`_sci`, `_err`,
+  `_wht`, `_srcmask`, `_exp`): the `_i2d.fits` is removed once they are
+  written, and no pre-background copy is made. New key
+  `[<instrument>.resample] keep_i2d`; unset, it and `keep_pre_bkgsub` are
+  true for a field's own tiles (as before, for every instrument) and false
+  for a sky cell. A cell then has no `_bkgsub.png` plot, which is drawn
+  from the copy.
 - **A Roman exposure's detections outlive a scratch purge.** `process`
   also writes them to a small file per exposure under `$CAMPFIRE_ROOT`
   (`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`, about

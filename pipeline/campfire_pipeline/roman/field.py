@@ -154,10 +154,50 @@ class RomanField(Field):
                     f'{self.name}`, which replaces unreadable files.')
         return self._l2_rows
 
+    #: The block a :meth:`block_view` is scoped to (``roman/plan.py``).
+    _job = None
+
+    def block_view(self, block):
+        """A copy of this field scoped to one block of its cells
+        (``plan.Block``), for a combine job that runs beside others.
+
+        The view's exposures are the block's alone: those the outlier pass
+        compares (``block.compared``), and with ``tiles`` its inputs. Its
+        combine work directory is the block's own, so jobs running at once
+        write no file in common: each derives the flags of the exposures it
+        uses, which are the same whichever block asks
+        (``nircam.steps.outlier``). Mosaics and manifests go where the
+        field's go; a cell belongs to one block.
+        """
+        import copy
+        view = copy.copy(self)
+        view._job = block
+        view.__dict__.pop('_l2_memo', None)
+        return view
+
+    def plan_tokens(self, config, filter_name):
+        """For the manifests of a region field's cells: a function giving a
+        tile's plan token (``plan.cell_tokens``), or ``None`` for a tile that
+        has none. Computed on first use, once per run."""
+        if not self.region:
+            return None
+        memo = {}
+
+        def token(tile):
+            if 'tokens' not in memo:
+                from campfire_pipeline.roman import plan
+                memo['tokens'] = plan.cell_tokens(self, config, filter_name)
+            return memo['tokens'].get(tile)
+        return token
+
     def filter_dir(self, filter_name, work=False):
         """The field's own products directory for a filter (mosaics,
-        manifests), or with *work* its combine work directory. Not where its
-        exposures are: they are shared (:meth:`exposure_path`)."""
+        manifests), or with *work* its combine work directory (a block
+        view's: a directory of its own under it). Not where its exposures
+        are: they are shared (:meth:`exposure_path`)."""
+        if work and self._job is not None and not self.scratch_dir:
+            return os.path.join(super().filter_dir(filter_name, work=True),
+                                'blocks', self._job.name)
         if work or self.scratch_dir:
             return super().filter_dir(filter_name, work=work)
         if self.products_dir is None:
@@ -202,7 +242,31 @@ class RomanField(Field):
             return super().get_exposure_path(rootname, filter_name, work=work)
         return self.exposure_path(rootname, filter_name)
 
+    def get_exposure_files(self, filter_name, skip=None, with_step=None,
+                           status=None, work=False, tiles=None, epoch=None):
+        """As the base, but a block view answers *tiles* with the block's
+        inputs (``plan.cell_coverage``: within the resample's margin of a
+        cell), not by the cells' bare outlines."""
+        if self._job is None or not tiles:
+            return super().get_exposure_files(
+                filter_name, skip=skip, with_step=with_step, status=status,
+                work=work, tiles=tiles, epoch=epoch)
+        inputs = {self.exposure_path(p) for p in self._job.inputs}
+        return [f for f in super().get_exposure_files(
+            filter_name, skip=skip, with_step=with_step, status=status,
+            work=work, epoch=epoch) if f in inputs]
+
     def get_l2_files(self, filter_name, skip=None, tiles=None):
+        """The field's Level 2 files of one filter (:meth:`_field_l2_files`);
+        a block view's are the block's: what its inputs are compared with,
+        or with *tiles* its inputs."""
+        if self._job is None:
+            return self._field_l2_files(filter_name, skip=skip, tiles=tiles)
+        keep = set(self._job.inputs if tiles else self._job.compared)
+        return [f for f in self._field_l2_files(filter_name, skip=skip)
+                if f in keep]
+
+    def _field_l2_files(self, filter_name, skip=None, tiles=None):
         """The field's Level 2 files (``*_cal.asdf``) of one filter: on disk
         anywhere under ``raw/romanwfi/``, matching a `files` glob and no
         `skip` glob, science imaging (``WFI_IMAGE``), and touching the
