@@ -14,8 +14,8 @@ vi.mock('@/lib/api-helpers', () => ({ getAccessiblePrograms: async () => ['pub']
 const A = 'spectra/obs1/t1_prism_spec.fits';
 const B = 'spectra/obs1/t2_prism_spec.fits';
 const manifestRows = [
-  { spectra_id: 1, spectrum_id: 't1_prism', target_id: 't1', grating: 'PRISM', fits_path: A, file_hash: 'h1', file_size: 10, signal_to_noise: 5, cfpipe_version: '1' },
-  { spectra_id: 2, spectrum_id: 't2_prism', target_id: 't2', grating: 'PRISM', fits_path: B, file_hash: 'h2', file_size: 20, signal_to_noise: 6, cfpipe_version: '1' },
+  { spectrum_id: 1, spectrum_name: 't1_prism', target_name: 't1', grating: 'PRISM', fits_path: A, file_hash: 'h1', file_size: 10, signal_to_noise: 5, cfpipe_version: '1' },
+  { spectrum_id: 2, spectrum_name: 't2_prism', target_name: 't2', grating: 'PRISM', fits_path: B, file_hash: 'h2', file_size: 20, signal_to_noise: 6, cfpipe_version: '1' },
 ];
 const tables: string[] = [];
 vi.mock('@/lib/supabase/service', () => ({
@@ -58,6 +58,14 @@ describe('GET /api/v1/observations/<obs>/manifest', () => {
     expect(body.spectra.map((s: { download_url: string }) => s.download_url)).toEqual([`https://live.example/${A}`, `https://live.example/${B}`]);
     expect(body.dr).toBeUndefined();
     expect(tables).toContain('targets');
+  });
+
+  it("names each spectrum by the database's keys", async () => {
+    const body = await (await get()).json();
+    expect(body.spectra[0]).toMatchObject({ spectrum_id: 1, spectrum_name: 't1_prism', target_name: 't1' });
+    expect(body.spectra[0]).not.toHaveProperty('spectra_id');
+    expect(body.spectra[0]).not.toHaveProperty('target_id');
+    expect(body.target_count).toBe(2);
   });
 
   it('refuses a `dr` parameter before anything is read', async () => {

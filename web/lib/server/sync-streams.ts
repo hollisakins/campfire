@@ -60,7 +60,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
   objects: {
     rpc: 'get_objects_for_sync',
     rowsField: 'objects',
-    cursorKey: 'object_id',
+    cursorKey: 'object_name',
     args: (r) => ({
       p_program_slugs: r.programSlugs,
       p_user_id: r.userId,
@@ -68,7 +68,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
       p_limit: r.limit,
       p_include_counts: r.includeCounts,
       p_include_unpublished: r.includeUnpublished,
-      p_after_object_id: r.after,
+      p_after_object_name: r.after,
       // Sent only in extras mode, so a normal walk still resolves against an
       // RPC that predates the parameter (the migration and the Vercel deploy
       // land independently on merge).
@@ -78,7 +78,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
   spectra: {
     rpc: 'get_spectra_for_sync',
     rowsField: 'spectra',
-    cursorKey: 'spectrum_id',
+    cursorKey: 'spectrum_name',
     args: (r) => ({
       p_program_slugs: r.programSlugs,
       p_user_id: r.userId,
@@ -86,7 +86,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
       p_limit: r.limit,
       p_include_counts: r.includeCounts,
       p_include_unpublished: r.includeUnpublished,
-      p_after_spectrum_id: r.after,
+      p_after_spectrum_name: r.after,
     }),
   },
   storage: {
@@ -105,7 +105,7 @@ const STREAMS: Record<SyncStreamName, StreamSpec> = {
   photometry: {
     rpc: 'get_photometry_for_sync',
     rowsField: 'photometry_records',
-    cursorKey: 'id',
+    cursorKey: 'match_id',
     args: (r) => ({
       p_program_slugs: r.programSlugs,
       p_updated_since: r.updatedSince,

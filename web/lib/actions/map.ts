@@ -3,7 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
-import { paginateRpc, paginateRpcKeyset, paginateQuery } from '@/lib/supabase/paginate';
+import { paginateRpc, paginateRpcKeyset } from '@/lib/supabase/paginate';
 import type { WCSParams } from '@/lib/utils/wcs';
 import type { FilterOptions } from './filter-params';
 import { normalizeFilters } from '@/lib/catalog-query/legacy';
@@ -35,19 +35,8 @@ export interface MapLayer {
   created_at: string;
 }
 
-export interface MapMarker {
-  target_id: string;
-  ra: number;
-  dec: number;
-  redshift: number | null;
-  redshift_quality: number;
-  field: string;
-  program_slug: string;
-  observation: string | null;
-}
-
 export interface MapObjectMarker {
-  object_id: string;
+  object_name: string;
   ra: number;
   dec: number;
   redshift: number | null;
@@ -56,7 +45,7 @@ export interface MapObjectMarker {
   n_targets: number;
   n_spectra: number;
   programs: string[];
-  member_target_ids: string[];
+  member_target_names: string[];
 }
 
 export interface MapLayersResult {
@@ -79,11 +68,6 @@ export interface FitsglDataset {
   is_default: boolean;
 }
 
-export interface MapMarkersResult {
-  markers: MapMarker[];
-  error?: string;
-}
-
 export interface MapObjectMarkersResult {
   markers: MapObjectMarker[];
   error?: string;
@@ -98,27 +82,14 @@ export interface SkyBbox {
   decMax: number;
 }
 
-export interface SlitRegion {
-  center_ra: number;
-  center_dec: number;
-  position_angle: number;
-  object_id: string;
-  observation: string;
-  shutter_idx: number;
-}
-
-export interface SlitRegionsResult {
-  slits: SlitRegion[];
-  error?: string;
-}
-
 export interface Shutter {
-  /** Keyset cursor for get_field_shutters. */
-  id: number;
-  object_id: string;
+  /** shutters.shutter_id; the keyset cursor for get_field_shutters. */
+  shutter_id: number;
+  /** The name of the target the shutter observed (shutters.target_name). */
+  target_name: string;
   source_id: number;
-  center_ra: number;
-  center_dec: number;
+  ra: number;
+  dec: number;
   position_angle: number;
   shutter_idx: number;
   dither_id: number;
@@ -195,37 +166,13 @@ export async function getFitsglDatasets(field?: string): Promise<FitsglDataset[]
 }
 
 /**
- * Fetch all targets for a field, paginating to get past Supabase row limits.
- */
-export async function getFieldMarkers(
-  field: string
-): Promise<MapMarkersResult> {
-  const supabase = await createClient();
-
-  const { data, error } = await paginateQuery(
-    () => supabase
-      .from('targets')
-      .select('target_id, ra, dec, redshift, redshift_quality, field, program_slug, observation')
-      .eq('field', field)
-      .order('target_id'),
-    1000,
-  ) as { data: MapMarker[]; error: Error | null };
-
-  if (error) {
-    return { markers: data, error: error.message };
-  }
-
-  return { markers: data };
-}
-
-/**
- * Fetch all objects for a field with member target IDs (for slit filter bridge).
+ * Fetch all objects for a field with member target names (for slit filter bridge).
  *
  * Uses get_field_object_markers RPC, paged at 5000 rows (PostgREST's
  * configured max_rows cap — see supabase/config.toml). Replaces the old
  * paginated PostgREST select that fired N×1000-row pages and embedded
  * targets(target_id), which made COSMOS take ~2-3 minutes. The RPC
- * aggregates member_target_ids server-side and returns inspection-driven
+ * aggregates member_target_names server-side and returns inspection-driven
  * `redshift` / `redshift_quality` (not the legacy deploy-time `best_*`
  * columns, which never reflected user inspections).
  */
@@ -234,11 +181,11 @@ export async function getFieldObjectMarkers(
 ): Promise<MapObjectMarkersResult> {
   const supabase = await createClient();
 
-  // Keyset (perf T1-6 / #502): the RPC pages inside the query on object_id,
+  // Keyset (perf T1-6 / #502): the RPC pages inside the query on object_name,
   // so each page is one bounded scan instead of a re-run of the whole field.
   const { data, error } = await paginateRpcKeyset<MapObjectMarker>(
     supabase, 'get_field_object_markers', { p_field: field },
-    { cursorParam: 'p_cursor', getCursor: (row) => row.object_id },
+    { cursorParam: 'p_cursor', getCursor: (row) => row.object_name },
   );
 
   if (error) {
@@ -249,7 +196,7 @@ export async function getFieldObjectMarkers(
 }
 
 /**
- * Fetch object IDs matching the given filters (for map marker filtering).
+ * Fetch the names of the objects matching the given filters (for map marker filtering).
  * Object-level counterpart of getFilteredTargetIds.
  */
 export async function getFilteredObjectIds(
@@ -276,7 +223,7 @@ export async function getFilteredObjectIds(
     const selection = await resolveSelection(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
     if (selection.error) return { objectIds: [], error: selection.error };
 
-    const { data: allRows, error: rpcError } = await paginateRpc<{ object_id: string }>(
+    const { data: allRows, error: rpcError } = await paginateRpc<{ object_name: string }>(
       supabase, 'get_filtered_object_ids', { ...selection.params, p_object_ids: selection.ids },
     );
 
@@ -285,45 +232,11 @@ export async function getFilteredObjectIds(
       return { objectIds: [], error: rpcError.message };
     }
 
-    return { objectIds: allRows.map(row => row.object_id) };
+    return { objectIds: allRows.map(row => row.object_name) };
   } catch (err) {
     console.error('Unexpected error fetching filtered object IDs:', err);
     return { objectIds: [], error: 'An unexpected error occurred' };
   }
-}
-
-/**
- * Fetch all slit regions for a field, paginating to get past Supabase row limits.
- */
-export async function getFieldSlits(
-  field: string,
-  bbox?: SkyBbox | null,
-): Promise<SlitRegionsResult> {
-  const supabase = await createClient();
-
-  // Same optional RA/Dec box as getFieldShutters, so the legacy fallback
-  // stays viewport-scoped too (#502).
-  const { data, error } = await paginateQuery<SlitRegion>(
-    () => {
-      let q = supabase
-        .from('slit_regions')
-        .select('center_ra, center_dec, position_angle, object_id, observation, shutter_idx')
-        .eq('field', field);
-      if (bbox) {
-        q = q
-          .gte('center_ra', bbox.raMin).lte('center_ra', bbox.raMax)
-          .gte('center_dec', bbox.decMin).lte('center_dec', bbox.decMax);
-      }
-      return q.order('object_id');
-    },
-    1000,
-  );
-
-  if (error) {
-    return { slits: data, error: error.message };
-  }
-
-  return { slits: data };
 }
 
 /**
@@ -345,7 +258,7 @@ export async function getFieldShutters(
       p_dec_min: bbox?.decMin ?? null,
       p_dec_max: bbox?.decMax ?? null,
     },
-    { cursorParam: 'p_cursor', getCursor: (row) => row.id },
+    { cursorParam: 'p_cursor', getCursor: (row) => row.shutter_id },
   );
 
   if (error) {

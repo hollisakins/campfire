@@ -374,7 +374,7 @@ export async function generateMultipleDownloadUrls(
 }
 
 /**
- * Extract observation name from target_id
+ * Extract observation name from a target name
  * Pattern: {observation}_{number} -> {observation}
  * Example: ember_uds_p4_1018 -> ember_uds_p4
  * @param targetId - Full target ID
@@ -391,13 +391,13 @@ export function extractObservationName(targetId: string): string {
     return parts.slice(0, -1).join('_');
   }
 
-  // If not a number pattern, return the full target_id as observation name
+  // If not a number pattern, return the full target name as observation name
   return targetId;
 }
 
 /**
  * Generate RGB image path in R2 for an object
- * Pattern: rgb/{observation}/{object_id}_rgb.png
+ * Pattern: rgb/{observation}/{object_name}_rgb.png
  * Example: rgb/ember_uds_p4/ember_uds_p4_1018_rgb.png
  * @param targetId - Full target ID
  * @returns R2 path to RGB image
@@ -423,7 +423,7 @@ export async function generateRGBImageUrl(
 
 /**
  * Generate SED plot path in R2 for an object
- * Pattern: sed/{observation}/{object_id}_sed.pdf
+ * Pattern: sed/{observation}/{object_name}_sed.pdf
  * Example: sed/ember_uds_p4/ember_uds_p4_1018_sed.pdf
  * @param targetId - Full target ID
  * @returns R2 path to SED plot PDF

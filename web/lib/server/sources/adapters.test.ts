@@ -38,7 +38,7 @@ import { QueryRejection, type Row } from './reader';
 
 const GOLDEN = path.resolve(__dirname, '../../../../python/tests/data/golden/spectroscopy');
 
-const list = { filters: DEFAULT_FILTERS, page: 1, pageSize: 50, sortColumn: 'object_id' as const, sortDirection: 'asc' as const, includeCount: true };
+const list = { filters: DEFAULT_FILTERS, page: 1, pageSize: 50, sortColumn: 'object_name' as const, sortDirection: 'asc' as const, includeCount: true };
 
 describe('a spectroscopy/1 release (the golden release)', () => {
   const tables = goldenTables(GOLDEN);
@@ -51,21 +51,21 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     const r = await make().list({ ...list, viewMode: 'objects' });
     expect(r.error).toBeUndefined();
     expect(r.total).toBe(tables.objects.length);
-    expect(r.spectra.map((o) => o.target_id).sort()).toEqual(tables.objects.map((o) => o.object_name).sort());
+    expect(r.spectra.map((o) => o.target_name).sort()).toEqual(tables.objects.map((o) => o.object_name).sort());
     const first = r.spectra[0];
-    const row = tables.objects.find((o) => o.object_name === first.target_id) as Row;
-    expect(first.id).toBe(row.object_id);
+    const row = tables.objects.find((o) => o.object_name === first.target_name) as Row;
+    expect(first.target_id).toBe(row.object_id);
     expect(first.programs).toEqual(row.programs);
     expect(first.n_spectra).toBe(row.n_spectra);
   });
 
   it('lists spectra one per row, positioned by their object, named by their FITS in the release', async () => {
-    const r = await make().list({ ...list, viewMode: 'spectra', sortColumn: 'spectrum_id' });
+    const r = await make().list({ ...list, viewMode: 'spectra', sortColumn: 'spectrum_name' });
     expect(r.total).toBe(tables.spectra.length);
     for (const row of r.spectra) {
-      const s = tables.spectra.find((x) => x.spectrum_id === row.id) as Row;
+      const s = tables.spectra.find((x) => x.spectrum_id === row.target_id) as Row;
       const o = tables.objects.find((x) => x.object_id === s.object_id) as Row;
-      expect(row.parent_object_id).toBe(o.object_name);
+      expect(row.parent_object_name).toBe(o.object_name);
       expect(row.ra).toBe(o.ra);
       expect(row.spectra).toHaveLength(1);
       expect(row.spectra[0].fits_path).toBe(`nirspec/${s.observation}/${s.spectrum_name}_spec.fits`);
@@ -80,7 +80,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(page2.totalPages).toBe(Math.ceil(tables.objects.length / 3));
     const name = String(tables.objects[0].object_name);
     const found = await a.list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, search: name.slice(0, 12) } });
-    expect(found.spectra.map((o) => o.target_id)).toContain(name);
+    expect(found.spectra.map((o) => o.target_name)).toContain(name);
   });
 
   it('answers a filter the release cannot evaluate with a sentence, not rows', async () => {
@@ -97,16 +97,16 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(payload).not.toBeNull();
     const { object, sidecars, plottable, downloadable, downloads, photometry } = payload!;
     const members = tables.spectra.filter((s) => s.object_id === o.object_id);
-    expect(object.object_id).toBe(o.object_name);
+    expect(object.object_name).toBe(o.object_name);
     expect(object.n_spectra).toBe(members.length);
-    expect(object.member_targets.flatMap((m) => m.spectra).map((s) => s.id).sort()).toEqual(members.map((s) => s.spectrum_id).sort());
-    expect(new Set(object.member_targets.map((m) => m.target_id))).toEqual(new Set(members.map((s) => s.target_name)));
+    expect(object.member_targets.flatMap((m) => m.spectra).map((s) => s.spectrum_id).sort()).toEqual(members.map((s) => s.spectrum_id).sort());
+    expect(new Set(object.member_targets.map((m) => m.target_name))).toEqual(new Set(members.map((s) => s.target_name)));
     for (const s of object.member_targets.flatMap((m) => m.spectra)) {
       const u = sidecars[s.fits_path];
       // the front is off: nothing is addressed, every read goes through the source's routes
       expect(u.front).toBe(false);
       expect([u.spectrum, u.spectrum_1d, u.zfit, u.lines]).toEqual([null, null, null, null]);
-      expect(u.has_spectrum).toBe(tables.files.some((f) => f.spectrum_name === s.spectrum_id && f.product_type === 'spectrum_json'));
+      expect(u.has_spectrum).toBe(tables.files.some((f) => f.spectrum_name === s.spectrum_name && f.product_type === 'spectrum_json'));
     }
     expect(plottable.length).toBeGreaterThan(0);
     expect(downloadable).toEqual(Object.keys(downloads));
@@ -156,7 +156,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     const fit = tables.line_fits[0];
     const { fits } = await make().lines([Number(fit.spectrum_id)]);
     expect(fits).toHaveLength(1);
-    expect(fits[0].target_id).toBe(fit.target_name);
+    expect(fits[0].target_name).toBe(fit.target_name);
     expect(Object.keys(fits[0].lines).sort()).toEqual(
       tables.lines.filter((l) => l.spectrum_id === fit.spectrum_id).map((l) => String(l.line)).sort(),
     );
@@ -168,10 +168,10 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
   // already removed the proprietary target and spectrum for this viewer; the
   // object row still carries the aggregates of both.
   const tables = {
-    objects: [{ id: 1, object_id: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 2, n_spectra: 3, programs: ['open', 'secret'], gratings: ['G395M', 'PRISM'], max_snr: 90, has_photometry: false, version: 2 }],
-    targets: [{ id: 10, target_id: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, redshift_auto: 3.0, max_snr: 12, max_exposure_time: 1000 }],
-    spectra: [{ id: 100, spectrum_id: 'open_p1_prism_clear_1', target_id: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
-    programs: [{ slug: 'open', program_name: 'Open Survey' }],
+    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 2, n_spectra: 3, programs: ['open', 'secret'], gratings: ['G395M', 'PRISM'], max_snr: 90, has_photometry: false, version: 2 }],
+    targets: [{ target_id: 10, target_name: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, max_snr: 12, max_exposure_time: 1000 }],
+    spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
+    programs: [{ program_slug: 'open', program_name: 'Open Survey' }],
     manifest: [
       { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_spec.fits', product_type: 'nirspec_spec', program_slug: 'open', archive_key: 'archive/aa/spec.fits', content_hash: 'aa', byte_state: 'stamped' },
       { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_spec.json', product_type: 'spectrum_json', program_slug: 'open', archive_key: 'archive/bb/spec.json', content_hash: 'bb', byte_state: 'copied' },
@@ -183,7 +183,7 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
 
   it('recomputes an object\'s counts, programs and gratings from the members the viewer can read', async () => {
     const r = await make().list({ ...list, viewMode: 'objects' });
-    expect(r.spectra[0]).toMatchObject({ target_id: 'J1', n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12 });
+    expect(r.spectra[0]).toMatchObject({ target_name: 'J1', n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12 });
     const payload = await make().object('J1');
     expect(payload!.object).toMatchObject({ n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, redshift: 3.1 });
     expect(payload!.object.member_targets.map((m) => m.program_name)).toEqual(['Open Survey']);
@@ -221,8 +221,8 @@ describe('the program and observation pages, from a source summary', () => {
 
   it('names a program from the release when it carries the name, else by its slug', () => {
     const programs = programsOf(summary);
-    expect(programs[0]).toMatchObject({ slug: 'glass', program_name: 'GLASS', pi_name: 'T. Treu', jwst_pids: [1324], is_public: true });
-    expect(programs[1]).toMatchObject({ slug: 'bare', program_name: null, pi_name: null, jwst_pids: [] });
+    expect(programs[0]).toMatchObject({ program_slug: 'glass', program_name: 'GLASS', pi_name: 'T. Treu', jwst_pids: [1324], is_public: true });
+    expect(programs[1]).toMatchObject({ program_slug: 'bare', program_name: null, pi_name: null, jwst_pids: [] });
     expect(filterOptionsOf(summary).programs.map((p) => p.program_name)).toEqual(['GLASS', 'bare']);
     expect(filterOptionsOf(summary).fields).toEqual(['a2744', 'uds']);
   });
@@ -266,21 +266,21 @@ describe('the filtered list as CSV', () => {
     const { exportList, listCsv } = await import('./export');
     const tables = goldenTables(GOLDEN);
     const adapter = spectroscopy1(fakeReader('release', tables, { 'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id) }));
-    const out = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'asc', viewMode: 'objects' });
+    const out = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'object_name', sortDirection: 'asc', viewMode: 'objects' });
     if ('error' in out) throw new Error(out.error);
     const lines = out.csv.trim().split('\n');
-    expect(lines[0]).toBe('object_id,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time,photo_z');
+    expect(lines[0]).toBe('object_name,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time,photo_z');
     expect(lines).toHaveLength(tables.objects.length + 1);
     expect(out.rows).toBe(tables.objects.length);
     expect(lines.slice(1).map((l) => l.split(',')[0]).sort()).toEqual(tables.objects.map((o) => String(o.object_name)).sort());
-    const spectra = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'spectrum_id', sortDirection: 'asc', viewMode: 'spectra' });
+    const spectra = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'spectrum_name', sortDirection: 'asc', viewMode: 'spectra' });
     if ('error' in spectra) throw new Error(spectra.error);
-    expect(spectra.csv.split('\n')[0].startsWith('spectrum_id,target_id,object_id,program,')).toBe(true);
+    expect(spectra.csv.split('\n')[0].startsWith('spectrum_name,target_name,object_name,program,')).toBe(true);
     expect(spectra.rows).toBe(tables.spectra.length);
     // a filter the source cannot evaluate is an error, not an empty file
-    expect(await exportList(adapter, { filters: { ...DEFAULT_FILTERS, list_ids: [1] }, sortColumn: 'object_id', sortDirection: 'asc', viewMode: 'objects' }))
+    expect(await exportList(adapter, { filters: { ...DEFAULT_FILTERS, list_ids: [1] }, sortColumn: 'object_name', sortDirection: 'asc', viewMode: 'objects' }))
       .toEqual({ error: expect.stringMatching(/lists/) });
-    expect(listCsv([{ target_id: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,,');
+    expect(listCsv([{ target_name: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,,');
   });
 });
 
@@ -291,8 +291,8 @@ describe('the slit overlay of a release', () => {
     const adapter = spectroscopy1(fakeReader('release', tables));
     const near = await adapter.shutters(String(target.field), Number(target.ra), Number(target.dec), 5);
     const want = tables.shutters.filter((s) => s.target_name === target.target_name);
-    expect(near.map((s) => s.id).sort()).toEqual(want.map((s) => Number(s.shutter_id)).sort());
-    expect(near[0]).toMatchObject({ object_id: target.target_name, observation: target.observation, center_ra: expect.any(Number), shutter_state: expect.stringMatching(/source|open/) });
+    expect(near.map((s) => s.shutter_id).sort()).toEqual(want.map((s) => Number(s.shutter_id)).sort());
+    expect(near[0]).toMatchObject({ target_name: target.target_name, observation: target.observation, ra: expect.any(Number), shutter_state: expect.stringMatching(/source|open/) });
     // another field at the same position has none
     expect(await adapter.shutters('no-such-field', Number(target.ra), Number(target.dec), 5)).toEqual([]);
   });
@@ -312,9 +312,9 @@ describe('the slit overlay of a release', () => {
 });
 
 describe('the slit overlay of a snapshot', () => {
-  // the snapshot's own table keeps the live column names (center_ra / center_dec)
+  // the snapshot's own table keeps the live column names (ra / dec)
   const shutter = (id: number, ra: number, dec: number, field = 'a2744') => ({
-    id, field, observation: 'obs', object_id: `t${id}`, source_id: id, center_ra: ra, center_dec: dec, position_angle: 35,
+    shutter_id: id, field, observation: 'obs', target_name: `t${id}`, source_id: id, ra, dec, position_angle: 35,
     shutter_idx: 0, dither_id: 0, shutter_state: 'open', aperture_name: 'MSA', aperture_width_arcsec: 0.2, aperture_height_arcsec: 0.46,
   });
   const arcsec = 1 / 3600;
@@ -326,8 +326,8 @@ describe('the slit overlay of a snapshot', () => {
   it('is the shutters frozen with the release near the position: a box, then the distance', async () => {
     const near = await workspace1(fakeReader('snapshot', tables)).shutters('a2744', 3.5, -30.3, 5);
     // 3 is inside the box and outside the radius; 4 is outside the box; 5 is another field's
-    expect(near.map((s) => s.id).sort()).toEqual([1, 2]);
-    expect(near[0]).toMatchObject({ object_id: 't1', center_ra: 3.5, center_dec: -30.3, shutter_state: 'open', aperture_name: 'MSA' });
+    expect(near.map((s) => s.shutter_id).sort()).toEqual([1, 2]);
+    expect(near[0]).toMatchObject({ target_name: 't1', ra: 3.5, dec: -30.3, shutter_state: 'open', aperture_name: 'MSA' });
   });
 
   it('is empty for a snapshot from before the shutters table', async () => {
@@ -342,12 +342,12 @@ describe('previous and next in the filtered list', () => {
     const tables = goldenTables(GOLDEN);
     const names = tables.objects.map((o) => String(o.object_name)).sort();
     const adapter = spectroscopy1(fakeReader('release', tables, { 'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id) }));
-    const mid = await adapter.adjacent(names[1], { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'asc' });
+    const mid = await adapter.adjacent(names[1], { filters: DEFAULT_FILTERS, sortColumn: 'object_name', sortDirection: 'asc' });
     expect(mid).toEqual({ prev: names[0], next: names[2] ?? null, currentIndex: 2, total: names.length });
-    const first = await adapter.adjacent(names[0], { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'desc' });
+    const first = await adapter.adjacent(names[0], { filters: DEFAULT_FILTERS, sortColumn: 'object_name', sortDirection: 'desc' });
     expect(first).toMatchObject({ next: null, currentIndex: names.length });
     // an object the filters leave out has no place in the list
-    expect(await adapter.adjacent('no-such-object', { filters: DEFAULT_FILTERS, sortColumn: 'object_id', sortDirection: 'asc' }))
+    expect(await adapter.adjacent('no-such-object', { filters: DEFAULT_FILTERS, sortColumn: 'object_name', sortDirection: 'asc' }))
       .toEqual({ prev: null, next: null, currentIndex: 0, total: 0 });
   });
 });
@@ -367,12 +367,12 @@ describe('the measurement columns and the bulk files of a release list', () => {
     const photo = tables.photometry[0];
     const band = (Object.keys(photo).find((c) => c.endsWith('_flux') && typeof photo[c] === 'number' && (photo[c] as number) > 0) as string).replace(/_flux$/, '');
     const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, show_lines: [String(line.line)], show_bands: [band] } });
-    const row = r.spectra.find((o) => o.id === spectrum.object_id)!;
+    const row = r.spectra.find((o) => o.target_id === spectrum.object_id)!;
     const best = Math.max(...tables.lines
       .filter((l) => l.line === line.line && tables.spectra.some((s) => s.spectrum_id === l.spectrum_id && s.object_id === spectrum.object_id))
       .map((l) => Number(l.snr)));
     expect(row.line_columns?.[String(line.line)].snr).toBe(best);
-    const withBand = r.spectra.find((o) => o.id === photo.object_id)!;
+    const withBand = r.spectra.find((o) => o.target_id === photo.object_id)!;
     expect(withBand.band_columns?.[band].mag).toBeCloseTo(23.9 - 2.5 * Math.log10(photo[`${band}_flux`] as number), 9);
     // nothing asked for, nothing computed
     const plain = await make().list({ ...list, viewMode: 'objects' });
@@ -380,12 +380,12 @@ describe('the measurement columns and the bulk files of a release list', () => {
   });
 
   it('lists the FITS of the filtered objects, and counts before it lists', async () => {
-    const all = await make().listFits({ filters: DEFAULT_FILTERS, viewMode: 'objects', sortColumn: 'object_id', sortDirection: 'asc' }, 500);
+    const all = await make().listFits({ filters: DEFAULT_FILTERS, viewMode: 'objects', sortColumn: 'object_name', sortDirection: 'asc' }, 500);
     if ('error' in all) throw new Error(all.error);
     expect(all.total).toBe(tables.spectra.length);
     expect(all.files.map((f) => f.path).sort()).toEqual(tables.files.filter((f) => f.product_type === 'nirspec_spec').map((f) => String(f.path)).sort());
     expect(all.files.every((f) => 'url' in f && /\/public\/[0-9a-f]{64}\//.test(f.url))).toBe(true);
-    const tooMany = await make().listFits({ filters: DEFAULT_FILTERS, viewMode: 'spectra', sortColumn: 'spectrum_id', sortDirection: 'asc' }, 2);
+    const tooMany = await make().listFits({ filters: DEFAULT_FILTERS, viewMode: 'spectra', sortColumn: 'spectrum_name', sortDirection: 'asc' }, 2);
     expect(tooMany).toEqual({ files: [], total: 3 });
   });
 });

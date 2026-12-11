@@ -32,17 +32,19 @@ const STORE_REDIRECT_CACHE = 'private, max-age=86400';
 type Kind = 'object' | 'target';
 
 /**
- * GET /api/tile-thumbnail?target_id=<id>&kind=object|target&size=<px>&fov=<arcsec>[&v=<asset version>]
+ * GET /api/tile-thumbnail?object_name=<name>|target_name=<name>&size=<px>&fov=<arcsec>[&v=<asset version>]
  *
  * Thumbnail PNG centered on the object — a clean RGB (or single-band) cutout
  * without shutter overlays. Fields with a deployed FitsGL pyramid render
  * North-up from the FITS tiles (epic #337, Phase 5); others keep the legacy
  * PNG-tile compositing until it is retired per-field.
  *
- * `kind` says which catalog `target_id` names. Object and target ids live in
- * different tables and are not guaranteed disjoint, so probing one then the
- * other can silently render the wrong patch of sky; callers state it. A
- * request without `kind` keeps the historical targets-then-objects probe.
+ * The parameter says which catalog the name is from (objects.object_name or
+ * targets.target_name). Object and target names live in different tables and
+ * are not guaranteed disjoint, so probing one then the other can silently
+ * render the wrong patch of sky; callers state it. The old form
+ * `target_id=<name>&kind=object|target` is still accepted, and a request
+ * without `kind` keeps the historical targets-then-objects probe.
  * `v` is an opaque cache-key token (lib/asset-version.ts) and is not read.
  *
  * Content-addressed store (perf T2-D3, #509): after the access check, a
@@ -72,7 +74,7 @@ async function publicObjectAt(
 ): Promise<boolean> {
   const { data, error } = await supabase
     .from('objects')
-    .select('id')
+    .select('object_id')
     .eq('field', at.field)
     .eq('is_public', true)
     .eq('is_active', true)
@@ -86,14 +88,17 @@ async function publicObjectAt(
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const targetId = params.get('target_id');
+  const objectNameParam = params.get('object_name');
+  const targetNameParam = params.get('target_name');
+  // `target_id` (with `kind`) is the old spelling of the name parameter
+  const targetName = objectNameParam || targetNameParam || params.get('target_id');
 
   // A cutout at a position (`field`, `ra`, `dec`): what a release or
   // snapshot page asks for. It names no catalog row, and only a field's
   // public imagery is rendered this way, so it needs no account once the
   // release pages are public (NEXT_PUBLIC_DR_PAGES); until then, as for any
   // other cutout, the visitor signs in.
-  const at = targetId ? null : positionOf(params);
+  const at = targetName ? null : positionOf(params);
   const identity = await getRequestIdentity();
   if (!identity.user && (!at || drPagesMode() !== 'public')) {
     return new Response(TRANSPARENT_GIF, {
@@ -103,14 +108,14 @@ export async function GET(request: NextRequest) {
   }
   const supabase = at ? createServiceClient() : identity.supabase;
 
-  if (!targetId && !at) {
+  if (!targetName && !at) {
     return new Response(TRANSPARENT_GIF, {
       status: 400,
       headers: { 'Content-Type': 'image/gif' },
     });
   }
 
-  const kindParam = params.get('kind');
+  const kindParam = objectNameParam ? 'object' : targetNameParam ? 'target' : params.get('kind');
   if (kindParam !== null && kindParam !== 'object' && kindParam !== 'target') {
     return new Response(TRANSPARENT_GIF, {
       status: 400,
@@ -128,19 +133,19 @@ export async function GET(request: NextRequest) {
     // Look up coordinates in the table the caller named (legacy: targets, then objects)
     let obj: { ra: number; dec: number; field: string; programs: string[] } | null = at ? { ...at, programs: [] } : null;
 
-    if (!obj && targetId && kind !== 'object') {
+    if (!obj && targetName && kind !== 'object') {
       const { data: target } = await supabase
         .from('targets')
         .select('ra, dec, field, program_slug')
-        .eq('target_id', targetId)
+        .eq('target_name', targetName)
         .maybeSingle();
       if (target) obj = { ra: target.ra, dec: target.dec, field: target.field, programs: [target.program_slug] };
     }
-    if (!obj && targetId && kind !== 'target') {
+    if (!obj && targetName && kind !== 'target') {
       const { data: object } = await supabase
         .from('objects')
         .select('ra, dec, field, programs')
-        .eq('object_id', targetId)
+        .eq('object_name', targetName)
         .maybeSingle();
       if (object) obj = { ra: object.ra, dec: object.dec, field: object.field, programs: object.programs ?? [] };
     }

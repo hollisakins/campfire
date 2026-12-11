@@ -9,7 +9,7 @@ import { formatDistance } from '@/lib/utils/coordinate-parser';
 interface NearbyObjectsPreviewProps {
   ra: number;
   dec: number;
-  /** IAU object_id of the currently-active object — excluded from results. */
+  /** Name of the currently-active object — excluded from results. */
   currentObjectId: string;
   /** Object IDs (IAU names) currently in the inspection queue. */
   queueIds: string[];
@@ -62,12 +62,12 @@ export const NearbyObjectsPreview: React.FC<NearbyObjectsPreviewProps> = ({
       </h3>
       <div className="space-y-0.5">
         {nearbyObjects.map(obj => {
-          const objId = obj.object_id;
+          const objId = obj.object_name;
           const inQueue = queueIdSet.has(objId);
 
           return (
             <button
-              key={obj.id}
+              key={obj.object_id}
               onClick={() => {
                 if (inQueue) {
                   onNavigate(objId);

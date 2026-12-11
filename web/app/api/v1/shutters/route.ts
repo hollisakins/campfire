@@ -9,13 +9,14 @@ import {
 } from '@/lib/utils/shutter-overlay';
 
 /**
- * GET /api/v1/shutters?object_id=<id>&fov=<arcsec>
+ * GET /api/v1/shutters?object_name=<name>&fov=<arcsec>
  *
  * Returns nearby NIRSpec shutter geometry as JSON for client-side rendering.
  * Looks up the object's position and field, then queries for nearby shutters.
  *
  * Query parameters:
- * - object_id (required): Object identifier (IAU name from objects.object_id)
+ * - object_name (required): the object's name (objects.object_name). The old
+ *   parameter name `object_id` is accepted, and always read as the name.
  * - fov (optional, default 5): Search radius in arcseconds, clamped to 1–30
  */
 export async function GET(request: NextRequest) {
@@ -44,11 +45,12 @@ export async function GET(request: NextRequest) {
     }
 
     const params = request.nextUrl.searchParams;
-    const objectId = params.get('object_id');
+    // `object_id` is the parameter's old name (it always took the name).
+    const objectName = params.get('object_name') || params.get('object_id');
 
-    if (!objectId) {
+    if (!objectName) {
       return NextResponse.json(
-        { error: 'Missing required parameter: object_id' },
+        { error: 'Missing required parameter: object_name' },
         { status: 400 }
       );
     }
@@ -69,7 +71,7 @@ export async function GET(request: NextRequest) {
     let objQuery = supabase
       .from('objects')
       .select('ra, dec, field, programs')
-      .eq('object_id', objectId);
+      .eq('object_name', objectName);
     if (!isAdmin) {
       objQuery = objQuery.eq('has_published_spectrum', true);
     }

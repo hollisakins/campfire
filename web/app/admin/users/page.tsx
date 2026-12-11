@@ -390,7 +390,7 @@ export default function AdminUsersPage() {
   const grantAllPrograms = async (user: UserWithAccess) => {
     setSavingUser(user.user_id);
     try {
-      const allProgramSlugs = proprietaryPrograms.map(p => p.slug);
+      const allProgramSlugs = proprietaryPrograms.map(p => p.program_slug);
 
       const response = await fetch(`/api/users/${user.user_id}`, {
         method: 'PATCH',
@@ -415,7 +415,7 @@ export default function AdminUsersPage() {
     setSavingUser(user.user_id);
     try {
       // Keep any public program access, only revoke proprietary
-      const publicAccess = user.program_access.filter(s => !proprietaryPrograms.some(p => p.slug === s));
+      const publicAccess = user.program_access.filter(s => !proprietaryPrograms.some(p => p.program_slug === s));
       const response = await fetch(`/api/users/${user.user_id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -555,11 +555,11 @@ export default function AdminUsersPage() {
               </label>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                 {proprietaryPrograms.map((program) => {
-                  const selected = inviteProgramSlugs.includes(program.slug);
+                  const selected = inviteProgramSlugs.includes(program.program_slug);
                   return (
                     <button
-                      key={program.slug}
-                      onClick={() => toggleInviteProgram(program.slug)}
+                      key={program.program_slug}
+                      onClick={() => toggleInviteProgram(program.program_slug)}
                       className={`
                         flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-left
                         transition-colors
@@ -571,7 +571,7 @@ export default function AdminUsersPage() {
                     >
                       {selected && <Check className="w-4 h-4 flex-shrink-0" />}
                       <span className="truncate">
-                        {program.program_name || program.slug}
+                        {program.program_name || program.program_slug}
                       </span>
                     </button>
                   );
@@ -579,7 +579,7 @@ export default function AdminUsersPage() {
               </div>
               <div className="flex gap-2 mt-2">
                 <button
-                  onClick={() => setInviteProgramSlugs(proprietaryPrograms.map(p => p.slug))}
+                  onClick={() => setInviteProgramSlugs(proprietaryPrograms.map(p => p.program_slug))}
                   className="text-xs text-primary hover:underline"
                 >
                   Select All
@@ -803,11 +803,11 @@ export default function AdminUsersPage() {
               </label>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                 {proprietaryPrograms.map((program) => {
-                  const selected = groupProgramSlugs.includes(program.slug);
+                  const selected = groupProgramSlugs.includes(program.program_slug);
                   return (
                     <button
-                      key={program.slug}
-                      onClick={() => toggleGroupProgram(program.slug)}
+                      key={program.program_slug}
+                      onClick={() => toggleGroupProgram(program.program_slug)}
                       className={`
                         flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-left
                         transition-colors
@@ -819,7 +819,7 @@ export default function AdminUsersPage() {
                     >
                       {selected && <Check className="w-4 h-4 flex-shrink-0" />}
                       <span className="truncate">
-                        {program.program_name || program.slug}
+                        {program.program_name || program.program_slug}
                       </span>
                     </button>
                   );
@@ -827,7 +827,7 @@ export default function AdminUsersPage() {
               </div>
               <div className="flex gap-2 mt-2">
                 <button
-                  onClick={() => setGroupProgramSlugs(proprietaryPrograms.map(p => p.slug))}
+                  onClick={() => setGroupProgramSlugs(proprietaryPrograms.map(p => p.program_slug))}
                   className="text-xs text-primary hover:underline"
                 >
                   Select All
@@ -1073,7 +1073,7 @@ export default function AdminUsersPage() {
                         )}
                         className="flex items-center gap-2 text-sm text-primary hover:underline"
                       >
-                        {user.program_access.filter(s => proprietaryPrograms.some(p => p.slug === s)).length} of {proprietaryPrograms.length} proprietary
+                        {user.program_access.filter(s => proprietaryPrograms.some(p => p.program_slug === s)).length} of {proprietaryPrograms.length} proprietary
                         {expandedUser === user.user_id ? (
                           <ChevronUp className="w-4 h-4" />
                         ) : (
@@ -1185,11 +1185,11 @@ export default function AdminUsersPage() {
                           ) : (
                             <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                               {proprietaryPrograms.map((program) => {
-                                const hasAccess = user.program_access.includes(program.slug);
+                                const hasAccess = user.program_access.includes(program.program_slug);
                                 return (
                                   <button
-                                    key={program.slug}
-                                    onClick={() => updateProgramAccess(user, program.slug, !hasAccess)}
+                                    key={program.program_slug}
+                                    onClick={() => updateProgramAccess(user, program.program_slug, !hasAccess)}
                                     disabled={savingUser === user.user_id}
                                     className={`
                                       flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-left
@@ -1202,7 +1202,7 @@ export default function AdminUsersPage() {
                                   >
                                     {hasAccess && <Check className="w-4 h-4 flex-shrink-0" />}
                                     <span className="truncate">
-                                      {program.program_name || program.slug}
+                                      {program.program_name || program.program_slug}
                                     </span>
                                   </button>
                                 );

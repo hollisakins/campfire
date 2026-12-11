@@ -150,7 +150,7 @@ export interface CodeRedemption {
 }
 
 export interface Program {
-  slug: string;
+  program_slug: string;
   program_name: string | null;
   pi_name: string | null;
   description: string | null;
@@ -188,16 +188,21 @@ export interface AccountRequest {
 // Spectra-mode rows: redshift / redshift_quality / last_inspected_* fields
 // are pulled from the parent object by the spectra RPC and surfaced here so
 // the table renderer can type them as `DbTarget`.
+//
+// `target_id` is the row's integer key: the target's (targets.target_id) for
+// the live spectra RPC, the spectrum's for a release or snapshot in spectra
+// mode. In objects mode the table reuses this shape for an object row:
+// `target_id` then holds the object's key and `target_name` the object's name.
 export interface DbTarget {
-  id: number;
-  target_id: string;
+  target_id: number;
+  target_name: string;
   program_slug: string;
   field: string;
   observation: string;
   ra: number;
   dec: number;
   redshift: number | null;           // From parent object
-  redshift_auto: number | null;      // From spectra (per-grating) or transitional target value
+  redshift_auto: number | null;      // The object's (objects mode) or the spectrum's (spectra mode)
   redshift_inspected: number | null; // From parent object
   redshift_quality: number;          // From parent object
   last_inspected_at: string | null;  // From parent object
@@ -208,10 +213,11 @@ export interface DbTarget {
 }
 
 export interface Spectrum {
-  id: number;
-  /** Stable filename-derived identifier (basename of fits_path with `_spec.fits` stripped). */
-  spectrum_id: string;
-  target_id: string;  // FK to targets.target_id (text)
+  /** spectra.spectrum_id, the integer key. */
+  spectrum_id: number;
+  /** Stable filename-derived name (basename of fits_path with `_spec.fits` stripped). */
+  spectrum_name: string;
+  target_name: string;  // FK to targets.target_name
   grating: string;
   /** NIRSpec filter paired with the grating (#683); null until backfilled. */
   filter?: string | null;
@@ -301,8 +307,8 @@ export interface ObjectListOverview extends ObjectList {
 
 export interface ObjectListMemberWithObject extends ObjectListMember {
   object: {
-    id: number;
-    object_id: string;
+    object_id: number;
+    object_name: string;
     field: string;
     ra: number;
     dec: number;
@@ -340,7 +346,7 @@ export interface FlagDefinition {
 // A row of `mosaics` (the mosaic index of every imaging instrument; the type
 // keeps its name from when the table was NIRCam's alone).
 export interface NircamImage {
-  id?: number;
+  mosaic_id?: number;
   /** Imaging instrument token (lib/imaging-instruments.ts). */
   instrument?: string;
   field: string;
@@ -643,7 +649,8 @@ export interface SpectrumTarget extends DbTarget {
   band_columns?: Record<string, { mag: number | null; snr: number | null }> | null;
   num_gratings?: number;
   comments?: CommentWithUser[];
-  parent_object_id?: string;
+  /** The parent object's name (spectra mode). */
+  parent_object_name?: string;
   // Objects mode fields (populated when viewing objects)
   n_targets?: number;
   n_spectra?: number;
@@ -651,40 +658,27 @@ export interface SpectrumTarget extends DbTarget {
   gratings?: string[];
   photo_z?: number | null;
   has_photometry?: boolean;
-  member_targets?: { target_id: string; program_slug: string; observation: string; redshift_auto: number | null }[];
+  member_targets?: { target_name: string; program_slug: string; observation: string }[];
   lists?: { id: number; name: string; slug: string; icon: string | null; color: string | null }[];
-  // Staleness fields surfaced in objects mode only.
-  staleness_reason?: 'new_target' | 'reprocessed' | 'membership_changed' | 'migration_conflict' | null;
   last_data_change_at?: string | null;
   /** P3: the server-maintained badge flag. */
   needs_review?: boolean;
-  // Legacy shim — DQ flags now live per-spectrum (spectra[i].dq_flags);
-  // a few UI surfaces still read a per-target summary.
-  dq_flags?: number;
 }
 
 // Member targets are stateless provenance — inspection state lives on the
-// parent object. The optional inspection fields are legacy shims for UI
-// surfaces still reading per-target columns.
+// parent object.
 export interface ObjectMemberTarget {
-  id: number;
-  target_id: string;
+  /** targets.target_id, the integer key. */
+  target_id: number;
+  target_name: string;
   program_slug: string;
   program_name: string;
   observation: string;
   ra: number;
   dec: number;
-  redshift_auto: number | null;
   max_snr: number | null;
   max_exposure_time: number | null;
   spectra: Spectrum[];
-  // Legacy shims reflecting deprecated targets.* columns — not authoritative.
-  redshift?: number | null;
-  redshift_inspected?: number | null;
-  redshift_quality?: number;
-  dq_flags?: number;
-  last_inspected_at?: string | null;
-  last_inspected_by?: string | null;
 }
 
 // Photometry band measurement
@@ -712,8 +706,9 @@ export interface ObjectPhotometry {
 }
 
 export interface ObjectDetail {
-  id: number;
-  object_id: string;
+  /** objects.object_id, the integer key. */
+  object_id: number;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
@@ -736,10 +731,9 @@ export interface ObjectDetail {
   last_inspected_at: string | null;
   last_inspected_by: string | null;
   last_data_change_at: string | null;
-  staleness_reason: 'new_target' | 'reprocessed' | 'membership_changed' | 'migration_conflict' | null;
   /** P3: true iff a quality 1-3 object's published
    *  member spectra differ from the set the inspector saw at sign-off. Maintained
-   *  by the database; the old staleness_reason columns are no longer written. */
+   *  by the database. */
   needs_review: boolean;
   version: number;
   is_active: boolean;

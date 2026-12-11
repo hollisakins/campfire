@@ -47,7 +47,7 @@ function fakeClient() {
           }
           const allowed = rowsFor(table, state.keys);
           return resolve({
-            data: allowed.map((k) => ({ [state.column]: k, target_id: 't' })),
+            data: allowed.map((k) => ({ [state.column]: k, target_name: 't' })),
             error: null,
           });
         },

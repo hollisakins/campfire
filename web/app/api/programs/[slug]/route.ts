@@ -45,7 +45,7 @@ export async function PATCH(
     const { data: updatedProgram, error } = await supabase
       .from('programs')
       .update(updates)
-      .eq('slug', slug)
+      .eq('program_slug', slug)
       .select()
       .single();
 

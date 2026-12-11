@@ -57,7 +57,7 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
   return (
     <div
       className="group grid grid-cols-[auto,1fr,auto,auto] gap-4 px-4 py-3 border-b border-border hover:bg-card-hover dark:hover:bg-card-hover/40 cursor-pointer transition-colors"
-      onClick={() => router.push(links.program(program.slug))}
+      onClick={() => router.push(links.program(program.program_slug))}
     >
       {/* Identity column */}
       <div className="flex items-start gap-3 min-w-0">
@@ -66,10 +66,10 @@ export const ProgramRow: React.FC<ProgramRowProps> = ({ program }) => {
         </div>
         <div className="min-w-0">
           <div className="font-semibold text-text-primary truncate">
-            {program.program_name || program.slug}
+            {program.program_name || program.program_slug}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-xs text-text-secondary">
-            <span className="font-mono">{program.slug}</span>
+            <span className="font-mono">{program.program_slug}</span>
             {program.pi_name && (
               <span className="inline-flex items-center gap-1">
                 <Users className="w-3 h-3" />

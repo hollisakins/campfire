@@ -11,7 +11,7 @@ import type { TreeNode } from '@/lib/catalog-query/tree';
 export type FilterMode = 'any' | 'all' | 'none';
 
 // Search scope type for the search bar
-export type SearchScope = 'target_id' | 'my_comments' | 'all_comments';
+export type SearchScope = 'target_name' | 'my_comments' | 'all_comments';
 
 /**
  * Canonical filter options type used across the entire app.
@@ -102,7 +102,7 @@ export const DEFAULT_FILTERS: FilterOptions = {
   needs_review: null,
   has_photometry: null,
   search: '',
-  search_scope: 'target_id',
+  search_scope: 'target_name',
   gratings_mode: 'any',
   dq_flags_mode: 'any',
   list_ids_mode: 'any',

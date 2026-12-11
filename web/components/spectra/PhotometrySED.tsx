@@ -71,7 +71,7 @@ export const PhotometrySED: React.FC<PhotometrySEDProps> = ({
     queryKey: ['photometry-pz', objectId, ownPz ? source.key : 'live'],
     queryFn: ({ signal }) =>
       fetchJson<PzSidecarData>(
-        ownPz ? sourceUrl(source, `/api/photometry-pz?object_id=${encodeURIComponent(objectId)}`) : `/api/photometry-pz?object_id=${encodeURIComponent(objectId)}`,
+        ownPz ? sourceUrl(source, `/api/photometry-pz?object_name=${encodeURIComponent(objectId)}`) : `/api/photometry-pz?object_name=${encodeURIComponent(objectId)}`,
         { signal },
       ),
     // the P(z) sidecar is a live file; the archived copy comes in P6c-2

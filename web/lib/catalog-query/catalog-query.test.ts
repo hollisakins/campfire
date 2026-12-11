@@ -140,16 +140,16 @@ describe('free conditions', () => {
 
   it('is the state: the URL carries the tree, older links read as nodes', () => {
     const filters = { ...DEFAULT_FILTERS, conditions: [{ col: 'redshift', op: 'gte', v: 5 } as TreeNode, either] };
-    const params = filtersToURLParams(filters, 1, 50, 'object_id', 'asc', 'objects');
+    const params = filtersToURLParams(filters, 1, 50, 'object_name', 'asc', 'objects');
     expect(params.has('z_min')).toBe(false);
     expect(JSON.parse(params.get('q')!)).toEqual({ and: filters.conditions });
     // the columns follow the rows the tree is sure of: `either` is an OR, so neither of its rows is one
     expect(parseFiltersFromURL(params)).toEqual(filters);
-    const one = filtersToURLParams({ ...DEFAULT_FILTERS, conditions: [either] }, 1, 50, 'object_id', 'asc', 'objects');
+    const one = filtersToURLParams({ ...DEFAULT_FILTERS, conditions: [either] }, 1, 50, 'object_name', 'asc', 'objects');
     expect(JSON.parse(one.get('q')!)).toEqual(either);
     expect(encodeConditions([])).toBeNull();
     // a pill a caller still carries in its legacy slot is folded into the tree
-    const folded = filtersToURLParams({ ...DEFAULT_FILTERS, fields: ['cosmos'], conditions: [line] }, 1, 50, 'object_id', 'asc', 'objects');
+    const folded = filtersToURLParams({ ...DEFAULT_FILTERS, fields: ['cosmos'], conditions: [line] }, 1, 50, 'object_name', 'asc', 'objects');
     expect(JSON.parse(folded.get('q')!)).toEqual({ and: [{ col: 'field', op: 'in', v: ['cosmos'] }, line] });
     // an older link: its parameters lead, then its q
     const old = parseFiltersFromURL(new URLSearchParams({ programs: 'jades,ceers', z_min: '4', quality: '3,4', q: JSON.stringify(line) }));
@@ -242,7 +242,7 @@ describe('free conditions', () => {
     expect(distanceReferenceOf(DEFAULT_FILTERS, 'objects')).toBeNull();
     // the columns follow the rows the tree is sure of: every one (#660), from any link
     const rows = { ...DEFAULT_FILTERS, conditions: [...legacyNodes({ band: 'f444w', band_mag_max: 27 }, 'objects'), line, either] };
-    const params = filtersToURLParams(rows, 1, 50, 'object_id', 'asc', 'objects');
+    const params = filtersToURLParams(rows, 1, 50, 'object_name', 'asc', 'objects');
     expect(params.has('col_line')).toBe(false);
     expect(parseFiltersFromURL(params).show_bands).toEqual(['f444w']);
     // the line inside `either` (an OR) is not a column

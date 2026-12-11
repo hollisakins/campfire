@@ -11,7 +11,7 @@ export interface ShutterRegionResult {
 }
 
 export async function generateShutterRegion(
-  objectId: string,
+  objectName: string,
   fovArcsec: number = 5,
 ): Promise<ShutterRegionResult> {
   const supabase = await createClient();
@@ -21,7 +21,7 @@ export async function generateShutterRegion(
   const { data: obj, error: objErr } = await supabase
     .from('objects')
     .select('ra, dec, field')
-    .eq('object_id', objectId)
+    .eq('object_name', objectName)
     .single();
 
   if (objErr || !obj) {
@@ -41,7 +41,7 @@ export async function generateShutterRegion(
 
   const shutters = (data ?? []) as ShutterRow[];
 
-  const text = formatDs9Region(shutters, objectId);
-  const filename = `${objectId}_shutters.reg`;
+  const text = formatDs9Region(shutters, objectName);
+  const filename = `${objectName}_shutters.reg`;
   return { text, filename };
 }

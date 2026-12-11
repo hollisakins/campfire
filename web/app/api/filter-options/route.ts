@@ -49,7 +49,7 @@ export async function GET() {
     // Filter to the accessible set. The old form (is_public OR explicit
     // grant) was wrong for link accounts, whose scoped program is neither.
     const accessible = new Set(access.accessibleSlugs);
-    const accessiblePrograms = (allPrograms || []).filter((p) => accessible.has(p.slug));
+    const accessiblePrograms = (allPrograms || []).filter((p) => accessible.has(p.program_slug));
     if (accessiblePrograms.length === 0) {
       return Response.json(EMPTY, { headers: NO_STORE });
     }
@@ -81,7 +81,7 @@ export async function GET() {
     }
     const programs: Program[] = accessiblePrograms.map((p) => ({
       ...p,
-      jwst_pids: pidsBySlug[p.slug]?.sort((a, b) => a - b) || [],
+      jwst_pids: pidsBySlug[p.program_slug]?.sort((a, b) => a - b) || [],
     })) as Program[];
 
     if (filterError) {

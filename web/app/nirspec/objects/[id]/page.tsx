@@ -139,7 +139,7 @@ export default async function ObjectDetailPage({ params, searchParams }: ObjectD
   // Photometry is not awaited: the promise crosses to the client tree and
   // settles behind a Suspense boundary in UnifiedObjectPage. It never
   // rejects (loadObjectPhotometry answers null on any failure).
-  const photometry = object.has_photometry ? loadObjectPhotometry(object.id) : Promise.resolve(null);
+  const photometry = object.has_photometry ? loadObjectPhotometry(object.object_id) : Promise.resolve(null);
 
   // Sidecar urls for every member spectrum: one registry resolution here,
   // seeded into the client cache below, so no /api/spectrum/sidecars round
@@ -166,7 +166,7 @@ export default async function ObjectDetailPage({ params, searchParams }: ObjectD
         items={[
           { label: 'CAMPFIRE', href: '/' },
           { label: 'Objects', href: backHref },
-          { label: object.object_id },
+          { label: object.object_name },
         ]}
         className="mb-3"
       />

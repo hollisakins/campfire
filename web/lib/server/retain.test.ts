@@ -27,7 +27,7 @@ function row(over: Partial<LiveRow> = {}): LiveRow {
     product_type: 'nirspec_spec',
     instrument: 'nirspec',
     observation: 'ember_egs_p1',
-    spectrum_id: 'ember_egs_p1_prism_clear_15182',
+    spectrum_name: 'ember_egs_p1_prism_clear_15182',
     program_slug: 'ember',
     deployment_id: 42,
     cfpipe_version: '0.6.0',
@@ -137,7 +137,7 @@ describe('planRetain', () => {
     const { client } = fakeSupabase([
       row(),
       row({ id: 2, storage_key: LIVE_EXPOSURE, product_type: 'nirspec_spectrum_exposure' }),
-      row({ id: 3, storage_key: LIVE_SPEC.replace('15182', '99999'), content_hash: 'etag:deadbeef', spectrum_id: 'x' }),
+      row({ id: 3, storage_key: LIVE_SPEC.replace('15182', '99999'), content_hash: 'etag:deadbeef', spectrum_name: 'x' }),
     ]);
     const ds = await planRetain(
       [
@@ -177,7 +177,7 @@ describe('planRetain', () => {
     const MOSAIC = 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz';
     const LAYOUT = 'data/products/nircam/cosmos/cosmos_layout.png';
     const EXPOSURE = 'data/products/nircam/cosmos/f444w/jw01727028001_04101_00003_nrcalong.fits';
-    const nircam = { instrument: 'nircam', observation: null, spectrum_id: null, program_slug: null, field: 'cosmos' };
+    const nircam = { instrument: 'nircam', observation: null, spectrum_name: null, program_slug: null, field: 'cosmos' };
     const { client } = fakeSupabase([
       row({ ...nircam, storage_key: MOSAIC, product_type: 'nircam_mosaic', filter: 'f444w', stored_size_bytes: 400 }),
       row({ ...nircam, id: 2, storage_key: LAYOUT, product_type: 'nircam_layout' }),
@@ -227,7 +227,7 @@ describe('executeRetain', () => {
     const r = sb.upserts[0].row;
     expect(r).toMatchObject({
       storage_key: ARCHIVE_SPEC, root: 'archive', status: 'archived', content_hash: SHA_A,
-      archived_from_key: LIVE_SPEC, program_slug: 'ember', spectrum_id: 'ember_egs_p1_prism_clear_15182',
+      archived_from_key: LIVE_SPEC, program_slug: 'ember', spectrum_name: 'ember_egs_p1_prism_clear_15182',
       product_type: 'nirspec_spec', archived_at: '2026-10-11T00:00:00.000Z', uploaded_by: 'u1',
     });
     expect(sb.upserts[0].opts).toMatchObject({ rpc: 'archive_register_retained' });

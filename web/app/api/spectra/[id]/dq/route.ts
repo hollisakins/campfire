@@ -51,7 +51,7 @@ export async function PATCH(
   const { data: updated, error: updateError } = await supabase
     .from('spectra')
     .update({ dq_flags: newFlags })
-    .eq('id', spectrumId)
+    .eq('spectrum_id', spectrumId)
     .select()
     .single();
 

@@ -27,7 +27,7 @@ export interface AdminUsersResponse {
   orphans: OrphanAuthUser[];
   /** The auth listing failed: no emails, and orphans could not be computed. */
   auth_unavailable: boolean;
-  programs: { slug: string; program_name: string | null; is_public: boolean | null }[];
+  programs: { program_slug: string; program_name: string | null; is_public: boolean | null }[];
 }
 
 /**
@@ -61,7 +61,7 @@ export async function GET() {
           .order('user_id')
           .order('program_slug'),
       ),
-      supabase.from('programs').select('slug, program_name, is_public'),
+      supabase.from('programs').select('program_slug, program_name, is_public'),
       // Emails live in auth.users, which only the service role can list.
       listAllAuthUsers(createServiceClient()),
     ]);

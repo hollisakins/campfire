@@ -32,7 +32,9 @@ const SpectraTableRowComponent: React.FC<SpectraTableRowProps> = ({ row }) => {
 // Custom comparison function: re-render if row data or visible columns change
 export const SpectraTableRow = memo(SpectraTableRowComponent, (prevProps, nextProps) => {
   return (
-    prevProps.row.original.id === nextProps.row.original.id &&
+    // The row's key: object key in objects mode, target key in spectra mode
+    // (one mode per table instance, so the comparison never mixes the two).
+    prevProps.row.original.target_id === nextProps.row.original.target_id &&
     prevProps.visibleColumnIds === nextProps.visibleColumnIds
   );
 });

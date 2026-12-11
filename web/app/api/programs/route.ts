@@ -7,7 +7,7 @@ import { getRequestIdentity } from '@/lib/auth/identity';
  *
  * Fetch programs.
  * - For admins: Returns all programs with access stats
- * - For non-admins (or unauthenticated): Returns basic program list (slug, program_name)
+ * - For non-admins (or unauthenticated): Returns basic program list (program_slug, program_name)
  */
 export async function GET() {
   const { user, supabase } = await getRequestIdentity();
@@ -24,7 +24,7 @@ export async function GET() {
     try {
       const { data: programs, error } = await supabase
         .from('programs')
-        .select('slug, program_name')
+        .select('program_slug, program_name')
         .is('retired_at', null)
         .order('program_name', { ascending: true });
 
@@ -58,7 +58,7 @@ export async function GET() {
     // Build lookup maps from aggregated stats
     const statsMap = new Map<string, { target_count: number; user_access_count: number }>();
     for (const stat of statsResult.data || []) {
-      statsMap.set(stat.slug, {
+      statsMap.set(stat.program_slug, {
         target_count: Number(stat.target_count) || 0,
         user_access_count: Number(stat.user_access_count) || 0,
       });
@@ -67,8 +67,8 @@ export async function GET() {
     // Combine data
     const programsWithStats = (programsResult.data || []).map(p => ({
       ...p,
-      target_count: statsMap.get(p.slug)?.target_count || 0,
-      user_access_count: statsMap.get(p.slug)?.user_access_count || 0,
+      target_count: statsMap.get(p.program_slug)?.target_count || 0,
+      user_access_count: statsMap.get(p.program_slug)?.user_access_count || 0,
     }));
 
     return NextResponse.json({ programs: programsWithStats });

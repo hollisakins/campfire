@@ -31,12 +31,12 @@ export async function GET(request: NextRequest) {
         created_at,
         edited_at,
         targets (
-          id,
-          target_id
+          target_id,
+          target_name
         ),
         objects (
-          id,
-          object_id
+          object_id,
+          object_name
         )
       `, { count: 'exact' })
       .eq('user_id', user.id)
@@ -60,10 +60,10 @@ export async function GET(request: NextRequest) {
         content: comment.content,
         created_at: comment.created_at,
         edited_at: comment.edited_at,
-        target_db_id: target?.id ?? null,
-        target_display_id: target?.target_id ?? null,
-        object_db_id: obj?.id ?? null,
-        object_display_id: obj?.object_id ?? null,
+        target_db_id: target?.target_id ?? null,
+        target_display_id: target?.target_name ?? null,
+        object_db_id: obj?.object_id ?? null,
+        object_display_id: obj?.object_name ?? null,
       };
     });
 

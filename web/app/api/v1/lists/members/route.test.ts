@@ -44,7 +44,7 @@ function request(body: unknown, query: Record<string, string> = {}, token: strin
   });
 }
 
-const BODY = { list: 'me/lrds', action: 'add', object_ids: ['obj-1', 'obj-2', 'obj-3'] };
+const BODY = { list: 'me/lrds', action: 'add', object_names: ['obj-1', 'obj-2', 'obj-3'] };
 
 beforeEach(() => {
   authenticate.mockClear();
@@ -72,11 +72,11 @@ describe('POST /api/v1/lists/members', () => {
       { ...BODY, list: '' },
       { ...BODY, list: 7 },
       { ...BODY, action: 'toggle' },
-      { ...BODY, object_ids: [] },
-      { ...BODY, object_ids: 'obj-1' },
-      { ...BODY, object_ids: ['obj-1', 5] },
-      { ...BODY, object_ids: ['obj-1', ''] },
-      { ...BODY, object_ids: Array.from({ length: 1001 }, (_, i) => `obj-${i}`) },
+      { ...BODY, object_names: [] },
+      { ...BODY, object_names: 'obj-1' },
+      { ...BODY, object_names: ['obj-1', 5] },
+      { ...BODY, object_names: ['obj-1', ''] },
+      { ...BODY, object_names: Array.from({ length: 1001 }, (_, i) => `obj-${i}`) },
     ];
     for (const body of bodies) {
       const res = await POST(request(body));
@@ -94,7 +94,7 @@ describe('POST /api/v1/lists/members', () => {
       p_user_id: 'user-1',
       p_list_slug: 'me/lrds',
       p_action: 'add',
-      p_object_ids: ['obj-1', 'obj-2', 'obj-3'],
+      p_object_names: ['obj-1', 'obj-2', 'obj-3'],
       p_program_slugs: ['pa', 'pb'],
       p_include_unpublished: false,
     });
@@ -106,6 +106,12 @@ describe('POST /api/v1/lists/members', () => {
       conflict: ['obj-4'],
       not_found: ['obj-3'],
     });
+  });
+
+  it('accepts the old body key object_ids (names) as object_names', async () => {
+    const res = await POST(request({ list: 'me/lrds', action: 'add', object_ids: ['obj-1', '123'] }));
+    expect(res.status).toBe(200);
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_object_names: ['obj-1', '123'] });
   });
 
   it('an admin reaches unpublished objects; remove passes through', async () => {

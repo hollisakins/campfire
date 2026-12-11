@@ -29,10 +29,10 @@ export const runtime = 'nodejs';
  *   filter-options                programs, fields, observations, bands
  *   objects/lines?spectra=        emission-line fits of some spectra
  *   objects/near?ra&dec&radius    nearby objects
- *   objects/adjacent?id=          the previous and next object in the filtered, sorted list
+ *   objects/adjacent?object_name= the previous and next object in the filtered, sorted list
  *   catalog-query/count           how many rows a filter state selects
  *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
- *   photometry-pz?object_id=      the P(z) curve and best-fit template of an object
+ *   photometry-pz?object_name=    the P(z) curve and best-fit template of an object
  *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
@@ -107,8 +107,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return json(await adapter.lines(ids));
     }
     case 'objects/adjacent': {
-      const id = q.get('id');
-      if (!id) return fail(400, 'Missing id');
+      // `id` is the parameter's old name (it always took the name)
+      const id = q.get('object_name') || q.get('id');
+      if (!id) return fail(400, 'Missing object_name');
       const { sortColumn, sortDirection } = parseSortingFromURL(q, 'objects');
       return json(await adapter.adjacent(id, { filters: parseFiltersFromURL(q, 'objects'), sortColumn, sortDirection }));
     }
@@ -116,7 +117,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const viewMode = parseViewModeFromURL(q);
       const result = await adapter.list({
         filters: parseFiltersFromURL(q, rootOf(viewMode)), page: 1, pageSize: 1,
-        sortColumn: viewMode === 'spectra' ? 'spectrum_id' : 'object_id', sortDirection: 'asc', viewMode, includeCount: true,
+        sortColumn: viewMode === 'spectra' ? 'spectrum_name' : 'object_name', sortDirection: 'asc', viewMode, includeCount: true,
       });
       return json({ total: result.error ? -1 : result.total, view: viewMode });
     }
@@ -133,8 +134,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return json({ shutters: await adapter.shutters(field, ra, dec, fov) }, LONG);
     }
     case 'photometry-pz': {
-      const name = q.get('object_id');
-      if (!name) return fail(400, 'Missing object_id parameter');
+      // `object_id` is the parameter's old name (it always took the name)
+      const name = q.get('object_name') || q.get('object_id');
+      if (!name) return fail(400, 'Missing object_name parameter');
       const curve = await adapter.pz(name);
       return curve ? json(curve, LONG) : fail(404, 'Not found');
     }
@@ -193,9 +195,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
   }
   if (path.length === 3 && path[0] === 'metadata' && path[1] === 'programs') {
     const summary = await reader.summary();
-    const program = programsOf(summary).find((p) => p.slug === path[2]) ?? null;
+    const program = programsOf(summary).find((p) => p.program_slug === path[2]) ?? null;
     if (!program) return json({ program: null, observations: [], error: 'Program not found', isAuthenticated: true });
-    return json({ program, observations: observationStatsOf(summary, program.slug), isAuthenticated: true }, LONG);
+    return json({ program, observations: observationStatsOf(summary, program.program_slug), isAuthenticated: true }, LONG);
   }
   return fail(404, 'Not found');
 }

@@ -17,7 +17,7 @@ export function useAdjacentObjectsQuery(objectId: string, filterStr: string, ena
   return useQuery<AdjacentObjectsResponse>({
     queryKey: ['adjacentObjects', objectId, filterStr, key],
     queryFn: ({ signal }) =>
-      get<AdjacentObjectsResponse>(`/api/objects/adjacent?id=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`, { signal }),
+      get<AdjacentObjectsResponse>(`/api/objects/adjacent?object_name=${encodeURIComponent(objectId)}${filterStr ? `&${filterStr}` : ''}`, { signal }),
     enabled,
     staleTime: 60 * 1000,
   });

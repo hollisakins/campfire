@@ -209,8 +209,8 @@ export function useInspectionState(
       // waiting for the 10-min staleTime in useFieldObjectMarkers. We have
       // the post-trigger row in data.object — use redshift_quality and the
       // generated redshift column directly.
-      if (data.object?.object_id && data.object?.field) {
-        const objectIdToPatch: string = data.object.object_id;
+      if (data.object?.object_name && data.object?.field) {
+        const objectNameToPatch: string = data.object.object_name;
         const fieldToPatch: string = data.object.field;
         const newQuality: number = data.object.redshift_quality ?? 0;
         const newRedshift: number | null = data.object.redshift !== undefined
@@ -219,7 +219,7 @@ export function useInspectionState(
         queryClient.setQueryData<MapObjectMarker[]>(
           ['fieldObjectMarkers', fieldToPatch],
           (old) => old?.map(m =>
-            m.object_id === objectIdToPatch
+            m.object_name === objectNameToPatch
               ? { ...m, redshift_quality: newQuality, redshift: newRedshift }
               : m,
           ),

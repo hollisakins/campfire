@@ -18,12 +18,12 @@ function formatGratings(gratings: string[]): string {
 function ProgramCard({ program }: { program: ProgramOverview }) {
   const firstPid = program.jwst_pids?.[0];
   return (
-    <Link href={`/docs/data-products/programs/${program.slug}`}>
+    <Link href={`/docs/data-products/programs/${program.program_slug}`}>
       <Card hover className="p-5 h-full">
         <div className="flex items-start justify-between mb-3">
           <div>
             <h3 className="text-lg font-semibold text-text-primary">
-              {program.program_name || program.slug}
+              {program.program_name || program.program_slug}
             </h3>
             {program.jwst_pids && program.jwst_pids.length > 0 && (
               <p className="text-sm text-text-secondary">
@@ -155,7 +155,7 @@ export default function ProgramsContent() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {programs.map((program) => (
-                <ProgramCard key={program.slug} program={program} />
+                <ProgramCard key={program.program_slug} program={program} />
               ))}
             </div>
           )}

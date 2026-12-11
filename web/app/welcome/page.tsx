@@ -26,7 +26,7 @@ interface PendingInvite {
 }
 
 interface Program {
-  slug: string;
+  program_slug: string;
   program_name: string | null;
 }
 
@@ -210,8 +210,8 @@ export default function WelcomePage() {
               </div>
               <ul className="ml-7 space-y-1">
                 {programs.map((program) => (
-                  <li key={program.slug} className="text-sm text-green-700 dark:text-green-300">
-                    {program.program_name || program.slug}
+                  <li key={program.program_slug} className="text-sm text-green-700 dark:text-green-300">
+                    {program.program_name || program.program_slug}
                   </li>
                 ))}
               </ul>

@@ -22,10 +22,10 @@ describe('the portal filters over a spectroscopy/1 release', () => {
   });
 
   it('renames identifiers: a number is <thing>_id, a name is <thing>_name', () => {
-    expect(releaseTree({ col: 'object_id', op: 'eq', v: 'J1' }, 'objects')).toEqual({ col: 'object_name', op: 'eq', v: 'J1' });
-    expect(releaseTree({ col: 'id', op: 'eq', v: 4 }, 'objects')).toEqual({ col: 'object_id', op: 'eq', v: 4 });
-    expect(releaseTree({ col: 'spectrum_id', op: 'eq', v: 'a_prism' }, 'spectra')).toEqual({ col: 'spectrum_name', op: 'eq', v: 'a_prism' });
-    expect(releaseTree({ col: 'target_id', op: 'ilike', v: 'glass%' }, 'spectra')).toEqual({ col: 'target_name', op: 'ilike', v: 'glass%' });
+    expect(releaseTree({ col: 'object_name', op: 'eq', v: 'J1' }, 'objects')).toEqual({ col: 'object_name', op: 'eq', v: 'J1' });
+    expect(releaseTree({ col: 'object_id', op: 'eq', v: 4 }, 'objects')).toEqual({ col: 'object_id', op: 'eq', v: 4 });
+    expect(releaseTree({ col: 'spectrum_name', op: 'eq', v: 'a_prism' }, 'spectra')).toEqual({ col: 'spectrum_name', op: 'eq', v: 'a_prism' });
+    expect(releaseTree({ col: 'target_name', op: 'ilike', v: 'glass%' }, 'spectra')).toEqual({ col: 'target_name', op: 'ilike', v: 'glass%' });
   });
 
   it('keeps redshift, quality, gratings and lines as they are', () => {

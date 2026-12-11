@@ -26,18 +26,18 @@ export async function GET(
 
   // Service-role read with no auth. Gate on has_published_spectrum so a target
   // with no published spectrum is treated as nonexistent rather than leaking
-  // its target_id → object_id mapping. No-op in B1.
+  // its target name → object name mapping. No-op in B1.
   const supabase = createServiceClient();
   const { data } = await supabase
     .from('targets')
-    .select('objects!inner(object_id)')
-    .eq('target_id', targetId)
+    .select('objects!inner(object_name)')
+    .eq('target_name', targetId)
     .eq('has_published_spectrum', true)
     .maybeSingle();
 
-  // targets.object_id is the FK (integer); objects.object_id is the human-readable ID
-  const joined = data?.objects as { object_id: string } | { object_id: string }[] | null | undefined;
-  const objectId = Array.isArray(joined) ? joined[0]?.object_id : joined?.object_id;
+  // targets.object_id is the FK (integer); objects.object_name is the human-readable name
+  const joined = data?.objects as { object_name: string } | { object_name: string }[] | null | undefined;
+  const objectId = Array.isArray(joined) ? joined[0]?.object_name : joined?.object_name;
   if (!objectId) {
     return notFoundResponse(targetId);
   }

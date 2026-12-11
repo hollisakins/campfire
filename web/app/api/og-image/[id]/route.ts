@@ -44,7 +44,8 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const targetId = decodeURIComponent(id);
+  // the target's or object's name
+  const name = decodeURIComponent(id);
 
   const kindParam = request.nextUrl.searchParams.get('kind');
   if (kindParam !== null && kindParam !== 'object' && kindParam !== 'target') {
@@ -62,10 +63,10 @@ export async function GET(
     // of its programs is (its coordinates are then already visible).
     const { data: publicPrograms } = await supabase
       .from('programs')
-      .select('slug')
+      .select('program_slug')
       .eq('is_public', true)
       .is('retired_at', null);
-    const publicSlugs = (publicPrograms ?? []).map((p) => p.slug);
+    const publicSlugs = (publicPrograms ?? []).map((p) => p.program_slug);
     if (publicSlugs.length === 0) {
       return new Response('Image not found', { status: 404 });
     }
@@ -76,7 +77,7 @@ export async function GET(
       const { data: target } = await supabase
         .from('targets')
         .select('ra, dec, field')
-        .eq('target_id', targetId)
+        .eq('target_name', name)
         .eq('has_published_spectrum', true)
         .in('program_slug', publicSlugs)
         .maybeSingle();
@@ -86,7 +87,7 @@ export async function GET(
       const { data: object } = await supabase
         .from('objects')
         .select('ra, dec, field')
-        .eq('object_id', targetId)
+        .eq('object_name', name)
         .eq('has_published_spectrum', true)
         .overlaps('programs', publicSlugs)
         .maybeSingle();

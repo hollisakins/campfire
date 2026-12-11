@@ -30,7 +30,7 @@ export function buildChoices(input: {
 }): FilterChoices {
   const programs = [...(input.programs ?? [])]
     .sort((a, b) => (a.jwst_pids?.length ? Math.max(...a.jwst_pids) : 0) - (b.jwst_pids?.length ? Math.max(...b.jwst_pids) : 0))
-    .map((p) => ({ value: p.slug, label: p.program_name || p.slug }));
+    .map((p) => ({ value: p.program_slug, label: p.program_name || p.program_slug }));
   return {
     programs,
     fields: (input.fields ?? []).map((f) => ({ value: f, label: f.toUpperCase() })),

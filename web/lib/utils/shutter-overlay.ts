@@ -14,9 +14,10 @@ export const SHUTTER_WIDTH_ARCSEC = 0.22;
 export const SHUTTER_HEIGHT_ARCSEC = 0.46;
 
 export interface ShutterGeometry {
-  object_id: string;
-  center_ra: number;
-  center_dec: number;
+  /** The name of the target the shutter observed (shutters.target_name). */
+  target_name: string;
+  ra: number;
+  dec: number;
   position_angle: number;
   shutter_state: 'source' | 'open' | 'stuck_closed';
   /** Aperture name (e.g. 'MSA', 'S200A2'); informational */
@@ -91,8 +92,8 @@ export interface ShutterRect {
  * @param centerDec - Dec of the cutout center (degrees)
  * @param fovArcsec - Field of view of the cutout (arcseconds)
  * @param displaySize - CSS display size of the image (pixels)
- * @param objectId - Current object/target ID (highlighted in green when no memberColors)
- * @param memberColors - Optional map of target_id → hex color for multi-target coloring
+ * @param targetName - Current target's name (highlighted in green when no memberColors)
+ * @param memberColors - Optional map of target name → hex color for multi-target coloring
  */
 export function computeShutterRects(
   shutters: ShutterGeometry[],
@@ -100,7 +101,7 @@ export function computeShutterRects(
   centerDec: number,
   fovArcsec: number,
   displaySize: number,
-  objectId: string,
+  targetName: string,
   memberColors?: Record<string, string>,
 ): ShutterRect[] {
   const pxPerArcsec = displaySize / fovArcsec;
@@ -119,8 +120,8 @@ export function computeShutterRects(
     // Offset from center in arcseconds
     // RA increases to the left in sky coords, but in our image E is left
     // so positive dRA = negative pixel X offset (standard astronomical convention)
-    const dra = (shutter.center_ra - centerRa) * cosDecFactor * 3600;
-    const ddec = (shutter.center_dec - centerDec) * 3600;
+    const dra = (shutter.ra - centerRa) * cosDecFactor * 3600;
+    const ddec = (shutter.dec - centerDec) * 3600;
 
     // Convert to pixel coordinates (image: +X = East = -RA, +Y = down = -Dec)
     const x = halfSize - dra * pxPerArcsec;
@@ -131,8 +132,8 @@ export function computeShutterRects(
     if (x < -pad || x > displaySize + pad || y < -pad || y > displaySize + pad) continue;
 
     const isStuck = shutter.shutter_state === 'stuck_closed';
-    const memberColor = memberColors?.[shutter.object_id];
-    const isCurrentObject = !memberColors && shutter.object_id === objectId;
+    const memberColor = memberColors?.[shutter.target_name];
+    const isCurrentObject = !memberColors && shutter.target_name === targetName;
 
     // When memberColors is provided, skip shutters that don't belong to a listed member
     if (memberColors && !memberColor && !isStuck) continue;
