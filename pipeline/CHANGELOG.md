@@ -108,7 +108,9 @@ published to PyPI when that PR merges.
   fit: on NEP F158 (49 detectors), deleting the exposures, aligning and
   processing again left the detections files untouched and the map table
   byte-identical. An exposure processed before this gets its file at the
-  next align. `cfpipe romanwfi status` starts with counts per stage (Level
+  next align. Detections made from another version of a Level 2 file (it
+  was reprocessed and replaced) are not used: the exposure counts as not
+  processed until `process` makes it again. `cfpipe romanwfi status` starts with counts per stage (Level
   2 files, processed, on disk, fitted, on their Level 2 WCS) taken from
   those records, and `--summary` prints only them. `align.maps_for` gives a
   job on part of a field its maps without writing the field's table, so

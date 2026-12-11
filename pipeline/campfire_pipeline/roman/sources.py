@@ -126,15 +126,36 @@ def sync(field, exposure_path):
     return out
 
 
+def matches_level2(path, row):
+    """Whether the detections file at *path* was made from the Level 2 file
+    as the index has it now (*row* of ``disk_index``): the same ``file_date``
+    and size. A file that does not say, or a Level 2 file that cannot be
+    read, is taken to match."""
+    from campfire_pipeline.roman.disk_index import UNREADABLE
+    try:
+        header = fits.getheader(path)
+    except (OSError, ValueError):
+        return False
+    date, size = header.get('L2DATE'), header.get('L2SIZE')
+    if date is None or size is None or row['exposure_type'] == UNREADABLE:
+        return True
+    return str(date) == str(row['file_date']) and int(size) == int(row['size'])
+
+
 def of_field(field, filter_name, make=True):
     """The detections files of the field's Level 2 files of one filter, by
     canonical exposure name, and how many of its Level 2 files have neither
     one nor an exposure (they are not processed).
 
-    With *make*, an exposure that has detections and no file yet (processed
-    before the files existed) gets its file here. An exposure without
-    detections stands in for its file: the align phase then says so.
+    A detections file made from another version of its Level 2 file (the
+    archive reprocessed it and the download replaced it) does not count: its
+    positions are the old file's. With *make*, an exposure that has
+    detections and no file yet (processed before the files existed) gets its
+    file here. An exposure without detections stands in for its file: the
+    align phase then says so.
     """
+    from campfire_pipeline.roman.disk_index import l2_name
+    index = field.l2_index()
     found, missing = {}, 0
     for l2 in field.get_l2_files(filter_name):
         canonical = field.exposure_path(l2)
@@ -143,6 +164,10 @@ def of_field(field, filter_name, make=True):
             path = None
             if os.path.exists(canonical):
                 path = (sync(field, canonical) if make else None) or canonical
+        if path is not None and path.endswith(SUFFIX) \
+                and not matches_level2(path, index[l2_name(l2)]):
+            # process makes the exposure, and with it the file, again
+            path = None
         if path is None:
             missing += 1
         else:

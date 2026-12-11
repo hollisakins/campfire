@@ -333,3 +333,27 @@ def test_a_job_gets_its_maps_without_writing_the_table(env):
                               names + [os.path.basename(c)], refcat)
     assert again[names[0]] == maps[names[0]] and len(again) == 3
     assert os.stat(align.maps_path(field, 'f087')).st_mtime_ns == stamp
+
+
+def test_detections_of_a_replaced_level2_file_are_not_used(env):
+    """The archive reprocessed a file and the download replaced it: the
+    kept detections are the old file's, so the exposure counts as not
+    processed until process makes it again."""
+    field, ra, dec, refcat, cfg = env
+    paths = [_exposure(field, f'r0034201001001001001_0001_wfi{n:02d}',
+                       *_displace(ra, dec, shift=(5.0, 0.0))) for n in (1, 2)]
+    # the placeholder index says 2026-12-01 and size 0 for every file
+    for p, date in zip(paths, ('2026-12-01T00:00:00', '2026-11-01T00:00:00')):
+        with fits.open(p, mode='update') as h:
+            h[0].header['L2DATE'] = date
+            h[0].header['L2SIZE'] = 0
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    assert list(table['name']) == [os.path.basename(paths[0])]
+    kept = [sources.path_of(field, p, 'f087') for p in paths]
+    assert all(os.path.exists(k) for k in kept)        # made, then judged
+    for p in paths:
+        os.remove(p)                                   # the purge
+    found, missing = sources.of_field(field, 'f087')
+    assert list(found) == [os.path.basename(paths[0])] and missing == 1
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    assert list(table['name']) == [os.path.basename(paths[0])]
