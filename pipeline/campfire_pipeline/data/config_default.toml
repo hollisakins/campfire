@@ -948,9 +948,15 @@
     # thresholds of the stcal test. The ramp fit of the Level 2 file has
     # already removed most cosmic rays; what is left is what it missed and
     # what moves between dithers.
-    # "filter": one pass per program, each exposure drizzled once; "visit":
-    # NIRCam's per-visit pass.
-    scope = "filter"
+    # "block": on the projection region's own grid at the detector's scale,
+    # in blocks of block_cells x block_cells sky cells. An exposure is
+    # compared with every exposure of its program that overlaps it, whatever
+    # tiles the run is for, and its flags are the same whatever the block;
+    # it is flagged again when one of those exposures changes. "filter": one
+    # pass per program on one grid, each exposure drizzled once (a grid the
+    # size of the field); "visit": NIRCam's per-visit pass.
+    scope = "block"
+    block_cells = 8
     # Temporary directory of the outlier pass (default: $CAMPFIRE_SCRATCH/tmp
     # when set, otherwise the work directory).
     scratch_dir = ""

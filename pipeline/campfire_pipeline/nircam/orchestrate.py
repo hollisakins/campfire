@@ -978,6 +978,18 @@ def _run_outlier(field, config, filtname, n_processes, overwrite, status,
     if not exposures:
         log(f"outlier: no exposures for {filtname}")
         return
+    if cfg.get('scope', 'visit') == 'block':
+        # A region's grid, in blocks (steps/outlier.py): an exposure is
+        # compared with every admitted exposure near it, not only those of
+        # this run's tiles, and its flag file says what it was compared with.
+        from campfire_pipeline.nircam.steps.outlier import (
+            outlier_block_campfire)
+        every = field.get_exposure_files(filtname, work=True)
+        outlier_block_campfire(
+            exposures, every, _read_sregions(every), field, cfg,
+            processes=n_processes, overwrite=overwrite)
+        status.load_flags(exposures, field.filter_dir(filtname, work=True))
+        return
     visits = _group_by_visit(exposures)
 
     # Pre-filter visits whose members all carry CFP_OUT *AND* whose manifest

@@ -55,6 +55,24 @@ published to PyPI when that PR merges.
   as before and still lose both. Sky cells no longer carry a context image
   (`CON`): a cell's `INPUTS` table lists the exposures that put weight on
   it, and its manifest every exposure within 16 pixels of it.
+- **Roman outlier detection runs in blocks** (`[romanwfi.outlier] scope =
+  "block"`, the new default; `block_cells = 8`). The pass ran on one grid
+  per program covering every exposure, which a survey region cannot hold
+  (105,000 pixels across) and which cannot be split between jobs. It now
+  runs on windows of the projection region's grid at the detector's scale
+  (110 mas, 2 x 2 pixels of a sky cell), a block of exposures at a time.
+  Three changes make an exposure's flags the same whatever the block: each
+  exposure is drizzled by itself onto a window holding it whole; an
+  exposure is compared with every exposure of its program that overlaps
+  it, also outside the tiles a run is for; and its flags are derived
+  without its own earlier outlier flags and replace them (they were added
+  to). Each flag file records what its flags were derived from (`OUTSET`),
+  so an exposure is flagged again only when it or an exposure it overlaps
+  changes, is added or removed; the per-visit outlier manifests are not
+  written in this scope. A flag file whose flags come out unchanged keeps
+  its token, so no mosaic is rebuilt for it. Existing Roman flags are
+  derived again on the next combine (the config hash changed), and their
+  mosaics rebuilt.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure

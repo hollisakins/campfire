@@ -289,7 +289,7 @@ def test_step_config_routing(fields_file):
     assert b['striping']['rows'] is True             # the Roman default
     o = get_nircam_step_config('outlier', cfg, f)
     assert o['snr'] == '4.0 3.0'                     # the field's override
-    assert o['scope'] == 'filter'                    # the Roman default
+    assert o['scope'] == 'block'                     # the Roman default
     a = get_nircam_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
     assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
