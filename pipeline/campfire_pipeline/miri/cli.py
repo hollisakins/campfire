@@ -291,7 +291,16 @@ def auxiliary(config, field, filters, max_days):
     from campfire_pipeline.miri.auxiliary import report
 
     cfg, field_obj = _setup(config, field)
-    sb = get_nircam_step_config('superbg', cfg, field_obj)
-    report(field_obj, _filters(filters, field_obj),
-           float(max_days if max_days is not None else sb.get('max_days', 5.0)),
-           int(sb.get('min_pool', 12)), echo=click.echo)
+    from campfire_pipeline.miri.steps.superbg import filter_config, max_days_of
+    import math
+
+    step = get_nircam_step_config('superbg', cfg, field_obj)
+    for filt in _filters(filters, field_obj):
+        sb = filter_config(step, filt)
+        days = max_days if max_days is not None else max_days_of(sb)
+        if not math.isfinite(days):
+            click.echo(f"{filt}: no time limit on the pool "
+                       f"(max_days = 0); give --max-days to search")
+            continue
+        report(field_obj, [filt], float(days), int(sb.get('min_pool', 12)),
+               echo=click.echo)

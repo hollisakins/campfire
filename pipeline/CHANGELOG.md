@@ -35,18 +35,87 @@ release them with everything on `dev`. The tag is created when that PR merges.
   NIRCam. A field's MIRI filters live in `[<field>.miri]` of `fields.toml`
   (tangent point and tiles are the field's, shared with NIRCam) and its
   settings in `[miri.*]`.
-  - *process*: `detector1` and `image2` (stock, with cosmic-ray showers
-    corrected at F560W to F1000W), `edge` (flags everything outside the imager
-    and Lyot fields, the LRS slit included, and a configurable margin of
-    rows), `superbg`, `bkg`, `preview`.
+  - *process*: `detector1` and `image2` with the CRDS parameters (CRDS
+    corrects cosmic-ray showers from F560W to F1500W; `shower_filters` gives
+    listed filters stronger settings, none by default: at F560W and F1000W
+    they made mosaics no deeper on SMILES and up to 23% shallower in some
+    Abell 2744 visits at F1000W), `edge` (flags everything outside the imager
+    and Lyot fields, the LRS slit included, and an optional margin of rows,
+    `rows = 0` by default: after `superbg` only the top 4-12 rows at
+    F1500W-F2550W keep any structure, and a 16-row margin made every mosaic
+    0.5-1.4% shallower on SMILES and Abell 2744 and left noisier seams
+    between SMILES pointings; `lyot_rows` and `lyot_columns` flag the Lyot
+    field's margin alone, for a field whose top Lyot rows a donor visit
+    spoils: 16 rows removed a glow along Abell 2744 F1500W's Lyot edge at
+    0.0-0.4% of depth), `superbg`, `bkg`, `preview`.
   - `superbg` is the step with no NIRCam counterpart: per filter, the median
     of the field's own exposures with sources masked and the exposure itself
     left out, subtracted from each exposure and stored with it. Each visit's
     template uses the exposures nearest to it in time (`max_days = 5`, up to
     `max_pool = 48`), because the detector pattern changes over days; a visit
     with fewer than `min_pool = 12` takes the nearest 12 anyway and is
-    reported. Pixels that stand out of a visit's stack are flagged. F2100W
-    and F2550W add the fine structure of the exposure's own visit.
+    reported. `[miri.superbg.by_filter.<filter>]` replaces any of these for
+    one filter, and `max_days = 0` means no limit. The template's masks are
+    the `bkg` step's with half its dilation (`[miri.superbg.mask]`): the
+    median already rejects what few donors share, and the smaller masks made
+    mosaics 0.5-5% deeper on SMILES and Abell 2744 with source fluxes
+    unchanged (within 0.05% to F1800W, 0.5% at F2100W/F2550W). Each mask pass detects sources both in
+    every exposure and in the mosaic of each visit (`visit_masks = true`), the
+    two masks combined (the mosaic's dilation 0.6x the exposure's,
+    `[miri.superbg.visit_mask]`): on Abell 2744 F770W faint injected sources
+    were caught 67-100% of the time against about 20%, kept 93-98% of their
+    flux against 78-88%, the mosaic came out 6% deeper, and 36% of the good
+    pixels were masked against 25%. A field can add a mask of its own
+    (`mask_file` in `[<field>.miri.superbg]`: a FITS image with a celestial
+    WCS, such as a segmentation map of deeper imaging), resampled onto each
+    exposure and added to the masks in every pass. Per-pixel medians across
+    a stack are taken by one sort (numpy's `nanmedian` loops per pixel there:
+    0.3 s instead of about 20 s for 48 full frames). Pixels that stand out of a visit's stack are flagged. F2100W
+    and F2550W add the fine structure of the exposure's own visit, where the
+    exposure has at least `min_pool` donors: on Abell 2744 (one F2550W visit
+    of 4 exposures, F2100W pools of 12) the term, built from a few siblings,
+    made the mosaics 1.5x (F2550W) and 1.12x (F2100W) noisier than without it.
+    Before the donors are combined, each pool member's smooth deviation from
+    the pool's median (16 px mesh, `donor_match`) is removed, so a pixel
+    whose donors are only a subset of the pool gets the template the whole
+    pool would give: the noise at masked fake-source sites is 4-5% lower
+    with the same recovered flux, and the mosaics 0.2-1.1% deeper. Where
+    every other exposure of a visit masks a pixel, its template there comes
+    from all the other visits' exposures (`fill_pool = 16`, the mesh cell of
+    the offset to the rest of the template): a small-dither visit masks the
+    same area around a bright source in every exposure, and the few frames
+    of its pool's other visit, the only donors there, left disks of light
+    around those sources (Abell 2744 F1000W visit 4530001001: the light 2.5-3"
+    from its brightest star 0.023 MJy/sr against 0.009). Depth unchanged or
+    up to 0.5% deeper across the nine Abell 2744 filters, fluxes and
+    under-mask recovery unchanged.
+  - `pool = "auto"` (the default; `"time"` keeps the pools above) searches,
+    per visit, for a pool of whole visits that flattens the visit's own
+    exposures, then runs the best candidates and the time pool through the
+    template, the flags and the `bkg` step and scores each by the scatter of
+    0.33" apertures on background in the visit's mosaic (an aperture with an
+    uncovered pixel scores infinite). The winner replaces the time pool only
+    if it is more than `auto_margin = 0.02` better at `auto_confidence =
+    0.975` over bootstrap draws of the apertures, and never if it leaves more
+    of the visit uncovered than the time pool does: aperture scatter cannot
+    see a hole, and on Abell 2744 F560W the best-scoring pool of one visit
+    left 3% of it without coverage. Against `"time"` on Abell 2744: 0.4-0.7%
+    deeper mosaics at F770W, F1000W, F1280W and F1800W, a few visits about
+    10% deeper, no filter shallower and no coverage lost.
+  - Holes of the template (pixels masked in every donor) are left without a
+    template and flagged `DO_NOT_USE` (`hole_fill = 0`), and the mosaic
+    fills them from other exposures; `hole_fill > 0` interpolates them
+    instead, and also treats as holes the pixels whose donors would add more
+    than `hole_noise` times the exposure's own pixel noise. Interpolation
+    spreads warm pixels beside a hole into it: on Abell 2744 F560W it left
+    negative blobs and a mosaic 5% noisier than with holes flagged, which
+    cost under 0.1% of its coverage. Inside the holes of
+    a visit, warm pixels are found on the stack with sources left in, as
+    pixels more than four times any neighbor (no catalog-matched source peak in single exposures of SMILES, PRIMER or Abell 2744 at 5.6-10 microns reaches that): under the source masks of
+    program 7078 about 200 pixels, hot that season and flagged in every other
+    visit, had stayed in all eight F560W exposures, outnumbered the real
+    sources in the alignment catalogs and left six of the eight unaligned.
+    With them flagged the visit aligns (947 matches).
   - A field with too few exposures of its own can borrow from others:
     `auxiliary = [...]` in `[<field>.miri]` lists exposures taken elsewhere
     within a few days, which are reduced through `superbg` only (under
@@ -55,10 +124,21 @@ release them with everything on `dev`. The tag is created when that PR merges.
     it helped slightly in one test (SMILES F770W with PRIMER-COSMOS) and hurt
     with extended targets or mismatched background levels.
   - `bkg` runs the shared background chain with a level per region (imager,
-    Lyot), a 2-D mesh and one median per column and per row, and rescales all
-    three variance arrays.
+    Lyot), a 2-D mesh and one median per column and per row, rescales the
+    variance to the scatter measured on the cleaned frame, and writes that
+    total into `VAR_RNOISE`, as NIRCam's step does, so that the drizzle's
+    `ivm` weights are inverse variances. With read noise alone in
+    `VAR_RNOISE`, the sky noise ran 12-35x sqrt(`VAR_RNOISE`) by visit on
+    Abell 2744 F770W (by readout), visits were mis-weighted against each
+    other, and the mosaic background over-masked a single-integration visit
+    and lifted its sky by 0.2 sigma; with the total, that offset is gone and
+    the mosaics are 1-6% deeper (F770W, F1000W).
   - *align* and *combine* are NIRCam's, run one filter at a time so that
     matching radii and the mosaic background settings scale with the PSF.
+    The mosaic background's source masks take NIRCam's dilation at its
+    angular scale, half its pixel count at 60 mas
+    (`[miri.resample] tier_dilate_size`), which removes more of the diffuse
+    light around bright galaxies and stars.
     `[<field>.miri.align.reference_by_filter]` gives a filter a reference
     catalog of its own, and `[<field>.miri.align.borrow]` lets a filter with
     too few sources (F2550W) take the per-visit corrections of another filter
@@ -66,9 +146,9 @@ release them with everything on `dev`. The tag is created when that PR merges.
   - Mosaics are `mosaic_miri_<filter>_<field>_60mas_<tile>`; `campfire-layout`
     gains the MIRI exposure, mosaic, mask and super-background products.
   - Checked on SMILES (PID 1207, eight filters) against the SMILES DR1
-    mosaics on the same pixel grid: 5-sigma depth 0.87 to 0.99 of SMILES',
-    5-arcsec sky scatter 0.63 to 0.79 of SMILES', bright-source fluxes within
-    3%. Not yet handled: persistence, subarrays beyond their own level and
+    mosaics on their pixel grid: scatter of 0.33" apertures on background
+    0.99-1.015 of DR1's from F560W to F1800W and 0.90-0.93 at F2100W and
+    F2550W, on the same apertures; bright-source fluxes within 3%. Not yet handled: persistence, subarrays beyond their own level and
     template, publishing (`campfire deploy` does not read `[<field>.miri]`).
   - NIRCam output is unchanged. Shared code that became instrument-aware:
     `Field` (an `instrument` and its table of `fields.toml`), the step-config
@@ -149,6 +229,11 @@ release them with everything on `dev`. The tag is created when that PR merges.
   per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
   gains the `miri` instrument and the `raw_miri` product. Download only: there
   is no MIRI reduction yet.
+  - With `--backend search` (and `--target`, which always uses it), imaging
+    taken alongside MRS spectroscopy also listed the two spectrograph detector
+    files of each exposure, filed under the imaging filter (programs 4530 and
+    7078 on Abell 2744: 105 files, 36 GB). They are now dropped by detector.
+    The default backend was not affected.
 - **zfit never uses a missing or out-of-date template grid** (#746). Each grid
   file now records a fingerprint of the code and config that built it (the
   continuum SEDs, `dv`, the redshift range and bins, and `SFHZ_GRID_VERSION`).

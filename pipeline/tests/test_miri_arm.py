@@ -215,6 +215,21 @@ def test_miri_keyset_and_step_status(tmp_path):
     assert cfp.get_steps(p, keyset=cfp.MIRI).keys() == {'CFP_EDGE'}
 
 
+def test_edge_mask_lyot_only_margin():
+    """lyot_rows and lyot_columns flag the Lyot field's margin alone."""
+    from campfire_pipeline.miri.steps.edge import edge_mask
+    m = edge_mask(constants.FULL_SHAPE, 'FULL', 0, 0, lyot_rows=16,
+                  lyot_columns=8)
+    lr, lc = constants.LYOT
+    assert m[lr.stop - 16:lr.stop, lc].all() and m[lr.start:lr.start + 16, lc].all()
+    assert m[lr, lc.start:lc.start + 8].all() and not m[lr.start + 20, lc.start + 20]
+    assert not m[constants.IMAGER].any()
+    both = edge_mask(constants.FULL_SHAPE, 'FULL', 4, 0, lyot_rows=16)
+    rs, cs = constants.IMAGER
+    assert both[rs.start:rs.start + 4, cs].all() and not both[rs.start + 4, cs].any()
+    assert both[lr.stop - 16:lr.stop, lc].all()
+
+
 def test_edge_mask_margins_each_region():
     from campfire_pipeline.miri.steps.edge import edge_mask
     m = edge_mask(constants.FULL_SHAPE, 'FULL', rows=16, columns=0)
@@ -391,7 +406,8 @@ def test_superbg_group_recovers_pattern_and_warm_pixels():
            + rng.uniform(100, 110, n)[:, None, None]).astype(np.float32)
     err = np.ones(sci.shape, np.float32)
     good = np.broadcast_to(region, sci.shape).copy()
-    cfg = dict(load_config(None)['miri']['superbg'], mask_iterations=1)
+    cfg = dict(load_config(None)['miri']['superbg'], mask_iterations=1,
+               pool='time')   # auto needs files and the bkg step
     mask_cfg = load_config(None)['miri']['bkg']['mask']
     out = reduce_group(sci, err, good, np.zeros(n), np.arange(n) // 4,
                        'f770w', cfg, mask_cfg)
