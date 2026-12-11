@@ -168,8 +168,8 @@ class RomanField(Field):
 
     def exposure_path(self, name, filter_name=None):
         """Canonical exposure path of a Level 2 file or canonical name, in
-        the shared tree ``products/romanwfi/exposures/<pid>/<filter>/`` under
-        :attr:`exposure_root`.
+        the shared tree ``products/romanwfi/exposures/<pid>/<filter>/``, under
+        ``$CAMPFIRE_SCRATCH`` when it is set (``campfire_layout.base_root``).
         *filter_name* is needed only for a canonical name (it has none)."""
         from campfire_pipeline.roman.exposure import (
             canonical_name, parse_l2_name,
@@ -184,17 +184,7 @@ class RomanField(Field):
             raise ValueError(f'{name}: no filter to place it by')
         scope = Scope(pid=str(int(base[1:6])), filt=filter_name.lower())
         return os.path.join(str(dir_for('romanwfi_exposure', scope,
-                                        root=self.exposure_root)), base)
-
-    @property
-    def exposure_root(self):
-        """The root the shared exposure tree is under: ``$CAMPFIRE_ROOT``, or
-        ``$CAMPFIRE_EXPOSURE_ROOT`` when it is set. The canonical exposures
-        can be made again from the Level 2 files, so they can live on fast
-        storage that is purged (TACC's scratch) while the Level 2 files and
-        the mosaics stay on slow, permanent storage (Corral): process makes
-        again whatever was purged. The layout under it is the same."""
-        return os.environ.get('CAMPFIRE_EXPOSURE_ROOT') or self.campfire_root
+                                        root=self.campfire_root)), base)
 
     def _exposure_candidates(self, filter_name):
         """The canonical exposures of the field's Level 2 files

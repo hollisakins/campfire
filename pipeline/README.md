@@ -257,14 +257,16 @@ never to the exposures, and the combine applies them. `combine` is NIRCam's
 
 `process` runs the steps an exposure still needs in one pass: the Level 2
 file is read once and the canonical written once (`roman/steps/chain.py`).
-The canonical exposures can be made again from the Level 2 files, so they can
-live on fast storage that is purged: set `CAMPFIRE_EXPOSURE_ROOT` and the
-exposure tree goes under it (same layout), while the Level 2 files, flag files
-and mosaics stay under `CAMPFIRE_ROOT`. On TACC, for example:
+Working files the pipeline can make again can live on fast storage that
+is purged: set `CAMPFIRE_SCRATCH`, and the Roman canonical exposures and
+their previews go under it (same layout), as do the outlier step's temporary
+files (`$CAMPFIRE_SCRATCH/tmp`). The Level 2 files, flag files, tie maps and
+mosaics stay under `CAMPFIRE_ROOT`. Roman canonical exposures are not
+published. On TACC, for example:
 
 ```bash
 export CAMPFIRE_ROOT=/corral/projects/<project>/campfire   # Level 2, mosaics
-export CAMPFIRE_EXPOSURE_ROOT=$SCRATCH/campfire            # exposure cache
+export CAMPFIRE_SCRATCH=$SCRATCH/campfire                  # working files
 cfpipe romanwfi run --field <field> --all --processes 8
 ```
 

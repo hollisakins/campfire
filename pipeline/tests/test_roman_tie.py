@@ -314,14 +314,19 @@ def test_a_field_cannot_override_detection(tmp_path):
         RomanField.load('deep', str(p))
 
 
-def test_the_exposure_tree_can_live_under_its_own_root(tmp_path, monkeypatch):
-    """$CAMPFIRE_EXPOSURE_ROOT moves the shared exposures (scratch on TACC);
-    the Level 2 files, flags and mosaics stay under $CAMPFIRE_ROOT."""
+def test_the_exposures_go_to_scratch_when_it_is_set(tmp_path, monkeypatch):
+    """$CAMPFIRE_SCRATCH takes the shared exposures (remade from Level 2 if
+    purged); the Level 2 files, flags and mosaics stay under $CAMPFIRE_ROOT."""
+    from campfire_layout import tree_class
     f = _field(tmp_path)
     cache = tmp_path / 'scratch'
-    monkeypatch.setenv('CAMPFIRE_EXPOSURE_ROOT', str(cache))
+    monkeypatch.setenv('CAMPFIRE_SCRATCH', str(cache))
     path = _exposure(f, VISITS[0], 'wfi01')
     assert path.startswith(str(cache / 'products' / 'romanwfi' / 'exposures'))
     assert f.raw_root.startswith(str(tmp_path / 'root'))
     assert f.get_exposure_files('f087') == [path]
     assert f.filter_dir('f087', work=True).startswith(str(tmp_path / 'root'))
+    assert f.filter_dir('f087').startswith(str(tmp_path / 'root'))
+    assert tree_class(os.path.relpath(path, cache)) == 'regenerable'
+    monkeypatch.delenv('CAMPFIRE_SCRATCH')
+    assert f.exposure_path(path, 'f087').startswith(str(tmp_path / 'root'))

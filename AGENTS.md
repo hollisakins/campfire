@@ -55,7 +55,7 @@ Programs carry access control: proprietary programs are visible only to their me
 
 ## Rules that apply everywhere
 
-**Real data is not a test fixture.** Machines running agents often hold the production data tree (under `$CAMPFIRE_ROOT`). Run tests and experiments with `CAMPFIRE_ROOT` pointed at a scratch directory. A test that misses a patch can otherwise write into the real tree. 
+**Real data is not a test fixture.** Machines running agents often hold the production data tree (under `$CAMPFIRE_ROOT`). Run tests and experiments with `CAMPFIRE_ROOT` pointed at a scratch directory, and `CAMPFIRE_SCRATCH` unset or pointed at one too. A test that misses a patch can otherwise write into the real tree. 
 
 **Tests are fast.** A test never waits on the clock or the network: patch sleeps, timeouts and retry waits. Synthetic data is no larger than the code under test needs. Check a new test's time with `--durations` before pushing; in `pipeline/`, one that still takes more than ~5 s is marked `slow` (see `pipeline/AGENTS.md`).
 

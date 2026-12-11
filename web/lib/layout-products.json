@@ -588,7 +588,7 @@
       "name": "romanwfi_exposure",
       "instrument": "romanwfi",
       "tree": "products",
-      "lifecycle": "cloud-backed-product",
+      "lifecycle": "regenerable",
       "bucket": null,
       "scope_keys": [
         "pid",
@@ -606,7 +606,7 @@
       "name": "romanwfi_exposure_preview",
       "instrument": "romanwfi",
       "tree": "products",
-      "lifecycle": "cloud-backed-product",
+      "lifecycle": "regenerable",
       "bucket": null,
       "scope_keys": [
         "pid",
@@ -624,7 +624,7 @@
       "name": "romanwfi_exposure_full",
       "instrument": "romanwfi",
       "tree": "products",
-      "lifecycle": "cloud-backed-product",
+      "lifecycle": "regenerable",
       "bucket": null,
       "scope_keys": [
         "pid",

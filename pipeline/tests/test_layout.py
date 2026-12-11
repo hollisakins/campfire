@@ -298,3 +298,24 @@ def test_cross_package_agreement(tmp_path, monkeypatch):
                     data_subdir="7076", files=["jw*"], gratings=["PRISM"])
     o.setup_workspace_directory(str(tmp_path / "raw"), str(tmp_path / "products"))
     assert Path(o.workspace_dir) == expected
+
+
+def test_scratch_products_follow_campfire_scratch(tmp_path, monkeypatch):
+    from campfire_layout import Scope, dir_for, local_path, scratch_work_dir
+    from campfire_layout import products
+    root, scratch = tmp_path / 'root', tmp_path / 'scratch'
+    scope = Scope(pid='1084', filt='f158', field='deep')
+    monkeypatch.delenv('CAMPFIRE_SCRATCH', raising=False)
+    assert dir_for('romanwfi_exposure', scope, root=root).is_relative_to(root)
+    assert scratch_work_dir() is None
+    monkeypatch.setenv('CAMPFIRE_SCRATCH', str(scratch))
+    assert (dir_for('romanwfi_exposure', scope, root=root)
+            == scratch / 'products/romanwfi/exposures/1084/f158')
+    assert local_path('romanwfi_exposure_preview', scope, 'x_preview.png',
+                      root=root).is_relative_to(scratch)
+    assert dir_for('romanwfi_mosaic', scope, root=root).is_relative_to(root)
+    assert scratch_work_dir() == scratch / 'tmp'
+    # only remakeable, unpublished products may be working files
+    for spec in products.PRODUCTS.values():
+        if spec.scratch:
+            assert spec.bucket is None and spec.lifecycle.value == 'regenerable'
