@@ -1988,64 +1988,13 @@ CREATE POLICY "admin_select_dr_index_schemas"
   USING ((SELECT public.is_admin()));
 
 -- ============================================================================
--- campfire_reader (Catalog Read Model phase 4, supabase/reader-role.md)
+-- campfire_reader (supabase/reader-role.md)
 -- ============================================================================
--- A read-only Postgres login for public data: what an anonymous reader of the
--- portal could see, as SQL. Every predicate is a stored column, never a
--- helper function: the role has no JWT, no auth.uid() and no EXECUTE on
--- anything, so the policies have to be self-contained. The child tables
--- (lines, line_fits, photometry, catalog_matches) gate through the parent
--- they reference; the parent's reader policy applies inside the EXISTS, so a
--- child row is visible exactly when its parent is. check_reader_role.sql is
--- the guard.
-
-CREATE POLICY "reader_select_programs"
-  ON programs FOR SELECT TO campfire_reader
-  USING (is_public);
-
-CREATE POLICY "reader_select_observations"
-  ON observations FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.programs p WHERE p.program_slug = observations.program_slug AND p.is_public));
-
-CREATE POLICY "reader_select_pointings"
-  ON pointings FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.observation = pointings.observation));
-
-CREATE POLICY "reader_select_mosaics"
-  ON mosaics FOR SELECT TO campfire_reader
-  USING (deploy_status = 'published');
-
-CREATE POLICY "reader_select_fields"
-  ON fields FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.mosaics ni WHERE ni.field = fields.field AND ni.deploy_status = 'published'));
-
-CREATE POLICY "reader_select_objects"
-  ON objects FOR SELECT TO campfire_reader
-  USING (is_public AND is_active AND has_published_spectrum);
-
-CREATE POLICY "reader_select_targets"
-  ON targets FOR SELECT TO campfire_reader
-  USING (is_public AND has_published_spectrum);
-
-CREATE POLICY "reader_select_spectra"
-  ON spectra FOR SELECT TO campfire_reader
-  USING (is_public AND deploy_status = 'published');
-
-CREATE POLICY "reader_select_line_fits"
-  ON line_fits FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.spectrum_id = line_fits.spectrum_id));
-
-CREATE POLICY "reader_select_lines"
-  ON lines FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.spectrum_id = lines.spectrum_id));
-
-CREATE POLICY "reader_select_catalog_matches"
-  ON catalog_matches FOR SELECT TO campfire_reader
-  USING (object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.objects o WHERE o.object_id = catalog_matches.object_id));
-
-CREATE POLICY "reader_select_photometry"
-  ON photometry FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.catalog_matches p WHERE p.match_id = photometry.match_id));
+-- A read-only Postgres login for public data. It reads the live catalog
+-- through the views of schema catalog (catalog.sql, generated from
+-- model/model.json), which state their row predicates themselves, and holds
+-- no grant or policy on the live catalog tables. check_reader_role.sql is the
+-- guard.
 
 -- Releases. The reader and anon (a signed-out visitor of /releases) read the
 -- same rows of a published or retired release: its row, its docs, its mosaic

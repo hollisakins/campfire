@@ -71,6 +71,7 @@ schema_paths = [
   "./schemas/views.sql",
   "./schemas/indexes.sql",
   "./schemas/policies.sql",
+  "./schemas/catalog.sql",
 ]
 
 [db.seed]

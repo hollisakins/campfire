@@ -16,6 +16,9 @@
 --   admin           → both.
 --   (Share-link accounts are covered by check_share_link_scoping.sql.)
 --
+-- Part C, schema catalog: its data views are permission denied to every
+-- principal above (they are the public SQL login's), its model views readable.
+--
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_access_matrix.sql
 -- Everything is inside one rolled-back transaction.
 
@@ -224,6 +227,35 @@ BEGIN
   END IF;
 
   RAISE NOTICE 'OK: access matrix holds for anon / no-grant / grantee / admin over % surfaces + RPCs.', array_length(surfaces, 1);
+END $$;
+
+-- ============================================================================
+-- Part C: schema catalog (catalog.sql). Its data views are the public SQL
+-- login's (check_reader_role.sql): permission denied to anon and to every
+-- signed-in account, admin included, who read the live tables under RLS. The
+-- model views describe the model and are readable by all of them.
+-- ============================================================================
+DO $$
+DECLARE
+  who text[][] := ARRAY[['anon', NULL], ['nogrant', '00000000-0000-0000-0000-0000000000c3'],
+                        ['grantee', '00000000-0000-0000-0000-0000000000c2'], ['admin', '00000000-0000-0000-0000-0000000000c1']];
+  v record; i int; got int; n_views int := 0;
+BEGIN
+  FOR v IN SELECT table_name, true AS is_data FROM catalog.model_tables WHERE 'catalog' = ANY (surfaces)
+           UNION ALL SELECT unnest(ARRAY['model_tables', 'model_columns', 'model_version']), false LOOP
+    n_views := n_views + 1;
+    FOR i IN 1 .. array_length(who, 1) LOOP
+      got := pg_temp.zzz_am_count(CASE WHEN who[i][1] = 'anon' THEN 'anon' ELSE 'authenticated' END, who[i][2]::uuid,
+                                  format('SELECT count(*) FROM catalog.%I', v.table_name));
+      IF v.is_data AND got <> -1 THEN
+        RAISE EXCEPTION 'MATRIX catalog.%: % read % row(s); the data views are the SQL login''s only', v.table_name, who[i][1], got;
+      END IF;
+      IF NOT v.is_data AND got <= 0 THEN
+        RAISE EXCEPTION 'MATRIX catalog.%: % got % (expected the model''s rows)', v.table_name, who[i][1], got;
+      END IF;
+    END LOOP;
+  END LOOP;
+  RAISE NOTICE 'OK: catalog: % views, the data views closed to anon / no-grant / grantee / admin, the model views open', n_views;
 END $$;
 
 ROLLBACK;

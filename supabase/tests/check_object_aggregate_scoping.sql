@@ -10,7 +10,8 @@
 -- / gratings. This asserts the canonical helper object_scoped_aggregates() and
 -- the primary catalog RPC get_filtered_objects_paginated() scope those columns.
 -- The other read paths (CSV export, Python sync, map markers, object detail)
--- reuse the same helper or mirror its logic.
+-- reuse the same helper or mirror its logic; catalog.objects (the public SQL
+-- login's) computes its own and is compared with the helper here.
 --
 -- Run locally:
 --   eval "$(supabase status -o env | grep '^DB_URL=')"
@@ -116,6 +117,30 @@ BEGIN
   END IF;
 
   RAISE NOTICE 'OK: object aggregate scoping holds (helper + list RPC).';
+END $$;
+
+-- The public SQL login's objects (catalog.objects) carry the aggregates the
+-- helper gives a reader of the public programs, on every object, the fixture's
+-- mixed object included; catalog_matches.programs is its object's.
+DO $$
+DECLARE n int; pub text[];
+BEGIN
+  SELECT array_agg(program_slug) INTO pub FROM programs WHERE is_public;
+  SELECT count(*) INTO n
+  FROM catalog.objects c
+  CROSS JOIN LATERAL public.object_scoped_aggregates(c.object_id, pub, false) a
+  WHERE c.programs IS DISTINCT FROM a.programs OR c.gratings IS DISTINCT FROM a.gratings
+     OR c.observations IS DISTINCT FROM a.observations OR c.n_targets IS DISTINCT FROM a.n_targets::bigint
+     OR c.n_spectra IS DISTINCT FROM a.n_spectra::bigint OR c.max_snr IS DISTINCT FROM a.max_snr
+     OR c.max_exposure_time IS DISTINCT FROM a.max_exposure_time;
+  IF n <> 0 THEN RAISE EXCEPTION '% catalog.objects row(s) disagree with object_scoped_aggregates for the public programs', n; END IF;
+  IF NOT EXISTS (SELECT 1 FROM catalog.objects WHERE object_name = 'TEST-OBJ-SCOPING') THEN
+    RAISE EXCEPTION 'fixture: the mixed object is not in catalog.objects';
+  END IF;
+  SELECT count(*) INTO n FROM catalog.catalog_matches m JOIN catalog.objects o ON o.object_id = m.object_id
+  WHERE m.programs IS DISTINCT FROM o.programs;
+  IF n <> 0 THEN RAISE EXCEPTION '% catalog_matches row(s) carry programs other than their object''s', n; END IF;
+  RAISE NOTICE 'OK: catalog.objects aggregates = object_scoped_aggregates over the public programs';
 END $$;
 
 ROLLBACK;

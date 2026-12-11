@@ -805,6 +805,8 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.line_fit_stale_spectrum(TEXT, TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.line_fit_stale_spectrum(TEXT, TEXT, TEXT, TEXT) TO service_role;
+-- catalog.line_fits calls it, and a view checks EXECUTE as the caller
+GRANT EXECUTE ON FUNCTION public.line_fit_stale_spectrum(TEXT, TEXT, TEXT, TEXT) TO campfire_reader;
 
 
 -- =============================================================================
@@ -10032,23 +10034,7 @@ GRANT EXECUTE ON FUNCTION public.set_deployment_status(integer, text, uuid, text
 -- All four are SECURITY DEFINER behind the admin-or-service-role guard; the
 -- table itself is admin-readable only (RLS) and never written by a client.
 
--- catalog_model_version: the version of the live catalog's tables. A client
--- compares the major with the one it was written for (GET /api/v1/version
--- reports it, and begin_deploy_scope checks a writer's): a rename, a removal
--- or a change of what a column or key means is a new major; an added column
--- or table is a minor, which an older client ignores. Major 0 is the tables
--- as they were before the primary data model. The migration that changes the
--- tables changes this function with them.
-CREATE OR REPLACE FUNCTION public.catalog_model_version()
-RETURNS TABLE (major integer, minor integer)
-LANGUAGE sql IMMUTABLE
-SET search_path = public, pg_temp
-AS $$ SELECT 0, 1 $$;
-
-COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model.';
-
-REVOKE ALL ON FUNCTION public.catalog_model_version() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.catalog_model_version() TO authenticated, service_role;
+-- catalog_model_version() is generated from model/model.json into catalog.sql.
 
 
 -- pointings_from_jsonb: an observation's pointings (observations.pointings) as
@@ -13655,70 +13641,94 @@ GRANT EXECUTE ON FUNCTION public.dr_public_programs(text) TO service_role;
 
 
 -- -----------------------------------------------------------------------------
--- Where an object's published redshift comes from, as a reader of the release
--- can trace it. A release publishes the collaboration's redshift and grade as
--- they stood at the freeze, whichever spectra they rest on; this says whether
--- the release holds the evidence. p_programs is the set of programs the
--- release holds (those public at the freeze).
+-- Where an object's redshift comes from, as a reader of some of its spectra
+-- can trace it. The redshift and grade are the collaboration's, whichever
+-- spectra they rest on; this says whether the spectra the reader holds
+-- (p_in_view: a release's frozen spectra of its programs in
+-- dr_object_redshift_source, the public published spectra in catalog.objects)
+-- carry the evidence.
 --   <a spectrum's name>  the redshift is that spectrum's automatic redshift,
---                        and the spectrum is in the release;
+--                        and the reader holds the spectrum;
 --   'manual'             an inspector set it (typed it, or accepted an
 --                        automatic value no current spectrum still carries);
---   'external'           it cannot be traced to a spectrum in the release: it
---                        is the automatic redshift of a spectrum outside it,
---                        or an inspector set it with spectra outside the
---                        release in view and no release spectrum's automatic
---                        redshift agrees within 1% in (1+z).
+--   'external'           it cannot be traced to a spectrum the reader holds:
+--                        it is the automatic redshift of another spectrum, or
+--                        an inspector set it with other spectra in view and
+--                        no automatic redshift of the reader's spectra agrees
+--                        within 1% in (1+z).
 --   NULL                 the object has no redshift, or an automatic one whose
 --                        spectrum cannot be identified.
--- "Spectra outside the release in view": the sign-off set
--- (reviewed_spectrum_ids) names a spectrum that is not one of the object's
--- spectra in the release, or no set is recorded and the object has spectra of
--- other programs.
+-- "Other spectra in view": the sign-off set (p_reviewed) names a spectrum the
+-- reader does not hold, or no set is recorded and the object has spectra the
+-- reader does not hold. p_z is objects.redshift (six decimals; a spectrum's
+-- automatic redshift is compared at that precision). The member arrays, one
+-- entry per spectrum of the object, run in parallel. IMMUTABLE SQL over its
+-- arguments only, so the public SQL reader may call it.
+CREATE OR REPLACE FUNCTION public.redshift_source_rule(
+  p_z numeric, p_inspected numeric, p_used_auto boolean, p_reviewed integer[], p_auto_spectrum_id integer,
+  p_ids integer[], p_names text[], p_z_autos double precision[], p_in_view boolean[])
+RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+AS $$
+  WITH m AS (
+    SELECT u.id AS spectrum_id, u.name, u.z_auto AS redshift_auto, u.in_view
+    FROM unnest(p_ids, p_names, p_z_autos, p_in_view) AS u(id, name, z_auto, in_view)
+  ),
+  f AS (
+    -- an automatic value: never inspected, or accepted as it was at sign-off
+    SELECT (p_inspected IS NULL OR p_used_auto) AS automatic,
+           -- the reader's spectrum that carries exactly this value, the object's own choice first
+           (SELECT m.name FROM m WHERE m.in_view AND round(m.redshift_auto::numeric, 6) = p_z
+            ORDER BY (m.spectrum_id = p_auto_spectrum_id) DESC NULLS LAST, m.spectrum_id LIMIT 1) AS carried_by,
+           EXISTS (SELECT 1 FROM m WHERE NOT m.in_view AND round(m.redshift_auto::numeric, 6) = p_z) AS carried_outside,
+           EXISTS (SELECT 1 FROM m WHERE m.in_view AND p_z > -1
+                     AND abs(m.redshift_auto - p_z::double precision) / (1.0 + p_z::double precision) < 0.01) AS view_agrees,
+           NOT EXISTS (SELECT 1 FROM m WHERE NOT m.in_view) AS all_in_view
+  )
+  SELECT CASE
+           WHEN p_z IS NULL THEN NULL
+           WHEN f.automatic AND f.carried_by IS NOT NULL THEN f.carried_by
+           WHEN f.automatic AND f.carried_outside THEN 'external'
+           -- never inspected, and no spectrum carries the value
+           WHEN p_inspected IS NULL THEN CASE WHEN f.all_in_view THEN NULL ELSE 'external' END
+           -- set by an inspector, with other spectra in view
+           WHEN (CASE WHEN COALESCE(cardinality(p_reviewed), 0) > 0
+                      THEN EXISTS (SELECT 1 FROM unnest(p_reviewed) v
+                                   WHERE NOT EXISTS (SELECT 1 FROM m WHERE m.in_view AND m.spectrum_id = v))
+                      ELSE NOT f.all_in_view END)
+                AND NOT f.view_agrees THEN 'external'
+           ELSE 'manual'
+         END
+  FROM f;
+$$;
+
+COMMENT ON FUNCTION public.redshift_source_rule(numeric, numeric, boolean, integer[], integer, integer[], text[], double precision[], boolean[]) IS 'Where an object''s redshift comes from for a reader of some of its spectra (p_in_view): the name of the reader''s spectrum whose automatic redshift it is, ''manual'' (set by an inspector), ''external'' (not traceable to a spectrum the reader holds), or NULL. Shared by dr_object_redshift_source (a release) and catalog.objects (the live catalog).';
+
+REVOKE ALL ON FUNCTION public.redshift_source_rule(numeric, numeric, boolean, integer[], integer, integer[], text[], double precision[], boolean[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.redshift_source_rule(numeric, numeric, boolean, integer[], integer, integer[], text[], double precision[], boolean[]) TO authenticated, service_role, campfire_reader;
+
+-- Where a frozen object's published redshift comes from, as a reader of the
+-- release can trace it: redshift_source_rule over the object's frozen
+-- spectra, the release holding those of its programs (p_programs: those
+-- public at the freeze). NULL for an object the release did not freeze.
 CREATE OR REPLACE FUNCTION public.dr_object_redshift_source(p_tag text, p_object_id integer, p_programs text[])
 RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  WITH o AS (
-    SELECT d.redshift::numeric(10,6) AS z, d.redshift_inspected, d.inspected_used_auto, d.reviewed_spectrum_ids,
-           d.redshift_auto_spectrum_id, d.evidence_programs
-    FROM dr_objects d WHERE d.tag = p_tag AND d.object_id = p_object_id
-  ),
-  m AS (   -- the object's frozen spectra; in_release: of a program the release holds
-    SELECT s.spectrum_id, s.spectrum_name AS name, s.redshift_auto, s.program_slug = ANY (p_programs) AS in_release
+  SELECT public.redshift_source_rule(
+           d.redshift::numeric(10,6), d.redshift_inspected, d.inspected_used_auto, d.reviewed_spectrum_ids,
+           d.redshift_auto_spectrum_id, m.ids, m.names, m.z_autos, m.in_view)
+  FROM dr_objects d
+  CROSS JOIN LATERAL (
+    SELECT array_agg(s.spectrum_id ORDER BY s.spectrum_id) AS ids,
+           array_agg(s.spectrum_name ORDER BY s.spectrum_id) AS names,
+           array_agg(s.redshift_auto ORDER BY s.spectrum_id) AS z_autos,
+           array_agg(s.program_slug = ANY (p_programs) ORDER BY s.spectrum_id) AS in_view
     FROM dr_targets t JOIN dr_spectra s ON s.tag = t.tag AND s.target_name = t.target_name
     WHERE t.tag = p_tag AND t.object_id = p_object_id
-  ),
-  f AS (
-    SELECT o.*,
-           -- an automatic value: never inspected, or accepted as it was at sign-off
-           (o.redshift_inspected IS NULL OR o.inspected_used_auto) AS automatic,
-           -- the spectrum that carries exactly this value, the freeze's own choice first
-           -- (objects.redshift keeps six decimals; a spectrum's automatic
-           -- redshift is compared at that precision)
-           (SELECT m.name FROM m WHERE m.in_release AND round(m.redshift_auto::numeric, 6) = o.z
-            ORDER BY (m.spectrum_id = o.redshift_auto_spectrum_id) DESC NULLS LAST, m.spectrum_id LIMIT 1) AS carried_by,
-           EXISTS (SELECT 1 FROM m WHERE NOT m.in_release AND round(m.redshift_auto::numeric, 6) = o.z) AS carried_outside,
-           EXISTS (SELECT 1 FROM m WHERE m.in_release AND o.z > -1
-                     AND abs(m.redshift_auto - o.z::double precision) / (1.0 + o.z::double precision) < 0.01) AS release_agrees,
-           CASE WHEN COALESCE(cardinality(o.reviewed_spectrum_ids), 0) > 0
-                THEN EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v
-                             WHERE NOT EXISTS (SELECT 1 FROM m WHERE m.in_release AND m.spectrum_id = v))
-                ELSE NOT (o.evidence_programs <@ p_programs) END AS outside_in_view
-    FROM o
-  )
-  SELECT CASE
-           WHEN f.z IS NULL THEN NULL
-           WHEN f.automatic AND f.carried_by IS NOT NULL THEN f.carried_by
-           WHEN f.automatic AND f.carried_outside THEN 'external'
-           -- never inspected, and no spectrum carries the value
-           WHEN f.redshift_inspected IS NULL THEN CASE WHEN f.evidence_programs <@ p_programs THEN NULL ELSE 'external' END
-           -- set by an inspector
-           WHEN f.outside_in_view AND NOT f.release_agrees THEN 'external'
-           ELSE 'manual'
-         END
-  FROM f;
+  ) m
+  WHERE d.tag = p_tag AND d.object_id = p_object_id;
 $$;
 
 COMMENT ON FUNCTION public.dr_object_redshift_source(text, integer, text[]) IS 'Where a frozen object''s redshift comes from, for a release holding the given programs: the name of the release spectrum whose automatic redshift it is, ''manual'' (set by an inspector), ''external'' (not traceable to a spectrum in the release), or NULL. Internal to the export functions and the service role.';

@@ -1,9 +1,9 @@
 # Direct SQL access to the public catalog (`campfire_reader`)
 
-A read-only Postgres login for the public CAMPFIRE catalog: the same tables
-the portal and the Python client read, as SQL, for psql, pandas, DuckDB or
-TOPCAT. Catalog Read Model phase 4. The tables are the contract; the role
-sees what an anonymous reader of the portal could see, and nothing else.
+A read-only Postgres login for the public CAMPFIRE catalog: the catalog the
+portal and the Python client read, as SQL, for psql, pandas, DuckDB or
+TOPCAT. The tables are the contract; the role sees what an anonymous reader
+of the portal could see, and nothing else.
 
 ## Connecting
 
@@ -44,7 +44,7 @@ import duckdb
 con = duckdb.connect()
 con.sql("INSTALL postgres; LOAD postgres;")
 con.sql("ATTACH 'dbname=postgres user=campfire_reader host=db.campfire-jwst.org' AS cf (TYPE postgres, READ_ONLY)")
-con.sql("SELECT count(*) FROM cf.public.spectra").show()
+con.sql("SELECT count(*) FROM cf.catalog.spectra").show()
 ```
 
 TOPCAT, DBeaver and the like take the same values as fields: host
@@ -55,7 +55,7 @@ Limits, set on the role: 30 s per statement, 60 s idle in a transaction,
 read-only transactions, 20 connections in all through a transaction-mode
 pooler (PgBouncer). Postgres has no per-query row cap; the statement timeout
 and `work_mem` bound a query instead. Page a large pull with keyset
-predicates (`WHERE id > :last ORDER BY id LIMIT 10000`), not `OFFSET`.
+predicates (`WHERE object_id > :last ORDER BY object_id LIMIT 10000`), not `OFFSET`.
 Session state does not survive a transaction in a transaction-mode pooler,
 and the pooler resets the server connection after every transaction
 (`DISCARD ALL`): no `SET` that outlives a transaction, no temp tables, no
@@ -71,30 +71,32 @@ not a way in. Please do not.
 
 ## What the role sees
 
-Live catalog, the rows a signed-out reader of the portal sees:
+Live catalog, the rows a signed-out reader of the portal sees, as the views
+of schema `catalog` (the role's `search_path` is `catalog, public`, so
+`objects` is `catalog.objects`):
 
 | table | rows |
 |---|---|
 | `programs` | public programs |
 | `observations` | observations of public programs |
 | `pointings` | the NIRSpec MSA pointings of each visible observation (one row per observation and `pointing_id`: where the instrument pointed, what was taken, the outline of the four MSA quadrants) |
-| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `search_text`) count public published members only; `redshift_auto_spectrum_id` (the `spectra.id` that `redshift_auto` is taken from) is empty when that spectrum is not public and published |
-| `targets` | public, with a published spectrum (one row per MSA target per observation) |
-| `spectra` | public and published (one row per reduced spectrum; `fits_path` is the storage key) |
-| `line_fits` | the fit run of each visible spectrum (provenance: `z_used`, `stale_redshift`, versions) |
+| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `filters`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`) count public published spectra only; `redshift_auto_spectrum_id` and `reviewed_spectrum_ids` name public published spectra only |
+| `spectra` | public and published (one row per reduced spectrum, with its target, field and object) |
+| `line_fits` | the fit run of each visible spectrum (provenance: `z_used`, `stale_redshift`, `stale_spectrum`, versions) |
 | `lines` | one row per visible spectrum × line (`line`, `component`, `flux`, `snr`, `ew_rest`, kinematics); `object_id` is the owning object |
-| `catalog_matches` | the photometry cross-match of each visible object |
+| `catalog_matches` | the photometric-catalog match of each visible object |
 | `photometry` | one row per match × band (`band`, `flux`, `flux_err` in µJy, `mag`, `snr`); `object_id` is the owning object |
-| `mosaics` | published mosaics of every imaging instrument (`instrument`; one row per instrument, field, tile, filter, pixel scale, extension and epoch; `file_path` is the storage key). Named `nircam_images` until December 2026 |
+| `photometry_bands` | one row per catalog and band: its wavelengths (`wav`, `wav_min`, `wav_max` in µm) |
+| `shutters` | the MSA shutters (or fixed slit) placed on each visible target |
+| `mosaics` | published mosaics of every imaging instrument (one row per instrument, field, tile, filter, pixel scale and epoch; `sci_path`, `err_path`, `wht_path`, `srcmask_path` are the storage keys of its images) |
 | `fields` | fields with a published mosaic |
 
-`objects` resolves to a view in the `reader` schema (the role's `search_path`
-is `reader, public`): the same rows and columns as the table, with the member
-aggregates computed over the public published members, since the table's
-stored aggregates count every member, private programs included. The table
-itself is granted without those columns, so `SELECT * FROM public.objects` is
-refused while `SELECT * FROM objects` works; `public.objects.id` and the other
-plain columns remain readable for joins.
+The names and columns are the data model's. Every column carries its
+description and unit as a comment (`\d+ catalog.objects`);
+`catalog.model_tables` and `catalog.model_columns` list the model's tables
+and columns, a release's too, and `catalog.model_version` is the version of
+these tables as `(major, minor)`. The views compute their rows and aggregates
+from the catalog's own tables, which this login cannot read.
 
 ## Data releases
 
@@ -120,19 +122,22 @@ field in `dr_fields` and its files in `dr_manifest`, each keyed by `tag`.
 `dr_releases` and `dr_docs` hold a release's page text and documentation;
 `dr_errata` its dated errata.
 
-Nothing else: no functions, no user tables, no storage registry, no
-unpublished or private row under any query (`supabase/tests/check_reader_role.sql`
-is the guard; the policies are `reader_select_*` in `supabase/schemas/policies.sql`,
-the views are in `views.sql`). Proprietary data stays behind the API, where
-the JWT is.
+Nothing else: no live table, no user tables, no storage registry, no
+function beyond the two pure ones the views call, no unpublished or private
+row under any query (`supabase/tests/check_reader_role.sql` is the guard; the
+views are generated from `model/model.json` into `supabase/schemas/catalog.sql`,
+the registry policies are `reader_select_dr_*` in `policies.sql`). Proprietary
+data stays behind the API, where the JWT is.
 
 ## Columns worth knowing
 
-- `objects.programs`, `observations`, `gratings` are arrays: `'PRISM' = ANY(gratings)`,
-  `programs && ARRAY['rubies']`.
+- `objects.programs`, `observations`, `gratings`, `filters` are arrays:
+  `'PRISM' = ANY(gratings)`, `programs && ARRAY['rubies']`.
 - `objects.redshift` is the adopted redshift (inspected when there is one, else
   the automatic one); `redshift_quality` 1–4; `redshift_auto`, `redshift_inspected`
-  are the two sources.
+  are the two sources. `redshift_source` says where it comes from: the name of
+  the spectrum whose automatic redshift it is, `manual`, or `external` (not
+  traceable to a spectrum this login can read).
 - `lines.line` names follow the pipeline line list (`Halpha`, `OIII5007`, the
   doublet totals `OII3727`, `CIII1908`, …); `component` is `narrow`, `broad`
   or `doublet`. A fit is `line_fits.stale_redshift` when the object's redshift
@@ -140,9 +145,6 @@ the JWT is.
 - `photometry.mag` is AB (`23.9 - 2.5 log10(flux[µJy])`), NULL for a
   non-positive flux.
 - `last_inspected_by` is the inspector's name.
-- Bookkeeping columns (`version`, `staleness_reason`, `search_text`,
-  `reviewed_spectrum_ids`) are internal and may change meaning between
-  releases.
 
 ## The example query
 
@@ -154,8 +156,8 @@ SELECT o.object_id, o.redshift, o.redshift_quality
 FROM objects o
 WHERE o.redshift >= 4.9
   AND o.gratings && ARRAY['PRISM', 'G395M']
-  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.id AND l.line = 'CIII1908' AND l.snr >= 5)
-  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.id AND l.line = 'OIII5007' AND l.snr >= 3)
+  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.object_id AND l.line = 'CIII1908' AND l.snr >= 5)
+  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.object_id AND l.line = 'OIII5007' AND l.snr >= 3)
 ORDER BY o.redshift DESC;
 ```
 
@@ -166,7 +168,8 @@ SELECT o.object_name, o.redshift
 FROM rel_nirspec_v1_0.objects o
 WHERE o.redshift >= 4.9
   AND EXISTS (SELECT 1 FROM rel_nirspec_v1_0.lines l
-              WHERE l.object_id = o.object_id AND l.line = 'CIII1908' AND l.snr >= 5);
+              JOIN rel_nirspec_v1_0.spectra s ON s.spectrum_id = l.spectrum_id
+              WHERE s.object_id = o.object_id AND l.line = 'CIII1908' AND l.snr >= 5);
 ```
 
 The portal's Advanced Filters modal copies a query as the same JSON tree the
