@@ -190,6 +190,30 @@ def skycell_tile(name):
     }
 
 
+def region_grid(prefix):
+    """The pixel grid of a projection region (version 2 map, 55 mas): the
+    :class:`~campfire_pipeline.imaging.grid.TileGrid` every cell of the
+    region is a window of (:func:`cell_origin`). Its pixel ``(0, 0)`` is that
+    of cell ``x00y00``."""
+    from campfire_pipeline.imaging.grid import TileGrid
+    return TileGrid(crval=tuple(region_tangent_point(prefix)),
+                    crpix=(_ORIGIN, _ORIGIN), shape=(NXY, NXY), rotation=0.0,
+                    pixel_scale=0.055)
+
+
+def cell_origin(name):
+    """``(region prefix, x0, y0)``: the pixel of its region's grid
+    (:func:`region_grid`) at which the cell *name* starts."""
+    _, ix, iy = _parse(name)
+    return SKYCELL_RE.match(str(name))['prefix'], STEP * ix, STEP * iy
+
+
+def cell_grid(name):
+    """The cell *name* as a window of its region's grid."""
+    prefix, x0, y0 = cell_origin(name)
+    return region_grid(prefix).window(x0, y0, NXY, NXY)
+
+
 def skycell_wcs(name, version=TILE_VERSION):
     """An astropy TAN WCS of the cell in map ``version`` (1 or 2; module
     docstring). A version 1 WCS has east to the right."""

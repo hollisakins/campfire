@@ -26,7 +26,8 @@ from shapely.ops import unary_union
 DEFAULT_TILE_BUFFER_DEG = 0.003
 
 
-def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None):
+def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None,
+                             cache=None):
     """Return the subset of ``exposure_files`` whose detector footprints
     intersect ``tile_polygon`` (a ``shapely.geometry.Polygon`` in sky
     coordinates).
@@ -35,10 +36,17 @@ def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None):
     ``wcs_pix2world`` on the four corners of the array: ``NAXIS1`` x
     ``NAXIS2`` of the SCI extension (2048 x 2048 on a NIRCam detector,
     1032 x 1024 on MIRI), or ``in_shape = (nx, ny)`` when given.
+
+    ``cache`` (a dict, kept by a caller that selects for many tiles) holds
+    the footprints, so each file is opened once and not once per tile.
     """
 
     selected = []
     for f in exposure_files:
+        if cache is not None and f in cache:
+            if tile_polygon.intersects(cache[f]):
+                selected.append(f)
+            continue
         with fits.open(f, ignore_missing_simple=True, memmap=False) as hdul:
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
@@ -54,6 +62,8 @@ def select_overlapping_files(exposure_files, tile_polygon, *, in_shape=None):
             )
             worldcoords = wcs.wcs_pix2world(pixcoords, 0)
         file_polygon = Polygon(worldcoords)
+        if cache is not None:
+            cache[f] = file_polygon
         if tile_polygon.intersects(file_polygon):
             selected.append(f)
     return selected
