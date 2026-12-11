@@ -280,3 +280,24 @@ def test_resample_builds_cells_in_blocks(tmp_path, monkeypatch, fields_file,
         assert np.array_equal(
             fits.getdata(kept[name] + '_i2d.fits', extname='SCI'),
             fits.getdata(one[name] + '_sci.fits'), equal_nan=True)
+    # a build interrupted after its manifest was written: the manifest
+    # lists no files yet, and the separate files are an earlier build's.
+    # The next run writes them again from the i2d and records them.
+    with open(kept[first] + '_manifest.json') as fp:
+        manifest = json.load(fp)
+    assert manifest['outputs']
+    manifest['outputs'] = []
+    with open(kept[first] + '_manifest.json', 'w') as fp:
+        json.dump(manifest, fp)
+    good = fits.getdata(kept[first] + '_sci.fits')
+    fits.writeto(kept[first] + '_sci.fits', np.zeros_like(good),
+                 overwrite=True)
+    capsys.readouterr()
+    _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'kept', 4,
+              chips, keep_i2d=True)
+    text = capsys.readouterr().out
+    assert 'was not finished' in text and 'block' not in text
+    assert np.array_equal(fits.getdata(kept[first] + '_sci.fits'), good,
+                          equal_nan=True)
+    with open(kept[first] + '_manifest.json') as fp:
+        assert json.load(fp)['outputs']

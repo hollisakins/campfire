@@ -261,7 +261,14 @@ def cell_manifest_path(field, config, filter_name, cell):
 
 def current_cells(field, config, filter_name):
     """The covered cells of the field that are current (module docstring):
-    the science file is there and the manifest carries today's token."""
+    the manifest carries today's token and the cell was finished.
+
+    Finished: the manifest lists the cell's science, error and weight files
+    (the resample records a mosaic's files last, after writing them, and a
+    rebuild starts from a manifest that lists none), and each is on disk at
+    the recorded size. A build that was interrupted is therefore not
+    current, whatever files an earlier one left.
+    """
     import os
 
     from campfire_pipeline.imaging.manifest import load_manifest
@@ -269,9 +276,15 @@ def current_cells(field, config, filter_name):
     for cell, token in cell_tokens(field, config, filter_name).items():
         manifest_path, sci = cell_manifest_path(field, config, filter_name,
                                                 cell)
-        if not os.path.exists(sci):
-            continue
         manifest = load_manifest(manifest_path)
-        if manifest is not None and manifest.get('plan_token') == token:
+        if manifest is None or manifest.get('plan_token') != token:
+            continue
+        sizes = {o['filename']: o['size']
+                 for o in manifest.get('outputs') or []}
+        files = [sci.replace('_sci.fits', suffix)
+                 for suffix in ('_sci.fits', '_err.fits', '_wht.fits')]
+        if all(os.path.basename(f) in sizes and os.path.exists(f)
+               and os.path.getsize(f) == sizes[os.path.basename(f)]
+               for f in files):
             current.add(cell)
     return current

@@ -288,13 +288,35 @@ def test_current_cells_need_the_token_and_the_science_file(tmp_path, sky,
     cell = sorted(tokens)[0]
     manifest, sci = plan.cell_manifest_path(field, config, 'f087', cell)
     os.makedirs(os.path.dirname(manifest), exist_ok=True)
-    with open(manifest, 'w') as fh:
-        json.dump({'schema': 2, 'inputs': [], 'plan_token': tokens[cell]}, fh)
-    assert plan.current_cells(field, config, 'f087') == set()   # no file
-    open(sci, 'w').close()
+    files = [sci.replace('_sci.fits', x)
+             for x in ('_sci.fits', '_err.fits', '_wht.fits')]
+
+    def write(token, listed):
+        with open(manifest, 'w') as fh:
+            json.dump({'schema': 2, 'inputs': [], 'plan_token': token,
+                       'outputs': [{'filename': os.path.basename(f),
+                                    'size': os.path.getsize(f)}
+                                   for f in listed]}, fh)
+
+    for f in files:
+        with open(f, 'w') as fh:
+            fh.write('pixels')
+    # a build that was interrupted: the manifest of the new build lists no
+    # files, whatever an earlier build left on disk
+    write(tokens[cell], [])
+    assert plan.current_cells(field, config, 'f087') == set()
+    write(tokens[cell], files[:1])               # stopped during the split
+    assert plan.current_cells(field, config, 'f087') == set()
+    write(tokens[cell], files)
     assert plan.current_cells(field, config, 'f087') == {cell}
-    with open(manifest, 'w') as fh:
-        json.dump({'schema': 2, 'inputs': [], 'plan_token': 'other'}, fh)
+    with open(files[2], 'w') as fh:              # not the file recorded
+        fh.write('other pixels')
+    assert plan.current_cells(field, config, 'f087') == set()
+    os.remove(files[2])
+    assert plan.current_cells(field, config, 'f087') == set()
+    with open(files[2], 'w') as fh:
+        fh.write('pixels')
+    write('other', files)
     assert plan.current_cells(field, config, 'f087') == set()
 
 
@@ -310,3 +332,50 @@ def test_a_region_fields_tiles_default_to_its_covered_cells(tmp_path, sky,
     assert orchestrate.default_tiles(field, 'f087', ['x']) == ['x']
     # a field of its own tiles keeps them
     assert orchestrate.default_tiles(plain(tmp_path), 'f087', None) is None
+
+
+def test_a_block_job_holds_what_it_compares_to_the_config(tmp_path, sky,
+                                                          centre):
+    """The outlier pass reads the exposures a block's inputs are compared
+    with, so they must be of the current process config as the inputs are."""
+    from campfire_pipeline.config import load_config
+    from campfire_pipeline.nircam import orchestrate as nircam
+    from campfire_pipeline.roman import orchestrate
+    ix, iy = centre
+    bx, by = 4 * (ix // 4), 4 * (iy // 4)
+    field = _field(tmp_path)
+    here = _level2(field, sky, 1, *_at(bx + 1, by + 1))
+    beside = _level2(field, sky, 2, *_at(bx + 3, by + 1))
+    far = _level2(field, sky, 3, *_at(bx + 4, by + 1, dx=4900.0))
+    from astropy.io import fits
+    for p in (here, beside, far):
+        path = field.exposure_path(p)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fits.PrimaryHDU().writeto(path)
+    config = load_config()
+    config['romanwfi']['align']['enabled'] = False
+    block = next(b for b in plan.config_blocks(field, config, 'f087')
+                 if f'{REGION}x{bx + 1:02d}y{by + 1:02d}' in b.cells)
+    assert far in block.compared and far not in block.inputs
+    seen = []
+    real = nircam._check_combine_config
+
+    def check(view, filters, *args, tiles=None, **kwargs):
+        seen.append(sorted(os.path.basename(p) for f in filters
+                           for p in view.get_exposure_files(f, tiles=tiles)))
+        return real(view, filters, *args, tiles=tiles, **kwargs)
+    import pytest as _pytest
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(nircam, '_check_combine_config', check)
+    try:
+        # these bare files cannot be combined; the checks come first
+        with pytest.raises(Exception):
+            orchestrate.run_block(field, config, 'f087',
+                                  block.name[len(REGION):])
+    finally:
+        mp.undo()
+    # the first check is the block's, over all three; the combine's own is
+    # over the inputs
+    assert len(seen) == 2 and len(seen[1]) == 2
+    assert seen[0] == sorted(os.path.basename(field.exposure_path(p))
+                             for p in (here, beside, far))

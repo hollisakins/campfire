@@ -441,11 +441,20 @@ def run_block(field, config, filtname, name, **kwargs):
                 f"{len(block.compared)} exposure(s) are not in the field's "
                 f"map table. Run `cfpipe romanwfi align --field "
                 f"{field.name} --filters {filtname}` first.")
+    view = field.block_view(block)
+    # The combine checks the process config of the exposures of its tiles:
+    # the block's inputs. The outlier pass also reads what they are compared
+    # with, so those are held to the same config here.
+    _nircam._check_combine_config(
+        view, [filtname], _scan_status(view, [filtname]),
+        _nircam._activate_config_hashes(config, view),
+        allow_unhashed=kwargs.get('allow_unhashed', False),
+        allow_mismatch=kwargs.get('allow_config_mismatch', False))
     log(f"=== Block {block.name}: {len(block.cells)} cell(s), "
         f"{len(block.inputs)} input(s), {len(block.compared)} exposure(s) "
         f"compared ===")
-    run_combine(field.block_view(block), config, filters=[filtname],
-                tiles=list(block.cells), **kwargs)
+    run_combine(view, config, filters=[filtname], tiles=list(block.cells),
+                **kwargs)
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,

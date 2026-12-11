@@ -115,7 +115,12 @@ published to PyPI when that PR merges.
   `plan` leaves out blocks whose cells are all current: a cell's manifest
   records a `plan_token`, a digest of the Level 2 identity, map and mask of
   each input and of each exposure it is compared with, and of the config,
-  which the plan recomputes without opening an exposure. Combining a
+  which the plan recomputes without opening an exposure. A cell counts
+  only when it was finished: its manifest lists the science, error and
+  weight files and each is on disk at the recorded size; a resample that
+  finds a manifest listing no files writes the separate files again. A
+  block job holds the exposures it compares to the process config, as it
+  does its inputs. Combining a
   region field without `--tiles` makes its covered sky cells.
 - **A Roman sky cell keeps its separate files only** (`_sci`, `_err`,
   `_wht`, `_srcmask`, `_exp`): the `_i2d.fits` is removed once they are
