@@ -168,8 +168,9 @@ ROMANWFI = Keyset(
     keys=[
         'CFP_ING',   # Level 2 ASDF -> canonical FITS
         'CFP_BKG',   # per-exposure background: readout pattern, sky, variance
+        'CFP_SRC',   # sources detected (ALGNCAT), what a field's tie uses
         'CFP_PREV',  # per-exposure preview PNG
-        'CFP_ALGN',  # astrometric align (optional per field)
+        'CFP_ALGN',  # astrometric align (unused: a field's tie is its own)
         'CFP_MASK',  # user region masks
         'CFP_BPIX',  # bad pixel mask (unused; shared flag-file slot)
         'CFP_OUT',   # outlier detection (per-visit ensemble)
@@ -179,6 +180,7 @@ ROMANWFI = Keyset(
             'CFP_PREV', 'CFP_ALGN', 'CFP_MASK', 'CFP_BPIX', 'CFP_OUT')},
         'CFP_ING':  'campfire: Level 2 ingest',
         'CFP_BKG':  'campfire: background (readout pattern, sky, variance)',
+        'CFP_SRC':  'campfire: sources detected (ALGNCAT)',
     },
     hashed=True,
 )

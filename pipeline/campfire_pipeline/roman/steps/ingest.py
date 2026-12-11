@@ -45,9 +45,7 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.roman import constants
 from campfire_pipeline.roman.disk_index import _iso
-from campfire_pipeline.roman.exposure import (
-    canonical_name, parse_l2_name, write_canonical,
-)
+from campfire_pipeline.roman.exposure import write_canonical
 
 _ARCSEC2_PER_SR = (180.0 / np.pi * 3600.0) ** 2
 
@@ -231,8 +229,8 @@ def ingest_step(l2_file, field, step_config, overwrite=False, status=None,
     """Ingest one Level 2 file into the field's canonical tree."""
     from astropy.io import fits
 
-    filt = parse_l2_name(l2_file)['filter']     # wherever the file sits
-    out_path = os.path.join(field.filter_dir(filt), canonical_name(l2_file))
+    out_path = field.exposure_path(l2_file)     # the shared exposure tree
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
     rootname = os.path.basename(out_path).removesuffix('.fits')
     if not overwrite and os.path.exists(out_path) and (
             status.has(out_path, 'CFP_ING') if status is not None

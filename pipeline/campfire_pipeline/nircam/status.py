@@ -78,6 +78,11 @@ class StepStatus:
             self._cards[path] = _read(path, self._keys, self._card_names)[2]
         return self._cards[path].get(name)
 
+    def set_card(self, path, name, value):
+        """Record that a step just wrote primary card *name* on *path*."""
+        self.card(path, name)                 # the other cards, read first
+        self._cards[path][name] = value
+
     @property
     def keys(self):
         """The CFP key chain this snapshot tracks, in step order."""

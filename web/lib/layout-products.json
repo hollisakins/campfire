@@ -591,10 +591,10 @@
       "lifecycle": "cloud-backed-product",
       "bucket": null,
       "scope_keys": [
-        "field",
+        "pid",
         "filt"
       ],
-      "subdir": "romanwfi/{field}/{filt}",
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
       "filename": null,
       "suffix": ".fits",
       "legacy_prefix": null,
@@ -609,10 +609,10 @@
       "lifecycle": "cloud-backed-product",
       "bucket": null,
       "scope_keys": [
-        "field",
+        "pid",
         "filt"
       ],
-      "subdir": "romanwfi/{field}/{filt}",
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
       "filename": null,
       "suffix": "_preview.png",
       "legacy_prefix": null,
@@ -627,10 +627,10 @@
       "lifecycle": "cloud-backed-product",
       "bucket": null,
       "scope_keys": [
-        "field",
+        "pid",
         "filt"
       ],
-      "subdir": "romanwfi/{field}/{filt}",
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
       "filename": null,
       "suffix": "_full.png",
       "legacy_prefix": null,

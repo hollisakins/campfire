@@ -2,7 +2,7 @@
 Roman WFI imaging CLI. Level 2 files are downloaded by
 ``cfpipe download --instrument romanwfi`` (``roman/download.py``).
 
-    cfpipe romanwfi process    # per-exposure phase (ingest -> bkg -> preview)
+    cfpipe romanwfi process    # per-exposure phase (ingest -> bkg -> detect -> preview)
     cfpipe romanwfi align      # align phase (fields with [<field>.romanwfi.align].enabled)
     cfpipe romanwfi combine    # ensemble phase (apply_mask -> resample)
     cfpipe romanwfi <step>     # any individual step
@@ -70,7 +70,7 @@ def main():
 @processing_options
 @tile_option
 def process(config, field, filters, processes, overwrite, tiles):
-    """Run the process phase (ingest -> bkg -> preview)."""
+    """Run the process phase (ingest -> bkg -> detect -> preview)."""
     cfg, field_obj = _setup(config, field)
     run_process(field_obj, cfg, filters=_filters(filters, field_obj),
                 n_processes=processes, overwrite=overwrite,
@@ -81,7 +81,7 @@ def process(config, field, filters, processes, overwrite, tiles):
 @common_options
 @processing_options
 def align(config, field, filters, processes, overwrite):
-    """Run the align phase: after process, before combine."""
+    """Run the align phase (the field's tie): after process, before combine."""
     cfg, field_obj = _setup(config, field)
     run_align(field_obj, cfg, filters=_filters(filters, field_obj),
               n_processes=processes, overwrite=overwrite)
@@ -200,8 +200,8 @@ def status(config, field, filters):
     for filt in _filters(filters, field_obj):
         exposures = sorted(field_obj.get_exposure_files(filt))
         if not exposures:
-            log(f'{filt}: no canonical exposure files in '
-                f'{field_obj.filter_dir(filt)}')
+            log(f'{filt}: no canonical exposures of the field\'s Level 2 '
+                'files yet (run process)')
             continue
         flags_dir = field_obj.filter_dir(filt, work=True)
         rows = {os.path.basename(f).removesuffix('.fits'):

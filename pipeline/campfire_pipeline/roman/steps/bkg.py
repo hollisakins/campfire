@@ -160,8 +160,10 @@ def variance_factor(resid, var_background, srcmask, good, var_cfg):
 
 
 def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
-             components_out=None):
-    """Run the background step on one canonical exposure."""
+             components_out=None, detect_config=None):
+    """Run the background step on one canonical exposure. With
+    *detect_config* (``[romanwfi.detect]``), detect the sources on the result
+    and store them in the same write (``detect.py``)."""
     from campfire_pipeline.roman.exposure import Model
 
     rootname = os.path.basename(exposure_file).removesuffix('.fits')
@@ -208,10 +210,14 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
                  f"bkg2d_box={int(b2d.get('box_size', 128))}, "
                  f"bkg2d_order={b2d.get('fit_order', 'first')}, "
                  f"per_amp={bool(strp.get('per_amp', False))}")
-        atomic_save(
-            model, exposure_file,
-            header_updates=cfp.format(keyset=cfp.ROMANWFI, CFP_BKG=stamp),
-            extra_hdus=[fits.ImageHDU(srcmask.astype('uint8'),
-                                      name='SRCMASK')])
+        updates = cfp.format(keyset=cfp.ROMANWFI, CFP_BKG=stamp)
+        extra = [fits.ImageHDU(srcmask.astype('uint8'), name='SRCMASK')]
+        if detect_config is not None:
+            from campfire_pipeline.roman.steps.detect import detect
+            catalog, cards = detect(model, detect_config)
+            updates.update(cards)
+            extra.append(catalog)
+        atomic_save(model, exposure_file, header_updates=updates,
+                    extra_hdus=extra)
         log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "
             f"{rootname}")

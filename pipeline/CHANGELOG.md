@@ -27,6 +27,33 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Infrastructure
+- **The tie (`align/tie.py`, NIRCam and Roman) scales to tens of thousands
+  of exposures.** The source positions and stars' proper-motion errors are
+  eliminated exactly before the factorization, sources are linked against
+  the nearby ones only, and only the stars that can reach a visit are moved
+  to its epoch. Results are unchanged (program 1084: maps equal to 1e-13
+  mas). On synthetic Roman fields, 4,000 exposures took 1.8 s instead of 7.5
+  minutes, and 40,000 exposures 52 s in 3.7 GB.
+
+### Algorithm
+- **Roman exposures are shared by every field, and a field's alignment is
+  its own.** A canonical Roman exposure is made once, under
+  `products/romanwfi/exposures/<PID>/<filter>/`, and belongs to every field
+  whose Level 2 files include it; a field's directory keeps only its mosaics.
+  Process steps are shared, so a field can no longer override `ingest`, `bkg`,
+  `detect` or `preview`. `bkg` now also detects the sources
+  (`[romanwfi.detect]`, stored as `ALGNCAT`, card `CFP_SRC`). `cfpipe romanwfi
+  align` no longer fits exposures to the catalog or rewrites them: it ties the
+  field's exposures from their Level 2 WCS (a linear map per visit and a shift
+  per detector, against the catalog's stars and the shared sources), writes
+  the maps to the field's `astrom_cats/tie/`, and the combine applies them;
+  exposures the tie did not reach are left out of the mosaic. On program 1084
+  (25 F158 exposures, Gaia DR4), the median offset between overlapping
+  exposures of different visits went from 6.5 mas (Level 2 WCS) to 1.3 mas,
+  90th percentile 12.9 to 4.2 mas. Canonical exposures in a field's own
+  directory, from before, are no longer read; process names them.
+
 ## v1.0.6 — 2026-12-10
 
 ### Calibration

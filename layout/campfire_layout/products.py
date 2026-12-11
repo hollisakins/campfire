@@ -356,24 +356,34 @@ _register(ProductSpec(
 
 # --- Roman WFI imaging products/ -------------------------------------------------
 #
-# The same again under products/romanwfi/<field>/<filter>/. Local only for now
-# (``bucket=None``): nothing publishes Roman products yet. Giving one a bucket
-# also means listing it in the ``storage_objects`` product-type CHECK
-# (``python/tests/test_registry.py``).
+# Canonical exposures are processed once and shared by every field and sky
+# cell they touch, so they live in one tree keyed like raw/:
+# products/romanwfi/exposures/<pid>/<filter>/. Each field's own products
+# (mosaics) stay under products/romanwfi/<field>/<filter>/, so ``exposures``
+# is not a field name. Local only for now (``bucket=None``): nothing publishes
+# Roman products yet. Giving one a bucket also means listing it in the
+# ``storage_objects`` product-type CHECK (``python/tests/test_registry.py``).
+ROMANWFI_EXPOSURES_DIR = "exposures"
+
+
+def _romanwfi_exposure_dir(s: Scope) -> str:
+    return f"romanwfi/{ROMANWFI_EXPOSURES_DIR}/{s.pid}/{s.filt}"
+
+
 _register(ProductSpec(
     name="romanwfi_exposure", instrument=RW, tree="products", bucket=None,
-    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
-    subdir=_romanwfi_field_filter_dir, suffix=".fits", legacy_prefix=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("pid", "filt"),
+    subdir=_romanwfi_exposure_dir, suffix=".fits", legacy_prefix=None,
 ))
 _register(ProductSpec(
     name="romanwfi_exposure_preview", instrument=RW, tree="products", bucket=None,
-    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
-    subdir=_romanwfi_field_filter_dir, suffix="_preview.png", legacy_prefix=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("pid", "filt"),
+    subdir=_romanwfi_exposure_dir, suffix="_preview.png", legacy_prefix=None,
 ))
 _register(ProductSpec(
     name="romanwfi_exposure_full", instrument=RW, tree="products", bucket=None,
-    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
-    subdir=_romanwfi_field_filter_dir, suffix="_full.png", legacy_prefix=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("pid", "filt"),
+    subdir=_romanwfi_exposure_dir, suffix="_full.png", legacy_prefix=None,
 ))
 _register(ProductSpec(
     name="romanwfi_mosaic", instrument=RW, tree="products", bucket=None,

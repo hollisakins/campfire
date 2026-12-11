@@ -277,8 +277,8 @@ def _check_combine_config(field, filters, status, expected, tiles=None,
                 hdr = fits.getheader(path, 0)
             except OSError:
                 hdr = None
-            if exclude_not_aligned and hdr is not None and cfp.step_value(
-                    hdr, 'CFP_ALGN') in (None, cfp.NOT_ALIGNED):
+            if exclude_not_aligned and hdr is not None and \
+                    not field.has_alignment(path, hdr):
                 continue
             for card, seen in calibration.items():
                 value = hdr.get(card) if hdr is not None else None

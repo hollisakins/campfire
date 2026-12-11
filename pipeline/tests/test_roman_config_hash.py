@@ -24,6 +24,7 @@ from campfire_pipeline.config import (
 )
 from campfire_pipeline.imaging import manifest as M
 from campfire_pipeline.nircam import orchestrate
+from campfire_pipeline.nircam.status import StepStatus
 from campfire_pipeline.roman import exposure as rx
 from campfire_pipeline.roman import orchestrate as roman_orchestrate
 from campfire_pipeline.roman.field import RomanField
@@ -48,6 +49,25 @@ def _no_active_hashes():
     cfp.set_config_hashes(None)
 
 
+@pytest.fixture(autouse=True)
+def _placeholder_level2_files(monkeypatch):
+    """Read an empty placeholder Level 2 file as science imaging; a real one
+    (the ingest tests write some) as itself."""
+    from campfire_pipeline.roman import disk_index
+    real = disk_index.read_file
+
+    def read(path):
+        if os.path.getsize(path):
+            return real(path)
+        st = os.stat(path)
+        return {'name': disk_index.l2_name(path), 'path': str(path),
+                'size': 0, 'mtime_ns': st.st_mtime_ns,
+                'file_date': '2026-12-01T00:00:00', 'cal_version': '',
+                'crds_context': '', 'exposure_type': 'WFI_IMAGE',
+                'footprint': ''}
+    monkeypatch.setattr(disk_index, 'read_file', read)
+
+
 @pytest.fixture
 def config():
     return _load_package_defaults()
@@ -63,10 +83,23 @@ def field(tmp_path):
 
 
 def _canonical(field, root=_ROOT, filt='f087'):
-    return os.path.join(field.filter_dir(filt), f'{root}.fits')
+    return field.exposure_path(root, filt)
 
 
-def _write_exposure(path, hashes=None, stamps=None, cards=None):
+def _write_exposure(path, hashes=None, stamps=None, cards=None, level2=True):
+    """A canonical exposure at *path* and, with *level2*, an empty Level 2
+    file of the same name on disk (a Roman field's exposures are those of its
+    Level 2 files)."""
+    if level2:
+        name = os.path.basename(path).removesuffix('.fits')
+        filt = os.path.basename(os.path.dirname(path))
+        from pathlib import Path
+        root = Path(path).parents[5]       # products/romanwfi/exposures/<pid>/<filt>/
+        raw = os.path.join(root, 'raw', 'romanwfi', str(int(name[1:6])), filt)
+        os.makedirs(raw, exist_ok=True)
+        l2 = os.path.join(raw, f'{name}_{filt}_cal.asdf')
+        if not os.path.exists(l2):
+            open(l2, 'w').close()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     prim = fits.PrimaryHDU()
     prim.header['CFINSTR'] = 'romanwfi'
@@ -105,9 +138,11 @@ def test_the_roman_table_is_romans_own_steps_on_its_own_chain(config, field):
     assert table.process == {'ingest': 'CFP_ING', 'bkg': 'CFP_BKG'}
     assert table.combine == {'outlier': 'CFP_OUT'}
     assert table.enabled_default == {}
-    # the process table is the process chain without the preview
+    # the process table is the process chain without the preview and detect
+    # (its settings are fingerprinted: a change detects again, not ingests)
     assert list(table.process) == [
-        name for name, _ in roman_orchestrate.PROCESS_STEPS if name != 'preview']
+        name for name, _ in roman_orchestrate.PROCESS_STEPS
+        if name not in ('preview', 'detect')]
     # every hashed key is a key of Roman's chain, and has a [romanwfi.<step>] table
     assert set(table.steps.values()) <= set(cfp.ROMANWFI.keys)
     assert set(table.steps) <= set(config['romanwfi'])
@@ -185,15 +220,18 @@ def test_process_forgets_a_mismatched_exposure_that_has_its_level2_file(
     assert not status.has(path, 'CFP_ING') and not status.has(path, 'CFP_BKG')
 
 
-def test_a_mismatched_exposure_without_its_level2_file_is_left(config, field):
+def test_an_exposure_without_its_level2_file_is_in_no_field(config, field):
+    """The shared tree holds every field's exposures; a field's are those of
+    its Level 2 files on disk, so one whose file is gone is left as it is and
+    is not combined."""
     expected = step_config_hashes(config, field)
     stale = dict(_process_hashes(expected), CFP_BKG='0' * 12)
-    path = _write_exposure(_canonical(field), hashes=stale)
-    status = roman_orchestrate._scan_status(field, ['f087'])
+    path = _write_exposure(_canonical(field), hashes=stale, level2=False)
+    assert field.get_exposure_files('f087') == []
+    status = StepStatus.scan([path], keys=cfp.ROMANWFI.keys)
     roman_orchestrate._activate(field, config, ['f087'], status)
     assert status.has(path, 'CFP_BKG')      # bkg must not run on it again
-    with pytest.raises(orchestrate.ConfigMismatchError):
-        orchestrate._check_combine_config(field, ['f087'], status, expected)
+    orchestrate._check_combine_config(field, ['f087'], status, expected)
 
 
 def test_current_and_unhashed_exposures_are_not_reprocessed(config, field):
@@ -381,7 +419,7 @@ def test_identity_unknown_or_level2_gone_is_left(config, field, monkeypatch):
     gone = _write_exposure(
         _canonical(field, rx.canonical_name(gone_l2).removesuffix('.fits')),
         hashes=hashes, cards={'L2FILE': gone_l2, 'L2DATE': '2026-01-01T00:00:00',
-                              'L2SIZE': 1})
+                              'L2SIZE': 1}, level2=False)
     # current, and changed (the fake reader dates every file 2026-12-01)
     cur_l2 = f'{VISIT}_0004_wfi12_f087_cal.asdf'
     new_l2 = f'{VISIT}_0005_wfi12_f087_cal.asdf'
