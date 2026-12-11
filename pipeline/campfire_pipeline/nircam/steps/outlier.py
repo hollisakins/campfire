@@ -470,6 +470,11 @@ def outlier_filter_campfire(visits, filter_files, sregions, field, step_config,
     workdir = step_config.get('scratch_dir') or None
     if workdir:
         workdir = os.path.expandvars(os.path.expanduser(workdir))
+    else:
+        from campfire_layout import scratch_work_dir
+        workdir = scratch_work_dir()
+        workdir = None if workdir is None else str(workdir)
+    if workdir:
         os.makedirs(workdir, exist_ok=True)
     for program, members in sorted(passes.items()):
         targets = sorted({f for v in members for f in todo[v][0]})

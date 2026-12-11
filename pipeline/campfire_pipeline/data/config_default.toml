@@ -951,7 +951,8 @@
     # "filter": one pass per program, each exposure drizzled once; "visit":
     # NIRCam's per-visit pass.
     scope = "filter"
-    # Temporary directory of the outlier pass (default: the work directory).
+    # Temporary directory of the outlier pass (default: $CAMPFIRE_SCRATCH/tmp
+    # when set, otherwise the work directory).
     scratch_dir = ""
     good_bits = "~DO_NOT_USE"
     pixfrac = 1.0

@@ -196,6 +196,17 @@ def _drizzle_single(chip, grid, out_shape, path, pixfrac, kernel, maskpt):
     return (path, prep['sly'], prep['slx'], level, coefficient)
 
 
+def _work_root(default):
+    """Where a pass makes its temporary directory: ``$CAMPFIRE_SCRATCH/tmp``
+    when it is set, otherwise *default*."""
+    from campfire_layout import scratch_work_dir
+    scratch = scratch_work_dir()
+    if scratch is None:
+        return default
+    os.makedirs(scratch, exist_ok=True)
+    return str(scratch)
+
+
 def _pool(processes, n):
     """A process pool for ``n`` jobs, or None to run them here."""
     if processes is None or processes <= 1 or n <= 1:
@@ -586,7 +597,8 @@ def flag_visit_chips(chips, visit_files, flags_dir, *, snr, scale, pixfrac=1.0,
                 <= reach + 0.5 * (_size(c) + _size(group[0]))]
         result = detect_outliers(
             near, flag_keys=[c.key for c in group], snr=snr, scale=scale,
-            pixfrac=pixfrac, kernel=kernel, maskpt=maskpt, workdir=flags_dir,
+            pixfrac=pixfrac, kernel=kernel, maskpt=maskpt,
+            workdir=_work_root(flags_dir),
             **detect)
         for chip in group:
             counts[chip.path] = _record(

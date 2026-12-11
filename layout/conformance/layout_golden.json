@@ -609,7 +609,7 @@
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,
-      "tree_class": "cloud-backed-product"
+      "tree_class": "regenerable"
     },
     {
       "product_type": "romanwfi_exposure_preview",
@@ -622,7 +622,7 @@
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,
-      "tree_class": "cloud-backed-product"
+      "tree_class": "regenerable"
     },
     {
       "product_type": "romanwfi_exposure_full",
@@ -635,7 +635,7 @@
       "key_legacy": null,
       "key_canonical": null,
       "bucket": null,
-      "tree_class": "cloud-backed-product"
+      "tree_class": "regenerable"
     },
     {
       "product_type": "romanwfi_mosaic",

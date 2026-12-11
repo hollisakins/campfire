@@ -770,6 +770,8 @@ def _run_per_exposure(step_name, field, config, filtname,
     combine-phase ``apply_mask`` step); process-phase steps pass ``None``.
     """
     module_basename, func_name, cfp_key = _PER_EXPOSURE_STEPS[step_name]
+    if step_name == 'apply_mask' and getattr(field, 'MASKS_IN_FLAGS', False):
+        return          # the field applies its masks in prepare_flags
     exposures = field.get_exposure_files(filtname, tiles=tiles, epoch=epoch)
     if not exposures:
         log(f"{step_name}: no exposures for {filtname}")

@@ -13,9 +13,18 @@ small file per exposure, ``<flags_dir>/<rootname>_flags.fits``:
   see ``common/cfp.py``), so flags made under another config are derived
   again (``orchestrate._stale_flags``);
 * ``CANSIZE`` / ``CANMTNS``: the size and modification time of the canonical
-  exposure the flags were derived from. A flag file whose canonical exposure
-  has since been rewritten (re-processed, re-aligned, mask changed) is stale
-  and is reset, so the steps re-derive their flags;
+  exposure the flags were derived from, and ``CANID`` a digest of what the
+  flags depend on (``_content_id``: the SCI and DQ pixels, the noise
+  arrays, the WCS, the user and spike masks). A flag file whose canonical exposure has since been
+  rewritten is stale and is reset, so the steps re-derive their flags, unless
+  the digest still matches: an exposure made again unchanged (a Roman
+  exposure on a purged scratch) keeps its flags and its ``FLAGID``, so no
+  mosaic is rebuilt for it;
+* ``MASK`` (optional): the user mask as ``DO_NOT_USE``, with ``MASKREG`` the
+  hash of the region file it was made from, for an instrument whose canonical
+  exposures are shared by fields and so cannot carry a field's mask (Roman:
+  ``RomanField.prepare_flags``). NIRCam and MIRI keep theirs on the canonical
+  (``CFMASK``);
 * ``SPKFUSED``: whether the diffraction-spike mask is applied for this combine;
 * ``FLAGID``: a token that changes on every write, recorded in mosaic manifests
   so a mosaic is rebuilt when its inputs' flags change;
@@ -42,6 +51,9 @@ PLANES = ('BPIX', 'OUT')
 STAMPS = {'BPIX': 'CFP_BPIX', 'OUT': 'CFP_OUT'}
 FLAG_KEYS = tuple(STAMPS.values())
 SUFFIX = '_flags.fits'
+MASK_PLANE = 'MASK'
+MASK_CARD = 'MASKREG'
+_ALL_PLANES = PLANES + (MASK_PLANE,)
 _MAP_KEYS = ('TIERA0', 'TIEDE0', 'TIERAC', 'TIEDEC', 'TIEDX', 'TIEDY',
              'TIEXX', 'TIEXY', 'TIEYX', 'TIEYY')
 
@@ -61,12 +73,43 @@ def _canon_id(exposure_path):
     return int(st.st_size), str(st.st_mtime_ns)
 
 
-def _write(path, header, planes):
-    """Write a flag file atomically. ``planes`` maps name -> uint32 array."""
+_CONTENT_EXTS = ('ERR', 'VAR_POISSON', 'VAR_RNOISE', 'VAR_FLAT', 'GWCS',
+                 'CFMASK', 'CFSPIKE')
+
+
+def _content_id(exposure_path):
+    """Digest of what an exposure's combine flags depend on: the SCI and DQ
+    pixels (``manifest.compute_file_hash``, memoized, so the mosaic manifests
+    reuse the read), the noise arrays the outlier test weighs by (ERR and the
+    variances), the WCS (header cards and a GWCS extension), and the user and
+    spike masks the combine takes from the exposure."""
+    import hashlib
+    from campfire_pipeline.imaging.manifest import (
+        compute_file_hash, compute_wcs_hash)
+    h = hashlib.sha256()
+    h.update(compute_file_hash(exposure_path).encode())
+    h.update(str(compute_wcs_hash(exposure_path)).encode())
+    with fits.open(exposure_path, memmap=False,
+                   do_not_scale_image_data=True) as hdul:
+        for name in _CONTENT_EXTS:
+            if name in hdul:
+                h.update(name.encode())
+                hdu = hdul[name]
+                if name == 'CFSPIKE':
+                    h.update(str(bool(hdu.header.get('SPKFUSE', False))).encode())
+                if hdu.data is not None:
+                    h.update(np.ascontiguousarray(hdu.data).tobytes())
+    return h.hexdigest()[:24]
+
+
+def _write(path, header, planes, keep_id=False):
+    """Write a flag file atomically. ``planes`` maps name -> uint32 array.
+    ``keep_id`` keeps the ``FLAGID`` (the flags themselves are unchanged)."""
     header = header.copy()
-    header['FLAGID'] = (uuid.uuid4().hex, 'changes on every write')
+    if not (keep_id and 'FLAGID' in header):
+        header['FLAGID'] = (uuid.uuid4().hex, 'changes on every write')
     hdus = [fits.PrimaryHDU(header=header)]
-    for name in PLANES:
+    for name in _ALL_PLANES:
         arr = planes.get(name)
         if arr is None:
             continue
@@ -82,6 +125,7 @@ def _fresh_header(exposure_path, fuse_spike):
     hdr = fits.Header()
     hdr['CANSIZE'] = (size, 'size of the canonical exposure (bytes)')
     hdr['CANMTNS'] = (mtime_ns, 'mtime of the canonical exposure (ns)')
+    hdr['CANID'] = (_content_id(exposure_path), 'digest of the canonical exposure')
     hdr['SPKFUSED'] = (bool(fuse_spike), 'campfire: CFSPIKE applied in combine')
     return hdr
 
@@ -102,10 +146,21 @@ def is_current(flags_dir, exposure_path, fuse_spike=False):
     hdr = read_header(flags_dir, exposure_path)
     if hdr is None:
         return False
+    if bool(hdr.get('SPKFUSED', False)) != bool(fuse_spike):
+        return False
     size, mtime_ns = _canon_id(exposure_path)
-    return (int(hdr.get('CANSIZE', -1)) == size
-            and str(hdr.get('CANMTNS', '')) == mtime_ns
-            and bool(hdr.get('SPKFUSED', False)) == bool(fuse_spike))
+    if (int(hdr.get('CANSIZE', -1)) == size
+            and str(hdr.get('CANMTNS', '')) == mtime_ns):
+        return True
+    # rewritten: current only if its content is what the flags came from,
+    # and then the file is brought up to its new size and time (flags kept)
+    if not hdr.get('CANID') or hdr['CANID'] != _content_id(exposure_path):
+        return False
+    path = flag_path(flags_dir, exposure_path)
+    header, planes = _read_all(path)
+    header['CANSIZE'], header['CANMTNS'] = size, mtime_ns
+    _write(path, header, planes, keep_id=True)
+    return True
 
 
 def ensure(flags_dir, exposure_path, fuse_spike=False, overwrite=False,
@@ -166,7 +221,7 @@ def _read_all(path):
     with fits.open(path, memmap=False) as hdul:
         header = hdul[0].header.copy()
         planes = {h.name: np.asarray(h.data, dtype=np.uint32)
-                  for h in hdul[1:] if h.name in PLANES}
+                  for h in hdul[1:] if h.name in _ALL_PLANES}
     return header, planes
 
 
@@ -260,11 +315,35 @@ def fused_dq(exposure_path, dq, flags_dir, planes=PLANES):
     mask = mask_bits(exposure_path, bool(hdr.get('SPKFUSED', False)))
     if mask is not None:
         out |= mask
-    for name in planes:
+    for name in tuple(planes) + (MASK_PLANE,):
         bits = read_plane(flags_dir, exposure_path, name)
         if bits is not None:
             out |= bits
     return out
+
+
+def mask_reg(flags_dir, exposure_path):
+    """The region-file hash the flag file's ``MASK`` plane was made from, or
+    ``None`` (no mask, or no flag file)."""
+    hdr = read_header(flags_dir, exposure_path)
+    return None if hdr is None else hdr.get(MASK_CARD)
+
+
+def write_mask(flags_dir, exposure_path, mask, reg_stamp):
+    """Record the user mask (boolean array, or ``None`` to remove it) made
+    from the region file of hash *reg_stamp*. The outlier flags saw the
+    previous mask, so they are dropped and derived again."""
+    path = flag_path(flags_dir, exposure_path)
+    header, planes = _read_all(path)
+    if mask is None:
+        planes.pop(MASK_PLANE, None)
+        header.remove(MASK_CARD, ignore_missing=True)
+    else:
+        planes[MASK_PLANE] = np.asarray(mask, bool).astype(np.uint32) * _DO_NOT_USE
+        header[MASK_CARD] = reg_stamp
+    planes.pop('OUT', None)
+    _drop_stamp(header, 'OUT')
+    _write(path, header, planes)
 
 
 # ---------------------------------------------------------------------------

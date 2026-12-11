@@ -45,7 +45,7 @@ from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
 from campfire_pipeline.roman import constants
 from campfire_pipeline.roman.disk_index import _iso
-from campfire_pipeline.roman.exposure import write_canonical
+from campfire_pipeline.roman.exposure import canonical_hdul, canonical_name
 
 _ARCSEC2_PER_SR = (180.0 / np.pi * 3600.0) ** 2
 
@@ -107,6 +107,15 @@ def split_variance(err, var_poisson):
 def convert(l2_path, out_path, reduction_version='unknown'):
     """Write the canonical file of one Level 2 file. Returns a short summary
     string (the ``CFP_ING`` stamp)."""
+    from campfire_pipeline.common.io import atomic_save
+    hdul, summary = build(l2_path, reduction_version)
+    atomic_save(hdul, out_path)
+    return summary
+
+
+def build(l2_path, reduction_version='unknown'):
+    """The canonical file of one Level 2 file, in memory: ``(HDUList,
+    summary)``, the summary being the ``CFP_ING`` stamp."""
     with _open_l2(l2_path) as af:
         tree = af['roman']
         meta = tree['meta']
@@ -168,7 +177,7 @@ def convert(l2_path, out_path, reduction_version='unknown'):
             ('VISIT_ID', str(_get(obs, 'visit_id', default='')), 'visit'),
             ('EXPOSURE', int(_get(obs, 'exposure', default=0)),
              'exposure number within the visit'),
-            ('FILENAME', os.path.basename(out_path), 'name of this file'),
+            ('FILENAME', canonical_name(l2_path), 'name of this file'),
             ('L2FILE', os.path.basename(l2_path), 'Level 2 file'),
             ('L2DATE', _iso(_get(meta, 'file_date', default='')),
              'file_date of the Level 2 file (UTC)'),
@@ -217,18 +226,16 @@ def convert(l2_path, out_path, reduction_version='unknown'):
                                     'scale_factor', default=1.0)),
              'velocity aberration scale factor'),
         ]
-        write_canonical(out_path, sci=sci, err=err, dq=dq,
-                        var_poisson=var_poisson, var_rnoise=var_rnoise,
-                        var_flat=var_flat, wcs=wcs,
-                        primary_cards=primary, sci_cards=sci_cards)
-    return f'photmjsr={conv:.5g} var_rnoise={how}'
+        hdul = canonical_hdul(sci=sci, err=err, dq=dq,
+                              var_poisson=var_poisson, var_rnoise=var_rnoise,
+                              var_flat=var_flat, wcs=wcs,
+                              primary_cards=primary, sci_cards=sci_cards)
+    return hdul, f'photmjsr={conv:.5g} var_rnoise={how}'
 
 
 def ingest_step(l2_file, field, step_config, overwrite=False, status=None,
                 reduction_version='unknown'):
     """Ingest one Level 2 file into the field's canonical tree."""
-    from astropy.io import fits
-
     out_path = field.exposure_path(l2_file)     # the shared exposure tree
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     rootname = os.path.basename(out_path).removesuffix('.fits')
@@ -239,10 +246,10 @@ def ingest_step(l2_file, field, step_config, overwrite=False, status=None,
         return out_path
 
     log(f'Ingesting {os.path.basename(l2_file)}')
-    summary = convert(l2_file, out_path, reduction_version=reduction_version)
-    with fits.open(out_path, mode='update') as hdul:
-        for key, value in cfp.format(keyset=cfp.ROMANWFI,
-                                     CFP_ING=summary).items():
-            hdul[0].header[key] = value
+    from campfire_pipeline.common.io import atomic_save
+    hdul, summary = build(l2_file, reduction_version=reduction_version)
+    for key, value in cfp.format(keyset=cfp.ROMANWFI, CFP_ING=summary).items():
+        hdul[0].header[key] = value
+    atomic_save(hdul, out_path)
     log(f'ingest done ({summary}): {rootname}')
     return out_path

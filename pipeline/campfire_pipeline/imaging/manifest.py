@@ -58,6 +58,32 @@ def compute_file_hash(filepath):
     str
         Hex digest prefixed with ``sha256:``.
     """
+    # One read per file per process: the outlier pass writes a manifest per
+    # visit, each listing every input of the program's pass, and the tiles of
+    # a mosaic share inputs; hashing each time read every exposure once per
+    # manifest (20 times over on 25 Roman exposures). A rewritten file has a
+    # new size or modification time (every save replaces the file).
+    key = _hash_key(filepath)
+    if key is not None and key in _HASH_MEMO:
+        return _HASH_MEMO[key]
+    digest = _compute_file_hash(filepath)
+    if key is not None:
+        _HASH_MEMO[key] = digest
+    return digest
+
+
+_HASH_MEMO = {}
+
+
+def _hash_key(filepath):
+    try:
+        st = os.stat(filepath)
+    except OSError:
+        return None
+    return (os.path.realpath(filepath), st.st_size, st.st_mtime_ns)
+
+
+def _compute_file_hash(filepath):
     h = hashlib.sha256()
     # do_not_scale_image_data: hash the raw stored bytes regardless of
     # BZERO/BSCALE/BLANK. memmap=False: the arrays are read in full anyway,
