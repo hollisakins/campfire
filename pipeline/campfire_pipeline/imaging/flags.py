@@ -262,6 +262,35 @@ def write_plane(flags_dir, exposure_path, name, bits, stamp_value, drop=()):
     _write(path, header, planes)
 
 
+def set_plane(flags_dir, exposure_path, name, bits, stamp_value, cards=None):
+    """Make ``bits`` the step's plane (it replaces the plane, where
+    :func:`write_plane` is used to add to one) and set *cards* in the
+    header. When the plane and the step's config hash are what the file
+    already holds, the flags have not changed: the file keeps its
+    ``FLAGID``, so no mosaic is rebuilt for it, and only *cards* are
+    brought up to date. Returns True when the flags changed."""
+    path = flag_path(flags_dir, exposure_path)
+    header, planes = _read_all(path)
+    bits = np.asarray(bits, dtype=np.uint32)
+    key = STAMPS[name]
+    step_hash = cfp.config_hashes().get(key)
+    old = planes.get(name)
+    same = (key in header and old is not None and old.shape == bits.shape
+            and np.array_equal(old, bits)
+            and header.get(cfp.hash_key(key)) == step_hash)
+    planes[name] = bits
+    if not same:
+        header[key] = stamp_value
+        if step_hash:
+            header[cfp.hash_key(key)] = step_hash
+        else:
+            header.remove(cfp.hash_key(key), ignore_missing=True)
+    for card, value in (cards or {}).items():
+        header[card] = value
+    _write(path, header, planes, keep_id=same)
+    return not same
+
+
 def clear_step(flags_dir, exposure_path, name):
     """Drop a step's plane and stamp. Returns True if anything was removed."""
     path = flag_path(flags_dir, exposure_path)

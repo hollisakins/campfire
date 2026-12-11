@@ -190,15 +190,40 @@ def skycell_tile(name):
     }
 
 
-def region_grid(prefix):
+def region_grid(prefix, binning=1):
     """The pixel grid of a projection region (version 2 map, 55 mas): the
     :class:`~campfire_pipeline.imaging.grid.TileGrid` every cell of the
     region is a window of (:func:`cell_origin`). Its pixel ``(0, 0)`` is that
-    of cell ``x00y00``."""
+    of cell ``x00y00``.
+
+    With *binning* ``n`` each pixel is ``n`` x ``n`` of those, pixel
+    ``(0, 0)`` holding the 55 mas pixels ``0 .. n-1``: ``binning=2`` is the
+    grid at 110 mas, the detector's own scale, that the outlier pass works
+    on (``imaging/outlier.py``)."""
     from campfire_pipeline.imaging.grid import TileGrid
+    n = int(binning)
+    origin = (_ORIGIN + 0.5) / n - 0.5
     return TileGrid(crval=tuple(region_tangent_point(prefix)),
-                    crpix=(_ORIGIN, _ORIGIN), shape=(NXY, NXY), rotation=0.0,
-                    pixel_scale=0.055)
+                    crpix=(origin, origin), shape=(NXY // n, NXY // n),
+                    rotation=0.0, pixel_scale=0.055 * n)
+
+
+def region_at(ra, dec):
+    """Prefix of the projection region whose share of the sky holds
+    ``(ra, dec)`` (degrees): the one a detector centred there is flagged
+    on. ``ValueError`` if the map has none (it covers the sky)."""
+    ra, dec = float(ra) % 360.0, float(dec)
+    best = None
+    for prefix, r in _regions().items():
+        if not r['dec_min'] <= dec <= r['dec_max']:
+            continue
+        lo, hi = r['ra_min'], r['ra_max']
+        inside = lo <= ra <= hi if lo <= hi else (ra >= lo or ra <= hi)
+        if inside and (best is None or prefix < best):
+            best = prefix
+    if best is None:
+        raise ValueError(f'no projection region holds ({ra}, {dec})')
+    return best
 
 
 def cell_origin(name):

@@ -681,6 +681,9 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
             log(f"  wrote {os.path.basename(job.mosaic_file)} "
                 f"({len(result.chips)} contributing chips)")
             record(job)
-        del results, chips
+        # the loop's own name still holds views of the block's arrays:
+        # release them all before the cells are finished and the next block
+        # is allocated
+        del results, result, chips
         for name in names:
             finish(jobs[name])

@@ -426,6 +426,10 @@ class RomanChip:
     visit: str = ''
     flags_dir: Optional[str] = None
     good_bits: str = '~DO_NOT_USE'
+    #: The step planes of the flag file that are applied on read (default:
+    #: all). The outlier pass reads a chip without its own earlier outlier
+    #: flags, so that what it finds does not depend on what it found before.
+    flag_planes: Optional[tuple] = None
     header: dict = field(default_factory=dict, repr=False)
     _wcs: object = field(default=None, repr=False)
 
@@ -465,7 +469,10 @@ class RomanChip:
                         else np.zeros(sci.shape, dtype=np.float32))
         if self.flags_dir is not None:
             from campfire_pipeline.imaging import flags
-            dq = flags.fused_dq(self.path, dq, self.flags_dir)
+            dq = flags.fused_dq(
+                self.path, dq, self.flags_dir,
+                planes=(flags.PLANES if self.flag_planes is None
+                        else self.flag_planes))
         good = good_pixels(dq, self.good_bits) & np.isfinite(sci)
         return ChipArrays(sci=sci, var_rnoise=var_rnoise,
                           var_poisson=var_poisson, var_flat=var_flat,

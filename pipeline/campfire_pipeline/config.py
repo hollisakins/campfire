@@ -499,8 +499,11 @@ _NIRCAM_STEP_ENABLED_DEFAULT = HASHED_STEPS['nircam'].enabled_default
 # reprocessing exposures; leaving a cosmetic key out makes a change to it
 # reprocess them. tests/test_nircam_config_hash.py pins the classification.
 # ``in_memory`` and ``scratch_dir`` ([<instrument>.outlier]) only choose
-# where the median's intermediate arrays are held.
-_NON_PIXEL_KEYS = frozenset({'plot', 'in_memory', 'scratch_dir'})
+# where the median's intermediate arrays are held; ``block_cells`` how much
+# is done at once (a sky cell and an exposure's flags are the same from any
+# block: imaging/blocks.py, imaging/outlier.py).
+_NON_PIXEL_KEYS = frozenset({'plot', 'in_memory', 'scratch_dir',
+                              'block_cells'})
 _NIRCAM_NON_PIXEL_KEYS = _NON_PIXEL_KEYS
 
 
