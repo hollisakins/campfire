@@ -10,7 +10,7 @@
 --      inactive objects excluded, objects without a published member
 --      excluded; the frozen rows are the live rows VERBATIM (P6b: every live
 --      column, by name) plus the extras: evidence_programs and
---      z_source_spectrum_id correct for a mixed object, line-fit staleness
+--      redshift_auto_spectrum_id the live one for a mixed object, line-fit staleness
 --      computed in-snapshot; targets, line rows, photometry rows, mosaics,
 --      fields and the filter options frozen; the exports partition line fits
 --      by their spectrum's program; members = finals + sidecars (including
@@ -100,6 +100,15 @@ INSERT INTO spectra (target_id, grating, fits_path, deploy_status, redshift_auto
   ('zzz-dr-t-priv',  'PRISM', '/tmp/zzz_dr_priv_prism_spec.fits', 'published', 4.0,   500,  'sha256:' || repeat('6', 64), 'sha256:' || repeat('f', 64), 'CLEAR'),
   ('zzz-dr-t-draft', 'PRISM', '/tmp/zzz_dr_draft_prism_spec.fits','draft',     5.0,   500,  'sha256:' || repeat('7', 64), 'sha256:' || repeat('0', 64), 'CLEAR'),
   ('zzz-dr-t-inact', 'PRISM', '/tmp/zzz_dr_inact_prism_spec.fits','published', 6.0,   500,  'sha256:' || repeat('8', 64), 'sha256:' || repeat('9', 64), 'CLEAR');
+
+-- The automatic redshift and the spectrum it is taken from, as
+-- compute_object_redshift_auto leaves them (that rule counts every member,
+-- whatever its status): MIX rests on its published G395M, PUB on its revoked
+-- G395M, which no release holds.
+UPDATE objects o SET redshift_auto = s.redshift_auto, redshift_auto_spectrum_id = s.id
+FROM spectra s
+WHERE (o.object_id, s.fits_path) IN (('ZZZ-DR-MIX', '/tmp/zzz_dr_mixq_g395m_spec.fits'),
+                                     ('ZZZ-DR-PUB', '/tmp/zzz_dr_pub_g395m_spec.fits'));
 
 -- Registry rows: spec + json + 1d (with spectrum_id) and zfit + lines.json
 -- WITHOUT spectrum_id (how deploy registered them), for every spectrum.
@@ -490,31 +499,35 @@ BEGIN
     RAISE EXCEPTION 'MIX evidence_programs wrong: %', (SELECT evidence_programs FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix);
   END IF;
   SELECT s.id INTO g395m FROM spectra s WHERE s.fits_path = '/tmp/zzz_dr_mixq_g395m_spec.fits';
-  SELECT z_source_spectrum_id INTO z_src FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix;
-  IF z_src <> g395m THEN RAISE EXCEPTION 'MIX z_source should be the PRISM-consistent G395M (%), got %', g395m, z_src; END IF;
+  SELECT redshift_auto_spectrum_id INTO z_src FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix;
+  IF z_src IS DISTINCT FROM g395m THEN RAISE EXCEPTION 'MIX redshift_auto_spectrum_id should be the live one, its G395M (%), got %', g395m, z_src; END IF;
   IF (SELECT redshift_quality FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix) <> 3
      OR (SELECT redshift FROM dr_objects WHERE tag = 'DR-zzz' AND id = mix) <> 2.5 THEN
     RAISE EXCEPTION 'MIX inspection state not frozen';
   END IF;
   -- the frozen object is the live row VERBATIM (P6b): aggregates, programs,
   -- photo-z fields, review flags and the auto redshift are the live values
-  -- (PUB's live row counts its revoked member; MIX's live redshift_auto is not
-  -- the in-snapshot anchor's: both are recorded, not corrected)
+  -- (PUB's live row counts its revoked member, and its automatic redshift
+  -- rests on it: recorded, not corrected)
   IF EXISTS (SELECT 1 FROM dr_objects d JOIN objects o ON o.id = d.id
-             WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' - 'z_source_spectrum_id' <> to_jsonb(o)) THEN
+             WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' <> to_jsonb(o)) THEN
     RAISE EXCEPTION 'a frozen object differs from its live row: %',
       (SELECT to_jsonb(d) - 'tag' FROM dr_objects d JOIN objects o ON o.id = d.id
-       WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' - 'z_source_spectrum_id' <> to_jsonb(o) LIMIT 1);
+       WHERE d.tag = 'DR-zzz' AND to_jsonb(d) - 'tag' - 'evidence_programs' <> to_jsonb(o) LIMIT 1);
   END IF;
   SELECT o.id INTO pub_id FROM objects o WHERE o.object_id = 'ZZZ-DR-PUB';
   IF (SELECT (n_spectra, gratings) FROM dr_objects WHERE tag = 'DR-zzz' AND id = pub_id)
      IS DISTINCT FROM (SELECT (n_spectra, gratings) FROM objects WHERE id = pub_id) THEN
     RAISE EXCEPTION 'PUB frozen aggregates are not the live ones';
   END IF;
-  -- the live redshift_auto disagreeing with the in-snapshot anchor is counted
-  IF ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch')::int <> (
-       SELECT count(*) FROM dr_objects d WHERE d.tag = 'DR-zzz'
-         AND d.redshift_auto IS DISTINCT FROM (SELECT s.redshift_auto FROM spectra s WHERE s.id = d.z_source_spectrum_id)) THEN
+  -- an automatic redshift that does not rest on a frozen spectrum of the
+  -- object is counted: PUB's (its spectrum is revoked), not MIX's
+  IF ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch')::int <> 1
+     OR 1 <> (
+       SELECT count(*) FROM dr_objects d WHERE d.tag = 'DR-zzz' AND d.redshift_auto IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
+                         WHERE s.tag = d.tag AND s.id = d.redshift_auto_spectrum_id AND t.object_id = d.id
+                           AND s.redshift_auto = d.redshift_auto)) THEN
     RAISE EXCEPTION 'redshift_auto_mismatch count wrong: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'redshift_auto_mismatch';
   END IF;
 

@@ -81,7 +81,7 @@ BEGIN
   UPDATE dr_objects o SET
       redshift_quality = v.q, redshift_inspected = v.zi, redshift = v.z, redshift_auto = v.za,
       inspected_used_auto = v.used, last_inspected_at = now(),
-      z_source_spectrum_id = CASE WHEN v.za = 5.0 THEN fx.priv_id ELSE fx.pub_ids[1] END,
+      redshift_auto_spectrum_id = CASE WHEN v.za = 5.0 THEN fx.priv_id ELSE fx.pub_ids[1] END,
       reviewed_spectrum_ids = CASE v.label
         WHEN 'A' THEN fx.pub_ids
         WHEN 'B' THEN fx.pub_ids || fx.priv_id

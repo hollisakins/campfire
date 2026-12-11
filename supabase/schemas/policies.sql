@@ -219,6 +219,21 @@ CREATE POLICY "admin_observations_update"
 
 
 -- =============================================================================
+-- pointings
+-- =============================================================================
+
+ALTER TABLE pointings ENABLE ROW LEVEL SECURITY;
+
+-- A pointing is readable iff its observation is: the EXISTS runs under the
+-- caller's own observations RLS (program access, share-link scope). No write
+-- policy: only sync_observation_pointings (SECURITY DEFINER) writes the table.
+DROP POLICY IF EXISTS "select_pointings_by_observation" ON pointings;
+CREATE POLICY "select_pointings_by_observation"
+  ON pointings FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.name = pointings.observation));
+
+
+-- =============================================================================
 -- targets (renamed from objects)
 -- =============================================================================
 
@@ -2040,6 +2055,10 @@ CREATE POLICY "reader_select_programs"
 CREATE POLICY "reader_select_observations"
   ON observations FOR SELECT TO campfire_reader
   USING (EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = observations.program_slug AND p.is_public));
+
+CREATE POLICY "reader_select_pointings"
+  ON pointings FOR SELECT TO campfire_reader
+  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.name = pointings.observation));
 
 CREATE POLICY "reader_select_mosaics"
   ON mosaics FOR SELECT TO campfire_reader

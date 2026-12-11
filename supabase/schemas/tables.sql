@@ -542,6 +542,10 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
     "updated_at" timestamp with time zone DEFAULT "now"(),
     -- Inspection state
     "redshift_auto" double precision,
+    -- spectra.id of the member spectrum redshift_auto was taken from. Not a
+    -- foreign key: every path that deletes a spectrum ends in the reconcile
+    -- that recomputes it, and the seed inserts objects before spectra.
+    "redshift_auto_spectrum_id" integer,
     "redshift_inspected" numeric(10,6),
     "redshift_quality" integer NOT NULL DEFAULT 0,
     "inspected_used_auto" boolean NOT NULL DEFAULT false,
@@ -590,6 +594,9 @@ COMMENT ON TABLE "public"."objects" IS 'Unique sky positions cross-matched acros
 
 
 COMMENT ON COLUMN "public"."objects"."redshift_auto" IS 'Phase A: per-object auto-fit redshift, computed post-reconciliation by compute_object_redshift_auto() from the best member spectrum under a grating-priority hierarchy (PRISM > G395M > G395H > G235M > G235H > G140M > G140H, tiebreak on exposure_time); when a grating auto-fit agrees with the PRISM anchor within |dz|/(1+z) < 0.01, the best such grating redshift is adopted for its higher precision. Empty until Phase D migration.';
+
+
+COMMENT ON COLUMN "public"."objects"."redshift_auto_spectrum_id" IS 'spectra.id of the member spectrum redshift_auto was taken from, set with it by compute_object_redshift_auto(). NULL when redshift_auto is NULL.';
 
 
 COMMENT ON COLUMN "public"."objects"."redshift_inspected" IS 'Phase A: user-set redshift override at the object level. Empty until Phase D migration. After the pin-on-signoff migration, also populated automatically (= redshift_auto, with inspected_used_auto = true) when an inspector commits a quality flag without typing a numeric override — this stabilizes the displayed redshift across reprocessing.';
@@ -809,6 +816,54 @@ CREATE TABLE IF NOT EXISTS "public"."observations" (
 
 
 ALTER TABLE "public"."observations" OWNER TO "postgres";
+
+
+-- The pointings of an observation as rows: observations.pointings (jsonb, the
+-- column the deploy writes) un-nested, with the column names and types of a
+-- data release's pointings table. sync_observation_pointings (triggers.sql)
+-- keeps it in step; nothing else writes it. Every data column is nullable: an
+-- element with a missing key gives NULL, as it does in a release.
+CREATE TABLE IF NOT EXISTS "public"."pointings" (
+    "observation" "text" NOT NULL,
+    "pointing_id" bigint NOT NULL,
+    "msa_metadata_id" bigint,
+    "msa_metadata_file" "text",
+    "visit_ids" "text"[],
+    "jwst_program_id" bigint,
+    "jwst_observation_ids" "text"[],
+    "ra" double precision,
+    "dec" double precision,
+    "position_angle" double precision,
+    "gratings" "text"[],
+    "filters" "text"[],
+    "n_exposures" bigint,
+    "n_dithers" bigint,
+    "exposure_time" double precision,
+    "date_obs_start" "text",
+    "date_obs_end" "text",
+    "footprint" double precision[]
+);
+
+
+ALTER TABLE "public"."pointings" OWNER TO "postgres";
+
+
+COMMENT ON TABLE "public"."pointings" IS 'One row per NIRSpec MSA pointing of an observation: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Maintained from observations.pointings by sync_observation_pointings; never written directly.';
+
+
+COMMENT ON COLUMN "public"."pointings"."pointing_id" IS 'Number of the pointing within its observation, from 1, in the order observations.pointings lists them. With observation, the key. Renumbered when the observation''s pointings are rewritten in another order.';
+
+
+COMMENT ON COLUMN "public"."pointings"."msa_metadata_id" IS 'MSAMETID of the mask configuration; unique within an observation only together with the visit.';
+
+
+COMMENT ON COLUMN "public"."pointings"."position_angle" IS 'Aperture position angle (PA_APER) [deg].';
+
+
+COMMENT ON COLUMN "public"."pointings"."exposure_time" IS 'Total exposure time of the pointing [s].';
+
+
+COMMENT ON COLUMN "public"."pointings"."footprint" IS 'Outline of the four MSA quadrants [deg]: 32 numbers, quadrant by quadrant, four corners each, ra then dec. NULL when the outline is not that shape.';
 
 
 CREATE TABLE IF NOT EXISTS "public"."deployments" (
@@ -1953,10 +2008,11 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     "search_text" "text",
     -- frozen-only: the programs of the published members (what the export
     -- partitions on; the live `programs` array can name a program whose only
-    -- member of this object is a draft) and the published member whose auto
-    -- fit anchors the compute_object_redshift_auto rule in the snapshot.
+    -- member of this object is a draft).
     "evidence_programs" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
-    "z_source_spectrum_id" integer,
+    -- the live column, verbatim (named z_source_spectrum_id, and derived at
+    -- the freeze, before the live table stored it)
+    "redshift_auto_spectrum_id" integer,
     "is_public" boolean NOT NULL DEFAULT false,
     CONSTRAINT "dr_objects_pkey" PRIMARY KEY ("tag", "id"),
     CONSTRAINT "dr_objects_tag_object_id_key" UNIQUE ("tag", "object_id")
@@ -1964,7 +2020,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
 
 ALTER TABLE "public"."dr_objects" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs and z_source_spectrum_id. id is the live objects.id at the time, object_id the public name.';
+COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. id is the live objects.id at the time, object_id the public name.';
 
 
 -- dr_manifest: every storage object the DR references (finals + sidecars per
@@ -3138,6 +3194,11 @@ ALTER TABLE ONLY "public"."observations"
 
 
 
+ALTER TABLE ONLY "public"."pointings"
+    ADD CONSTRAINT "pointings_pkey" PRIMARY KEY ("observation", "pointing_id");
+
+
+
 ALTER TABLE ONLY "public"."password_reset_log"
     ADD CONSTRAINT "password_reset_log_pkey" PRIMARY KEY ("id");
 
@@ -3385,6 +3446,11 @@ ALTER TABLE ONLY "public"."mosaics"
 
 ALTER TABLE ONLY "public"."download_log"
     ADD CONSTRAINT "download_log_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "auth"."users"("id") ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY "public"."pointings"
+    ADD CONSTRAINT "pointings_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name") ON DELETE CASCADE;
 
 
 
@@ -3741,6 +3807,13 @@ GRANT ALL ON TABLE "public"."object_list_shares" TO "service_role";
 REVOKE ALL ON TABLE "public"."observations" FROM "anon";
 GRANT ALL ON TABLE "public"."observations" TO "authenticated";
 GRANT ALL ON TABLE "public"."observations" TO "service_role";
+
+
+
+REVOKE ALL ON TABLE "public"."pointings" FROM "anon";
+REVOKE ALL ON TABLE "public"."pointings" FROM "authenticated";
+GRANT SELECT ON TABLE "public"."pointings" TO "authenticated";
+GRANT ALL ON TABLE "public"."pointings" TO "service_role";
 
 
 
@@ -4136,12 +4209,13 @@ GRANT ALL ON SEQUENCE "public"."object_list_shares_id_seq" TO "service_role";
 -- service_role). check_reader_role.sql asserts this set is the whole grant.
 GRANT SELECT ON TABLE "public"."programs" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."observations" TO "campfire_reader";
+GRANT SELECT ON TABLE "public"."pointings" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."fields" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."mosaics" TO "campfire_reader";
 -- objects / dr_objects: every column except the member aggregates, which
 -- count hidden members (programs, observations, gratings, n_targets, n_spectra,
--- max_snr, max_exposure_time, search_text; evidence_programs and
--- z_source_spectrum_id on the twin). reader.objects / reader.dr_objects carry
+-- max_snr, max_exposure_time, search_text, redshift_auto_spectrum_id;
+-- evidence_programs on the twin). reader.objects / reader.dr_objects carry
 -- them scoped; the policies of the child tables need only the id columns here.
 GRANT SELECT ("id", "object_id", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "staleness_reason", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."objects" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."targets" TO "campfire_reader";
