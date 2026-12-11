@@ -103,7 +103,7 @@ def _resolve_scope(kind_programs, kind_observations, kind_fields, obs, field,
     if not scope and flags is _NO_FLAGS and not kind_masks:
         scope = {k: None for k in cs.KINDS}
         flags = None
-    # Stable order: programs first (observations FK programs.slug).
+    # Stable order: programs first (observations FK programs.program_slug).
     return {k: scope[k] for k in cs.KINDS if k in scope}, flags
 
 

@@ -129,10 +129,10 @@ def _exposure_ref_for(product_type: str, filename: str) -> str | None:
     return None
 
 
-def _spectrum_id_for(filename: str) -> str | None:
-    """Derive the owning spectrum_id from a spectrum-family filename.
+def _spectrum_name_for(filename: str) -> str | None:
+    """Derive the owning spectrum's name from a spectrum-family filename.
 
-    Mirrors the ``spectra.spectrum_id`` GENERATED column (strip the trailing
+    Mirrors the ``spectra.spectrum_name`` GENERATED column (strip the trailing
     ``_spec.fits``); spectrum JSON (``_spec.json``) belongs to the same spectrum.
     Returns None for products that aren't tied to a single spectrum (zfit, rgb,
     sed, photometry, nircam previews). The 1-D sidecar (``_spec_1d.json``,
@@ -228,7 +228,7 @@ def row_for_key(
         # expmap/previews); None for NIRSpec and field-level products. Lets the
         # registry + download plan scope by filter without parsing keys.
         'filter': scope.filt,
-        'spectrum_id': _spectrum_id_for(parsed.filename),
+        'spectrum_name': _spectrum_name_for(parsed.filename),
         # Exposure-level intermediates (nirspec_spectrum_exposure) carry a stable
         # exposure_ref (filename stem) backing the partial-unique registry contract;
         # finals/previews leave it NULL (NULLs are distinct, so they never collide).
@@ -369,7 +369,7 @@ def cloud_mosaic_keys(client, field: str, instrument: str) -> set[str]:
         rows = (client.table('mosaics').select('file_path')
                 .eq('field', field).eq('instrument', instrument)
                 .neq('deploy_status', 'revoked')
-                .order('id').range(start, start + page - 1).execute().data) or []
+                .order('mosaic_id').range(start, start + page - 1).execute().data) or []
         out.update(r['file_path'] for r in rows if r.get('file_path'))
         if len(rows) < page:
             break
@@ -726,9 +726,9 @@ def _iter_rows(client, table: str, columns: str, *, order_by: str = 'id',
     Postgres: across pages rows silently repeat and others are skipped, so a full
     scan under-covers a large table (and the gap varies run-to-run). That under-
     coverage is why a backfill over ~50k spectra registered only a partial, shifting
-    subset. Ordering by a unique key (the PK ``id`` on every table this is used on:
-    spectra / mosaics / exposures / storage_objects) makes the scan
-    complete and repeatable.
+    subset. Ordering by a unique key (the table's primary key: ``spectrum_id`` on
+    spectra, ``mosaic_id`` on mosaics, ``id`` on exposures / storage_objects)
+    makes the scan complete and repeatable.
 
     Since perf T2-F (#511) the walk is a *keyset* on ``order_by`` — each page
     asks for ``order_by > <last value>`` — instead of ``.range()`` offsets:
@@ -765,8 +765,10 @@ def _iter_rows(client, table: str, columns: str, *, order_by: str = 'id',
 
 def live_pointers(client) -> dict[str, list[str]]:
     """Collect the live denormalized storage pointers, grouped by source table."""
-    spectra = [r['fits_path'] for r in _iter_rows(client, 'spectra', 'fits_path') if r.get('fits_path')]
-    mosaics = [r['file_path'] for r in _iter_rows(client, 'mosaics', 'file_path') if r.get('file_path')]
+    spectra = [r['fits_path'] for r in _iter_rows(client, 'spectra', 'fits_path', order_by='spectrum_id')
+               if r.get('fits_path')]
+    mosaics = [r['file_path'] for r in _iter_rows(client, 'mosaics', 'file_path', order_by='mosaic_id')
+               if r.get('file_path')]
     exposures: list[str] = []
     for r in _iter_rows(client, 'exposures', 'png_path, full_png_path'):
         if r.get('png_path'):

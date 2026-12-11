@@ -31,11 +31,11 @@ print(f"{len(lrds)} secure-z LRDs")
 
 # Pull in only the observations these objects belong to,
 # restricted to PRISM gratings
-observations = sorted({o for row in lrds for o in row['observations'] if o})
+observations = sorted(set(cf.query_spectra(tags=['lrd'], redshift_quality=['secure'])['observation']))
 cf.download(observations=observations, gratings=['PRISM'])
 ```
 
-Now `cf.open_spectrum(spectrum_id)` will read from the local FITS for any of these.
+Now `cf.open_spectrum(spectrum_name)` will read from the local FITS for any of these.
 
 To re-fetch reprocessed files after a future `cf.sync()`:
 
@@ -78,7 +78,7 @@ matched = sep < 1 * u.arcsec
 
 matches = Table({
     'external_id'      : external['id'][matched],
-    'campfire_id'      : campfire_egs['object_id'][idx[matched]],
+    'campfire_name'    : campfire_egs['object_name'][idx[matched]],
     'separation_arcsec': sep[matched].to(u.arcsec).value.round(3),
     'redshift'         : campfire_egs['redshift'][idx[matched]],
 })
@@ -105,7 +105,7 @@ result = calibrate_and_stack(
     photometry=obj.photometry,
     method='chebyshev',           # 'chebyshev' (default) or 'flat'
     stacking_method='weighted_mean',  # 'weighted_mean' | 'median' | 'mean'
-    object_id=obj.object_id,
+    object_name=obj.object_name,
 )
 
 result.spectrum         # SpectrumData — the final stacked spectrum
@@ -148,7 +148,7 @@ for row in cf.iter_spectra(
         break
 ```
 
-Combine with `cf.open_spectrum(row['spectrum_id'])` to pull FITS arrays one at a time. If you find yourself iterating to read many spectra from the API, run `cf.download()` first so subsequent reads come from local disk.
+Combine with `cf.open_spectrum(row['spectrum_name'])` to pull FITS arrays one at a time. If you find yourself iterating to read many spectra from the API, run `cf.download()` first so subsequent reads come from local disk.
 
 ---
 
@@ -187,7 +187,8 @@ from campfire.imaging import plot_cutout
 
 path = cf.get_cutout('J141934.14+525238.7', fov=3.2)      # cached PNG path
 data = cf.get_shutters('J141934.14+525238.7', fov=3.2)    # cached JSON dict
-plot_cutout(path, shutters=data, object_id='J141934.14+525238.7',
+plot_cutout(path, shutters=data,
+            target_names=cf.get_object('J141934.14+525238.7').spectra.target_name,
             fov=3.2, ax=ax)
 ```
 
@@ -221,7 +222,7 @@ ax.set(xlabel='Wavelength (μm)',
        ylabel=r'$f_\nu$ (μJy)',
        xscale='log',
        xlim=(0.4, 6.0),
-       title=f'{obj.object_id} — z={obj.redshift:.3f}')
+       title=f'{obj.object_name} — z={obj.redshift:.3f}')
 ax.legend()
 ```
 

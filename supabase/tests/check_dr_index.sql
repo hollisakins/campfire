@@ -4,15 +4,19 @@
 -- =============================================================================
 --   1. admin only; a spectroscopy release with a bundle only; the declaration
 --      is validated (table and column names, types, keys);
---   2. begin creates the schema and typed tables with their comments; load
---      inserts rows (lists as arrays, missing as NULL, NaN kept); a load
---      that stopped halfway is started over by a second begin;
+--   2. begin creates the schema and typed tables with their comments (every
+--      model type at its release SQL type: timestamps, typed lists), and the
+--      schema's model_tables / model_columns with the columns of
+--      catalog.model_tables / catalog.model_columns, filled from the
+--      declaration; load inserts rows (lists as arrays, missing as NULL, NaN
+--      kept); a load that stopped halfway is started over by a second begin;
 --   3. seal refuses a row count that differs from the file's, then adds the
 --      keys and the join indexes, hands the schema to campfire_release_owner
 --      and grants SELECT to anon, authenticated, service_role and
 --      campfire_reader, who can read and not write;
 --   4. a sealed table rejects INSERT, UPDATE, DELETE and TRUNCATE from every
---      role, the functions' owner included; load and begin are refused;
+--      role, the functions' owner included (model_tables and model_columns
+--      too); load and begin are refused;
 --   5. public.releases lists the readable releases with the sealed schema;
 --      dr_index_schemas is admin-only;
 --   6. drop removes the schema and its registry row, and the index rebuilds;
@@ -52,7 +56,9 @@ EXCEPTION WHEN OTHERS THEN
   RETURN 'ERR: ' || SQLERRM;
 END $$;
 
--- two tables: objects (key object_id, a list, a float, a bool) and spectra
+-- two tables: objects (key object_id, a list, a float, a bool, a timestamp,
+-- typed lists; described for model_tables / model_columns, a wide column as
+-- its template) and spectra (no description: an older bundle's declaration)
 CREATE FUNCTION pg_temp.zzz_tables() RETURNS jsonb
 LANGUAGE sql AS $$
   SELECT '[
@@ -62,7 +68,16 @@ LANGUAGE sql AS $$
                  {"name": "programs", "type": "list", "description": "Programs."},
                  {"name": "redshift", "type": "float64", "unit": "", "description": "Redshift."},
                  {"name": "f444w_flux", "type": "float64", "unit": "nJy", "description": "Flux."},
-                 {"name": "inspected", "type": "bool"}]},
+                 {"name": "inspected", "type": "bool"},
+                 {"name": "last_inspected_at", "type": "timestamp"},
+                 {"name": "reviewed_spectrum_ids", "type": "list<int64>"},
+                 {"name": "pz", "type": "list<float64>"},
+                 {"name": "names", "type": "list<string>"}],
+     "data_models": ["spectroscopy/1"], "surfaces": ["catalog", "release"],
+     "model_columns": [{"name": "object_id", "type": "int64", "unit": null, "description": "The key.", "surfaces": ["catalog", "release"]},
+                       {"name": "redshift_quality", "type": "int64", "unit": null, "description": "Grade.",
+                        "value_labels": {"4": "secure"}, "bit_labels": null},
+                       {"name": "<band>_flux", "type": "float64", "unit": "nJy", "description": "Flux.", "surfaces": ["release"]}]},
     {"name": "spectra", "key": ["spectrum_id"], "rows": 3,
      "columns": [{"name": "spectrum_id", "type": "int64"}, {"name": "object_id", "type": "int64"},
                  {"name": "grating", "type": "string"}]}
@@ -107,6 +122,10 @@ BEGIN
   IF got NOT LIKE 'ERR:%unknown type%' THEN RAISE EXCEPTION 'an unknown type accepted: %', got; END IF;
   got := pg_temp.zzz_try($q$SELECT dr_index_begin('DR-zzz-ix', 'release', 'spectroscopy/1', '[{"name": "t", "key": ["b"], "columns": [{"name": "a", "type": "int64"}]}]')$q$);
   IF got NOT LIKE 'ERR:%key column%' THEN RAISE EXCEPTION 'a key outside the columns accepted: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_index_begin('DR-zzz-ix', 'release', 'spectroscopy/1', '[{"name": "model_columns", "columns": [{"name": "a", "type": "int64"}]}]')$q$);
+  IF got NOT LIKE 'ERR:%own description of its tables%' THEN RAISE EXCEPTION 'a table named model_columns accepted: %', got; END IF;
+  got := pg_temp.zzz_try($q$SELECT dr_index_begin('DR-zzz-ix', 'release', 'spectroscopy/1', '[{"name": "t", "model_columns": {"a": 1}, "columns": [{"name": "a", "type": "int64"}]}]')$q$);
+  IF got NOT LIKE 'ERR:%must be arrays%' THEN RAISE EXCEPTION 'model_columns that is not an array accepted: %', got; END IF;
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'rel_dr_zzz_ix') OR EXISTS (SELECT 1 FROM dr_index_schemas WHERE tag LIKE '%zzz-ix%') THEN
     RAISE EXCEPTION 'a refused begin left a schema or a registry row';
   END IF;
@@ -117,8 +136,34 @@ BEGIN
   IF got <> 'rel_dr_zzz_ix' THEN RAISE EXCEPTION 'begin: %', got; END IF;
   IF (SELECT string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
       FROM pg_attribute a WHERE a.attrelid = 'rel_dr_zzz_ix.objects'::regclass AND a.attnum > 0)
-     <> 'object_id:bigint,object_name:text,programs:text[],redshift:double precision,f444w_flux:double precision,inspected:boolean' THEN
+     <> 'object_id:bigint,object_name:text,programs:text[],redshift:double precision,f444w_flux:double precision,inspected:boolean,'
+        'last_inspected_at:timestamp with time zone,reviewed_spectrum_ids:bigint[],pz:double precision[],names:text[]' THEN
     RAISE EXCEPTION 'objects has the wrong columns';
+  END IF;
+  -- the schema describes its tables with the columns of catalog.model_tables / model_columns
+  FOREACH got IN ARRAY ARRAY['model_tables', 'model_columns'] LOOP
+    IF (SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) FROM information_schema.columns
+        WHERE table_schema = 'rel_dr_zzz_ix' AND table_name = got)
+       IS DISTINCT FROM (SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) FROM information_schema.columns
+                         WHERE table_schema = 'catalog' AND table_name = got) THEN
+      RAISE EXCEPTION 'rel_dr_zzz_ix.% does not have the columns of catalog.%', got, got;
+    END IF;
+  END LOOP;
+  IF (SELECT array_agg(table_name || ':' || position || ':' || array_to_string(data_models, '+') || ':' || array_to_string(key, '+')
+                       || ':' || array_to_string(surfaces, '+') || ':' || coalesce(description, '-') ORDER BY position)
+      FROM rel_dr_zzz_ix.model_tables)
+     <> ARRAY['objects:1:spectroscopy/1:object_id:catalog+release:One row per object.',
+              'spectra:2:spectroscopy/1:spectrum_id:release:-'] THEN
+    RAISE EXCEPTION 'model_tables is not the declaration: %', (SELECT array_agg(to_jsonb(m)) FROM rel_dr_zzz_ix.model_tables m);
+  END IF;
+  IF (SELECT array_agg(column_name || ':' || position || ':' || type || ':' || coalesce(unit, '-') || ':' || is_key || ':'
+                       || array_to_string(surfaces, '+') || ':' || coalesce(value_labels::text, '-') ORDER BY position)
+      FROM rel_dr_zzz_ix.model_columns WHERE table_name = 'objects')
+     <> ARRAY['object_id:1:int64:-:true:catalog+release:-', 'redshift_quality:2:int64:-:false:catalog+release:{"4": "secure"}',
+              '<band>_flux:3:float64:nJy:false:release:-']
+     OR (SELECT count(*) FROM rel_dr_zzz_ix.model_columns WHERE table_name = 'spectra') <> 3
+     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_ix.model_columns WHERE table_name = 'spectra' AND column_name = 'spectrum_id' AND is_key) THEN
+    RAISE EXCEPTION 'model_columns is not the declaration: %', (SELECT array_agg(to_jsonb(m)) FROM rel_dr_zzz_ix.model_columns m);
   END IF;
   IF obj_description('rel_dr_zzz_ix.objects'::regclass) <> 'One row per object.'
      OR col_description('rel_dr_zzz_ix.objects'::regclass, 5) <> 'Flux. [nJy]'
@@ -136,11 +181,14 @@ BEGIN
   SELECT count(*) INTO n FROM rel_dr_zzz_ix.objects;
   IF got <> 'rel_dr_zzz_ix' OR n <> 0 THEN RAISE EXCEPTION 'a second begin should start the load over: % (% rows)', got, n; END IF;
   PERFORM dr_index_load('DR-zzz-ix', 'release', 'objects', '[
-    {"object_id": 1, "object_name": "A", "programs": ["glass", "ceers"], "redshift": 7.5, "f444w_flux": "NaN", "inspected": true},
+    {"object_id": 1, "object_name": "A", "programs": ["glass", "ceers"], "redshift": 7.5, "f444w_flux": "NaN", "inspected": true,
+     "last_inspected_at": "2026-04-20T15:44:03.077+00:00", "reviewed_spectrum_ids": [12, 13], "pz": [0.5, "NaN"], "names": ["a"]},
     {"object_id": 2, "object_name": "B", "programs": null, "redshift": null, "inspected": false}]');
   PERFORM dr_index_load('DR-zzz-ix', 'release', 'spectra', '[{"spectrum_id": 10, "object_id": 1, "grating": "PRISM"}, {"spectrum_id": 11, "object_id": 1}]');
   IF NOT EXISTS (SELECT 1 FROM rel_dr_zzz_ix.objects WHERE object_id = 1 AND programs = '{glass,ceers}' AND f444w_flux = 'NaN' AND inspected)
-     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_ix.objects WHERE object_id = 2 AND programs IS NULL AND redshift IS NULL AND f444w_flux IS NULL) THEN
+     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_ix.objects WHERE object_id = 2 AND programs IS NULL AND redshift IS NULL AND f444w_flux IS NULL)
+     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_ix.objects WHERE object_id = 1 AND last_inspected_at = '2026-04-20 15:44:03.077+00'
+                    AND reviewed_spectrum_ids = '{12,13}' AND pz[1] = 0.5 AND pz[2] = 'NaN' AND names = '{a}') THEN
     RAISE EXCEPTION 'the loaded values are wrong';
   END IF;
   RAISE NOTICE 'OK 2: begin creates typed, commented tables; load inserts; a second begin starts over';
@@ -182,7 +230,8 @@ BEGIN
   -- 4. sealed: no writes from anyone, no more loads
   FOREACH got IN ARRAY ARRAY['INSERT INTO rel_dr_zzz_ix.spectra (spectrum_id) VALUES (99)',
                              'UPDATE rel_dr_zzz_ix.objects SET redshift = 1', 'DELETE FROM rel_dr_zzz_ix.objects',
-                             'TRUNCATE rel_dr_zzz_ix.spectra'] LOOP
+                             'TRUNCATE rel_dr_zzz_ix.spectra', 'DELETE FROM rel_dr_zzz_ix.model_tables',
+                             'UPDATE rel_dr_zzz_ix.model_columns SET unit = NULL', 'TRUNCATE rel_dr_zzz_ix.model_columns'] LOOP
     IF pg_temp.zzz_try(got) NOT LIKE 'ERR:%sealed data release%' THEN RAISE EXCEPTION 'a sealed table took: %', got; END IF;
   END LOOP;
   got := pg_temp.zzz_try($q$SELECT dr_index_load('DR-zzz-ix', 'release', 'spectra', '[{"spectrum_id": 13}]')::text$q$);

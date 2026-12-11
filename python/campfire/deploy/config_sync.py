@@ -43,7 +43,7 @@ KINDS = ("programs", "observations", "fields")
 # Typed columns each kind lifts out of the section. The section itself always
 # rides in `config`; anything not listed here still round-trips through it.
 _TABLES = {"programs": "programs", "observations": "observations", "fields": "fields"}
-_PK = {"programs": "slug", "observations": "name", "fields": "name"}
+_PK = {"programs": "program_slug", "observations": "observation", "fields": "field"}
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +125,7 @@ def program_typed_row(slug: str, section: dict) -> dict:
     (deploy must never fail over a bare TOML date). Empty strings normalize
     to NULL (the pre-#303 upsert wrote ``''`` defaults; don't propagate them)."""
     row = {
-        "slug": slug,
+        "program_slug": slug,
         "program_name": section.get("program_name") or slug,
         "pi_name": section.get("pi_name") or None,
         "description": section.get("description") or None,
@@ -182,7 +182,7 @@ def observation_config_row(name: str, section: dict) -> dict:
     if missing:
         raise ValueError(f"observation '{name}' is missing {', '.join(missing)}")
     row = {
-        "name": name,
+        "observation": name,
         "program_slug": program,
         "jwst_program_id": pid,
         "field": field,

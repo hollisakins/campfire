@@ -272,8 +272,8 @@ def test_a_model_mismatch_refuses_the_writer_cleanly(patched, capsys):
     command (exit 1, one message), never the degraded path."""
     class Mismatch(Exception):
         code = 'CF426'
-        message = 'catalog_model_mismatch: database 1, client 0'
-        details = '{"server_major": 1, "client_major": 0}'
+        message = 'catalog_model_mismatch: database 2, client 1'
+        details = '{"server_major": 2, "client_major": 1}'
     def refuse(params):
         raise Mismatch(Mismatch.message)
     c, order = _client(refuse)
@@ -282,4 +282,4 @@ def test_a_model_mismatch_refuses_the_writer_cleanly(patched, capsys):
     with pytest.raises(SystemExit) as exc:
         dcli._under_scope_lease({}, 'field', 'cosmos', False, lambda *a: ran.append(a), 'x')
     assert exc.value.code == 1 and not ran and order == ['begin']
-    assert 'Error: The CAMPFIRE catalog is now at model 1' in capsys.readouterr().out
+    assert 'Error: The CAMPFIRE catalog is now at model 2' in capsys.readouterr().out

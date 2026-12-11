@@ -2,33 +2,33 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"object_id","datatype":"int64","description":"Numeric identifier: the key of this table. spectra.object_id and photometry.object_id refer to it. Only valid within this release; not intended for long-term reference."}
-# - {"name":"object_name","datatype":"string","description":"Coordinate-based object name. spectra.object_name, line_fits.object_name and lines.object_name refer to it."}
+# - {"name":"object_id","datatype":"int64","description":"Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference."}
+# - {"name":"object_name","datatype":"string","description":"Coordinate-based object name. spectra.object_name, line_fits.fit_object_name and lines.fit_object_name refer to it."}
 # - {"name":"field","datatype":"string","description":"Field the object is in."}
 # - {"name":"ra","unit":"deg","datatype":"float64","description":"Right ascension (ICRS)."}
 # - {"name":"dec","unit":"deg","datatype":"float64","description":"Declination (ICRS)."}
-# - {"name":"programs","datatype":"string","description":"CAMPFIRE programs with a spectrum of this object in the release."}
-# - {"name":"observations","datatype":"string","description":"Observations with a spectrum of this object in the release."}
-# - {"name":"gratings","datatype":"string","description":"Gratings of the object's spectra in the release (see filters for the filter of each)."}
-# - {"name":"filters","datatype":"string","description":"Filters of the object's spectra in the release. Together with gratings: one grating observed with two filters shows once there and twice here."}
-# - {"name":"n_targets","datatype":"int64","description":"Number of targets (one per observation that placed a shutter on the object) with a spectrum in the release."}
-# - {"name":"n_spectra","datatype":"int64","description":"Number of spectra of this object in the release."}
-# - {"name":"max_snr","datatype":"float64","description":"Highest signal_to_noise among the object's spectra in the release."}
-# - {"name":"max_exposure_time","unit":"s","datatype":"float64","description":"Longest exposure_time among the object's spectra in the release."}
+# - {"name":"programs","datatype":"string","description":"CAMPFIRE programs with a spectrum of this object in this catalog."}
+# - {"name":"observations","datatype":"string","description":"Observations with a spectrum of this object in this catalog."}
+# - {"name":"gratings","datatype":"string","description":"Gratings of the object's spectra in this catalog (see filters for the filter of each)."}
+# - {"name":"filters","datatype":"string","description":"Filters of the object's spectra in this catalog. Together with gratings: one grating observed with two filters shows once there and twice here."}
+# - {"name":"n_targets","datatype":"int64","description":"Number of targets (one per observation that placed a shutter on the object) with a spectrum in this catalog."}
+# - {"name":"n_spectra","datatype":"int64","description":"Number of spectra of this object in this catalog."}
+# - {"name":"max_snr","datatype":"float64","description":"Highest signal_to_noise among the object's spectra in this catalog."}
+# - {"name":"max_exposure_time","unit":"s","datatype":"float64","description":"Longest exposure_time among the object's spectra in this catalog."}
 # - {"name":"has_photometry","datatype":"bool","description":"Whether the object is matched to a source of a photometric catalog (see the photometry table)."}
 # - {"name":"photo_z","datatype":"float64","description":"Photometric redshift of the matched catalog source."}
 # - {"name":"photo_z_err_lo","datatype":"float64","description":"Lower uncertainty of photo_z."}
 # - {"name":"photo_z_err_hi","datatype":"float64","description":"Upper uncertainty of photo_z."}
 # - {"name":"redshift","datatype":"float64","description":"The object's best available redshift: redshift_inspected when an inspector set one, else redshift_auto. Empty when redshift_quality is 1 (impossible to determine)."}
 # - {"name":"redshift_quality","datatype":"int64","description":"Visual inspection grade of the redshift."}
-# - {"name":"redshift_source","datatype":"string","description":"Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this release. 'manual': an inspector set it. 'external': it comes from outside this release, likely proprietary spectra. Empty when the object has no redshift."}
+# - {"name":"redshift_source","datatype":"string","description":"Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this catalog. 'manual': an inspector set it. 'external': it comes from outside this catalog, likely proprietary spectra. Empty when the object has no redshift."}
 # - {"name":"redshift_inspected","datatype":"float64","description":"Redshift set at inspection (typed, or the automatic redshift accepted at inspection). Empty when not inspected."}
 # - {"name":"inspected_used_auto","datatype":"bool","description":"True when redshift_inspected is the automatic redshift (accepted at inspection), false when an inspector overrode it manually."}
 # - {"name":"redshift_auto","datatype":"float64","description":"Automatic redshift: the template-fit redshift of the object's best spectrum (PRISM preferred, then the medium and high-resolution gratings; a grating redshift that agrees with the PRISM one replaces it)."}
-# - {"name":"redshift_auto_spectrum_id","datatype":"int64","description":"Numeric identifier (spectra.spectrum_id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this release."}
+# - {"name":"redshift_auto_spectrum_id","datatype":"int64","description":"Numeric identifier (spectra.spectrum_id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this catalog."}
 # - {"name":"last_inspected_at","datatype":"string","description":"Time of the last inspection (UTC, ISO 8601)."}
 # - {"name":"last_inspected_by","datatype":"string","description":"Name of the inspector at the last inspection."}
-# - {"name":"reviewed_spectrum_ids","datatype":"string","description":"Numeric identifiers (spectra.spectrum_id) of the spectra of this release that were available to the inspector at the last inspection."}
+# - {"name":"reviewed_spectrum_ids","datatype":"string","description":"Numeric identifiers (spectra.spectrum_id) of the spectra of this catalog that were available to the inspector at the last inspection."}
 # meta: {"release":"nirspec-v0.1","table":"objects","data_model":"spectroscopy/1"}
 # schema: astropy-2.0
 object_id,object_name,field,ra,dec,programs,observations,gratings,filters,n_targets,n_spectra,max_snr,max_exposure_time,has_photometry,photo_z,photo_z_err_lo,photo_z_err_hi,redshift,redshift_quality,redshift_source,redshift_inspected,inspected_used_auto,redshift_auto,redshift_auto_spectrum_id,last_inspected_at,last_inspected_by,reviewed_spectrum_ids

@@ -34,17 +34,17 @@ SPEC = b'a stamped spectrum'
 #: the manifest's export rows: a stamped FITS, a sidecar copied as it is, a file not archived yet
 MANIFEST = [
     {'storage_key': 'data/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits', 'component': 'nirspec', 'program_slug': 'ceers',
-     'field': None, 'product_type': 'nirspec_spec', 'spectrum_id': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
+     'field': None, 'product_type': 'nirspec_spec', 'spectrum_name': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
      'content_hash': 'sha256:' + 'a' * 64, 'science_hash': 'sha256:' + 'b' * 64, 'size_bytes': len(SPEC), 'byte_state': 'stamped',
      'archive_key': f"public/{hashlib.sha256(SPEC).hexdigest()}/products/nirspec/ceers1/ceers1_prism_clear_7_spec.fits",
      'stamped_hash': 'sha256:' + hashlib.sha256(SPEC).hexdigest()},
     {'storage_key': 'data/products/nirspec/ceers1/ceers1_prism_clear_7_1d.json', 'component': 'nirspec', 'program_slug': 'ceers',
-     'field': None, 'product_type': 'spectrum_1d_json', 'spectrum_id': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
+     'field': None, 'product_type': 'spectrum_1d_json', 'spectrum_name': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
      'content_hash': 'sha256:' + hashlib.sha256(b'{}').hexdigest(), 'science_hash': None, 'size_bytes': 2, 'byte_state': 'copied',
      'archive_key': f"public/{hashlib.sha256(b'{}').hexdigest()}/products/nirspec/ceers1/ceers1_prism_clear_7_1d.json",
      'stamped_hash': None},
     {'storage_key': 'data/products/nirspec/ceers1/ceers1_prism_clear_7_zfit.fits', 'component': 'nirspec', 'program_slug': 'ceers',
-     'field': None, 'product_type': 'zfit', 'spectrum_id': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
+     'field': None, 'product_type': 'zfit', 'spectrum_name': 'ceers1_prism_clear_7', 'backend': 'osn', 'bucket': 'data',
      'content_hash': 'sha256:' + 'c' * 64, 'science_hash': None, 'size_bytes': 7, 'byte_state': 'pending',
      'archive_key': None, 'stamped_hash': None},
 ]
@@ -55,10 +55,10 @@ def _gz(rows):
 
 
 def _fixture(*, bundle=None, ready=True):
-    files = {s: _gz([{'id': 1, 'table': s}]) for s in ('objects', 'spectra')}
+    files = {'objects': _gz([{'object_id': 1, 'object_name': 'J1'}]), 'spectra': _gz([{'spectrum_id': 1, 'spectrum_name': 's1'}])}
     files['manifest'] = _gz(MANIFEST)
     s3 = FakeS3({f'dr/{TAG}/exports/{s}/public.jsonl.gz': b for s, b in files.items()})
-    s3.objects[f'dr/{TAG}/exports/spectra/ember.jsonl.gz'] = _gz([{'id': 9, 'secret': True}])
+    s3.objects[f'dr/{TAG}/exports/spectra/ember.jsonl.gz'] = _gz([{'spectrum_id': 9, 'spectrum_name': 'secret'}])
     s3.objects[f'dr/{TAG}/page/0123456789abcdef/nz.png'] = b'PNG'
     ledger = [{'tag': TAG, 'stream': s, 'partition': 'public', 'storage_key': f'dr/{TAG}/exports/{s}/public.jsonl.gz',
                'sha256': 'sha256:' + hashlib.sha256(b).hexdigest(), 'rows': 1, 'state': 'ready' if ready else 'building'}
@@ -122,10 +122,14 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     assert subprocess.run(['sh', '-n'], input=script).returncode == 0
     record = json.loads(got[root + 'release.json'])
     assert record['name'] == 'NIRSpec release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
-    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/objects.ecsv', 'tables/spectra.ecsv',
-                                                    'tables/programs.ecsv', 'tables/observations.ecsv', 'tables/pointings.ecsv', 'tables/shutters.ecsv']
-    assert record['tables'][1]['rows'] == 1 and record['tables'][1]['fits'] == 'tables/objects.fits'
-    assert record['tables'][1]['fits_sha256'] == 'sha256:' + hashlib.sha256(got[root + 'tables/objects.fits']).hexdigest()
+    # the data model's tables, in its order; a release without photometry has none of its tables
+    assert [t['file'] for t in record['tables']] == ['tables/objects.ecsv', 'tables/spectra.ecsv', 'tables/programs.ecsv',
+                                                    'tables/observations.ecsv', 'tables/pointings.ecsv', 'tables/shutters.ecsv',
+                                                    'tables/files.ecsv']
+    assert record['tables'][0]['rows'] == 1 and record['tables'][0]['fits'] == 'tables/objects.fits'
+    assert record['tables'][0]['fits_sha256'] == 'sha256:' + hashlib.sha256(got[root + 'tables/objects.fits']).hexdigest()
+    assert set(model['tables']['objects']) == {'name', 'description', 'key', 'data_models', 'surfaces', 'columns'}
+    assert model['tables']['photometry_wide']['wide']['fields'][0]['name'] == 'flux'
     assert record['license'] == 'CC-BY-4.0' and record['data_model'] == 'spectroscopy/1'
     assert record['files'] == {'count': 3, 'size_bytes': len(SPEC) + 2 + 7, 'download_base': 'https://download.campfire-jwst.org'}
     # the tables are ECSV, a reader's format, and the proprietary program's file is not in them
@@ -205,6 +209,9 @@ def test_a_field_bundle_holds_the_fields_file_list():
                                        'storage_key': key_miri, 'sha256': None, 'rows': 1, 'state': 'ready'}]
     client.tables['dr_docs'][:] = []
     client.tables['dr_manifest'][:] = []
+    client.tables['dr_fields'] = [{'tag': 'cosmos-v1.3', 'field': 'cosmos', 'display_name': 'COSMOS', 'center_ra': 150.1,
+                                   'center_dec': 2.2, 'filters': ['f444w', 'f770w'], 'tiles': ['full'], 'epochs': [],
+                                   'jwst_program_ids': [1727, 6585], 'coverage_area_arcmin2': 148.4, 'config': {'x': 1}}]
     got = _members(B.assemble(rel, B.collect_members(client, s3, 'data', rel)))
     root = 'campfire-cosmos-v1.3/'
     assert root + 'tables/files.ecsv' in got and root + 'tables/objects.ecsv' not in got
@@ -218,8 +225,13 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert files[-4].startswith('miri/cosmos/f770w/') and ',miri_mosaic,miri,' in files[-4]
     assert ',nircam_layout,nircam,' in files[-3]
     # the mosaics table: one row per mosaic, built from the file list, in both formats
-    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv', 'tables/mosaic_inputs.ecsv']
-    assert record['tables'][1]['rows'] == 2 and record['tables'][2]['rows'] == 2
+    assert [t['file'] for t in record['tables']] == ['tables/files.ecsv', 'tables/mosaics.ecsv', 'tables/mosaic_inputs.ecsv',
+                                                    'tables/fields.ecsv']
+    assert record['tables'][1]['rows'] == 2 and record['tables'][2]['rows'] == 2 and record['tables'][3]['rows'] == 1
+    # the field as it was frozen with the release: its center under the model's names, its lists as text
+    fields = got[root + 'tables/fields.ecsv'].decode().splitlines()
+    assert fields[-2:] == ['field,display_name,ra,dec,filters,tiles,epochs,jwst_program_ids,coverage_area_arcmin2',
+                           'cosmos,COSMOS,150.1,2.2,"f444w,f770w",full,"","1727,6585",148.4']
     # the exposures behind each mosaic, read from the release's copy of its manifest file
     inputs = got[root + 'tables/mosaic_inputs.ecsv'].decode().splitlines()
     assert inputs[-3].startswith('instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,'
@@ -247,6 +259,13 @@ def test_a_field_bundle_holds_the_fields_file_list():
     # an instrument of the release without its file list stops the bundle
     client.tables['dr_exports'].pop()
     with pytest.raises(B.BundleError, match='no file list for miri/cosmos'):
+        B.collect_members(client, s3, 'data', rel)
+    # and so does a release frozen without the field's record
+    client.tables['dr_exports'].append({'tag': 'cosmos-v1.3', 'stream': 'manifest', 'partition': 'miri/cosmos',
+                                        'storage_key': key_miri, 'sha256': None, 'rows': 1, 'state': 'ready'})
+    s3.objects[key] = _gz([mosaic, mrow])
+    client.tables['dr_fields'][:] = []
+    with pytest.raises(B.BundleError, match='frozen without the record of field cosmos'):
         B.collect_members(client, s3, 'data', rel)
 
 
@@ -320,7 +339,7 @@ def test_download_sh_fetches_verifies_resumes_and_takes_a_subset(tmp_path, monke
 
         def run(rows, *args):
             from campfire.dr_ecsv import to_ecsv
-            (tree / 'tables' / 'files.ecsv').write_text(to_ecsv('manifest', B.file_rows(rows)))
+            (tree / 'tables' / 'files.ecsv').write_text(to_ecsv('files', B.file_rows(rows)))
             return subprocess.run(['sh', str(tree / 'download.sh'), *args], capture_output=True, text=True)
 
         listed = run(rows, '-n', '*_spec.fits')
@@ -339,7 +358,26 @@ def test_download_sh_fetches_verifies_resumes_and_takes_a_subset(tmp_path, monke
 
 
 def test_the_file_list_has_the_declared_columns_and_no_storage_detail():
-    from campfire.dr_ecsv import flatten, schema
+    from campfire import model as M
+    from campfire.dr_ecsv import flatten
     exported = dict(MANIFEST[0], delivered_hash='sha256:' + 'e' * 64, delivered_size_bytes=4)
-    columns, _ = flatten('manifest', B.file_rows([exported]))
-    assert [c['name'] for c in columns] == [c['name'] for c in schema()['manifest']['columns']]
+    columns, _ = flatten('files', B.file_rows([exported]))
+    assert [c['name'] for c in columns] == M.column_names('files')
+
+
+def test_an_export_on_a_stream_the_model_does_not_read_is_exported_again():
+    """An export from before the cross-matches stream was named catalog_matches
+    (`photometry`) is not read under the old name: the bundle asks for a new export."""
+    client, s3, _ = _fixture()
+    client.tables['dr_exports'].append({'tag': TAG, 'stream': 'photometry', 'partition': 'public', 'state': 'ready', 'rows': 1,
+                                        'sha256': None, 'storage_key': f'dr/{TAG}/exports/photometry/public.jsonl.gz'})
+    with pytest.raises(B.BundleError, match=r'streams the data model does not read \(photometry\); export it again'):
+        B.build_bundle(client, s3, 'data', TAG)
+
+
+def test_a_wire_key_the_model_does_not_describe_stops_the_bundle():
+    client, s3, _ = _fixture()
+    s3.objects[f'dr/{TAG}/exports/objects/public.jsonl.gz'] = data = _gz([{'object_id': 1, 'object_name': 'J1', 'new_key': 3}])
+    next(r for r in client.tables['dr_exports'] if r['stream'] == 'objects')['sha256'] = 'sha256:' + hashlib.sha256(data).hexdigest()
+    with pytest.raises(B.BundleError, match='stream objects .*new_key'):
+        B.build_bundle(client, s3, 'data', TAG)

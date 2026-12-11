@@ -16,8 +16,11 @@ release fits in a few tens of megabytes, and is what this builds::
         download.sh          fetches the products with curl, verified against the file list
         SHA256SUMS           the sha256 of every file above
 
-Each table is written twice, as ECSV (``dr_ecsv.py``) and as a FITS binary
-table (``dr_fits.py``), from the same declaration. Each ECSV is also uploaded on its own, gzipped, beside the bundle
+The tables are those of the release's data model (``campfire/model.json``,
+read through ``campfire.model``), in its order: each made from the export rows
+of a stream (exploded, grouped or widened as the model says) or by a builder
+(``BUILDERS``). Each table is written twice, as ECSV (``dr_ecsv.py``) and as a
+FITS binary table (``dr_fits.py``), from the same declaration. Each ECSV is also uploaded on its own, gzipped, beside the bundle
 (``dr/<tag>/bundle/<sha16>/<tag>_<table>.ecsv.gz``) and recorded with it: the
 release page's Download buttons hand those out.
 
@@ -53,9 +56,10 @@ from .cite import release_citation
 from .dr import IMAGING_INSTRUMENTS, is_mosaic_manifest, release_label
 from .dr_draft import RecordsNotFrozen, program_tables, public_programs, shutter_rows
 from .dr_pz import band_rows, pz_rows
-from .dr_ecsv import (data_model_json, data_model_markdown, data_model_version, derived_tables, parse_json_lines,
-                      table_name, to_ecsv, undocumented)
-from .dr_fits import to_fits
+from . import model as M
+from .dr_ecsv import (UnknownKeys, data_model_json, data_model_markdown, data_model_version, ecsv_text, parse_json_lines,
+                      table_values, undocumented)
+from .dr_fits import fits_bytes
 from .dr_page import asset_name, page_prefix
 
 PUBLIC_SCOPE = 'public'
@@ -131,11 +135,12 @@ def fetch_bundle_release(client, tag: str) -> dict:
 
 
 def bundle_tables(client, release: dict) -> list[dict]:
-    """The export files the bundle carries: ``[{stream, name, parts, rows}]``,
-    ``parts`` the files a table is read from (``[{storage_key, sha256}]``).
-    The ``public`` file of each table for the NIRSpec catalog; for a field
+    """The export files the bundle reads: ``[{stream, parts, rows}]``,
+    ``parts`` the files a stream is read from (``[{storage_key, sha256}]``).
+    The ``public`` file of each stream for the NIRSpec catalog; for a field
     release the file list of each of its components (one per instrument),
-    which make one table."""
+    which make one stream. A stream the data model does not make tables from
+    (an export of an older release) is refused: export it again."""
     ledger = (client.table('dr_exports').select('stream,partition,storage_key,sha256,rows,state')
               .eq('tag', release['tag']).execute().data) or []
     field = release.get('field')
@@ -152,10 +157,14 @@ def bundle_tables(client, release: dict) -> list[dict]:
     missing = sorted(components - {r['partition'] for r in kept}) if field else []
     if missing:
         raise BundleError(f"{release['tag']} has no file list for {', '.join(missing)} (run `campfire dr export` first)")
+    known = M.streams(_model_name(release))
+    odd = sorted({r['stream'] for r in kept} - set(known))
+    if odd:
+        raise BundleError(f"the export of {release['tag']} has streams the data model does not read ({', '.join(odd)}); "
+                          f"export it again (`campfire dr export`)")
     out: dict[str, dict] = {}
     for r in sorted(kept, key=lambda r: (r['stream'], r['partition'])):
-        t = out.setdefault(r['stream'], {'stream': r['stream'], 'name': f"tables/{table_name(r['stream'])}.ecsv",
-                                         'parts': [], 'rows': 0})
+        t = out.setdefault(r['stream'], {'stream': r['stream'], 'parts': [], 'rows': 0})
         t['parts'].append({'storage_key': r['storage_key'], 'sha256': r.get('sha256')})
         t['rows'] += int(r.get('rows') or 0)
     return list(out.values())
@@ -398,20 +407,86 @@ def assemble(release: dict, members: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
+def _model_name(release: dict) -> str:
+    """The data model of *release*: ``imaging-field`` for a field release, else ``spectroscopy``."""
+    return 'imaging-field' if release.get('field') else 'spectroscopy'
+
+
+_FIELD_COLUMNS = 'field,display_name,center_ra,center_dec,filters,tiles,epochs,jwst_program_ids,coverage_area_arcmin2'
+
+
+def field_rows(client, tag: str, field: str) -> list[dict]:
+    """The row of a field release's ``fields`` table: the field's record as it
+    was frozen with the release (``dr_fields``), never the live one. A release
+    frozen without it is re-frozen."""
+    rows = (client.table('dr_fields').select(_FIELD_COLUMNS).eq('tag', tag).eq('field', field).limit(1)
+            .execute().data) or []
+    if not rows:
+        raise BundleError(f"release {tag} was frozen without the record of field {field}; "
+                          f"re-freeze it (`campfire dr freeze {tag}`)")
+    return [{k: rows[0].get(k) for k in _FIELD_COLUMNS.split(',')}]
+
+
+#: The builders a table's ``release.builder`` names: each takes what the bundle
+#: has read (``_Context``) and returns the table's rows, or None when the
+#: release has no such table (a NIRSpec release without photometry has no P(z)).
+BUILDERS = {
+    'dr_draft.program_tables': lambda ctx, name: ctx.program_tables()[name],
+    'dr_draft.shutter_rows': lambda ctx, name: shutter_rows(ctx.client, ctx.tag),
+    'dr_pz.band_rows': lambda ctx, name: band_rows(ctx.streams['catalog_matches'])
+    if 'catalog_matches' in ctx.streams else None,
+    'dr_pz.pz_rows': lambda ctx, name: pz_rows(ctx.s3, ctx.bucket, ctx.streams['catalog_matches'],
+                                               ctx.streams.get('objects') or [])
+    if 'catalog_matches' in ctx.streams else None,
+    'dr_bundle.mosaic_input_rows': lambda ctx, name: mosaic_input_rows(ctx.s3, ctx.bucket, ctx.streams.get('manifest') or []),
+    'dr_bundle.field_rows': lambda ctx, name: field_rows(ctx.client, ctx.tag, ctx.release['field']),
+}
+
+
+class _Context:
+    """What the builders read: the release, the clients, and the export rows by stream."""
+
+    def __init__(self, client, s3, bucket: str, release: dict, streams: dict[str, list[dict]]):
+        self.client, self.s3, self.bucket, self.release, self.streams = client, s3, bucket, release, streams
+        self.tag = release['tag']
+        self._programs = None
+
+    def program_tables(self) -> dict[str, list[dict]]:
+        if self._programs is None:      # programs, observations and pointings come from one read
+            try:
+                self._programs = dict(zip(('programs', 'observations', 'pointings'), program_tables(self.client, self.tag)))
+            except RecordsNotFrozen as e:
+                raise BundleError(str(e)) from None
+        return self._programs
+
+
+def _table(tag: str, model: str, name: str, rows: list[dict]) -> dict:
+    """One table of the bundle, ECSV and FITS, from the rows of its stream or builder."""
+    meta = {'release': tag, 'table': name, 'data_model': model}
+    try:
+        columns, values = table_values(name, rows)
+    except UnknownKeys as e:
+        raise BundleError(str(e)) from None
+    ecsv = ecsv_text(columns, values, meta).encode('utf-8')
+    data = fits_bytes(name, columns, values, meta)
+    return {'table': name, 'name': f'tables/{name}.ecsv', 'ecsv': ecsv, 'fits': data, 'rows': len(values),
+            'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
+            'fits_sha256': 'sha256:' + hashlib.sha256(data).hexdigest()}
+
+
 def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
     """Everything the bundle holds, read from the database and the bucket."""
     tag = release['tag']
-    missing = undocumented()
+    model_name = _model_name(release)
+    missing = undocumented(model_name)
     if missing:       # the release's data model must describe every column it publishes
-        raise BundleError(f"columns without a description or unit in dr_tables.json: {', '.join(missing)}")
-    tables = bundle_tables(client, release)
-    model_name = 'imaging-field' if release.get('field') else 'spectroscopy'
+        raise BundleError(f"the data model leaves these undocumented (model/model.json): {', '.join(missing)}")
     model = f"{model_name}/{data_model_version(model_name)}"
     file_facts: dict = {}
-    streams: dict[str, list[dict]] = {}      # the export rows, for the tables built from them
-    for t in tables:      # each export file (JSON Lines), written as the tables a reader opens
+    streams: dict[str, list[dict]] = {}      # the export rows of each stream, which tables are made from
+    for t in bundle_tables(client, release):
         rows = []
-        for part in t.pop('parts'):
+        for part in t['parts']:
             data = s3.get_object(Bucket=bucket, Key=part['storage_key'])['Body'].read()
             want = (part.get('sha256') or '').removeprefix('sha256:')
             if want and hashlib.sha256(data).hexdigest() != want:
@@ -422,43 +497,21 @@ def collect_members(client, s3, bucket: str, release: dict) -> dict[str, bytes]:
             file_facts = {'count': len(rows), 'size_bytes': sum(int(r.get('size_bytes') or 0) for r in rows),
                           'download_base': download_base()}
         streams[t['stream']] = rows
-        meta = {'release': tag, 'table': table_name(t['stream']), 'data_model': model}
-        t['ecsv'] = to_ecsv(t['stream'], rows, meta).encode('utf-8')
-        t['fits'] = to_fits(t['stream'], rows, meta)
-        t['rows'], t['sha256'] = len(rows), 'sha256:' + hashlib.sha256(t['ecsv']).hexdigest()
-        t['fits_sha256'] = 'sha256:' + hashlib.sha256(t['fits']).hexdigest()
-        t['derived'] = []
-        for key in derived_tables(t['stream'], model_name):      # e.g. the emission lines of the line fits, one row each
-            meta = {'release': tag, 'table': table_name(key), 'data_model': model}
-            ecsv, fits_bytes = to_ecsv(key, rows, meta).encode('utf-8'), to_fits(key, rows, meta)
-            t['derived'].append({'stream': key, 'name': f"tables/{table_name(key)}.ecsv", 'ecsv': ecsv, 'fits': fits_bytes,
-                                 'rows': sum(1 for line in ecsv.decode('utf-8').split('\n') if line and not line.startswith('#')) - 1,
-                                 'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
-                                 'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
-        if t['stream'] == 'manifest' and release.get('field'):      # the exposures behind each mosaic
-            inputs = mosaic_input_rows(s3, bucket, rows)
-            meta = {'release': tag, 'table': 'mosaic_inputs', 'data_model': model}
-            ecsv, fits_bytes = to_ecsv('mosaic_inputs', inputs, meta).encode('utf-8'), to_fits('mosaic_inputs', inputs, meta)
-            t['derived'].append({'stream': 'mosaic_inputs', 'name': 'tables/mosaic_inputs.ecsv', 'ecsv': ecsv,
-                                 'fits': fits_bytes, 'rows': len(inputs),
-                                 'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
-                                 'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
-    tables = [x for t in tables for x in (t, *t.pop('derived'))]
-    if not release.get('field'):      # who observed what, and where: programs, observations, their pointings, shutters
-        try:
-            built = dict(zip(('programs', 'observations', 'pointings', 'shutters'),
-                             (*program_tables(client, tag), shutter_rows(client, tag))))
-        except RecordsNotFrozen as e:
-            raise BundleError(str(e)) from None
-        if 'photometry' in streams:      # the P(z) curve and template of each match that has one
-            built['photometry_bands'] = band_rows(streams['photometry'])
-            built['photometry_pz'] = pz_rows(s3, bucket, streams['photometry'], streams.get('objects') or [])
-        for name, rows in built.items():
-            meta = {'release': tag, 'table': name, 'data_model': model}
-            ecsv, fits_bytes = to_ecsv(name, rows, meta).encode('utf-8'), to_fits(name, rows, meta)
-            tables.append({'stream': name, 'name': f'tables/{name}.ecsv', 'ecsv': ecsv, 'fits': fits_bytes, 'rows': len(rows),
-                           'sha256': 'sha256:' + hashlib.sha256(ecsv).hexdigest(),
-                           'fits_sha256': 'sha256:' + hashlib.sha256(fits_bytes).hexdigest()})
+    ctx = _Context(client, s3, bucket, release, streams)
+    tables = []
+    for name in M.release_tables(model_name):      # the data model's tables, in its order
+        stream, builder = M.stream_of(name), M.builder_of(name)
+        if stream:
+            if stream not in streams:      # nothing exported (a release without photometry)
+                continue
+            rows = streams[stream]
+        else:
+            if builder not in BUILDERS:
+                raise BundleError(f"table {name}: the data model names builder {builder!r}, which this client does not have")
+            rows = BUILDERS[builder](ctx, name)
+            if rows is None:
+                continue
+        tables.append(_table(tag, model, name, rows))
     cite = release_citation(release)
     programs = [] if release.get('field') else public_programs(client, tag)
     members: dict[str, bytes] = {

@@ -21,9 +21,13 @@ from typing import Iterable, Optional
 
 from .identify import describe, local_matches, science_hash_of, sha256_of
 
-FORMAT = 'campfire-provenance/1'
+FORMAT = 'campfire-provenance/2'
+#: The format before the rename: its files and objects name the spectrum and
+#: the object under ``spectrum_id`` / ``object_id`` (the names, not keys).
+#: :func:`load` reads it under today's keys.
+FORMAT_V1 = 'campfire-provenance/1'
 
-OBJECT_FIELDS = ('object_id', 'version', 'redshift', 'redshift_auto', 'redshift_inspected',
+OBJECT_FIELDS = ('object_name', 'version', 'redshift', 'redshift_auto', 'redshift_inspected',
                  'redshift_quality', 'field', 'programs', 'last_inspected_at', 'last_data_change_at')
 
 
@@ -44,7 +48,7 @@ def _selected_objects(store, *, lists: Iterable[str], observations: Iterable[str
     if lists or observations or programs:
         for row in store.query_objects(tags=lists or None, observations=observations or None,
                                        programs=programs or None, limit=None):
-            found[row['object_id']] = row
+            found[row['object_name']] = row
     missing = []
     for name in objects:
         row = store.get_object(name)
@@ -54,12 +58,7 @@ def _selected_objects(store, *, lists: Iterable[str], observations: Iterable[str
             found[name] = row
     if missing:
         raise ProvenanceError("not in the local catalog: " + ", ".join(missing) + " (run `campfire sync`)")
-    rows = [found[k] for k in sorted(found)]
-    for row in rows:   # query_objects keeps the mirror's ';'-joined lists
-        for col in ('programs', 'gratings', 'observations'):
-            if isinstance(row.get(col), str):
-                row[col] = [v for v in row[col].split(';') if v]
-    return rows
+    return [found[k] for k in sorted(found)]
 
 
 def _spectra_of(store, object_names: list[str]) -> list[dict]:
@@ -70,15 +69,15 @@ def _spectra_of(store, object_names: list[str]) -> list[dict]:
         chunk = object_names[start:start + 500]
         marks = ','.join('?' * len(chunk))
         rows = store._conn.execute(
-            f"""SELECT s.spectrum_id, s.object_id, s.observation, s.program_slug, s.field, s.grating,
+            f"""SELECT s.spectrum_name, s.object_name, s.observation, s.program_slug, s.field, s.grating,
                        s.cfpipe_version, s.crds_context, s.science_hash, s.reduced_at,
                        so.storage_key, so.content_hash, so.size_bytes, so.local_path, so.local_file_hash
                 FROM spectra s
                 LEFT JOIN storage_objects so
-                       ON so.spectrum_id = s.spectrum_id AND so.product_type = 'nirspec_spec' AND so.status = 'active'
-                WHERE s.object_id IN ({marks})""", chunk).fetchall()
+                       ON so.spectrum_name = s.spectrum_name AND so.product_type = 'nirspec_spec' AND so.status = 'active'
+                WHERE s.object_name IN ({marks})""", chunk).fetchall()
         out.extend(dict(r) for r in rows)
-    out.sort(key=lambda r: r['spectrum_id'])
+    out.sort(key=lambda r: r['spectrum_name'])
     return out
 
 
@@ -95,11 +94,11 @@ def build(store, data_dir: Path, *, lists: Iterable[str] = (), observations: Ite
     data_dir = Path(data_dir)
     products = data_dir / 'products'
     objs = _selected_objects(store, lists=lists, observations=observations, programs=programs, objects=objects)
-    names = [o['object_id'] for o in objs]
+    names = [o['object_name'] for o in objs]
     files = []
     on_disk = 0
     for s in _spectra_of(store, names):
-        entry = {k: s.get(k) for k in ('storage_key', 'spectrum_id', 'object_id', 'observation', 'program_slug',
+        entry = {k: s.get(k) for k in ('storage_key', 'spectrum_name', 'object_name', 'observation', 'program_slug',
                                        'field', 'grating', 'cfpipe_version', 'crds_context', 'reduced_at')}
         entry['server_hash'] = s.get('content_hash')
         entry['science_hash'] = s.get('science_hash')
@@ -113,7 +112,7 @@ def build(store, data_dir: Path, *, lists: Iterable[str] = (), observations: Ite
             entry['local_science_hash'] = science_hash_of(path)
             on_disk += 1
             if log and entry['sha256'] != entry['server_hash']:
-                log(f"  {s['spectrum_id']}: the file on disk is not the registry's bytes (recorded as opened)")
+                log(f"  {s['spectrum_name']}: the file on disk is not the registry's bytes (recorded as opened)")
         else:
             entry['local_path'] = None
         sci = entry['local_science_hash'] or (entry['science_hash'] if entry['sha256'] == entry['server_hash']
@@ -143,8 +142,16 @@ def build(store, data_dir: Path, *, lists: Iterable[str] = (), observations: Ite
 # ---------------------------------------------------------------------------
 
 def load(path: Path) -> dict:
+    """A provenance document, a ``campfire-provenance/1`` one read under
+    today's keys (its ``spectrum_id`` / ``object_id`` held the names)."""
     with open(path, encoding='utf-8') as f:
         doc = json.load(f)
+    if isinstance(doc, dict) and doc.get('format') == FORMAT_V1:
+        doc = dict(doc, format=FORMAT,
+                   files=[{('spectrum_name' if k == 'spectrum_id' else 'object_name' if k == 'object_id' else k): v
+                           for k, v in e.items()} for e in doc.get('files') or []],
+                   objects=[{('object_name' if k == 'object_id' else k): v for k, v in o.items()}
+                            for o in doc.get('objects') or []])
     if not isinstance(doc, dict) or doc.get('format') != FORMAT:
         raise ProvenanceError(f"{path}: not a {FORMAT} file")
     return doc
@@ -159,9 +166,12 @@ def _release_rows(data_dir: Path, tag: str) -> dict[str, dict]:
     conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        return {r['spectrum_id']: dict(r) for r in conn.execute(
-            "SELECT spectrum_id, science_hash, content_hash, stamped_hash FROM release_manifest "
-            "WHERE product_type = 'nirspec_spec' AND spectrum_id IS NOT NULL")}
+        # spectrum_id held the name in a release store written before the rename
+        have = {r[1] for r in conn.execute("PRAGMA table_info(release_manifest)")}
+        name = 'spectrum_name' if 'spectrum_name' in have else 'spectrum_id'
+        return {r['spectrum_name']: dict(r) for r in conn.execute(
+            f"SELECT {name} AS spectrum_name, science_hash, content_hash, stamped_hash FROM release_manifest "
+            f"WHERE product_type = 'nirspec_spec' AND {name} IS NOT NULL")}
     finally:
         conn.close()
 
@@ -182,7 +192,7 @@ def check(doc: dict, data_dir: Path, *, store=None, api=None, dr: Optional[str] 
     results = []
     problems = 0
     for e in doc.get('files') or []:
-        r = {'spectrum_id': e.get('spectrum_id'), 'storage_key': e.get('storage_key')}
+        r = {'spectrum_name': e.get('spectrum_name'), 'storage_key': e.get('storage_key')}
         recorded = e.get('sha256')
         path = products / e['local_path'] if e.get('local_path') else None
         if not recorded:
@@ -227,7 +237,7 @@ def check(doc: dict, data_dir: Path, *, store=None, api=None, dr: Optional[str] 
         if not r['resolved']:
             problems += 1
         if release_rows is not None:
-            m = release_rows.get(r['spectrum_id'] or '')
+            m = release_rows.get(r['spectrum_name'] or '')
             if m is None:
                 r['release'] = f"not in {dr}"
             elif r['science_hash'] and m.get('science_hash') == r['science_hash']:
@@ -239,12 +249,12 @@ def check(doc: dict, data_dir: Path, *, store=None, api=None, dr: Optional[str] 
     objects = []
     if store is not None:
         for o in doc.get('objects') or []:
-            now = store.get_object(o.get('object_id') or '')
+            now = store.get_object(o.get('object_name') or '')
             if now is None:
-                objects.append({'object_id': o.get('object_id'), 'state': 'gone from the live catalog'})
+                objects.append({'object_name': o.get('object_name'), 'state': 'gone from the live catalog'})
                 continue
             changed = [k for k in ('version', 'redshift', 'redshift_quality') if now.get(k) != o.get(k)]
-            objects.append({'object_id': o.get('object_id'),
+            objects.append({'object_name': o.get('object_name'),
                             'state': 'unchanged' if not changed else
                             'changed: ' + ', '.join(f"{k} {o.get(k)} → {now.get(k)}" for k in changed)})
     return {'files': results, 'objects': objects, 'problems': problems,
@@ -291,7 +301,7 @@ def plan_pull(doc: dict, *, api) -> list[dict]:
         recorded = e.get('sha256') or e.get('server_hash')
         sci = e.get('local_science_hash') or (
             e.get('science_hash') if e.get('sha256') in (None, e.get('server_hash')) else None)
-        entries.append({'spectrum_id': e.get('spectrum_id'), 'storage_key': e.get('storage_key'),
+        entries.append({'spectrum_name': e.get('spectrum_name'), 'storage_key': e.get('storage_key'),
                         'recorded': recorded, 'science_hash': sci, 'source': None, 'tag': None,
                         'expected': None, 'match': None, 'reason': None})
     asked = [p for p in entries if p['recorded']]

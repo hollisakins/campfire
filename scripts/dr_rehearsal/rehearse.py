@@ -114,7 +114,7 @@ def set_state(stack, tags, state: str) -> None:
 def members(sb, tag):
     out, after = [], ''
     while True:
-        page = (sb.table('dr_manifest').select('storage_key,product_type,spectrum_id,component,content_hash')
+        page = (sb.table('dr_manifest').select('storage_key,product_type,spectrum_name,component,content_hash')
                 .eq('tag', tag).gt('storage_key', after).order('storage_key').limit(1000).execute().data)
         out += page
         if len(page) < 1000:
@@ -158,7 +158,7 @@ def fill(stack, sb, s3, tags, frozen: dict[str, str] | None = None) -> int:
                        f"byte_error = NULL WHERE tag = {quote(tag)} AND storage_key = {quote(key)};")
             if product == 'nirspec_spec':
                 for table in ('spectra', 'dr_spectra'):
-                    where = f"spectrum_id = {quote(m['spectrum_id'])}" + (f" AND tag = {quote(tag)}" if table == 'dr_spectra' else '')
+                    where = f"spectrum_name = {quote(m['spectrum_name'])}" + (f" AND tag = {quote(tag)}" if table == 'dr_spectra' else '')
                     sql.append(f"UPDATE {table} SET file_hash = {quote(content)}, science_hash = {quote(science)}, "
                                f"file_size = {len(logical)} WHERE {where};")
             count += 1
@@ -169,13 +169,13 @@ def fill(stack, sb, s3, tags, frozen: dict[str, str] | None = None) -> int:
 
 def fill_pz(sb, s3) -> int:
     import synth
-    objects = {o['id']: o for o in (sb.table('objects').select('id,object_id,field').execute().data or [])}
+    objects = {o['object_id']: o for o in (sb.table('objects').select('object_id,object_name,field').execute().data or [])}
     count = 0
-    for m in sb.table('catalog_matches').select('id,object_id,photo_z,catalog_name').eq('has_pz', True).execute().data or []:
+    for m in sb.table('catalog_matches').select('match_id,object_id,photo_z,catalog_name').eq('has_pz', True).execute().data or []:
         o = objects.get(m['object_id'])
         if o:
-            s3.put_object(Bucket=BUCKET, Key=f"data/photometry/{o['field']}/{o['object_id']}_pz.json",
-                          Body=synth.pz_file(m['id'], m.get('photo_z'), m.get('catalog_name')), ContentType='application/json')
+            s3.put_object(Bucket=BUCKET, Key=f"data/photometry/{o['field']}/{o['object_name']}_pz.json",
+                          Body=synth.pz_file(m['match_id'], m.get('photo_z'), m.get('catalog_name')), ContentType='application/json')
             count += 1
     return count
 

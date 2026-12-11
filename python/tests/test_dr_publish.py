@@ -15,8 +15,8 @@ ROW = {'tag': TAG, 'state': 'published', 'counts': {'spectra': 3}, 'published_at
 DIFF = {'tag': TAG, 'state': 'ready', 'frozen_at': '2026-10-13T10:00:00+00:00',
         'counts': {'object_renamed': 1, 'spectrum_new': 2, 'some_future_kind': 1},
         'samples': {'object_renamed': [{'object_id': 7, 'name': 'J1', 'frozen': 'J1', 'live': 'J1-b'}],
-                    'spectrum_new': [{'spectrum_id': 'obs_1_prism'}, {'spectrum_id': 'obs_2_prism'}],
-                    'some_future_kind': [{'spectrum_id': 'x'}]}}
+                    'spectrum_new': [{'spectrum_name': 'obs_1_prism'}, {'spectrum_name': 'obs_2_prism'}],
+                    'some_future_kind': [{'spectrum_name': 'x'}]}}
 REFS = [{'tag': TAG, 'state': 'published', 'n_spectra': 4, 'n_members': 16, 'n_unarchived': 0, 'blocks': True},
         {'tag': 'DR-old', 'state': 'withdrawn', 'n_spectra': 4, 'n_members': 16, 'n_unarchived': 0, 'blocks': False}]
 
@@ -172,14 +172,13 @@ def _remove_env(monkeypatch, client):
     monkeypatch.setattr(rm, 'get_supabase_client', lambda cfg: client)
     monkeypatch.setattr(rm, 'get_user_id_from_token', lambda cfg: 'user-1')
     monkeypatch.setattr(rm, '_fetch_observation',
-                        lambda sb, o: {'name': o, 'field': 'f', 'program_slug': 'p', 'latest_deployment_id': 1})
-    monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: [{'target_id': 't1', 'id': 1}])
-    monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: 3)
-    monkeypatch.setattr(rm, '_count_by_obs', lambda sb, t, o: 0)
+                        lambda sb, o: {'observation': o, 'field': 'f', 'program_slug': 'p', 'latest_deployment_id': 1})
+    monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: [{'target_name': 't1', 'target_id': 1}])
+    monkeypatch.setattr(rm, '_count_spectra', lambda sb, names: 3)
+    monkeypatch.setattr(rm, '_count_shutters', lambda sb, o: 0)
     monkeypatch.setattr(rm, '_count_comments', lambda sb, ids: 0)
     monkeypatch.setattr(rm, '_count_live_objects', lambda sb, o: 0)
     monkeypatch.setattr(rm, '_delete_live_objects', lambda sb, cfg, o, check=lambda step: None: 0)
-    monkeypatch.setattr(rm, '_is_inspected', lambda t: False)
     def fake_delete(sb, obs, ids, check=lambda step: None):
         # two batches, each guarded like the real helper
         for step in ('spectra batch 1', 'targets batch 1'):
@@ -379,16 +378,6 @@ def test_remove_reports_an_indeterminate_claim(monkeypatch):
     assert deleted
 
 
-def test_remove_inspection_refusal_raises(monkeypatch):
-    # Codex on #602: the inspected-targets refusal is a refusal too
-    rm, deleted = _remove_env(monkeypatch, _client(dr_observation_references=[], heartbeat_deploy_scope=True,
-                                                   claim_deploy_scope={'claimed': True, 'conflict': False}))
-    monkeypatch.setattr(rm, '_is_inspected', lambda t: True)
-    with pytest.raises(rm.RemovalRefused, match='user inspection data'):
-        rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
-    assert not deleted
-
-
 def test_remove_rechecks_the_lease_before_reconciling(monkeypatch):
     # Codex on #602: reconciliation writes objects; never after the lease is lost
     import campfire.deploy.reconcile as rc
@@ -411,7 +400,7 @@ def test_reconcile_calls_before_write_at_its_write_points(monkeypatch):
     calls = []
     monkeypatch.setattr(rc, 'fetch_field_targets', lambda c, f: [])
     monkeypatch.setattr(rc, 'fetch_existing_objects',
-                        lambda c, f: ([{'id': 1, 'is_active': True}, {'id': 2, 'is_active': True}], {}, None))
+                        lambda c, f: ([{'object_id': 1, 'is_active': True}, {'object_id': 2, 'is_active': True}], {}, None))
 
     class Q:
         def update(self, *a, **k):
@@ -432,9 +421,9 @@ def test_reconcile_checks_before_apply_and_before_the_redshift_recompute(monkeyp
     # Codex on #602: the redshift recompute is a field-wide write as well
     import campfire.deploy.reconcile as rc
     calls = []
-    monkeypatch.setattr(rc, 'fetch_field_targets', lambda c, f: [{'target_id': 't1'}])
+    monkeypatch.setattr(rc, 'fetch_field_targets', lambda c, f: [{'target_name': 't1'}])
     monkeypatch.setattr(rc, 'fetch_existing_objects', lambda c, f: ([], {}, None))
-    monkeypatch.setattr(rc, 'fetch_spectra_metadata', lambda c, ids: {})
+    monkeypatch.setattr(rc, 'fetch_spectra_metadata', lambda c, names: {})
     monkeypatch.setattr(rc, 'cluster_targets', lambda t, r: [[0]])
     monkeypatch.setattr(rc, 'classify', lambda **k: object())
     monkeypatch.setattr(rc, 'print_summary', lambda *a, **k: None)
@@ -491,7 +480,7 @@ def test_interactive_remove_refuses_when_the_observation_changed(monkeypatch):
     c, order = _ordered_client([{**REFS[1]}])
     rm, deleted = _remove_env(monkeypatch, c)
     counts = iter([3, 5])        # a deploy added spectra while the prompt waited
-    monkeypatch.setattr(rm, '_count_spectra', lambda sb, ids: next(counts))
+    monkeypatch.setattr(rm, '_count_spectra', lambda sb, names: next(counts))
     monkeypatch.setattr('builtins.input', lambda prompt: 'y')
     with pytest.raises(rm.RemovalRefused, match='changed between the confirmation'):
         rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=False, skip_rebuild=True)
@@ -502,7 +491,7 @@ def test_interactive_remove_refuses_a_same_size_redeploy(monkeypatch):
     # Codex on #602: equal counts, different targets / deployment
     c, order = _ordered_client([{**REFS[1]}])
     rm, deleted = _remove_env(monkeypatch, c)
-    targets = iter([[{'target_id': 't1', 'id': 1}], [{'target_id': 't9', 'id': 9}]])
+    targets = iter([[{'target_name': 't1', 'target_id': 1}], [{'target_name': 't9', 'target_id': 9}]])
     monkeypatch.setattr(rm, '_fetch_targets', lambda sb, o: next(targets))
     monkeypatch.setattr('builtins.input', lambda prompt: 'y')
     with pytest.raises(rm.RemovalRefused, match='its targets'):
@@ -605,7 +594,7 @@ def test_publish_warns_when_live_moved_on(monkeypatch):
 def test_format_diff_names_a_file_hash_comparison():
     diff = {'tag': TAG, 'state': 'ready', 'counts': {'spectrum_science_changed': 1},
             'samples': {'spectrum_science_changed': [
-                {'spectrum_id': 'obs_1_prism', 'frozen': 'sha256:a', 'live': 'sha256:b', 'compared': 'file_hash'}]}}
+                {'spectrum_name': 'obs_1_prism', 'frozen': 'sha256:a', 'live': 'sha256:b', 'compared': 'file_hash'}]}}
     assert 'obs_1_prism: sha256:a → sha256:b (file hash)' in dr.format_diff(diff)
 
 

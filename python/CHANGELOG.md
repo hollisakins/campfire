@@ -26,6 +26,49 @@ pip install campfire-jwst==X.Y.Z
   says so in one message with the upgrade command, instead of an HTTP error,
   and login and token refresh now report the real client version (they sent
   `0.1.0`).
+- Deploy (admins): `campfire deploy` writes the renamed catalog tables and
+  needs a database that has them. `campfire deploy slits` is gone (the slit
+  table no longer exists). `campfire deploy objects split --move` takes
+  target names, and `--object` / `--into` take an object's name or its
+  integer key. `campfire deploy remove` no longer refuses on target
+  inspection data, which targets have not carried since inspection moved to
+  objects; `--force` is still accepted. `campfire deploy zfit` updates only
+  the spectra's fit values and no longer rewrites the targets.
+
+- **Breaking: the client follows the catalog's renamed keys.** `<thing>_id`
+  is now always the integer key and `<thing>_name` the text name; there are no
+  aliases for the old names, whose meaning changed. `Object.object_id` is the
+  integer and `Object.object_name` the name; `Spectrum` has `spectrum_id`
+  (integer), `spectrum_name`, `object_id` (integer), `object_name` and
+  `target_name` (was `target_id`); `SpectrumCollection` adds `spectrum_name`,
+  `object_name` and `target_name` (was `target_id`); `SpectrumData.spectrum_id`
+  is now `spectrum_name` (`from_fits(spectrum_name=...)`); `Photometry.flux_unit`
+  is gone (fluxes are uJy). `get_object`, `get_spectrum`, `open_spectrum`,
+  `get_spectrum_data`, `get_redshift_fit_data`, `get_cutout`, `get_shutters`,
+  `get_shutters_region` and `plot_cutout` take the name (`object_name=` /
+  `spectrum_name=` by keyword). `query_lines` takes `target_names=` and
+  `object_names=` (the object the fitted redshift came from). `stack_spectra`
+  and `calibrate_and_stack` take `object_name=`, and a stack is named
+  `stack:<object_name>:<grating>`. `tag_objects` / `untag_objects` take object
+  names, or a table with an `object_name` column. `query_objects` and
+  `query_spectra` sort by `object_name` / `spectrum_name` by default, and their
+  tables, like `meta/*.csv` and `query_lines`, carry the new column names
+  (`object_id`, `object_name`, `spectrum_id`, `spectrum_name`, `target_name`,
+  `member_target_names`, `fit_object_name`); `objects.csv` no longer has
+  `observations`, `member_target_ids` or `staleness_reason`. In
+  `campfire.imaging`, `plot_cutout(target_names=...)` and
+  `shutters_to_ds9_region(target_names=..., object_name=...)` take the
+  object's member target names (what a shutter names) in place of
+  `object_id=` / `target_object_id=`, and shutter positions are `ra` / `dec`.
+  `campfire tag add|remove SLUG OBJECT_NAMES`. A provenance file is now
+  `campfire-provenance/2` (`spectrum_name`, `object_name`); files written by
+  earlier clients still load. Requires the server release with the renamed
+  `/api/v1`.
+- The local catalog (`meta/campfire.db`) is rebuilt on the first sync after
+  upgrading: the record of downloaded and pushed files is kept, and the sync
+  is a full one. A local catalog of another version is no longer deleted.
+  Emission lines and photometry bands are tables of their own in it (`lines`,
+  `photometry`).
 
 ## v1.0.0 — 2026-12-10
 

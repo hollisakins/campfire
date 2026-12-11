@@ -5,9 +5,9 @@ Reference for the `Campfire` class and its companion dataclasses. New here? Star
 The two primary query surfaces:
 
 - **`query_objects`** — one row per sky position. Carries inspection state (`redshift`, `redshift_quality`, `tags`) and cross-program aggregates (`max_snr`, `n_spectra`). Use this for science selection.
-- **`query_spectra`** — one row per spectrum. Carries per-spectrum metadata (`spectrum_id`, `grating`, `fits_path`, `dq_flags`, `redshift_auto`). Use this when you need to reach individual FITS files.
+- **`query_spectra`** — one row per spectrum. Carries per-spectrum metadata (`spectrum_name`, `grating`, `fits_path`, `dq_flags`, `redshift_auto`). Use this when you need to reach individual FITS files.
 
-For a single object with spectra and photometry attached, use `cf.get_object(object_id)`, which returns a typed [`Object`](#object) dataclass.
+For a single object with spectra and photometry attached, use `cf.get_object(object_name)`, which returns a typed [`Object`](#object) dataclass.
 
 This page is organised by topic:
 
@@ -124,12 +124,12 @@ cf.query_objects(
     inspected_only=None,     # bool
     staleness=None,          # bool: Only objects with stale spectra
     has_photometry=None,     # bool
-    search=None,             # str: Text search on object_id
+    search=None,             # str: Text search on object_name
     cone_search=None,        # tuple[float, float, float]: (ra, dec, radius_arcsec)
     limit=None,              # int: Max results (unlimited locally; 1000 default remote)
     cursor=None,             # str: Next page — the previous table's meta['pagination']['next_cursor']
     offset=0,                # int: Deprecated positional offset (remote only)
-    sort='object_id',        # str: Sort column
+    sort='object_name',      # str: Sort column
     sort_dir='asc',          # 'asc' or 'desc'
     remote=False,            # bool: Force remote API
 )
@@ -173,12 +173,12 @@ One row per spectrum. Inspection filters (`redshift_range`, `redshift_quality`, 
 cf.query_spectra(
     # ... same vocabulary as query_objects, plus dq_flags applied per-spectrum
     filters=None,            # list[str]: NIRSpec filters, e.g. ['F070LP'] (G140M pairs with F070LP or F100LP)
-    sort='spectrum_id',
+    sort='spectrum_name',
     ...
 )
 ```
 
-Returned columns: `spectrum_id`, `target_id`, `object_id`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `local_path`.
+Returned columns: `spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `filter`, `fits_path`, `signal_to_noise`, `exposure_time`, `cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`, `redshift_auto`, `dq_flags`, `local_path`.
 
 The provenance columns (`cfpipe_version`, `crds_context`, `jwst_version`, `date_obs`, `reduced_at`) are carried verbatim from the FITS primary header, so a flux value can be traced to the exact pipeline version + CRDS context + reduction time without opening any FITS. You can filter on them directly — `cf.query_spectra(crds_context='jwst_1210.pmap')`, `cf.query_spectra(reduced_after='2026-06-01')` — to carve a calibration-homogeneous subsample, and summarise a sample with `obj.spectra.provenance()` (a `ProvenanceSummary` that reports the distinct contexts/versions and flags heterogeneity).
 
@@ -190,7 +190,7 @@ good = cf.query_spectra(
     inspected_only=True,
     dq_flags=~DQFlags.CONTAMINATION & ~DQFlags.LOW_SNR,
 )
-spec = cf.open_spectrum(good[0]['spectrum_id'])
+spec = cf.open_spectrum(good[0]['spectrum_name'])
 ```
 
 ### `iter_objects()` and `iter_spectra()`
@@ -199,7 +199,7 @@ Auto-paginating iterators. Same filters as their `query_*` siblings. Use them wh
 
 ```python
 for row in cf.iter_objects(redshift_range=(2.0, 4.0)):
-    print(row['object_id'], row['redshift'])
+    print(row['object_name'], row['redshift'])
 
 # Or collect
 all_lrds = list(cf.iter_objects(tags=['lrd']))
@@ -209,7 +209,7 @@ Locally, these query SQLite directly. Remotely, they follow the API's cursor (`p
 
 ### `get_object()` and `get_spectrum()`
 
-Fetch a single record by ID. Returns `None` if not found.
+Fetch a single record by name. Returns `None` if not found.
 
 ```python
 obj = cf.get_object('ember_uds_p4_123456')   # → Object dataclass with .spectra + .photometry
@@ -234,14 +234,14 @@ Tag and untag objects on tags you created:
 
 ```python
 sample = cf.query_objects(redshift_range=(6, 9), redshift_quality=[3, 4])
-result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of IDs, or one ID
+result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of names, or one name
 # {'tag': 'yourname/high-z', 'action': 'add',
 #  'changed': [...], 'unchanged': [...], 'conflict': [...], 'not_found': [...]}
 
 cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
 ```
 
-`changed` lists the objects this call tagged (or untagged), `unchanged` the ones already in that state, and `not_found` the IDs that are unknown or outside your access. `conflict` is normally empty: it lists objects that were not tagged because another object at exactly the same position already carries the tag. Tags are created in the [web portal](/nirspec/tags), and only your own tags can be edited from Python: shared and community tags (`lrd`, `blagn`, ...) are edited in the portal.
+`changed` lists the objects this call tagged (or untagged), `unchanged` the ones already in that state, and `not_found` the names that are unknown or outside your access. `conflict` is normally empty: it lists objects that were not tagged because another object at exactly the same position already carries the tag. Tags are created in the [web portal](/nirspec/tags), and only your own tags can be edited from Python: shared and community tags (`lrd`, `blagn`, ...) are edited in the portal.
 
 ---
 
@@ -262,7 +262,7 @@ print(obj)
 
 | Attribute | Type | Description |
 |---|---|---|
-| `object_id`, `field`, `ra`, `dec` | — | Identification and position |
+| `object_id`, `object_name`, `field`, `ra`, `dec` | — | Identification and position |
 | `redshift`, `redshift_auto`, `redshift_inspected` | float | Best, automated, and inspected redshifts |
 | `redshift_quality` | int | 0 (not inspected), 1 (impossible), 2 (tentative), 3 (probable), 4 (secure) |
 | `programs`, `tags` | list[str] | Program slugs and tag slugs |
@@ -284,14 +284,14 @@ prism = obj.spectra[obj.spectra.grating == 'PRISM']
 high_snr = obj.spectra[obj.spectra.signal_to_noise > 10]
 
 # Properties return numpy arrays (or list[str] for the unique-gratings helper)
-obj.spectra.spectrum_id      # np.ndarray[str]
+obj.spectra.spectrum_name    # np.ndarray[str]
 obj.spectra.signal_to_noise  # np.ndarray[float]
 obj.spectra.gratings         # sorted list of unique gratings
 
 # Convert / iterate
 tbl = obj.spectra.to_table()
 for s in obj.spectra:
-    print(s.spectrum_id, s.grating, s.downloaded)
+    print(s.spectrum_name, s.grating, s.downloaded)
 ```
 
 ### `Spectrum`
@@ -301,7 +301,7 @@ A single catalog row plus an attached opener. Call `.open()` (or `.data`) to loa
 ```python
 s = obj.spectra[0]
 
-s.spectrum_id, s.grating, s.signal_to_noise, s.dq_flags, s.downloaded
+s.spectrum_name, s.grating, s.signal_to_noise, s.dq_flags, s.downloaded
 
 spec = s.open()       # SpectrumData
 s.plot()              # quick-look matplotlib (alias for s.open().plot())
@@ -337,7 +337,7 @@ phot.to_table()
 Open a spectrum as a `SpectrumData` with wavelength/flux arrays. Uses local FITS first; falls back to the API and caches the file in the data directory so subsequent calls are instant.
 
 ```python
-spec = cf.open_spectrum(spectrum_id)
+spec = cf.open_spectrum(spectrum_name)
 ```
 
 ### `SpectrumData`
@@ -352,7 +352,7 @@ spec = cf.open_spectrum(spectrum_id)
 | `fnu_units` / `flam_units` / `wave_units` | str | Unit strings |
 | `header` | dict | FITS primary header |
 | `grating` | str | Grating name |
-| `spectrum_id` | str | Stable per-spectrum identifier |
+| `spectrum_name` | str | Stable per-spectrum identifier |
 | `fits_path` | str/None | Local file path if from disk |
 
 ```python
@@ -395,7 +395,7 @@ fig.savefig('cutout.pdf')   # vector shutter overlay preserved in PDF
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `object_id` | str | — | Object ID |
+| `object_name` | str | — | Object name |
 | `fov` | float | 5.0 | Field of view in arcseconds |
 | `size` | int | None | Output size in pixels (default: native resolution) |
 | `shutters` | bool/str | True | `True` or `'all'`: all shutters. `'target'`: target only. `False`: none. |
@@ -406,7 +406,7 @@ fig.savefig('cutout.pdf')   # vector shutter overlay preserved in PDF
 Per-category styling — categories are `'target'`, `'other'`, `'stuck_closed'`. Partial overrides are merged with defaults. `marker` controls shape: `'box'` (default) or `'corners'` (JADES-style L-shaped marks).
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, ax=ax, shutter_style={
+cf.plot_cutout('obj_name', fov=3.2, ax=ax, shutter_style={
     "target": {"marker": "corners", "edgecolor": "cyan"},
     "other":  {"marker": "corners", "edgecolor": "white", "linewidth": 0.5},
 })
@@ -421,9 +421,9 @@ Return cached file paths / dicts without plotting.
 ```python
 from campfire.imaging import plot_cutout
 
-path = cf.get_cutout('obj_id', fov=3.2)       # cached PNG path
-data = cf.get_shutters('obj_id', fov=3.2)     # cached JSON dict
-plot_cutout(path, shutters=data, object_id='obj_id', fov=3.2, ax=ax)
+path = cf.get_cutout('obj_name', fov=3.2)       # cached PNG path
+data = cf.get_shutters('obj_name', fov=3.2)     # cached JSON dict
+plot_cutout(path, shutters=data, target_names=cf.get_object('obj_name').spectra.target_name, fov=3.2, ax=ax)
 ```
 
 ---
@@ -466,7 +466,7 @@ stacked = stack_spectra(
     [s.open() for s in prism],
     method='weighted_mean',   # 'weighted_mean' | 'median' | 'mean'
     # wavelength_grid=None,   # default: grid from the input with the most pixels
-    object_id=obj.object_id,
+    object_name=obj.object_name,
 )
 stacked.plot()
 ```
@@ -483,7 +483,7 @@ result = calibrate_and_stack(
     photometry=obj.photometry,
     method='chebyshev',
     stacking_method='weighted_mean',
-    object_id=obj.object_id,
+    object_name=obj.object_name,
 )
 
 result.spectrum         # SpectrumData, final stacked spectrum
@@ -514,15 +514,15 @@ CAMPFIRE includes Plotly-based plotting functions for interactive use. Requires 
 from campfire import plot_spectrum, plot_redshift_fit, plot_spectrum_simple
 
 cf = Campfire()
-spectrum_id = 'ember_uds_p4_prism_clear_123456'
-data = cf.get_spectrum_data(spectrum_id)
+spectrum_name = 'ember_uds_p4_prism_clear_123456'
+data = cf.get_spectrum_data(spectrum_name)
 
 # Multi-panel: 2D heatmap + profile + 1D spectrum
 fig = plot_spectrum(data, redshift=2.5, show_emission_lines=True)
 fig.show()
 
 # Redshift fit visualization
-fit = cf.get_redshift_fit_data(spectrum_id)
+fit = cf.get_redshift_fit_data(spectrum_name)
 fig = plot_redshift_fit(fit, spectrum_data=data)
 fig.show()
 
@@ -531,7 +531,7 @@ fig = plot_spectrum_simple(data, redshift=2.5)
 fig.show()
 ```
 
-`get_spectrum_data(spectrum_id)` returns `{wave, fnu, fnu_err, snr_2d, n_spatial, n_wave, profile, profile_fit, profile_pix}`. `get_redshift_fit_data(spectrum_id)` returns `{redshift, chi2_min, confidence, z_grid, chi2_grid, model_wave, model_fnu}`.
+`get_spectrum_data(spectrum_name)` returns `{wave, fnu, fnu_err, snr_2d, n_spatial, n_wave, profile, profile_fit, profile_pix}`. `get_redshift_fit_data(spectrum_name)` returns `{redshift, chi2_min, confidence, z_grid, chi2_grid, model_wave, model_fnu}`.
 
 ### Helper functions
 

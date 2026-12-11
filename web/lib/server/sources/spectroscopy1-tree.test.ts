@@ -26,6 +26,14 @@ describe('the portal filters over a spectroscopy/1 release', () => {
     expect(releaseTree({ col: 'object_id', op: 'eq', v: 4 }, 'objects')).toEqual({ col: 'object_id', op: 'eq', v: 4 });
     expect(releaseTree({ col: 'spectrum_name', op: 'eq', v: 'a_prism' }, 'spectra')).toEqual({ col: 'spectrum_name', op: 'eq', v: 'a_prism' });
     expect(releaseTree({ col: 'target_name', op: 'ilike', v: 'glass%' }, 'spectra')).toEqual({ col: 'target_name', op: 'ilike', v: 'glass%' });
+    // a fit names the object its redshift came from as the release does
+    expect(releaseTree({ exists: 'lines', where: [{ exists: 'line_fits', where: [{ col: 'fit_object_name', op: 'eq', v: 'J1' }] }] }, 'objects'))
+      .toEqual({ exists: 'lines', where: [{ exists: 'line_fits', where: [{ col: 'fit_object_name', op: 'eq', v: 'J1' }] }] });
+  });
+
+  it('reads a cross-match condition from the release\'s catalog_matches table', () => {
+    expect(releaseTree({ exists: 'catalog_matches', where: [{ col: 'photo_z', op: 'gt', v: 6 }] }, 'objects'))
+      .toEqual({ exists: 'catalog_matches', where: [{ col: 'photo_z', op: 'gt', v: 6 }] });
   });
 
   it('keeps redshift, quality, gratings and lines as they are', () => {
@@ -55,9 +63,10 @@ describe('the portal filters over a spectroscopy/1 release', () => {
 
   it('turns a band magnitude window into a flux window on the wide table', () => {
     const tree = (pills({ band: 'f444w', band_mag_max: 26 }, 'objects') as { and: unknown[] }).and[0] as { exists: string; where: { col: string; op: string; v?: unknown }[] };
-    expect(tree.exists).toBe('photometry');
+    expect(tree.exists).toBe('photometry_wide');
     expect(tree.where[0]).toEqual({ col: 'f444w_flux', op: 'not_null' });
-    expect(tree.where).toContainEqual({ col: 'flux_unit', op: 'eq', v: 'uJy' });
+    // a release's fluxes are uJy: no unit column to test
+    expect(tree.where.some((n) => n.col === 'flux_unit')).toBe(false);
     // fainter than 26 is excluded: flux at least that of mag 26
     const flux = tree.where.find((n) => n.col === 'f444w_flux' && n.op === 'gte');
     expect(flux?.v as number).toBeCloseTo(10 ** ((23.9 - 26) / 2.5), 9);
@@ -77,7 +86,7 @@ describe('the portal filters over a spectroscopy/1 release', () => {
     // fainter than 24: a match inside the window, and no match brighter than 24
     const [inside, none] = selected({ band: 'f444w', band_mag_min: 24, band_mag_max: 26 }) as { exists: string; not?: boolean; where: { col: string; op: string; v?: unknown }[] }[];
     expect(inside.not).toBeUndefined();
-    expect(none.exists).toBe('photometry');
+    expect(none.exists).toBe('photometry_wide');
     expect(none.not).toBe(true);
     const brighter = none.where.find((n) => n.col === 'f444w_flux' && n.op === 'gt');
     expect(brighter?.v as number).toBeCloseTo(10 ** ((23.9 - 24) / 2.5), 9);

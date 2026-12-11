@@ -9,13 +9,15 @@ import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
-/** The tables a release may carry (`python/campfire/dr_tables.json`), by the
- * name asked for; `manifest` is the file list's stream name. */
+/** The tables a release may carry (the release tables of `model/model.json`), by
+ * the name asked for; `manifest` is the file list's stream name. */
 const TABLE_NAME: Record<string, string> = {
-  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines', photometry: 'photometry', photometry_bands: 'photometry_bands', photometry_pz: 'photometry_pz',
+  objects: 'objects', spectra: 'spectra', line_fits: 'line_fits', lines: 'lines',
+  catalog_matches: 'catalog_matches', photometry: 'photometry', photometry_bands: 'photometry_bands',
+  photometry_wide: 'photometry_wide', photometry_pz: 'photometry_pz',
   programs: 'programs', observations: 'observations', pointings: 'pointings', shutters: 'shutters',
   // an imaging field release
-  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs',
+  mosaics: 'mosaics', mosaic_inputs: 'mosaic_inputs', fields: 'fields',
   files: 'files', manifest: 'files',
 };
 

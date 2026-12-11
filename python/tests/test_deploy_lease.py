@@ -141,15 +141,15 @@ def test_begin_does_not_retry_other_failures():
 
 
 MISMATCH = _APIError(
-    'CF426', 'catalog_model_mismatch: the database serves catalog model 1, this client writes 0',
-    details='{"server_major": 1, "client_major": 0}')
+    'CF426', 'catalog_model_mismatch: the database serves catalog model 2, this client writes 1',
+    details='{"server_major": 2, "client_major": 1}')
 
 
 def test_begin_model_mismatch_raises_its_own_error():
     client = _FakeClient({'begin_deploy_scope': MISMATCH, 'get_deploy_scope_version': 7})
     with pytest.raises(CatalogModelMismatch) as ei:
         begin_deploy_scope(client, 'observation', 'obs_a')
-    assert (ei.value.server_major, ei.value.client_major) == (1, 0)
+    assert (ei.value.server_major, ei.value.client_major) == (2, 1)
     assert not isinstance(ei.value, DeployScopeBusy)      # never the degraded leased=False path
     assert 'pip install -U campfire-jwst' in str(ei.value)
     assert [name for name, _ in client.calls] == ['begin_deploy_scope']

@@ -2,8 +2,8 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"catalog_name","datatype":"string","description":"Photometric catalog, with its version (photometry.catalog_name)."}
-# - {"name":"band","datatype":"string","description":"Band: the prefix of its <band>_flux and <band>_flux_err columns in the photometry table."}
+# - {"name":"catalog_name","datatype":"string","description":"Photometric catalog, with its version (catalog_matches.catalog_name)."}
+# - {"name":"band","datatype":"string","description":"Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table."}
 # - {"name":"wav","unit":"um","datatype":"float64","description":"Effective wavelength of the band."}
 # - {"name":"wav_min","unit":"um","datatype":"float64","description":"Short-wavelength edge of the band."}
 # - {"name":"wav_max","unit":"um","datatype":"float64","description":"Long-wavelength edge of the band."}

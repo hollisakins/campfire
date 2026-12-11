@@ -8,6 +8,13 @@
    "key": [
     "path"
    ],
+   "data_models": [
+    "spectroscopy/1",
+    "imaging-field/1"
+   ],
+   "surfaces": [
+    "release"
+   ],
    "columns": [
     {
      "name": "path",
@@ -47,16 +54,23 @@
     },
     {
      "name": "spectrum_name",
-     "from": "spectrum_id",
      "type": "string",
      "unit": null,
-     "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files."
+     "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files.",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_name"
+     }
     },
     {
      "name": "program_slug",
      "type": "string",
      "unit": null,
-     "description": "Program the file comes from. Empty for field-level files."
+     "description": "Program the file comes from. Empty for field-level files.",
+     "references": {
+      "table": "programs",
+      "column": "program_slug"
+     }
     },
     {
      "name": "field",
@@ -82,23 +96,10 @@
      "unit": null,
      "description": "True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card."
     }
-   ],
-   "drop": [
-    "storage_key",
-    "backend",
-    "bucket",
-    "content_hash",
-    "archive_key",
-    "byte_state",
-    "stamped_hash",
-    "delivered_hash",
-    "delivered_size_bytes",
-    "mosaics"
    ]
   },
   "mosaics": {
    "name": "mosaics",
-   "from": "manifest",
    "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
    "key": [
     "instrument",
@@ -108,27 +109,13 @@
     "pixel_scale",
     "epoch"
    ],
-   "group": {
-    "over": "mosaics",
-    "by": [
-     "instrument",
-     "field",
-     "tile",
-     "filter",
-     "pixel_scale",
-     "epoch"
-    ],
-    "first": [
-     "telescope"
-    ],
-    "spread": "extension",
-    "fields": [
-     "path"
-    ],
-    "sum": [
-     "size_bytes"
-    ]
-   },
+   "data_models": [
+    "imaging-field/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
    "columns": [
     {
      "name": "instrument",
@@ -216,6 +203,12 @@
     "epoch",
     "exposure"
    ],
+   "data_models": [
+    "imaging-field/1"
+   ],
+   "surfaces": [
+    "release"
+   ],
    "columns": [
     {
      "name": "instrument",
@@ -255,7 +248,6 @@
     },
     {
      "name": "exposure",
-     "from": "filename",
      "type": "string",
      "unit": null,
      "description": "File name of the calibrated exposure that was drizzled into the mosaic."
@@ -280,21 +272,18 @@
     },
     {
      "name": "program_id",
-     "from": "program",
      "type": "string",
      "unit": null,
      "description": "Program of the exposure as its archive numbers it (a JWST or HST program ID), from its header."
     },
     {
      "name": "calibration_software_version",
-     "from": "cal_ver",
      "type": "string",
      "unit": null,
      "description": "Version of the observatory's calibration software the exposure was processed with."
     },
     {
      "name": "calibration_context",
-     "from": "crds_ctx",
      "type": "string",
      "unit": null,
      "description": "Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none."
@@ -309,7 +298,81 @@
      "name": "manifest_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the mosaic's manifest file, which holds the full record (files.path)."
+     "description": "Path of the mosaic's manifest file, which holds the full record (files.path).",
+     "references": {
+      "table": "files",
+      "column": "path"
+     }
+    }
+   ]
+  },
+  "fields": {
+   "name": "fields",
+   "description": "One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.",
+   "key": [
+    "field"
+   ],
+   "data_models": [
+    "imaging-field/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
+   "columns": [
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field name: the key of this table. mosaics.field refers to it."
+    },
+    {
+     "name": "display_name",
+     "type": "string",
+     "unit": null,
+     "description": "Display name of the field."
+    },
+    {
+     "name": "ra",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Right ascension of the field center (ICRS)."
+    },
+    {
+     "name": "dec",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Declination of the field center (ICRS)."
+    },
+    {
+     "name": "filters",
+     "type": "list",
+     "unit": null,
+     "description": "Filters of the field's mosaics."
+    },
+    {
+     "name": "tiles",
+     "type": "list",
+     "unit": null,
+     "description": "Tiles of the field (mosaics.tile)."
+    },
+    {
+     "name": "epochs",
+     "type": "list",
+     "unit": null,
+     "description": "Epochs of the field (mosaics.epoch)."
+    },
+    {
+     "name": "jwst_program_ids",
+     "type": "list<int64>",
+     "unit": null,
+     "description": "JWST program numbers (STScI) of the field's imaging."
+    },
+    {
+     "name": "coverage_area_arcmin2",
+     "type": "float64",
+     "unit": "arcmin2",
+     "description": "Area of the sky the field's mosaics cover."
     }
    ]
   }

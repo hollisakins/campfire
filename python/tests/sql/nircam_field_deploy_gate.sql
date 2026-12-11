@@ -25,7 +25,7 @@ CREATE TEMP TABLE _dep AS
 
 INSERT INTO storage_objects
   (backend, bucket, storage_key, content_hash, size_bytes, content_type,
-   product_type, instrument, status, field, spectrum_id, deployment_id)
+   product_type, instrument, status, field, spectrum_name, deployment_id)
 VALUES
   ('osn', 'data', 'data/products/nircam/leaktest/f444w/jw_gate_nrcalong.fits',
    'sha256:1111111111111111111111111111111111111111111111111111111111111111',
@@ -73,7 +73,7 @@ SELECT set_config('request.jwt.claims', '', true);
 DO $$
 DECLARE pubs text[]; k text[]; n int;
 BEGIN
-  pubs := ARRAY(SELECT slug FROM programs WHERE is_public);
+  pubs := ARRAY(SELECT program_slug FROM programs WHERE is_public);
   k := ARRAY[pg_temp.gate_key()];
   SELECT count(*) INTO n FROM public.filter_accessible_storage_keys(k, pubs, false);
   IF n <> 0 THEN RAISE EXCEPTION 'PRESIGN LEAK: draft field object authorized for member (got %)', n; END IF;
@@ -112,7 +112,7 @@ SELECT set_config('request.jwt.claims', '', true);
 DO $$
 DECLARE pubs text[]; k text[]; n int;
 BEGIN
-  pubs := ARRAY(SELECT slug FROM programs WHERE is_public);
+  pubs := ARRAY(SELECT program_slug FROM programs WHERE is_public);
   k := ARRAY[pg_temp.gate_key()];
   SELECT count(*) INTO n FROM public.filter_accessible_storage_keys(k, pubs, false);
   IF n <> 1 THEN RAISE EXCEPTION 'PRESIGN: published field object NOT public (got %/1)', n; END IF;

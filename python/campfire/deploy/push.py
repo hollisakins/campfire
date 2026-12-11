@@ -60,7 +60,7 @@ from campfire.deploy.r2 import UploadTask, upload_files_parallel
 _PLAN_COLUMNS = (
     'id, backend, bucket, storage_key, content_hash, sci_dq_hash, wcs_hash, '
     'size_bytes, content_type, product_type, instrument, status, observation, '
-    'field, filter, spectrum_id, exposure_ref, deployment_id, cfpipe_version, '
+    'field, filter, spectrum_name, exposure_ref, deployment_id, cfpipe_version, '
     'created_at, updated_at'
 )
 

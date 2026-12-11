@@ -160,15 +160,15 @@ BEGIN
                                                          THEN r.row_json->'reviewed_spectrum_ids' ELSE '[]'::jsonb END) v
                 WHERE NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.program_slug = pp.program_slug
                                     AND (s.spectrum_id::text = v #>> '{}' OR s.spectrum_name = v #>> '{}')))
-     OR (r.row_json->>'z_source_spectrum_id' IS NOT NULL
+     OR (r.row_json->>'redshift_auto_spectrum_id' IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.program_slug = pp.program_slug
-                           AND s.spectrum_id = (r.row_json->>'z_source_spectrum_id')::int));
+                           AND s.spectrum_id = (r.row_json->>'redshift_auto_spectrum_id')::int));
   IF bad <> 0 THEN RAISE EXCEPTION '% objects rows leak another program''s membership or spectra', bad; END IF;
   -- ...and the same for the photometry files
   SELECT count(*) INTO bad
   FROM (SELECT DISTINCT unnest(o.evidence_programs) AS p FROM dr_catalog_matches ph
         JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id WHERE ph.tag = 'DR-seed') pp
-  CROSS JOIN LATERAL dr_export_rows('DR-seed', 'photometry', pp.p, NULL, 10000) r
+  CROSS JOIN LATERAL dr_export_rows('DR-seed', 'catalog_matches', pp.p, NULL, 10000) r
   WHERE r.row_json->'programs' <> jsonb_build_array(pp.p);
   IF bad <> 0 THEN RAISE EXCEPTION '% photometry rows leak another program''s membership', bad; END IF;
 
@@ -233,8 +233,44 @@ BEGIN
   -- and each names exactly the public programs that do
   SELECT count(*) - count(DISTINCT r.row_json->>'object_id') INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r;
   IF bad <> 0 THEN RAISE EXCEPTION 'the public objects partition repeats % object(s)', bad; END IF;
-  SELECT count(*) - count(DISTINCT r.row_json->>'match_id') INTO bad FROM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 10000) r;
+  SELECT count(*) - count(DISTINCT r.row_json->>'match_id') INTO bad FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r;
   IF bad <> 0 THEN RAISE EXCEPTION 'the public photometry partition repeats % row(s)', bad; END IF;
+  -- the stream is catalog_matches; the old name is refused, not read
+  IF NOT EXISTS (SELECT 1 FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'catalog_matches' AND p.partition = 'public')
+     OR EXISTS (SELECT 1 FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'photometry') THEN
+    RAISE EXCEPTION 'the cross-matches export as the catalog_matches stream';
+  END IF;
+  BEGIN
+    PERFORM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 1);
+    RAISE EXCEPTION 'the old photometry stream name should be refused';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'unknown export stream photometry%' THEN RAISE; END IF;
+  END;
+  -- each band carries its snr and mag (the frozen photometry's), each line its object (the frozen lines')
+  SELECT count(*) INTO bad
+  FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r
+  CROSS JOIN LATERAL jsonb_each(r.row_json->'photometry'->'bands') b
+  JOIN dr_photometry p ON p.tag = 'DR-seed' AND p.match_id = (r.row_json->>'match_id')::int AND p.band = b.key
+  WHERE NOT (b.value ? 'snr' AND b.value ? 'mag')
+     OR (b.value->>'snr')::double precision IS DISTINCT FROM p.snr
+     OR (b.value->>'mag')::double precision IS DISTINCT FROM p.mag;
+  IF bad <> 0 THEN RAISE EXCEPTION '% exported bands do not carry the frozen snr and mag', bad; END IF;
+  IF NOT EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r
+                 CROSS JOIN LATERAL jsonb_each(r.row_json->'photometry'->'bands') b WHERE b.value->>'mag' IS NOT NULL) THEN
+    RAISE EXCEPTION 'fixture: no exported band has a magnitude';
+  END IF;
+  SELECT count(*) INTO bad
+  FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000) r
+  CROSS JOIN LATERAL jsonb_each(r.row_json->'lines') l
+  JOIN dr_lines dl ON dl.tag = 'DR-seed' AND dl.spectrum_id = (r.row_json->>'spectrum_id')::int AND dl.line = l.key
+  WHERE NOT (l.value ? 'object_id') OR (l.value->>'object_id')::int IS DISTINCT FROM dl.object_id;
+  IF bad <> 0 THEN RAISE EXCEPTION '% exported lines do not carry their frozen object_id', bad; END IF;
+  -- the automatic redshift's source spectrum under its model name, and only that name
+  IF EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r WHERE r.row_json ? 'z_source_spectrum_id')
+     OR NOT EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+                    WHERE r.row_json->>'redshift_auto_spectrum_id' IS NOT NULL) THEN
+    RAISE EXCEPTION 'objects rows name their source spectrum redshift_auto_spectrum_id';
+  END IF;
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
   JOIN dr_objects o ON o.tag = 'DR-seed' AND o.object_id = (r.row_json->>'object_id')::int
   WHERE r.row_json->'programs' <> to_jsonb(ARRAY(SELECT e FROM unnest(o.evidence_programs) e WHERE e = ANY (pub) ORDER BY e));
@@ -254,7 +290,7 @@ BEGIN
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
   WHERE r.row_json->'programs' ? prog OR r.row_json->'evidence_programs' ? prog;
   IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows name a proprietary program', bad; END IF;
-  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 10000) r WHERE r.row_json->'programs' ? prog;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r WHERE r.row_json->'programs' ? prog;
   IF bad <> 0 THEN RAISE EXCEPTION '% public photometry rows name a proprietary program', bad; END IF;
   -- an object held only by that program is not in the public file at all
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r

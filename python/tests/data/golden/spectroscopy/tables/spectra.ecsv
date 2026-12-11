@@ -2,7 +2,7 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"spectrum_id","datatype":"int64","description":"Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this release; not intended for long-term reference."}
+# - {"name":"spectrum_id","datatype":"int64","description":"Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this catalog; not intended for long-term reference."}
 # - {"name":"spectrum_name","datatype":"string","description":"Spectrum name: observation, grating, filter and MSA ID. files.spectrum_name, line_fits.spectrum_name and lines.spectrum_name refer to it."}
 # - {"name":"target_name","datatype":"string","description":"Target name: the observation and MSA ID."}
 # - {"name":"object_id","datatype":"int64","description":"Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty if the target has no object."}

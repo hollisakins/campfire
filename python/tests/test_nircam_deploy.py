@@ -398,7 +398,7 @@ def test_row_for_nircam_exposure_identity_and_sci_dq():
     assert row["field"] == "cosmos"
     assert row["filter"] == "f444w"
     assert row["observation"] is None
-    assert row["spectrum_id"] is None       # not a spectrum
+    assert row["spectrum_name"] is None     # not a spectrum
     assert row["deployment_id"] == 42        # tagged with the field deployment
     assert row["exposure_ref"] == ROOT       # one active row per exposure
     assert row["sci_dq_hash"] == "sha256:" + "b" * 64

@@ -55,8 +55,8 @@ def fake_obs(tmp_path, monkeypatch):
     exposures = [_touch(obs_dir / 'exp' / f'jw01_{i}_{sid}.fits', 5000)
                  for i in range(3) for sid in (1, 2)]
     rates = [_touch(obs_dir / 'rate' / f'jw01_{i}_nrs1_rate.fits', 20000) for i in range(2)]
-    targets = [{'object_id': f'{obs}_{sid}', 'source_id': str(sid)} for sid in (1, 2)]
-    spectra = [{'target_id': f'{obs}_{sid}', 'grating': 'prism', 'filter': 'clear',
+    targets = [{'target_name': f'{obs}_{sid}', 'source_id': str(sid)} for sid in (1, 2)]
+    spectra = [{'target_name': f'{obs}_{sid}', 'grating': 'prism', 'filter': 'clear',
                 'fits_path': f'nirspec/{obs}/{p.name}'} for sid, p in zip((1, 2), finals)]
 
     def gen_products(spec_path, out_dir):
@@ -94,7 +94,7 @@ def fake_obs(tmp_path, monkeypatch):
         'discover_pointings_ecsv': lambda d, o: d / 'pointings.ecsv',
         'load_pointings_ecsv': lambda p: [{'msametid': 1}, {'msametid': 2}],
         'discover_shutters_ecsv': lambda d, o: d / 'shutters.ecsv',
-        'load_shutters_ecsv': lambda p: [{'object_id': f'{obs}_1'}] * 5,
+        'load_shutters_ecsv': lambda p: [{'target_name': f'{obs}_1'}] * 5,
         'resolve_imaging_config': lambda: None,
     }
     for name, fn in stubs.items():
@@ -243,7 +243,7 @@ def entry_stubs(fake_obs, monkeypatch):
     monkeypatch.setattr(dmod, 'load_programs', lambda: {'demo': {}})
     monkeypatch.setattr(dmod, 'validate_program_slug', lambda *a: None)
     monkeypatch.setattr(dmod, 'check_existing_objects',
-                        lambda sb, ids: {ids[0]: {'target_id': ids[0]}})
+                        lambda sb, names: {names[0]: {'target_name': names[0]}})
     import campfire.deploy.push as push
     seen = {}
 

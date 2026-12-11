@@ -150,7 +150,9 @@ export function goldenTables(root: string): Tables {
         if (raw === '') row[col] = null;
         else if (type === 'int64' || type === 'float64') row[col] = Number(raw);
         else if (type === 'bool') row[col] = raw === 'True';
-        else if (type === 'list') row[col] = raw.split(',');
+        // a typed list of numbers arrives as numbers, as release_query gives a bigint[] / double precision[]
+        else if (type === 'list<int64>' || type === 'list<float64>') row[col] = raw.split(',').map(Number);
+        else if (type === 'list' || type === 'list<string>') row[col] = raw.split(',');
         else row[col] = raw;
       });
       return row;

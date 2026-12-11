@@ -23,7 +23,7 @@ import { parseImagingComponent } from '@/lib/imaging-instruments';
 /** Bump when the row shapes or the file layout change; recorded on dr_releases. */
 export const DR_FORMAT_VERSION = 1;
 
-export const DR_EXPORT_STREAMS = ['objects', 'spectra', 'line_fits', 'photometry', 'manifest'] as const;
+export const DR_EXPORT_STREAMS = ['objects', 'spectra', 'line_fits', 'catalog_matches', 'manifest'] as const;
 export type DrExportStream = (typeof DR_EXPORT_STREAMS)[number];
 
 export interface DrExportLedgerRow {

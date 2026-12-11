@@ -2,8 +2,7 @@
 Remove (un-deploy) an observation's data from Supabase + R2.
 
 Preserves the ``observations`` row and ``deployments`` history rows.
-Wipes ``targets``, ``spectra``, ``shutters``, ``slit_regions`` for the
-observation, the matching R2 prefixes (``spectra/<obs>/``, ``rgb/<obs>/``,
+Wipes ``targets``, ``spectra`` and ``shutters`` for the observation, the matching R2 prefixes (``spectra/<obs>/``, ``rgb/<obs>/``,
 ``sed/<obs>/``), and every live object the storage registry holds for the
 observation (the OSN data products under ``data/products/nirspec/<obs>/``:
 finals, JSON, zfit, intermediates, rate files) together with its registry
@@ -16,9 +15,9 @@ gone, and the next run deletes them again (a missing key is a success) and
 drops the rows. Archive rows (``root = 'archive'``) are never touched; a
 data release that still needs the live bytes refuses the removal up front.
 
-Refuses to run if any target has user inspection data
-(``redshift_quality > 0``, ``redshift_inspected`` set, non-zero
-flags, or non-deleted comments) unless ``force=True``.
+Targets carry no inspection data (it lives on the objects, which the
+reconcile keeps), so there is nothing per target to refuse on; ``force`` is
+accepted and has no effect.
 
 Comments and ``flag_audit_log`` rows attached to affected targets are
 removed via the existing ``ON DELETE CASCADE`` foreign-key constraints.
@@ -53,32 +52,25 @@ DELETE_BATCH = 1000
 # removes. The label keeps the report readable; the product_type drives the key.
 R2_REMOVE_PRODUCTS = (('spectra', 'nirspec_spec'), ('rgb', 'rgb'), ('sed', 'sed'))
 
-INSPECTION_FIELDS = (
-    'target_id, id, redshift_quality, redshift_inspected, '
-    'spectral_features, dq_flags, '
-    'last_inspected_at, last_inspected_by'
-)
-
-
 # ---------------------------------------------------------------------------
 # Query helpers
 # ---------------------------------------------------------------------------
 
 def _fetch_observation(sb: Client, obs_name: str) -> dict | None:
     resp = (sb.table('observations')
-            .select('name, field, program_slug, latest_deployment_id')
-            .eq('name', obs_name)
+            .select('observation, field, program_slug, latest_deployment_id')
+            .eq('observation', obs_name)
             .execute())
     return resp.data[0] if resp.data else None
 
 
 def _fetch_targets(sb: Client, obs_name: str) -> list[dict]:
-    """All targets for the observation with inspection-relevant fields."""
+    """All targets for the observation: ``target_id`` (key) and ``target_name``."""
     targets: list[dict] = []
     offset = 0
     while True:
         resp = (sb.table('targets')
-                .select(INSPECTION_FIELDS)
+                .select('target_id, target_name')
                 .eq('observation', obs_name)
                 .range(offset, offset + PAGE_SIZE - 1)
                 .execute())
@@ -91,23 +83,23 @@ def _fetch_targets(sb: Client, obs_name: str) -> list[dict]:
     return targets
 
 
-def _count_spectra(sb: Client, target_ids: list[str]) -> int:
-    if not target_ids:
+def _count_spectra(sb: Client, target_names: list[str]) -> int:
+    if not target_names:
         return 0
     total = 0
-    for i in range(0, len(target_ids), BATCH_SIZE):
-        batch = target_ids[i:i + BATCH_SIZE]
+    for i in range(0, len(target_names), BATCH_SIZE):
+        batch = target_names[i:i + BATCH_SIZE]
         resp = (sb.table('spectra')
-                .select('id', count='exact')
-                .in_('target_id', batch)
+                .select('spectrum_id', count='exact')
+                .in_('target_name', batch)
                 .execute())
         total += resp.count or 0
     return total
 
 
-def _count_by_obs(sb: Client, table: str, obs_name: str) -> int:
-    resp = (sb.table(table)
-            .select('id', count='exact')
+def _count_shutters(sb: Client, obs_name: str) -> int:
+    resp = (sb.table('shutters')
+            .select('shutter_id', count='exact')
             .eq('observation', obs_name)
             .execute())
     return resp.count or 0
@@ -211,66 +203,38 @@ def _count_comments(sb: Client, target_db_ids: list[int]) -> int:
     return total
 
 
-def _is_inspected(row: dict) -> bool:
-    return (
-        (row.get('redshift_quality') or 0) > 0
-        or row.get('redshift_inspected') is not None
-        or (row.get('spectral_features') or 0) != 0
-        or (row.get('dq_flags') or 0) != 0
-    )
-
-
-def _inspection_summary(row: dict) -> str:
-    parts = []
-    q = row.get('redshift_quality') or 0
-    if q > 0:
-        parts.append(f"quality={q}")
-    zi = row.get('redshift_inspected')
-    if zi is not None:
-        parts.append(f"z={zi}")
-    sf = row.get('spectral_features') or 0
-    if sf:
-        parts.append(f"spectral_features=0x{sf:x}")
-    dq = row.get('dq_flags') or 0
-    if dq:
-        parts.append(f"dq_flags=0x{dq:x}")
-    return ', '.join(parts)
-
-
 # ---------------------------------------------------------------------------
 # Delete helpers
 # ---------------------------------------------------------------------------
 
-def _delete_db_rows(sb: Client, obs_name: str, target_ids: list[str], check=lambda step: None) -> None:
+def _delete_db_rows(sb: Client, obs_name: str, target_names: list[str], check=lambda step: None) -> None:
     """Delete child rows, then targets; null latest_deployment_id.
 
-    Order matters: spectra have a plain FK (no CASCADE) on targets.target_id,
-    shutters/slit_regions have plain FKs on observations.name. Targets have
+    Order matters: spectra have a plain FK (no CASCADE) on targets.target_name,
+    shutters have a plain FK on observations.observation. Targets have
     CASCADE from comments.target_id and flag_audit_log.target_id, which
     take care of attached inspection artifacts automatically.
 
     *check(step)* runs before every request and raises to stop the delete
     (the removal's lease re-check, Codex on #602).
     """
-    for i in range(0, len(target_ids), BATCH_SIZE):
-        batch = target_ids[i:i + BATCH_SIZE]
+    for i in range(0, len(target_names), BATCH_SIZE):
+        batch = target_names[i:i + BATCH_SIZE]
         check(f'spectra batch {i // BATCH_SIZE + 1}')
-        sb.table('spectra').delete().in_('target_id', batch).execute()
+        sb.table('spectra').delete().in_('target_name', batch).execute()
 
     check('shutters')
     sb.table('shutters').delete().eq('observation', obs_name).execute()
-    check('slit regions')
-    sb.table('slit_regions').delete().eq('observation', obs_name).execute()
 
-    for i in range(0, len(target_ids), BATCH_SIZE):
-        batch = target_ids[i:i + BATCH_SIZE]
+    for i in range(0, len(target_names), BATCH_SIZE):
+        batch = target_names[i:i + BATCH_SIZE]
         check(f'targets batch {i // BATCH_SIZE + 1}')
-        sb.table('targets').delete().in_('target_id', batch).execute()
+        sb.table('targets').delete().in_('target_name', batch).execute()
 
     check('the observation update')
     (sb.table('observations')
      .update({'latest_deployment_id': None})
-     .eq('name', obs_name)
+     .eq('observation', obs_name)
      .execute())
 
 
@@ -468,15 +432,13 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
         raise RemovalRefused(f"{obs_name}: a data release still needs it (see above)")
 
     targets = _fetch_targets(sb, obs_name)
-    target_ids = [t['target_id'] for t in targets]
-    target_db_ids = [t['id'] for t in targets if t.get('id') is not None]
+    target_names = [t['target_name'] for t in targets]
+    target_ids = [t['target_id'] for t in targets if t.get('target_id') is not None]
 
-    n_spectra = _count_spectra(sb, target_ids)
-    n_shutters = _count_by_obs(sb, 'shutters', obs_name)
-    n_slits = _count_by_obs(sb, 'slit_regions', obs_name)
-    n_comments = _count_comments(sb, target_db_ids)
+    n_spectra = _count_spectra(sb, target_names)
+    n_shutters = _count_shutters(sb, obs_name)
+    n_comments = _count_comments(sb, target_ids)
     n_objects = 0 if supabase_only else _count_live_objects(sb, obs_name)
-    inspected = [t for t in targets if _is_inspected(t)]
 
     print(f"\n{'='*60}")
     print(f"Remove observation: {obs_name}")
@@ -486,30 +448,16 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     print(f"  Targets:           {len(targets)}")
     print(f"  Spectra:           {n_spectra}")
     print(f"  Shutters:          {n_shutters}")
-    print(f"  Slit regions:      {n_slits}")
     print(f"  Comments:          {n_comments}")
     if not supabase_only:
         print(f"  Stored files:      {n_objects}")
-    print(f"  Inspected targets: {len(inspected)}")
     if obs.get('latest_deployment_id') is None:
         print(f"  Latest deployment: <unset>")
     else:
         print(f"  Latest deployment: id={obs['latest_deployment_id']} "
               f"(will be cleared; deployments history preserved)")
 
-    if inspected and not force:
-        print()
-        print(f"  REFUSED: {len(inspected)} target(s) have user inspection data.")
-        print(f"  Sample:")
-        for row in inspected[:5]:
-            print(f"    {row['target_id']}: {_inspection_summary(row)}")
-        if len(inspected) > 5:
-            print(f"    ... and {len(inspected) - 5} more")
-        print(f"  Pass --force to proceed anyway.")
-        # a refusal, not a success: the CLI exits non-zero (Codex on #602)
-        raise RemovalRefused(f"{obs_name}: {len(inspected)} target(s) have user inspection data (--force overrides)")
-
-    if not targets and not n_shutters and not n_slits and not n_objects:
+    if not targets and not n_shutters and not n_objects:
         # No rows left, but an earlier removal may have stopped after its rows
         # and before the rest (the bucket prefixes, clearing the latest
         # deployment, the field reconcile): finish those -- harmless no-ops on
@@ -528,9 +476,9 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     # count -- the latest deployment and every target -- so a same-size
     # redeploy during the prompt is not mistaken for it (Codex on #602)
     plan = {
-        'counts': (len(targets), n_spectra, n_shutters, n_slits, n_comments, n_objects),
+        'counts': (len(targets), n_spectra, n_shutters, n_comments, n_objects),
         'deployment': obs.get('latest_deployment_id'),
-        'targets': tuple(sorted(str(t) for t in target_ids)),
+        'targets': tuple(sorted(str(t) for t in target_names)),
     }
     if confirmed is not None and plan != confirmed:
         what = ('its counts' if plan['counts'] != confirmed['counts']
@@ -543,7 +491,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     if confirm_only and not auto_approve:
         summary = (
             f"{len(targets)} targets, {n_spectra} spectra, "
-            f"{n_shutters} shutters, {n_slits} slit regions"
+            f"{n_shutters} shutters"
         )
         if n_comments:
             summary += f", {n_comments} comments"
@@ -587,7 +535,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
         done.append(step)
 
     print(f"\nDeleting DB rows...")
-    _delete_db_rows(sb, obs_name, target_ids, check=check)
+    _delete_db_rows(sb, obs_name, target_names, check=check)
     print(f"  Done.")
 
     n_r2_deleted = 0
@@ -611,7 +559,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
             'nirspec', observation=obs_name, items=len(targets),
             supabase_only=supabase_only,
             targets=len(targets), spectra=n_spectra, shutters=n_shutters,
-            slit_regions=n_slits, comments=n_comments,
+            comments=n_comments,
             r2_objects_deleted=n_r2_deleted, storage_objects_deleted=n_objects_deleted))
 
     if not skip_rebuild:

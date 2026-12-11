@@ -10,7 +10,7 @@ production, December 2026: 1,751 to 2,001 grid points per file, and
 templates of 2,417 to 11,237 points, one of them reaching 10,900 microns).
 
 Rows are read when the bundle is built, from the live files of the release's
-public matches (``pz_rows``), like the programs, observations and shutters
+public cross-matches (``pz_rows``), like the programs, observations and shutters
 tables.
 """
 from __future__ import annotations
@@ -121,7 +121,7 @@ def pz_row(match: dict, object_name: str, sidecar: dict) -> dict:
     z_best = sidecar.get('z_best')
     first, f = compact_template(sidecar.get('template_wav') or [], sidecar.get('template_flux_ujy') or [],
                                 z_best if isinstance(z_best, (int, float)) else None)
-    return {'match_id': match['id'], 'object_id': match.get('object_id'), 'object_name': object_name,
+    return {'match_id': match['match_id'], 'object_id': match.get('object_id'), 'object_name': object_name,
             'catalog_name': match.get('catalog_name'), 'z_best': z_best, 'chi2': sidecar.get('chi2'),
             'z_grid_min': z0, 'z_grid_step': dz, 'pz': p, 'template_wav_min': first,
             'template_resolution': TEMPLATE_RESOLUTION if f is not None else None, 'template_flux': f}
@@ -136,16 +136,18 @@ def _missing(err: Exception) -> bool:
     return code in ('NoSuchKey', '404', 'NotFound') or response.get('ResponseMetadata', {}).get('HTTPStatusCode') == 404
 
 
-def pz_rows(s3, bucket: str, photometry: list[dict], objects: list[dict], *, workers: int = 16) -> list[dict]:
+def pz_rows(s3, bucket: str, matches: list[dict], objects: list[dict], *, workers: int = 16) -> list[dict]:
     """The rows of ``photometry_pz``: one per match of the release's public
-    photometry that has a P(z) file, in match order. *photometry* and
-    *objects* are the export rows of those streams (public only, like the
-    bundle). A match whose file is gone is left out."""
-    name_of = {o['id']: o['object_id'] for o in objects}
-    wanted = [m for m in photometry if m.get('has_pz') and name_of.get(m.get('object_id')) and m.get('field')]
+    cross-matches that has a P(z) file, in match order. *matches* and
+    *objects* are the export rows of the ``catalog_matches`` and ``objects``
+    streams (public only, like the bundle). A match whose file is gone is
+    left out."""
+    name_of = {o['object_id']: o['object_name'] for o in objects}
+    wanted = [m for m in matches if m.get('has_pz') and name_of.get(m.get('object_id')) and m.get('field')]
 
     def read(match: dict) -> dict | None:
         name = name_of[match['object_id']]
+        # the layout's object slot holds the object's name
         key = storage_key('photometry_pz', Scope(field=match['field'], object_id=name), scheme=KeyScheme.CANONICAL)
         try:
             data = s3.get_object(Bucket=bucket, Key=key)['Body'].read()
@@ -160,12 +162,13 @@ def pz_rows(s3, bucket: str, photometry: list[dict], objects: list[dict], *, wor
     return sorted(rows, key=lambda r: r['match_id'])
 
 
-def band_rows(photometry: list[dict]) -> list[dict]:
+def band_rows(matches: list[dict]) -> list[dict]:
     """The rows of ``photometry_bands``: each band of each catalog among the
-    release's photometry rows, with the wavelength the catalog gives it (the
-    first row that has one), in catalog and wavelength order."""
+    release's cross-matches (export rows of the ``catalog_matches`` stream),
+    with the wavelength the catalog gives it (the first row that has one), in
+    catalog and wavelength order."""
     seen: dict[tuple[str, str], dict] = {}
-    for m in photometry:
+    for m in matches:
         catalog = m.get('catalog_name')
         for band, b in ((m.get('photometry') or {}).get('bands') or {}).items():
             key = (catalog, band)

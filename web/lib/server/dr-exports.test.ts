@@ -11,7 +11,7 @@ describe('visibility', () => {
   const open = openComponentScopes(['nirspec', 'nircam/cosmos', 'photometry/cosmos/COSMOS v1.2']);
 
   it('a release offers the public file of each table and its own field file lists, to everyone', () => {
-    for (const stream of ['objects', 'spectra', 'line_fits', 'photometry', 'manifest']) {
+    for (const stream of ['objects', 'spectra', 'line_fits', 'catalog_matches', 'manifest']) {
       expect(fileVisible(stream, 'public', open)).toBe(true);
     }
     expect(fileVisible('manifest', 'nircam/cosmos', open)).toBe(true);
@@ -23,7 +23,7 @@ describe('visibility', () => {
     // a ledger from before releases were public may still hold program files
     expect(fileVisible('spectra', 'pub', open)).toBe(false);
     expect(fileVisible('spectra', 'priv', open)).toBe(false);
-    for (const stream of ['objects', 'spectra', 'line_fits', 'photometry']) {
+    for (const stream of ['objects', 'spectra', 'line_fits', 'catalog_matches']) {
       expect(fileVisible(stream, 'nircam/cosmos', open)).toBe(false);
     }
     expect(fileVisible('manifest', 'nircam/egs', open)).toBe(false);

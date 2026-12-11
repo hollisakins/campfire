@@ -6,7 +6,7 @@
 # - {"name":"program_name","datatype":"string","description":"Name of the program."}
 # - {"name":"pi_name","datatype":"string","description":"Principal investigator(s) of the program."}
 # - {"name":"cycle","datatype":"int64","description":"JWST cycle of the program."}
-# - {"name":"jwst_program_ids","datatype":"string","description":"JWST program numbers (STScI) of the program's observations in the release."}
+# - {"name":"jwst_program_ids","datatype":"string","description":"JWST program numbers (STScI) of the program's observations in this catalog."}
 # - {"name":"description","datatype":"string","description":"Short description of the program."}
 # meta: {"release":"nirspec-v0.1","table":"programs","data_model":"spectroscopy/1"}
 # schema: astropy-2.0

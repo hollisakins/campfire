@@ -72,10 +72,11 @@ def _require_auth(base_url: str) -> APISession:
 def _open_store():
     """Open the LocalStore, creating it if needed.
 
-    If the on-disk schema is outdated, prompts the user to delete and
-    recreate the database.
+    If the on-disk schema is outdated, prompts the user to rebuild the
+    database: the catalog is synced again in full, the record of downloaded
+    and pushed files is kept (``rebuild_store``).
     """
-    from .db.store import LocalStore, SchemaMismatchError
+    from .db.store import LocalStore, SchemaMismatchError, rebuild_store
     from .config import ensure_data_dir, meta_dir
 
     ensure_data_dir()
@@ -84,13 +85,10 @@ def _open_store():
         return LocalStore(db_path)
     except SchemaMismatchError as e:
         click.echo(f"⚠  {e}")
-        click.echo("   The database must be recreated to match the current client version.")
-        if click.confirm("   Delete and rebuild on next sync?", default=True):
-            db_path.unlink(missing_ok=True)
-            # Also remove WAL/SHM files left by SQLite
-            db_path.with_suffix(".db-wal").unlink(missing_ok=True)
-            db_path.with_suffix(".db-shm").unlink(missing_ok=True)
-            click.echo("   Deleted. Creating fresh database…")
+        click.echo("   The database must be rebuilt to match the current client version.")
+        if click.confirm("   Rebuild it (the next sync is a full one)?", default=True):
+            carried = rebuild_store(db_path)
+            click.echo(f"   Rebuilt ({carried} downloaded or pushed file record(s) kept).")
             return LocalStore(db_path)
         else:
             click.echo("   Aborting.")
@@ -1622,27 +1620,27 @@ def tag_group():
     """Add objects to, or remove them from, your own tags."""
 
 
-def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base_url) -> None:
+def _tag_edit(action: str, slug: str, object_names, from_file, as_json: bool, base_url) -> None:
     import json as _json
     import warnings
 
     from .client import Campfire
     from .exceptions import CampfireError
 
-    ids = list(object_ids)
+    names = list(object_names)
     if from_file is not None:
         for line in from_file:
             line = line.split("#", 1)[0].strip()
             if line:
-                ids.append(line)
-    if not ids:
-        click.echo("✗ No object ids: give them as arguments or with --from-file.", err=True)
+                names.append(line)
+    if not names:
+        click.echo("✗ No object names: give them as arguments or with --from-file.", err=True)
         sys.exit(2)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # "no local catalog" is not news here
             cf = Campfire(base_url=base_url)
-        result = cf.tag_objects(slug, ids) if action == "add" else cf.untag_objects(slug, ids)
+        result = cf.tag_objects(slug, names) if action == "add" else cf.untag_objects(slug, names)
     except CampfireError as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
@@ -1663,8 +1661,8 @@ def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base
         if unchanged:
             line += f" ({len(unchanged)} did not carry it)"
     click.echo(line)
-    def shown(ids) -> str:
-        return ", ".join(ids[:10]) + (", ..." if len(ids) > 10 else "")
+    def shown(names) -> str:
+        return ", ".join(names[:10]) + (", ..." if len(names) > 10 else "")
 
     conflict = result.get("conflict") or []
     if conflict:
@@ -1677,30 +1675,30 @@ def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base
 def _tag_edit_options(f):
     f = click.option("--base-url", default=None, help="API base URL")(f)
     f = click.option("--json", "as_json", is_flag=True,
-                     help="Machine-readable: the ids changed, unchanged, in conflict and not found")(f)
+                     help="Machine-readable: the names changed, unchanged, in conflict and not found")(f)
     f = click.option("--from-file", type=click.File("r"), default=None, metavar="FILE",
-                     help="Read object ids from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
-    f = click.argument("object_ids", nargs=-1)(f)
+                     help="Read object names from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
+    f = click.argument("object_names", nargs=-1)(f)
     f = click.argument("slug")(f)
     return f
 
 
 @tag_group.command(name="add")
 @_tag_edit_options
-def tag_add(slug, object_ids, from_file, as_json, base_url):
-    """Tag OBJECT_IDS with your tag SLUG.
+def tag_add(slug, object_names, from_file, as_json, base_url):
+    """Tag OBJECT_NAMES with your tag SLUG.
 
     Only tags you created can be edited from here; shared and community tags
     are edited in the portal. Tagging an object twice is harmless.
     """
-    _tag_edit("add", slug, object_ids, from_file, as_json, base_url)
+    _tag_edit("add", slug, object_names, from_file, as_json, base_url)
 
 
 @tag_group.command(name="remove")
 @_tag_edit_options
-def tag_remove(slug, object_ids, from_file, as_json, base_url):
-    """Remove your tag SLUG from OBJECT_IDS."""
-    _tag_edit("remove", slug, object_ids, from_file, as_json, base_url)
+def tag_remove(slug, object_names, from_file, as_json, base_url):
+    """Remove your tag SLUG from OBJECT_NAMES."""
+    _tag_edit("remove", slug, object_names, from_file, as_json, base_url)
 
 
 @cli.command(name="cite")
@@ -1867,7 +1865,7 @@ def provenance_check(file, dr_tag, offline, as_json, base_url):
     if as_json:
         click.echo(_json.dumps(result, indent=2, default=str))
     else:
-        names = [r.get("spectrum_id") or r.get("storage_key") or "?" for r in result["files"]]
+        names = [r.get("spectrum_name") or r.get("storage_key") or "?" for r in result["files"]]
         width = min(max((len(n) for n in names), default=1), 50)
         for name, r in zip(names, result["files"]):
             line = f"{name:<{width}}  local: {r['local']:<12} archive: {r['archive']}"
@@ -1876,7 +1874,7 @@ def provenance_check(file, dr_tag, offline, as_json, base_url):
             click.echo(line)
         for o in result["objects"]:
             if o["state"] != "unchanged":
-                click.echo(f"  object {o['object_id']}: {o['state']}")
+                click.echo(f"  object {o['object_name']}: {o['state']}")
         s = result["summary"]
         click.echo(f"\n{s['files']} file(s): {s['ok']} unchanged on disk, {s['modified']} modified, "
                    f"{s['missing']} not on disk; {len(result['objects']) - s['objects_changed']} object(s) "

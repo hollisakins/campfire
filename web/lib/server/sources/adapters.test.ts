@@ -112,7 +112,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(downloadable).toEqual(Object.keys(downloads));
     if (o.has_photometry === true) {
       expect(photometry).not.toBeNull();
-      const row = tables.photometry.find((p) => p.object_id === o.object_id) as Row;
+      const row = tables.photometry_wide.find((p) => p.object_id === o.object_id) as Row;
       const band = Object.keys(row).find((c) => c.endsWith('_flux') && typeof row[c] === 'number') as string;
       expect(photometry!.photometry.bands[band.replace(/_flux$/, '')].flux).toBe(row[band]);
       // each band is placed at its catalog's wavelength, so the SED can plot it
@@ -364,7 +364,7 @@ describe('the measurement columns and the bulk files of a release list', () => {
   it('shows a line\'s S/N (the best member spectrum\'s) and a band\'s magnitude', async () => {
     const line = tables.lines.find((l) => typeof l.snr === 'number') as Row;
     const spectrum = tables.spectra.find((s) => s.spectrum_id === line.spectrum_id) as Row;
-    const photo = tables.photometry[0];
+    const photo = tables.photometry_wide[0];
     const band = (Object.keys(photo).find((c) => c.endsWith('_flux') && typeof photo[c] === 'number' && (photo[c] as number) > 0) as string).replace(/_flux$/, '');
     const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, show_lines: [String(line.line)], show_bands: [band] } });
     const row = r.spectra.find((o) => o.target_id === spectrum.object_id)!;
@@ -401,8 +401,8 @@ describe('sorting by a measurement', () => {
       return [c.options.sort, c.options.direction];
     };
     expect(await sorts('line_snr:Halpha', 'desc')).toEqual(['max:lines.snr:line=Halpha', 'desc']);
-    expect(await sorts('band_mag:f444w', 'asc')).toEqual(['max:photometry.f444w_flux', 'desc']);
-    expect(await sorts('band_snr:F444W', 'desc')).toEqual(['max:photometry.f444w_flux/f444w_flux_err', 'desc']);
+    expect(await sorts('band_mag:f444w', 'asc')).toEqual(['max:photometry_wide.f444w_flux', 'desc']);
+    expect(await sorts('band_snr:F444W', 'desc')).toEqual(['max:photometry_wide.f444w_flux/f444w_flux_err', 'desc']);
     // a key that is not a plain name never reaches the query
     expect(await sorts("line_snr:x'; drop", 'asc')).toEqual(['object_name', 'asc']);
   });
@@ -426,7 +426,7 @@ describe('the P(z) curve of a release object', () => {
     expect(curve).toMatchObject({ label: row.catalog_name, z_best: row.z_best, chi2: row.chi2 });
     // the redshifts are rebuilt from the first one and the step
     const z = curve!.z_grid!;
-    expect(z).toHaveLength((row.pz as string[]).length);
+    expect(z).toHaveLength((row.pz as number[]).length);
     expect(curve!.pz).toHaveLength(z.length);
     expect(z[0]).toBe(row.z_grid_min);
     expect(z[1] - z[0]).toBeCloseTo(Number(row.z_grid_step), 12);
@@ -435,7 +435,7 @@ describe('the P(z) curve of a release object', () => {
     // the template's wavelengths are rebuilt from its first one and its resolution
     const w = curve!.template_wav!;
     expect(curve!.template_flux_ujy).toHaveLength(w.length);
-    expect(w.length).toBe((row.template_flux as string[]).length);
+    expect(w.length).toBe((row.template_flux as number[]).length);
     expect(w[0]).toBe(row.template_wav_min);
     expect(w[1] / w[0]).toBeCloseTo(Math.exp(1 / Number(row.template_resolution)), 12);
     expect(templateOf(null, 300, [1, 2])).toEqual({});

@@ -1993,7 +1993,7 @@ AS $$
 BEGIN
   RETURN QUERY
   WITH matched AS MATERIALIZED (
-    SELECT s.spectrum_id, s.spectrum_name, s.target_name, o.object_name AS object_name,
+    SELECT s.spectrum_id, s.spectrum_name, s.target_name, o.object_name AS object_name, o.object_id AS object_id,
            s.grating, s.filter, s.fits_path, s.file_hash, s.science_hash, s.file_size,
            s.signal_to_noise, s.exposure_time,
            s.cfpipe_version, s.crds_context, s.jwst_version, s.date_obs, s.reduced_at,
@@ -2104,6 +2104,7 @@ BEGIN
         'spectrum_name', m.spectrum_name,
         'target_name', m.target_name,
         'object_name', m.object_name,
+        'object_id', m.object_id,
         'grating', m.grating,
         'filter', m.filter,
         'fits_path', m.fits_path,
@@ -2174,26 +2175,26 @@ AS $$
              'dv', l.dv, 'dv_err', l.dv_err, 'sigma_v', l.sigma_v, 'sigma_v_err', l.sigma_v_err,
              'sigma_lsf_kms', l.sigma_lsf_kms, 'complex', l.complex,
              'chi2', l.chi2, 'dof', l.dof, 'npix', l.npix, 'flags', l.flags,
-             'blend_into', l.blend_into, 'tied_to', l.tied_to)
+             'blend_into', l.blend_into, 'tied_to', l.tied_to, 'object_id', l.object_id)
            || CASE WHEN l.members IS NULL THEN '{}'::jsonb
                    ELSE jsonb_build_object('members', to_jsonb(l.members)) END),
          '{}'::jsonb)
   FROM (
     SELECT line, label, component, wave_rest, wave_obs, flux, flux_err, snr, ew_rest, ew_rest_err,
            cont, cont_err, dv, dv_err, sigma_v, sigma_v_err, sigma_lsf_kms, complex, chi2, dof, npix,
-           flags, blend_into, tied_to, members
+           flags, blend_into, tied_to, members, object_id
       FROM public.lines
      WHERE p_tag IS NULL AND spectrum_id = p_spectrum_id
     UNION ALL
     SELECT line, label, component, wave_rest, wave_obs, flux, flux_err, snr, ew_rest, ew_rest_err,
            cont, cont_err, dv, dv_err, sigma_v, sigma_v_err, sigma_lsf_kms, complex, chi2, dof, npix,
-           flags, blend_into, tied_to, members
+           flags, blend_into, tied_to, members, object_id
       FROM public.dr_lines
      WHERE p_tag IS NOT NULL AND tag = p_tag AND spectrum_id = p_spectrum_id
   ) l;
 $$;
 
-COMMENT ON FUNCTION public.lines_jsonb_of(integer, text) IS 'The {line: record} map of a fit, rebuilt from its lines rows (live, or the frozen rows of release p_tag): the shape line_fits.lines had before Catalog Read Model phase 2c, which the sync stream and the exports still speak. members is present on doublet totals only, as the pipeline wrote it.';
+COMMENT ON FUNCTION public.lines_jsonb_of(integer, text) IS 'The {line: record} map of a fit, rebuilt from its lines rows (live, or the frozen rows of release p_tag): the shape line_fits.lines had before Catalog Read Model phase 2c, which the sync stream and the exports still speak, plus each line''s object_id (the object of its spectrum, lines.object_id). members is present on doublet totals only, as the pipeline wrote it.';
 REVOKE ALL ON FUNCTION public.lines_jsonb_of(integer, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.lines_jsonb_of(integer, text) TO authenticated, service_role;
 
@@ -2209,22 +2210,22 @@ AS $$
   SELECT jsonb_build_object(
            'flux_unit', 'uJy',
            'bands', COALESCE(jsonb_object_agg(b.band,
-                      jsonb_build_object('flux', b.flux, 'flux_err', b.flux_err)
+                      jsonb_build_object('flux', b.flux, 'flux_err', b.flux_err, 'snr', b.snr, 'mag', b.mag)
                       || CASE WHEN b.wav IS NULL THEN '{}'::jsonb
                               ELSE jsonb_build_object('wav', b.wav, 'wav_min', b.wav_min, 'wav_max', b.wav_max) END),
                     '{}'::jsonb))
   FROM (
-    SELECT band, flux, flux_err, wav, wav_min, wav_max
+    SELECT band, flux, flux_err, snr, mag, wav, wav_min, wav_max
       FROM public.photometry
      WHERE p_tag IS NULL AND match_id = p_match_id
     UNION ALL
-    SELECT band, flux, flux_err, wav, wav_min, wav_max
+    SELECT band, flux, flux_err, snr, mag, wav, wav_min, wav_max
       FROM public.dr_photometry
      WHERE p_tag IS NOT NULL AND tag = p_tag AND match_id = p_match_id
   ) b;
 $$;
 
-COMMENT ON FUNCTION public.bands_jsonb_of(integer, text) IS 'The {flux_unit: "uJy", bands: {band: {flux, flux_err, wav, wav_min, wav_max}}} map of a cross-match, rebuilt from its photometry rows (live, or the frozen rows of release p_tag): the shape catalog_matches.photometry had before Catalog Read Model phase 2c, which the sync stream, the exports and the CSV export still speak. The wavelength keys are present only where the band has a pivot wavelength, as the deploy wrote it.';
+COMMENT ON FUNCTION public.bands_jsonb_of(integer, text) IS 'The {flux_unit: "uJy", bands: {band: {flux, flux_err, snr, mag, wav, wav_min, wav_max}}} map of a cross-match, rebuilt from its photometry rows (live, or the frozen rows of release p_tag): the shape catalog_matches.photometry had before Catalog Read Model phase 2c, which the sync stream, the exports and the CSV export still speak, plus each band''s snr and mag (the generated columns of photometry, so no reader re-implements them). The wavelength keys are present only where the band has a pivot wavelength, as the deploy wrote it.';
 REVOKE ALL ON FUNCTION public.bands_jsonb_of(integer, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.bands_jsonb_of(integer, text) TO authenticated, service_role;
 
@@ -2706,7 +2707,7 @@ AS $$
 BEGIN
   RETURN QUERY
   WITH matched AS (
-    SELECT op.match_id, o.object_name, op.field, op.catalog_name, op.catalog_id,
+    SELECT op.match_id, op.object_id, o.object_name, op.field, op.catalog_name, op.catalog_id,
            op.match_distance_arcsec, public.bands_jsonb_of(op.match_id) AS photometry, op.photo_z,
            op.photo_z_err_lo, op.photo_z_err_hi, op.has_pz,
            op.created_at,
@@ -2759,6 +2760,7 @@ BEGIN
     COALESCE(jsonb_agg(
       jsonb_build_object(
         'match_id', m.match_id,
+        'object_id', m.object_id,
         'object_name', m.object_name,
         'field', m.field,
         'catalog_name', m.catalog_name,
@@ -6969,7 +6971,7 @@ BEGIN
     SELECT jsonb_build_object(
              'flux_unit', 'uJy',
              'bands', COALESCE(jsonb_object_agg(b.band,
-                        jsonb_build_object('flux', b.flux, 'flux_err', b.flux_err)
+                        jsonb_build_object('flux', b.flux, 'flux_err', b.flux_err, 'snr', b.snr, 'mag', b.mag)
                         || CASE WHEN b.wav IS NULL THEN '{}'::jsonb
                                 ELSE jsonb_build_object('wav', b.wav, 'wav_min', b.wav_min, 'wav_max', b.wav_max) END)
                       FILTER (WHERE b.band IS NOT NULL),
@@ -13761,7 +13763,7 @@ BEGIN
       SELECT 'line_fits', count(*) FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.spectrum_id = f.spectrum_id
       WHERE f.tag = p_tag AND s.program_slug = ANY (v_pub)
       UNION ALL
-      SELECT 'photometry', count(*) FROM dr_catalog_matches ph
+      SELECT 'catalog_matches', count(*) FROM dr_catalog_matches ph
       JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id
       WHERE ph.tag = p_tag AND o.evidence_programs && v_pub
       UNION ALL
@@ -13833,8 +13835,8 @@ BEGIN
              'photo_z', o.photo_z, 'photo_z_err_lo', o.photo_z_err_lo, 'photo_z_err_hi', o.photo_z_err_hi,
              'has_photometry', o.has_photometry,
              -- the automatic redshift's source spectrum, only when it is one of
-             -- the file's programs (the export key keeps its first name)
-             'z_source_spectrum_id', CASE WHEN EXISTS (
+             -- the file's programs
+             'redshift_auto_spectrum_id', CASE WHEN EXISTS (
                  SELECT 1 FROM dr_spectra zs
                  JOIN dr_targets zt ON zt.tag = zs.tag AND zt.target_name = zs.target_name
                  WHERE zs.tag = o.tag AND zt.object_id = o.object_id
@@ -13924,7 +13926,7 @@ BEGIN
     ORDER BY f.spectrum_id
     LIMIT p_limit;
 
-  ELSIF p_stream = 'photometry' THEN
+  ELSIF p_stream = 'catalog_matches' THEN
     RETURN QUERY
     SELECT ph.match_id::text,
            jsonb_build_object(
@@ -13974,7 +13976,7 @@ BEGIN
     LIMIT p_limit;
 
   ELSE
-    RAISE EXCEPTION 'unknown export stream % (objects, spectra, line_fits, photometry, manifest)', p_stream;
+    RAISE EXCEPTION 'unknown export stream % (objects, spectra, line_fits, catalog_matches, manifest)', p_stream;
   END IF;
 END;
 $$;
@@ -16310,10 +16312,18 @@ GRANT EXECUTE ON FUNCTION public.dr_index_drop_internal(text, text) TO service_r
 -- dr_index_begin(tag, kind, data_model, tables, source): create the schema
 -- and its empty tables. `tables` is the files' own declaration, in order:
 --   [{name, description, key: [column, ...], rows, sha256,
---     columns: [{name, type, unit, description}, ...]}, ...]
--- with type one of int64, float64, bool, string, list (a text array).
--- A load that stopped halfway is started over; a sealed index is replaced
--- only after dr_index_drop.
+--     columns: [{name, type, unit, description}, ...],
+--     data_models: [...], surfaces: [...],
+--     model_columns: [{name, type, unit, description, surfaces, value_labels, bit_labels}, ...]}, ...]
+-- with type one of int64, float64, bool, string, timestamp, list or
+-- list<string> (a text array), list<int64>, list<float64> (the release SQL
+-- types of model.json). The schema also gets model_tables and model_columns,
+-- with the columns of catalog.model_tables / catalog.model_columns, filled
+-- from the same declaration (the data model of the release's day; a
+-- declaration without data_models / surfaces / model_columns, from an older
+-- bundle, gives the release's data model, the release surface and its file's
+-- columns). A load that stopped halfway is started over; a sealed index is
+-- replaced only after dr_index_drop.
 CREATE OR REPLACE FUNCTION public.dr_index_begin(p_tag text, p_kind text, p_data_model text, p_tables jsonb, p_source jsonb DEFAULT '{}'::jsonb)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER
@@ -16333,6 +16343,7 @@ DECLARE
   v_colnames text[];
   v_comment text;
   v_registry jsonb := '[]'::jsonb;
+  v_position integer := 0;
 BEGIN
   PERFORM dr_require_admin();
   IF p_kind IS DISTINCT FROM 'release' THEN
@@ -16375,10 +16386,27 @@ BEGIN
   END IF;
 
   EXECUTE format('CREATE SCHEMA %I', v_schema);
+  -- the schema's own description of its tables: the columns of catalog.model_tables / model_columns
+  EXECUTE format('CREATE TABLE %I.model_tables (table_name text, data_models text[], position integer, description text, '
+                 'key text[], surfaces text[])', v_schema);
+  EXECUTE format('CREATE TABLE %I.model_columns (table_name text, column_name text, position integer, type text, unit text, '
+                 'description text, is_key boolean, surfaces text[], value_labels jsonb, bit_labels jsonb)', v_schema);
+  EXECUTE format('COMMENT ON TABLE %I.model_tables IS %L', v_schema,
+                 'The tables of this release, with the data model that holds each, its description and key.');
+  EXECUTE format('COMMENT ON TABLE %I.model_columns IS %L', v_schema,
+                 'The columns of this release''s tables, with type, unit and description (a wide table''s per-band columns as one template row).');
   FOR t IN SELECT value FROM jsonb_array_elements(p_tables) LOOP
     v_table := t->>'name';
     IF v_table IS NULL OR v_table !~ '^[a-z][a-z0-9_]{0,62}$' OR v_table = ANY (v_seen) THEN
       RAISE EXCEPTION 'bad or repeated table name %', coalesce(v_table, '(null)');
+    END IF;
+    IF v_table IN ('model_tables', 'model_columns') THEN
+      RAISE EXCEPTION 'table name % is the schema''s own description of its tables', v_table;
+    END IF;
+    IF jsonb_typeof(COALESCE(t->'model_columns', '[]'::jsonb)) <> 'array'
+       OR jsonb_typeof(COALESCE(t->'data_models', '[]'::jsonb)) <> 'array'
+       OR jsonb_typeof(COALESCE(t->'surfaces', '[]'::jsonb)) <> 'array' THEN
+      RAISE EXCEPTION 'table %: data_models, surfaces and model_columns must be arrays', v_table;
     END IF;
     v_seen := v_seen || v_table;
     IF jsonb_typeof(t->'columns') IS DISTINCT FROM 'array' OR jsonb_array_length(t->'columns') NOT BETWEEN 1 AND 1500 THEN
@@ -16394,8 +16422,12 @@ BEGIN
       IF c->>'name' IS NULL OR c->>'name' !~ '^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,62}$' OR (c->>'name') = ANY (v_colnames) THEN
         RAISE EXCEPTION 'table %: bad or repeated column name %', v_table, coalesce(c->>'name', '(null)');
       END IF;
+      -- the release SQL type of each model type (model.json types.*.release_sql)
       v_type := CASE c->>'type' WHEN 'int64' THEN 'bigint' WHEN 'float64' THEN 'double precision'
-                                WHEN 'bool' THEN 'boolean' WHEN 'string' THEN 'text' WHEN 'list' THEN 'text[]' END;
+                                WHEN 'bool' THEN 'boolean' WHEN 'string' THEN 'text'
+                                WHEN 'timestamp' THEN 'timestamp with time zone'
+                                WHEN 'list' THEN 'text[]' WHEN 'list<string>' THEN 'text[]'
+                                WHEN 'list<int64>' THEN 'bigint[]' WHEN 'list<float64>' THEN 'double precision[]' END;
       IF v_type IS NULL THEN
         RAISE EXCEPTION 'table %, column %: unknown type %', v_table, c->>'name', coalesce(c->>'type', '(null)');
       END IF;
@@ -16419,6 +16451,26 @@ BEGIN
     v_registry := v_registry || jsonb_build_object('name', v_table, 'key', COALESCE(t->'key', '[]'::jsonb),
                                                    'rows', t->'rows', 'sha256', t->'sha256',
                                                    'columns', jsonb_array_length(t->'columns'));
+    v_position := v_position + 1;
+    EXECUTE format('INSERT INTO %I.model_tables VALUES ($1, $2, $3, $4, $5, $6)', v_schema)
+      USING v_table,
+            COALESCE((SELECT array_agg(x ORDER BY o) FROM jsonb_array_elements_text(t->'data_models') WITH ORDINALITY AS d(x, o)),
+                     ARRAY[p_data_model]),
+            v_position, NULLIF(t->>'description', ''),
+            COALESCE((SELECT array_agg(x ORDER BY o) FROM jsonb_array_elements_text(t->'key') WITH ORDINALITY AS k(x, o)), '{}'),
+            COALESCE((SELECT array_agg(x ORDER BY o) FROM jsonb_array_elements_text(t->'surfaces') WITH ORDINALITY AS u(x, o)),
+                     ARRAY['release']);
+    EXECUTE format('INSERT INTO %I.model_columns '
+                   'SELECT $1, m.value->>''name'', m.o::integer, m.value->>''type'', NULLIF(m.value->>''unit'', ''''), '
+                   '       NULLIF(m.value->>''description'', ''''), (m.value->>''name'') = ANY ($2), '
+                   '       COALESCE((SELECT array_agg(x ORDER BY n) FROM jsonb_array_elements_text(m.value->''surfaces'') WITH ORDINALITY AS u(x, n)), $3), '
+                   '       NULLIF(m.value->''value_labels'', ''null''::jsonb), NULLIF(m.value->''bit_labels'', ''null''::jsonb) '
+                   'FROM jsonb_array_elements($4) WITH ORDINALITY AS m(value, o)', v_schema)
+      USING v_table,
+            COALESCE((SELECT array_agg(x) FROM jsonb_array_elements_text(t->'key') AS k(x)), '{}'),
+            COALESCE((SELECT array_agg(x ORDER BY o) FROM jsonb_array_elements_text(t->'surfaces') WITH ORDINALITY AS u(x, o)),
+                     ARRAY['release']),
+            COALESCE(t->'model_columns', t->'columns');
   END LOOP;
   EXECUTE format('COMMENT ON SCHEMA %I IS %L', v_schema,
                  format('CAMPFIRE data release %s (data model %s): its tables as published. Read-only.', p_tag, p_data_model));
@@ -16429,7 +16481,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) IS 'Create the index schema of a data release (rel_<tag>) and its empty tables from the columns the release''s files declare. Followed by dr_index_load per batch of rows and dr_index_seal. A load that stopped halfway is started over; a sealed index must be dropped first (dr_index_drop). Admin only; spectroscopy releases with a bundle.';
+COMMENT ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) IS 'Create the index schema of a data release (rel_<tag>) and its empty tables from the columns the release''s files declare, with model_tables and model_columns (the columns of catalog.model_tables / model_columns) filled from the release''s data-model document. Followed by dr_index_load per batch of rows and dr_index_seal. A load that stopped halfway is started over; a sealed index must be dropped first (dr_index_drop). Admin only; spectroscopy releases with a bundle.';
 
 REVOKE ALL ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_index_begin(text, text, text, jsonb, jsonb) TO authenticated, service_role;
@@ -16562,6 +16614,13 @@ BEGIN
     EXECUTE format('CREATE TRIGGER sealed_rows BEFORE INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
     EXECUTE format('CREATE TRIGGER sealed_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
   END LOOP;
+  -- the schema's description of its tables (dr_index_begin), read-only like them
+  FOREACH v_table IN ARRAY ARRAY['model_tables', 'model_columns'] LOOP
+    IF to_regclass(format('%I.%I', i.schema_name, v_table)) IS NULL THEN CONTINUE; END IF;
+    EXECUTE format('ANALYZE %I.%I', i.schema_name, v_table);
+    EXECUTE format('CREATE TRIGGER sealed_rows BEFORE INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
+    EXECUTE format('CREATE TRIGGER sealed_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION public.dr_index_reject_write()', i.schema_name, v_table);
+  END LOOP;
 
   -- reading roles: SELECT and nothing else, whatever the default privileges
   -- gave. The service role always; the public roles only while the release is
@@ -16575,6 +16634,11 @@ BEGIN
   FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
     EXECUTE format('ALTER TABLE %I.%I OWNER TO campfire_release_owner', i.schema_name, t->>'name');
   END LOOP;
+  FOREACH v_table IN ARRAY ARRAY['model_tables', 'model_columns'] LOOP
+    IF to_regclass(format('%I.%I', i.schema_name, v_table)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I.%I OWNER TO campfire_release_owner', i.schema_name, v_table);
+    END IF;
+  END LOOP;
 
   UPDATE dr_index_schemas SET state = 'sealed', sealed_at = now() WHERE tag = p_tag AND kind = p_kind;
   PERFORM dr_index_reader_grants(p_tag);
@@ -16582,7 +16646,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_index_seal(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger, the schema owned by campfire_release_owner, SELECT granted to service_role, and to anon, authenticated and campfire_reader while the release is published or retired (dr_index_reader_grants). Refuses any kind but release. Admin only.';
+COMMENT ON FUNCTION public.dr_index_seal(text, text) IS 'Seal the index schema of a data release after its rows are loaded: row counts checked against the files'' declarations, keys and join indexes added, writes rejected by trigger (model_tables and model_columns too), the schema owned by campfire_release_owner, SELECT granted to service_role, and to anon, authenticated and campfire_reader while the release is published or retired (dr_index_reader_grants). Refuses any kind but release. Admin only.';
 
 REVOKE ALL ON FUNCTION public.dr_index_seal(text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_index_seal(text, text) TO authenticated, service_role;
@@ -17080,6 +17144,8 @@ AS $$
     JOIN pg_namespace ns ON ns.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
     WHERE ns.nspname = p_schema AND p_schema ~ '^(rel|snap)_[a-z0-9_]+$' AND c.relkind = 'r'
+      -- a release schema's description of its own tables is read in SQL, not queried as a table
+      AND NOT (p_schema LIKE 'rel\_%' AND c.relname IN ('model_tables', 'model_columns'))
       -- only a schema the registry lists as readable: any signed-in account
       -- can call this, and an unpublished or withdrawn release's schema must
       -- not answer with its tables
@@ -17122,33 +17188,57 @@ AS $$
                WHERE i.schema_name = p_schema AND i.state = 'sealed' AND r.state IN ('published', 'retired'))
     WHEN 'spectroscopy/1' THEN $j${
       "objects": {
-        "spectra":    "{T:spectra} {c} WHERE {c}.object_id = {p}.object_id",
-        "lines":      "{T:lines} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
-        "line_fits":  "{T:line_fits} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
-        "photometry": "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
-        "files":      "{T:files} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_name = {c}.spectrum_name WHERE {c}_s.object_id = {p}.object_id"
+        "spectra":         "{T:spectra} {c} WHERE {c}.object_id = {p}.object_id",
+        "lines":           "{T:lines} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
+        "line_fits":       "{T:line_fits} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
+        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.object_id = {p}.object_id",
+        "photometry":      "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
+        "photometry_wide": "{T:photometry_wide} {c} WHERE {c}.object_id = {p}.object_id",
+        "photometry_pz":   "{T:photometry_pz} {c} WHERE {c}.object_id = {p}.object_id",
+        "files":           "{T:files} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_name = {c}.spectrum_name WHERE {c}_s.object_id = {p}.object_id"
       },
       "spectra": {
-        "objects":    "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
-        "lines":      "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
-        "line_fits":  "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
-        "photometry": "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
-        "files":      "{T:files} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
+        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
+        "lines":           "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "line_fits":       "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.object_id = {p}.object_id",
+        "photometry":      "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
+        "photometry_wide": "{T:photometry_wide} {c} WHERE {c}.object_id = {p}.object_id",
+        "files":           "{T:files} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
       },
       "lines": {
-        "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
-        "line_fits":  "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
-        "objects":    "{T:objects} {c} JOIN {T:spectra} {c}_s ON {c}_s.object_id = {c}.object_id WHERE {c}_s.spectrum_id = {p}.spectrum_id"
+        "spectra":         "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "line_fits":       "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "objects":         "{T:objects} {c} JOIN {T:spectra} {c}_s ON {c}_s.object_id = {c}.object_id WHERE {c}_s.spectrum_id = {p}.spectrum_id"
       },
       "line_fits": {
-        "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
-        "lines":      "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id"
+        "spectra":         "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
+        "lines":           "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id"
+      },
+      "catalog_matches": {
+        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
+        "photometry":      "{T:photometry} {c} WHERE {c}.match_id = {p}.match_id",
+        "photometry_wide": "{T:photometry_wide} {c} WHERE {c}.match_id = {p}.match_id",
+        "photometry_pz":   "{T:photometry_pz} {c} WHERE {c}.match_id = {p}.match_id"
       },
       "photometry": {
-        "objects":    "{T:objects} {c} WHERE {c}.object_id = {p}.object_id"
+        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
+        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.match_id = {p}.match_id",
+        "photometry_bands": "{T:photometry_bands} {c} JOIN {T:catalog_matches} {c}_m ON {c}_m.catalog_name = {c}.catalog_name WHERE {c}_m.match_id = {p}.match_id AND {c}.band = {p}.band"
+      },
+      "photometry_wide": {
+        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
+        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.match_id = {p}.match_id"
+      },
+      "photometry_bands": {
+        "photometry":      "{T:photometry} {c} JOIN {T:catalog_matches} {c}_m ON {c}_m.match_id = {c}.match_id WHERE {c}_m.catalog_name = {p}.catalog_name AND {c}.band = {p}.band"
+      },
+      "photometry_pz": {
+        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
+        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.match_id = {p}.match_id"
       },
       "files": {
-        "spectra":    "{T:spectra} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
+        "spectra":         "{T:spectra} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
       }
     }$j$::jsonb
     WHEN 'workspace/1' THEN (
@@ -17640,7 +17730,8 @@ BEGIN
     CASE WHEN v_has_programs THEN format('LEFT JOIN %I.programs pt ON pt.program_slug = p.program_slug', v_schema) ELSE '' END,
     CASE WHEN v_has_observations THEN '(to_jsonb(ot) - ''observation'' - ''program_slug'' - ''field'' - ''gratings'')' ELSE '''{}''::jsonb' END,
     CASE WHEN v_has_observations THEN format('LEFT JOIN %I.observations ot ON ot.observation = o.observation', v_schema) ELSE '' END,
-    format('%I.photometry', v_schema),
+    -- the bands: the per-band flux columns of the wide photometry table
+    format('%I.photometry_wide', v_schema),
     -- the pointings of each observation, in the release's own columns (a
     -- release from before the table has none)
     CASE WHEN v_has_pointings

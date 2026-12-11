@@ -51,6 +51,13 @@
       "fits_sha256": "sha256:d00230c5ab11d5501d43870ed836cf09f2efda2a4da70b8d1a8313e7f6753cde",
       "rows": 17,
       "sha256": "sha256:7ee4b9d4e4a41306d7cf801e31d2a484a237515f9b0952c4df7002461ded855c"
+    },
+    {
+      "file": "tables/fields.ecsv",
+      "fits": "tables/fields.fits",
+      "fits_sha256": "sha256:50e7b4c4c2fd6830f93f0380168f2f4d63e1b6bf261ad9c8d67e8dc69ff000ec",
+      "rows": 1,
+      "sha256": "sha256:7686abd6ea0e78a2d277cd6295a0a91109516030fdf5687a22aa47a844493df2"
     }
   ],
   "tag": "a2744-v0.1",

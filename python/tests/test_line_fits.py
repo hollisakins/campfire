@@ -17,9 +17,9 @@ from campfire.flags import LineFlags
 def _record(spectrum_id=1, **over):
     rec = dict(
         spectrum_id=spectrum_id, spectrum_name=f"obs1_g395m_f290lp_{spectrum_id}",
-        target_id=f"obs1_{spectrum_id}", grating="G395M", program_slug="ember-uds",
-        observation="obs1", field="uds", current_object_id="CAMPFIRE-J1",
-        z_used=5.5, z_source="inspected", z_quality=4, object_id="CAMPFIRE-J1", object_version=3,
+        target_name=f"obs1_{spectrum_id}", grating="G395M", program_slug="ember-uds",
+        observation="obs1", field="uds", current_object_name="CAMPFIRE-J1",
+        z_used=5.5, z_source="inspected", z_quality=4, fit_object_name="CAMPFIRE-J1", object_version=3,
         z_fit=5.5012, z_fit_err=5e-5, dv=54.0, dv_err=2.5, sigma_v=117.0, sigma_v_err=4.0,
         kin_source="anchor", n_lines=8, n_detected=5, n_broad=0, chi2=520.0, dof=512,
         lines={
@@ -89,7 +89,7 @@ def test_store_roundtrip_and_filters(tmp_path):
     assert store.query_line_fits(observations=["nope"]) == []
     # re-upsert replaces the row wholesale (a dropped line does not linger)
     store.upsert_line_fits([_record(1, lines={"Hbeta": {"wave_rest": 4862.69, "flux": 1.0}})])
-    rows = store.query_line_fits(target_ids=["obs1_1"])
+    rows = store.query_line_fits(target_names=["obs1_1"])
     assert list(rows[0]["lines"]) == ["Hbeta"]
     # purge drops rows the server no longer returns
     assert store.purge_stale_line_fits("2999-01-01T00:00:00+00:00") == 2
@@ -167,9 +167,9 @@ def test_build_row_from_pipeline_product(tmp_path):
     rows, refused = build_line_fit_rows(paths, program_slug="ember-uds", observation="obs1")
     assert len(rows) == 1 and refused == ["obs1_g395m_f290lp_11_lines.fits"]
     row = rows[0]
-    assert row["target_id"] == "obs1_10" and row["grating"] == "G395M"
+    assert row["target_name"] == "obs1_10" and row["grating"] == "G395M"
     assert row["z_used"] == pytest.approx(z) and row["z_source"] == "inspected"
-    assert row["z_quality"] == 4 and row["object_id"] == "CAMPFIRE-J1" and row["object_version"] == 3
+    assert row["z_quality"] == 4 and row["fit_object_name"] == "CAMPFIRE-J1" and row["object_version"] == 3
     assert row["fit_version"] == LINEFIT_VERSION and row["cfpipe_version"] == "1.2.3"
     assert row["f_lsf"] == 1.5
     assert row["spectrum_hash"] == "b" * 64 and row["n_lines"] >= 1
@@ -187,10 +187,10 @@ def test_build_row_from_pipeline_product(tmp_path):
 
 def test_publish_line_fits_matches_on_the_filter(monkeypatch):
     """#683: a G140M/F100LP fit lands on the F100LP spectrum, never its F070LP
-    sibling, and the key part is not sent to line_fits_upsert."""
+    sibling, and the key parts (target name, filter) are not sent to line_fits_upsert."""
     from campfire.deploy import lines
 
-    rows = [{"target_id": "t1", "grating": "G140M", "z_source": "inspected", "_filter": "F100LP"}]
+    rows = [{"target_name": "t1", "grating": "G140M", "z_source": "inspected", "_filter": "F100LP"}]
     monkeypatch.setattr(lines, "build_line_fit_rows", lambda *a, **k: ([dict(r) for r in rows], []))
     seen = {}
 
@@ -204,6 +204,7 @@ def test_publish_line_fits_matches_on_the_filter(monkeypatch):
     out = lines.publish_line_fits(object(), "obs1", [], program_slug="p")
     assert seen["keys"] == [("t1", "G140M", "F100LP")]
     assert out["rows"] == 1 and sent[0]["spectrum_id"] == 2 and "_filter" not in sent[0]
+    assert "target_name" not in sent[0] and "target_id" not in sent[0]
 
 
 def test_fetch_all_line_fits_tolerates_missing_endpoint(monkeypatch):

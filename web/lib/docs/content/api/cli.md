@@ -145,14 +145,14 @@ Add objects to, or remove them from, a tag you created:
 
 ```bash
 campfire tag add yourname/high-z CAMPFIRE-J095850.12+021234.5 CAMPFIRE-J100012.34+022345.6
-campfire tag add yourname/high-z --from-file ids.txt      # one object ID per line
+campfire tag add yourname/high-z --from-file names.txt    # one object name per line
 campfire tag remove yourname/high-z CAMPFIRE-J095850.12+021234.5
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--from-file FILE` | Read object IDs from a file, one per line (`-` for stdin, `#` starts a comment) |
-| `--json` | Print the IDs changed, unchanged, in conflict and not found as JSON |
+| `--from-file FILE` | Read object names from a file, one per line (`-` for stdin, `#` starts a comment) |
+| `--json` | Print the names changed, unchanged, in conflict and not found as JSON |
 
 Tags are created in the [web portal](/nirspec/tags). Shared and community tags are edited there too.
 
@@ -233,7 +233,8 @@ Three CSVs are generated: `objects.csv` (one row per sky-object, with inspection
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `object_id` | str | Unique sky-object identifier |
+| `object_id` | int | Numeric sky-object identifier |
+| `object_name` | str | Unique sky-object name |
 | `field` | str | Field name (cosmos, uds, egs, …) |
 | `ra`, `dec` | float | Coordinates (J2000, degrees) |
 | `redshift` | float | Best redshift (inspected > auto) |
@@ -241,14 +242,14 @@ Three CSVs are generated: `objects.csv` (one row per sky-object, with inspection
 | `redshift_inspected` | float | Manually inspected redshift |
 | `redshift_quality` | int | 0 (not inspected), 1 (impossible), 2 (tentative), 3 (probable), 4 (secure) |
 | `n_targets`, `n_spectra` | int | Cross-program counts |
-| `programs`, `gratings`, `observations` | str | Semicolon-separated lists |
-| `member_target_ids` | str | Semicolon-separated per-program target IDs |
+| `programs`, `gratings` | str | Semicolon-separated lists |
+| `member_target_names` | str | Semicolon-separated per-program target names |
 | `max_snr`, `max_exposure_time` | float | Aggregates across spectra |
 | `has_photometry` | bool | Whether a photometry match exists |
 | `photo_z`, `photo_z_err_lo`, `photo_z_err_hi` | float | Photo-z (if matched) |
 | `last_inspected_at`, `last_inspected_by` | str | Time of the last inspection and the inspector's name |
 | `needs_review` | bool | Needs-review badge: a quality 1–3 object whose published member spectra changed since its last sign-off |
-| `last_data_change_at`, `staleness_reason` | str | Legacy staleness columns (no longer written; removed in a later release) |
+| `last_data_change_at` | str | Legacy staleness column (no longer written; removed in a later release) |
 
 Tags are not denormalized into `objects.csv` — use `cf.query_objects(tags=[...])` or `cf.get_tags()` from the Python client.
 
@@ -256,9 +257,11 @@ Tags are not denormalized into `objects.csv` — use `cf.query_objects(tags=[...
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `spectrum_id` | str | Stable per-spectrum identifier |
-| `target_id` | str | Per-program target ID |
-| `object_id` | str | Parent sky-object ID |
+| `spectrum_id` | int | Numeric per-spectrum identifier |
+| `spectrum_name` | str | Stable per-spectrum name |
+| `target_name` | str | Per-program target name |
+| `object_id` | int | Parent sky-object's numeric identifier |
+| `object_name` | str | Parent sky-object name |
 | `grating` | str | Grating (PRISM, G140M, G235M, G395M, …) |
 | `filter` | str | NIRSpec filter paired with the grating (CLEAR, F070LP, F100LP, F170LP, F290LP) |
 | `fits_path` | str | Remote FITS file path |
@@ -272,7 +275,7 @@ Tags are not denormalized into `objects.csv` — use `cf.query_objects(tags=[...
 | `program_slug`, `observation`, `field` | str | Provenance |
 | `local_path` | str | Relative path to downloaded FITS |
 
-**photometry.csv** is wide-format: one row per `(object_id, catalog_name)` with identification columns (`object_id`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`), photo-z columns (`photo_z`, `photo_z_err_lo`, `photo_z_err_hi`), and per-band `f_<band>` / `e_<band>` pairs in μJy.
+**photometry.csv** is wide-format: one row per `(object_name, catalog_name)` with identification columns (`object_id`, `object_name`, `field`, `catalog_name`, `catalog_id`, `match_distance_arcsec`), photo-z columns (`photo_z`, `photo_z_err_lo`, `photo_z_err_hi`), and per-band `f_<band>` / `e_<band>` pairs in μJy.
 
 ---
 

@@ -171,7 +171,7 @@ BEGIN
   WHERE NOT (ARRAY(SELECT jsonb_array_elements_text(x.row_json->'programs')) <@ pub)
      OR NOT (ARRAY(SELECT jsonb_array_elements_text(x.row_json->'evidence_programs')) <@ pub)
      OR (x.row_json->>'n_spectra')::int <> m.n
-     OR (x.row_json->>'z_source_spectrum_id' IS NOT NULL AND NOT ((x.row_json->>'z_source_spectrum_id')::int = ANY (m.ids)))
+     OR (x.row_json->>'redshift_auto_spectrum_id' IS NOT NULL AND NOT ((x.row_json->>'redshift_auto_spectrum_id')::int = ANY (m.ids)))
      OR EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(x.row_json->'reviewed_spectrum_ids') = 'array'
                                                          THEN x.row_json->'reviewed_spectrum_ids' ELSE '[]'::jsonb END) v
                 WHERE NOT ((v #>> '{}')::int = ANY (m.ids)));

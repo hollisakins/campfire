@@ -1,6 +1,6 @@
 # Data model: imaging-field/1
 
-Every table of the release, as ECSV and FITS (`tables/<table>.ecsv`, `tables/<table>.fits`). In the ECSV an empty field is a missing value; in the FITS a missing float is NaN, a missing integer the column's TNULL, a missing boolean the null of a FITS logical. A list is a comma-separated string. Tables join on the columns named in each description.
+Every table of the release, as ECSV and FITS (`tables/<table>.ecsv`, `tables/<table>.fits`). In the ECSV an empty field is a missing value; in the FITS a missing float is NaN, a missing integer the column's TNULL, a missing boolean the null of a FITS logical. A list is a comma-separated string of its values, and a timestamp an ISO 8601 date and time with its UTC offset. Tables join on the columns named in each description.
 
 ## files
 
@@ -67,4 +67,22 @@ Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`, `exposure`
 | `calibration_context` | string |  | Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none. |
 | `mosaic_pipeline_version` | string |  | CAMPFIRE pipeline version that built the mosaic. |
 | `manifest_path` | string |  | Path of the mosaic's manifest file, which holds the full record (files.path). |
+
+## fields
+
+One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.
+
+Key: `field`.
+
+| Column | Type | Unit | Description |
+|---|---|---|---|
+| `field` | string |  | Field name: the key of this table. mosaics.field refers to it. |
+| `display_name` | string |  | Display name of the field. |
+| `ra` | float64 | deg | Right ascension of the field center (ICRS). |
+| `dec` | float64 | deg | Declination of the field center (ICRS). |
+| `filters` | list of string |  | Filters of the field's mosaics. |
+| `tiles` | list of string |  | Tiles of the field (mosaics.tile). |
+| `epochs` | list of string |  | Epochs of the field (mosaics.epoch). |
+| `jwst_program_ids` | list of int64 |  | JWST program numbers (STScI) of the field's imaging. |
+| `coverage_area_arcmin2` | float64 | arcmin2 | Area of the sky the field's mosaics cover. |
 

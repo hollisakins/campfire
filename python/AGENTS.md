@@ -152,14 +152,17 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   program. A proprietary program frozen with a release is read by its members
   only, named "<program> <version>", and added by the client or the page on
   request; never put its rows in a prebuilt artifact.
-- A reader's tables are ECSV and FITS (`dr_ecsv.py`, `dr_fits.py`, columns in
-  `dr_tables.json`); the JSON Lines export files are for the client and the
+- A reader's tables are ECSV and FITS (`dr_ecsv.py`, `dr_fits.py`, tables and
+  columns from the data model, `model/model.json` read through
+  `campfire.model`); the JSON Lines export files are for the client and the
   API. These are the only writers: the web app redirects to the tables built
   here. `download.sh` reads the first four columns of `files.ecsv`
   (`path`, `url`, `size_bytes`, `sha256`): keep them first.
-- `dr_tables.json` is the release's data model. Every column needs a
+- `model/model.json` is the release's data model (edit it there and
+  regenerate with `scripts/sync_model.py`). Every release column needs a
   description and an explicit `unit` (`null` when dimensionless); a test and
-  the bundle build fail otherwise. Once a release of a data model is
+  the bundle build fail otherwise. So does an export key the model neither
+  reads nor drops (`release.drop`): describe or drop it in the model. Once a release of a data model is
   published, changing what a column means, a key, or a table's row grain is a
   new data-model version, not an edit. The imaging tables name nothing after
   one telescope (`program_id`, `calibration_context`): keep it so.
@@ -167,14 +170,16 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
   the client building the bundle, so a bundle's bytes do not change with a
   client release.
-- Six tables of a spectroscopy release have no export stream. `programs`,
-  `observations`, `pointings` and `shutters` are built from the records frozen
-  with the release (`dr_programs`, `dr_observations`, `dr_shutters`;
+- Six tables of a spectroscopy release have no export stream (their
+  `release.builder` in the model). `programs`, `observations`, `pointings`
+  and `shutters` are built from the records frozen with the release
+  (`dr_programs`, `dr_observations`, `dr_shutters`;
   `dr_draft.program_tables`, `dr_draft.shutter_rows`), never from the live
-  tables: a release frozen before those existed is re-frozen.
+  tables: a release frozen before those existed is re-frozen; so is the
+  `fields` table of a field release (`dr_fields`, `dr_bundle.field_rows`).
   `photometry_bands` and `photometry_pz` are built when the bundle is built,
-  from the photometry rows and the P(z) files of the release's public matches
-  (`dr_pz.py`). P(z) files themselves are not release members: the table
+  from the `catalog_matches` rows and the P(z) files of the release's public
+  matches (`dr_pz.py`). P(z) files themselves are not release members: the table
   carries the curve, resampled, and the template at a fixed resolution, each
   as values on an even grid given by two numbers.
 - `tests/data/golden/<model>/` is a tiny release of each data model as files,
@@ -185,9 +190,10 @@ docstring of `deploy/nirspec_flags.py` before changing it;
 - A spectroscopy release's database schema (`rel_<tag>`) is loaded by
   `dr_index.py` from the release bundle and nothing else: the columns come
   from each ECSV's header, keys and list columns from the bundle's
-  `docs/data-model.json`. Never fill it from live or frozen rows, and never
-  read today's `dr_tables.json` there: an old release must load with the
-  columns of its day, and the schema must rebuild from the files alone.
+  `docs/data-model.json` (which also fills the schema's `model_tables` and
+  `model_columns`). Never fill it from live or frozen rows, and never read
+  today's `model.json` there: an old release must load with the columns of
+  its day, and the schema must rebuild from the files alone.
 - A release's snapshot (`snap_<tag>`, `dr_snapshot.py`) is the frozen catalog
   of every program, for signed-in members. It is the one release artifact
   that holds proprietary rows: its dump lives under `dr/<tag>/snapshot/`,

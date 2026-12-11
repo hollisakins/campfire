@@ -20,8 +20,8 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- Fixture (as postgres: FKs need a program + observation)
 -- ---------------------------------------------------------------------------
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_dr_prog', 'DR Readiness Program', true);
-INSERT INTO observations (name, program_slug, jwst_program_id, field)
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_dr_prog', 'DR Readiness Program', true);
+INSERT INTO observations (observation, program_slug, jwst_program_id, field)
   VALUES ('zzz_dr_obs', 'zzz_dr_prog', 9301, 'zzz_dr_field');
 
 -- a field that was published and now has one mosaic back in draft
@@ -36,7 +36,7 @@ INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_pa
 
 -- a registry row for a spectrum that no longer exists + a legacy etag: preview
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
-                             product_type, instrument, status, observation, spectrum_id) VALUES
+                             product_type, instrument, status, observation, spectrum_name) VALUES
   ('osn', 'data', 'nirspec/zzz_dr_obs/zzz_dr_obs_prism_clear_999999_spec.fits', 'sha256:' || repeat('a', 64),
    1000, 'application/fits', 'nirspec_spec', 'nirspec', 'active', 'zzz_dr_obs', 'zzz_dr_obs_prism_clear_999999'),
   ('r2', 'data', 'nircam/zzz_dr_field/previews/zzz_dr_preview.png', 'etag:' || repeat('b', 32),
@@ -60,8 +60,8 @@ DECLARE
   lease jsonb;
 BEGIN
   -- a live lease, and a stale one, to show up in the report
-  PERFORM public.begin_deploy_scope('observation', 'zzz_dr_obs', NULL, 'host-live');
-  PERFORM public.begin_deploy_scope('field', 'zzz_dr_field', NULL, 'host-stale');
+  PERFORM public.begin_deploy_scope('observation', 'zzz_dr_obs', NULL, 'host-live', p_model_major => 1);
+  PERFORM public.begin_deploy_scope('field', 'zzz_dr_field', NULL, 'host-stale', p_model_major => 1);
   UPDATE deploy_scope_state SET heartbeat_at = now() - interval '2 hours', in_progress_since = now() - interval '3 hours'
    WHERE scope_type = 'field' AND scope_key = 'zzz_dr_field';
 

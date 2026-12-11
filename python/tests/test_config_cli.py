@@ -27,7 +27,7 @@ def _write_toml(tmp_path, kind, text):
 
 
 def _obs_row(name, section, **extra):
-    return {"name": name, "config": section,
+    return {"observation": name, "config": section,
             "config_hash": cs.config_hash(section),
             "config_updated_at": "2026-08-01T00:00:00Z",
             "retired_at": None, **extra}
@@ -134,7 +134,7 @@ def test_pull_conflict_needs_theirs(tmp_path, monkeypatch):
 def test_pull_skips_retired_and_unmirrored_rows(tmp_path, monkeypatch):
     client = FakePostgrest(tables={"observations": [
         _obs_row("gone", _CLOUD_OBS, retired_at="2026-08-01T00:00:00Z"),
-        {"name": "old-client", "config": None, "config_hash": None,
+        {"observation": "old-client", "config": None, "config_hash": None,
          "config_updated_at": None, "retired_at": None},
     ]})
     runner = _wire(monkeypatch, tmp_path, client)
@@ -167,7 +167,7 @@ def test_push_local_flag_pushes_and_records_state(tmp_path, monkeypatch):
     result = runner.invoke(config_group, ["push", "--programs", "--local"])
     assert result.exit_code == 0, result.output
     (table, on_conflict, row), = client.upserts
-    assert table == "programs" and on_conflict == "slug"
+    assert table == "programs" and on_conflict == "program_slug"
     assert row["config"] == {"program_name": "CAPERS"}
     assert cs.load_state()["base"]["programs"]["capers"] == row["config_hash"]
     # programs push refreshes the overview matview + writes the audit event.
@@ -275,15 +275,15 @@ def test_diff_reports_unjsonable_local_section(tmp_path, monkeypatch):
 
 def test_retire_sets_retired_at_and_audits(tmp_path, monkeypatch):
     client = FakePostgrest(tables={"observations": [
-        {"name": "old-obs", "retired_at": None},
-        {"name": "keep-obs", "retired_at": None},
+        {"observation": "old-obs", "retired_at": None},
+        {"observation": "keep-obs", "retired_at": None},
     ]})
     runner = _wire(monkeypatch, tmp_path, client)
     result = runner.invoke(config_group,
                            ["retire", "observations", "old-obs", "--local"])
     assert result.exit_code == 0, result.output
     assert "old-obs retired" in result.output
-    rows = {r["name"]: r for r in client.tables["observations"]}
+    rows = {r["observation"]: r for r in client.tables["observations"]}
     assert rows["old-obs"]["retired_at"] is not None
     assert rows["keep-obs"]["retired_at"] is None
     # Audited via the deploy_events RPC.
@@ -297,7 +297,7 @@ def test_retire_sets_retired_at_and_audits(tmp_path, monkeypatch):
 
 def test_retire_undo_reactivates(tmp_path, monkeypatch):
     client = FakePostgrest(tables={"fields": [
-        {"name": "oldfield", "retired_at": "2026-08-01T00:00:00Z"}]})
+        {"field": "oldfield", "retired_at": "2026-08-01T00:00:00Z"}]})
     runner = _wire(monkeypatch, tmp_path, client)
     result = runner.invoke(config_group,
                            ["retire", "fields", "oldfield", "--undo", "--local"])
@@ -344,9 +344,9 @@ def test_push_fields_resolves_program_slugs(tmp_path, monkeypatch):
         tangent_point = [150.1, 2.2]
     """)
     client = FakePostgrest(tables={"observations": [
-        {"name": "o1", "jwst_program_id": 1727, "program_slug": "cweb"},
-        {"name": "o2", "jwst_program_id": 5893, "program_slug": "cosmos3d"},
-        {"name": "o3", "jwst_program_id": 5893, "program_slug": "cosmos3d"},
+        {"observation": "o1", "jwst_program_id": 1727, "program_slug": "cweb"},
+        {"observation": "o2", "jwst_program_id": 5893, "program_slug": "cosmos3d"},
+        {"observation": "o3", "jwst_program_id": 5893, "program_slug": "cosmos3d"},
         # 9999 has no observation row -> stays unresolved
     ]})
     runner = _wire(monkeypatch, tmp_path, client)
@@ -388,18 +388,18 @@ def test_push_fields_in_sync_still_backfills_programs(tmp_path, monkeypatch):
     section = {"filters": ["f444w"], "files": ["jw01727*"],
                "tangent_point": [150.1, 2.2]}
     client = FakePostgrest(tables={
-        "fields": [{"name": "cosmos", "config": section,
+        "fields": [{"field": "cosmos", "config": section,
                     "config_hash": cs.config_hash(section),
                     "retired_at": None, "programs": []}],
         "observations": [
-            {"name": "o1", "jwst_program_id": 1727, "program_slug": "cweb"}],
+            {"observation": "o1", "jwst_program_id": 1727, "program_slug": "cweb"}],
     })
     runner = _wire(monkeypatch, tmp_path, client)
     result = runner.invoke(config_group, ["push", "--field", "cosmos", "--local"])
     assert result.exit_code == 0, result.output
     assert "programs -> cweb" in result.output
     (_t, _c, row), = [u for u in client.upserts if u[0] == "fields"]
-    assert row == {"name": "cosmos", "programs": ["cweb"]}   # narrow write only
+    assert row == {"field": "cosmos", "programs": ["cweb"]}   # narrow write only
 
 
 def test_push_fields_in_sync_with_matching_programs_writes_nothing(tmp_path, monkeypatch):
@@ -412,11 +412,11 @@ def test_push_fields_in_sync_with_matching_programs_writes_nothing(tmp_path, mon
     section = {"filters": ["f444w"], "files": ["jw01727*"],
                "tangent_point": [150.1, 2.2]}
     client = FakePostgrest(tables={
-        "fields": [{"name": "cosmos", "config": section,
+        "fields": [{"field": "cosmos", "config": section,
                     "config_hash": cs.config_hash(section),
                     "retired_at": None, "programs": ["cweb"]}],
         "observations": [
-            {"name": "o1", "jwst_program_id": 1727, "program_slug": "cweb"}],
+            {"observation": "o1", "jwst_program_id": 1727, "program_slug": "cweb"}],
     })
     runner = _wire(monkeypatch, tmp_path, client)
     result = runner.invoke(config_group, ["push", "--field", "cosmos", "--local"])

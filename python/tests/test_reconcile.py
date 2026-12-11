@@ -35,11 +35,11 @@ def _mock_supabase_client(existing_rows: list[dict]) -> MagicMock:
     return client
 
 
-def _target(db_id: int, target_id: str, ra: float, dec: float,
+def _target(target_id: int, target_name: str, ra: float, dec: float,
             object_id: int | None, program: str = 'prog', obs: str = 'obs'):
     return {
-        'id': db_id,
         'target_id': target_id,
+        'target_name': target_name,
         'ra': ra,
         'dec': dec,
         'object_id': object_id,
@@ -48,10 +48,10 @@ def _target(db_id: int, target_id: str, ra: float, dec: float,
     }
 
 
-def _obj(db_id: int, object_id: str, ra: float, dec: float, *, active: bool = True):
+def _obj(object_id: int, object_name: str, ra: float, dec: float, *, active: bool = True):
     return {
-        'id': db_id,
         'object_id': object_id,
+        'object_name': object_name,
         'field': 'cosmos',
         'ra': ra,
         'dec': dec,
@@ -63,7 +63,6 @@ def _obj(db_id: int, object_id: str, ra: float, dec: float, *, active: bool = Tr
         'redshift_auto': None,
         'last_inspected_by': None,
         'last_data_change_at': None,
-        'staleness_reason': None,
         'version': 0,
     }
 
@@ -88,7 +87,7 @@ def test_pure_split_classifies_as_split():
 
     assert len(p.complex_overlaps) == 0
     assert len(p.splits) == 1
-    assert p.splits[0].object['id'] == 100
+    assert p.splits[0].object['object_id'] == 100
     assert p.orphans == []
 
 
@@ -113,7 +112,7 @@ def test_pure_merge_classifies_as_merge():
 
     assert len(p.complex_overlaps) == 0
     assert len(p.merges) == 1
-    assert {o['id'] for o in [p.merges[0].survivor] + p.merges[0].losers} == {100, 101}
+    assert {o['object_id'] for o in [p.merges[0].survivor] + p.merges[0].losers} == {100, 101}
 
 
 def test_stale_cross_field_membership_classifies_as_insert():
@@ -165,10 +164,10 @@ def test_split_plus_merge_overlap_is_detected_not_silently_dropped():
     # Must be surfaced as a complex_overlap, NOT as a pure split with B orphaned.
     assert len(p.complex_overlaps) == 1
     ov = p.complex_overlaps[0]
-    assert ov.split_source['id'] == 100
-    assert [s['id'] for s in ov.merge_sources] == [101]
+    assert ov.split_source['object_id'] == 100
+    assert [s['object_id'] for s in ov.merge_sources] == [101]
     # And critically, B must NOT be silently orphaned.
-    assert all(o.object['id'] != 101 for o in p.orphans)
+    assert all(o.object['object_id'] != 101 for o in p.orphans)
     # The split should NOT be double-recorded either.
     assert len(p.splits) == 0
     assert len(p.merges) == 0
@@ -179,11 +178,11 @@ def test_batch_upsert_spectra_flags_null_to_hash_as_reprocessed():
     # "reprocessed" signal, so a row with pre-rollout NULL hash would be
     # silently treated as clean on its first re-upload with a real hash.
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': None}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': None}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}],
     )
     assert changed == {('t1', 'prism', 'CLEAR')}
 
@@ -192,29 +191,29 @@ def test_batch_upsert_spectra_does_not_flag_brand_new_row():
     client = _mock_supabase_client([])
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}],
     )
     assert changed == set()
 
 
 def test_batch_upsert_spectra_does_not_flag_unchanged_hash():
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}],
     )
     assert changed == set()
 
 
 def test_batch_upsert_spectra_flags_hash_change():
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A'}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:B'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:B'}],
     )
     assert changed == {('t1', 'prism', 'CLEAR')}
 
@@ -225,22 +224,22 @@ def test_batch_upsert_spectra_same_science_hash_is_not_a_change():
     # A rerun that only rewrote volatile header cards moves file_hash but not
     # science_hash: the object must not be flagged reprocessed.
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:B', 'science_hash': 'sha256:S'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:B', 'science_hash': 'sha256:S'}],
     )
     assert changed == set()
 
 
 def test_batch_upsert_spectra_science_hash_change_is_a_change():
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:T'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:T'}],
     )
     assert changed == {('t1', 'prism', 'CLEAR')}
 
@@ -248,22 +247,22 @@ def test_batch_upsert_spectra_science_hash_change_is_a_change():
 def test_batch_upsert_spectra_falls_back_to_file_hash_without_a_science_hash():
     # Existing row predates P0b (no science hash): the whole-file rule applies.
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': None},
-         {'target_id': 't2', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': None}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': None},
+         {'target_name': 't2', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': None}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:B', 'science_hash': 'sha256:S'},
-         {'target_id': 't2', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:B', 'science_hash': 'sha256:S'},
+         {'target_name': 't2', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}],
     )
     assert changed == {('t1', 'prism', 'CLEAR')}
     # ...and symmetrically when the NEW record lacks one (summary without the column).
     client = _mock_supabase_client(
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}]
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:A', 'science_hash': 'sha256:S'}]
     )
     _, changed = batch_upsert_spectra(
         client,
-        [{'target_id': 't1', 'grating': 'prism', 'file_hash': 'sha256:B'}],
+        [{'target_name': 't1', 'grating': 'prism', 'file_hash': 'sha256:B'}],
     )
     assert changed == {('t1', 'prism', 'CLEAR')}
 
@@ -271,18 +270,18 @@ def test_batch_upsert_spectra_falls_back_to_file_hash_without_a_science_hash():
 def test_update_spectra_zfit_scalars_updates_only_the_scalars_per_row():
     # A plain UPDATE per spectrum (resolved to its id), never an upsert: a
     # partial upsert trips the NOT NULL columns (fits_path, ...) before ON CONFLICT.
-    client = _mock_supabase_client([{'id': 7, 'target_id': 't1', 'grating': 'prism', 'filter': 'CLEAR'}])
+    client = _mock_supabase_client([{'spectrum_id': 7, 'target_name': 't1', 'grating': 'prism', 'filter': 'CLEAR'}])
     n = update_spectra_zfit_scalars(client, [{
-        'target_id': 't1', 'grating': 'prism', 'filter': 'CLEAR',
+        'target_name': 't1', 'grating': 'prism', 'filter': 'CLEAR',
         'redshift_auto': 2.75, 'chi2_min': 41.25, 'confidence': 87.5,
     }])
     assert n == 1
-    client.table.return_value.select.return_value.in_.assert_called_once_with('target_id', ['t1'])
+    client.table.return_value.select.return_value.in_.assert_called_once_with('target_name', ['t1'])
     table = client.table.return_value
     table.update.assert_called_once_with(
         {'redshift_auto': 2.75, 'chi2_min': 41.25, 'confidence': 87.5},
     )
-    table.update.return_value.eq.assert_called_once_with('id', 7)
+    table.update.return_value.eq.assert_called_once_with('spectrum_id', 7)
     table.update.return_value.eq.return_value.execute.assert_called_once_with()
     table.upsert.assert_not_called()
 
@@ -290,12 +289,12 @@ def test_update_spectra_zfit_scalars_updates_only_the_scalars_per_row():
 def test_update_spectra_zfit_scalars_writes_nothing_if_a_spectrum_row_is_missing():
     # The existence check is per spectrum: a target with only a prism row
     # must not accept a g395m patch, which would insert a stub.
-    client = _mock_supabase_client([{'id': 7, 'target_id': 't1', 'grating': 'prism', 'filter': 'CLEAR'}])
+    client = _mock_supabase_client([{'spectrum_id': 7, 'target_name': 't1', 'grating': 'prism', 'filter': 'CLEAR'}])
     with pytest.raises(RuntimeError, match='matched 0 spectra rows for t1/g395m/F290LP'):
         update_spectra_zfit_scalars(client, [
-            {'target_id': 't1', 'grating': 'prism',
+            {'target_name': 't1', 'grating': 'prism',
              'redshift_auto': 1.0, 'chi2_min': 1.0, 'confidence': 1.0},
-            {'target_id': 't1', 'grating': 'g395m',
+            {'target_name': 't1', 'grating': 'g395m',
              'redshift_auto': None, 'chi2_min': None, 'confidence': None},
         ])
     client.table.return_value.update.assert_not_called()
@@ -305,44 +304,44 @@ def test_update_spectra_zfit_scalars_picks_the_filter():
     # #683: G140M/F070LP and G140M/F100LP of one target are two rows; the
     # patch for one never lands on the other.
     client = _mock_supabase_client([
-        {'id': 1, 'target_id': 't1', 'grating': 'G140M', 'filter': 'F070LP'},
-        {'id': 2, 'target_id': 't1', 'grating': 'G140M', 'filter': 'F100LP'},
+        {'spectrum_id': 1, 'target_name': 't1', 'grating': 'G140M', 'filter': 'F070LP'},
+        {'spectrum_id': 2, 'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP'},
     ])
     update_spectra_zfit_scalars(client, [{
-        'target_id': 't1', 'grating': 'G140M', 'filter': 'F100LP',
+        'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP',
         'redshift_auto': 2.0, 'chi2_min': 1.0, 'confidence': 1.0,
     }])
-    client.table.return_value.update.return_value.eq.assert_called_once_with('id', 2)
+    client.table.return_value.update.return_value.eq.assert_called_once_with('spectrum_id', 2)
 
 
 def test_batch_upsert_spectra_keys_on_the_filter():
     # Two filters of one grating are two spectra: only the re-reduced one is
-    # flagged, and the upsert conflicts on (target_id, grating, filter).
+    # flagged, and the upsert conflicts on (target_name, grating, filter).
     client = _mock_supabase_client([
-        {'target_id': 't1', 'grating': 'G140M', 'filter': 'F070LP', 'file_hash': 'sha256:A'},
-        {'target_id': 't1', 'grating': 'G140M', 'filter': 'F100LP', 'file_hash': 'sha256:B'},
+        {'target_name': 't1', 'grating': 'G140M', 'filter': 'F070LP', 'file_hash': 'sha256:A'},
+        {'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP', 'file_hash': 'sha256:B'},
     ])
     _, changed = batch_upsert_spectra(client, [
-        {'target_id': 't1', 'grating': 'G140M', 'filter': 'F070LP', 'file_hash': 'sha256:A'},
-        {'target_id': 't1', 'grating': 'G140M', 'filter': 'F100LP', 'file_hash': 'sha256:C'},
+        {'target_name': 't1', 'grating': 'G140M', 'filter': 'F070LP', 'file_hash': 'sha256:A'},
+        {'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP', 'file_hash': 'sha256:C'},
     ])
     assert changed == {('t1', 'G140M', 'F100LP')}
-    assert client.table.return_value.upsert.call_args.kwargs['on_conflict'] == 'target_id,grating,filter'
+    assert client.table.return_value.upsert.call_args.kwargs['on_conflict'] == 'target_name,grating,filter'
 
 
 def test_batch_upsert_spectra_refuses_a_record_without_a_filter():
     client = _mock_supabase_client([])
     with pytest.raises(ValueError, match='without a NIRSpec filter'):
-        batch_upsert_spectra(client, [{'target_id': 't1', 'grating': 'G140M', 'file_hash': 'sha256:A'}])
+        batch_upsert_spectra(client, [{'target_name': 't1', 'grating': 'G140M', 'file_hash': 'sha256:A'}])
     client.table.return_value.upsert.assert_not_called()
 
 
 def test_fetch_spectrum_ids_resolves_a_missing_filter_only_when_unambiguous():
     from campfire.deploy.supabase import fetch_spectrum_ids
     client = _mock_supabase_client([
-        {'id': 1, 'target_id': 't1', 'grating': 'G140M', 'filter': 'F070LP'},
-        {'id': 2, 'target_id': 't1', 'grating': 'G140M', 'filter': 'F100LP'},
-        {'id': 3, 'target_id': 't2', 'grating': 'G140M', 'filter': 'F100LP'},
+        {'spectrum_id': 1, 'target_name': 't1', 'grating': 'G140M', 'filter': 'F070LP'},
+        {'spectrum_id': 2, 'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP'},
+        {'spectrum_id': 3, 'target_name': 't2', 'grating': 'G140M', 'filter': 'F100LP'},
     ])
     ids = fetch_spectrum_ids(client, [
         ('t1', 'G140M', 'F100LP'), ('t1', 'G140M', None), ('t2', 'G140M', None),
@@ -370,10 +369,10 @@ def test_unchanged_1to1_match_is_skipped_not_updated():
         'programs': ['prog'], 'gratings': [], 'observations': ['obs'],
         'max_snr': None, 'max_exposure_time': None,
     })
-    # object_id has to match the IAU name build_cluster_aggregates() will
+    # object_name has to match the IAU name build_cluster_aggregates() will
     # generate from the centroid, since that is one of the compared fields.
     from campfire.deploy.objects import generate_iau_name
-    obj['object_id'] = generate_iau_name(150.0, 2.0)
+    obj['object_name'] = generate_iau_name(150.0, 2.0)
 
     p = classify(
         groups=groups, targets=targets, existing_objects=[obj],
@@ -399,7 +398,7 @@ def test_changed_aggregates_still_classified_as_update():
         'max_snr': None, 'max_exposure_time': None,
     })
     from campfire.deploy.objects import generate_iau_name
-    obj['object_id'] = generate_iau_name(150.0, 2.0)
+    obj['object_name'] = generate_iau_name(150.0, 2.0)
 
     p = classify(
         groups=groups, targets=targets, existing_objects=[obj],
@@ -423,7 +422,7 @@ def test_inactive_1to1_match_is_not_skipped():
         'max_snr': None, 'max_exposure_time': None,
     })
     from campfire.deploy.objects import generate_iau_name
-    obj['object_id'] = generate_iau_name(150.0, 2.0)
+    obj['object_name'] = generate_iau_name(150.0, 2.0)
 
     p = classify(
         groups=groups, targets=targets, existing_objects=[obj],
@@ -435,31 +434,32 @@ def test_inactive_1to1_match_is_not_skipped():
     assert len(p.updates) == 1
 
 
-def _agg(object_id='J1', ra=150.0, dec=2.0,
-         member_db_ids=(1,), member_ids=('t1',)):
+def _agg(object_name='J1', ra=150.0, dec=2.0,
+         member_ids=(1,), member_names=('t1',)):
     return ClusterAggregates(
-        object_id=object_id, ra=ra, dec=dec,
-        n_targets=len(member_db_ids), n_spectra=0,
+        object_name=object_name, ra=ra, dec=dec,
+        n_targets=len(member_ids), n_spectra=0,
         programs=['prog'], gratings=[], observations=['obs'],
         max_snr=None, max_exposure_time=None,
-        member_target_db_ids=list(member_db_ids),
-        member_target_ids=set(member_ids),
+        member_target_ids=list(member_ids),
+        member_target_names=set(member_names),
     )
 
 
 def test_apply_proposals_rpc_payload_and_parse():
     # Deploy-path apply (no splits/merges) must go through the atomic RPC,
-    # send member_target_db_ids inside each element (so the FK assignment
-    # shares the transaction), drop the non-serializable member_target_ids
-    # set, and parse the returned id maps into (stats, changed_ids).
+    # send the member target keys inside each element as member_target_db_ids
+    # (so the FK assignment shares the transaction), drop the non-serializable
+    # member_target_names set, and parse the returned id maps into
+    # (stats, changed_ids).
     proposals = Proposals(
         inserts=[Insert(cluster_idx=0,
-                        aggregates=_agg('JINS', member_db_ids=(10, 11),
-                                        member_ids=('t10', 't11')))],
-        updates=[Update(cluster_idx=1, object={'id': 500, 'is_active': True},
-                        aggregates=_agg('JUPD', member_db_ids=(20,),
-                                        member_ids=('t20',)))],
-        orphans=[Orphan(object={'id': 900})],
+                        aggregates=_agg('JINS', member_ids=(10, 11),
+                                        member_names=('t10', 't11')))],
+        updates=[Update(cluster_idx=1, object={'object_id': 500, 'is_active': True},
+                        aggregates=_agg('JUPD', member_ids=(20,),
+                                        member_names=('t20',)))],
+        orphans=[Orphan(object={'object_id': 900})],
     )
 
     client = MagicMock()
@@ -482,11 +482,12 @@ def test_apply_proposals_rpc_payload_and_parse():
     assert params['p_field'] == 'egs'
     assert params['p_orphan_ids'] == [900]
     ins = params['p_inserts'][0]
-    assert ins['object_id'] == 'JINS'
+    assert ins['object_name'] == 'JINS'
+    assert 'object_id' not in ins          # an insert has no key yet
     assert ins['member_target_db_ids'] == [10, 11]
-    assert 'member_target_ids' not in ins
+    assert 'member_target_names' not in ins
     upd = params['p_updates'][0]
-    assert upd['object_db_id'] == 500
+    assert upd['object_id'] == 500 and upd['object_name'] == 'JUPD'
     assert 'staleness_reason' not in upd   # P3: the badge is trigger-maintained
     assert upd['reactivate'] is False
 
@@ -502,7 +503,7 @@ def test_apply_proposals_rpc_payload_and_parse():
 def test_apply_proposals_rpc_reactivate_flag_for_inactive_update():
     # An inactive 1:1 match carries reactivate=True so the RPC flips is_active.
     proposals = Proposals(
-        updates=[Update(cluster_idx=0, object={'id': 7, 'is_active': False},
+        updates=[Update(cluster_idx=0, object={'object_id': 7, 'is_active': False},
                         aggregates=_agg('JX'))],
     )
     client = MagicMock()
@@ -521,7 +522,7 @@ def test_apply_proposals_dispatches_to_legacy_when_splits_present():
     # Splits/merges keep the legacy Python apply (photometry/list migration);
     # they must NOT hit the atomic RPC path.
     proposals = Proposals(
-        splits=[Split(object={'id': 1, 'ra': 150.0, 'dec': 2.0},
+        splits=[Split(object={'object_id': 1, 'ra': 150.0, 'dec': 2.0},
                       daughters=[_agg('JD1'), _agg('JD2')],
                       daughter_cluster_indices=[0, 1],
                       inheritor_index=0)],
@@ -569,7 +570,7 @@ def test_independent_split_and_merge_both_apply():
 
     assert len(p.complex_overlaps) == 0
     assert len(p.splits) == 1
-    assert p.splits[0].object['id'] == 100
+    assert p.splits[0].object['object_id'] == 100
     assert len(p.merges) == 1
 
 
@@ -580,7 +581,7 @@ def test_independent_split_and_merge_both_apply():
 
 def test_update_taking_an_inactive_objects_name_renames_the_inactive_one():
     # GOODS-S incident: a new member shifts A's centroid so its IAU name
-    # becomes the one held by an inactive, memberless ghost. objects.object_id
+    # becomes the one held by an inactive, memberless ghost. objects.object_name
     # is unique, so the ghost moves to <name>_1 and A takes the clean name.
     from campfire.deploy.objects import generate_iau_name
     new_name = generate_iau_name(150.0, 2.0)
@@ -598,9 +599,9 @@ def test_update_taking_an_inactive_objects_name_renames_the_inactive_one():
         members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
     )
 
-    assert [u.object['id'] for u in p.updates] == [100]
-    assert p.updates[0].aggregates.object_id == new_name
-    assert [(r.object['id'], r.new_object_id) for r in p.renames] == [
+    assert [u.object['object_id'] for u in p.updates] == [100]
+    assert p.updates[0].aggregates.object_name == new_name
+    assert [(r.object['object_id'], r.new_object_name) for r in p.renames] == [
         (200, f'{new_name}_1'),
     ]
 
@@ -620,7 +621,7 @@ def test_rename_suffix_skips_names_already_taken():
         members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
     )
 
-    assert [(r.object['id'], r.new_object_id) for r in p.renames] == [
+    assert [(r.object['object_id'], r.new_object_name) for r in p.renames] == [
         (200, f'{new_name}_2'),
     ]
 
@@ -640,8 +641,8 @@ def test_orphan_holding_the_name_is_renamed():
         members_by_obj={100: {'t1'}}, spectra_map={}, changed_hashes=set(),
     )
 
-    assert [o.object['id'] for o in p.orphans] == [300]
-    assert [(r.object['id'], r.new_object_id) for r in p.renames] == [
+    assert [o.object['object_id'] for o in p.orphans] == [300]
+    assert [(r.object['object_id'], r.new_object_name) for r in p.renames] == [
         (300, f'{new_name}_1'),
     ]
 
@@ -665,10 +666,10 @@ def test_insert_matching_an_inactive_name_is_not_renamed():
 
 def test_apply_proposals_renames_before_the_rpc():
     proposals = Proposals(
-        updates=[Update(cluster_idx=0, object={'id': 100, 'is_active': True},
+        updates=[Update(cluster_idx=0, object={'object_id': 100, 'is_active': True},
                         aggregates=_agg('JNEW'))],
-        renames=[Rename(object={'id': 200, 'object_id': 'JNEW'},
-                        new_object_id='JNEW_1')],
+        renames=[Rename(object={'object_id': 200, 'object_name': 'JNEW'},
+                        new_object_name='JNEW_1')],
     )
     client = MagicMock()
     client.rpc.return_value.execute.return_value = MagicMock(data={
@@ -678,8 +679,8 @@ def test_apply_proposals_renames_before_the_rpc():
     apply_proposals(client, 'goods-s', proposals)
 
     upd = client.table.return_value.update
-    assert upd.call_args[0][0]['object_id'] == 'JNEW_1'
-    upd.return_value.eq.assert_called_with('id', 200)
+    assert upd.call_args[0][0]['object_name'] == 'JNEW_1'
+    upd.return_value.eq.assert_called_with('object_id', 200)
     names = [c[0] for c in client.mock_calls if c[0] in ('table().update().eq().execute', 'rpc')]
     assert names.index('table().update().eq().execute') < names.index('rpc')
 

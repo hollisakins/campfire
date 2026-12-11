@@ -3,7 +3,7 @@
 -- deploying canonical NIRCam exposures to the registry.
 -- =============================================================================
 -- A NIRCam canonical exposure is a reduction intermediate, never public science.
--- N1 registers it in storage_objects with spectrum_id=NULL AND deployment_id=NULL,
+-- N1 registers it in storage_objects with spectrum_name=NULL AND deployment_id=NULL,
 -- so the existing #210/#217 two-surface enforcement keeps it admin-only WITHOUT any
 -- new policy — the "backfilled NIRCam is admin-only until a deployment lands" case
 -- the storage_objects RLS explicitly anticipates. This harness proves that a
@@ -22,7 +22,7 @@ BEGIN;
 
 -- ---- fixtures (bootstrap superuser, bypasses RLS) ---------------------------
 -- One canonical exposure storage object + expmap, admin-only by construction
--- (no spectrum_id, no deployment_id), and one exposures triage row.
+-- (no spectrum_name, no deployment_id), and one exposures triage row.
 CREATE TEMP TABLE _nc_keys (storage_key text);
 INSERT INTO _nc_keys VALUES
   ('data/products/nircam/leaktest/f444w/jw01727028001_04101_00003_nrcalong.fits'),
@@ -31,7 +31,7 @@ INSERT INTO _nc_keys VALUES
 INSERT INTO storage_objects
   (backend, bucket, storage_key, content_hash, sci_dq_hash, size_bytes,
    content_type, product_type, instrument, status, field,
-   spectrum_id, deployment_id)
+   spectrum_name, deployment_id)
 VALUES
   ('osn', 'data', 'data/products/nircam/leaktest/f444w/jw01727028001_04101_00003_nrcalong.fits',
    'sha256:1111111111111111111111111111111111111111111111111111111111111111',
@@ -100,7 +100,7 @@ DECLARE pubs text[];
         keys text[];
         leaked int; shown int;
 BEGIN
-  pubs := ARRAY(SELECT slug FROM programs WHERE is_public);
+  pubs := ARRAY(SELECT program_slug FROM programs WHERE is_public);
   keys := ARRAY(SELECT storage_key FROM _nc_keys);
 
   -- filter_accessible_storage_keys (presign gate): a member is authorized for NONE

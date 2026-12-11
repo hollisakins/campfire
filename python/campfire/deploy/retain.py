@@ -66,7 +66,7 @@ RETAINED_PRODUCT_TYPES = frozenset({
 
 _ROW_COLUMNS = (
     'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, '
-    'product_type, instrument, observation, field, filter, spectrum_id, program_slug, '
+    'product_type, instrument, observation, field, filter, spectrum_name, program_slug, '
     'deployment_id, cfpipe_version, updated_at'
 )
 
@@ -235,7 +235,7 @@ def execute_retain(decision: RetainDecision, *, s3, bucket: str, client,
         'product_type': row['product_type'], 'instrument': row.get('instrument'),
         'observation': row.get('observation'),
         'field': row.get('field'), 'filter': row.get('filter'),
-        'spectrum_id': row.get('spectrum_id'),
+        'spectrum_name': row.get('spectrum_name'),
         'program_slug': row.get('program_slug'), 'deployment_id': row.get('deployment_id'),
         'cfpipe_version': row.get('cfpipe_version'),
         'archived_from_key': row['storage_key'], 'archived_at': ts,

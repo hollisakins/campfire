@@ -1066,13 +1066,18 @@ if __name__ == '__main__':
 
 
     srcids = sorted(list(set([int(f.split('_')[-2]) for f in glob.glob(f'products/{obs}/{obs}_*_spec.fits')])))
-    object_ids = [f'{obs}_{i}' for i in srcids]
+    target_names = [f'{obs}_{i}' for i in srcids]
 
     import tqdm
-    from plot_slits import get_source_pos
+
+    def get_source_pos(spec_file):
+        # the source position from the spectrum's exposure table (HDU 7)
+        exp = Table.read(spec_file, hdu=7)
+        return (np.median(exp['source_ra'][exp['source_ra'] != 0]),
+                np.median(exp['source_dec'][exp['source_dec'] != 0]))
+
     ra, dec = [], []
-    for i in tqdm.tqdm(range(len(object_ids))):
-        object_id = object_ids[i]
+    for i in tqdm.tqdm(range(len(target_names))):
         srcid = srcids[i]
         spec_files = glob.glob(f'products/{obs}/{obs}_*_{srcid}_spec.fits')
         rai, deci = get_source_pos(spec_files[0])
@@ -1102,16 +1107,16 @@ if __name__ == '__main__':
     
     pos = Table.read('/research/EMBER/target_selection/cosmos/data/cosmos_v1.1_positions.ecsv')
     coords = SkyCoord(pos['ra'], pos['dec'], unit='deg')
-    for i in tqdm.tqdm(range(len(object_ids))):
+    for i in tqdm.tqdm(range(len(target_names))):
         c = SkyCoord(ra[i], dec[i], unit='deg')
         sep = coords.separation(c).to('arcsec').value
         idx = np.argmin(sep)
-        print(object_ids[i], sep[idx])
+        print(target_names[i], sep[idx])
 
         if sep[idx] < 0.2:
             ID = pos['id'][idx]
-            generator.make_single_object_plot(ID, overwrite=args.overwrite, notes=object_ids[i])
+            generator.make_single_object_plot(ID, overwrite=args.overwrite, notes=target_names[i])
 
             if os.path.exists(f'products/{obs}/cosmos_sed_{ID}.pdf'):
-                os.rename(f'products/{obs}/cosmos_sed_{ID}.pdf', f'products/{obs}/{object_ids[i]}_sed.pdf')
+                os.rename(f'products/{obs}/cosmos_sed_{ID}.pdf', f'products/{obs}/{target_names[i]}_sed.pdf')
 

@@ -36,7 +36,6 @@ LEASED = {
 
 EXEMPT = {
     'thumbnails': 'thumbnail products are not release members',
-    'slits': 'slit_regions are not frozen',
     'pointings': 'one atomic request (an update of observations.pointings)',
     'delete-local': 'local files only',
     'rename-migrate': 'one atomic request (migrate_renamed_observation)',

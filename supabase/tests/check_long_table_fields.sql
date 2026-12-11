@@ -6,10 +6,12 @@
 --      trigger-maintained object link, and a re-fit replaces the whole set;
 --   2. lines_jsonb_of rebuilds exactly the map that was written (members only
 --      where present, doubles at full precision whatever the server's
---      extra_float_digits), and '{}' for a fit with no lines;
+--      extra_float_digits), each line with its object_id, and '{}' for a fit
+--      with no lines;
 --   3. catalog_matches_upsert lands a band with and without edges, sets the
 --      object link, replaces the set on re-match, and bands_jsonb_of rebuilds
---      the {flux_unit, bands} map (wavelength keys only where a pivot exists);
+--      the {flux_unit, bands} map (wavelength keys only where a pivot exists),
+--      each band with its generated snr and mag;
 --   4. an object_id supplied on a lines / photometry row is recomputed away;
 --   5. the frozen twins carry the same columns (check_dr_parity.sql owns the
 --      full parity rule; this is the cheap early signal).
@@ -79,8 +81,9 @@ BEGIN
     RAISE EXCEPTION 'component fields do not match the record: %', to_jsonb(r);
   END IF;
 
-  -- the rebuilt map is the written map (jsonb equality ignores key order)
-  IF public.lines_jsonb_of(v_sid) <> v_map THEN
+  -- the rebuilt map is the written map, each line with its object (jsonb equality ignores key order)
+  IF public.lines_jsonb_of(v_sid) <> (SELECT jsonb_object_agg(e.key, e.value || jsonb_build_object('object_id', v_obj))
+                                       FROM jsonb_each(v_map) e) THEN
     RAISE EXCEPTION 'lines_jsonb_of differs from the map written: %', public.lines_jsonb_of(v_sid);
   END IF;
   IF public.lines_jsonb_of(v_sid, 'no-such-release') <> '{}'::jsonb THEN
@@ -126,8 +129,15 @@ BEGIN
   IF r IS NULL OR r.wav IS NOT NULL OR r.wav_min IS NOT NULL OR r.object_id IS DISTINCT FROM v_obj THEN
     RAISE EXCEPTION 'band without a pivot got wavelengths: %', to_jsonb(r);
   END IF;
-  IF public.bands_jsonb_of(v_id) <> v_map THEN
+  -- the rebuilt map is the written map, each band with its snr and mag (photometry's generated columns)
+  IF public.bands_jsonb_of(v_id) <> jsonb_set(jsonb_set(v_map,
+       '{bands,f444w}', (v_map #> '{bands,f444w}') || jsonb_build_object('snr', 1.0::float8 / 0.1::float8, 'mag', 23.9 - 2.5 * log(1.0::float8))),
+       '{bands,f150w}', (v_map #> '{bands,f150w}') || jsonb_build_object('snr', 0.5::float8 / 0.1::float8, 'mag', 23.9 - 2.5 * log(0.5::float8))) THEN
     RAISE EXCEPTION 'bands_jsonb_of differs from the map written: %', public.bands_jsonb_of(v_id);
+  END IF;
+  -- the keys are there whatever the value (null where it is missing)
+  IF NOT (public.bands_jsonb_of(v_id) #> '{bands,f444w}' ? 'mag') THEN
+    RAISE EXCEPTION 'a band of bands_jsonb_of lacks its mag key';
   END IF;
   -- re-match on the same (field, catalog_name, catalog_id): one band now, same id
   PERFORM public.catalog_matches_upsert(jsonb_build_array(

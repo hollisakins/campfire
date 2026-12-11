@@ -23,10 +23,8 @@ from campfire.deploy.discover import (
     discover_rate_files,
     discover_shutters_ecsv,
     discover_spectrum_exposures,
-    discover_slits_json,
     load_pointings_ecsv,
     load_shutters_ecsv,
-    load_slits_json,
 )
 from campfire.deploy.generate import (
     new_deploy_temp_dir,
@@ -51,7 +49,6 @@ from campfire.deploy.supabase import (
     check_existing_objects,
     deploy_event_metadata,
     deploy_shutters as db_deploy_shutters,
-    deploy_slits as db_deploy_slits,
     ScopeLease,
     get_lifecycle_status,
     get_supabase_client,
@@ -146,20 +143,20 @@ def _collect_crds_contexts(spectra) -> list[str]:
 
 
 def _count_published_spectra(sb, spectra: list[dict]) -> int:
-    """How many of these spectra (``(target_id, grating, filter)``) are currently 'published'.
+    """How many of these spectra (``(target_name, grating, filter)``) are currently 'published'.
 
     Used by the `--in-prep` guard so a re-draft never silently hides live data.
-    PostgREST can't filter on tuples, so over-fetch by target_id and match the
+    PostgREST can't filter on tuples, so over-fetch by target name and match the
     keys Python-side (spectra per target are few).
     """
     wanted = {spectrum_key(s) for s in spectra}
-    target_ids = sorted({k[0] for k in wanted})
+    target_names = sorted({k[0] for k in wanted})
     published = 0
-    for i in range(0, len(target_ids), 200):
-        batch = target_ids[i:i + 200]
+    for i in range(0, len(target_names), 200):
+        batch = target_names[i:i + 200]
         resp = (sb.table('spectra')
-                .select('target_id, grating, filter, deploy_status')
-                .in_('target_id', batch)
+                .select('target_name, grating, filter, deploy_status')
+                .in_('target_name', batch)
                 .eq('deploy_status', 'published')
                 .execute())
         for row in resp.data or []:
@@ -245,15 +242,15 @@ def _deploy_intermediates_only(
     if program_slug:
         validate_program_slug(program_slug, programs_config, obs_name)
 
-    # The intermediates deployment row FKs observations(name), whose own
-    # program_slug is NOT NULL with an FK to programs(slug). Without a program we
+    # The intermediates deployment row FKs observations(observation), whose own
+    # program_slug is NOT NULL with an FK to programs(program_slug). Without a program we
     # cannot create that FK target, so insert_deployment would crash *after* the R2
     # uploads and registry writes have already happened — orphaning cloud objects
     # with no deployment record. Fail fast before doing any work (#237).
     if not program_slug:
         print(f"ERROR: observation '{obs_name}' has no program defined in "
               f"observations.toml. A program is required to record the deployment "
-              f"(observations.program_slug → programs.slug). Add a 'program' entry "
+              f"(observations.program_slug → programs.program_slug). Add a 'program' entry "
               f"for this observation and retry.")
         sys.exit(1)
 
@@ -288,7 +285,7 @@ def _deploy_intermediates_only(
     user_id = get_user_id_from_token(config)
     jwst_program_id = _jwst_pid_from_obs_cfg(obs_cfg)
 
-    # The deployment row FKs observations(name); ensure program + observation exist.
+    # The deployment row FKs observations(observation); ensure program + observation exist.
     # program_slug is guaranteed non-empty by the fail-fast guard above (#237).
     print("Upserting program + observation...")
     upsert_programs(sb, [program_slug], programs_config)
@@ -594,7 +591,7 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = T
     also plans the targets, spectra and files the new summary no longer has
     (``deploy/prune.py``).
     """
-    plan.existing_targets = len(check_existing_objects(sb, [t['object_id'] for t in plan.targets]))
+    plan.existing_targets = len(check_existing_objects(sb, [t['target_name'] for t in plan.targets]))
     if plan.draft:
         plan.n_published_redraft = _count_published_spectra(sb, plan.spectra)
         if plan.n_published_redraft:
@@ -897,13 +894,13 @@ def _execute_nirspec_plan(
 
     # ---- Catalog ------------------------------------------------------------
     print("\nWriting catalog...")
-    n_obj, new_object_ids, _n_quality_reset = batch_upsert_objects(
+    n_obj, new_target_names, _n_quality_reset = batch_upsert_objects(
         sb, plan.targets, field, plan.force_overwrite)
-    if deployment_id and len(new_object_ids) != (plan.n_new_targets or 0):
+    if deployment_id and len(new_target_names) != (plan.n_new_targets or 0):
         sb.table('deployments').update(
-            {'n_new_targets': len(new_object_ids)}).eq('id', deployment_id).execute()
+            {'n_new_targets': len(new_target_names)}).eq('id', deployment_id).execute()
     n_spec, changed_hashes = batch_upsert_spectra(sb, plan.spectra)
-    print(f"  {n_obj:,} targets ({len(new_object_ids):,} new), "
+    print(f"  {n_obj:,} targets ({len(new_target_names):,} new), "
           f"{n_spec:,} spectra ({len(changed_hashes):,} with new content)")
 
     # Emission-line catalog rows for the spectra that carry a _lines.fits
@@ -932,7 +929,7 @@ def _execute_nirspec_plan(
 
     # After the prune: a surviving target that lost a grating must not keep the
     # max S/N / exposure time of the deleted spectrum.
-    recompute_target_aggregates(sb, [t['object_id'] for t in plan.targets])
+    recompute_target_aggregates(sb, [t['target_name'] for t in plan.targets])
 
     parts = []
     if plan.pointings is not None:
@@ -1104,7 +1101,7 @@ def _execute_nirspec_plan(
         print(f"  files:    {success:,} uploaded ({format_bytes(up_bytes)}), "
               f"{len(push_plan.unchanged):,} already in the cloud"
               + (f", {failed:,} FAILED (re-run to retry)" if failed else ''))
-    catalog = [f"{len(plan.targets):,} targets ({len(new_object_ids):,} new)",
+    catalog = [f"{len(plan.targets):,} targets ({len(new_target_names):,} new)",
                f"{len(plan.spectra):,} spectra"]
     if plan.pointings is not None:
         catalog.append(f"{len(plan.pointings):,} pointings")
@@ -1200,7 +1197,8 @@ def deploy_zfit(
     source_ids: list[int] | None = None,
     auto_approve: bool = False,
 ) -> None:
-    """Deploy zfit JSON files and update redshift_auto."""
+    """Deploy zfit JSON files and update the spectra's zfit scalars (redshift_auto,
+    chi2_min, confidence)."""
     obs_dir = resolve_obs_dir(obs_name)
     summary = load_summary(obs_dir, obs_name)
 
@@ -1209,7 +1207,6 @@ def deploy_zfit(
 
     zfit_paths = get_zfit_paths(summary, obs_dir)
     objects = get_unique_objects(summary)
-    field = get_field(summary)
 
     print(f"Found {len(zfit_paths)} zfit files for {len(objects)} objects")
 
@@ -1222,7 +1219,7 @@ def deploy_zfit(
         if force_overwrite:
             print("!! FORCE OVERWRITE: inspection data will be reset")
         print(f"Would upload {len(zfit_paths)} zfit JSON files")
-        print(f"Would update redshift_auto for {len(objects)} objects")
+        print(f"Would update the zfit scalars of the spectra of {len(objects)} targets")
         return
 
     # Confirm the destructive part before anything lands: once the sidecars
@@ -1230,7 +1227,7 @@ def deploy_zfit(
     # lie (the fit is already live; only the object reset would be skipped).
     sb = get_supabase_client(config)
     if force_overwrite:
-        existing = check_existing_objects(sb, [o['object_id'] for o in objects])
+        existing = check_existing_objects(sb, [o['target_name'] for o in objects])
         if existing and not auto_approve:
             print(f"  {len(existing)} objects exist. FORCE OVERWRITE will reset inspection data!")
             resp = input("  Are you sure? [y/N]: ")
@@ -1292,14 +1289,10 @@ def deploy_zfit(
     n_scalars = update_spectra_zfit_scalars(sb, scalar_updates)
     print(f"  Updated zfit scalars for {n_scalars} spectra")
 
-    print("Updating objects...")
-    n, _, _ = batch_upsert_objects(sb, objects, field, force_overwrite)
-    print(f"  Updated {n} objects")
-
     refresh_filter_options(sb)
     refresh_programs_overview(sb)
     refresh_observations_overview(sb)
-    print(f"Deployed {len(zfit_paths)} zfit files, updated {n} objects")
+    print(f"Deployed {len(zfit_paths)} zfit files, updated {n_scalars} spectra")
 
 
 def deploy_thumbnails(
@@ -1339,7 +1332,7 @@ def deploy_thumbnails(
         try:
             thumbs = generate_thumbnails_from_fits(spec_path)
 
-            # The summary row for this file names the spectrum: (target_id,
+            # The summary row for this file names the spectrum: (target_name,
             # grating, filter), the filter from the file name
             # ({obs_name}_{grating}_{filter}_{source_id}_spec.fits) when the
             # summary predates the column.
@@ -1349,7 +1342,7 @@ def deploy_thumbnails(
                     if not filt:
                         raise ValueError('no NIRSpec filter in the summary or the file name')
                     sb.table('spectra').update(thumbs).eq(
-                        'target_id', row['object_id']
+                        'target_name', row['target_name']
                     ).eq('grating', row['grating']).eq(
                         'filter', filt
                     ).execute()
@@ -1366,37 +1359,6 @@ def deploy_thumbnails(
             print(f"    ... and {len(errors) - 5} more")
 
     print(f"Updated thumbnails for {updated}/{len(spec_paths)} spectra")
-
-
-def deploy_slits(
-    obs_name: str,
-    config: dict,
-    *,
-    dry_run: bool = False,
-) -> None:
-    """Deploy slit geometry data to Supabase."""
-    obs_dir = resolve_obs_dir(obs_name)
-    slits_path = discover_slits_json(obs_dir, obs_name)
-
-    if not slits_path:
-        print(f"Error: Slit file not found: {obs_dir / f'{obs_name}_slits.json'}")
-        print(f"Generate it first with: cfpipe nirspec slits --obs {obs_name}")
-        return
-
-    slits_data = load_slits_json(slits_path)
-    print(f"Found {len(slits_data)} slit records")
-
-    if dry_run:
-        print("=== DRY RUN ===")
-        print(f"Would delete existing slit_regions for '{obs_name}'")
-        print(f"Would insert {len(slits_data)} rows")
-        return
-
-    sb = get_supabase_client(config)
-
-    print("Deploying slits...")
-    n = db_deploy_slits(sb, obs_name, slits_data)
-    print(f"Deployed {n} slit records for {obs_name}")
 
 
 def deploy_shutters(
@@ -1416,7 +1378,7 @@ def deploy_shutters(
         return
 
     shutters_data = load_shutters_ecsv(ecsv_path)
-    n_sources = len(set(r['object_id'] for r in shutters_data))
+    n_sources = len(set(r['target_name'] for r in shutters_data))
     print(f"Found {len(shutters_data)} shutter records ({n_sources} sources)")
 
     # Astrometric correction: align MSA coordinates to imaging reference frame

@@ -99,6 +99,23 @@ def test_insert_next_id_is_configurable():
     assert client.table("deployments").insert({"x": 2}).execute().data[0]["id"] == 43
 
 
+def test_tables_key_on_their_own_key_column():
+    client = FakePostgrest(tables={"objects": [{"object_id": 7, "object_name": "J1"}],
+                                   "programs": [{"program_slug": "p1", "name": "old"}]})
+    assert client.table("objects").insert({"object_name": "J2"}).execute().data == [
+        {"object_name": "J2", "object_id": 8}]
+    assert client.table("programs").insert({"program_slug": "p2"}).execute().data == [{"program_slug": "p2"}]
+    assert client.table("observations").insert({"observation": "o1"}).execute().data == [{"observation": "o1"}]
+    client.table("objects").upsert({"object_id": 7, "object_name": "J1b"}).execute()      # no on_conflict
+    client.table("programs").upsert({"program_slug": "p1", "name": "new"}).execute()
+    assert client.tables["objects"][0] == {"object_id": 7, "object_name": "J1b"}
+    assert client.tables["programs"][0] == {"program_slug": "p1", "name": "new"}
+    assert FakePostgrest().table("spectra").insert({"spectrum_name": "s"}).execute().data == [
+        {"spectrum_name": "s", "spectrum_id": 1}]
+    assert FakePostgrest().table("comments").insert({"body": "x"}).execute().data == [
+        {"body": "x", "id": 1}]                                                        # keeps id
+
+
 def test_upsert_merges_on_conflict_columns_and_records_the_payload(client):
     client.table("t").upsert({"id": 1, "b": "patched"}, on_conflict="id").execute()
     client.table("t").upsert([{"b": "patched", "n": 30}], on_conflict="b").execute()  # merges into id 1 again

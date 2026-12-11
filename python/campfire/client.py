@@ -222,7 +222,7 @@ class Campfire:
                 reason = (
                     f"local catalog at {db_path} has schema v{exc.found_version}, "
                     f"client expects v{exc.expected_version} — "
-                    f"run `campfire sync --full` to rebuild"
+                    f"run `campfire sync` to rebuild"
                 )
             else:
                 self._products_dir = resolved / "products"
@@ -351,15 +351,10 @@ class Campfire:
             self._meta_dir = resolved / "meta"
 
         if self._local is None:
-            from .db.store import LocalStore, SchemaMismatchError
-            db_path = self._meta_dir / "campfire.db"
-            try:
-                self._local = LocalStore(db_path)
-            except SchemaMismatchError:
-                db_path.unlink(missing_ok=True)
-                db_path.with_suffix(".db-wal").unlink(missing_ok=True)
-                db_path.with_suffix(".db-shm").unlink(missing_ok=True)
-                self._local = LocalStore(db_path)
+            from .db.store import LocalStore
+            # a mirror of another schema is rebuilt, keeping the record of
+            # downloaded and pushed files; the sync below is then a full one
+            self._local = LocalStore.open_or_rebuild(self._meta_dir / "campfire.db")
 
         return sync_metadata(
             self._api, self._local, self._meta_dir,
@@ -476,7 +471,7 @@ class Campfire:
         cone_search: Optional[Tuple[float, float, float]] = None,
         limit: Optional[int] = None,
         offset: int = 0,
-        sort: str = "object_id",
+        sort: str = "object_name",
         sort_dir: str = "asc",
         remote: bool = False,
         cursor: Optional[str] = None,
@@ -590,21 +585,21 @@ class Campfire:
 
         yield from self._api.iter_objects(**filters)
 
-    def get_object(self, object_id: str) -> Optional[Object]:
-        """Return a single :class:`Object` (with spectra + photometry) by object_id.
+    def get_object(self, object_name: str) -> Optional[Object]:
+        """Return a single :class:`Object` (with spectra + photometry) by its name.
 
         Returns ``None`` if no object matches. The returned object's
         :attr:`Object.spectra` have ``.open()`` wired to this client for
         lazy FITS loading.
         """
         if self._local is not None:
-            raw = self._local.get_object(object_id)
+            raw = self._local.get_object(object_name)
             if raw:
                 return self._build_object(raw)
-        # Remote fallback: search on object_id (no spectra embedded, no photometry)
-        objects, _ = self._api.query_objects(search=object_id, limit=1)
+        # Remote fallback: search on the name (no spectra embedded, no photometry)
+        objects, _ = self._api.query_objects(search=object_name, limit=1)
         for raw in objects:
-            if raw.get("object_id") == object_id:
+            if raw.get("object_name") == object_name:
                 return self._build_object(raw)
         return None
 
@@ -612,9 +607,9 @@ class Campfire:
         """Construct an :class:`Object` from a store dict, wiring opener + photometry."""
         photometry_record = None
         if self._local is not None:
-            object_id = raw.get("object_id")
-            if object_id:
-                photometry_record = self._local.get_photometry_for_object(object_id)
+            object_name = raw.get("object_name")
+            if object_name:
+                photometry_record = self._local.get_photometry_for_object(object_name)
         return Object.from_dict(
             raw,
             opener=self.open_spectrum,
@@ -644,7 +639,7 @@ class Campfire:
         cone_search: Optional[Tuple[float, float, float]] = None,
         limit: Optional[int] = None,
         offset: int = 0,
-        sort: str = "spectrum_id",
+        sort: str = "spectrum_name",
         sort_dir: str = "asc",
         remote: bool = False,
         cursor: Optional[str] = None,
@@ -808,8 +803,8 @@ class Campfire:
         observations: Optional[List[str]] = None,
         gratings: Optional[List[str]] = None,
         programs: Optional[List[Union[int, str]]] = None,
-        target_ids: Optional[List[str]] = None,
-        object_ids: Optional[List[str]] = None,
+        target_names: Optional[List[str]] = None,
+        object_names: Optional[List[str]] = None,
         min_quality: Optional[int] = None,
         exclude_stale: Optional[bool] = None,
         wide: bool = True,
@@ -821,8 +816,9 @@ class Campfire:
 
         Parameters
         ----------
-        observations, gratings, programs, target_ids, object_ids : list, optional
-            Filters. ``object_ids`` are the portal object ids the redshift came from.
+        observations, gratings, programs, target_names, object_names : list, optional
+            Filters. ``object_names`` are the names of the objects the
+            redshift came from (``fit_object_name``).
         min_quality : int, optional
             Keep fits whose inspected quality is at least this (2 tentative,
             3 probable, 4 secure). The pipeline default already fits only >= 3.
@@ -860,8 +856,8 @@ class Campfire:
             observations=observations,
             gratings=gratings,
             programs=[str(p) for p in programs] if programs else None,
-            target_ids=target_ids,
-            object_ids=object_ids,
+            target_names=target_names,
+            object_names=object_names,
             min_quality=min_quality,
             exclude_stale=exclude_stale,
         )
@@ -876,16 +872,16 @@ class Campfire:
         table.meta["n_spectra"] = len(rows)
         return self._stamp(table)
 
-    def get_spectrum(self, spectrum_id: str) -> Optional[dict]:
-        """Return a single spectrum row by spectrum_id."""
+    def get_spectrum(self, spectrum_name: str) -> Optional[dict]:
+        """Return a single spectrum row by its name."""
         if self._local is not None:
-            row = self._local.get_spectrum(spectrum_id)
+            row = self._local.get_spectrum(spectrum_name)
             if row:
                 return row
-        # Remote fallback: query by search on spectrum_id
-        rows, _ = self._api.query_spectra(search=spectrum_id, limit=1)
+        # Remote fallback: query by search on the name
+        rows, _ = self._api.query_spectra(search=spectrum_name, limit=1)
         for row in rows:
-            if row.get("spectrum_id") == spectrum_id:
+            if row.get("spectrum_name") == spectrum_name:
                 return row
         return None
 
@@ -898,7 +894,7 @@ class Campfire:
         if self._dr:
             meta = self.release or {}
             meta.update({
-                "programs": [{"slug": p} for p in self._local.get_distinct_values("program_slug")],
+                "programs": [{"program_slug": p} for p in self._local.get_distinct_values("program_slug")],
                 "fields": self._local.get_distinct_values("field"),
                 "gratings": self._local.get_distinct_values("grating"),
                 "observations": self._local.get_distinct_values("observation"),
@@ -941,17 +937,17 @@ class Campfire:
             can be edited through the API; shared and community tags are
             edited in the portal.
         objects : str, iterable or Table
-            Object ids: one id, an iterable of ids or :class:`Object`
-            instances, or a table with an ``object_id`` column (what
+            Object names: one name, an iterable of names or :class:`Object`
+            instances, or a table with an ``object_name`` column (what
             :meth:`query_objects` returns).
 
         Returns
         -------
         dict
             ``{"tag", "action", "changed", "unchanged", "conflict",
-            "not_found"}``. ``changed`` are the ids newly tagged,
-            ``unchanged`` the ones that already were, ``not_found`` the ids
-            that are unknown or outside your access. ``conflict`` are ids that
+            "not_found"}``. ``changed`` are the names newly tagged,
+            ``unchanged`` the ones that already were, ``not_found`` the names
+            that are unknown or outside your access. ``conflict`` are names that
             were *not* tagged because another object at exactly the same
             position already carries the tag (rare). Tagging twice is harmless.
         """
@@ -959,30 +955,30 @@ class Campfire:
 
     def untag_objects(self, tag: str, objects) -> dict:
         """Remove objects from one of your own tags. Arguments and the result
-        are those of :meth:`tag_objects`; ``unchanged`` are the ids that did
+        are those of :meth:`tag_objects`; ``unchanged`` are the names that did
         not carry the tag."""
         return self._edit_tag(tag, "remove", objects)
 
     @staticmethod
-    def _object_ids(objects) -> List[str]:
-        """The distinct object ids in *objects*, in first-seen order."""
+    def _object_names(objects) -> List[str]:
+        """The distinct object names in *objects*, in first-seen order."""
         if isinstance(objects, (str, Object)):
             objects = [objects]
         elif isinstance(objects, Table):
-            if "object_id" not in objects.colnames:
-                raise ValidationError("The table has no 'object_id' column")
-            objects = objects["object_id"]
-        ids: List[str] = []
+            if "object_name" not in objects.colnames:
+                raise ValidationError("The table has no 'object_name' column")
+            objects = objects["object_name"]
+        names: List[str] = []
         seen = set()
         for item in objects:
-            oid = item.object_id if isinstance(item, Object) else item
-            if not isinstance(oid, str) or not oid:
-                raise ValidationError(f"Not an object id: {oid!r}")
-            oid = str(oid)  # numpy.str_ from a table column
-            if oid not in seen:
-                seen.add(oid)
-                ids.append(oid)
-        return ids
+            name = item.object_name if isinstance(item, Object) else item
+            if not isinstance(name, str) or not name:
+                raise ValidationError(f"Not an object name: {name!r}")
+            name = str(name)  # numpy.str_ from a table column
+            if name not in seen:
+                seen.add(name)
+                names.append(name)
+        return names
 
     def _edit_tag(self, tag: str, action: str, objects) -> dict:
         if self._dr:
@@ -992,16 +988,16 @@ class Campfire:
         if not isinstance(tag, str) or not tag.strip():
             raise ValidationError("tag must be a tag slug")
         tag = tag.strip()
-        ids = self._object_ids(objects)
+        names = self._object_names(objects)
         result = {"tag": tag, "action": action, "changed": [], "unchanged": [],
                   "conflict": [], "not_found": []}
-        if not ids:
+        if not names:
             return result
 
         from .api.client import TAG_EDIT_BATCH
 
-        for start in range(0, len(ids), TAG_EDIT_BATCH):
-            answer = self._api.edit_tag_members(tag, action, ids[start:start + TAG_EDIT_BATCH])
+        for start in range(0, len(names), TAG_EDIT_BATCH):
+            answer = self._api.edit_tag_members(tag, action, names[start:start + TAG_EDIT_BATCH])
             changed = list(answer.get("changed") or [])
             unchanged = list(answer.get("unchanged") or [])
             result["changed"].extend(changed)
@@ -1024,42 +1020,42 @@ class Campfire:
     # -------------------------------------------------------------------------
     # Spectrum data (for plotting)
     # -------------------------------------------------------------------------
-    def get_spectrum_data(self, spectrum_id: str) -> dict:
-        """Fetch spectrum JSON data for plotting, keyed by spectrum_id."""
-        return self._api.get_spectrum_data(spectrum_id)
+    def get_spectrum_data(self, spectrum_name: str) -> dict:
+        """Fetch spectrum JSON data for plotting, by the spectrum's name."""
+        return self._api.get_spectrum_data(spectrum_name)
 
-    def get_redshift_fit_data(self, spectrum_id: str) -> dict:
-        """Fetch redshift fitting results, keyed by spectrum_id."""
-        return self._api.get_redshift_fit_data(spectrum_id)
+    def get_redshift_fit_data(self, spectrum_name: str) -> dict:
+        """Fetch redshift fitting results, by the spectrum's name."""
+        return self._api.get_redshift_fit_data(spectrum_name)
 
     # -------------------------------------------------------------------------
     # Spectrum FITS access
     # -------------------------------------------------------------------------
-    def open_spectrum(self, spectrum_id: str) -> SpectrumData:
-        """Open a spectrum (identified by spectrum_id) as a SpectrumData.
+    def open_spectrum(self, spectrum_name: str) -> SpectrumData:
+        """Open a spectrum (identified by its name) as a SpectrumData.
 
         Looks up ``fits_path`` in the local store first, then the API if
         not synced. Downloaded files are cached in the managed data
         directory (when available) so subsequent calls are instant.
         """
-        spec_info = self._resolve_spectrum_info(spectrum_id)
+        spec_info = self._resolve_spectrum_info(spectrum_name)
         fits_path = spec_info["fits_path"]
         grating = spec_info.get("grating", "")
 
         # Try local first
         if self._local and self._products_dir:
-            local_path = self._local.find_local_path(spectrum_id)
+            local_path = self._local.find_local_path(spectrum_name)
             if local_path:
                 full_path = self._products_dir / local_path
                 if full_path.exists():
                     self._api_download_count = 0
                     return SpectrumData.from_fits(
-                        str(full_path), spectrum_id=spectrum_id, grating=grating,
+                        str(full_path), spectrum_name=spectrum_name, grating=grating,
                     )
 
         if self._dr:
             raise DRModeError(
-                f"spectrum {spectrum_id} of release {self._dr} is not on this machine; "
+                f"spectrum {spectrum_name} of release {self._dr} is not on this machine; "
                 f"run `campfire pull spec --dr {self._dr}` (the release's bytes are never "
                 f"fetched one at a time from the live service)."
             )
@@ -1120,50 +1116,50 @@ class Campfire:
             )
 
         return SpectrumData.from_fits(
-            str(dest), spectrum_id=spectrum_id, grating=grating,
+            str(dest), spectrum_name=spectrum_name, grating=grating,
         )
 
-    def _resolve_spectrum_info(self, spectrum_id: str) -> dict:
-        """Resolve fits_path + observation + grating for a spectrum_id."""
+    def _resolve_spectrum_info(self, spectrum_name: str) -> dict:
+        """Resolve fits_path + observation + grating for a spectrum name."""
         if self._local is not None:
-            row = self._local.get_spectrum(spectrum_id)
+            row = self._local.get_spectrum(spectrum_name)
             if row:
                 return row
 
-        rows, _ = self._api.query_spectra(search=spectrum_id, limit=5)
+        rows, _ = self._api.query_spectra(search=spectrum_name, limit=5)
         for row in rows:
-            if row.get("spectrum_id") == spectrum_id:
+            if row.get("spectrum_name") == spectrum_name:
                 return row
 
-        raise NotFoundError(f"Spectrum not found: {spectrum_id}")
+        raise NotFoundError(f"Spectrum not found: {spectrum_name}")
 
     # -------------------------------------------------------------------------
     # Imaging (cutouts + shutters)
     # -------------------------------------------------------------------------
     def get_cutout(
         self,
-        object_id: str,
+        object_name: str,
         size: Optional[int] = None,
         fov: float = 5.0,
         cache: bool = True,
     ) -> Path:
-        """Download a cutout PNG for an object.
+        """Download a cutout PNG for an object (by its name).
 
         Returns the path to the cached PNG file.
         """
         fov_str = format(fov, "g")
         size_tag = f"_s{size}" if size is not None else ""
-        filename = f"{object_id}_fov{fov_str}{size_tag}.png"
+        filename = f"{object_name}_fov{fov_str}{size_tag}.png"
 
         from .config import resolve_data_dir
         self._require_live("cutouts and shutter maps")
         cutouts = resolve_data_dir() / "cutouts"
 
-        dest = _safe_cache_path(cutouts, filename, object_id)
+        dest = _safe_cache_path(cutouts, filename, object_name)
         if cache and dest.exists():
             return dest
 
-        png_data = self._api.get_cutout(object_id, size=size, fov=fov)
+        png_data = self._api.get_cutout(object_name, size=size, fov=fov)
 
         cutouts.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".tmp")
@@ -1371,24 +1367,25 @@ class Campfire:
 
     def get_shutters(
         self,
-        object_id: str,
+        object_name: str,
         fov: float = 5.0,
         cache: bool = True,
     ) -> dict:
-        """Get shutter geometry near an object."""
+        """Get shutter geometry near an object (by its name). Each shutter
+        names the target it was opened for (``target_name``)."""
         import json
         from .config import resolve_data_dir
 
         fov_str = format(fov, "g")
-        filename = f"{object_id}_fov{fov_str}_shutters.json"
+        filename = f"{object_name}_fov{fov_str}_shutters.json"
         self._require_live("cutouts and shutter maps")
         cutouts = resolve_data_dir() / "cutouts"
-        dest = _safe_cache_path(cutouts, filename, object_id)
+        dest = _safe_cache_path(cutouts, filename, object_name)
 
         if cache and dest.exists():
             return json.loads(dest.read_text())
 
-        result = self._api.get_shutters(object_id=object_id, radius=fov)
+        result = self._api.get_shutters(object_name=object_name, radius=fov)
 
         if cache:
             cutouts.mkdir(parents=True, exist_ok=True)
@@ -1404,7 +1401,7 @@ class Campfire:
 
     def get_shutters_region(
         self,
-        object_id: str,
+        object_name: str,
         fov: float = 5.0,
         output: Optional[Union[str, Path]] = None,
         cache: bool = True,
@@ -1412,13 +1409,13 @@ class Campfire:
         """Download nearby shutter geometry as a DS9 region (.reg) file.
 
         Member-spectrum slitlets are coloured green and labelled with their
-        ``target_id`` (``{observation}_{source_id}``); other nearby shutters
+        target name (``{observation}_{source_id}``); other nearby shutters
         are grey. Stuck-closed shutters are drawn red dashed.
 
         Parameters
         ----------
-        object_id : str
-            Object identifier (IAU name).
+        object_name : str
+            The object's name.
         fov : float, optional
             Search radius in arcseconds (default 5).
         output : str or Path, optional
@@ -1435,21 +1432,22 @@ class Campfire:
         from .imaging import shutters_to_ds9_region
 
         fov_str = format(fov, "g")
-        filename = f"{object_id}_fov{fov_str}_shutters.reg"
+        filename = f"{object_name}_fov{fov_str}_shutters.reg"
 
         self._require_live("cutouts and shutter maps")
         if output is not None:
             dest = Path(output)
         else:
             cutouts = resolve_data_dir() / "cutouts"
-            dest = _safe_cache_path(cutouts, filename, object_id)
+            dest = _safe_cache_path(cutouts, filename, object_name)
 
         if cache and dest.exists():
             return dest
 
-        shutter_data = self.get_shutters(object_id, fov=fov, cache=cache)
+        shutter_data = self.get_shutters(object_name, fov=fov, cache=cache)
         region_text = shutters_to_ds9_region(
-            shutter_data, target_object_id=object_id
+            shutter_data, object_name=object_name,
+            target_names=self._member_target_names(object_name),
         )
 
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1463,29 +1461,49 @@ class Campfire:
 
         return dest
 
+    def _member_target_names(self, object_name: str) -> List[str]:
+        """The names of the object's member targets (what a shutter names),
+        from the local catalog, else the API; empty when unknown."""
+        if self._local is not None:
+            raw = self._local.get_object(object_name)
+            if raw:
+                return list(raw.get("member_target_names") or [])
+        try:
+            objects, _ = self._api.query_objects(search=object_name, limit=1)
+        except Exception:  # noqa: BLE001 - the highlight is a courtesy
+            return []
+        for raw in objects:
+            if raw.get("object_name") == object_name:
+                return [m.get("target_name") for m in raw.get("member_targets") or [] if m.get("target_name")]
+        return []
+
     def plot_cutout(
         self,
-        object_id: str,
+        object_name: str,
         fov: float = 5.0,
         size: Optional[int] = None,
         shutters: Union[bool, str] = True,
         ax=None,
         **kwargs,
     ):
-        """Plot a cutout image with optional vector shutter overlay."""
+        """Plot a cutout image of an object (by its name) with optional
+        vector shutter overlay; the shutters of its member targets are
+        highlighted (``shutters="target"`` draws only those)."""
         from .imaging import plot_cutout
 
-        path = self.get_cutout(object_id, size=size, fov=fov)
+        path = self.get_cutout(object_name, size=size, fov=fov)
 
         shutter_data = None
+        targets = None
         if shutters and shutters is not False:
-            result = self.get_shutters(object_id, fov=fov)
+            result = self.get_shutters(object_name, fov=fov)
+            targets = set(self._member_target_names(object_name))
             if shutters == "target":
                 result = {
                     **result,
                     "shutters": [
                         s for s in result["shutters"]
-                        if s.get("object_id") == object_id
+                        if s.get("target_name") in targets
                     ],
                 }
             shutter_data = result
@@ -1493,7 +1511,7 @@ class Campfire:
         return plot_cutout(
             path,
             shutters=shutter_data,
-            object_id=object_id,
+            target_names=targets,
             fov=fov,
             ax=ax,
             **kwargs,

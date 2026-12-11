@@ -1,0 +1,23 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"match_id","datatype":"int64","description":"Match number: the key of this table."}
+# - {"name":"object_id","datatype":"int64","description":"Numeric identifier of the matched object (objects.object_id)."}
+# - {"name":"programs","datatype":"string","description":"CAMPFIRE programs with a spectrum of the object in this catalog."}
+# - {"name":"field","datatype":"string","description":"Field of the catalog."}
+# - {"name":"catalog_name","datatype":"string","description":"Name and version of the photometric catalog."}
+# - {"name":"catalog_id","datatype":"string","description":"Source identifier in that catalog."}
+# - {"name":"ra","unit":"deg","datatype":"float64","description":"Right ascension of the catalog source (ICRS)."}
+# - {"name":"dec","unit":"deg","datatype":"float64","description":"Declination of the catalog source (ICRS)."}
+# - {"name":"match_distance_arcsec","unit":"arcsec","datatype":"float64","description":"Separation between the object and the catalog source."}
+# - {"name":"photo_z","datatype":"float64","description":"Photometric redshift from the catalog."}
+# - {"name":"photo_z_err_lo","datatype":"float64","description":"Lower uncertainty of photo_z."}
+# - {"name":"photo_z_err_hi","datatype":"float64","description":"Upper uncertainty of photo_z."}
+# - {"name":"has_pz","datatype":"bool","description":"Whether the catalog provides a redshift probability distribution for the source."}
+# meta: {"release":"nirspec-v0.1","table":"catalog_matches","data_model":"spectroscopy/1"}
+# schema: astropy-2.0
+match_id,object_id,programs,field,catalog_name,catalog_id,ra,dec,match_distance_arcsec,photo_z,photo_z_err_lo,photo_z_err_hi,has_pz
+48680,4,castellano3073,a2744,UNICORN A2744 v0.91,10271,3.4991594,-30.3486842,0.0232,,,,False
+131857,48,ceers,egs,UNICORN EGS v0.98,137787,214.732525,52.75809,0.019,9.65999984741211,9.52000045776367,9.9399995803833,True
+136818,74,go_1871,goods-n,UNICORN GOODS-N v0.95,17066,189.1957074,62.282424,0.042,7.07999992370605,7.05999994277954,7.32000017166138,True
