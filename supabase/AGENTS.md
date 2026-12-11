@@ -164,7 +164,11 @@ program is public or the viewer holds access to it. When adding or changing tabl
 - **A new program-gated catalog table** gets the same shape as `spectra`: a
   trigger-maintained `is_public` column and a read policy of the form
   `(NOT is_link_account() AND is_public) OR <scope array>`. Then extend
-  `check_is_public_scoping.sql`.
+  `check_is_public_scoping.sql`. A table whose rows belong to one row of a
+  gated table (`line_fits` and `lines` to a spectrum, `pointings` to an
+  observation) instead reads through its parent: `EXISTS (SELECT 1 FROM
+  <parent> WHERE <key>)`, which runs under the caller's own policy on the
+  parent. Add it to `check_access_matrix.sql`.
 - **A new catalog table readable by the public SQL login** (`campfire_reader`)
   needs a grant in `tables.sql`, a `reader_select_*` policy in `policies.sql`
   that uses column predicates only (the role has no JWT, so no helper
