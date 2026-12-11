@@ -60,7 +60,7 @@ const CACHE = { 'Cache-Control': 'private, max-age=60', Vary: 'Cookie' };
  * GET /api/objects/lines?spectra=<id>,<id>,...
  *
  * The emission-line fits of an object's member spectra (line_fits
- * rows keyed by spectra.id, with the staleness flags of
+ * rows keyed by spectra.spectrum_id, with the staleness flags of
  * line_fits_status), for the object page's "Emission lines"
  * section. Queried under the caller's RLS: a fit is visible iff its spectrum
  * is, so an id the viewer may not read simply does not come back. A GET
@@ -86,7 +86,8 @@ export async function GET(request: NextRequest) {
     const [fitsRes, linesRes, statusRes] = await Promise.all([
       principal.supabase
         .from('line_fits')
-        .select('spectrum_id, target_id, grating, z_used, z_source, z_quality, z_fit, dv, sigma_v, kin_source, n_lines, n_detected, n_broad, fit_version, cfpipe_version, fitted_at')
+        // the fit's target is its spectrum's (line_fits keeps no copy)
+        .select('spectrum_id, spectra(target_name), grating, z_used, z_source, z_quality, z_fit, dv, sigma_v, kin_source, n_lines, n_detected, n_broad, fit_version, cfpipe_version, fitted_at')
         .in('spectrum_id', ids),
       principal.supabase
         .from('lines')
@@ -152,7 +153,7 @@ export async function GET(request: NextRequest) {
       const st = stale.get(row.spectrum_id as number);
       return {
         spectrum_id: row.spectrum_id as number,
-        target_id: row.target_id as string,
+        target_name: row.spectra?.target_name as string,
         grating: row.grating as string,
         z_used: row.z_used as number,
         z_source: row.z_source as 'inspected' | 'auto',

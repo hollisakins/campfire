@@ -86,10 +86,10 @@ export default function ProgramDetailContent({ programSlug }: { programSlug: str
     );
   }
 
-  const editorialContent = programContent[program.slug];
+  const editorialContent = programContent[program.program_slug];
   const firstPid = program.jwst_pids?.[0];
 
-  const programLabel = program.program_name || program.slug;
+  const programLabel = program.program_name || program.program_slug;
 
   return (
     <div>
@@ -111,7 +111,7 @@ export default function ProgramDetailContent({ programSlug }: { programSlug: str
             <Telescope className="w-8 h-8 text-primary flex-shrink-0" />
             <div>
               <h1 className="text-2xl font-bold text-text-primary">
-                {program.program_name || program.slug}
+                {program.program_name || program.program_slug}
               </h1>
               <p className="text-sm text-text-secondary">
                 {program.jwst_pids && program.jwst_pids.length > 0 && (
@@ -204,7 +204,7 @@ export default function ProgramDetailContent({ programSlug }: { programSlug: str
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Link
-                          href={`/nirspec?programs=${program.slug}&observations=${obs.observation}`}
+                          href={`/nirspec?programs=${program.program_slug}&observations=${obs.observation}`}
                           className="text-primary hover:text-primary-hover transition-colors"
                           title="View spectra"
                         >
@@ -223,7 +223,7 @@ export default function ProgramDetailContent({ programSlug }: { programSlug: str
       {/* View All Link */}
       <div className="text-center">
         <Link
-          href={`/nirspec?programs=${program.slug}`}
+          href={`/nirspec?programs=${program.program_slug}`}
           className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
         >
           View all spectra from this program

@@ -18,9 +18,9 @@ const EMPTY: AdjacentObjectsResponse = { prev: null, next: null, currentIndex: 0
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 /**
- * GET /api/objects/adjacent?id=<object_id>&<list filter + sort params>
+ * GET /api/objects/adjacent?id=<object_name>&<list filter + sort params>
  *
- * Prev/next object ids and position for the object page's navigation arrows.
+ * Prev/next object names and position for the object page's navigation arrows.
  * The filter and sort parameters are the list page's own URL parameters
  * (lib/utils/url-params.ts) — the object page forwards them verbatim — so
  * the arrows walk exactly the sequence the table showed. The client consults
@@ -37,8 +37,8 @@ export async function GET(request: NextRequest) {
   if (!principal) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
   const sp = request.nextUrl.searchParams;
-  const objectId = sp.get('id');
-  if (!objectId) return Response.json({ error: 'Missing id' }, { status: 400 });
+  const objectName = sp.get('id');
+  if (!objectName) return Response.json({ error: 'Missing id' }, { status: 400 });
 
   const slugs = principal.access.accessibleSlugs;
   if (slugs.length === 0) return Response.json(EMPTY, { headers: NO_STORE });
@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
     const selection = await resolveSelection(principal.supabase, 'objects', filters, slugs, principal.user.id);
     if (selection.error) return Response.json({ error: selection.error }, { status: 400 });
     const { data, error } = await principal.supabase.rpc('get_adjacent_objects', {
-      p_current_object_id: objectId,
+      p_current_object_name: objectName,
       ...selection.params,
       ...sortParams(filters, 'objects', sortColumn),
       p_sort_column: sortColumn,
@@ -64,8 +64,8 @@ export async function GET(request: NextRequest) {
     const row = data?.[0];
     const body: AdjacentObjectsResponse = row
       ? {
-          prev: row.prev_object_id || null,
-          next: row.next_object_id || null,
+          prev: row.prev_object_name || null,
+          next: row.next_object_name || null,
           currentIndex: Number(row.current_index) || 0,
           total: Number(row.total_count) || 0,
         }

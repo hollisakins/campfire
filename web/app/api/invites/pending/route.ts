@@ -39,12 +39,12 @@ export async function GET() {
     }
 
     // Fetch program names for the invited programs
-    let programs: { slug: string; program_name: string | null }[] = [];
+    let programs: { program_slug: string; program_name: string | null }[] = [];
     if (invite.program_slugs && invite.program_slugs.length > 0) {
       const { data: programData } = await serviceClient
         .from('programs')
-        .select('slug, program_name')
-        .in('slug', invite.program_slugs);
+        .select('program_slug, program_name')
+        .in('program_slug', invite.program_slugs);
 
       programs = programData || [];
     }

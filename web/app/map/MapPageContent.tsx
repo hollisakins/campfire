@@ -91,7 +91,7 @@ export function MapPageContent({
 
   const markerFilter = useMemo(() => {
     if (!filteredIdSet) return undefined;
-    return (marker: MapObjectMarker) => filteredIdSet.has(marker.object_id);
+    return (marker: MapObjectMarker) => filteredIdSet.has(marker.object_name);
   }, [filteredIdSet]);
 
   // Handle filter changes

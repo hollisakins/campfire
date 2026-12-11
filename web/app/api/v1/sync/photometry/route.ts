@@ -17,7 +17,7 @@ import { resolveSnapshotExtras } from '@/lib/server/sync-snapshot';
  * Query parameters:
  * - updated_since: ISO 8601 timestamp (only return records updated after this)
  * - limit: page size (default 1000)
- * - after: keyset cursor — integer id of the previous page's last row (#103).
+ * - after: keyset cursor — match_id of the previous page's last row (#103).
  *          O(log N + limit) per page. The only pagination since T2-F (#511):
  *          a non-zero `offset` is refused with 400 and an upgrade message.
  * - include_counts: 'false' to skip total_count (default true)

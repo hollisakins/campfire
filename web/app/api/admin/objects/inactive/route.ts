@@ -11,7 +11,8 @@ import { createServiceClient } from '@/lib/supabase/server';
  * - GET:    list inactive objects (paginated). Also returns a count so the
  *           admin UI can badge "N inactive objects".
  * - PATCH:  reactivate a specific object: { id: number, action: 'reactivate' }
- *           or permanently delete: { id: number, action: 'delete' }.
+ *           or permanently delete: { id: number, action: 'delete' }
+ *           (`id` is the object's key, objects.object_id).
  *
  * Admin-only; uses the service role client to bypass RLS.
  */
@@ -44,12 +45,12 @@ export async function GET(request: NextRequest) {
   ] = await Promise.all([
     service
       .from('objects')
-      .select('id', { count: 'exact', head: true })
+      .select('object_id', { count: 'exact', head: true })
       .eq('is_active', false),
     service
       .from('objects')
       .select(
-        'id, object_id, field, ra, dec, programs, gratings, redshift, redshift_quality, last_inspected_at, last_data_change_at, staleness_reason, needs_review, updated_at'
+        'object_id, object_name, field, ra, dec, programs, gratings, redshift, redshift_quality, last_inspected_at, last_data_change_at, needs_review, updated_at'
       )
       .eq('is_active', false)
       .order('updated_at', { ascending: false })
@@ -106,7 +107,7 @@ export async function PATCH(request: NextRequest) {
     const { data: updated, error } = await service
       .from('objects')
       .update({ is_active: true, updated_at: new Date().toISOString() })
-      .eq('id', objectId)
+      .eq('object_id', objectId)
       .select()
       .single();
     if (error) {
@@ -121,7 +122,7 @@ export async function PATCH(request: NextRequest) {
   // action === 'delete': hard delete. Cascades via FKs — comments, list
   // memberships, and photometry are lost. Admin should double-check via
   // the activity feed before calling this.
-  const { error } = await service.from('objects').delete().eq('id', objectId);
+  const { error } = await service.from('objects').delete().eq('object_id', objectId);
   if (error) {
     return NextResponse.json(
       { error: 'Failed to delete', details: error.message },

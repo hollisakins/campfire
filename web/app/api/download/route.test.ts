@@ -5,9 +5,9 @@ import { NextRequest } from 'next/server';
 
 vi.mock('server-only', () => ({}));
 
-const rows: Record<string, { id: number; target_id: string; fits_path: string }> = {
-  'spectra/obs/t1_prism_spec.fits': { id: 1, target_id: 't1', fits_path: 'spectra/obs/t1_prism_spec.fits' },
-  'spectra/obs/t2_prism_spec.fits': { id: 2, target_id: 't2', fits_path: 'spectra/obs/t2_prism_spec.fits' },
+const rows: Record<string, { spectrum_id: number; target_name: string; fits_path: string }> = {
+  'spectra/obs/t1_prism_spec.fits': { spectrum_id: 1, target_name: 't1', fits_path: 'spectra/obs/t1_prism_spec.fits' },
+  'spectra/obs/t2_prism_spec.fits': { spectrum_id: 2, target_name: 't2', fits_path: 'spectra/obs/t2_prism_spec.fits' },
 };
 const supabase = {
   from: (table: string) => {

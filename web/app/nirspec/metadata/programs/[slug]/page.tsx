@@ -149,11 +149,11 @@ export default function ProgramDetailPage() {
     );
   }
 
-  const editorialContent = programContent[program.slug];
+  const editorialContent = programContent[program.program_slug];
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-5xl">
-      {breadcrumbs(program.program_name || program.slug)}
+      {breadcrumbs(program.program_name || program.program_slug)}
 
       {/* Header */}
       <div className="mb-8">
@@ -162,7 +162,7 @@ export default function ProgramDetailPage() {
             <Telescope className="w-8 h-8 text-primary flex-shrink-0" />
             <div>
               <h1 className="text-2xl font-bold text-text-primary">
-                {program.program_name || program.slug}
+                {program.program_name || program.program_slug}
               </h1>
               <p className="text-sm text-text-secondary">
                 {program.jwst_pids && program.jwst_pids.length > 0 && (
@@ -307,7 +307,7 @@ export default function ProgramDetailPage() {
                           </td>
                           <td className="px-4 py-3 text-right">
                             <Link
-                              href={links.list(`programs=${program.slug}&observations=${obs.observation}`)}
+                              href={links.list(`programs=${program.program_slug}&observations=${obs.observation}`)}
                               className="text-primary hover:text-primary-hover transition-colors"
                               title="View spectra"
                             >
@@ -340,7 +340,7 @@ export default function ProgramDetailPage() {
       {/* View All Link */}
       <div className="text-center">
         <Link
-          href={links.list(`programs=${program.slug}`)}
+          href={links.list(`programs=${program.program_slug}`)}
           className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-lg hover:bg-primary-hover transition-colors"
         >
           View all spectra from this program

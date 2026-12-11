@@ -19,6 +19,7 @@ import { generateDownloadUrls } from '@/lib/r2';
 import { hmacBase64Url } from '@/lib/server/worker-token';
 import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
+import { spectrumFromDb, type WithSpectrumId } from '@/lib/row-keys';
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 
 // The exposure-map FITS of every imaging instrument (`<instrument>_expmap`).
@@ -72,7 +73,7 @@ function measurementSortValue(row: { line_columns: MeasurementColumns<'snr' | 'f
 }
 
 interface ObjectsCsvRow {
-  object_id: string;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
@@ -89,7 +90,7 @@ interface ObjectsCsvRow {
   band_snr: number | null;     // S/N in the filtered band; null without a band filter
   line_columns: MeasurementColumns<'snr' | 'flux'> | null;  // the shown lines (phase 3c)
   band_columns: MeasurementColumns<'mag' | 'snr'> | null;   // the shown bands
-  member_target_ids: string;   // semicolon-separated
+  member_target_names: string; // semicolon-separated
   distance: number | null;
   lists: string | null;        // semicolon-separated list slugs
   has_photometry: boolean;
@@ -100,9 +101,9 @@ interface ObjectsCsvRow {
 }
 
 interface SpectraCsvRow {
-  id: number;                  // spectra PK — keyset cursor, not a CSV column
-  spectrum_id: string | null;
-  target_id: string;
+  spectrum_key_tmp: number;    // spectra.spectrum_id — keyset cursor, not a CSV column
+  spectrum_name: string | null;
+  target_name: string;
   grating: string;
   filter: string | null;       // the NIRSpec filter (#683)
   field: string;
@@ -140,7 +141,7 @@ interface SpectraCsvRow {
  */
 export async function generateCSV(
   filters: FilterOptions,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
   viewMode: ViewMode = 'objects'
 ): Promise<{ csv: string | null; error: string | null }> {
@@ -174,7 +175,7 @@ export async function generateCSV(
       // Objects mode: one row per sky-object (cross-program grouped position)
       const { data: rows, error: rpcError } = await paginateRpcKeyset<ObjectsCsvRow>(
         supabase, 'get_csv_export_objects', { ...selection.params, ...displayParams(filters, root), p_object_ids: selection.ids },
-        { cursorParam: 'p_after_object_id', getCursor: r => r.object_id, maxRows: CSV_EXPORT_ROW_LIMIT },
+        { cursorParam: 'p_after_object_name', getCursor: r => r.object_name, maxRows: CSV_EXPORT_ROW_LIMIT },
       );
 
       if (rpcError) {
@@ -184,19 +185,19 @@ export async function generateCSV(
 
       sortCsvRows(
         rows,
-        includeDistance ? OBJECTS_CSV_SORT.distance : (OBJECTS_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? OBJECTS_CSV_SORT.object_id),
+        includeDistance ? OBJECTS_CSV_SORT.distance : (OBJECTS_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? OBJECTS_CSV_SORT.object_name),
         includeDistance ? 'asc' : sortDirection,
-        [r => r.object_id],
+        [r => r.object_name],
       );
       // the columns the table shows: every shown line and band (phase 3c)
       const csv = objectsRowsToCsv(rows, includeDistance, activeLinesOf(filters), activeBandsOf(filters));
 
-      const objectIds = rows.map(r => r.object_id);
+      const objectNames = rows.map(r => r.object_name);
       trackDownload({
         userId: user.id,
         downloadType: 'csv',
-        targetIds: objectIds,
-        targetCount: objectIds.length,
+        targetIds: objectNames,
+        targetCount: objectNames.length,
         fileCount: 1,
         filterSnapshot: filters as unknown as Record<string, unknown>,
       });
@@ -204,11 +205,12 @@ export async function generateCSV(
       return { csv, error: null };
     }
 
-    // Spectra mode: one row per spectrum (target_id, grating, filter).
-    const { data: rows, error: rpcError } = await paginateRpcKeyset<SpectraCsvRow>(
+    // Spectra mode: one row per spectrum (target_name, grating, filter).
+    const { data: dbRows, error: rpcError } = await paginateRpcKeyset<WithSpectrumId<SpectraCsvRow>>(
       supabase, 'get_csv_export_spectra', { ...selection.params, ...displayParams(filters, root), p_spectrum_ids: selection.ids },
-      { cursorParam: 'p_after_id', getCursor: r => r.id, maxRows: CSV_EXPORT_ROW_LIMIT },
+      { cursorParam: 'p_after_id', getCursor: r => r.spectrum_id, maxRows: CSV_EXPORT_ROW_LIMIT },
     );
+    const rows: SpectraCsvRow[] = dbRows.map(r => spectrumFromDb(r));
 
     if (rpcError) {
       console.error('Error fetching spectra CSV data:', rpcError);
@@ -217,18 +219,18 @@ export async function generateCSV(
 
     sortCsvRows(
       rows,
-      includeDistance ? SPECTRA_CSV_SORT.distance : (SPECTRA_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? SPECTRA_CSV_SORT.spectrum_id),
+      includeDistance ? SPECTRA_CSV_SORT.distance : (SPECTRA_CSV_SORT[sortColumn] ?? measurementSortValue(rows[0] ?? { line_columns: null, band_columns: null }, sortColumn) ?? SPECTRA_CSV_SORT.spectrum_name),
       includeDistance ? 'asc' : sortDirection,
-      [r => r.target_id, r => r.grating, r => r.filter ?? ''],
+      [r => r.target_name, r => r.grating, r => r.filter ?? ''],
     );
     const csv = spectraRowsToCsv(rows, includeDistance, activeLinesOf(filters), activeBandsOf(filters));
 
-    const targetIds = [...new Set(rows.map(r => r.target_id))];
+    const targetNames = [...new Set(rows.map(r => r.target_name))];
     trackDownload({
       userId: user.id,
       downloadType: 'csv',
-      targetIds,
-      targetCount: targetIds.length,
+      targetIds: targetNames,
+      targetCount: targetNames.length,
       fileCount: 1,
       filterSnapshot: filters as unknown as Record<string, unknown>,
     });
@@ -252,7 +254,7 @@ type CsvSortValue = string | number | null | undefined;
 // Sortable columns per mode, keyed by SortColumn. Doubles as the whitelist the
 // old SQL ORDER BY enforced: an unknown column falls back to the mode default.
 const OBJECTS_CSV_SORT: Partial<Record<SortColumn, (r: ObjectsCsvRow) => CsvSortValue>> = {
-  object_id: r => r.object_id,
+  object_name: r => r.object_name,
   field: r => r.field,
   ra: r => r.ra,
   dec: r => r.dec,
@@ -270,8 +272,8 @@ const OBJECTS_CSV_SORT: Partial<Record<SortColumn, (r: ObjectsCsvRow) => CsvSort
 };
 
 const SPECTRA_CSV_SORT: Partial<Record<SortColumn, (r: SpectraCsvRow) => CsvSortValue>> = {
-  spectrum_id: r => r.spectrum_id,
-  target_id: r => r.target_id,
+  spectrum_name: r => r.spectrum_name,
+  target_name: r => r.target_name,
   field: r => r.field,
   observation: r => r.observation,
   program_slug: r => r.program_slug,
@@ -333,7 +335,7 @@ function spectraRowsToCsv(rows: SpectraCsvRow[], includeDistance: boolean, shown
   // the objects CSV. The per-spectrum auto-fit redshift is surfaced as
   // redshift_auto.
   const columns = [
-    'target_id',
+    'target_name',
     'grating',
     'filter',
     'field',
@@ -361,7 +363,7 @@ function spectraRowsToCsv(rows: SpectraCsvRow[], includeDistance: boolean, shown
 
   for (const row of rows) {
     const values: (string | number)[] = [
-      escapeCsvValue(row.target_id),
+      escapeCsvValue(row.target_name),
       escapeCsvValue(row.grating),
       escapeCsvValue(row.filter),
       escapeCsvValue(row.field),
@@ -427,7 +429,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
   const sortedBands = collectSortedBands(rows);
 
   const columns = [
-    'object_id',
+    'object_name',
     'field',
     'ra',
     'dec',
@@ -446,7 +448,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
     ...shownLines.flatMap((l) => [escapeCsvValue(`snr_${l}`), escapeCsvValue(`flux_${l}`)]),
     ...shownBands.flatMap((b) => [escapeCsvValue(`mag_${b}`), escapeCsvValue(`snr_${b}`)]),
     'max_exposure_time',
-    'member_target_ids',
+    'member_target_names',
     'tags',
     'has_photometry',
     'photo_z',
@@ -463,7 +465,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
 
   for (const row of rows) {
     const values: (string | number)[] = [
-      escapeCsvValue(row.object_id),
+      escapeCsvValue(row.object_name),
       escapeCsvValue(row.field),
       row.ra.toFixed(8),
       row.dec.toFixed(8),
@@ -483,7 +485,7 @@ function objectsRowsToCsv(rows: ObjectsCsvRow[], includeDistance: boolean, shown
       row.max_snr != null ? row.max_snr.toFixed(2) : '',
       ...measurementCells(row, shownLines, shownBands),
       row.max_exposure_time != null ? row.max_exposure_time.toFixed(0) : '',
-      escapeCsvValue(row.member_target_ids || ''),
+      escapeCsvValue(row.member_target_names || ''),
       escapeCsvValue(row.lists || ''),
       row.has_photometry ? 1 : 0,
       row.photo_z != null ? row.photo_z.toFixed(6) : '',
@@ -561,7 +563,7 @@ export async function generateCsvFilename(viewMode: string = 'objects'): Promise
  */
 export async function generateFitsDownloadUrl(
   filters: FilterOptions,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
   viewMode: ViewMode = 'objects'
 ): Promise<{
@@ -578,7 +580,7 @@ export async function generateFitsDownloadUrl(
     const { user, supabase } = await getRequestIdentity();
 
     let keys: string[];
-    let downloadTargetIds: string[];
+    let downloadTargetNames: string[];
 
     if (viewMode === 'objects') {
       // Objects view: resolve the matching objects with the SAME RPC the table
@@ -606,19 +608,19 @@ export async function generateFitsDownloadUrl(
       // Member targets are already scoped to the caller's accessible programs
       // by the objects RPC; re-reading spectra below runs under the caller's
       // RLS session, so nothing outside their access is ever presigned.
-      const memberTargetIds = [...new Set(
-        result.spectra.flatMap(obj => (obj.member_targets ?? []).map(m => m.target_id))
+      const memberTargetNames = [...new Set(
+        result.spectra.flatMap(obj => (obj.member_targets ?? []).map(m => m.target_name))
       )];
 
       // Chunked so the `.in()` list never overflows the PostgREST request URL.
-      const rows: { fits_path: string; target_id: string }[] = [];
+      const rows: { fits_path: string; target_name: string }[] = [];
       const TARGET_CHUNK = 100;
-      for (let i = 0; i < memberTargetIds.length; i += TARGET_CHUNK) {
+      for (let i = 0; i < memberTargetNames.length; i += TARGET_CHUNK) {
         const { data, error: queryError } = await supabase
           .from('spectra')
-          .select('fits_path, target_id')
+          .select('fits_path, target_name')
           .eq('deploy_status', 'published')
-          .in('target_id', memberTargetIds.slice(i, i + TARGET_CHUNK));
+          .in('target_name', memberTargetNames.slice(i, i + TARGET_CHUNK));
         if (queryError) {
           console.error('Error authorizing FITS download:', queryError);
           return { files: null, zipFilename: null, error: 'Failed to authorize download' };
@@ -628,10 +630,10 @@ export async function generateFitsDownloadUrl(
 
       // Deterministic archive order: group files by target.
       rows.sort((a, b) =>
-        a.target_id.localeCompare(b.target_id) || a.fits_path.localeCompare(b.fits_path)
+        a.target_name.localeCompare(b.target_name) || a.fits_path.localeCompare(b.fits_path)
       );
       keys = [...new Set(rows.map(r => r.fits_path))];
-      downloadTargetIds = [...new Set(rows.map(r => r.target_id))];
+      downloadTargetNames = [...new Set(rows.map(r => r.target_name))];
 
       // The UI gate counts objects, but objects fan out to several spectra, so
       // the file total can exceed the limit while the gate stays enabled.
@@ -651,7 +653,7 @@ export async function generateFitsDownloadUrl(
         filters,
         1, // page
         FITS_DOWNLOAD_FILE_LIMIT, // pageSize
-        sortColumn === 'object_id' ? 'target_id' : sortColumn,
+        sortColumn === 'object_name' ? 'target_name' : sortColumn,
         sortDirection,
         'spectra'
       );
@@ -672,7 +674,7 @@ export async function generateFitsDownloadUrl(
       }
 
       keys = result.spectra.flatMap(obj => obj.spectra.map(spec => spec.fits_path));
-      downloadTargetIds = [...new Set(result.spectra.map(s => s.target_id))];
+      downloadTargetNames = [...new Set(result.spectra.map(s => s.target_name))];
     }
 
     if (keys.length === 0) {
@@ -702,8 +704,8 @@ export async function generateFitsDownloadUrl(
       trackDownload({
         userId: user.id,
         downloadType: 'fits_zip',
-        targetIds: downloadTargetIds,
-        targetCount: downloadTargetIds.length,
+        targetIds: downloadTargetNames,
+        targetCount: downloadTargetNames.length,
         fileCount: files.length,
         filterSnapshot: filters as unknown as Record<string, unknown>,
       });
@@ -730,7 +732,7 @@ export async function generateFitsDownloadUrl(
  */
 export async function generateObjectFitsDownloadUrls(
   fitsPaths: string[],
-  targetId: string,
+  objectName: string,
 ): Promise<{
   files: DownloadFile[] | null;
   zipFilename: string | null;
@@ -763,18 +765,18 @@ export async function generateObjectFitsDownloadUrls(
 
     // Re-derive the authorized key set under the caller's RLS session. Never
     // presign a client-supplied path the DB won't return for this user. Pull
-    // target_id too so download tracking records the real member targets (a
-    // merged object spans several) rather than the display object id.
+    // target_name too so download tracking records the real member targets (a
+    // merged object spans several) rather than the object's name.
     // Chunked so the `.in()` list never overflows the PostgREST request URL
     // (500 paths in one query is ~32 KB of URL).
-    const rows: { fits_path: string; target_id: string }[] = [];
+    const rows: { fits_path: string; target_name: string }[] = [];
     const { keys: authorized, error: queryError } = await authorizeKeysInChunks(
       fitsPaths,
       'fits_path',
       async (chunk) => {
         const res = await supabase
           .from('spectra')
-          .select('fits_path, target_id')
+          .select('fits_path, target_name')
           .in('fits_path', chunk);
         if (res.data) rows.push(...res.data);
         return res;
@@ -804,16 +806,16 @@ export async function generateObjectFitsDownloadUrls(
       })
     );
 
-    const zipFilename = `${targetId}_spectra.zip`;
+    const zipFilename = `${objectName}_spectra.zip`;
 
     // Track object-detail bulk download (fire-and-forget). Log the actual member
-    // target ids of the downloaded spectra — a merged object fans out to several.
-    const targetIds = [...new Set(rows.map((r) => r.target_id).filter(Boolean))];
+    // target names of the downloaded spectra — a merged object fans out to several.
+    const targetNames = [...new Set(rows.map((r) => r.target_name).filter(Boolean))];
     trackDownload({
       userId: user.id,
       downloadType: 'fits_object',
-      targetIds: targetIds.length > 0 ? targetIds : [targetId],
-      targetCount: targetIds.length || 1,
+      targetIds: targetNames.length > 0 ? targetNames : [objectName],
+      targetCount: targetNames.length || 1,
       fileCount: files.length,
     });
 

@@ -98,7 +98,7 @@ const getPlotlyColorscale = (name: Colorscale2D): PlotlyColorscale => {
 interface SpectrumPlotProps {
   fitsPath: string;
   grating: string;
-  /** The `spectra.id` of the plotted spectrum. Lets the "Lines" overlay ask
+  /** The spectrum's integer key (`spectra.spectrum_id`). Lets the "Lines" overlay ask
    *  the fit's status (`/api/objects/lines`: stale against the live
    *  inspection state or not) so an obsolete model is drawn as such. Without
    *  it the overlay still draws, unlabelled. */

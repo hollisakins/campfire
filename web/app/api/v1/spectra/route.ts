@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
     // trigger keeps in step with targets.
     let spectrumQuery = supabase
       .from('spectra')
-      .select('id, target_id, program_slug')
+      .select('spectrum_id, target_name, program_slug')
       .eq('fits_path', fitsPath);
     if (!isAdmin) {
       spectrumQuery = spectrumQuery.eq('deploy_status', 'published');

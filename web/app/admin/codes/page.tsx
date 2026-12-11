@@ -338,7 +338,7 @@ export default function AdminCodesPage() {
             {!formData.grants_all_programs && (
               <div>
                 <MultiSelect
-                  options={allPrograms.map(p => ({ id: p.slug, name: p.program_name || p.slug }))}
+                  options={allPrograms.map(p => ({ id: p.program_slug, name: p.program_name || p.program_slug }))}
                   selected={selectedPrograms}
                   onChange={setSelectedPrograms}
                   label="Select Programs"

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useMemo } from 'react';
 import L from 'leaflet';
 import { useMap } from 'react-leaflet';
-import type { SlitRegion, Shutter } from '@/lib/actions/map';
+import type { Shutter } from '@/lib/actions/map';
 import type { WCSParams } from '@/lib/utils/wcs';
 import { skyToPixel } from '@/lib/utils/wcs';
 import { getObservationColor } from './observation-colors';
@@ -13,21 +13,21 @@ import { getObservationColor } from './observation-colors';
 // ============================================
 
 interface PreparedSlit {
-  slit: SlitRegion | Shutter;
+  slit: Shutter;
   latLng: L.LatLng;
   paRad: number;  // pre-computed rotation in radians
   color: string;
   isStuck?: boolean;
   shutterIdx: number;
-  groupKey: string;  // slitlet group: object_id|observation|PA
+  groupKey: string;  // slitlet group: target_name|observation|dither
 }
 
 export interface CanvasSlitLayerProps {
-  slits: (SlitRegion | Shutter)[];
+  slits: Shutter[];
   wcs: WCSParams;
   visible: boolean;
   highlightTargetId?: string;
-  slitFilter?: (slit: SlitRegion | Shutter) => boolean;
+  slitFilter?: (slit: Shutter) => boolean;
 }
 
 // ============================================
@@ -61,10 +61,9 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
   const prepared: PreparedSlit[] = useMemo(() => {
     const filtered = slitFilter ? slits.filter(slitFilter) : slits;
     return filtered.map(s => {
-      const { x, y } = skyToPixel(wcs, s.center_ra, s.center_dec);
-      const isShutter = 'shutter_state' in s;
-      const isStuck = isShutter && (s as Shutter).shutter_state === 'stuck_closed';
-      const ditherId = isShutter ? (s as Shutter).dither_id : 0;
+      const { x, y } = skyToPixel(wcs, s.ra, s.dec);
+      const isStuck = s.shutter_state === 'stuck_closed';
+      const ditherId = s.dither_id;
       return {
         slit: s,
         latLng: L.latLng(y, x),
@@ -72,7 +71,7 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
         color: isStuck ? '#ef4444' : getObservationColor(s.observation, observations),
         isStuck,
         shutterIdx: s.shutter_idx,
-        groupKey: `${s.object_id}|${s.observation}|${ditherId}`,
+        groupKey: `${s.target_name}|${s.observation}|${ditherId}`,
       };
     });
   }, [slits, wcs, observations, slitFilter]);
@@ -209,8 +208,8 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
 
         // Compute PA direction unit vector in layer-point space
         // by projecting a sky point offset 1" along PA from the reference
-        const refRa = ref.slit.center_ra;
-        const refDec = ref.slit.center_dec;
+        const refRa = ref.slit.ra;
+        const refDec = ref.slit.dec;
         const pa = ref.paRad;
         const dRa = Math.sin(pa) / Math.cos(refDec * Math.PI / 180) / 3600;
         const dDec = Math.cos(pa) / 3600;
@@ -233,7 +232,7 @@ export function CanvasSlitLayer(props: CanvasSlitLayerProps) {
 
           // Per-aperture dimensions: fixed slits carry their own size; MSA
           // shutters (and legacy rows without the columns) use the defaults.
-          const sh = item.slit as Shutter;
+          const sh = item.slit;
           drawItems.push({
             pt,
             paRad: item.paRad,

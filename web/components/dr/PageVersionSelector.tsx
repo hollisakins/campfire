@@ -91,7 +91,7 @@ function Selector() {
     enabled: !!user && !!program,
   });
   const liveSlugs = useMemo(
-    () => (livePrograms && !livePrograms.error ? new Set(livePrograms.programs.map((p) => p.slug)) : null),
+    () => (livePrograms && !livePrograms.error ? new Set(livePrograms.programs.map((p) => p.program_slug)) : null),
     [livePrograms],
   );
   const current = source.tag;

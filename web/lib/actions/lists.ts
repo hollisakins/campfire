@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { fetchMyShareRoles } from '@/lib/server/lists';
+import { objectFromDb } from '@/lib/row-keys';
 import type {
   ObjectList,
   ObjectListMember,
@@ -540,7 +541,7 @@ export async function getListBySlug(
   const offset = (page - 1) * pageSize;
   const { data: membersData, error: membersError } = await supabase
     .from('object_list_members')
-    .select('*, object:objects(id, object_id, field, ra, dec, redshift, redshift_quality)')
+    .select('*, object:objects(object_id, object_name, field, ra, dec, redshift, redshift_quality)')
     .eq('list_id', list.id)
     .order('added_at', { ascending: false })
     .range(offset, offset + pageSize - 1);
@@ -553,7 +554,7 @@ export async function getListBySlug(
   // from member targets + spectra, which RLS filters to accessible programs
   // (mirrors object_scoped_aggregates()). One extra query for the page.
   const memberObjectIds = (membersData ?? [])
-    .map(m => (m.object as { id: number } | null)?.id)
+    .map(m => m.object?.object_id)
     .filter((id): id is number => id != null);
 
   const scopedAgg = new Map<number, { n_spectra: number; max_snr: number | null }>();
@@ -576,9 +577,9 @@ export async function getListBySlug(
   }
 
   const members: ObjectListMemberWithObject[] = (membersData ?? []).map(m => {
-    const obj = m.object as { id: number } | null;
-    if (!obj) return { ...m, object: null } as ObjectListMemberWithObject;
-    const agg = scopedAgg.get(obj.id) ?? { n_spectra: 0, max_snr: null };
+    if (!m.object) return { ...m, object: null } as ObjectListMemberWithObject;
+    const obj = objectFromDb(m.object);
+    const agg = scopedAgg.get(obj.object_key_tmp) ?? { n_spectra: 0, max_snr: null };
     return { ...m, object: { ...obj, n_spectra: agg.n_spectra, max_snr: agg.max_snr } } as ObjectListMemberWithObject;
   });
 

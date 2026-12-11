@@ -1,11 +1,11 @@
 'use server';
 
-import { createServiceClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { loadObjectHeader, loadObjectPhotometryOf } from '@/lib/server/objects';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { paginateRpc } from '@/lib/supabase/paginate';
 import type { SpectrumTarget, Spectrum, ObjectDetail, PinnedObjectMetadata } from '@/lib/types';
+import { spectrumFromDb } from '@/lib/row-keys';
 import { filterNodes, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
 import { filterTree, resolveSelection, treeRejection } from '@/lib/server/catalog-query';
 import { displayParams, selectionParams, sortParams } from '@/lib/catalog-query/selection';
@@ -52,7 +52,7 @@ export async function getSpectra(
   filters?: Partial<FilterOptions>,
   page: number = 1,
   pageSize: number = 50,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
   viewMode: ViewMode = 'objects',
   options: {
@@ -154,8 +154,8 @@ export async function getSpectra(
       if (viewMode === 'objects') {
         // Objects mode: map object fields into SpectrumTarget shape
         return {
-          id: obj.id,
-          target_id: obj.object_id, // display object_id in the ID column
+          target_key_tmp: obj.object_id,
+          target_name: obj.object_name, // display the object name in the ID column
           field: obj.field,
           ra: obj.ra,
           dec: obj.dec,
@@ -185,24 +185,24 @@ export async function getSpectra(
           last_inspected_at: obj.last_inspected_at ?? null,
           last_inspected_by: obj.last_inspected_by ?? null,
           last_data_change_at: obj.last_data_change_at ?? null,
-          staleness_reason: obj.staleness_reason ?? null,
           needs_review: obj.needs_review ?? false,
           // Fields not applicable in objects mode
           program_slug: obj.programs?.[0] ?? '',
           program_name: undefined,
           observation: '',
           redshift_auto: obj.redshift_auto ?? null,
-          dq_flags: 0,
           updated_at: '',
         } as unknown as SpectrumTarget;
       }
 
-      const spectra: Spectrum[] = obj.spectra || [];
+      const spectra: Spectrum[] = (obj.spectra || []).map(
+        (sp: Omit<Spectrum, 'spectrum_key_tmp'> & { spectrum_id: number }) => spectrumFromDb(sp),
+      );
 
       return {
-        id: obj.id,
-        target_id: obj.target_id,
-        parent_object_id: obj.parent_object_id ?? undefined,
+        target_key_tmp: obj.target_id,
+        target_name: obj.target_name,
+        parent_object_name: obj.parent_object_name ?? undefined,
         program_slug: obj.program_slug,
         program_name: obj.program_name || null,
         field: obj.field,
@@ -213,7 +213,6 @@ export async function getSpectra(
         redshift_auto: obj.redshift_auto,
         redshift_inspected: obj.redshift_inspected,
         redshift_quality: obj.redshift_quality,
-        dq_flags: obj.dq_flags,
         last_inspected_at: obj.last_inspected_at,
         last_inspected_by: obj.last_inspected_by,
         created_at: obj.created_at,
@@ -260,168 +259,22 @@ export async function getSpectra(
 }
 
 /**
- * Fetch a single target by target_id.
- * Checks that user has access (public program or explicit access).
- */
-export async function getSpectrumById(targetId: string): Promise<{
-  spectrum: SpectrumTarget | null;
-  error?: string;
-  isAuthenticated: boolean;
-}> {
-  const { user, supabase } = await getRequestIdentity();
-
-  if (!user) {
-    return {
-      spectrum: null,
-      isAuthenticated: false,
-    };
-  }
-
-  try {
-    // Which programs can this user access? One RPC to the SQL authority
-    // (accessible_program_slugs) rather than a hand-rolled grants + public
-    // union: the union is wrong for link accounts (scoped program only, no
-    // is_public) and admins (every program). See web/lib/auth/access-context.ts.
-    const accessibleProgramSlugs = (await getAccessContext(user.id)).accessibleSlugs;
-
-    const { data, error } = await supabase
-      .from('targets')
-      .select(`
-        *,
-        programs:program_slug (program_name, pi_name, description, cycle),
-        spectra (id, spectrum_id, target_id, grating, fits_path, cfpipe_version, signal_to_noise, exposure_time, created_at, updated_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status),
-        parent_object:object_id (object_id)
-      `)
-      .eq('target_id', targetId)
-      .in('program_slug', accessibleProgramSlugs)
-      .single();
-
-    if (error) {
-      if (error.code === 'PGRST116') {
-        // No rows returned - either doesn't exist or no access
-        return {
-          spectrum: null,
-          error: 'Spectrum not found or access denied',
-          isAuthenticated: true,
-        };
-      }
-      console.error('Error fetching spectrum:', error);
-      return {
-        spectrum: null,
-        error: error.message,
-        isAuthenticated: true,
-      };
-    }
-
-    const spectra = (data.spectra || []) as Spectrum[];
-    const maxSnr = spectra.length > 0
-      ? Math.max(...spectra.map(s => s.signal_to_noise || 0))
-      : null;
-
-    const spectrumTarget = {
-      id: data.id,
-      target_id: data.target_id,
-      program_slug: data.program_slug,
-      program_name: data.programs?.program_name || null,
-      field: data.field,
-      observation: data.observation,
-      ra: data.ra,
-      dec: data.dec,
-      redshift: data.redshift,
-      redshift_auto: data.redshift_auto,
-      redshift_inspected: data.redshift_inspected,
-      redshift_quality: data.redshift_quality,
-      dq_flags: data.dq_flags,
-      last_inspected_at: data.last_inspected_at,
-      last_inspected_by: data.last_inspected_by,
-      created_at: data.created_at,
-      updated_at: data.updated_at,
-      spectra: spectra,
-      max_snr: maxSnr ?? undefined,
-      num_gratings: spectra.length,
-      parent_object_id: data.parent_object?.object_id ?? undefined,
-    } as SpectrumTarget;
-
-    return {
-      spectrum: spectrumTarget,
-      isAuthenticated: true,
-    };
-  } catch (err) {
-    console.error('Unexpected error fetching spectrum:', err);
-    return {
-      spectrum: null,
-      error: 'An unexpected error occurred',
-      isAuthenticated: true,
-    };
-  }
-}
-
-/**
- * Fetch minimal target metadata for Open Graph tags (no auth required).
- * Uses service role to bypass RLS since this is called by social media crawlers.
- * This is safe because it only returns basic info (target_id, redshift, program_name, field),
- * not the actual spectrum data or FITS files.
- */
-export async function getTargetMetadata(targetId: string): Promise<{
-  target_id: string;
-  redshift: number | null;
-  program_name: string | null;
-  field: string;
-} | null> {
-  try {
-    // Use service role client to bypass RLS for social media crawlers
-    const supabase = createServiceClient();
-
-    // Service-role read with no auth (serves OG/social metadata). Gate on
-    // has_published_spectrum so draft targets return null. No-op in B1.
-    const { data, error } = await supabase
-      .from('targets')
-      .select(`
-        target_id,
-        redshift,
-        field,
-        programs:program_slug (program_name)
-      `)
-      .eq('target_id', targetId)
-      .eq('has_published_spectrum', true)
-      .single();
-
-    if (error || !data) {
-      return null;
-    }
-
-    // Handle the programs relation - cast through unknown to handle Supabase type inference
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const programData = data.programs as any;
-
-    return {
-      target_id: data.target_id,
-      redshift: data.redshift,
-      program_name: programData?.program_name || null,
-      field: data.field,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Fetch a single object by object_id with full member targets, their spectra
+ * Fetch a single object by name with full member targets, their spectra
  * and the object's photometry, as one payload. The object page no longer
  * calls this: it renders from loadObjectHeader and streams photometry behind
  * a Suspense boundary (perf T2-E, #510; both in lib/server/objects.ts).
  * Inspection mode (useObjectNavigation, /inspect) still wants the joined
  * shape from a client-side call, which is what this action provides.
  */
-export async function getObjectById(objectId: string): Promise<{
+export async function getObjectById(objectName: string): Promise<{
   object: ObjectDetail | null;
   error?: string;
   isAuthenticated: boolean;
 }> {
   // Members and photometry in parallel behind one (memoized) row lookup.
   const [{ object, error, isAuthenticated }, photometry] = await Promise.all([
-    loadObjectHeader(objectId),
-    loadObjectPhotometryOf(objectId),
+    loadObjectHeader(objectName),
+    loadObjectPhotometryOf(objectName),
   ]);
   if (!object) return { object: null, error, isAuthenticated };
   return { object: { ...object, photometry }, isAuthenticated };
@@ -443,41 +296,45 @@ export async function getPinnedObjectsMetadata(
   }
 
   // Defensive cap — the UI limits pins to MAX_PINNED_OBJECTS, but the action
-  // shouldn't trust its input size.
+  // shouldn't trust its input size. A pin's `target_id` holds the object or
+  // target NAME: it is a key of the JSON saved in user_profiles.preferences,
+  // kept under its old spelling so saved pins still resolve.
   const bounded = pins.slice(0, 50);
-  const objectIds = bounded.filter(p => p.route === 'objects').map(p => p.target_id);
-  const targetIds = bounded.filter(p => p.route === 'targets').map(p => p.target_id);
+  const objectNames = bounded.filter(p => p.route === 'objects').map(p => p.target_id);
+  const targetNames = bounded.filter(p => p.route === 'targets').map(p => p.target_id);
 
   const metadata: Record<string, PinnedObjectMetadata> = {};
 
   try {
     const [objectsRes, targetsRes] = await Promise.all([
-      objectIds.length > 0
+      objectNames.length > 0
         ? supabase
             .from('objects')
-            .select('object_id, field, redshift, redshift_quality')
-            .in('object_id', objectIds)
-        : Promise.resolve({ data: [] as { object_id: string; field: string; redshift: number | null; redshift_quality: number }[], error: null }),
-      targetIds.length > 0
+            .select('object_name, field, redshift, redshift_quality')
+            .in('object_name', objectNames)
+        : Promise.resolve({ data: [] as { object_name: string; field: string; redshift: number | null; redshift_quality: number }[], error: null }),
+      // Targets carry no redshift of their own: inspection state lives on the
+      // parent object (none for a target pinned from a parent-less row).
+      targetNames.length > 0
         ? supabase
             .from('targets')
-            .select('target_id, field, redshift, redshift_quality')
-            .in('target_id', targetIds)
-        : Promise.resolve({ data: [] as { target_id: string; field: string; redshift: number | null; redshift_quality: number }[], error: null }),
+            .select('target_name, field, parent_object:object_id (redshift, redshift_quality)')
+            .in('target_name', targetNames)
+        : Promise.resolve({ data: [] as { target_name: string; field: string; parent_object: { redshift: number | null; redshift_quality: number } | null }[], error: null }),
     ]);
 
     for (const row of objectsRes.data || []) {
-      metadata[row.object_id] = {
+      metadata[row.object_name] = {
         field: row.field,
         redshift: row.redshift,
         redshift_quality: row.redshift_quality,
       };
     }
     for (const row of targetsRes.data || []) {
-      metadata[row.target_id] = {
+      metadata[row.target_name] = {
         field: row.field,
-        redshift: row.redshift,
-        redshift_quality: row.redshift_quality as number,
+        redshift: row.parent_object?.redshift ?? null,
+        redshift_quality: row.parent_object?.redshift_quality ?? 0,
       };
     }
 
@@ -488,9 +345,9 @@ export async function getPinnedObjectsMetadata(
 }
 
 /**
- * Fetch all matching object IDs (IAU names) for the inspection queue.
+ * Fetch the names (IAU) of all matching objects for the inspection queue.
  * Returns a stable snapshot ordered by the requested sort column (defaulting
- * to object_id ascending) so inspection mode steps through targets in the
+ * to object_name ascending) so inspection mode steps through targets in the
  * same order as the table view it was launched from.
  * If the filter state says nothing about the redshift quality, implicitly
  * filters to quality=0 (uninspected).
@@ -500,7 +357,7 @@ export async function getPinnedObjectsMetadata(
  */
 export async function getInspectionQueueIds(
   filters?: Partial<FilterOptions>,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
 ): Promise<{ ids: string[]; error?: string }> {
   const { user, supabase } = await getRequestIdentity();
@@ -530,7 +387,7 @@ export async function getInspectionQueueIds(
     const selection = await resolveSelection(supabase, 'objects', filters, accessibleProgramSlugs, user.id);
     if (selection.error) return { ids: [], error: selection.error };
 
-    const { data: allRows, error: rpcError } = await paginateRpc<{ object_id: string }>(
+    const { data: allRows, error: rpcError } = await paginateRpc<{ object_name: string }>(
       supabase,
       'get_filtered_object_ids',
       {
@@ -549,7 +406,7 @@ export async function getInspectionQueueIds(
       return { ids: [], error: rpcError.message };
     }
 
-    const ids = allRows.map(row => row.object_id);
+    const ids = allRows.map(row => row.object_name);
     return { ids };
   } catch (err) {
     console.error('Unexpected error fetching inspection queue:', err);

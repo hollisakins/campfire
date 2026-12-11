@@ -37,7 +37,7 @@ import { GET } from './route';
 
 const privateList = { id: 7, name: 'Theirs', slug: 'theirs', icon: null, color: null };
 const page = (lists: unknown[]) => ({
-  data: [{ targets: [{ object_id: 'O-1', lists }], total_count: 1, has_more: false }],
+  data: [{ targets: [{ object_id: 1, object_name: 'O-1', lists }], total_count: 1, has_more: false }],
   error: null,
 });
 
@@ -123,6 +123,14 @@ describe('GET /api/v1/objects with a predicate tree', () => {
     expect(rpcCalls[0].p_tree).toEqual({ v: 1, and: [{ col: 'field', op: 'in', v: ['cosmos'] }, { col: 'photo_z', op: 'gte', v: 5 }, tree] });
   });
 
+  it('reads old column names in q as the new ones', async () => {
+    rpcResults = [page([])];
+    const old = { and: [{ col: 'object_id', op: 'eq', v: 'O-1' }, { col: 'id', op: 'eq', v: 7 }] };
+    const res = await getQ(JSON.stringify(old));
+    expect(res.status).toBe(200);
+    expect(rpcCalls[0].p_tree).toEqual({ and: [{ col: 'object_name', op: 'eq', v: 'O-1' }, { col: 'object_id', op: 'eq', v: 7 }] });
+  });
+
   it('refuses an unknown tree version alongside filter parameters', async () => {
     const res = await GET(new NextRequest(`http://x/api/v1/objects?q=${encodeURIComponent(JSON.stringify({ v: 2, ...tree }))}&fields=cosmos`, { headers: { authorization: 'Bearer sk_t' } }));
     expect(res.status).toBe(400);
@@ -168,5 +176,13 @@ describe('GET /api/v1/objects filter parameters', () => {
     expect(rpcCalls[0].__rpc).toBe('get_filtered_objects_paginated');
     for (const k of FILTER_PARAMS) expect(rpcCalls[0]).not.toHaveProperty(k);
     expect(rpcCalls[0].p_sort_column).toBe('redshift');
+  });
+
+  it('sorts by object_name by default and reads the old sort name object_id as it', async () => {
+    rpcResults = [page([]), page([])];
+    await getP('');
+    await getP('sort=object_id');
+    expect(rpcCalls[0].p_sort_column).toBe('object_name');
+    expect(rpcCalls[1].p_sort_column).toBe('object_name');
   });
 });

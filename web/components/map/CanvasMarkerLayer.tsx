@@ -71,7 +71,7 @@ export function CanvasMarkerLayer({
       return {
         marker: m,
         latLng: L.latLng(y, x), // Leaflet: lat=y, lng=x
-        isHighlighted: m.object_id === highlightObjectId,
+        isHighlighted: m.object_name === highlightObjectId,
       };
     });
   }, [markers, wcs, markerFilter, highlightObjectId]);

@@ -5,14 +5,16 @@ import { frontUrlFor } from '@/lib/server/cdn-front';
 import { streamSidecar } from '@/lib/server/sidecar-stream';
 
 /**
- * GET /api/photometry-pz?object_id=<object_id>
+ * GET /api/photometry-pz?object_name=<object_name>
  *
  * Serves an object's P(z) JSON sidecar: a 302 to its delivery-front url when
  * the front is configured, else the bytes streamed through. Requires
- * authentication and checks user access to the object.
+ * authentication and checks user access to the object. `object_id` is the
+ * parameter's old name (it always took the name) and is still accepted.
  *
- * P(z) sidecars are stored at: photometry/{field}/{object_id}_pz.json
- * The field is derived from the DB record, not from user input.
+ * P(z) sidecars are stored at: photometry/{field}/{object_name}_pz.json
+ * (the layout's `object_id` slot). The field is derived from the DB record,
+ * not from user input.
  */
 export async function GET(request: NextRequest) {
   const { user, supabase } = await getRequestIdentity();
@@ -25,11 +27,11 @@ export async function GET(request: NextRequest) {
   }
 
   const searchParams = request.nextUrl.searchParams;
-  const objectId = searchParams.get('object_id');
+  const objectName = searchParams.get('object_name') || searchParams.get('object_id');
 
-  if (!objectId) {
+  if (!objectName) {
     return NextResponse.json(
-      { error: 'Missing object_id parameter' },
+      { error: 'Missing object_name parameter' },
       { status: 400 }
     );
   }
@@ -38,8 +40,8 @@ export async function GET(request: NextRequest) {
     // Verify user has access and get field from DB
     const { data: obj, error: objError } = await supabase
       .from('objects')
-      .select('id, programs, field')
-      .eq('object_id', objectId)
+      .select('object_id, programs, field')
+      .eq('object_name', objectName)
       .single();
 
     if (objError || !obj) {
@@ -50,7 +52,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Construct P(z) sidecar key via the shared layout contract (DB-derived field)
-    const pzPath = storageKey('photometry_pz', { field: obj.field, object_id: objectId });
+    const pzPath = storageKey('photometry_pz', { field: obj.field, object_id: objectName });
 
     // Delivery front first (perf T2-D2, #508): a content-addressed url the
     // browser follows straight to the Worker (CORS `*`, edge-cached per
@@ -66,7 +68,7 @@ export async function GET(request: NextRequest) {
 
     // Fallback: stream the sidecar through untouched. ~0.5 MB re-sent on
     // every object-page view before this (#497). Program-scoped → private.
-    // One day, not a week: the URL is keyed by object_id with no version
+    // One day, not a week: the URL is keyed by object name with no version
     // token, and a photometry re-deploy overwrites the sidecar in place, so
     // a longer lifetime would pin stale P(z).
     const sidecar = await streamSidecar(pzPath, 'private, max-age=86400');

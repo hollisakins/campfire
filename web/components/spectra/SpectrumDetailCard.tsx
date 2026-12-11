@@ -21,7 +21,7 @@ const DQ_OPTIONS: FilterOption[] = DQ_FLAGS.map(f => ({
 
 interface SpectrumDetailCardProps {
   spectrum: Spectrum;
-  targetId: string;
+  targetName: string;
   expanded: boolean;
   onToggle: () => void;
   /** Color dot keyed to member target (sidebar palette). */
@@ -34,7 +34,7 @@ interface SpectrumDetailCardProps {
 
 export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   spectrum,
-  targetId,
+  targetName,
   expanded,
   onToggle,
   color,
@@ -71,7 +71,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
     inflight.current = ctl;
 
     try {
-      const res = await fetch(`/api/spectra/${spectrum.id}/dq`, {
+      const res = await fetch(`/api/spectra/${spectrum.spectrum_key_tmp}/dq`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dq_flags: nextMask }),
@@ -91,7 +91,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
         inflight.current = null;
       }
     }
-  }, [canEdit, dqBitmask, spectrum.id]);
+  }, [canEdit, dqBitmask, spectrum.spectrum_key_tmp]);
 
   const handleDownload = useCallback(async () => {
     setDownloading(true);
@@ -134,7 +134,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
         </span>
 
         <span className="text-sm font-mono text-text-primary">
-          {targetId}
+          {targetName}
         </span>
 
         <div className="flex items-center gap-3 text-sm text-text-secondary ml-auto">
@@ -191,7 +191,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
             >
               <span className="opacity-70 uppercase tracking-wide">FITS:</span>
               <span className="font-mono text-text-primary truncate">
-                {spectrum.spectrum_id}
+                {spectrum.spectrum_name}
               </span>
             </span>
 
@@ -223,7 +223,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
               bare
               fitsPath={spectrum.fits_path}
               grating={spectrum.grating}
-              spectrumId={spectrum.id}
+              spectrumId={spectrum.spectrum_key_tmp}
               initialRedshift={objectRedshift}
             />
           )}

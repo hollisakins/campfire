@@ -20,14 +20,15 @@ export interface RedshiftFitData {
 }
 
 /**
- * GET /api/v1/redshift-fit?target_id=X&grating=Y
+ * GET /api/v1/redshift-fit?target_name=X&grating=Y
  * GET /api/v1/redshift-fit?path=<fits_path>
  *
  * Fetches the redshift fitting results for a spectrum.
  * Requires API key authentication.
  *
  * Query parameters:
- * - target_id: Target ID to fetch fit for
+ * - target_name: the target's name (targets.target_name). The old parameter
+ *   name `target_id` is accepted, and always read as the name.
  * - grating: Grating type (e.g., PRISM, G395M)
  * - filter: optional NIRSpec filter (e.g., F070LP); needed only when the
  *   target has the grating with two filters (#683)
@@ -64,23 +65,23 @@ export async function GET(request: NextRequest) {
 
     // Service-role read bypasses RLS, so gate unpublished spectra here: a
     // non-admin must never receive zfit JSON for an draft/revoked spectrum,
-    // whether resolved by (target_id, grating) or by fits_path. No-op in B1.
+    // whether resolved by (target_name, grating) or by fits_path. No-op in B1.
     const isAdmin = await isAdminUser(userId);
 
     // Parse query parameters
     const searchParams = request.nextUrl.searchParams;
-    const targetId = searchParams.get('target_id');
+    const targetName = searchParams.get('target_name') || searchParams.get('target_id');
     const grating = searchParams.get('grating');
     const filter = searchParams.get('filter');
     let fitsPath = searchParams.get('path');
 
-    // If target_id and grating provided, look up the fits_path
-    if (targetId && grating && !fitsPath) {
+    // If target_name and grating provided, look up the fits_path
+    if (targetName && grating && !fitsPath) {
       // First verify the target exists and user has access
       const { data: targetData, error: targetError } = await supabase
         .from('targets')
         .select('program_slug')
-        .eq('target_id', targetId)
+        .eq('target_name', targetName)
         .single();
 
       if (targetError || !targetData) {
@@ -101,7 +102,7 @@ export async function GET(request: NextRequest) {
       let spectrumLookup = supabase
         .from('spectra')
         .select('fits_path')
-        .eq('target_id', targetId)
+        .eq('target_name', targetName)
         .eq('grating', grating.toUpperCase());
       if (filter) {
         spectrumLookup = spectrumLookup.eq('filter', filter.toUpperCase());
@@ -113,13 +114,13 @@ export async function GET(request: NextRequest) {
 
       if (spectrumError || !spectrumRows || spectrumRows.length === 0) {
         return NextResponse.json(
-          { error: `No ${grating} spectrum found for ${targetId}` },
+          { error: `No ${grating} spectrum found for ${targetName}` },
           { status: 404 }
         );
       }
       if (spectrumRows.length > 1) {
         return NextResponse.json(
-          { error: `${targetId} has ${grating} with more than one filter: pass filter= or path=` },
+          { error: `${targetName} has ${grating} with more than one filter: pass filter= or path=` },
           { status: 400 }
         );
       }
@@ -129,7 +130,7 @@ export async function GET(request: NextRequest) {
 
     if (!fitsPath) {
       return NextResponse.json(
-        { error: 'Missing required parameters: either (target_id, grating) or path' },
+        { error: 'Missing required parameters: either (target_name, grating) or path' },
         { status: 400 }
       );
     }
@@ -137,7 +138,7 @@ export async function GET(request: NextRequest) {
     // Verify user has access to this file via the spectra table
     let spectrumQuery = supabase
       .from('spectra')
-      .select('id, target_id, program_slug')
+      .select('spectrum_id, target_name, program_slug')
       .eq('fits_path', fitsPath);
     if (!isAdmin) {
       spectrumQuery = spectrumQuery.eq('deploy_status', 'published');
