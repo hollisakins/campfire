@@ -1859,3 +1859,40 @@ def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatc
     mid = (lo + hi) / 2
     assert [c['dec'] for c in calls[1:]] == [f'{lo:.6f}..{mid:.6f}',
                                             f'{mid:.6f}..{hi:.6f}']
+
+
+def test_disk_index_scan_keeps_what_it_read_when_stopped(tmp_path,
+                                                         monkeypatch):
+    """The index is saved as the scan goes, so a scan that is stopped is
+    picked up where it was, and it says how far it is."""
+    from campfire_pipeline.roman import disk_index
+    _fake_l2_reader(monkeypatch)
+    monkeypatch.setattr(disk_index, 'SAVE_EVERY', 2)
+    raw = tmp_path / 'romanwfi'
+    files = [raw / '342' / 'f158' / f'{VISIT}_0001_wfi{n:02d}_f158_cal.asdf'
+             for n in range(1, 6)]
+    for p in files:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * 10)
+    real = disk_index.read_file_or_flag
+    reads = []
+
+    def stops(path):
+        if len(reads) == 3:
+            raise KeyboardInterrupt
+        reads.append(path)
+        return real(path)
+
+    with pytest.raises(KeyboardInterrupt):
+        disk_index.scan(raw, read=stops)
+    reads.clear()
+    said = []
+    rows = disk_index.scan(raw, read=lambda p: reads.append(p) or real(p),
+                           log=said.append)
+    assert len(rows) == 5 and len(reads) == 3        # two were kept
+    assert any('reading 3 of 5' in line for line in said)
+    assert any('2 of 3 read' in line for line in said)
+    # with worker processes (which read the fake files as they are:
+    # unreadable), every file still gets its row
+    (raw / 'index.ecsv').unlink()
+    assert sorted(disk_index.scan(raw, processes=2)) == sorted(rows)

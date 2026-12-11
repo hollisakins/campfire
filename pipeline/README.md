@@ -271,7 +271,9 @@ again by `process` when a purge takes them. The detections are also kept in
 a small file per exposure under `$CAMPFIRE_ROOT`
 (`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`), so
 `align` and `status` work without the exposures. `status --summary` prints
-the counts per stage only.
+the counts per stage only. After a download, the first command reads each
+new Level 2 file's header into the index; `status` and `plan` take `-p`
+for that.
 
 `align` checks every exposure against Gaia, and is on unless a field sets
 `[<field>.romanwfi.align] enabled = false`. Its catalog is made by

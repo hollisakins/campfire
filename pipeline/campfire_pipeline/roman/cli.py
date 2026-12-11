@@ -250,7 +250,8 @@ def _steps_of(path, flags_dir):
                    'on several nodes at once. The default is one plain '
                    '`process` command.')
 @click.option('--processes', '-p', default=1, type=int, show_default=True,
-              help='Processes each job runs with (written into the lines).')
+              help='Processes each job runs with (written into the lines); '
+                   'also those that read Level 2 files new to the index.')
 @click.option('--out', default=None,
               help='Directory for the job lists (default: only print the '
                    'plan).')
@@ -273,6 +274,7 @@ def plan(config, field, filters, process_jobs, processes, out, all_blocks):
     """
     from campfire_pipeline.roman import plan as plan_mod
     cfg, field_obj = _setup(config, field)
+    field_obj.l2_index(processes=processes)
     if not field_obj.region:
         raise click.ClickException(
             f"field '{field_obj.name}' has no region: only a field on a "
@@ -386,10 +388,14 @@ def _log_stages(field_obj, filt, counts, aligned=True):
               help='Filters to check (default: all from field).')
 @click.option('--summary', is_flag=True,
               help='Only the counts per stage, not a line per exposure.')
-def status(config, field, filters, summary):
+@click.option('--processes', '-p', default=1, type=int, show_default=True,
+              help='Processes that read Level 2 files new to the index '
+                   '(after a download).')
+def status(config, field, filters, summary, processes):
     """Show where the field stands: counts per stage, then the CFP_*
     completion status of each canonical exposure on disk."""
     cfg, field_obj = _setup(config, field)
+    field_obj.l2_index(processes=processes)
     cols = [(n, k) for n, k in CFP_STEPS if k is not None]
     for filt in _filters(filters, field_obj):
         log('')
