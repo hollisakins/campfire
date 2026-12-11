@@ -1017,7 +1017,14 @@
     # Mosaic background subtraction: NIRCam's recipe and values (lengths in
     # mosaic pixels).
     background_subtract = true
-    keep_pre_bkgsub = true
+    # A mosaic's files. Its planes are written as separate files
+    # (_sci, _err, _wht, _srcmask, _exp). keep_i2d keeps the _i2d.fits they
+    # are cut from, keep_pre_bkgsub a copy of it from before the background
+    # subtraction. Unset, both are kept for a field's own tiles and neither
+    # for a sky cell (a survey has a great many); set them to decide for
+    # both. Cells never carry a context image (write_context).
+    # keep_i2d = false
+    # keep_pre_bkgsub = false
     crop_to_coverage = true
     ring_radius_in = 80
     ring_width = 4

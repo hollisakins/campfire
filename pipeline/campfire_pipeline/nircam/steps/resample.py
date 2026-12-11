@@ -296,9 +296,26 @@ def resample_step(filtname, exposure_files, field, step_config,
             # so the drizzle can't write through them into the full mosaic.
             _clear_alias(mosaic_outdir, mosaic_name)
 
+        # A sky cell keeps its separate files alone unless the config says
+        # otherwise (keep_i2d, keep_pre_bkgsub): the i2d holds the same
+        # planes again, and a survey has a great many cells. The i2d is
+        # removed last (finish), so a cell without one is complete when its
+        # science file is there, and one with an i2d was interrupted.
+        def keeps(key):
+            value = step_config.get(key)
+            return (not in_block) if value is None else bool(value)
+        keep_i2d = keeps('keep_i2d')
+        if not keep_i2d and not step_config.get('split_extensions', True):
+            raise ValueError(
+                "resample: keep_i2d = false needs split_extensions = true "
+                "(the separate files are then all a mosaic has)")
+        built = os.path.exists(mosaic_file) or (
+            not keep_i2d and os.path.exists(
+                mosaic_file.replace('_i2d.fits', '_sci.fits')))
+
         # Decide if we need to rebuild
         needs_rebuild = overwrite
-        if not needs_rebuild and not os.path.exists(mosaic_file):
+        if not needs_rebuild and not built:
             needs_rebuild = True
             log(f"  mosaic does not exist; building")
         if not needs_rebuild:
@@ -317,13 +334,23 @@ def resample_step(filtname, exposure_files, field, step_config,
             else:
                 log(f"  tile {tile} up-to-date "
                     f"({len(selected)} inputs unchanged); skipping")
+                # the inputs were compared and hold: the manifest then
+                # carries today's plan token, so the planner agrees
+                token = (provenance or {}).get('plan_token')
+                token = token(tile) if callable(token) else token
+                if token is not None:
+                    manifest = load_manifest(manifest_path)
+                    if manifest.get('plan_token') != token:
+                        manifest['plan_token'] = token
+                        write_manifest(manifest, manifest_path)
 
         return SimpleNamespace(
             tile=tile, pixel_scale=pixel_scale,
             pixel_scale_str=pixel_scale_str, mosaic_name=mosaic_name,
             mosaic_outdir=mosaic_outdir, mosaic_file=mosaic_file,
             manifest_path=manifest_path, selected=selected,
-            needs_rebuild=needs_rebuild, in_block=in_block)
+            needs_rebuild=needs_rebuild, in_block=in_block,
+            keep_i2d=keep_i2d, keep_pre_bkgsub=keeps('keep_pre_bkgsub'))
 
     def tile_wcs(job):
         # looked up only for a tile that is drizzled
@@ -362,6 +389,9 @@ def resample_step(filtname, exposure_files, field, step_config,
         tile_provenance = dict(provenance or {})
         if callable(tile_provenance.get('alignment')):
             tile_provenance['alignment'] = tile_provenance['alignment'](inputs)
+        if callable(tile_provenance.get('plan_token')):
+            tile_provenance['plan_token'] = tile_provenance['plan_token'](
+                job.tile)
         manifest = create_manifest(
             job.mosaic_name, field, filtname, job.tile, job.pixel_scale_str,
             inputs, {'resample': step_config}, epoch=epoch,
@@ -378,6 +408,23 @@ def resample_step(filtname, exposure_files, field, step_config,
         tile, mosaic_name = job.tile, job.mosaic_name
         mosaic_outdir, mosaic_file = job.mosaic_outdir, job.mosaic_file
         manifest_path, needs_rebuild = job.manifest_path, job.needs_rebuild
+
+        outputs = [os.path.join(mosaic_outdir, f'{mosaic_name}{suffix}')
+                   for suffix in ('_i2d.fits', '_sci.fits', '_err.fits',
+                                  '_wht.fits', '_srcmask.fits', '_exp.fits',
+                                  '_thumb.png', '_quicklook.png')]
+        # A manifest that lists no files is of a build that did not finish:
+        # it is written right after the drizzle, and its files are recorded
+        # last. The separate files on disk may then be an earlier build's.
+        unfinished = not needs_rebuild and (
+            (load_manifest(manifest_path) or {}).get('outputs') == [])
+
+        if not needs_rebuild and not os.path.exists(mosaic_file):
+            # complete, its i2d removed (keep_i2d = false); only the record
+            # of its files may be missing (interrupted after the removal)
+            if unfinished:
+                record_outputs(manifest_path, outputs)
+            return
 
         if step_config.get('background_subtract', True):
             from campfire_pipeline.nircam.bkgsub import SubtractBackground
@@ -453,12 +500,12 @@ def resample_step(filtname, exposure_files, field, step_config,
                 with fits.open(bkg.outfile, mode='update') as hdul:
                     hdul[0].header[MOSAIC_BKGSUB_KEY] = stamp_card
 
-                if step_config.get('keep_pre_bkgsub', True):
+                if job.keep_pre_bkgsub:
                     log(f"  copying input → {os.path.basename(pre_bkg)}")
                     shutil.copy2(mosaic_file, pre_bkg)
                 else:
-                    log("  keep_pre_bkgsub = false; "
-                        "not snapshotting the pre-bkgsub mosaic")
+                    log("  not snapshotting the pre-bkgsub mosaic "
+                        "(keep_pre_bkgsub)")
 
                 log(f"  renaming {os.path.basename(bkg.outfile)} → "
                     f"{os.path.basename(mosaic_file)}")
@@ -504,8 +551,13 @@ def resample_step(filtname, exposure_files, field, step_config,
                 log(f"  {mosaic_name} i2d present but split extensions "
                     f"missing; re-splitting")
 
-        do_split = (needs_rebuild or missing_extensions) and split_enabled
-        do_plot = needs_rebuild and step_config.get('plot', True)
+        if unfinished and split_enabled and os.path.exists(mosaic_file):
+            log(f"  {mosaic_name} was not finished; writing its separate "
+                f"files again")
+        do_split = (needs_rebuild or missing_extensions
+                    or unfinished) and split_enabled
+        do_plot = (needs_rebuild or unfinished) and step_config.get('plot',
+                                                                    True)
 
         if do_split or do_plot:
             with fits.open(mosaic_file) as hdul:
@@ -603,14 +655,18 @@ def resample_step(filtname, exposure_files, field, step_config,
                     )
                     log(f"  saved {os.path.basename(bkg_png)}")
 
+        if not job.keep_i2d and all(
+                os.path.exists(mosaic_file.replace('_i2d.fits', suffix))
+                for suffix in ('_sci.fits', '_err.fits', '_wht.fits')):
+            # last, so an interrupted run still finds the i2d to finish from
+            os.remove(mosaic_file)
+            log(f"  removed {os.path.basename(mosaic_file)} (keep_i2d): the "
+                f"separate files hold its planes")
+
         # Record what this tile's resample left on disk (the manifest was
         # written right after the drizzle, before bkgsub and the split).
-        if needs_rebuild or do_split:
-            record_outputs(manifest_path, [
-                os.path.join(mosaic_outdir, f'{mosaic_name}{suffix}')
-                for suffix in ('_i2d.fits', '_sci.fits', '_err.fits',
-                               '_wht.fits', '_srcmask.fits', '_exp.fits',
-                               '_thumb.png', '_quicklook.png')])
+        if needs_rebuild or do_split or unfinished:
+            record_outputs(manifest_path, outputs)
 
         # The `version` axis is retired (epic #261, N2 / D3): the mosaic basename
         # is now the single canonical name per (field, filter, tile, pixel_scale),

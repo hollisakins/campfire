@@ -1,6 +1,9 @@
 """Processing blocks (``imaging/blocks.py``): a cell cut from a block is the
 cell drizzled by itself, whatever the block."""
 
+import json
+import os
+
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -203,7 +206,8 @@ from test_roman import fields_file  # noqa: E402,F401  (fixture)
 CELLS = {f'{REGION}x50y50': A, f'{REGION}x51y50': B}
 
 
-def _resample(tmp_path, monkeypatch, fields_file, out, block_cells, chips):
+def _resample(tmp_path, monkeypatch, fields_file, out, block_cells, chips,
+              **extra):
     from campfire_pipeline.nircam.steps import resample
     from campfire_pipeline.roman.field import RomanField
     f = RomanField.load('deep', fields_file)
@@ -225,7 +229,7 @@ def _resample(tmp_path, monkeypatch, fields_file, out, block_cells, chips):
 
     monkeypatch.setattr(blocks, 'cell_sky_polygon', outline)
     cfg = {'background_subtract': False, 'plot': False,
-           'block_cells': block_cells, 'pixel_scale': '60mas'}
+           'block_cells': block_cells, 'pixel_scale': '60mas', **extra}
     resample.resample_step('f087', [c.path for c in chips], f, cfg, 'v',
                            tiles=list(CELLS))
     return {name: str(out / f'mosaic_nircam_f087_deep_55mas_{name}')
@@ -248,11 +252,52 @@ def test_resample_builds_cells_in_blocks(tmp_path, monkeypatch, fields_file,
             assert np.array_equal(a, b, equal_nan=True), (name, suffix)
         assert fits.getdata(one[name] + '_sci.fits').shape == (
             CELLS[name].ny, CELLS[name].nx)
-        import json
         with open(one[name] + '_manifest.json') as fp:
             manifest = json.load(fp)
         assert manifest['tile'] == name and len(manifest['inputs']) >= 3
+    # a cell keeps its separate files alone
+    for name in CELLS:
+        assert not os.path.exists(one[name] + '_i2d.fits')
+        assert not os.path.exists(one[name] + '_i2d_before_bkgsub.fits')
+        with open(one[name] + '_manifest.json') as fp:
+            names = [o['filename'] for o in json.load(fp)['outputs']]
+        assert not any(n.endswith('_i2d.fits') for n in names)
+        assert any(n.endswith('_sci.fits') for n in names)
     # nothing changed: nothing is drizzled again
     _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4, chips)
     text = capsys.readouterr().out
     assert 'up-to-date' in text and 'block' not in text
+    # a cell without its science file is built again
+    first = next(iter(CELLS))
+    os.remove(one[first] + '_sci.fits')
+    _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'one', 4, chips)
+    assert 'block 1/1' in capsys.readouterr().out
+    assert os.path.exists(one[first] + '_sci.fits')
+    # asked for, the i2d stays, with the same planes
+    kept = _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'kept', 4,
+                     chips, keep_i2d=True)
+    for name in CELLS:
+        assert np.array_equal(
+            fits.getdata(kept[name] + '_i2d.fits', extname='SCI'),
+            fits.getdata(one[name] + '_sci.fits'), equal_nan=True)
+    # a build interrupted after its manifest was written: the manifest
+    # lists no files yet, and the separate files are an earlier build's.
+    # The next run writes them again from the i2d and records them.
+    with open(kept[first] + '_manifest.json') as fp:
+        manifest = json.load(fp)
+    assert manifest['outputs']
+    manifest['outputs'] = []
+    with open(kept[first] + '_manifest.json', 'w') as fp:
+        json.dump(manifest, fp)
+    good = fits.getdata(kept[first] + '_sci.fits')
+    fits.writeto(kept[first] + '_sci.fits', np.zeros_like(good),
+                 overwrite=True)
+    capsys.readouterr()
+    _resample(tmp_path, monkeypatch, fields_file, tmp_path / 'kept', 4,
+              chips, keep_i2d=True)
+    text = capsys.readouterr().out
+    assert 'was not finished' in text and 'block' not in text
+    assert np.array_equal(fits.getdata(kept[first] + '_sci.fits'), good,
+                          equal_nan=True)
+    with open(kept[first] + '_manifest.json') as fp:
+        assert json.load(fp)['outputs']

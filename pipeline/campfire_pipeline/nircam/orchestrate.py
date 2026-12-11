@@ -1259,7 +1259,11 @@ def _manifest_provenance(field, config, filtname, flags=None):
     one filter can hold exposures solved against different catalogs, and each
     manifest names only the ones its mosaic was built from."""
     from campfire_pipeline.config import resolve_imaging_config
+    # a field that plans its tiles (a Roman region field) records, per tile,
+    # the token its planner tells a current tile by
+    plan_tokens = getattr(field, 'plan_tokens', None)
     return {
+        'plan_token': plan_tokens(config, filtname) if plan_tokens else None,
         'config': resolve_imaging_config(config, field),
         'config_hashes': step_config_hashes(config, field),
         'alignment': functools.partial(_alignment_record, field, config,
