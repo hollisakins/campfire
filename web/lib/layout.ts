@@ -352,6 +352,7 @@ export function parseRelpath(relpath: string): ParsedKey {
     const fname = seg[5];
     if (fname.endsWith('_preview.png')) return live({ productType: 'romanwfi_exposure_preview', scope, filename: fname });
     if (fname.endsWith('_full.png')) return live({ productType: 'romanwfi_exposure_full', scope, filename: fname });
+    if (fname.endsWith('_cat.fits')) return live({ productType: 'romanwfi_exposure_sources', scope, filename: fname });
     if (fname.endsWith('.fits')) return live({ productType: 'romanwfi_exposure', scope, filename: fname });
   }
   if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')

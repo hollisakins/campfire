@@ -639,6 +639,24 @@
       "compressed_suffixes": []
     },
     {
+      "name": "romanwfi_exposure_sources",
+      "instrument": "romanwfi",
+      "tree": "products",
+      "lifecycle": "regenerable",
+      "bucket": null,
+      "scope_keys": [
+        "pid",
+        "filt"
+      ],
+      "subdir": "romanwfi/exposures/{pid}/{filt}",
+      "filename": null,
+      "suffix": "_cat.fits",
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "romanwfi_mosaic",
       "instrument": "romanwfi",
       "tree": "products",

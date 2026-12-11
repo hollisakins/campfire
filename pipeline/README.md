@@ -244,6 +244,13 @@ also detects the sources (`[romanwfi.detect]`) and stores them with the
 exposure; `detect` runs on its own only when those settings change. Process
 steps are shared, so a field cannot override them.
 
+With `CAMPFIRE_SCRATCH` set the exposures are working files there, made
+again by `process` when a purge takes them. The detections are also kept in
+a small file per exposure under `$CAMPFIRE_ROOT`
+(`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`), so
+`align` and `status` work without the exposures. `status --summary` prints
+the counts per stage only.
+
 `align` checks every exposure against Gaia, and is on unless a field sets
 `[<field>.romanwfi.align] enabled = false`. Its catalog is made by
 `cfpipe romanwfi refcat --field <field>`, which queries Gaia DR4 over the

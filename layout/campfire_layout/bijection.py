@@ -198,6 +198,7 @@ def parse_relpath(relpath: str) -> ParsedKey:
         scope = Scope(pid=seg[3], filt=seg[4])
         for suffix, ptype in (("_preview.png", "romanwfi_exposure_preview"),
                               ("_full.png", "romanwfi_exposure_full"),
+                              ("_cat.fits", "romanwfi_exposure_sources"),
                               (".fits", "romanwfi_exposure")):
             if fname.endswith(suffix):
                 return ParsedKey(ptype, scope, fname)

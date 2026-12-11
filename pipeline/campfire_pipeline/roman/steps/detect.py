@@ -17,6 +17,9 @@ no pass over the files of its own (``bkg.bkg_step``). The ``detect`` step runs
 it on its own only where the detections are missing or were made with other
 settings: the primary header records the settings' fingerprint (``SRCFP``),
 and a changed ``[romanwfi.detect]`` detects again without ingesting again.
+
+The exposure is a working file on scratch, so the table is also kept in a
+small file of its own that a purge does not reach (``roman/sources.py``).
 """
 
 import hashlib
@@ -136,4 +139,6 @@ def detect_step(exposure_file, field, step_config, overwrite=False,
         hdu, updates = detect(model, step_config)
         atomic_save(model, exposure_file, header_updates=updates,
                     extra_hdus=[hdu])
+    from campfire_pipeline.roman import sources
+    sources.sync(field, exposure_file)
     log(f"detect done ({len(hdu.data)} sources): {rootname}")

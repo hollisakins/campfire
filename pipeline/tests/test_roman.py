@@ -767,11 +767,21 @@ def test_bkg_detects_the_sources_in_the_same_write(tmp_path):
     path = write_exposure(tmp_path, 1, 'wfi12', frame, sigma=0.02, wcs=wcs)
     with fits.open(path, mode='update') as hdul:
         hdul[0].header['FILTER'] = 'F087'
-    f = type('F', (), {'name': 'deep'})()
+    from campfire_pipeline.roman import sources as sources_mod
+    from test_roman_tie import _field
+    f = _field(tmp_path)
     cfg = load_config()['romanwfi']['detect']
     bkg.bkg_step(path, f, _bkg_config(), detect_config=cfg)
     with fits.open(path) as hdul:
         hdr, cat = hdul[0].header, hdul['ALGNCAT'].data
+    # the detections are also in a file of their own, off scratch
+    kept = sources_mod.path_of(f, path, 'f087')
+    with fits.open(kept) as hdul:
+        np.testing.assert_array_equal(hdul['ALGNCAT'].data['ra'], cat['ra'])
+        assert hdul[0].header['SRCFP'] == hdr['SRCFP']
+    stamp = os.stat(kept).st_mtime_ns
+    assert sources_mod.sync(f, path) == kept          # unchanged: not written
+    assert os.stat(kept).st_mtime_ns == stamp
     assert cfp.step_value(hdr, 'CFP_SRC', keyset=cfp.ROMANWFI)
     assert hdr['SRCFP'] == detect.fingerprint(detect.settings(cfg, 'f087'))
     assert len(cat) > 0
@@ -789,6 +799,7 @@ def test_bkg_detects_the_sources_in_the_same_write(tmp_path):
         assert detect.current(hdul[0].header, dict(cfg, minarea=9))
         np.testing.assert_array_equal(hdul['SCI'].data, sci)
         assert cfp.has_step(path, 'CFP_BKG', keyset=cfp.ROMANWFI)
+    assert fits.getheader(kept)['SRCFP'] != hdr['SRCFP']
 
 # --- ingest -------------------------------------------------------------------
 

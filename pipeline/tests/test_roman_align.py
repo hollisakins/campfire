@@ -11,7 +11,7 @@ from astropy.table import Table
 from campfire_pipeline.config import get_nircam_step_config, load_config
 from campfire_pipeline.nircam.align import tiemap
 from campfire_pipeline.nircam.align.tie import _deproject, _project
-from campfire_pipeline.roman import align
+from campfire_pipeline.roman import align, sources
 
 from test_roman_tie import _field, _placeholder_level2_files  # noqa: F401
 
@@ -192,11 +192,12 @@ def test_the_table_has_a_row_per_exposure_and_is_kept(env, monkeypatch, capsys,
                         lambda *a: calls.append(a[0]) or real(*a))
     again = align.align_filter(field, cfg, 'f087', refcat)
     assert calls == [] and list(again['dx']) == list(table['dx'])
+    assert list(again['note']) == list(table['note'])  # '' stays ''
     new = _exposure(field, 'r0034201002001001001_0001_wfi01',
                     *_displace(ra, dec, shift=(-3.0, 1.0)))
     field = _field(tmp_path)                       # a run later
     grown = align.align_filter(field, cfg, 'f087', refcat)
-    assert calls == [new] and len(grown) == 5
+    assert calls == [sources.path_of(field, new, 'f087')] and len(grown) == 5
     # the settings changed: all of them
     calls.clear()
     align.align_filter(field, {**cfg, 'detector': {'min_general': 30}},
@@ -254,3 +255,105 @@ def test_align_runs_per_detector_by_default(env, capsys):
     os.remove(refcat)
     with pytest.raises(FileNotFoundError, match='enabled = false'):
         orchestrate.run_align(field, load_config(), filters=['f087'])
+
+
+def test_align_needs_no_exposure_once_its_detections_are_kept(env, monkeypatch,
+                                                              tmp_path):
+    """A scratch purge takes the exposures; their detections files stay, and
+    the field is aligned from them. An exposure made again with the same
+    detections keeps its fit."""
+    field, ra, dec, refcat, cfg = env
+    names = [f'r0034201001001001001_0001_wfi{n:02d}' for n in (1, 2, 3)]
+    dets = [_displace(ra, dec, shift=(5.0 + n, -2.0), noise=1.0, seed=n)
+            for n in range(3)]
+    paths = [_exposure(field, n, *d) for n, d in zip(names, dets)]
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    kept = [sources.path_of(field, p, 'f087') for p in paths]
+    assert all(os.path.exists(k) for k in kept)
+
+    from campfire_pipeline.roman.cli import stage_counts
+    bare = _exposure(field, 'r0034201001001001001_0001_wfi04', ra, dec,
+                     table=False)                      # not in the table yet
+    field = _field(tmp_path)
+    assert stage_counts(field, 'f087') == dict(
+        level2=4, processed=3, on_disk=4, aligned={'general': 3},
+        not_aligned=1)
+    os.remove(bare)
+    os.remove(os.path.join(field.raw_root, '342', 'f087',
+                           'r0034201001001001001_0001_wfi04_f087_cal.asdf'))
+    field = _field(tmp_path)
+    for p in paths:
+        os.remove(p)                                   # the purge
+    assert stage_counts(field, 'f087') == dict(
+        level2=3, processed=3, on_disk=0, aligned={'general': 3},
+        not_aligned=0)
+    calls = []
+    real = align._fit_worker
+    monkeypatch.setattr(align, '_fit_worker',
+                        lambda *a: calls.append(a[0]) or real(*a))
+    after = align.align_filter(field, cfg, 'f087', refcat)
+    assert calls == [] and list(after['key']) == list(table['key'])
+    align.align_filter(field, cfg, 'f087', refcat, force=True)
+    assert sorted(calls) == sorted(kept)               # fitted from the files
+
+    # made again, the same: the file is untouched and nothing is fitted
+    calls.clear()
+    stamp = os.stat(kept[0]).st_mtime_ns
+    _exposure(field, names[0], *dets[0])
+    assert sources.sync(field, paths[0]) == kept[0]
+    assert os.stat(kept[0]).st_mtime_ns == stamp
+    align.align_filter(field, cfg, 'f087', refcat)
+    assert calls == []
+    # made again with other detections: that exposure alone is fitted
+    _exposure(field, names[0], *_displace(ra, dec, shift=(9.0, 0.0)))
+    sources.sync(field, paths[0])
+    moved = align.align_filter(field, cfg, 'f087', refcat)
+    assert calls == [kept[0]]
+    assert moved['dx'][0] == pytest.approx(9.0, abs=0.01)
+
+
+def test_a_job_gets_its_maps_without_writing_the_table(env):
+    field, ra, dec, refcat, cfg = env
+    a = _exposure(field, 'r0034201001001001001_0001_wfi01',
+                  *_displace(ra, dec, shift=(6.0, 2.0)))
+    b = _exposure(field, 'r0034201001001001001_0001_wfi02', ra[:2], dec[:2])
+    c = _exposure(field, 'r0034201001001001001_0001_wfi03',
+                  *_displace(ra, dec, shift=(-4.0, 1.0)))
+    names = [os.path.basename(p) for p in (a, b)]
+    maps, level2 = align.maps_for(field, cfg, 'f087', names, refcat)
+    assert set(maps) == set(names) and set(level2) == {names[1]}
+    assert maps[names[0]]['dx'] == pytest.approx(6.0, abs=0.01)
+    assert align.read_table(field, 'f087') is None     # nothing written
+    # the field's align gives the same maps, and the job then reuses them
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    by = {r['name']: r for r in table}
+    assert by[names[0]]['dx'] == maps[names[0]]['dx'] and len(table) == 3
+    stamp = os.stat(align.maps_path(field, 'f087')).st_mtime_ns
+    again, _ = align.maps_for(field, cfg, 'f087',
+                              names + [os.path.basename(c)], refcat)
+    assert again[names[0]] == maps[names[0]] and len(again) == 3
+    assert os.stat(align.maps_path(field, 'f087')).st_mtime_ns == stamp
+
+
+def test_detections_of_a_replaced_level2_file_are_not_used(env):
+    """The archive reprocessed a file and the download replaced it: the
+    kept detections are the old file's, so the exposure counts as not
+    processed until process makes it again."""
+    field, ra, dec, refcat, cfg = env
+    paths = [_exposure(field, f'r0034201001001001001_0001_wfi{n:02d}',
+                       *_displace(ra, dec, shift=(5.0, 0.0))) for n in (1, 2)]
+    # the placeholder index says 2026-12-01 and size 0 for every file
+    for p, date in zip(paths, ('2026-12-01T00:00:00', '2026-11-01T00:00:00')):
+        with fits.open(p, mode='update') as h:
+            h[0].header['L2DATE'] = date
+            h[0].header['L2SIZE'] = 0
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    assert list(table['name']) == [os.path.basename(paths[0])]
+    kept = [sources.path_of(field, p, 'f087') for p in paths]
+    assert all(os.path.exists(k) for k in kept)        # made, then judged
+    for p in paths:
+        os.remove(p)                                   # the purge
+    found, missing = sources.of_field(field, 'f087')
+    assert list(found) == [os.path.basename(paths[0])] and missing == 1
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    assert list(table['name']) == [os.path.basename(paths[0])]
