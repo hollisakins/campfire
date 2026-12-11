@@ -12,9 +12,10 @@ import { filterNodes, legacyNodes, rootOf } from '@/lib/catalog-query/legacy';
 import { columnKeys, rerootConditions } from '@/lib/catalog-query/vocabulary';
 import type { TreeRoot } from '@/lib/catalog-query/tree';
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
+import { upgradeSearchScope, upgradeSortColumn } from '@/lib/column-aliases';
 
 // Valid search scope values
-const VALID_SEARCH_SCOPES: SearchScope[] = ['target_id', 'my_comments', 'all_comments'];
+const VALID_SEARCH_SCOPES: SearchScope[] = ['target_name', 'my_comments', 'all_comments'];
 
 // Valid filter mode values
 const VALID_FILTER_MODES: FilterMode[] = ['any', 'all', 'none'];
@@ -69,11 +70,12 @@ export function parseFiltersFromURL(searchParams: URLSearchParams, root?: TreeRo
     ? { ra: coordRa, dec: coordDec, radius: coordRadius, radius_unit: coordUnit }
     : null;
 
-  // Parse search scope (default to 'object_id')
-  const scopeParam = searchParams.get('scope');
+  // Parse search scope (default to the name search); an old link's value is read as the new one
+  const rawScope = searchParams.get('scope');
+  const scopeParam = rawScope === null ? null : upgradeSearchScope(rawScope);
   const searchScope: SearchScope = VALID_SEARCH_SCOPES.includes(scopeParam as SearchScope)
     ? (scopeParam as SearchScope)
-    : 'target_id';
+    : 'target_name';
 
   const filters: AdvancedFilterOptions = {
     programs: parseArray('programs'),
@@ -163,7 +165,8 @@ export function parseViewModeFromURL(searchParams: URLSearchParams): ViewMode {
  */
 export function parseSortingFromURL(searchParams: URLSearchParams, viewMode: ViewMode = 'objects'): { sortColumn: SortColumn; sortDirection: SortDirection } {
   const fallback = defaultSortColumn(viewMode);
-  const sort = searchParams.get('sort') || fallback;
+  // an old link's column name is read as the new one (lib/column-aliases.ts)
+  const sort = upgradeSortColumn(searchParams.get('sort') || fallback);
   const dir = searchParams.get('dir') || 'asc';
   const isValid = isValidSortColumn(sort, viewMode);
   return {
@@ -179,7 +182,7 @@ export function filtersToURLParams(
   filters: AdvancedFilterOptions,
   page: number = 1,
   pageSize: number = DEFAULT_PAGE_SIZE,
-  sortColumn: SortColumn = 'object_id',
+  sortColumn: SortColumn = 'object_name',
   sortDirection: SortDirection = 'asc',
   viewMode: ViewMode = 'objects'
 ): URLSearchParams {
@@ -195,7 +198,7 @@ export function filtersToURLParams(
     params.set('search', filters.search);
   }
   // Only include search_scope if not default
-  if (filters.search_scope && filters.search_scope !== 'target_id') {
+  if (filters.search_scope && filters.search_scope !== 'target_name') {
     params.set('scope', filters.search_scope);
   }
   // Only include pagination params if not default values

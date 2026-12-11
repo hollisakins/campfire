@@ -27,8 +27,8 @@ import { lineFitsOf, nearest } from './spectroscopy1';
  * the release's archived copies, named by the snapshot's manifest.
  */
 
-const OBJECT_SORT = new Set(['object_id', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'max_snr', 'max_exposure_time', 'photo_z']);
-const SPECTRUM_SORT = new Set(['spectrum_id', 'target_id', 'program_slug', 'observation', 'signal_to_noise', 'exposure_time', 'grating', 'redshift_auto']);
+const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'max_snr', 'max_exposure_time', 'photo_z']);
+const SPECTRUM_SORT = new Set(['spectrum_name', 'target_name', 'program_slug', 'observation', 'signal_to_noise', 'exposure_time', 'grating', 'redshift_auto']);
 
 const SIBLINGS: [SidecarKind, string][] = [
   ['spectrum', 'spectrum_json'], ['spectrum_1d', 'spectrum_1d_json'], ['zfit', 'zfit'], ['lines', 'nirspec_lines_json'],
@@ -36,9 +36,9 @@ const SIBLINGS: [SidecarKind, string][] = [
 
 function spectrumOf(s: Row): Spectrum {
   return {
-    id: Number(s.id),
-    spectrum_id: str(s.spectrum_id) ?? '',
-    target_id: str(s.target_id) ?? '',
+    spectrum_key_tmp: Number(s.spectrum_id),
+    spectrum_name: str(s.spectrum_name) ?? '',
+    target_name: str(s.target_name) ?? '',
     grating: str(s.grating) ?? '',
     filter: str(s.filter),
     fits_path: str(s.fits_path) ?? '',
@@ -79,15 +79,15 @@ function and(...nodes: (TreeNode | null)[]): TreeNode | null {
 }
 
 export function workspace1(reader: SchemaReader): CatalogAdapter {
-  /** The readable targets and spectra of some objects, by the object's row id. */
+  /** The readable targets and spectra of some objects, by the object's key. */
   async function membersOf(objectIds: number[]): Promise<Map<number, { targets: Row[]; spectra: Row[] }>> {
     const out = new Map<number, { targets: Row[]; spectra: Row[] }>(objectIds.map((id) => [id, { targets: [], spectra: [] }]));
     if (objectIds.length === 0) return out;
     const targets = await rowsIn(reader, 'targets', 'object_id', objectIds);
-    const spectra = await rowsIn(reader, 'spectra', 'target_id', targets.map((t) => String(t.target_id)));
-    const objectOfTarget = new Map(targets.map((t) => [String(t.target_id), Number(t.object_id)]));
+    const spectra = await rowsIn(reader, 'spectra', 'target_name', targets.map((t) => String(t.target_name)));
+    const objectOfTarget = new Map(targets.map((t) => [String(t.target_name), Number(t.object_id)]));
     for (const t of targets) out.get(Number(t.object_id))?.targets.push(t);
-    for (const s of spectra) out.get(objectOfTarget.get(String(s.target_id)) ?? -1)?.spectra.push(s);
+    for (const s of spectra) out.get(objectOfTarget.get(String(s.target_name)) ?? -1)?.spectra.push(s);
     return out;
   }
 
@@ -98,21 +98,21 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     const filters = normalizeFilters(args.filters, root);
     const objectsView = root === 'objects';
     const search = filters.search.trim();
-    if (search && filters.search_scope !== 'target_id') return { error: 'A snapshot has no comments to search.' };
+    if (search && filters.search_scope !== 'target_name') return { error: 'A snapshot has no comments to search.' };
     // the tree the live catalog selects with (see `selectionNodes`)
     let tree = treeOf(selectionNodes(filters, root)) as TreeNode | null;
     if (search) {
       const v = containsPattern(search);
       tree = and(tree, objectsView
-        ? { or: [{ col: 'object_id', op: 'ilike', v }, { exists: 'targets', where: [{ col: 'target_id', op: 'ilike', v }] }] }
-        : { or: [{ col: 'spectrum_id', op: 'ilike', v }, { col: 'target_id', op: 'ilike', v }] });
+        ? { or: [{ col: 'object_name', op: 'ilike', v }, { exists: 'targets', where: [{ col: 'target_name', op: 'ilike', v }] }] }
+        : { or: [{ col: 'spectrum_name', op: 'ilike', v }, { col: 'target_name', op: 'ilike', v }] });
     }
     const sortable = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
     // a measurement column sorts by the row's related lines or photometry (those the viewer can read)
     const wanted = measurementSort(args.sortColumn)
       ?? (args.sortColumn === 'line_snr' && filters.line ? { kind: 'line_snr' as const, key: filters.line }
         : (args.sortColumn === 'band_mag' || args.sortColumn === 'band_snr') && filters.band ? { kind: args.sortColumn, key: filters.band } : null);
-    let sort: string = sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_id' : 'spectrum_id';
+    let sort: string = sortable.has(args.sortColumn) ? args.sortColumn : objectsView ? 'object_name' : 'spectrum_name';
     if (wanted && /^[A-Za-z0-9_.+-]{1,60}$/.test(wanted.key)) {
       if (wanted.kind === 'line_snr') sort = `max:lines.snr:line=${wanted.key}`;
       else if (wanted.kind === 'band_mag') sort = `min:photometry.mag:band=${wanted.key}`;
@@ -142,13 +142,13 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     const reference = distanceReferenceOf(filters, root);
     let spectra: SpectrumTarget[];
     if (objectsView) {
-      const members = await membersOf(rows.map((o) => Number(o.id)));
+      const members = await membersOf(rows.map((o) => Number(o.object_id)));
       spectra = rows.map((o) => {
-        const m = members.get(Number(o.id)) ?? { targets: [], spectra: [] };
+        const m = members.get(Number(o.object_id)) ?? { targets: [], spectra: [] };
         const agg = scoped(m.targets, m.spectra);
         return {
-          id: Number(o.id),
-          target_id: str(o.object_id) ?? '',
+          target_key_tmp: Number(o.object_id),
+          target_name: str(o.object_name) ?? '',
           field: str(o.field) ?? '',
           ra: Number(o.ra),
           dec: Number(o.dec),
@@ -170,8 +170,8 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           photo_z: num(o.photo_z),
           has_photometry: o.has_photometry === true,
           member_targets: m.targets.map((t) => ({
-            target_id: String(t.target_id), program_slug: String(t.program_slug),
-            observation: String(t.observation), redshift_auto: num(t.redshift_auto),
+            target_name: String(t.target_name), program_slug: String(t.program_slug),
+            observation: String(t.observation),
           })),
           lists: [],
           last_inspected_at: str(o.last_inspected_at),
@@ -179,26 +179,25 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           needs_review: false,
           program_slug: agg.programs[0] ?? '',
           observation: '',
-          dq_flags: 0,
         };
       });
     } else {
-      const targets = await rowsIn(reader, 'targets', 'target_id', rows.map((s) => String(s.target_id)));
+      const targets = await rowsIn(reader, 'targets', 'target_name', rows.map((s) => String(s.target_name)));
       const [objects, programs] = await Promise.all([
-        rowsIn(reader, 'objects', 'id', targets.map((t) => Number(t.object_id)).filter(Number.isFinite)),
+        rowsIn(reader, 'objects', 'object_id', targets.map((t) => Number(t.object_id)).filter(Number.isFinite)),
         reader.all('programs', null),
       ]);
-      const targetById = new Map(targets.map((t) => [String(t.target_id), t]));
-      const objectById = new Map(objects.map((o) => [Number(o.id), o]));
-      const programName = new Map(programs.map((p) => [String(p.slug), str(p.program_name)]));
+      const targetByName = new Map(targets.map((t) => [String(t.target_name), t]));
+      const objectById = new Map(objects.map((o) => [Number(o.object_id), o]));
+      const programName = new Map(programs.map((p) => [String(p.program_slug), str(p.program_name)]));
       spectra = rows.map((s) => {
-        const t = targetById.get(String(s.target_id));
+        const t = targetByName.get(String(s.target_name));
         const o = t ? objectById.get(Number(t.object_id)) : undefined;
         const slug = str(s.program_slug) ?? '';
         return {
-          id: Number(s.id),
-          target_id: str(s.target_id) ?? '',
-          parent_object_id: str(o?.object_id) ?? undefined,
+          target_key_tmp: Number(s.spectrum_id),
+          target_name: str(s.target_name) ?? '',
+          parent_object_name: str(o?.object_name) ?? undefined,
           program_slug: slug,
           program_name: programName.get(slug) ?? undefined,
           field: str(t?.field) ?? '',
@@ -209,7 +208,6 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           redshift_auto: num(s.redshift_auto),
           redshift_inspected: num(o?.redshift_inspected),
           redshift_quality: Number(o?.redshift_quality ?? 0),
-          dq_flags: Number(s.dq_flags ?? 0),
           last_inspected_at: str(o?.last_inspected_at),
           last_inspected_by: str(o?.last_inspected_by),
           created_at: str(s.created_at) ?? '',
@@ -227,10 +225,10 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     const wanted = measurementsWanted(filters);
     if (wanted.lines.length || wanted.bands.length) {
       const key = (l: Row) => (objectsView ? Number(l.object_id) : Number(l.spectrum_id));
-      const rowKeys = rows.map((r) => Number(r.id));
-      const targets = objectsView ? [] : await rowsIn(reader, 'targets', 'target_id', rows.map((s) => String(s.target_id)));
-      const objectOfTarget = new Map(targets.map((t) => [String(t.target_id), Number(t.object_id)]));
-      const objectIds = objectsView ? rowKeys : rows.map((s) => objectOfTarget.get(String(s.target_id)) ?? -1);
+      const rowKeys = rows.map((r) => Number(objectsView ? r.object_id : r.spectrum_id));
+      const targets = objectsView ? [] : await rowsIn(reader, 'targets', 'target_name', rows.map((s) => String(s.target_name)));
+      const objectOfTarget = new Map(targets.map((t) => [String(t.target_name), Number(t.object_id)]));
+      const objectIds = objectsView ? rowKeys : rows.map((s) => objectOfTarget.get(String(s.target_name)) ?? -1);
       const [lineRows, matches] = await Promise.all([
         wanted.lines.length
           ? rowsIn(reader, 'lines', objectsView ? 'object_id' : 'spectrum_id', rowKeys, [{ col: 'line', op: 'in', v: wanted.lines }])
@@ -241,7 +239,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       for (const l of lineRows) linesByRow.set(key(l), [...(linesByRow.get(key(l)) ?? []), l]);
       // the most recent match of each object, then its bands
       const matchOfObject = new Map<number, number>();
-      for (const m of [...matches].sort((a, b) => Number(a.id) - Number(b.id))) matchOfObject.set(Number(m.object_id), Number(m.id));
+      for (const m of [...matches].sort((a, b) => Number(a.match_id) - Number(b.match_id))) matchOfObject.set(Number(m.object_id), Number(m.match_id));
       const bandRows = matchOfObject.size
         ? await rowsIn(reader, 'photometry', 'match_id', [...matchOfObject.values()], [{ col: 'band', op: 'in', v: wanted.bands }])
         : [];
@@ -314,38 +312,37 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
   }
 
   async function object(name: string): Promise<ObjectPayload | null> {
-    const { rows } = await reader.query('objects', { tree: { col: 'object_id', op: 'eq', v: name }, limit: 1 });
+    const { rows } = await reader.query('objects', { tree: { col: 'object_name', op: 'eq', v: name }, limit: 1 });
     const o = rows[0];
     if (!o) return null;
-    const id = Number(o.id);
+    const id = Number(o.object_id);
     const [members, programs, matches] = await Promise.all([
       membersOf([id]),
       reader.all('programs', null),
       o.has_photometry === true
-        ? reader.query('catalog_matches', { tree: { col: 'object_id', op: 'eq', v: id }, sort: 'id', direction: 'desc', limit: 1 })
+        ? reader.query('catalog_matches', { tree: { col: 'object_id', op: 'eq', v: id }, sort: 'match_id', direction: 'desc', limit: 1 })
         : Promise.resolve({ rows: [] as Row[], total: null }),
     ]);
     const { targets, spectra } = members.get(id) ?? { targets: [], spectra: [] };
     // the object row is readable when any member program is; without a readable member there is nothing to show
     if (targets.length === 0) return null;
-    const programName = new Map(programs.map((p) => [String(p.slug), str(p.program_name)]));
+    const programName = new Map(programs.map((p) => [String(p.program_slug), str(p.program_name)]));
     const memberTargets: ObjectMemberTarget[] = targets.map((t) => ({
-      id: Number(t.id),
-      target_id: String(t.target_id),
+      target_key_tmp: Number(t.target_id),
+      target_name: String(t.target_name),
       program_slug: String(t.program_slug),
       program_name: programName.get(String(t.program_slug)) ?? String(t.program_slug),
       observation: str(t.observation) ?? '',
       ra: Number(t.ra),
       dec: Number(t.dec),
-      redshift_auto: num(t.redshift_auto),
       max_snr: num(t.max_snr),
       max_exposure_time: num(t.max_exposure_time),
-      spectra: spectra.filter((s) => s.target_id === t.target_id).map(spectrumOf),
+      spectra: spectra.filter((s) => s.target_name === t.target_name).map(spectrumOf),
     })).sort((a, b) => (b.max_snr || 0) - (a.max_snr || 0));
 
     const header: ObjectHeader = {
-      id,
-      object_id: str(o.object_id) ?? name,
+      object_key_tmp: id,
+      object_name: str(o.object_name) ?? name,
       field: str(o.field) ?? '',
       ra: Number(o.ra),
       dec: Number(o.dec),
@@ -358,7 +355,6 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       last_inspected_at: str(o.last_inspected_at),
       last_inspected_by: str(o.last_inspected_by),
       last_data_change_at: null,
-      staleness_reason: null,
       needs_review: false,
       version: Number(o.version ?? 1),
       is_active: true,
@@ -386,7 +382,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
 
   async function photometryOf(match: Row | undefined): Promise<ObjectPhotometry | null> {
     if (!match) return null;
-    const rows = await reader.all('photometry', { col: 'match_id', op: 'eq', v: Number(match.id) });
+    const rows = await reader.all('photometry', { col: 'match_id', op: 'eq', v: Number(match.match_id) });
     const bands: Record<string, PhotometryBand> = {};
     for (const b of rows) {
       const entry: PhotometryBand = { flux: Number(b.flux), flux_err: Number(b.flux_err) };
@@ -412,7 +408,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
   /** Only a spectrum the viewer can read has files here (the row rules decide). */
   async function readable(fitsPath: string): Promise<boolean> {
     const name = fitsPath.slice(fitsPath.lastIndexOf('/') + 1).replace(/_spec\.fits$/, '');
-    const { rows } = await reader.query('spectra', { tree: { col: 'spectrum_id', op: 'eq', v: name }, limit: 5 });
+    const { rows } = await reader.query('spectra', { tree: { col: 'spectrum_name', op: 'eq', v: name }, limit: 5 });
     return rows.some((s) => s.fits_path === fitsPath);
   }
 
@@ -444,11 +440,14 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     },
     async lines(spectrumIds) {
       if (spectrumIds.length === 0) return { fits: [] };
-      const [fits, lines] = await Promise.all([
+      const [fits, lines, spectra] = await Promise.all([
         rowsIn(reader, 'line_fits', 'spectrum_id', spectrumIds),
         rowsIn(reader, 'lines', 'spectrum_id', spectrumIds),
+        rowsIn(reader, 'spectra', 'spectrum_id', spectrumIds),
       ]);
-      return { fits: lineFitsOf(fits, lines, 'target_id') };
+      // line_fits carries no target column: a fit's target is its spectrum's
+      const targetOf = new Map(spectra.map((s) => [Number(s.spectrum_id), s.target_name]));
+      return { fits: lineFitsOf(fits.map((f) => ({ ...f, target_name: targetOf.get(Number(f.spectrum_id)) ?? null })), lines, 'target_name') };
     },
     async listFits(args, limit) {
       const planned = plan(args);
@@ -459,7 +458,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
           spectra = (await reader.query('spectra', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
         } else {
           const objects = (await reader.query('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
-          spectra = [...(await membersOf(objects.map((o) => Number(o.id)))).values()].flatMap((m) => m.spectra);
+          spectra = [...(await membersOf(objects.map((o) => Number(o.object_id)))).values()].flatMap((m) => m.spectra);
         }
       } catch (err) {
         if (err instanceof QueryRejection) return { error: err.message };
@@ -481,7 +480,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });
       if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };
-      const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, nameCol: 'object_id', name });
+      const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, nameCol: 'object_name', name });
       return n ? { prev: n.prev, next: n.next, currentIndex: n.index, total: n.total } : { prev: null, next: null, currentIndex: 0, total: 0 };
     },
     // The shutters frozen with the release (the snapshot's own table, under
@@ -494,8 +493,8 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       try {
         rows = await reader.all('shutters', { and: [
           { col: 'field', op: 'eq', v: field },
-          { col: 'center_dec', op: 'gte', v: dec - r }, { col: 'center_dec', op: 'lte', v: dec + r },
-          { col: 'center_ra', op: 'gte', v: ra - dRa }, { col: 'center_ra', op: 'lte', v: ra + dRa },
+          { col: 'dec', op: 'gte', v: dec - r }, { col: 'dec', op: 'lte', v: dec + r },
+          { col: 'ra', op: 'gte', v: ra - dRa }, { col: 'ra', op: 'lte', v: ra + dRa },
         ] }, 2000);
       } catch (err) {
         // a snapshot from before the shutters table has no overlay
@@ -504,13 +503,13 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       }
       const cosDec = Math.cos((dec * Math.PI) / 180);
       return rows
-        .filter((s) => Math.hypot((Number(s.center_ra) - ra) * cosDec, Number(s.center_dec) - dec) <= r)
+        .filter((s) => Math.hypot((Number(s.ra) - ra) * cosDec, Number(s.dec) - dec) <= r)
         .map((s) => ({
-          id: Number(s.id),
-          object_id: str(s.object_id) ?? '',
+          shutter_id: Number(s.shutter_id),
+          target_name: str(s.target_name) ?? '',
           source_id: Number(s.source_id),
-          center_ra: Number(s.center_ra),
-          center_dec: Number(s.center_dec),
+          ra: Number(s.ra),
+          dec: Number(s.dec),
           position_angle: Number(s.position_angle),
           shutter_idx: Number(s.shutter_idx),
           dither_id: Number(s.dither_id),
@@ -524,13 +523,13 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
       const close = nearest(rows.map((o) => ({
-        id: Number(o.id), object_id: str(o.object_id) ?? '', field: str(o.field) ?? '',
+        object_key_tmp: Number(o.object_id), object_name: str(o.object_name) ?? '', field: str(o.field) ?? '',
         ra: Number(o.ra), dec: Number(o.dec), redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
         gratings: strings(o.gratings), n_spectra: Number(o.n_spectra ?? 0), distance: 0,
       })), ra, dec, limit, exclude);
-      const members = await membersOf(close.map((o) => o.id));
+      const members = await membersOf(close.map((o) => o.object_key_tmp));
       return close.map((o) => {
-        const m = members.get(o.id) ?? { targets: [], spectra: [] };
+        const m = members.get(o.object_key_tmp) ?? { targets: [], spectra: [] };
         const agg = scoped(m.targets, m.spectra);
         return { ...o, gratings: agg.gratings, n_spectra: agg.n_spectra };
       });

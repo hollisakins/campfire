@@ -9,7 +9,7 @@ describe('emission-line filter', () => {
   it('round-trips through the URL and only while a line is set', () => {
     const filters = { ...DEFAULT_FILTERS, line: 'CIII1908', line_snr_min: 3, line_include_stale: true };
     // the URL carries the tree (phase 3b): the pill is its exists node
-    const params = filtersToURLParams(filters, 1, 50, 'object_id', 'asc', 'objects');
+    const params = filtersToURLParams(filters, 1, 50, 'object_name', 'asc', 'objects');
     const node = { exists: 'lines', where: [{ col: 'line', op: 'eq', v: 'CIII1908' }, { col: 'snr', op: 'gte', v: 3 }] };
     expect(JSON.parse(params.get('q')!)).toEqual(node);
     expect(params.has('line')).toBe(false);
@@ -25,7 +25,7 @@ describe('emission-line filter', () => {
     expect(legacy.conditions).toEqual([{ exists: 'lines', where: [...node.where, { exists: 'line_fits', where: [{ col: 'stale_redshift', op: 'eq', v: false }] }] }]);
     expect(normalizeFilters(legacy, 'objects').line_include_stale).toBe(false);
     // bounds without a line are nothing
-    const orphan = filtersToURLParams({ ...DEFAULT_FILTERS, line_snr_min: 3 }, 1, 50, 'object_id', 'asc', 'objects');
+    const orphan = filtersToURLParams({ ...DEFAULT_FILTERS, line_snr_min: 3 }, 1, 50, 'object_name', 'asc', 'objects');
     expect(orphan.has('q')).toBe(false);
     // an unknown or component name from a shared link is dropped, never echoed
     for (const bad of ['=HYPERLINK("x")', 'x,y', 'CIII1907', 'nope']) {

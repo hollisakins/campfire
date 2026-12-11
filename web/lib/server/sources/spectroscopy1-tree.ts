@@ -24,7 +24,7 @@ type Scope = 'objects' | 'spectra' | 'targets' | 'lines' | 'line_fits' | 'photom
 /** live column -> release column, per live table. A column not listed is refused. */
 const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
   objects: {
-    id: 'object_id', object_id: 'object_name', field: 'field', ra: 'ra', dec: 'dec',
+    object_id: 'object_id', object_name: 'object_name', field: 'field', ra: 'ra', dec: 'dec',
     max_snr: 'max_snr', max_exposure_time: 'max_exposure_time',
     photo_z: 'photo_z', photo_z_err_lo: 'photo_z_err_lo', photo_z_err_hi: 'photo_z_err_hi',
     has_photometry: 'has_photometry', redshift: 'redshift', redshift_quality: 'redshift_quality',
@@ -32,7 +32,7 @@ const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
     inspected_used_auto: 'inspected_used_auto',
   },
   spectra: {
-    id: 'spectrum_id', spectrum_id: 'spectrum_name', target_id: 'target_name', grating: 'grating', filter: 'filter',
+    spectrum_id: 'spectrum_id', spectrum_name: 'spectrum_name', target_name: 'target_name', grating: 'grating', filter: 'filter',
     signal_to_noise: 'signal_to_noise', exposure_time: 'exposure_time', redshift_auto: 'redshift_auto',
     chi2_min: 'chi2_min', confidence: 'confidence', dq_flags: 'dq_flags', program_slug: 'program_slug',
     observation: 'observation', date_obs: 'date_obs', cfpipe_version: 'cfpipe_version',
@@ -40,8 +40,8 @@ const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
   },
   // a target's conditions, on the spectrum row that stands for it
   targets: {
-    target_id: 'target_name', field: 'field', program_slug: 'program_slug', observation: 'observation',
-    max_snr: 'signal_to_noise', max_exposure_time: 'exposure_time', redshift_auto: 'redshift_auto', dq_flags: 'dq_flags',
+    target_name: 'target_name', field: 'field', program_slug: 'program_slug', observation: 'observation',
+    max_snr: 'signal_to_noise', max_exposure_time: 'exposure_time',
   },
   lines: {
     spectrum_id: 'spectrum_id', line: 'line', component: 'component', wave_rest: 'wave_rest', wave_obs: 'wave_obs',
@@ -51,15 +51,15 @@ const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
     blend_into: 'blend_into', tied_to: 'tied_to', label: 'label', members: 'members',
   },
   line_fits: {
-    spectrum_id: 'spectrum_id', target_id: 'target_name', grating: 'grating', program_slug: 'program_slug',
+    spectrum_id: 'spectrum_id', grating: 'grating', program_slug: 'program_slug',
     observation: 'observation', z_used: 'z_used', z_source: 'z_source', z_quality: 'z_quality',
-    object_id: 'object_name', z_fit: 'z_fit', z_fit_err: 'z_fit_err', dv: 'dv', dv_err: 'dv_err',
+    fit_object_name: 'object_name', z_fit: 'z_fit', z_fit_err: 'z_fit_err', dv: 'dv', dv_err: 'dv_err',
     sigma_v: 'sigma_v', sigma_v_err: 'sigma_v_err', kin_source: 'kin_source', n_lines: 'n_lines',
     n_detected: 'n_detected', n_broad: 'n_broad', chi2: 'chi2', dof: 'dof', fit_version: 'fit_version',
     cfpipe_version: 'cfpipe_version', f_lsf: 'f_lsf', stale_redshift: 'stale_redshift',
   },
   catalog_matches: {
-    id: 'match_id', object_id: 'object_id', field: 'field', ra: 'ra', dec: 'dec', catalog_name: 'catalog_name',
+    match_id: 'match_id', object_id: 'object_id', field: 'field', ra: 'ra', dec: 'dec', catalog_name: 'catalog_name',
     catalog_id: 'catalog_id', match_distance_arcsec: 'match_distance_arcsec', photo_z: 'photo_z',
     photo_z_err_lo: 'photo_z_err_lo', photo_z_err_hi: 'photo_z_err_hi', has_pz: 'has_pz',
   },

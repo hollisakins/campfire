@@ -27,7 +27,7 @@ export interface ObjectLineRecord {
 /** One spectrum's fit row plus its live staleness. */
 export interface ObjectLineFit {
   spectrum_id: number;
-  target_id: string;
+  target_name: string;
   grating: string;
   z_used: number;
   z_source: 'inspected' | 'auto';

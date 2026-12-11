@@ -24,7 +24,7 @@ export function selectionParams(
   userId: string | null,
 ): SelectionParams {
   const text = filters?.search?.trim() || null;
-  const scope = filters?.search_scope ?? 'target_id';
+  const scope = filters?.search_scope ?? 'target_name';
   const comments = scope === 'my_comments' || scope === 'all_comments';
   return {
     p_program_slugs: programSlugs,

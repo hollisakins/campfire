@@ -29,12 +29,12 @@ import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
  */
 
 const OBJECT_SORT: Record<string, string> = {
-  object_id: 'object_name', field: 'field', ra: 'ra', dec: 'dec', redshift: 'redshift',
+  object_name: 'object_name', field: 'field', ra: 'ra', dec: 'dec', redshift: 'redshift',
   redshift_quality: 'redshift_quality', n_targets: 'n_targets', n_spectra: 'n_spectra',
   max_snr: 'max_snr', max_exposure_time: 'max_exposure_time', photo_z: 'photo_z',
 };
 const SPECTRUM_SORT: Record<string, string> = {
-  spectrum_id: 'spectrum_name', target_id: 'target_name', field: 'field', observation: 'observation',
+  spectrum_name: 'spectrum_name', target_name: 'target_name', field: 'field', observation: 'observation',
   program_slug: 'program_slug', redshift_auto: 'redshift_auto', signal_to_noise: 'signal_to_noise',
   exposure_time: 'exposure_time', grating: 'grating',
 };
@@ -100,9 +100,9 @@ export function publicKeyOf(url: string | null): string | null {
 
 function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
   return {
-    id: Number(s.spectrum_id),
-    spectrum_id: str(s.spectrum_name) ?? '',
-    target_id: str(s.target_name) ?? '',
+    spectrum_key_tmp: Number(s.spectrum_id),
+    spectrum_name: str(s.spectrum_name) ?? '',
+    target_name: str(s.target_name) ?? '',
     grating: str(s.grating) ?? '',
     filter: str(s.filter),
     fits_path: fitsPathOf(s, files),
@@ -151,7 +151,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     const objectsView = root === 'objects';
     let tree: TreeNode | null;
     try {
-      if (filters.search.trim() && filters.search_scope !== 'target_id') throw new UnsupportedFilter('A release has no comments to search.');
+      if (filters.search.trim() && filters.search_scope !== 'target_name') throw new UnsupportedFilter('A release has no comments to search.');
       // the tree the live catalog selects with (the line / band pill bounds the
       // row's aggregate, see `aggregateForm`), in the release's terms
       tree = releaseTree(treeOf(selectionNodes(filters, root)) as TreeNode | null, root);
@@ -207,8 +207,8 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     let spectra: SpectrumTarget[];
     if (objectsView) {
       spectra = rows.map((o) => ({
-        id: Number(o.object_id),
-        target_id: str(o.object_name) ?? '',
+        target_key_tmp: Number(o.object_id),
+        target_name: str(o.object_name) ?? '',
         field: str(o.field) ?? '',
         ra: Number(o.ra),
         dec: Number(o.dec),
@@ -235,7 +235,6 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         needs_review: false,
         program_slug: strings(o.programs)[0] ?? '',
         observation: '',
-        dq_flags: 0,
       }));
     } else {
       const [objects, files, summary] = await Promise.all([
@@ -250,9 +249,9 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         const o = objectById.get(Number(s.object_id));
         const slug = str(s.program_slug) ?? '';
         return {
-          id: Number(s.spectrum_id),
-          target_id: str(s.target_name) ?? '',
-          parent_object_id: str(s.object_name) ?? undefined,
+          target_key_tmp: Number(s.spectrum_id),
+          target_name: str(s.target_name) ?? '',
+          parent_object_name: str(s.object_name) ?? undefined,
           program_slug: slug,
           program_name: programName.get(slug) ?? undefined,
           field: str(s.field) ?? '',
@@ -263,7 +262,6 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
           redshift_auto: num(s.redshift_auto),
           redshift_inspected: num(o?.redshift_inspected),
           redshift_quality: Number(o?.redshift_quality ?? 0),
-          dq_flags: Number(s.dq_flags ?? 0),
           last_inspected_at: str(o?.last_inspected_at),
           last_inspected_by: str(o?.last_inspected_by),
           created_at: '',
@@ -351,14 +349,13 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     const memberTargets: ObjectMemberTarget[] = [...groups.entries()].map(([target, members]) => {
       const slug = str(members[0].program_slug) ?? '';
       return {
-        id: Math.min(...members.map((s) => Number(s.spectrum_id))),
-        target_id: target,
+        target_key_tmp: Math.min(...members.map((s) => Number(s.spectrum_id))),
+        target_name: target,
         program_slug: slug,
         program_name: programName.get(slug) ?? slug,
         observation: str(members[0].observation) ?? '',
         ra: Number(o.ra),
         dec: Number(o.dec),
-        redshift_auto: num(members.reduce((best, s) => (Number(s.signal_to_noise ?? -1) > Number(best.signal_to_noise ?? -1) ? s : best)).redshift_auto),
         max_snr: max(members.map((s) => num(s.signal_to_noise))),
         max_exposure_time: max(members.map((s) => num(s.exposure_time))),
         spectra: members.map((s) => spectrumOf(s, byName.get(String(s.spectrum_name)))),
@@ -366,8 +363,8 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     }).sort((a, b) => (b.max_snr || 0) - (a.max_snr || 0));
 
     const header: ObjectHeader = {
-      id: Number(o.object_id),
-      object_id: str(o.object_name) ?? name,
+      object_key_tmp: Number(o.object_id),
+      object_name: str(o.object_name) ?? name,
       field: str(o.field) ?? '',
       ra: Number(o.ra),
       dec: Number(o.dec),
@@ -385,7 +382,6 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       last_inspected_at: str(o.last_inspected_at),
       last_inspected_by: str(o.last_inspected_by),
       last_data_change_at: null,
-      staleness_reason: null,
       needs_review: false,
       version: 1,
       is_active: true,
@@ -526,11 +522,11 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         throw err;
       }
       return rows.map((s) => ({
-        id: Number(s.shutter_id),
-        object_id: str(s.target_name) ?? '',
+        shutter_id: Number(s.shutter_id),
+        target_name: str(s.target_name) ?? '',
         source_id: Number(s.source_id),
-        center_ra: Number(s.ra),
-        center_dec: Number(s.dec),
+        ra: Number(s.ra),
+        dec: Number(s.dec),
         position_angle: Number(s.position_angle),
         shutter_idx: Number(s.shutter_idx),
         dither_id: Number(s.dither_id),
@@ -544,7 +540,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
       return nearest(rows.map((o) => ({
-        id: Number(o.object_id), object_id: str(o.object_name) ?? '', field: str(o.field) ?? '',
+        object_key_tmp: Number(o.object_id), object_name: str(o.object_name) ?? '', field: str(o.field) ?? '',
         ra: Number(o.ra), dec: Number(o.dec), redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
         gratings: strings(o.gratings), n_spectra: Number(o.n_spectra ?? 0), distance: 0,
       })), ra, dec, limit, exclude);
@@ -555,13 +551,13 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
 /** Closest first, without `exclude`, at most `limit`. */
 export function nearest(objects: NearbyObject[], ra: number, dec: number, limit: number, exclude: string | null): NearbyObject[] {
   return objects
-    .filter((o) => o.object_id !== exclude)
+    .filter((o) => o.object_name !== exclude)
     .map((o) => ({ ...o, distance: separationDeg(ra, dec, o.ra, o.dec) }))
     .sort((a, b) => a.distance - b.distance)
     .slice(0, limit);
 }
 
-/** line_fits + lines rows as the object page's fits (`targetCol` names the target column of line_fits). */
+/** line_fits + lines rows as the object page's fits (`targetCol` names the column holding the target's name). */
 export function lineFitsOf(fits: Row[], lines: Row[], targetCol: string): ObjectLineFit[] {
   const bySpectrum = new Map<number, Record<string, ObjectLineRecord>>();
   for (const l of lines) {
@@ -581,7 +577,7 @@ export function lineFitsOf(fits: Row[], lines: Row[], targetCol: string): Object
   }
   return fits.map((f) => ({
     spectrum_id: Number(f.spectrum_id),
-    target_id: str(f[targetCol]) ?? '',
+    target_name: str(f[targetCol]) ?? '',
     grating: str(f.grating) ?? '',
     z_used: Number(f.z_used),
     z_source: (str(f.z_source) ?? 'auto') as ObjectLineFit['z_source'],

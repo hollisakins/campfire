@@ -17,6 +17,7 @@ import {
   CATALOGUE, CORRELATIONS, OPS_BY_TYPE, OP_LABEL, TABLE_NOUN, hasSkyPosition, isTreeOp, isTreeTable, leafDef, opArity,
   type LeafDef, type LeafType, type TreeOp, type TreeRoot, type TreeTable,
 } from './catalogue';
+import { upgradeTree } from '@/lib/column-aliases';
 
 export type Scalar = number | string | boolean | null;
 export type PredicateValue = Scalar | Scalar[];
@@ -148,12 +149,14 @@ export function validateNodes(nodes: unknown, root: TreeTable): TreeNode[] | nul
 /**
  * The conditions a `?q=` carries: a single node, or the children of a root
  * `and` group (its optional version key ignored). Null for anything else.
+ * Column names from before the key/name rename are read as the new ones
+ * (lib/column-aliases.ts), so old links keep working.
  */
 export function parseConditions(raw: string | null | undefined, root: TreeRoot): TreeNode[] | null {
   if (!raw || raw.length > MAX_TREE_BYTES) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = upgradeTree(JSON.parse(raw), root);
   } catch {
     return null;
   }

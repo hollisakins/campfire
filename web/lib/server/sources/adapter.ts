@@ -192,7 +192,7 @@ function intOr0(v: unknown): number {
 
 export function programsOf(summary: SourceSummary): ProgramOverview[] {
   return summary.programs.map((p) => ({
-    slug: p.slug,
+    program_slug: p.slug,
     program_name: str(p.program_name),
     pi_name: str(p.pi_name),
     description: str(p.description),
@@ -247,7 +247,7 @@ function pointingOf(row: unknown): Pointing {
 }
 
 export function observationsOf(summary: SourceSummary): ObservationOverview[] {
-  const programs = new Map(programsOf(summary).map((p) => [p.slug, p]));
+  const programs = new Map(programsOf(summary).map((p) => [p.program_slug, p]));
   return summary.observations.map((o) => {
     // a release from before the pointings table has only their number
     const pointings = Array.isArray(o.pointings) ? o.pointings.map(pointingOf) : null;
@@ -302,7 +302,7 @@ export function overviewOf(summary: SourceSummary): DatabaseOverview {
 export function filterOptionsOf(summary: SourceSummary): FilterOptionsResult {
   return {
     programs: programsOf(summary).map((p) => ({
-      slug: p.slug, program_name: p.program_name ?? p.slug, pi_name: p.pi_name, description: p.description,
+      program_slug: p.program_slug, program_name: p.program_name ?? p.program_slug, pi_name: p.pi_name, description: p.description,
       is_public: p.is_public, cycle: p.cycle, jwst_pids: p.jwst_pids, created_at: '',
     })),
     fields: [...summary.fields].sort(),

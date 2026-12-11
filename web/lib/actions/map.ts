@@ -36,7 +36,7 @@ export interface MapLayer {
 }
 
 export interface MapMarker {
-  target_id: string;
+  target_name: string;
   ra: number;
   dec: number;
   redshift: number | null;
@@ -47,7 +47,7 @@ export interface MapMarker {
 }
 
 export interface MapObjectMarker {
-  object_id: string;
+  object_name: string;
   ra: number;
   dec: number;
   redshift: number | null;
@@ -56,7 +56,7 @@ export interface MapObjectMarker {
   n_targets: number;
   n_spectra: number;
   programs: string[];
-  member_target_ids: string[];
+  member_target_names: string[];
 }
 
 export interface MapLayersResult {
@@ -98,27 +98,14 @@ export interface SkyBbox {
   decMax: number;
 }
 
-export interface SlitRegion {
-  center_ra: number;
-  center_dec: number;
-  position_angle: number;
-  object_id: string;
-  observation: string;
-  shutter_idx: number;
-}
-
-export interface SlitRegionsResult {
-  slits: SlitRegion[];
-  error?: string;
-}
-
 export interface Shutter {
-  /** Keyset cursor for get_field_shutters. */
-  id: number;
-  object_id: string;
+  /** shutters.shutter_id; the keyset cursor for get_field_shutters. */
+  shutter_id: number;
+  /** The name of the target the shutter observed (shutters.target_name). */
+  target_name: string;
   source_id: number;
-  center_ra: number;
-  center_dec: number;
+  ra: number;
+  dec: number;
   position_angle: number;
   shutter_idx: number;
   dither_id: number;

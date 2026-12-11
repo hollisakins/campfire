@@ -122,7 +122,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
       .eq('user_id', userId)
       .maybeSingle(),
     db.from('user_program_access').select('program_slug').eq('user_id', userId),
-    db.from('programs').select('slug, is_public'),
+    db.from('programs').select('program_slug, is_public'),
   ]);
 
   if (profileRes.error || grantsRes.error || programsRes.error) {
@@ -136,7 +136,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
     | { is_admin: boolean | null; is_link_account: boolean | null; can_comment: boolean | null; can_inspect: boolean | null }
     | null;
   const grantedSlugs = (grantsRes.data ?? []).map((r: { program_slug: string }) => r.program_slug);
-  const programs = (programsRes.data ?? []) as { slug: string; is_public: boolean | null }[];
+  const programs = (programsRes.data ?? []) as { program_slug: string; is_public: boolean | null }[];
 
   const base = {
     userId,
@@ -177,7 +177,7 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
       const { data: obs, error: obsErr } = await db
         .from('observations')
         .select('program_slug')
-        .eq('name', linkScope.observation)
+        .eq('observation', linkScope.observation)
         .maybeSingle();
       if (obsErr) throw obsErr;
       if (obs?.program_slug) accessibleSlugs = [obs.program_slug];
@@ -188,8 +188,8 @@ async function computeAccessContext(userId: string, db: SupabaseClient<Database>
   }
 
   const accessibleSlugs = base.isAdmin
-    ? programs.map(p => p.slug)
-    : [...new Set([...programs.filter(p => p.is_public === true).map(p => p.slug), ...grantedSlugs])];
+    ? programs.map(p => p.program_slug)
+    : [...new Set([...programs.filter(p => p.is_public === true).map(p => p.program_slug), ...grantedSlugs])];
 
   return { ...base, isLinkAccount: false, linkScope: null, accessibleSlugs };
 }

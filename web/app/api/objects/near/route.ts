@@ -2,8 +2,9 @@ import { NextRequest } from 'next/server';
 import { getRequestPrincipal } from '@/lib/auth/identity';
 
 export interface NearbyObject {
-  id: number;
-  object_id: string;
+  /** objects.object_id, the integer key (temporary name; see lib/row-keys.ts). */
+  object_key_tmp: number;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
