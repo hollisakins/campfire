@@ -17,7 +17,7 @@
 INSERT INTO public.exposures (field, filter, detector, filename, visit, stage,
                                      review_status, correction, mask_regions, notes,
                                      review_decided_at, date_obs)
-SELECT f.name, flt.f, det.d,
+SELECT f.field, flt.f, det.d,
        format('jw%s001001_02101_%s_%s_%s_cal.fits',
               lpad((100 + f.rn)::text, 5, '0'), lpad((10000 + n.i)::text, 5, '0'), det.d, flt.f),
        format('visit_%s', 1 + n.i % 4),
@@ -37,8 +37,8 @@ SELECT f.name, flt.f, det.d,
        CASE WHEN n.i % 8 = 5 THEN 'seed fixture: cosmic-ray cluster near detector edge' END,
        CASE WHEN n.i % 8 < 5 THEN now() - (n.i % 21) * interval '1 day' - interval '3 hours' END,
        (now() AT TIME ZONE 'utc') - interval '200 days' + (n.i * interval '1 hour')
-FROM (SELECT name, row_number() OVER (ORDER BY name) AS rn
-      FROM public.fields ORDER BY name LIMIT 2) f
+FROM (SELECT field, row_number() OVER (ORDER BY field) AS rn
+      FROM public.fields ORDER BY field LIMIT 2) f
 CROSS JOIN (VALUES ('f277w'), ('f444w')) AS flt(f)
 CROSS JOIN (VALUES ('nrca1'), ('nrca2'), ('nrcb1'), ('nrcb2')) AS det(d)
 CROSS JOIN generate_series(0, 7) AS n(i);
@@ -52,7 +52,7 @@ CROSS JOIN generate_series(0, 7) AS n(i);
 INSERT INTO public.exposures (instrument, field, filter, detector, filename, visit, stage,
                               review_status, correction, mask_regions,
                               image_width, image_height, date_obs)
-SELECT inst.token, f.name, inst.filt, inst.token,
+SELECT inst.token, f.field, inst.filt, inst.token,
        format('%stst0%sa%sq_%s', inst.letter, 1 + n.i / 4, n.i % 4, inst.suffix),
        format('%stst0%s', inst.letter, 1 + n.i / 4),
        'align',
@@ -72,7 +72,7 @@ SELECT inst.token, f.name, inst.filt, inst.token,
                                    n.i % 4, inst.suffix)))) END,
        inst.side, inst.side,
        (now() AT TIME ZONE 'utc') - interval '900 days' + (n.i * interval '20 minutes')
-FROM (SELECT name FROM public.fields ORDER BY name LIMIT 1) f
+FROM (SELECT field FROM public.fields ORDER BY field LIMIT 1) f
 CROSS JOIN (VALUES ('acswfc', 'j', 'flc', 'f814w', 4096),
                    ('wfc3ir', 'i', 'flt', 'f160w', 1014))
      AS inst(token, letter, suffix, filt, side)
@@ -111,14 +111,14 @@ VALUES ('11111111-1111-1111-1111-111111111111', 'config_sync', now() - interval 
 -- dashboard's "Deploy stalled" strip.
 INSERT INTO public.deploy_scope_state (scope_type, scope_key, version, last_actor, last_deploy_at,
                                        in_progress_since, in_progress_by, in_progress_host, heartbeat_at)
-SELECT 'field', f.name, 1, '11111111-1111-1111-1111-111111111111', now() - interval '40 days',
+SELECT 'field', f.field, 1, '11111111-1111-1111-1111-111111111111', now() - interval '40 days',
        now() - interval '3 hours', '11111111-1111-1111-1111-111111111111', 'laptop', now() - interval '2 hours 50 minutes'
-FROM (SELECT name FROM public.fields ORDER BY name LIMIT 1) f
+FROM (SELECT field FROM public.fields ORDER BY field LIMIT 1) f
 ON CONFLICT (scope_type, scope_key) DO NOTHING;
 
 INSERT INTO public.deploy_scope_state (scope_type, scope_key, version, last_actor, last_deploy_at)
-SELECT 'observation', o.name, 2, '11111111-1111-1111-1111-111111111111', now() - interval '2 days'
-FROM (SELECT name FROM public.observations ORDER BY name OFFSET 1 LIMIT 1) o
+SELECT 'observation', o.observation, 2, '11111111-1111-1111-1111-111111111111', now() - interval '2 days'
+FROM (SELECT observation FROM public.observations ORDER BY observation OFFSET 1 LIMIT 1) o
 ON CONFLICT (scope_type, scope_key) DO NOTHING;
 
 -- --- Access queue -------------------------------------------------------------
@@ -135,7 +135,7 @@ VALUES ('22222222-2222-2222-2222-222222222222', 'approved', 'Joining the inspect
 INSERT INTO public.sync_snapshots (started_at, completed_at, created_at, format_version, public_programs, files, status)
 SELECT now() - interval '19 hours' - interval '5 minutes', now() - interval '18 hours' - interval '50 minutes',
        now() - interval '19 hours', 1,
-       COALESCE(array_agg(p.slug ORDER BY p.slug) FILTER (WHERE p.is_public), '{}'::text[]),
+       COALESCE(array_agg(p.program_slug ORDER BY p.program_slug) FILTER (WHERE p.is_public), '{}'::text[]),
        '[]'::jsonb, 'ready'
 FROM public.programs p;
 
@@ -143,24 +143,24 @@ FROM public.programs p;
 -- The sampled flag_audit_log rows carry production timestamps (months old),
 -- so the 7-day counters would read zero; add a fresh burst on seeded objects.
 INSERT INTO public.flag_audit_log (object_id, user_id, field_name, old_value, new_value, changed_at)
-SELECT o.id,
+SELECT o.object_id,
        (ARRAY['11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'])[1 + o.rn % 2]::uuid,
        'redshift_quality', 0, 1 + o.rn % 4,
        (now() AT TIME ZONE 'utc') - (o.rn % 7) * interval '1 day' - (o.rn * interval '31 minutes')
-FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn
-      FROM public.objects WHERE is_active ORDER BY id LIMIT 10) o;
+FROM (SELECT object_id, row_number() OVER (ORDER BY object_id) AS rn
+      FROM public.objects WHERE is_active ORDER BY object_id LIMIT 10) o;
 
 INSERT INTO public.comments (object_id, user_id, content, created_at)
-SELECT o.id, '22222222-2222-2222-2222-222222222222',
+SELECT o.object_id, '22222222-2222-2222-2222-222222222222',
        'Seed fixture: line identifications look consistent with the quoted redshift.',
        (now() AT TIME ZONE 'utc') - interval '2 days'
-FROM (SELECT id FROM public.objects WHERE is_active ORDER BY id LIMIT 1) o;
+FROM (SELECT object_id FROM public.objects WHERE is_active ORDER BY object_id LIMIT 1) o;
 
 INSERT INTO public.comments (target_id, user_id, content, created_at)
-SELECT t.id, '11111111-1111-1111-1111-111111111111',
+SELECT t.target_id, '11111111-1111-1111-1111-111111111111',
        'Seed fixture: check the continuum slope before sign-off.',
        (now() AT TIME ZONE 'utc') - interval '5 days'
-FROM (SELECT id FROM public.targets ORDER BY id LIMIT 1) t;
+FROM (SELECT target_id FROM public.targets ORDER BY target_id LIMIT 1) t;
 
 -- --- Live changelog (field page) ---------------------------------------------
 -- A field with a seeded release gets one deploy that says what changed since:
@@ -262,7 +262,7 @@ BEGIN
   UPDATE public.fields
      SET instrument_coverage = COALESCE(instrument_coverage, '{}'::jsonb)
            || jsonb_build_object('miri', jsonb_build_object('area_arcmin2', 21.4, 'area_deg2', 0.00594444, 'pixel_scale_arcsec', 0.5))
-   WHERE name = f;
+   WHERE field = f;
 
   -- v0.2: both instruments (NIRCam now with the manifests and catalog above)
   FOR v IN SELECT unnest(ARRAY['v0.2', 'v0.3']) LOOP

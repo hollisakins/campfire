@@ -11,16 +11,16 @@
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_admin_dashboard.sql
 BEGIN;
 
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_ad_pub', 'AD pub', true)
-ON CONFLICT (slug) DO NOTHING;
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_ad_pub', 'AD pub', true)
+ON CONFLICT (program_slug) DO NOTHING;
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_ad_obs', 'zzz_ad_pub', 9403, 'zzz_ad_field');
-INSERT INTO fields (name, display_name) VALUES ('zzz_ad_field', 'AD field')
-ON CONFLICT (name) DO NOTHING;
+INSERT INTO fields (field, display_name) VALUES ('zzz_ad_field', 'AD field')
+ON CONFLICT (field) DO NOTHING;
 
 -- Objects: two uninspected with a published spectrum, one inspected, one
 -- inactive (never counted), one with no published spectrum (never counted).
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, redshift_quality, is_active) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum, redshift_quality, is_active) VALUES
   ('ZZZ-AD-1', 'zzz_ad_field', 152.00, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', true, 0, true),
   ('ZZZ-AD-2', 'zzz_ad_field', 152.01, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', true, 0, true),
   ('ZZZ-AD-3', 'zzz_ad_field', 152.02, 2.0, '{zzz_ad_pub}', '{zzz_ad_obs}', true, 4, true),

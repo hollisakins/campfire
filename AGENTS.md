@@ -22,6 +22,7 @@ Programs carry access control: proprietary programs are visible only to their me
 | Path | What | Read |
 |---|---|---|
 | `layout/` | `campfire-layout`: the single authority for directory and storage-key layout (local paths ↔ keys). Zero-dependency Python; mirrored in TS at `web/lib/layout.ts`. | `layout/AGENTS.md` |
+| `model/` | `model.json`: the data model, every table of the live catalog (schema `catalog`) and of a data release, with columns, types, units, descriptions and the catalog views' SQL. | `supabase/AGENTS.md` |
 | `pipeline/` | `campfire-pipeline` (`cfpipe`): JWST reduction. Runs locally, doesn't interface with the cloud. | `pipeline/AGENTS.md` |
 | `python/` | `campfire` (`campfire-jwst` on PyPI): API client, CLI, sync/storage engine, deployment and data-release tooling. | `python/AGENTS.md` |
 | `web/` | Next.js portal + `/api/v1` REST API. | `web/AGENTS.md` |
@@ -67,6 +68,7 @@ Programs carry access control: proprietary programs are visible only to their me
 |---|---|---|
 | `supabase/schemas/*.sql` | `supabase/migrations/` | `supabase db schema declarative sync -f <name> --no-apply` |
 | `layout/campfire_layout/products.py` (+ `bijection.py` dispatch tables) | `web/lib/layout-products.json` | `python scripts/sync_layout_products.py` (checked by `pipeline/tests/test_layout.py`) |
+| `model/model.json` (the data model) | `supabase/schemas/catalog.sql`, `python/campfire/model.json` | `python scripts/sync_model.py` (checked by `python/tests/test_model_sync.py`); a changed description or unit of a catalog column also needs the migration `python scripts/sync_model.py --column-comments` prints |
 | `pipeline/campfire_pipeline/nirspec/linelist.py` | `web/lib/linelist.json` (read by `linelist.ts`) | `python scripts/sync_linelist.py` |
 | `etc/campfire_etc/models/` | `web/public/etc/models/` | `cd web && npm run etc-models` |
 | `supabase/schemas/*.sql` (a local database reset from them) | `web/lib/supabase/database.types.ts` | `bash scripts/sync_db_types.sh` |

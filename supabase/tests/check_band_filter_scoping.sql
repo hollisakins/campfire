@@ -42,11 +42,11 @@ DECLARE
   c_both  CONSTANT TEXT[] := ARRAY['zzz_bf_pub', 'zzz_bf_prop'];
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_bf_pub',  'Band Filter Test Public',  true),
     ('zzz_bf_prop', 'Band Filter Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('bf_obs_pub',  'zzz_bf_pub',  9981, 'zzz_bf_field'),
     ('bf_obs_prop', 'zzz_bf_prop', 9982, 'zzz_bf_field');
 
@@ -60,26 +60,26 @@ BEGIN
   INSERT INTO user_program_access (user_id, program_slug) VALUES
     ('00000000-0000-0000-0000-0000000000b2', 'zzz_bf_prop');
 
-  INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+  INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES
     ('TEST-BF-PUB',   'zzz_bf_field', 150.00, 2.00, '{zzz_bf_pub}',  '{bf_obs_pub}',  true),
     ('TEST-BF-DUAL',  'zzz_bf_field', 150.01, 2.00, '{zzz_bf_pub}',  '{bf_obs_pub}',  true),
     ('TEST-BF-NODET', 'zzz_bf_field', 150.02, 2.00, '{zzz_bf_pub}',  '{bf_obs_pub}',  true),
     ('TEST-BF-DRAFT', 'zzz_bf_field', 150.03, 2.00, '{zzz_bf_pub}',  '{bf_obs_pub}',  false),
     ('TEST-BF-PROP',  'zzz_bf_field', 150.04, 2.00, '{zzz_bf_prop}', '{bf_obs_prop}', true);
 
-  SELECT id INTO v_pub   FROM objects WHERE object_id = 'TEST-BF-PUB';
-  SELECT id INTO v_dual  FROM objects WHERE object_id = 'TEST-BF-DUAL';
-  SELECT id INTO v_nodet FROM objects WHERE object_id = 'TEST-BF-NODET';
-  SELECT id INTO v_draft FROM objects WHERE object_id = 'TEST-BF-DRAFT';
-  SELECT id INTO v_prop  FROM objects WHERE object_id = 'TEST-BF-PROP';
+  SELECT object_id INTO v_pub   FROM objects WHERE object_name = 'TEST-BF-PUB';
+  SELECT object_id INTO v_dual  FROM objects WHERE object_name = 'TEST-BF-DUAL';
+  SELECT object_id INTO v_nodet FROM objects WHERE object_name = 'TEST-BF-NODET';
+  SELECT object_id INTO v_draft FROM objects WHERE object_name = 'TEST-BF-DRAFT';
+  SELECT object_id INTO v_prop  FROM objects WHERE object_name = 'TEST-BF-PROP';
 
   -- One published spectrum on the public and the proprietary object (for the
   -- spectra RPC), a draft one on the draft object.
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-bf-pub',   'zzz_bf_field', 150.00, 2.00, 'zzz_bf_pub',  'bf_obs_pub',  v_pub),
     ('test-bf-draft', 'zzz_bf_field', 150.03, 2.00, 'zzz_bf_pub',  'bf_obs_pub',  v_draft),
     ('test-bf-prop',  'zzz_bf_field', 150.04, 2.00, 'zzz_bf_prop', 'bf_obs_prop', v_prop);
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-bf-pub',   'PRISM', '/tmp/bf_pub_prism.fits',   10.0, 1000.0, 'published'),
     ('test-bf-draft', 'PRISM', '/tmp/bf_draft_prism.fits', 10.0, 1000.0, 'draft'),
     ('test-bf-prop',  'PRISM', '/tmp/bf_prop_prism.fits',  10.0, 1000.0, 'published');
@@ -88,7 +88,7 @@ BEGIN
   -- trigger unnests these into photometry.
   PERFORM public.catalog_matches_upsert((
     SELECT jsonb_agg(jsonb_build_object(
-             'object_id', o.id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', c.catalog,
+             'object_id', o.object_id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', c.catalog,
              'photometry', jsonb_build_object('flux_unit', 'uJy', 'bands', jsonb_build_object(
                'f444w', jsonb_build_object('flux', c.flux, 'flux_err', c.err, 'wav', 4.4)))))
   FROM (VALUES
@@ -98,10 +98,10 @@ BEGIN
     ('TEST-BF-NODET', 'zzz_bf_cat_a', -0.5,     0.5),     -- no mag,    S/N -1
     ('TEST-BF-DRAFT', 'zzz_bf_cat_a',  2.29087, 0.02),    -- mag 23.00, S/N ~115
     ('TEST-BF-PROP',  'zzz_bf_cat_a',  0.91201, 0.03)     -- mag 24.00, S/N ~30
-  ) AS c(object_id, catalog, flux, err)
-  JOIN objects o ON o.object_id = c.object_id));
+  ) AS c(object_name, catalog, flux, err)
+  JOIN objects o ON o.object_name = c.object_name));
 
-  IF (SELECT count(*) FROM photometry b JOIN catalog_matches p ON p.id = b.match_id
+  IF (SELECT count(*) FROM photometry b JOIN catalog_matches p ON p.match_id = b.match_id
       WHERE p.catalog_name LIKE 'zzz\_bf\_%') <> 6 THEN
     RAISE EXCEPTION 'fixture: trigger did not unnest 6 band rows';
   END IF;
@@ -196,13 +196,13 @@ BEGIN
   IF v_count <> 2 OR jsonb_array_length(v_json) <> 2 THEN
     RAISE EXCEPTION 'paginated objects mag <= 26.5: want 2 rows, got count=% rows=%', v_count, v_json;
   END IF;
-  IF v_json -> 0 ->> 'object_id' <> 'TEST-BF-PUB' OR v_json -> 1 ->> 'object_id' <> 'TEST-BF-DUAL' THEN
+  IF v_json -> 0 ->> 'object_name' <> 'TEST-BF-PUB' OR v_json -> 1 ->> 'object_name' <> 'TEST-BF-DUAL' THEN
     RAISE EXCEPTION 'paginated objects sorted by band_mag asc: wrong order: %', v_json;
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_json) r(row) WHERE (r.row ->> 'band_mag')::float8 > 26.5) THEN
     RAISE EXCEPTION 'paginated objects: a row displays a magnitude outside the window that admitted it: %', v_json;
   END IF;
-  SELECT r.row INTO v_row FROM jsonb_array_elements(v_json) r(row) WHERE r.row ->> 'object_id' = 'TEST-BF-DUAL';
+  SELECT r.row INTO v_row FROM jsonb_array_elements(v_json) r(row) WHERE r.row ->> 'object_name' = 'TEST-BF-DUAL';
   IF abs((v_row ->> 'band_mag')::float8 - 26.0) > 0.01 OR abs((v_row ->> 'band_snr')::float8 - 7.99) > 0.05 THEN
     RAISE EXCEPTION 'paginated objects: dual-catalog row displays wrong aggregates: %', v_row;
   END IF;
@@ -216,12 +216,12 @@ BEGIN
       p_sort_column   => 'band_mag',
       p_sort_direction => 'asc'
     );
-  IF v_count <> 3 OR v_json -> 2 ->> 'object_id' <> 'TEST-BF-NODET' OR (v_json -> 2 -> 'band_mag') <> 'null'::jsonb THEN
+  IF v_count <> 3 OR v_json -> 2 ->> 'object_name' <> 'TEST-BF-NODET' OR (v_json -> 2 -> 'band_mag') <> 'null'::jsonb THEN
     RAISE EXCEPTION 'paginated objects unwindowed: want 3 rows with the no-mag row last: count=% rows=%', v_count, v_json;
   END IF;
 
   -- get_filtered_object_ids agrees (it sorts through the same join).
-  v_text := ARRAY(SELECT object_id FROM public.get_filtered_object_ids(
+  v_text := ARRAY(SELECT object_name FROM public.get_filtered_object_ids(
       p_program_slugs => c_pub,
       p_fields        => ARRAY['zzz_bf_field'],
       p_band          => 'f444w',
@@ -239,7 +239,7 @@ BEGIN
       p_fields        => ARRAY['zzz_bf_field'],
       p_band          => 'f444w'
     );
-  IF v_count <> 1 OR v_json -> 0 ->> 'target_id' <> 'test-bf-pub'
+  IF v_count <> 1 OR v_json -> 0 ->> 'target_name' <> 'test-bf-pub'
      OR abs((v_json -> 0 ->> 'band_mag')::float8 - 25.0) > 0.01 THEN
     RAISE EXCEPTION 'paginated spectra: want the one published public spectrum at mag 25: count=% rows=%', v_count, v_json;
   END IF;

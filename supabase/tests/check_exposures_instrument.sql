@@ -20,8 +20,8 @@
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_exposures_instrument.sql
 BEGIN;
 
-INSERT INTO fields (name, display_name) VALUES ('zzz_ei_field', 'EI field')
-ON CONFLICT (name) DO NOTHING;
+INSERT INTO fields (field, display_name) VALUES ('zzz_ei_field', 'EI field')
+ON CONFLICT (field) DO NOTHING;
 
 -- No instrument given: NIRCam.
 INSERT INTO exposures (field, filter, detector, filename, stage, review_status) VALUES

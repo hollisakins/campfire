@@ -88,18 +88,18 @@ BEGIN
     pg_temp.zzz_as('authenticated', p_uid, 'SELECT to_jsonb(public.accessible_program_slugs())::text')::jsonb));
   c_spec := format('(NOT %L::boolean AND s.program_slug = ANY(%L::text[]) AND (s.deploy_status = ''published'' OR %L::boolean))', v_link, v_slugs, v_admin);
   c_obj := format('(NOT %L::boolean AND o.evidence_programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
-  c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.id = m.object_id AND %s))', v_link, c_obj);
+  c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.object_id = m.object_id AND %s))', v_link, c_obj);
   FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters'] LOOP
     q := CASE t
       WHEN 'objects' THEN format('SELECT count(*) FROM public.dr_objects o WHERE o.tag = ''DR-seed'' AND %s', c_obj)
       WHEN 'targets' THEN format('SELECT count(*) FROM public.dr_targets x WHERE x.tag = ''DR-seed'' AND NOT %L::boolean AND x.program_slug = ANY(%L::text[]) AND (x.has_published_spectrum OR %L::boolean)', v_link, v_slugs, v_admin)
       WHEN 'spectra' THEN format('SELECT count(*) FROM public.dr_spectra s WHERE s.tag = ''DR-seed'' AND %s', c_spec)
-      WHEN 'line_fits' THEN format('SELECT count(*) FROM public.dr_line_fits f WHERE f.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = f.tag AND s.id = f.spectrum_id AND %s)', c_spec)
-      WHEN 'lines' THEN format('SELECT count(*) FROM public.dr_lines l WHERE l.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = l.tag AND s.id = l.spectrum_id AND %s)', c_spec)
+      WHEN 'line_fits' THEN format('SELECT count(*) FROM public.dr_line_fits f WHERE f.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = f.tag AND s.spectrum_id = f.spectrum_id AND %s)', c_spec)
+      WHEN 'lines' THEN format('SELECT count(*) FROM public.dr_lines l WHERE l.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = l.tag AND s.spectrum_id = l.spectrum_id AND %s)', c_spec)
       WHEN 'catalog_matches' THEN format('SELECT count(*) FROM public.dr_catalog_matches m WHERE m.tag = ''DR-seed'' AND %s', c_match)
-      WHEN 'photometry' THEN format('SELECT count(*) FROM public.dr_photometry b WHERE b.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_catalog_matches m WHERE m.tag = b.tag AND m.id = b.match_id AND %s)', c_match)
+      WHEN 'photometry' THEN format('SELECT count(*) FROM public.dr_photometry b WHERE b.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_catalog_matches m WHERE m.tag = b.tag AND m.match_id = b.match_id AND %s)', c_match)
       -- the live rules of programs, observations and shutters (a shutter has no program gate)
-      WHEN 'programs' THEN format('SELECT count(*) FROM public.dr_programs g WHERE g.tag = ''DR-seed'' AND NOT %L::boolean AND g.slug = ANY(%L::text[])', v_link, v_slugs)
+      WHEN 'programs' THEN format('SELECT count(*) FROM public.dr_programs g WHERE g.tag = ''DR-seed'' AND NOT %L::boolean AND g.program_slug = ANY(%L::text[])', v_link, v_slugs)
       WHEN 'observations' THEN format('SELECT count(*) FROM public.dr_observations ob WHERE ob.tag = ''DR-seed'' AND NOT %L::boolean AND ob.program_slug = ANY(%L::text[])', v_link, v_slugs)
       WHEN 'shutters' THEN format('SELECT count(*) FROM public.dr_shutters sh WHERE sh.tag = ''DR-seed'' AND NOT %L::boolean AND (sh.has_published_spectrum OR %L::boolean)', v_link, v_admin)
     END;
@@ -135,7 +135,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   -- the proprietary programs frozen in DR-seed that user@ holds and viewer@ does not
   SELECT array_agg(DISTINCT s.program_slug ORDER BY s.program_slug) INTO priv
-  FROM dr_spectra s JOIN programs p ON p.slug = s.program_slug
+  FROM dr_spectra s JOIN programs p ON p.program_slug = s.program_slug
   WHERE s.tag = 'DR-seed' AND NOT p.is_public
     AND EXISTS (SELECT 1 FROM user_program_access a WHERE a.user_id = usr AND a.program_slug = s.program_slug)
     AND NOT EXISTS (SELECT 1 FROM user_program_access a WHERE a.user_id = vwr AND a.program_slug = s.program_slug);
@@ -161,11 +161,11 @@ BEGIN
   -- an object whose frozen spectra are all of programs viewer@ lacks, while
   -- its live `programs` also named a public program (that program's spectra
   -- of it were unpublished at the freeze, so none is frozen)
-  SELECT o.id INTO lone_id FROM dr_objects o WHERE o.tag = 'DR-seed' AND o.evidence_programs <@ priv ORDER BY o.id LIMIT 1;
-  SELECT p.slug INTO pub_slug FROM programs p WHERE p.is_public AND NOT (p.slug = ANY (priv)) ORDER BY p.slug LIMIT 1;
+  SELECT o.object_id INTO lone_id FROM dr_objects o WHERE o.tag = 'DR-seed' AND o.evidence_programs <@ priv ORDER BY o.object_id LIMIT 1;
+  SELECT p.program_slug INTO pub_slug FROM programs p WHERE p.is_public AND NOT (p.program_slug = ANY (priv)) ORDER BY p.program_slug LIMIT 1;
   IF lone_id IS NULL OR pub_slug IS NULL THEN RAISE EXCEPTION 'the seed should freeze an object of proprietary programs alone'; END IF;
   ALTER TABLE dr_objects DISABLE TRIGGER USER;
-  UPDATE dr_objects SET programs = programs || pub_slug WHERE tag = 'DR-seed' AND id = lone_id;
+  UPDATE dr_objects SET programs = programs || pub_slug WHERE tag = 'DR-seed' AND object_id = lone_id;
   ALTER TABLE dr_objects ENABLE TRIGGER USER;
 
   -- 2. build (after the live records changed: the snapshot is the freeze's)
@@ -227,7 +227,7 @@ BEGIN
     RAISE EXCEPTION 'the snapshot is granted beyond SELECT to authenticated and service_role';
   END IF;
   FOREACH got IN ARRAY ARRAY['UPDATE snap_dr_seed.objects SET redshift = 1', 'DELETE FROM snap_dr_seed.spectra',
-                             'INSERT INTO snap_dr_seed.programs (slug) VALUES (''x'')', 'TRUNCATE snap_dr_seed.lines'] LOOP
+                             'INSERT INTO snap_dr_seed.programs (program_slug) VALUES (''x'')', 'TRUNCATE snap_dr_seed.lines'] LOOP
     IF pg_temp.zzz_try(got) NOT LIKE 'ERR:%sealed data release%' THEN RAISE EXCEPTION 'a sealed snapshot table took: %', got; END IF;
   END LOOP;
   IF pg_temp.zzz_as('authenticated', adm, 'UPDATE snap_dr_seed.objects SET redshift = 1 RETURNING ''wrote''') NOT LIKE 'ERR:%' THEN
@@ -248,15 +248,15 @@ BEGIN
   IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = ANY (%L)', priv)) <> n_priv::text
      OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = ANY (%L)', priv)) <> '0'
      OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.manifest WHERE program_slug = ANY (%L)', priv)) <> '0'
-     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.programs WHERE slug = ANY (%L)', priv)) <> '0'
-     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.lines l JOIN snap_dr_seed.spectra s ON s.id = l.spectrum_id WHERE s.program_slug = ANY (%L)', priv)) <> '0' THEN
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.programs WHERE program_slug = ANY (%L)', priv)) <> '0'
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.lines l JOIN snap_dr_seed.spectra s ON s.spectrum_id = l.spectrum_id WHERE s.program_slug = ANY (%L)', priv)) <> '0' THEN
     RAISE EXCEPTION 'the proprietary rows are not scoped to their members';
   END IF;
   -- an object is read by the programs of its frozen spectra, not by every
   -- program its live row named
-  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE id = %s', lone_id)) <> '0'
+  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', lone_id)) <> '0'
      OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.catalog_matches WHERE object_id = %s', lone_id)) <> '0'
-     OR pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE id = %s', lone_id)) <> '1' THEN
+     OR pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', lone_id)) <> '1' THEN
     RAISE EXCEPTION 'an object whose frozen spectra are all proprietary is read through a program with no frozen spectrum of it';
   END IF;
   IF pg_temp.zzz_as('authenticated', lnk, 'SELECT (SELECT count(*) FROM snap_dr_seed.objects) + (SELECT count(*) FROM snap_dr_seed.spectra) + (SELECT count(*) FROM snap_dr_seed.manifest) + (SELECT count(*) FROM snap_dr_seed.programs) + (SELECT count(*) FROM snap_dr_seed.observations)') <> '0' THEN
@@ -273,12 +273,12 @@ BEGIN
   IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', priv[1])) <> '0' THEN
     RAISE EXCEPTION 'a removed member still sees the program';
   END IF;
-  UPDATE programs SET is_public = true WHERE slug = priv[1];      -- the embargo ends
+  UPDATE programs SET is_public = true WHERE program_slug = priv[1];      -- the embargo ends
   IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', priv[1])) <> got
      OR pg_temp.zzz_as('anon', NULL, 'SELECT count(*)::text FROM snap_dr_seed.spectra') NOT LIKE 'ERR:%' THEN
     RAISE EXCEPTION 'a program made public is not every account''s, or the snapshot opened to anon';
   END IF;
-  UPDATE programs SET is_public = false WHERE slug = priv[1];
+  UPDATE programs SET is_public = false WHERE program_slug = priv[1];
   INSERT INTO user_program_access (user_id, program_slug) VALUES (usr, priv[1]);
   RAISE NOTICE 'OK 4: a member added later sees the program, a removed one loses it, a public program is every account''s';
 

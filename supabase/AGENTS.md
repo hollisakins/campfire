@@ -7,8 +7,9 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 
 - **`supabase/schemas/` defines the whole database**: tables, functions,
   triggers, views, indexes, policies, in that file order (`schema_paths` in
-  `config.toml`). Read the schema files, never the migrations, to learn the
-  current definition of anything.
+  `config.toml`), then `catalog.sql`, which `scripts/sync_model.py` generates
+  from `model/model.json` (never edit it by hand). Read the schema files, never
+  the migrations, to learn the current definition of anything.
 - **Migrations are the deployment mechanism.** Generate them from the schema
   files with pg-delta (`supabase db schema declarative sync -f <name> --no-apply`)
   and commit both together. `ops/scripts/deploy-dev.sh` applies them to staging
@@ -31,7 +32,10 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `storage_objects`. A backfill is a resumable script under `scripts/`
   (template: `scripts/backfill_zfit_scalars.py`).
 - Not declarative (write a plain migration under `supabase/migrations/`): casts,
-  operators, text-search objects, DML, and **renames**. pg-delta turns a rename
+  operators, text-search objects, DML, role settings (`roles.sql` holds the
+  local copy), comments on a view's columns (for `catalog.sql`,
+  `python scripts/sync_model.py --column-comments` prints the migration), and
+  **renames**. pg-delta turns a rename
   into DROP + CREATE, so rename with a hand-written `ALTER … RENAME` migration,
   then generate a second migration for the function bodies and comments that change with it.
 - A CHECK widened on a large table (`storage_objects`, `dr_manifest`) is
@@ -54,13 +58,15 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 ## Catalog model version
 
 `catalog_model_version()` is the version of the live catalog's tables, as
-`(major, minor)`. Clients compare the major with the one they were written
-for (`GET /api/v1/version` reports it; `begin_deploy_scope` refuses a writer
-that states another). A migration that renames or removes a catalog column or
-table, or changes what one means or a key, raises the major in the same
-migration, and the client (`python/campfire/catalog_model.py`) moves with it;
-one that only adds a column or a table raises the minor. Guard:
-`check_catalog_model.sql`.
+`(major, minor)`; `catalog.model_version` reports the same to the SQL login.
+Both are generated from `catalog_version` in `model/model.json`. Clients
+compare the major with the one they were written for (`GET /api/v1/version`
+reports it; `begin_deploy_scope` refuses a writer that states another, or
+states none). A change that renames or removes a catalog column or table, or
+changes what one means or a key, raises the major in the model file, in the
+same PR, and the client (`python/campfire/catalog_model.py`) moves with it;
+one that only adds a column or a table raises the minor. Guards:
+`check_catalog_model.sql`, `check_catalog_contract.sql`.
 
 ## Release schemas
 
@@ -169,12 +175,16 @@ program is public or the viewer holds access to it. When adding or changing tabl
   observation) instead reads through its parent: `EXISTS (SELECT 1 FROM
   <parent> WHERE <key>)`, which runs under the caller's own policy on the
   parent. Add it to `check_access_matrix.sql`.
-- **A new catalog table readable by the public SQL login** (`campfire_reader`)
-  needs a grant in `tables.sql`, a `reader_select_*` policy in `policies.sql`
-  that uses column predicates only (the role has no JWT, so no helper
-  functions), and a row in the allowlist of `check_reader_role.sql`. A new
-  aggregate column on `objects` must join `reader.objects` in `views.sql` and the
-  excluded-column list. Contract: `reader-role.md` (this directory).
+- **The public SQL login** (`campfire_reader`) reads the views of schema
+  `catalog` and no live table. A table or column it should read goes into
+  `model/model.json` on the catalog surface, with the view's SQL: a row
+  predicate on stored columns that admits what a signed-out reader of the
+  portal may see (the views run as their owner, under no RLS), and aggregates
+  over public published members only; then regenerate. Give the new view's row
+  rule a line in the reference list of `check_reader_role.sql` (3b). A function
+  a view calls is checked against the reader, so it needs a grant to
+  `campfire_reader` and a place in that guard's allowlist, and must be plain
+  IMMUTABLE SQL over its arguments. Contract: `reader-role.md` (this directory).
 - **SECURITY DEFINER functions scope their own rows.** Several filter helpers
   (`object_line_values`, `object_band_values`, `identify_files`, …) bypass RLS for
   performance. They take explicit `p_program_slugs` / `p_include_unpublished`

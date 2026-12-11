@@ -8,7 +8,7 @@
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_deploy_changelog.sql
 BEGIN;
 
-INSERT INTO fields (name) VALUES ('zzz_cl_field');
+INSERT INTO fields (field) VALUES ('zzz_cl_field');
 INSERT INTO deployments (id, field, status, published_at) VALUES
   (990001, 'zzz_cl_field', 'published', now()),
   (990002, 'zzz_cl_field', 'published', now());

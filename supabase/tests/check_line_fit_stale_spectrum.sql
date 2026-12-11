@@ -64,13 +64,13 @@ END $$;
 -- 2. Fixtures: four spectra, one fit each, covering the four combinations the
 --    ledger must tell apart.
 -- ---------------------------------------------------------------------------
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_lfs_prog', 'Line-fit staleness test', true);
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_lfs_obs', 'zzz_lfs_prog', 9201, 'zzz_lfs_field');
-INSERT INTO fields (name) VALUES ('zzz_lfs_field');
+INSERT INTO fields (field) VALUES ('zzz_lfs_field');
 
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, has_published_spectrum)
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, has_published_spectrum)
 VALUES
   ('zzz-lfs-cards',   'zzz_lfs_field', 150.00, 2.0, 'zzz_lfs_prog', 'zzz_lfs_obs', true),
   ('zzz-lfs-science', 'zzz_lfs_field', 150.01, 2.0, 'zzz_lfs_prog', 'zzz_lfs_obs', true),
@@ -81,7 +81,7 @@ VALUES
 -- science: science hash moved (a real re-reduction)
 -- oldfit:  the fit predates SCIHASH; file hash moved -> stale by the old rule
 -- fresh:   nothing moved
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status, file_hash, science_hash) VALUES
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status, file_hash, science_hash) VALUES
   ('zzz-lfs-cards',   'PRISM', '/tmp/zzz_lfs_cards_spec.fits',   'published',
      'sha256:' || repeat('2', 64), 'sha256:' || repeat('a', 64)),
   ('zzz-lfs-science', 'PRISM', '/tmp/zzz_lfs_science_spec.fits', 'published',
@@ -92,13 +92,13 @@ INSERT INTO spectra (target_id, grating, fits_path, deploy_status, file_hash, sc
      'sha256:' || repeat('1', 64), 'sha256:' || repeat('a', 64));
 
 INSERT INTO line_fits
-  (spectrum_id, target_id, grating, program_slug, observation, z_used, z_source, z_quality,
+  (spectrum_id, grating, program_slug, observation, z_used, z_source, z_quality,
    fit_version, spectrum_hash, spectrum_science_hash)
-SELECT s.id, s.target_id, s.grating, 'zzz_lfs_prog', 'zzz_lfs_obs', 5.0, 'inspected', 4,
+SELECT s.spectrum_id, s.grating, 'zzz_lfs_prog', 'zzz_lfs_obs', 5.0, 'inspected', 4,
        '2', 'sha256:' || repeat('1', 64),
-       CASE WHEN s.target_id = 'zzz-lfs-oldfit' THEN NULL ELSE 'sha256:' || repeat('a', 64) END
+       CASE WHEN s.target_name = 'zzz-lfs-oldfit' THEN NULL ELSE 'sha256:' || repeat('a', 64) END
 FROM spectra s
-WHERE s.target_id LIKE 'zzz-lfs-%';
+WHERE s.target_name LIKE 'zzz-lfs-%';
 
 -- ---------------------------------------------------------------------------
 -- 3. The ledger view.
@@ -107,10 +107,10 @@ DO $$
 DECLARE
   v_stale text[];
 BEGIN
-  SELECT COALESCE(array_agg(target_id ORDER BY target_id), '{}')
+  SELECT COALESCE(array_agg(target_name ORDER BY target_name), '{}')
   INTO v_stale
   FROM line_fits_status
-  WHERE target_id LIKE 'zzz-lfs-%' AND stale_spectrum;
+  WHERE target_name LIKE 'zzz-lfs-%' AND stale_spectrum;
   IF v_stale <> ARRAY['zzz-lfs-oldfit', 'zzz-lfs-science'] THEN
     RAISE EXCEPTION 'line_fits_status: expected stale_spectrum on {oldfit, science}, got %', v_stale;
   END IF;
@@ -133,7 +133,7 @@ BEGIN
   SELECT count(*) INTO v_disagree
   FROM line_fits_status v
   JOIN rpc ON rpc.spectrum_id = v.spectrum_id
-  WHERE v.target_id LIKE 'zzz-lfs-%'
+  WHERE v.target_name LIKE 'zzz-lfs-%'
     AND (v.stale_spectrum IS DISTINCT FROM rpc.stale_spectrum
          OR v.stale_redshift IS DISTINCT FROM rpc.stale_redshift);
   IF v_disagree <> 0 THEN
@@ -155,7 +155,7 @@ DO $$
 BEGIN
   BEGIN
     UPDATE line_fits SET spectrum_science_hash = 'abc'
-    WHERE target_id = 'zzz-lfs-fresh';
+    WHERE spectrum_id = (SELECT spectrum_id FROM spectra WHERE target_name = 'zzz-lfs-fresh');
     RAISE EXCEPTION 'line_fits_spectrum_science_hash_check did not fire';
   EXCEPTION WHEN check_violation THEN
     NULL;

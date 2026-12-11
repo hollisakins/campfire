@@ -7,9 +7,10 @@
 -- it are declarative in supabase/schemas/ as usual. Keep the two in step.
 --
 -- campfire_reader (Catalog Read Model phase 4, supabase/reader-role.md): a
--- read-only Postgres login for public data. SELECT on the catalog tables and
--- the published data releases under its own RLS policies, nothing else: no
--- functions, no sequences, no other schema. No password here: the operator
+-- read-only Postgres login for public data. SELECT on the views of schema
+-- catalog (supabase/schemas/catalog.sql) and the published data releases,
+-- nothing else: no table of the live catalog, no sequences, no function
+-- beyond the two the catalog views call. No password here: the operator
 -- sets one on the VM (ops/scripts/reader-setup.sh); locally the role has no
 -- password and is reached with SET ROLE.
 DO $$
@@ -35,7 +36,7 @@ ALTER ROLE campfire_reader SET statement_timeout = '30s';
 ALTER ROLE campfire_reader SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE campfire_reader SET lock_timeout = '5s';
 ALTER ROLE campfire_reader SET default_transaction_read_only = on;
-ALTER ROLE campfire_reader SET search_path = reader, public;
+ALTER ROLE campfire_reader SET search_path = catalog, public;
 
 -- campfire_release_owner: owns the sealed index schema of each data release
 -- (rel_<tag>, built by dr_index_begin / dr_index_seal from the release's

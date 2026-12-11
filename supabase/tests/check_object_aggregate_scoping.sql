@@ -10,7 +10,8 @@
 -- / gratings. This asserts the canonical helper object_scoped_aggregates() and
 -- the primary catalog RPC get_filtered_objects_paginated() scope those columns.
 -- The other read paths (CSV export, Python sync, map markers, object detail)
--- reuse the same helper or mirror its logic.
+-- reuse the same helper or mirror its logic; catalog.objects (the public SQL
+-- login's) computes its own and is compared with the helper here.
 --
 -- Run locally:
 --   eval "$(supabase status -o env | grep '^DB_URL=')"
@@ -33,28 +34,28 @@ BEGIN
   -- Fixtures: one public + one proprietary program, one object spanning both,
   -- one target (with one spectrum) per program. Global stored aggregates on the
   -- object deliberately span both programs.
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_test_pub',  'Scoping Test Public',  true),
     ('zzz_test_prop', 'Scoping Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('obs_pub',  'zzz_test_pub',  9991, 'zzz_test_field'),
     ('obs_prop', 'zzz_test_prop', 9992, 'zzz_test_field');
 
-  INSERT INTO objects (object_id, field, ra, dec,
+  INSERT INTO objects (object_name, field, ra, dec,
                        n_targets, n_spectra, programs, gratings, observations,
                        max_snr, max_exposure_time)
   VALUES ('TEST-OBJ-SCOPING', 'zzz_test_field', 150.0, 2.0,
           2, 2, ARRAY['zzz_test_prop','zzz_test_pub'],
           ARRAY['G395M','PRISM'], ARRAY['obs_prop','obs_pub'],
           30.0, 2000.0)
-  RETURNING id INTO v_obj_id;
+  RETURNING object_id INTO v_obj_id;
 
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-scoping-pub',  'zzz_test_field', 150.0, 2.0, 'zzz_test_pub',  'obs_pub',  v_obj_id),
     ('test-scoping-prop', 'zzz_test_field', 150.0, 2.0, 'zzz_test_prop', 'obs_prop', v_obj_id);
 
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time) VALUES
     ('test-scoping-pub',  'PRISM', '/tmp/pub_prism_spec.fits',  10.0, 1000.0),
     ('test-scoping-prop', 'G395M', '/tmp/prop_g395m_spec.fits', 30.0, 2000.0);
 
@@ -116,6 +117,30 @@ BEGIN
   END IF;
 
   RAISE NOTICE 'OK: object aggregate scoping holds (helper + list RPC).';
+END $$;
+
+-- The public SQL login's objects (catalog.objects) carry the aggregates the
+-- helper gives a reader of the public programs, on every object, the fixture's
+-- mixed object included; catalog_matches.programs is its object's.
+DO $$
+DECLARE n int; pub text[];
+BEGIN
+  SELECT array_agg(program_slug) INTO pub FROM programs WHERE is_public;
+  SELECT count(*) INTO n
+  FROM catalog.objects c
+  CROSS JOIN LATERAL public.object_scoped_aggregates(c.object_id, pub, false) a
+  WHERE c.programs IS DISTINCT FROM a.programs OR c.gratings IS DISTINCT FROM a.gratings
+     OR c.observations IS DISTINCT FROM a.observations OR c.n_targets IS DISTINCT FROM a.n_targets::bigint
+     OR c.n_spectra IS DISTINCT FROM a.n_spectra::bigint OR c.max_snr IS DISTINCT FROM a.max_snr
+     OR c.max_exposure_time IS DISTINCT FROM a.max_exposure_time;
+  IF n <> 0 THEN RAISE EXCEPTION '% catalog.objects row(s) disagree with object_scoped_aggregates for the public programs', n; END IF;
+  IF NOT EXISTS (SELECT 1 FROM catalog.objects WHERE object_name = 'TEST-OBJ-SCOPING') THEN
+    RAISE EXCEPTION 'fixture: the mixed object is not in catalog.objects';
+  END IF;
+  SELECT count(*) INTO n FROM catalog.catalog_matches m JOIN catalog.objects o ON o.object_id = m.object_id
+  WHERE m.programs IS DISTINCT FROM o.programs;
+  IF n <> 0 THEN RAISE EXCEPTION '% catalog_matches row(s) carry programs other than their object''s', n; END IF;
+  RAISE NOTICE 'OK: catalog.objects aggregates = object_scoped_aggregates over the public programs';
 END $$;
 
 ROLLBACK;

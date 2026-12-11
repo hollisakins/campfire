@@ -28,22 +28,22 @@ BEGIN
   -- a DR-seed member whose live spectrum is published; the seed carries no
   -- science hashes (the sample predates them), so give this one the same
   -- science hash on both sides and on its manifest row, as deploy would
-  SELECT ds.program_slug, ds.id, ds.spectrum_id, ds.file_hash
+  SELECT ds.program_slug, ds.spectrum_id, ds.spectrum_name, ds.file_hash
     INTO prog, sid, sname, fhash
-    FROM dr_spectra ds JOIN spectra s ON s.id = ds.id
+    FROM dr_spectra ds JOIN spectra s ON s.spectrum_id = ds.spectrum_id
    WHERE ds.tag = 'DR-seed' AND ds.file_hash ~ '^sha256:[0-9a-f]{64}$' AND s.deploy_status = 'published'
      -- no dependents, so the row's id can move below (a removed-and-redeployed observation)
-     AND NOT EXISTS (SELECT 1 FROM line_fits lf WHERE lf.spectrum_id = s.id)
-     AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.spectrum_id = s.id)
-   ORDER BY ds.id LIMIT 1;
+     AND NOT EXISTS (SELECT 1 FROM line_fits lf WHERE lf.spectrum_id = s.spectrum_id)
+     AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.spectrum_id = s.spectrum_id)
+   ORDER BY ds.spectrum_id LIMIT 1;
   IF sid IS NULL THEN RAISE EXCEPTION 'seed: no DR-seed member with a file hash and a published live spectrum'; END IF;
   shash := 'sha256:' || repeat('5', 64);
-  UPDATE dr_spectra SET science_hash = shash WHERE tag = 'DR-seed' AND id = sid;
-  UPDATE spectra SET science_hash = shash WHERE id = sid;
-  UPDATE dr_manifest SET science_hash = shash WHERE tag = 'DR-seed' AND spectrum_id = sname AND product_type = 'nirspec_spec';
+  UPDATE dr_spectra SET science_hash = shash WHERE tag = 'DR-seed' AND spectrum_id = sid;
+  UPDATE spectra SET science_hash = shash WHERE spectrum_id = sid;
+  UPDATE dr_manifest SET science_hash = shash WHERE tag = 'DR-seed' AND spectrum_name = sname AND product_type = 'nirspec_spec';
   -- the manifest's key (canonical) for the member's final
   SELECT m.storage_key INTO mkey FROM dr_manifest m
-   WHERE m.tag = 'DR-seed' AND m.spectrum_id = sname AND m.product_type = 'nirspec_spec' LIMIT 1;
+   WHERE m.tag = 'DR-seed' AND m.spectrum_name = sname AND m.product_type = 'nirspec_spec' LIMIT 1;
   IF mkey IS NULL THEN RAISE EXCEPTION 'seed: DR-seed has no manifest row for %', sname; END IF;
   SELECT m.storage_key, m.content_hash INTO mos_key, mos_hash
     FROM dr_manifest m
@@ -58,11 +58,11 @@ BEGIN
   IF jsonb_array_length(got) <> 1 THEN RAISE EXCEPTION '1: one answer per input, got %', got; END IF;
   r := got->0;
   IF r->>'sha256' <> fhash THEN RAISE EXCEPTION '1: echoes the sha256'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'live') l WHERE l->>'spectrum_id' = sname AND l->>'match' = 'file') THEN
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'live') l WHERE l->>'spectrum_name' = sname AND l->>'match' = 'file') THEN
     RAISE EXCEPTION '1: live spectrum % expected (match file), got %', sname, r->'live';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'releases') x
-                  WHERE x->>'tag' = 'DR-seed' AND x->>'spectrum_id' = sname AND (x->>'current')::boolean) THEN
+                  WHERE x->>'tag' = 'DR-seed' AND x->>'spectrum_name' = sname AND (x->>'current')::boolean) THEN
     RAISE EXCEPTION '1: DR-seed member current = true expected, got %', r->'releases';
   END IF;
   -- by the science hash alone (different bytes, same science)
@@ -110,7 +110,7 @@ BEGIN
     RAISE EXCEPTION '3: the bytes as delivered identify a gzipped mosaic, got %', r;
   END IF;
   -- the live spectrum re-reduced since the freeze
-  UPDATE spectra SET science_hash = 'sha256:' || repeat('b', 64), file_hash = 'sha256:' || repeat('c', 64) WHERE id = sid;
+  UPDATE spectra SET science_hash = 'sha256:' || repeat('b', 64), file_hash = 'sha256:' || repeat('c', 64) WHERE spectrum_id = sid;
   -- a redeploy rewrites the registry row in place with it
   UPDATE storage_objects SET content_hash = 'sha256:' || repeat('c', 64), updated_at = '2030-01-02T03:04:05Z'
    WHERE storage_key = mkey AND root = 'live';
@@ -121,36 +121,36 @@ BEGIN
   END IF;
   IF jsonb_array_length(r->'live') <> 0 THEN RAISE EXCEPTION '3: the old bytes match no live spectrum now'; END IF;
 
-  -- the member's sidecars share its spectrum_id but are other bytes: the
+  -- the member's sidecars share its spectrum_name but are other bytes: the
   -- spectrum's hashes must not match them
-  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-seed' AND spectrum_id = sname AND product_type <> 'nirspec_spec') THEN
+  IF EXISTS (SELECT 1 FROM dr_manifest WHERE tag = 'DR-seed' AND spectrum_name = sname AND product_type <> 'nirspec_spec') THEN
     r := identify_files(jsonb_build_array(jsonb_build_object('science_hash', shash)), ARRAY[prog], false)->0;
     IF EXISTS (SELECT 1 FROM jsonb_array_elements(r->'releases') x WHERE x->>'product_type' <> 'nirspec_spec') THEN
       RAISE EXCEPTION '3: the spectrum''s hashes matched a sidecar row, got %', r->'releases';
     END IF;
   END IF;
   -- rows that predate the science hash: the whole-file hash decides currentness
-  UPDATE spectra SET science_hash = NULL, file_hash = fhash WHERE id = sid;
-  UPDATE dr_spectra SET science_hash = NULL WHERE tag = 'DR-seed' AND id = sid;
+  UPDATE spectra SET science_hash = NULL, file_hash = fhash WHERE spectrum_id = sid;
+  UPDATE dr_spectra SET science_hash = NULL WHERE tag = 'DR-seed' AND spectrum_id = sid;
   r := identify_files(jsonb_build_array(jsonb_build_object('sha256', fhash)), ARRAY[prog], false)->0;
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'releases') x WHERE x->>'tag' = 'DR-seed' AND (x->>'current')::boolean) THEN
     RAISE EXCEPTION '3: same file hash, no science hashes: current, got %', r->'releases';
   END IF;
-  UPDATE spectra SET file_hash = 'sha256:' || repeat('c', 64) WHERE id = sid;
+  UPDATE spectra SET file_hash = 'sha256:' || repeat('c', 64) WHERE spectrum_id = sid;
   r := identify_files(jsonb_build_array(jsonb_build_object('sha256', fhash)), ARRAY[prog], false)->0;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(r->'releases') x WHERE x->>'tag' = 'DR-seed' AND (x->>'current')::boolean) THEN
     RAISE EXCEPTION '3: file hash moved, no science hashes: not current, got %', r->'releases';
   END IF;
-  UPDATE spectra SET science_hash = shash, file_hash = fhash WHERE id = sid;
-  UPDATE dr_spectra SET science_hash = shash WHERE tag = 'DR-seed' AND id = sid;
+  UPDATE spectra SET science_hash = shash, file_hash = fhash WHERE spectrum_id = sid;
+  UPDATE dr_spectra SET science_hash = shash WHERE tag = 'DR-seed' AND spectrum_id = sid;
   -- the observation removed and redeployed with the same science: a new
   -- numeric id, the same spectrum name, still current
-  UPDATE spectra SET id = 900000000 WHERE id = sid;
+  UPDATE spectra SET spectrum_id = 900000000 WHERE spectrum_id = sid;
   r := identify_files(jsonb_build_array(jsonb_build_object('science_hash', shash)), ARRAY[prog], false)->0;
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r->'releases') x WHERE x->>'tag' = 'DR-seed' AND (x->>'current')::boolean) THEN
     RAISE EXCEPTION '3: a redeployed spectrum (new id, same name and science) is current, got %', r->'releases';
   END IF;
-  UPDATE spectra SET id = sid WHERE id = 900000000;
+  UPDATE spectra SET spectrum_id = sid WHERE spectrum_id = 900000000;
 
   -- ------------------------------------------------------------------ 4.
   UPDATE dr_releases SET state = 'withdrawn', withdrawn_at = now() WHERE tag = 'DR-seed';
@@ -159,7 +159,7 @@ BEGIN
   r := identify_files(jsonb_build_array(jsonb_build_object('science_hash', shash)), ARRAY[prog], true)->0;
   IF jsonb_array_length(r->'releases') < 1 THEN RAISE EXCEPTION '4: an admin sees the withdrawn release'; END IF;
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'DR-seed';
-  UPDATE spectra SET deploy_status = 'draft', science_hash = shash WHERE id = sid;
+  UPDATE spectra SET deploy_status = 'draft', science_hash = shash WHERE spectrum_id = sid;
   r := identify_files(jsonb_build_array(jsonb_build_object('science_hash', shash)), ARRAY[prog], false)->0;
   IF jsonb_array_length(r->'live') <> 0 THEN RAISE EXCEPTION '4: a draft spectrum is hidden from a reader'; END IF;
   r := identify_files(jsonb_build_array(jsonb_build_object('science_hash', shash)), ARRAY[prog], true)->0;

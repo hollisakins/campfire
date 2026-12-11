@@ -1,20 +1,28 @@
--- campfire_reader (Catalog Read Model phase 4, supabase/reader-role.md): the
--- read-only Postgres login for public data.
+-- campfire_reader (supabase/reader-role.md): the read-only Postgres login for
+-- public data. It reads the live catalog through the views of schema catalog
+-- (catalog.sql, generated from model/model.json) and nothing of the live
+-- catalog tables.
 --
 --   1. the role exists with its settings (statement timeout, read-only
---      transactions, search_path), no superuser / createrole / createdb;
---   2. its grant set is exactly the allowlist (SELECT on the catalog tables,
---      the registry rows of releases and the release schemas), no sequence,
---      no function, no other table, no other schema;
+--      transactions, search_path catalog, public), no superuser / createrole /
+--      createdb;
+--   2. its grant set is exactly the allowlist: SELECT on the catalog views,
+--      the registry rows of releases and the release schemas; EXECUTE on the
+--      two pure functions the views call and on nothing else; no sequence, no
+--      table of the live catalog, no reader schema, no reader policy on a live
+--      catalog table;
 --   3. on a fixture with a public and a private program, a draft spectrum, an
---      inactive object and an unpublished-object target, the reader sees the
---      public published rows and not one private, draft or inactive row, on
---      every granted table, children through their parents;
+--      inactive object and an unpublished-object target, the reader sees
+--      through catalog the public published rows and not one private, draft
+--      or inactive row: on the fixture and, against the reader's former row
+--      rules written out here, on the whole seed, view by view; a mixed
+--      object's aggregates, its automatic redshift's spectrum, its sign-off
+--      set and its redshift_source name public spectra only;
 --   4. of a published release the reader sees the registry rows (its row,
 --      docs, a field's mosaics and files, program-less manifest rows) and no
 --      frozen catalog table, and nothing of a release that is not published;
---   5. writes are refused, every function is permission denied, and the
---      Figure 5 query of the design doc runs.
+--   5. writes are refused, the live tables and other functions are permission
+--      denied, and the Figure 5 query of the design doc runs.
 --
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_reader_role.sql
 -- Everything is inside one rolled-back transaction.
@@ -34,7 +42,7 @@ BEGIN
   IF NOT r.rolcanlogin THEN RAISE EXCEPTION 'READER 1: campfire_reader cannot log in'; END IF;
   cfg := r.rolconfig;
   IF NOT ('statement_timeout=30s' = ANY (cfg) AND 'default_transaction_read_only=on' = ANY (cfg)
-          AND 'search_path=reader, public' = ANY (cfg) AND 'idle_in_transaction_session_timeout=60s' = ANY (cfg)) THEN
+          AND 'search_path=catalog, public' = ANY (cfg) AND 'idle_in_transaction_session_timeout=60s' = ANY (cfg)) THEN
     RAISE EXCEPTION 'READER 1: role settings are %, expected the timeout, read-only and search_path settings', cfg;
   END IF;
   RAISE NOTICE 'OK 1: role present, no privilege attributes, settings %', cfg;
@@ -45,98 +53,97 @@ END $$;
 -- ============================================================================
 DO $$
 DECLARE
-  -- whole-table SELECT; objects is granted column by column
-  -- (the member aggregates left out) and read through reader.objects /
-  -- which carries them scoped; public.releases is the registry view of
-  -- releases (check_dr_index.sql)
-  allow text[] := ARRAY['programs','observations','pointings','fields','mosaics','targets','spectra',
-                        'line_fits','lines','catalog_matches','photometry',
-                        'dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs','dr_errata'];
-  aggregates text[] := ARRAY['programs','observations','gratings','n_targets','n_spectra','max_snr','max_exposure_time','search_text','redshift_auto_spectrum_id'];
-  got text[]; extra text[]; missing text[]; n int; bad text;
+  -- public: the registry rows of releases (public.releases is the registry
+  -- view, check_dr_index.sql), under the reader_select_dr_* policies
+  allow text[] := ARRAY['dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs','dr_errata','releases'];
+  -- the functions the catalog views call: pure SQL over their arguments
+  allow_fn text[] := ARRAY['line_fit_stale_spectrum', 'redshift_source_rule'];
+  got text[]; want text[]; n int; bad text;
 BEGIN
-  SELECT array_agg(DISTINCT table_name ORDER BY table_name) INTO got
+  -- public: exactly the allowlist, and no column of any other relation
+  SELECT array_agg(DISTINCT table_name::text ORDER BY table_name::text) INTO got
   FROM information_schema.role_table_grants
   WHERE grantee = 'campfire_reader' AND privilege_type = 'SELECT' AND table_schema = 'public';
-  -- objects: no aggregate column, every other column
-  SELECT count(*), string_agg(table_name || '.' || column_name, ', ') INTO n, bad
-  FROM information_schema.role_column_grants
-  WHERE grantee = 'campfire_reader' AND table_schema = 'public' AND table_name = 'objects'
-    AND (column_name = ANY (aggregates) OR column_name = 'last_inspected_by_uuid');
-  IF n > 0 THEN RAISE EXCEPTION 'READER 2: aggregate columns granted on the objects tables: %', bad; END IF;
-  SELECT count(*), string_agg(c.table_name || '.' || c.column_name, ', ') INTO n, bad
-  FROM information_schema.columns c
-  WHERE c.table_schema = 'public' AND c.table_name = 'objects'
-    AND c.column_name <> ALL (aggregates) AND c.column_name <> 'last_inspected_by_uuid'
-    AND NOT EXISTS (SELECT 1 FROM information_schema.role_column_grants g
-                    WHERE g.grantee = 'campfire_reader' AND g.table_schema = 'public'
-                      AND g.table_name = c.table_name AND g.column_name = c.column_name AND g.privilege_type = 'SELECT');
-  IF n > 0 THEN RAISE EXCEPTION 'READER 2: objects columns without SELECT: %', bad; END IF;
-  -- the reader views, with the tables' columns in the tables' order
-  IF NOT has_table_privilege('campfire_reader', 'reader.objects', 'SELECT') THEN
-    RAISE EXCEPTION 'READER 2: reader.objects not granted';
+  IF got IS DISTINCT FROM (SELECT array_agg(t ORDER BY t) FROM unnest(allow) t) THEN
+    RAISE EXCEPTION 'READER 2: SELECT in public is on %, the allowlist is %', got, allow;
   END IF;
-  -- the same columns with the same types (order is the schema file's; the
-  -- migration chain's physical order may differ, as check_dr_parity notes)
-  -- except the inspector's account (last_inspected_by_uuid): the reader gets
-  -- the name (last_inspected_by) only
-  IF (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'reader' AND table_name = 'objects')
-     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'objects' AND column_name <> 'last_inspected_by_uuid') THEN
-    RAISE EXCEPTION 'READER 2: reader.objects does not carry the table''s columns and types';
+  SELECT count(*), string_agg(c.relname, ', ') INTO n, bad
+  FROM pg_class c
+  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p', 'f')
+    AND c.relname <> ALL (allow)
+    AND has_any_column_privilege('campfire_reader', c.oid, 'SELECT');
+  IF n > 0 THEN RAISE EXCEPTION 'READER 2: columns of % readable in public', bad; END IF;
+  -- catalog: every view, nothing else there
+  SELECT array_agg(c.relname::text ORDER BY c.relname) INTO want
+  FROM pg_class c WHERE c.relnamespace = 'catalog'::regnamespace;
+  SELECT array_agg(table_name::text ORDER BY table_name::text) INTO got
+  FROM information_schema.role_table_grants
+  WHERE grantee = 'campfire_reader' AND privilege_type = 'SELECT' AND table_schema = 'catalog';
+  IF got IS DISTINCT FROM want OR want IS NULL THEN
+    RAISE EXCEPTION 'READER 2: SELECT in catalog is on %, the schema holds %', got, want;
   END IF;
-  got := ARRAY(SELECT t FROM unnest(got) t WHERE t NOT IN ('objects', 'releases'));
-  IF NOT has_table_privilege('campfire_reader', 'public.releases', 'SELECT') THEN
-    RAISE EXCEPTION 'READER 2: public.releases (the registry of releases) not granted';
-  END IF;
-  SELECT array_agg(t) INTO extra FROM unnest(got) t WHERE t <> ALL (allow);
-  SELECT array_agg(t) INTO missing FROM unnest(allow) t WHERE t <> ALL (COALESCE(got, '{}'));
-  IF extra IS NOT NULL THEN RAISE EXCEPTION 'READER 2: SELECT granted beyond the allowlist: %', extra; END IF;
-  IF missing IS NOT NULL THEN RAISE EXCEPTION 'READER 2: allowlisted tables without SELECT: %', missing; END IF;
-  SELECT count(*), string_agg(table_name || ':' || privilege_type, ', ') INTO n, bad
+  SELECT count(*), string_agg(table_schema || '.' || table_name || ':' || privilege_type, ', ') INTO n, bad
   FROM information_schema.role_table_grants
   WHERE grantee = 'campfire_reader' AND privilege_type <> 'SELECT';
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: non-SELECT privileges: %', bad; END IF;
   SELECT count(*) INTO n FROM information_schema.role_table_grants
-  WHERE grantee = 'campfire_reader' AND NOT (table_schema = 'public' OR (table_schema = 'reader' AND table_name = 'objects')
+  WHERE grantee = 'campfire_reader' AND NOT (table_schema IN ('public', 'catalog')
                                              OR table_schema ~ '^rel_');      -- a release's own schema (dr_index_seal)
-  IF n > 0 THEN RAISE EXCEPTION 'READER 2: grants outside public, reader.objects and the release schemas'; END IF;
+  IF n > 0 THEN RAISE EXCEPTION 'READER 2: grants outside public, catalog and the release schemas'; END IF;
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'reader') THEN
+    RAISE EXCEPTION 'READER 2: the reader schema still exists (catalog replaced it)';
+  END IF;
+  -- policies naming the role: on the registry tables only
+  SELECT string_agg(tablename || '.' || policyname, ', ') INTO bad
+  FROM pg_policies WHERE schemaname = 'public' AND 'campfire_reader' = ANY (roles) AND tablename <> ALL (allow);
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'READER 2: reader policies on live catalog tables: %', bad; END IF;
+  -- every registry table has RLS on and a reader policy
+  SELECT count(*), string_agg(t, ', ') INTO n, bad FROM unnest(allow) t
+  WHERE t <> 'releases'
+    AND (NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = t AND 'campfire_reader' = ANY (p.roles))
+         OR NOT (SELECT c.relrowsecurity FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname = t));
+  IF n > 0 THEN RAISE EXCEPTION 'READER 2: registry tables without RLS or a reader policy: %', bad; END IF;
   -- the project's functions (owned by postgres; extension functions such as
-  -- pg_trgm's are PUBLIC by design and carry no data)
-  SELECT count(*), string_agg(p.proname, ', ') INTO n, bad
-  FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace JOIN pg_roles r ON r.oid = p.proowner
-  WHERE ns.nspname = 'public' AND r.rolname = 'postgres'
+  -- pg_trgm's are PUBLIC by design and carry no data): the allowlist, each
+  -- plain IMMUTABLE SQL with no definer rights
+  SELECT array_agg(p.proname::text ORDER BY p.proname) INTO got
+  FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+  WHERE p.pronamespace IN ('public'::regnamespace, 'catalog'::regnamespace) AND r.rolname = 'postgres'
     AND has_function_privilege('campfire_reader', p.oid, 'EXECUTE');
-  IF n > 0 THEN RAISE EXCEPTION 'READER 2: % function(s) executable by the reader: %', n, bad; END IF;
+  IF got IS DISTINCT FROM allow_fn THEN
+    RAISE EXCEPTION 'READER 2: functions executable by the reader are %, the allowlist is %', got, allow_fn;
+  END IF;
+  SELECT string_agg(p.proname, ', ') INTO bad
+  FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+  WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY (allow_fn)
+    AND NOT (l.lanname = 'sql' AND p.provolatile = 'i' AND NOT p.prosecdef);
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'READER 2: allowlisted functions that are not plain IMMUTABLE SQL: %', bad; END IF;
   SELECT count(*) INTO n FROM information_schema.sequences s
-  WHERE s.sequence_schema = 'public' AND has_sequence_privilege('campfire_reader', format('%I.%I', s.sequence_schema, s.sequence_name), 'SELECT,USAGE');
+  WHERE has_sequence_privilege('campfire_reader', format('%I.%I', s.sequence_schema, s.sequence_name), 'SELECT,USAGE');
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: sequence privileges'; END IF;
-  -- every allowlisted table (and the two column-granted ones) has RLS on and a reader policy
-  SELECT count(*), string_agg(t, ', ') INTO n, bad FROM unnest(allow || ARRAY['objects']) t
-  WHERE NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = t AND 'campfire_reader' = ANY (p.roles))
-     OR NOT (SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE ns.nspname = 'public' AND c.relname = t);
-  IF n > 0 THEN RAISE EXCEPTION 'READER 2: allowlisted tables without RLS or a reader policy: %', bad; END IF;
-  RAISE NOTICE 'OK 2: grant set = allowlist (% tables + objects by column + reader.objects + the releases registry), SELECT only, no functions, no sequences, every table under RLS with a reader policy', array_length(allow, 1);
+  RAISE NOTICE 'OK 2: grant set = the catalog views + % registry relations, SELECT only; EXECUTE on % only; no sequences, no reader schema, no reader policy on a live table',
+    cardinality(allow), allow_fn;
 END $$;
 
 -- ============================================================================
 -- 3. live fixture: one public and one private program
 -- ============================================================================
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_rr_pub',  'Reader Public Program',  true),
   ('zzz_rr_priv', 'Reader Private Program', false);
-INSERT INTO fields (name) VALUES ('zzz_rr_field');
-INSERT INTO observations (name, program_slug, jwst_program_id, field, pointings) VALUES
+INSERT INTO fields (field) VALUES ('zzz_rr_field');
+INSERT INTO observations (observation, program_slug, jwst_program_id, field, pointings) VALUES
   ('zzz_rr_obs_pub',  'zzz_rr_pub',  9301, 'zzz_rr_field', '[{"msametid": 1}]'),
   ('zzz_rr_obs_priv', 'zzz_rr_priv', 9302, 'zzz_rr_field', '[{"msametid": 1}]');
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, is_active) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum, is_active) VALUES
   ('ZZZ-RR-PUB',      'zzz_rr_field', 161.0, 3.0, ARRAY['zzz_rr_pub'],  ARRAY['zzz_rr_obs_pub'],  true,  true),
   ('ZZZ-RR-PRIV',     'zzz_rr_field', 161.1, 3.1, ARRAY['zzz_rr_priv'], ARRAY['zzz_rr_obs_priv'], true,  true),
   ('ZZZ-RR-INACTIVE', 'zzz_rr_field', 161.2, 3.2, ARRAY['zzz_rr_pub'],  ARRAY['zzz_rr_obs_pub'],  true,  false),
   ('ZZZ-RR-UNPUB',    'zzz_rr_field', 161.3, 3.3, ARRAY['zzz_rr_pub'],  ARRAY['zzz_rr_obs_pub'],  false, true),
   ('ZZZ-RR-MIXED',    'zzz_rr_field', 161.4, 3.4, ARRAY['zzz_rr_priv', 'zzz_rr_pub'], ARRAY['zzz_rr_obs_priv', 'zzz_rr_obs_pub'], true, true),
   ('ZZZ-RR-MIXED-ALLPUB', 'zzz_rr_field', 161.5, 3.5, ARRAY['zzz_rr_pub'], ARRAY['zzz_rr_obs_pub'], true, true);
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
-SELECT v.tid, 'zzz_rr_field', v.ra, 3.0, v.prog, v.obs, o.id, v.pub
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
+SELECT v.tid, 'zzz_rr_field', v.ra, 3.0, v.prog, v.obs, o.object_id, v.pub
 FROM (VALUES
   ('zzz-rr-t-pub',   161.0, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-PUB',   true),
   ('zzz-rr-t-priv',  161.1, 'zzz_rr_priv', 'zzz_rr_obs_priv', 'ZZZ-RR-PRIV',  true),
@@ -146,45 +153,58 @@ FROM (VALUES
   ('zzz-rr-t-mix-priv', 161.4, 'zzz_rr_priv', 'zzz_rr_obs_priv', 'ZZZ-RR-MIXED', true),
   ('zzz-rr-t-allpub',   161.5, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-MIXED-ALLPUB', true)
 ) AS v(tid, ra, prog, obs, oid, pub)
-JOIN objects o ON o.object_id = v.oid;
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status) VALUES
-  ('zzz-rr-t-pub',   'PRISM', '/tmp/zzz_rr_pub_spec.fits',   'published'),
-  ('zzz-rr-t-pub',   'G395M', '/tmp/zzz_rr_pub_draft.fits',  'draft'),
-  ('zzz-rr-t-priv',  'PRISM', '/tmp/zzz_rr_priv_spec.fits',  'published'),
-  ('zzz-rr-t-unpub', 'PRISM', '/tmp/zzz_rr_unpub_spec.fits', 'draft'),
-  ('zzz-rr-t-mix-pub',  'PRISM', '/tmp/zzz_rr_mix_pub_spec.fits',  'published'),
-  ('zzz-rr-t-mix-priv', 'G395M', '/tmp/zzz_rr_mix_priv_spec.fits', 'published'),
-  ('zzz-rr-t-allpub',   'PRISM', '/tmp/zzz_rr_allpub_spec.fits',   'published');
--- every member visible: the stored aggregates are reused as stored (search_text marks the shortcut)
-UPDATE objects SET n_targets = 1, n_spectra = 1, gratings = ARRAY['PRISM'], search_text = 'stored' WHERE object_id = 'ZZZ-RR-MIXED-ALLPUB';
+JOIN objects o ON o.object_name = v.oid;
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status, redshift_auto) VALUES
+  ('zzz-rr-t-pub',   'PRISM', '/tmp/zzz_rr_pub_spec.fits',   'published', 2.0),
+  ('zzz-rr-t-pub',   'G395M', '/tmp/zzz_rr_pub_draft.fits',  'draft',     2.0),
+  ('zzz-rr-t-priv',  'PRISM', '/tmp/zzz_rr_priv_spec.fits',  'published', 3.0),
+  ('zzz-rr-t-unpub', 'PRISM', '/tmp/zzz_rr_unpub_spec.fits', 'draft',     3.0),
+  ('zzz-rr-t-mix-pub',  'PRISM', '/tmp/zzz_rr_mix_pub_spec.fits',  'published', 2.0),
+  ('zzz-rr-t-mix-priv', 'G395M', '/tmp/zzz_rr_mix_priv_spec.fits', 'published', 5.0),
+  ('zzz-rr-t-allpub',   'PRISM', '/tmp/zzz_rr_allpub_spec.fits',   'published', 4.0);
 -- the stored aggregates of the mixed object, as reconcile would write them: both programs, both gratings
-UPDATE objects SET n_targets = 2, n_spectra = 2, gratings = ARRAY['G395M', 'PRISM'],
-       search_text = 'ZZZ-RR-MIXED zzz-rr-t-mix-priv zzz-rr-t-mix-pub zzz_rr_priv zzz_rr_pub zzz_rr_obs_priv zzz_rr_obs_pub'
- WHERE object_id = 'ZZZ-RR-MIXED';
+UPDATE objects SET n_targets = 2, n_spectra = 2, gratings = ARRAY['G395M', 'PRISM'] WHERE object_name = 'ZZZ-RR-MIXED';
 -- the public object has a second, public target without a published spectrum: the stored aggregates
--- count it (build_objects counts every target), the reader's policy on targets hides it
-UPDATE objects SET n_targets = 2, n_spectra = 1, gratings = ARRAY['PRISM'],
-       search_text = 'ZZZ-RR-PUB zzz-rr-t-pub zzz-rr-t-pub-nospec zzz_rr_pub zzz_rr_obs_pub'
- WHERE object_id = 'ZZZ-RR-PUB';
--- the spectrum an automatic redshift is taken from: the mixed object's is its
--- private member's, the public object's its own published spectrum
-UPDATE objects o SET redshift_auto_spectrum_id = s.id
+-- count it (build_objects counts every target), the view does not
+UPDATE objects SET n_targets = 2, n_spectra = 1, gratings = ARRAY['PRISM'] WHERE object_name = 'ZZZ-RR-PUB';
+-- the automatic redshift (and so the redshift) and its spectrum: the mixed
+-- object's is its private member's (5.0), the public object's its own
+-- published spectrum's (2.0)
+UPDATE objects o SET redshift_auto_spectrum_id = s.spectrum_id, redshift_auto = s.redshift_auto
 FROM spectra s
-WHERE (o.object_id, s.fits_path) IN (('ZZZ-RR-MIXED', '/tmp/zzz_rr_mix_priv_spec.fits'),
+WHERE (o.object_name, s.fits_path) IN (('ZZZ-RR-MIXED', '/tmp/zzz_rr_mix_priv_spec.fits'),
                                      ('ZZZ-RR-PUB',   '/tmp/zzz_rr_pub_spec.fits'));
-INSERT INTO line_fits (spectrum_id, target_id, grating, program_slug, observation, z_used, z_source, fit_version)
-SELECT s.id, s.target_id, s.grating, s.program_slug, s.observation, 5.0, 'inspected', 'rr'
+-- the mixed object's sign-off set names both of its published spectra
+UPDATE objects o SET reviewed_spectrum_ids = ARRAY(SELECT s.spectrum_id FROM spectra s
+                                                   WHERE s.fits_path IN ('/tmp/zzz_rr_mix_pub_spec.fits', '/tmp/zzz_rr_mix_priv_spec.fits')
+                                                   ORDER BY 1)
+ WHERE o.object_name = 'ZZZ-RR-MIXED';
+INSERT INTO line_fits (spectrum_id, grating, program_slug, observation, z_used, z_source, fit_version)
+SELECT s.spectrum_id, s.grating, s.program_slug, s.observation, 5.0, 'inspected', 'rr'
 FROM spectra s WHERE s.fits_path LIKE '/tmp/zzz_rr_%';
 INSERT INTO lines (spectrum_id, line, component, wave_rest, flux, flux_err, snr)
-SELECT s.id, 'Halpha', 'narrow', 6564.6, 1e-18, 1e-19, 10.0
+SELECT s.spectrum_id, 'Halpha', 'narrow', 6564.6, 1e-18, 1e-19, 10.0
 FROM spectra s WHERE s.fits_path LIKE '/tmp/zzz_rr_%';
 INSERT INTO catalog_matches (object_id, field, ra, dec, catalog_name)
-SELECT o.id, 'zzz_rr_field', o.ra, o.dec, 'zzz_rr_cat' FROM objects o WHERE o.object_id LIKE 'ZZZ-RR-%';
+SELECT o.object_id, 'zzz_rr_field', o.ra, o.dec, 'zzz_rr_cat' FROM objects o WHERE o.object_name LIKE 'ZZZ-RR-%';
 INSERT INTO photometry (match_id, band, flux, flux_err, wav)
-SELECT m.id, 'f444w', 1.0, 0.1, 4.4 FROM catalog_matches m WHERE m.catalog_name = 'zzz_rr_cat';
+SELECT m.match_id, 'f444w', 1.0, 0.1, 4.4 FROM catalog_matches m WHERE m.catalog_name = 'zzz_rr_cat';
+INSERT INTO shutters (field, observation, target_name, source_id, ra, dec, position_angle, shutter_idx)
+SELECT 'zzz_rr_field', t.observation, t.target_name, 1, t.ra, t.dec, 0.0, 0
+FROM targets t WHERE t.target_name IN ('zzz-rr-t-pub', 'zzz-rr-t-priv', 'zzz-rr-t-unpub', 'zzz-rr-t-pub-nospec');
 INSERT INTO mosaics (field, tile, filter, pixel_scale, extension, epoch, file_path, deploy_status) VALUES
   ('zzz_rr_field', 'a', 'f444w', 0.03, 'sci', 'e1', '/tmp/zzz_rr_pub.fits', 'published'),
   ('zzz_rr_field', 'a', 'f200w', 0.03, 'sci', 'e1', '/tmp/zzz_rr_draft.fits', 'draft');
+
+DO $$
+BEGIN
+  IF (SELECT redshift FROM objects WHERE object_name = 'ZZZ-RR-MIXED') IS DISTINCT FROM 5.0
+     OR (SELECT redshift_inspected FROM objects WHERE object_name = 'ZZZ-RR-MIXED') IS NOT NULL
+     OR (SELECT cardinality(reviewed_spectrum_ids) FROM objects WHERE object_name = 'ZZZ-RR-MIXED') IS DISTINCT FROM 2
+     OR (SELECT redshift FROM objects WHERE object_name = 'ZZZ-RR-PUB') IS DISTINCT FROM 2.0 THEN
+    RAISE EXCEPTION 'READER 3: fixture: the objects'' redshift state was not written as intended';
+  END IF;
+END $$;
 
 -- SET ROLE needs membership with the SET option. A superuser has it; postgres
 -- holds ADMIN on the role (creator, or the grant in supabase/roles.sql) and
@@ -197,49 +217,65 @@ BEGIN
   END IF;
 END $$;
 
-CREATE FUNCTION pg_temp.zzz_rr_count(p_sql text) RETURNS int
+-- p_sql as the reader, with the role's own search_path (SET ROLE does not apply it)
+CREATE FUNCTION pg_temp.zzz_rr_text(p_sql text) RETURNS text
 LANGUAGE plpgsql AS $$
-DECLARE n int;
+DECLARE r text;
 BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   SET LOCAL ROLE campfire_reader;
-  SET LOCAL search_path = reader, public;     -- the role's own setting, which SET ROLE does not apply
-  EXECUTE p_sql INTO n;
+  SET LOCAL search_path = catalog, public;
+  EXECUTE p_sql INTO r;
   RESET ROLE;
-  RETURN n;
+  RESET search_path;
+  RETURN r;
 EXCEPTION WHEN insufficient_privilege THEN
   RESET ROLE;
-  RETURN -1;
+  RESET search_path;
+  RETURN 'denied';
 END $$;
+
+CREATE FUNCTION pg_temp.zzz_rr_count(p_sql text) RETURNS int
+LANGUAGE sql AS $$
+  SELECT CASE WHEN r = 'denied' THEN -1 ELSE r::int END FROM pg_temp.zzz_rr_text(p_sql) r;
+$$;
 
 DO $$
 DECLARE
   cases text[][] := ARRAY[
-    ['programs',        $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_rr_%'$q$,                              '1'],
-    ['programs:private',$q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_rr_%' AND NOT is_public$q$,           '0'],
-    ['observations',    $q$SELECT count(*) FROM observations WHERE name LIKE 'zzz_rr_%'$q$,                          '1'],
-    ['pointings',       $q$SELECT count(*) FROM pointings WHERE observation LIKE 'zzz_rr_%'$q$,                      '1'],
-    ['fields',          $q$SELECT count(*) FROM fields WHERE name = 'zzz_rr_field'$q$,                               '1'],
-    ['mosaics',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field'$q$,                       '1'],
-    ['objects',         $q$SELECT count(*) FROM objects WHERE object_id LIKE 'ZZZ-RR-%'$q$,                          '3'],
-    ['objects:hidden',  $q$SELECT count(*) FROM objects WHERE object_id LIKE 'ZZZ-RR-%' AND (NOT is_public OR NOT is_active OR NOT has_published_spectrum)$q$, '0'],
-    ['targets',         $q$SELECT count(*) FROM targets WHERE target_id LIKE 'zzz-rr-%'$q$,                          '3'],
-    ['spectra',         $q$SELECT count(*) FROM spectra WHERE fits_path LIKE '/tmp/zzz_rr_%'$q$,                     '3'],
-    ['spectra:hidden',  $q$SELECT count(*) FROM spectra WHERE fits_path LIKE '/tmp/zzz_rr_%' AND (NOT is_public OR deploy_status <> 'published')$q$, '0'],
-    ['line_fits',       $q$SELECT count(*) FROM line_fits WHERE fit_version = 'rr'$q$,                               '3'],
-    ['lines',           $q$SELECT count(*) FROM lines l JOIN spectra s ON s.id = l.spectrum_id WHERE s.fits_path LIKE '/tmp/zzz_rr_%'$q$, '3'],
-    ['lines:raw',       $q$SELECT count(*) FROM lines l WHERE l.spectrum_id IN (SELECT id FROM spectra WHERE fits_path LIKE '/tmp/zzz_rr_%')$q$, '3'],
-    ['catalog_matches', $q$SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_rr_cat'$q$,                '3'],
-    ['photometry',      $q$SELECT count(*) FROM photometry p JOIN catalog_matches m ON m.id = p.match_id WHERE m.catalog_name = 'zzz_rr_cat'$q$, '3'],
-    ['objects:mixed-aggregates', $q$SELECT count(*) FROM objects WHERE object_id = 'ZZZ-RR-MIXED' AND programs = ARRAY['zzz_rr_pub'] AND observations = ARRAY['zzz_rr_obs_pub'] AND gratings = ARRAY['PRISM'] AND n_targets = 1 AND n_spectra = 1 AND search_text NOT LIKE '%priv%'$q$, '1'],
-    ['objects:spectrumless-target-recomputed', $q$SELECT count(*) FROM objects WHERE object_id = 'ZZZ-RR-PUB' AND gratings = ARRAY['PRISM'] AND n_targets = 1 AND n_spectra = 1 AND search_text = 'ZZZ-RR-PUB zzz-rr-t-pub zzz_rr_pub zzz_rr_obs_pub'$q$, '1'],
-    ['objects:all-visible-stored', $q$SELECT count(*) FROM objects o WHERE o.object_id = 'ZZZ-RR-MIXED-ALLPUB' AND o.n_targets = 1 AND o.search_text = 'stored'$q$, '1'],
-    ['objects:redshift-spectrum-private-hidden', $q$SELECT count(*) FROM objects WHERE object_id = 'ZZZ-RR-MIXED' AND redshift_auto_spectrum_id IS NULL$q$, '1'],
-    ['objects:redshift-spectrum-public-shown', $q$SELECT count(*) FROM objects o JOIN spectra s ON s.id = o.redshift_auto_spectrum_id WHERE o.object_id = 'ZZZ-RR-PUB' AND s.fits_path = '/tmp/zzz_rr_pub_spec.fits'$q$, '1'],
-    ['objects:redshift-spectrum-column-denied', $q$SELECT count(redshift_auto_spectrum_id) FROM public.objects$q$, '-1'],
-    ['objects:star-denied', $q$SELECT count(*) FROM (SELECT * FROM public.objects) x$q$, '-1'],
-    ['objects:aggregate-column-denied', $q$SELECT count(programs) FROM public.objects$q$, '-1'],
-    ['objects:id-column-allowed', $q$SELECT count(id) FROM public.objects WHERE object_id LIKE 'ZZZ-RR-%'$q$, '3']
+    ['programs',        $q$SELECT count(*) FROM programs WHERE program_slug LIKE 'zzz_rr_%'$q$,                    '1'],
+    ['observations',    $q$SELECT count(*) FROM observations WHERE observation LIKE 'zzz_rr_%'$q$,                '1'],
+    ['pointings',       $q$SELECT count(*) FROM pointings WHERE observation LIKE 'zzz_rr_%'$q$,                   '1'],
+    ['fields',          $q$SELECT count(*) FROM fields WHERE field = 'zzz_rr_field'$q$,                           '1'],
+    ['mosaics',         $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field'$q$,                          '1'],
+    ['mosaics:draft',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field' AND filter = 'f200w'$q$,     '0'],
+    ['objects',         $q$SELECT count(*) FROM objects WHERE object_name LIKE 'ZZZ-RR-%'$q$,                     '3'],
+    ['objects:which',   $q$SELECT count(*) FROM objects WHERE object_name IN ('ZZZ-RR-PUB', 'ZZZ-RR-MIXED', 'ZZZ-RR-MIXED-ALLPUB')$q$, '3'],
+    ['spectra',         $q$SELECT count(*) FROM spectra WHERE target_name LIKE 'zzz-rr-%'$q$,                     '3'],
+    ['spectra:which',   $q$SELECT count(*) FROM spectra WHERE target_name IN ('zzz-rr-t-pub', 'zzz-rr-t-mix-pub', 'zzz-rr-t-allpub') AND grating = 'PRISM'$q$, '3'],
+    ['line_fits',       $q$SELECT count(*) FROM line_fits WHERE fit_version = 'rr'$q$,                            '3'],
+    ['lines',           $q$SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.target_name LIKE 'zzz-rr-%'$q$, '3'],
+    ['lines:raw',       $q$SELECT count(*) FROM lines l WHERE l.object_id IN (SELECT object_id FROM objects WHERE object_name LIKE 'ZZZ-RR-%')$q$, '3'],
+    ['catalog_matches', $q$SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_rr_cat'$q$,             '3'],
+    ['photometry',      $q$SELECT count(*) FROM photometry p JOIN catalog_matches m ON m.match_id = p.match_id WHERE m.catalog_name = 'zzz_rr_cat'$q$, '3'],
+    ['photometry_bands',$q$SELECT count(*) FROM photometry_bands WHERE catalog_name = 'zzz_rr_cat'$q$,            '1'],
+    ['shutters',        $q$SELECT count(*) FROM shutters WHERE target_name LIKE 'zzz-rr-%'$q$,                    '1'],
+    ['shutters:which',  $q$SELECT count(*) FROM shutters WHERE target_name = 'zzz-rr-t-pub'$q$,                   '1'],
+    -- the mixed object: aggregates over its public member only
+    ['objects:mixed-aggregates', $q$SELECT count(*) FROM objects WHERE object_name = 'ZZZ-RR-MIXED' AND programs = ARRAY['zzz_rr_pub'] AND observations = ARRAY['zzz_rr_obs_pub'] AND gratings = ARRAY['PRISM'] AND cardinality(filters) = 1 AND n_targets = 1 AND n_spectra = 1$q$, '1'],
+    ['objects:spectrumless-target-not-counted', $q$SELECT count(*) FROM objects WHERE object_name = 'ZZZ-RR-PUB' AND gratings = ARRAY['PRISM'] AND n_targets = 1 AND n_spectra = 1$q$, '1'],
+    ['objects:redshift-spectrum-private-hidden', $q$SELECT count(*) FROM objects WHERE object_name = 'ZZZ-RR-MIXED' AND redshift = 5.0 AND redshift_auto_spectrum_id IS NULL$q$, '1'],
+    ['objects:redshift-spectrum-public-shown', $q$SELECT count(*) FROM objects o JOIN spectra s ON s.spectrum_id = o.redshift_auto_spectrum_id WHERE o.object_name = 'ZZZ-RR-PUB' AND s.target_name = 'zzz-rr-t-pub'$q$, '1'],
+    ['objects:sign-off-set-public-only', $q$SELECT count(*) FROM objects o JOIN spectra s ON s.target_name = 'zzz-rr-t-mix-pub' WHERE o.object_name = 'ZZZ-RR-MIXED' AND o.reviewed_spectrum_ids = ARRAY[s.spectrum_id]$q$, '1'],
+    ['objects:redshift-source-external', $q$SELECT count(*) FROM objects WHERE object_name = 'ZZZ-RR-MIXED' AND redshift_source = 'external'$q$, '1'],
+    ['objects:redshift-source-spectrum', $q$SELECT count(*) FROM objects o JOIN spectra s ON s.spectrum_name = o.redshift_source WHERE o.object_name = 'ZZZ-RR-PUB' AND s.target_name = 'zzz-rr-t-pub'$q$, '1'],
+    -- the live tables themselves are closed
+    ['public.objects-denied',   $q$SELECT count(object_id) FROM public.objects$q$,   '-1'],
+    ['public.spectra-denied',   $q$SELECT count(*) FROM public.spectra$q$,           '-1'],
+    ['public.targets-denied',   $q$SELECT count(*) FROM public.targets$q$,           '-1'],
+    ['targets-unqualified-denied', $q$SELECT count(*) FROM targets$q$,               '-1'],
+    ['public.lines-denied',     $q$SELECT count(*) FROM public.lines$q$,             '-1'],
+    ['public.fields-denied',    $q$SELECT count(*) FROM public.fields$q$,            '-1']
   ];
   i int; got int;
 BEGIN
@@ -251,10 +287,63 @@ BEGIN
   END LOOP;
   -- the whole fixture is visible to postgres, so the reader's counts above are selections, not absences
   IF (SELECT count(*) FROM spectra WHERE fits_path LIKE '/tmp/zzz_rr_%') <> 7
-     OR (SELECT count(*) FROM lines l JOIN spectra s ON s.id = l.spectrum_id WHERE s.fits_path LIKE '/tmp/zzz_rr_%') <> 7 THEN
+     OR (SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.fits_path LIKE '/tmp/zzz_rr_%') <> 7
+     OR (SELECT count(*) FROM shutters WHERE target_name LIKE 'zzz-rr-%') <> 4 THEN
     RAISE EXCEPTION 'READER 3: fixture incomplete';
   END IF;
-  RAISE NOTICE 'OK 3: live tables: public published rows only, children through their parents; objects = the reader view with scoped aggregates, the table itself column-limited';
+  RAISE NOTICE 'OK 3: catalog on the fixture: public published rows only, children through their parents, the mixed object scoped to its public member, the live tables closed';
+END $$;
+
+-- The whole seed: each catalog view's keys, as the reader reads them, are the
+-- keys of the rows the reader's former row rules admitted (the reader_select_*
+-- policies, written out here; shutters and photometry_bands are new to the
+-- reader and follow their parents).
+DO $$
+DECLARE
+  ref text[][] := ARRAY[
+    ['objects', 'object_id',
+     $q$SELECT o.object_id FROM public.objects o WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+    ['spectra', 'spectrum_id',
+     $q$SELECT s.spectrum_id FROM public.spectra s WHERE s.is_public AND s.deploy_status = 'published'$q$],
+    ['line_fits', 'spectrum_id',
+     $q$SELECT f.spectrum_id FROM public.line_fits f JOIN public.spectra s ON s.spectrum_id = f.spectrum_id WHERE s.is_public AND s.deploy_status = 'published'$q$],
+    ['lines', '(spectrum_id, line)',
+     $q$SELECT (l.spectrum_id, l.line) FROM public.lines l JOIN public.spectra s ON s.spectrum_id = l.spectrum_id WHERE s.is_public AND s.deploy_status = 'published'$q$],
+    ['catalog_matches', 'match_id',
+     $q$SELECT m.match_id FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+    ['photometry', '(match_id, band)',
+     $q$SELECT (p.match_id, p.band) FROM public.photometry p JOIN public.catalog_matches m ON m.match_id = p.match_id JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+    ['photometry_bands', '(catalog_name, band)',
+     $q$SELECT DISTINCT (m.catalog_name, p.band) FROM public.photometry p JOIN public.catalog_matches m ON m.match_id = p.match_id JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+    ['programs', 'program_slug',
+     $q$SELECT p.program_slug FROM public.programs p WHERE p.is_public$q$],
+    ['observations', 'observation',
+     $q$SELECT ob.observation FROM public.observations ob JOIN public.programs p ON p.program_slug = ob.program_slug WHERE p.is_public$q$],
+    ['pointings', '(observation, pointing_id)',
+     $q$SELECT (pt.observation, pt.pointing_id) FROM public.pointings pt JOIN public.observations ob ON ob.observation = pt.observation JOIN public.programs p ON p.program_slug = ob.program_slug WHERE p.is_public$q$],
+    ['shutters', 'shutter_id',
+     $q$SELECT sh.shutter_id FROM public.shutters sh JOIN public.targets t ON t.target_name = sh.target_name WHERE t.is_public AND t.has_published_spectrum$q$],
+    ['mosaics', '(instrument, field, tile, filter, pixel_scale, epoch)',
+     $q$SELECT DISTINCT (ms.instrument, ms.field, ms.tile, ms.filter, ms.pixel_scale, NULLIF(ms.epoch, '')) FROM public.mosaics ms WHERE ms.deploy_status = 'published'$q$],
+    ['fields', 'field',
+     $q$SELECT f.field FROM public.fields f WHERE EXISTS (SELECT 1 FROM public.mosaics ms WHERE ms.field = f.field AND ms.deploy_status = 'published')$q$]
+  ];
+  i int; want text; got text; n int;
+BEGIN
+  FOR i IN 1 .. array_length(ref, 1) LOOP
+    EXECUTE format('SELECT count(*), md5(string_agg(k::text, %L ORDER BY k::text)) FROM (%s) x(k)', '|', ref[i][3]) INTO n, want;
+    got := pg_temp.zzz_rr_text(format('SELECT md5(string_agg(k::text, %L ORDER BY k::text)) FROM (SELECT %s FROM catalog.%I) x(k)',
+                                      '|', ref[i][2], ref[i][1]));
+    IF got IS DISTINCT FROM want OR n = 0 THEN
+      RAISE EXCEPTION 'READER 3 %: the reader''s rows through catalog are not the % rows the former rules admit (got %)', ref[i][1], n, got;
+    END IF;
+  END LOOP;
+  -- no visible object carries a sign-off set or an automatic redshift's spectrum the reader cannot read
+  n := pg_temp.zzz_rr_count($q$SELECT count(*) FROM objects o
+    WHERE (o.redshift_auto_spectrum_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM spectra s WHERE s.spectrum_id = o.redshift_auto_spectrum_id))
+       OR EXISTS (SELECT 1 FROM unnest(o.reviewed_spectrum_ids) v WHERE NOT EXISTS (SELECT 1 FROM spectra s WHERE s.spectrum_id = v))$q$);
+  IF n <> 0 THEN RAISE EXCEPTION 'READER 3: % object(s) name a spectrum the reader cannot read', n; END IF;
+  RAISE NOTICE 'OK 3b: on the whole seed, every catalog view holds exactly the rows the former reader rules admit';
 END $$;
 
 -- ============================================================================
@@ -305,11 +394,11 @@ BEGIN
     RAISE EXCEPTION 'READER 4: the release row carries a count that covers proprietary programs';
   END IF;
   -- the manifest: rows no program owns (page figures, field products), never a spectrum's
-  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_id IS NOT NULL) THEN
+  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_name IS NOT NULL) THEN
     RAISE EXCEPTION 'READER 4: the seed release should freeze spectra';
   END IF;
   FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
-    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_id IS NULL AND program_slug IS NULL;
+    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_name IS NULL AND program_slug IS NULL;
     got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest WHERE tag = %L$q$, t));
     IF got <> want THEN RAISE EXCEPTION 'READER 4 dr_manifest %: reader % vs program-less %', t, got, want; END IF;
   END LOOP;
@@ -371,16 +460,16 @@ BEGIN
   IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_mosaics: anon % vs frozen published %', got, want; END IF;
   -- the field record of a release with a published mosaic of that field
   SELECT count(*) INTO want FROM dr_fields f WHERE f.tag = tag_field
-    AND EXISTS (SELECT 1 FROM dr_mosaics ni WHERE ni.tag = f.tag AND ni.field = f.name AND ni.deploy_status = 'published');
+    AND EXISTS (SELECT 1 FROM dr_mosaics ni WHERE ni.tag = f.tag AND ni.field = f.field AND ni.deploy_status = 'published');
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_fields WHERE tag = %L$q$, tag_field));
   IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_fields: anon % vs fields with a published mosaic %', got, want; END IF;
   -- the manifest: rows no program owns, never a spectrum's
   FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
-    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_id IS NULL AND program_slug IS NULL;
+    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_name IS NULL AND program_slug IS NULL;
     got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_manifest WHERE tag = %L$q$, t));
     IF got <> want THEN RAISE EXCEPTION 'ANON dr_manifest %: anon % vs program-less %', t, got, want; END IF;
   END LOOP;
-  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_id IS NOT NULL) THEN
+  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_name IS NOT NULL) THEN
     RAISE EXCEPTION 'ANON: the seed release should freeze spectra';
   END IF;
   -- the frozen catalog, the options and the export ledger are not anon's
@@ -402,6 +491,7 @@ BEGIN
   RAISE NOTICE 'OK 4b: anon reads the release pages'' rows of % and %, and no frozen catalog table', tag_pub, tag_field;
 END $$;
 
+
 -- ============================================================================
 -- 5. writes refused, functions denied, the Figure 5 query runs
 -- ============================================================================
@@ -409,13 +499,19 @@ DO $$
 DECLARE n int; ok boolean;
 BEGIN
   SET LOCAL ROLE campfire_reader;
+  SET LOCAL search_path = catalog, public;     -- the role's own setting, which SET ROLE does not apply
   BEGIN
-    INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_rr_write', 'x', true);
+    INSERT INTO programs (program_slug, program_name) VALUES ('zzz_rr_write', 'x');
     RAISE EXCEPTION 'READER 5: the reader could INSERT';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
-    UPDATE public.objects SET field = 'zzz_rr_other' WHERE object_id = 'ZZZ-RR-PUB';
+    INSERT INTO public.programs (program_slug, program_name, is_public) VALUES ('zzz_rr_write', 'x', true);
+    RAISE EXCEPTION 'READER 5: the reader could INSERT into a live table';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.objects SET field = 'zzz_rr_other' WHERE object_name = 'ZZZ-RR-PUB';
     RAISE EXCEPTION 'READER 5: the reader could UPDATE';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
@@ -439,9 +535,10 @@ BEGIN
   FROM objects o
   WHERE o.redshift >= 4.9
     AND (o.gratings && ARRAY['PRISM', 'G395M'])
-    AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.id AND l.line = 'CIII1908' AND l.snr >= 5)
-    AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.id AND l.line = 'OIII5007' AND l.snr >= 3);
+    AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.object_id AND l.line = 'CIII1908' AND l.snr >= 5)
+    AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.object_id AND l.line = 'OIII5007' AND l.snr >= 3);
   RESET ROLE;
+  RESET search_path;
   RAISE NOTICE 'OK 5: writes refused, functions and internal tables denied, the Figure 5 query ran (% object(s) on the seed)', n;
 END $$;
 

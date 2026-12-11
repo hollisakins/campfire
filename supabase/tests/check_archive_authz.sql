@@ -4,12 +4,12 @@
 --
 -- The retain step copies a superseded NIRSpec final / sidecar to
 -- archive/<sha256>/<relpath> and inserts a row with the live row's program_slug,
--- observation and spectrum_id. The policy (select_storage_objects_by_access),
+-- observation and spectrum_name. The policy (select_storage_objects_by_access),
 -- filter_accessible_storage_keys and filter_link_storage_keys each carry an
 -- archive branch: program accessible (row-local program_slug) AND the live
 -- spectrum published (draft for a drafts link), links narrowed on the row's own
 -- observation, 'collected' rows (no bytes) never, mosaic freeze copies (no
--- spectrum_id) admin-only until P4. Three restatements of one rule is exactly
+-- spectrum_name) admin-only until P4. Three restatements of one rule is exactly
 -- where one drifts, so every branch is asserted against a fixed expected set
 -- per principal: anon, user without grants, grantee, admin, and share links in
 -- and out of scope.
@@ -22,13 +22,13 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- Fixtures (as the owner: RLS bypassed)
 -- ---------------------------------------------------------------------------
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_aa_pub', 'Archive authz public program', true),
   ('zzz_aa_prv', 'Archive authz private program', false);
 
-INSERT INTO fields (name) VALUES ('zzz_aa_field');
+INSERT INTO fields (field) VALUES ('zzz_aa_field');
 
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_aa_obs_pub',  'zzz_aa_pub', 9301, 'zzz_aa_field'),
   ('zzz_aa_obs_pub2', 'zzz_aa_pub', 9302, 'zzz_aa_field'),
   ('zzz_aa_obs_prv',  'zzz_aa_prv', 9303, 'zzz_aa_field');
@@ -59,7 +59,7 @@ INSERT INTO share_links (token, label, observation, field, link_user_id, link_pa
   ('zzz_aa_tok_drf',  'drafts link', 'zzz_aa_obs_pub', NULL, '00000000-0000-0000-0000-00000000aa13', 'x', true,  true,  '00000000-0000-0000-0000-00000000aa01', NULL);
 
 -- One target + spectrum per case.
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, has_published_spectrum) VALUES
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, has_published_spectrum) VALUES
   ('zzz-aa-pub',     'zzz_aa_field', 150.00, 2.0, 'zzz_aa_pub', 'zzz_aa_obs_pub',  true),
   ('zzz-aa-pub2',    'zzz_aa_field', 150.01, 2.0, 'zzz_aa_pub', 'zzz_aa_obs_pub2', true),
   ('zzz-aa-draft',   'zzz_aa_field', 150.02, 2.0, 'zzz_aa_pub', 'zzz_aa_obs_pub',  false),
@@ -67,7 +67,7 @@ INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, has_p
   ('zzz-aa-prv',     'zzz_aa_field', 150.04, 2.0, 'zzz_aa_prv', 'zzz_aa_obs_prv',  true),
   ('zzz-aa-coll',    'zzz_aa_field', 150.05, 2.0, 'zzz_aa_pub', 'zzz_aa_obs_pub',  true);
 
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status) VALUES
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status) VALUES
   ('zzz-aa-pub',     'PRISM', '/tmp/zzz_aa_pub_spec.fits',     'published'),
   ('zzz-aa-pub2',    'PRISM', '/tmp/zzz_aa_pub2_spec.fits',    'published'),
   ('zzz-aa-draft',   'PRISM', '/tmp/zzz_aa_draft_spec.fits',   'draft'),
@@ -77,28 +77,28 @@ INSERT INTO spectra (target_id, grating, fits_path, deploy_status) VALUES
 
 -- Live rows (the pre-P2 behaviour must survive the policy restructure).
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
-                             product_type, instrument, status, root, observation, program_slug, spectrum_id)
-SELECT 'osn', 'data', 'zzz_aa/live/' || s.target_id, 'sha256:' || md5('live' || s.target_id), 1,
+                             product_type, instrument, status, root, observation, program_slug, spectrum_name)
+SELECT 'osn', 'data', 'zzz_aa/live/' || s.target_name, 'sha256:' || md5('live' || s.target_name), 1,
        'application/fits', 'nirspec_spec', 'nirspec', 'active', 'live',
-       s.observation, s.program_slug, s.spectrum_id
-FROM spectra s WHERE s.target_id LIKE 'zzz-aa-%';
+       s.observation, s.program_slug, s.spectrum_name
+FROM spectra s WHERE s.target_name LIKE 'zzz-aa-%';
 
 -- Archive rows: what retain-on-supersede inserts (row-local scope copied from
 -- the live row), one per case, named by case so the assertions read.
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
                              product_type, instrument, status, root, observation, program_slug,
-                             spectrum_id, archived_from_key, archived_at, collected_at)
+                             spectrum_name, archived_from_key, archived_at, collected_at)
 SELECT 'osn', 'data',
-       'archive/' || md5('arch' || s.target_id) || md5(s.target_id) || '/products/nirspec/' || s.observation || '/' || s.target_id || '_spec.fits',
-       'sha256:' || md5('arch' || s.target_id) || md5(s.target_id), 1,
+       'archive/' || md5('arch' || s.target_name) || md5(s.target_name) || '/products/nirspec/' || s.observation || '/' || s.target_name || '_spec.fits',
+       'sha256:' || md5('arch' || s.target_name) || md5(s.target_name), 1,
        'application/fits', 'nirspec_spec', 'nirspec',
-       CASE WHEN s.target_id = 'zzz-aa-coll' THEN 'collected' ELSE 'archived' END, 'archive',
-       s.observation, s.program_slug, s.spectrum_id,
-       'zzz_aa/live/' || s.target_id, now() - interval '1 day',
-       CASE WHEN s.target_id = 'zzz-aa-coll' THEN now() END
-FROM spectra s WHERE s.target_id LIKE 'zzz-aa-%';
+       CASE WHEN s.target_name = 'zzz-aa-coll' THEN 'collected' ELSE 'archived' END, 'archive',
+       s.observation, s.program_slug, s.spectrum_name,
+       'zzz_aa/live/' || s.target_name, now() - interval '1 day',
+       CASE WHEN s.target_name = 'zzz-aa-coll' THEN now() END
+FROM spectra s WHERE s.target_name LIKE 'zzz-aa-%';
 
--- A mosaic freeze copy: no spectrum_id, no program (P4 will scope these).
+-- A mosaic freeze copy: no spectrum_name, no program (P4 will scope these).
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type,
                              product_type, instrument, status, root, field, archived_at)
 VALUES ('osn', 'data', 'archive/' || repeat('9', 64) || '/products/nircam/zzz_aa_field/zzz_aa_mosaic.fits.gz',

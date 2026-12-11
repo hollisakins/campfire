@@ -40,7 +40,7 @@ DECLARE
   r        RECORD;
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_lm_pub',  'List Members Test Public',  true),
     ('zzz_lm_priv', 'List Members Test Private', false);
 
@@ -55,7 +55,7 @@ BEGIN
     (c_editor, 'zzz-lm-editor', 'ZZZ LM Editor', false, true,  true),
     (c_mute,   'zzz-lm-mute',   'ZZZ LM Mute',   false, false, false);
 
-  INSERT INTO objects (object_id, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
+  INSERT INTO objects (object_name, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
     ('TEST-LM-A',        'zzz_lm_field', 151.01, 2.51, '{zzz_lm_pub}',  true,  true),
     ('TEST-LM-B',        'zzz_lm_field', 151.02, 2.52, '{zzz_lm_pub}',  true,  true),
     ('TEST-LM-PRIV',     'zzz_lm_field', 151.03, 2.53, '{zzz_lm_priv}', true,  true),
@@ -171,14 +171,14 @@ BEGIN
   --    the function audits it and bumps the object for incremental sync -------
   PERFORM set_config('role', 'postgres', true);
   INSERT INTO object_list_members (list_id, object_id, ra, dec) VALUES (v_own, NULL, 151.01, 2.51);
-  UPDATE objects SET updated_at = '2000-01-01' WHERE object_id = 'TEST-LM-A';
-  IF (SELECT updated_at FROM objects WHERE object_id = 'TEST-LM-A') <> '2000-01-01' THEN
+  UPDATE objects SET updated_at = '2000-01-01' WHERE object_name = 'TEST-LM-A';
+  IF (SELECT updated_at FROM objects WHERE object_name = 'TEST-LM-A') <> '2000-01-01' THEN
     RAISE EXCEPTION 'fixture: could not backdate objects.updated_at';
   END IF;
   PERFORM set_config('role', 'service_role', true);
   v_res := public.list_members_edit(c_owner, 'zzz-lm-owner/own', 'add', ARRAY['TEST-LM-A'], c_pub, false);
-  SELECT count(*) INTO v_n FROM object_list_members m JOIN objects o ON o.id = m.object_id
-   WHERE m.list_id = v_own AND o.object_id = 'TEST-LM-A';
+  SELECT count(*) INTO v_n FROM object_list_members m JOIN objects o ON o.object_id = m.object_id
+   WHERE m.list_id = v_own AND o.object_name = 'TEST-LM-A';
   IF v_res -> 'changed' <> '["TEST-LM-A"]'::jsonb OR v_n <> 1 THEN
     RAISE EXCEPTION 're-link of a coordinate-only member: got %, % linked row(s)', v_res, v_n;
   END IF;
@@ -186,12 +186,12 @@ BEGIN
   IF v_n <> 4 THEN
     RAISE EXCEPTION 're-link duplicated a member: % rows (want 4)', v_n;
   END IF;
-  SELECT count(*) INTO v_n FROM list_audit_log a JOIN objects o ON o.id = a.object_id
-   WHERE a.list_id = v_own AND a.action = 'add' AND a.user_id = c_owner AND o.object_id = 'TEST-LM-A';
+  SELECT count(*) INTO v_n FROM list_audit_log a JOIN objects o ON o.object_id = a.object_id
+   WHERE a.list_id = v_own AND a.action = 'add' AND a.user_id = c_owner AND o.object_name = 'TEST-LM-A';
   IF v_n <> 2 THEN  -- the first add (section 2) and this re-link
     RAISE EXCEPTION 're-link: % add audit rows for the object (want 2)', v_n;
   END IF;
-  IF (SELECT updated_at FROM objects WHERE object_id = 'TEST-LM-A') <= '2000-01-01' THEN
+  IF (SELECT updated_at FROM objects WHERE object_name = 'TEST-LM-A') <= '2000-01-01' THEN
     RAISE EXCEPTION 're-link did not bump objects.updated_at: incremental sync would miss the membership';
   END IF;
 
@@ -199,7 +199,7 @@ BEGIN
   --    other is a conflict, never "unchanged" (a client mirrors unchanged ids
   --    as memberships). No aborted statement either --------------------------
   PERFORM set_config('role', 'postgres', true);
-  INSERT INTO objects (object_id, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
+  INSERT INTO objects (object_name, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
     ('TEST-LM-TWIN-1', 'zzz_lm_field', 151.09, 2.59, '{zzz_lm_pub}', true, true),
     ('TEST-LM-TWIN-2', 'zzz_lm_field', 151.09, 2.59, '{zzz_lm_pub}', true, true);
   PERFORM set_config('role', 'service_role', true);
@@ -247,14 +247,14 @@ BEGIN
     json_build_object('sub', c_owner, 'role', 'authenticated')::text, true);
   PERFORM set_config('campfire.list_actor', c_other::text, true);
   DELETE FROM object_list_members
-   WHERE list_id = v_own AND object_id = (SELECT id FROM objects WHERE object_id = 'TEST-LM-B');
+   WHERE list_id = v_own AND object_id = (SELECT object_id FROM objects WHERE object_name = 'TEST-LM-B');
   PERFORM set_config('role', 'postgres', true);
   SELECT count(*) INTO v_n FROM list_audit_log WHERE list_id = v_own AND user_id = c_other;
   IF v_n <> 0 THEN
     RAISE EXCEPTION 'campfire.list_actor reattributed a session edit (% audit rows)', v_n;
   END IF;
-  SELECT count(*) INTO v_n FROM list_audit_log a JOIN objects o ON o.id = a.object_id
-   WHERE a.list_id = v_own AND a.action = 'remove' AND a.user_id = c_owner AND o.object_id = 'TEST-LM-B';
+  SELECT count(*) INTO v_n FROM list_audit_log a JOIN objects o ON o.object_id = a.object_id
+   WHERE a.list_id = v_own AND a.action = 'remove' AND a.user_id = c_owner AND o.object_name = 'TEST-LM-B';
   IF v_n <> 1 THEN
     RAISE EXCEPTION 'session delete: % remove audit rows naming the session user (want 1)', v_n;
   END IF;

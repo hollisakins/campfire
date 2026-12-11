@@ -42,7 +42,7 @@ DECLARE
   r       RECORD;
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public)
+  INSERT INTO programs (program_slug, program_name, is_public)
   VALUES ('zzz_rl_pub', 'List Relink Test Public', true);
 
   INSERT INTO auth.users (id, email) VALUES
@@ -52,19 +52,19 @@ BEGIN
     (c_user,  'zzz-rl-user',  'ZZZ RL User',  false, true, true),
     (c_admin, 'zzz-rl-admin', 'ZZZ RL Admin', true,  true, true);
 
-  INSERT INTO objects (object_id, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
+  INSERT INTO objects (object_name, field, ra, dec, programs, has_published_spectrum, is_active) VALUES
     ('TEST-RL-A',    'zzz_rl_field', 151.01, 2.51, '{zzz_rl_pub}', true, true),
     ('TEST-RL-TWIN', 'zzz_rl_field', 151.01, 2.51, '{zzz_rl_pub}', true, true),
     ('TEST-RL-B',    'zzz_rl_field', 151.02, 2.52, '{zzz_rl_pub}', true, true),
     ('TEST-RL-C',    'zzz_rl_field', 151.03, 2.53, '{zzz_rl_pub}', true, true),
     ('TEST-RL-D',    'zzz_rl_field', 151.04, 2.54, '{zzz_rl_pub}', true, true),
     ('TEST-RL-E',    'zzz_rl_field', 151.05, 2.55, '{zzz_rl_pub}', true, true);
-  SELECT id INTO v_a    FROM objects WHERE object_id = 'TEST-RL-A';
-  SELECT id INTO v_twin FROM objects WHERE object_id = 'TEST-RL-TWIN';
-  SELECT id INTO v_b    FROM objects WHERE object_id = 'TEST-RL-B';
-  SELECT id INTO v_c    FROM objects WHERE object_id = 'TEST-RL-C';
-  SELECT id INTO v_d    FROM objects WHERE object_id = 'TEST-RL-D';
-  SELECT id INTO v_e    FROM objects WHERE object_id = 'TEST-RL-E';
+  SELECT object_id INTO v_a    FROM objects WHERE object_name = 'TEST-RL-A';
+  SELECT object_id INTO v_twin FROM objects WHERE object_name = 'TEST-RL-TWIN';
+  SELECT object_id INTO v_b    FROM objects WHERE object_name = 'TEST-RL-B';
+  SELECT object_id INTO v_c    FROM objects WHERE object_name = 'TEST-RL-C';
+  SELECT object_id INTO v_d    FROM objects WHERE object_name = 'TEST-RL-D';
+  SELECT object_id INTO v_e    FROM objects WHERE object_name = 'TEST-RL-E';
 
   INSERT INTO object_lists (name, slug, visibility, is_system, created_by)
   VALUES ('ZZZ RL', 'zzz-rl-user/list', 'private', false, c_user)
@@ -112,7 +112,7 @@ BEGIN
     IF v_n <> 1 THEN
       RAISE EXCEPTION 'session re-link (%): % audit row(s) naming the user, want 1', r.form, v_n;
     END IF;
-    IF (SELECT updated_at FROM objects WHERE id = r.obj) IS NOT DISTINCT FROM c_old THEN
+    IF (SELECT updated_at FROM objects WHERE object_id = r.obj) IS NOT DISTINCT FROM c_old THEN
       RAISE EXCEPTION 'session re-link (%): objects.updated_at was not bumped', r.form;
     END IF;
   END LOOP;
@@ -181,7 +181,7 @@ BEGIN
     RAISE EXCEPTION 'the rebuild re-link wrote % audit row(s): it is not a user action', v_n - 2;
   END IF;
   SELECT count(*) INTO v_n FROM objects
-  WHERE id IN (v_c, v_d, v_e) AND updated_at IS DISTINCT FROM c_old;
+  WHERE object_id IN (v_c, v_d, v_e) AND updated_at IS DISTINCT FROM c_old;
   IF v_n <> 0 THEN
     RAISE EXCEPTION 'the rebuild re-link bumped % object(s)', v_n;
   END IF;
@@ -204,7 +204,7 @@ BEGIN
   PERFORM set_config('role', 'authenticated', true);
   UPDATE object_list_members SET object_id = v_twin WHERE list_id = v_list AND object_id = v_a;
   PERFORM set_config('role', 'postgres', true);
-  DELETE FROM objects WHERE id = v_c;   -- ON DELETE SET NULL
+  DELETE FROM objects WHERE object_id = v_c;   -- ON DELETE SET NULL
   IF (SELECT count(*) FROM list_audit_log WHERE list_id = v_list) <> v_n THEN
     RAISE EXCEPTION 'a moved or unlinked member was audited as an add';
   END IF;

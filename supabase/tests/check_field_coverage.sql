@@ -29,9 +29,9 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- Fixture: zzz_fc has NIRCam and ACS/WFC, zzz_fh has ACS/WFC only.
 -- ---------------------------------------------------------------------------
-INSERT INTO fields (name, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec)
+INSERT INTO fields (field, coverage_area_arcmin2, coverage_area_deg2, expmap_pixel_scale_arcsec)
 VALUES ('zzz_fc', 120.5, 0.03347222, 0.5);
-INSERT INTO fields (name) VALUES ('zzz_fh');
+INSERT INTO fields (field) VALUES ('zzz_fh');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000f1', 'zzz-fc-admin@test.invalid'),
@@ -141,7 +141,7 @@ BEGIN
   got := pg_temp.zzz_fc_as('authenticated', admin,
     $q$SELECT public.set_field_coverage('zzz_fc', 'wfc3ir', '{"area_arcmin2": 5.7, "pixel_scale_arcsec": 0.5}')::text$q$);
   IF got LIKE 'ERR:%' THEN RAISE EXCEPTION 'an admin should record wfc3ir coverage: %', got; END IF;
-  SELECT instrument_coverage INTO c FROM fields WHERE name = 'zzz_fc';
+  SELECT instrument_coverage INTO c FROM fields WHERE field = 'zzz_fc';
   IF (c->'acswfc'->>'area_arcmin2')::float8 <> 58.2 OR (c->'wfc3ir'->>'area_arcmin2')::float8 <> 5.7 THEN
     RAISE EXCEPTION 'the second instrument overwrote the first: %', c;
   END IF;
@@ -149,12 +149,12 @@ BEGIN
   -- a redeploy replaces that instrument's entry and nothing else
   got := pg_temp.zzz_fc_as('authenticated', admin,
     $q$SELECT public.set_field_coverage('zzz_fc', 'wfc3ir', '{"area_arcmin2": 6.1, "pixel_scale_arcsec": 0.5}')::text$q$);
-  SELECT instrument_coverage INTO c FROM fields WHERE name = 'zzz_fc';
+  SELECT instrument_coverage INTO c FROM fields WHERE field = 'zzz_fc';
   IF (c->'wfc3ir'->>'area_arcmin2')::float8 <> 6.1 OR (c->'acswfc'->>'area_arcmin2')::float8 <> 58.2 THEN
     RAISE EXCEPTION 'a redeploy should replace its own entry only: %', c;
   END IF;
   -- the typed NIRCam columns are untouched
-  IF (SELECT coverage_area_arcmin2 FROM fields WHERE name = 'zzz_fc') <> 120.5 THEN
+  IF (SELECT coverage_area_arcmin2 FROM fields WHERE field = 'zzz_fc') <> 120.5 THEN
     RAISE EXCEPTION 'recording another instrument changed the NIRCam coverage';
   END IF;
 
@@ -170,7 +170,7 @@ BEGIN
   -- a signed-in non-admin cannot write a field row, so nothing changes
   got := pg_temp.zzz_fc_as('authenticated', usr, $q$SELECT public.set_field_coverage('zzz_fc', 'acswfc', '{"area_arcmin2": 999}')::text$q$);
   IF got NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'a non-admin write should be an error, got %', got; END IF;
-  IF (SELECT (instrument_coverage->'acswfc'->>'area_arcmin2')::float8 FROM fields WHERE name = 'zzz_fc') <> 58.2 THEN
+  IF (SELECT (instrument_coverage->'acswfc'->>'area_arcmin2')::float8 FROM fields WHERE field = 'zzz_fc') <> 58.2 THEN
     RAISE EXCEPTION 'a non-admin changed the coverage';
   END IF;
   got := pg_temp.zzz_fc_as('anon', NULL, $q$SELECT public.set_field_coverage('zzz_fc', 'acswfc', '{"area_arcmin2": 999}')::text$q$);
@@ -247,7 +247,7 @@ BEGIN
   IF (r.counts->'by_component'->'acswfc/zzz_fc'->>'area_arcmin2')::float8 <> 58.2 THEN
     RAISE EXCEPTION 'the acswfc component should report its own coverage: %', r.counts->'by_component';
   END IF;
-  IF (SELECT (instrument_coverage->'acswfc'->>'area_arcmin2')::float8 FROM dr_fields WHERE tag = 'DR-zzzfc-a' AND name = 'zzz_fc') <> 58.2 THEN
+  IF (SELECT (instrument_coverage->'acswfc'->>'area_arcmin2')::float8 FROM dr_fields WHERE tag = 'DR-zzzfc-a' AND field = 'zzz_fc') <> 58.2 THEN
     RAISE EXCEPTION 'the frozen field row lost the coverage map';
   END IF;
 
