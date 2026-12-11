@@ -21,8 +21,8 @@ pip install campfire-jwst==X.Y.Z
   now downloads the release's bundle (its tables, data model and checksums,
   verified file by file) instead of per-table export files, and fetches the
   release's files from their public addresses, so a published release is
-  pulled, opened and cited on a machine with no login (`campfire login` is
-  still used when this machine has credentials). A pulled release keeps the
+  pulled, opened, cited and listed (`campfire dr list`) on a machine with no
+  login (`campfire login` is still used when this machine has credentials). A pulled release keeps the
   tables and columns of its own data model: `Campfire(dr=TAG)` opens it after
   a client upgrade with no network, rebuilding its local store from the kept
   bundle, and a release of a data model the client does not read is refused

@@ -17,10 +17,12 @@ is pulled, verified and opened with no account.
 
 :func:`load_release` asks the files route for the release's record (a
 signed-out request where the pages are public, the caller's credentials
-otherwise), then the bundle route for the bundle. The bundle's key names the
-first 16 hex digits of its sha256, so a kept bundle that matches is not
-fetched again, and a fetched one is checked against it; every member is then
-checked against ``SHA256SUMS``.
+otherwise), which names the bundle with its address and full sha256 to
+whoever it answers (an admin, for a release not yet published). A server
+from before that answer is asked the bundle route, whose redirect's key
+names the first 16 hex digits of the sha256. A kept bundle that matches is
+not fetched again, a fetched one is checked against the hash, and every
+member is then checked against ``SHA256SUMS``.
 
 The store (:class:`ReleaseStore`) is derived from the kept bundle and nothing
 else. Its tables are the release's own: the tables and columns of the
@@ -442,9 +444,10 @@ class ReleaseStore(LocalStore):
     def _load_files(self, record: dict) -> None:
         """``storage_objects`` and ``release_manifest`` from the ``files`` table.
         A file downloads as the bytes its ``sha256`` names (a stamped copy's
-        when stamped); a gzipped file (a mosaic) lands decompressed, so its
-        download checksum is not the hash of what lands and the store carries
-        none for it."""
+        when stamped); a gzipped file (a mosaic) lands decompressed, so the
+        store carries the frozen hash of the decompressed file
+        (``decompressed_sha256``), which the download engine checks after
+        decompressing."""
         base = str(((record.get('files') or {}).get('download_base')) or '').rstrip('/')
         spectra = {}
         if self._has('spectra', 'spectrum_name', 'observation', 'field', 'file_hash'):
@@ -459,8 +462,11 @@ class ReleaseStore(LocalStore):
             s = spectra.get(f.get('spectrum_name')) or {}
             ks = _key_scope(key)
             url = f.get('url') or None
+            if _compressed(key):
+                # it lands decompressed: verified against the frozen hash of the decompressed file
+                sha = f"sha256:{f['decompressed_sha256']}" if f.get('decompressed_sha256') else None
             storage.append({
-                'storage_key': key, 'content_hash': None if _compressed(key) else sha,
+                'storage_key': key, 'content_hash': sha,
                 'size_bytes': f.get('size_bytes'), 'product_type': f.get('product_type'),
                 'instrument': f.get('instrument'), 'status': 'active',
                 'observation': s.get('observation') or ks.get('observation'),
@@ -637,13 +643,27 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
     if fmt not in FORMAT_VERSIONS:
         raise DRLoadError(f"release {tag} is export format version {fmt!r}; this client reads "
                           f"{', '.join(str(v) for v in FORMAT_VERSIONS)} (update campfire)")
-    location = _bundle_location(session, tag)
-    sha16 = _bundle_sha16(location, tag)
+    recorded = info.get('bundle')
+    if 'bundle' in info and not recorded:
+        raise DRLoadError(f"release {tag} has no bundle yet (it is not built)")
+    if isinstance(recorded, dict) and recorded.get('url') and str(recorded.get('sha256') or '').startswith('sha256:'):
+        # the files route names the bundle with its full sha256
+        location, want = recorded['url'], str(recorded['sha256'])[len('sha256:'):]
+
+        def matches(data: bytes) -> bool:
+            return _sha256_hex(data) == want
+    else:
+        # a server from before: the bundle route's redirect, whose key names the first 16 hex digits
+        location = _bundle_location(session, tag)
+        want = _bundle_sha16(location, tag)
+
+        def matches(data: bytes) -> bool:
+            return _sha256_hex(data).startswith(want)
 
     report = ReleaseLoadReport(tag=tag)
     kept = bundle_path(root, tag)
     data = kept.read_bytes() if kept.exists() else None
-    if data is not None and _sha256_hex(data).startswith(sha16):
+    if data is not None and matches(data):
         report.kept.append('bundle')
         tmp = None
     else:
@@ -656,8 +676,8 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
             tmp.unlink(missing_ok=True)
             raise
     try:
-        if not _sha256_hex(data).startswith(sha16):
-            raise DRLoadError(f"the bundle of release {tag} does not match the hash its address names")
+        if not matches(data):
+            raise DRLoadError(f"the bundle of release {tag} does not match the hash the server gives for it")
         members = bundle_members(data, tag)
         record = json.loads(members['release.json'])
         data_model = check_data_model(record.get('data_model'), tag, record.get('install'))

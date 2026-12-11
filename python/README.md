@@ -132,10 +132,10 @@ campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for th
 ```
 
 A release pull never touches the live tree or the live mirror: the catalog
-goes to `dr/<tag>/meta/campfire.db` (built from the release's export files,
-verified against the server's hashes) and the bytes, the archived copies the
-release names, to `dr/<tag>/products/`, verified against the release manifest
-and resumable at file granularity. `campfire identify` hashes a file (whole-file
+goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
+against its checksums) and the bytes, from the addresses the release's file list
+gives, to `dr/<tag>/products/`, verified against that list and resumable at file
+granularity. A published release needs no login. `campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
 up in every store on this machine and then on the server under your program
 scope, and answers in one line per file; `--offline` skips the server.
@@ -410,20 +410,20 @@ predicate tree `q=`, `sync()`, `download()`, cutouts) raises `DRModeError`.
 from campfire import Campfire
 dr = Campfire(dr="DR2026.1")
 dr.release["doi"], dr.release["frozen_at"]
-dr.cite()                                    # "CAMPFIRE DR2026.1 (doi:...), plus program ember reduced with ..."
+dr.cite()                                    # the release's citation: authors, date, name, DOI
 t = dr.query_objects(redshift_range=(5, 7))
 t.meta["channel"], t.meta["release"]        # "dr", "DR2026.1" (a live table says "live")
 dr.query_lines()                             # stale fits dropped by default on a release
 dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never the API
 ```
 
-Objects in several of your programs are merged into one row with the aggregates
-(`n_spectra`, `gratings`, …) recomputed over the spectra the release holds for
-you; `file_hash` is the hash of the file the release hands out (the stamped
-archive copy when there is one). `campfire.dr_store.load_release(session, tag)`
-is the loader `pull --dr` runs: it keeps the export files, verifies them against
-the server's hashes, and rebuilds the store from them when the file set or the
-client's schema changed.
+A release holds its public tables, with the columns of its own data model;
+`file_hash` is the hash of the file the release hands out (the stamped archive
+copy when there is one). `campfire.dr_store.load_release(session, tag)` is the
+loader `pull --dr` runs: it keeps the bundle, verifies it against the server's
+hash and its `SHA256SUMS`, and builds the store from it. A store built by
+another client version is rebuilt from the kept bundle when it is opened, with
+no network.
 
 ### Plotting
 

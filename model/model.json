@@ -2363,6 +2363,12 @@
      "type": "bool",
      "unit": null,
      "description": "True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card."
+    },
+    {
+     "name": "decompressed_sha256",
+     "type": "string",
+     "unit": null,
+     "description": "sha256 (hex) of the file once decompressed, for a file stored gzipped (a mosaic): the hash fixed when the release was frozen, against which the decompressed file is verified. Empty for a file that is not stored gzipped."
     }
    ]
   },

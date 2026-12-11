@@ -201,7 +201,9 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
     its download checksum is the one the byte pass recorded
     (``delivered_hash``), or empty; a file that is itself a ``.gz`` (a gzipped
     reference catalog) downloads as frozen. A file whose copy is not made yet has
-    neither address nor checksum.
+    neither address nor checksum. A gzipped file also carries its frozen hash,
+    the hash of the file once decompressed (``decompressed_sha256``): what a
+    client that decompresses on the way in (``campfire pull --dr``) verifies.
 
     Each row also names its instrument (from its component: ``nirspec``, or
     the imaging instrument of ``<instrument>/<field>``), and a mosaic's file
@@ -228,7 +230,10 @@ def file_rows(rows: list[dict], base: str | None = None) -> list[dict]:
                     'url': f"{base}/{r['archive_key']}" if (r.get('archive_key') or '').startswith('public/') else None,
                     'size_bytes': size if size is not None else r.get('size_bytes'),
                     'sha256': (sha or '').removeprefix('sha256:') or None,
-                    'stamped': stamped})
+                    'stamped': stamped,
+                    # what a gzipped file is once decompressed: its frozen hash
+                    'decompressed_sha256': ((r.get('content_hash') or '').removeprefix('sha256:') or None)
+                    if compressed else None})
     return sorted(out, key=lambda r: r['path'])
 
 

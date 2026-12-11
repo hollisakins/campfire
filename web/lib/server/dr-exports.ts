@@ -78,7 +78,7 @@ export interface DrReleaseRow {
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors, concept_doi, doi_rehearsal';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors, concept_doi, doi_rehearsal, bundle';
 
 /** A field-level component name: an imaging component, one instrument of one
  *  field (`<instrument>/<field>`), or photometry/<field>/<catalog>. */

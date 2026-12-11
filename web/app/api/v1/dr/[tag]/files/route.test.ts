@@ -138,6 +138,46 @@ describe('principals', () => {
   });
 });
 
+describe('bundle', () => {
+  const recorded = {
+    storage_key: 'dr/DR-t/bundle/0123456789abcdef/campfire-DR-t.tar.gz',
+    sha256: 'sha256:0123456789abcdef' + '0'.repeat(48), size_bytes: 1234, tables: {},
+  };
+  const bare = () => GET(new NextRequest('http://x/api/v1/dr/DR-t/files'), { params: Promise.resolve({ tag: 'DR-t' }) });
+
+  it('is answered presigned, with its full sha256, to whoever the route answers', async () => {
+    release = { ...release!, bundle: recorded };
+    const want = {
+      url: 'https://signed/dr/DR-t/bundle/0123456789abcdef/campfire-DR-t.tar.gz',
+      sha256: recorded.sha256, size_bytes: 1234,
+    };
+    principal = { userId: 'u', access: { isAdmin: false, accessibleSlugs: [] } };
+    expect((await (await get()).json()).bundle).toEqual(want);
+    // signed out only where the release pages are public, as the files
+    principal = null;
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
+    expect((await bare()).status).toBe(401);
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');
+    expect((await (await bare()).json()).bundle).toEqual(want);
+    // an unpublished release: to admins only, as its files
+    release = { ...release!, state: 'exported', published_at: null };
+    expect((await bare()).status).toBe(404);
+    principal = { userId: 'g', access: { isAdmin: false, accessibleSlugs: ['pub'] } };
+    expect((await get()).status).toBe(404);
+    principal = { userId: 'a', access: { isAdmin: true, accessibleSlugs: [] } };
+    expect((await (await get()).json()).bundle).toEqual(want);
+    vi.unstubAllEnvs();
+  });
+
+  it('is null when not built, or recorded under another release\'s prefix', async () => {
+    principal = { userId: 'u', access: { isAdmin: false, accessibleSlugs: [] } };
+    release = { ...release!, bundle: null };
+    expect((await (await get()).json()).bundle).toBeNull();
+    release = { ...release!, bundle: { ...recorded, storage_key: 'dr/OTHER/bundle/0123456789abcdef/campfire-OTHER.tar.gz' } };
+    expect((await (await get()).json()).bundle).toBeNull();
+  });
+});
+
 describe('program roster', () => {
   it('is the release\'s own (no caller scope) and returned with the record', async () => {
     rosterCalls.length = 0;

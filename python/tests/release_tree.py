@@ -45,8 +45,9 @@ class FakeServer:
     the same signed in or out; ``signed_out_refused`` makes the files route
     answer 401 to a signed-out session (pages that are not public)."""
 
-    def __init__(self, members=None, *, state='published', authors=None, tag=TAG):
+    def __init__(self, members=None, *, state='published', authors=None, tag=TAG, old_server=False):
         self.tag = tag
+        self.old_server = old_server      # no `bundle` in the files route's answer: the bundle route's redirect
         self.base_url = BASE_URL
         self.state = state
         self.authors = authors
@@ -58,6 +59,10 @@ class FakeServer:
         self.bundle = bundle_bytes(members)
         self.sha = hashlib.sha256(self.bundle).hexdigest()
 
+    def tamper(self):
+        """Serve other bytes than the ones the server names."""
+        self.served = self.bundle[:-10] + b'0' * 10
+
     @property
     def location(self):
         return f'https://osn.example/campfire/dr/{self.tag}/bundle/{self.sha[:16]}/campfire-{self.tag}.tar.gz?sig=1'
@@ -67,7 +72,9 @@ class FakeServer:
                 'format_version': 1, 'components': ['nirspec'], 'counts': {'spectra': 4},
                 'frozen_at': '2026-12-01T00:00:00Z', 'published_at': '2026-12-02T00:00:00Z',
                 'doi': '10.5281/zenodo.42', 'concept_doi': None, 'doi_rehearsal': False, 'authors': self.authors,
-                'notes': None, 'known_issues': None, 'complete': True, 'programs': dict(ROSTER), 'files': []}
+                'notes': None, 'known_issues': None, 'complete': True, 'programs': dict(ROSTER), 'files': [],
+                **({} if self.old_server else {'bundle': None if self.bundle is None else {
+                    'url': self.location, 'sha256': 'sha256:' + self.sha, 'size_bytes': len(self.bundle)}})}
 
     # the session
     def get(self, path, timeout=None, allow_redirects=True, **kw):
@@ -94,7 +101,7 @@ class FakeServer:
         if path == f'/dr/{server.tag}/files':
             return R(200, server.files_answer())
         if path == f'https://campfire.example/api/dr/bundle?tag={server.tag}' and server.bundle is not None:
-            assert allow_redirects is False
+            assert allow_redirects is False and server.old_server
             return R(302, location=server.location)
         return R(404)
 
@@ -102,7 +109,7 @@ class FakeServer:
     def fetch(self, url, dest: Path):
         self.fetches.append(url)
         assert url == self.location
-        Path(dest).write_bytes(self.bundle)
+        Path(dest).write_bytes(getattr(self, 'served', None) or self.bundle)
 
 
 def pull(data_dir: Path, server: FakeServer | None = None):

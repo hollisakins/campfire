@@ -1,16 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import { authenticateApiRequest } from '@/lib/api-auth';
+import { drPagesMode } from '@/lib/dr-pages';
 import { createServiceClient } from '@/lib/supabase/service';
 import { fetchProgramRoster, fetchVisibleReleases } from '@/lib/server/dr-exports';
 
 /**
- * GET /api/v1/dr   (bearer; `campfire dr list`, P5-2)
+ * GET /api/v1/dr   (bearer, or none where the release pages are public; `campfire dr list`, P5-2)
  *
  * The data releases this caller may read, newest frozen first: published
  * and retired ones, or every state past its freeze for admins (the shadow run), the same
- * rule as /api/v1/dr/<tag>/files. Link accounts are refused by
- * authenticateApiRequest. Live-only by contract: a `dr` parameter is a 400.
+ * rule as /api/v1/dr/<tag>/files. Where the release pages are public
+ * (NEXT_PUBLIC_DR_PAGES=public) a request with no Authorization header is
+ * answered as a reader: the published and retired releases, what /releases
+ * lists signed out. A credential that is sent must be valid. Link accounts
+ * are refused by authenticateApiRequest. Live-only by contract: a `dr`
+ * parameter is a 400.
  *
  * Response: { releases: [{ tag, state, format_version, components, counts,
  *                          frozen_at, published_at, withdrawn_at, retired_at, doi, concept_doi, doi_rehearsal, notes,
@@ -21,14 +26,15 @@ import { fetchProgramRoster, fetchVisibleReleases } from '@/lib/server/dr-export
 export async function GET(request: NextRequest) {
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
-  const principal = await authenticateApiRequest(request);
-  if (!principal) {
+  const anonymous = !request.headers.get('authorization') && drPagesMode() === 'public';
+  const principal = anonymous ? null : await authenticateApiRequest(request);
+  if (!anonymous && !principal) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });
   }
   const noStore = { 'Cache-Control': 'private, no-store' };
   try {
     const supabase = createServiceClient();
-    const releases = await fetchVisibleReleases(supabase, principal.access.isAdmin);
+    const releases = await fetchVisibleReleases(supabase, principal?.access.isAdmin ?? false);
     const rosters = await Promise.all(
       releases.map((r) => fetchProgramRoster(supabase, r.tag)),
     );

@@ -85,6 +85,17 @@ def test_loads_the_bundle_into_a_store_of_the_release_s_tables(tmp_path):
         store.close()
 
 
+def test_the_bundle_is_found_through_the_files_route_or_the_bundle_route(tmp_path):
+    server, rep = pull(tmp_path / 'new', FakeServer())
+    assert rep.fetched == ['bundle'] and not any('/api/dr/bundle' in c for c in server.calls)
+    server, rep = pull(tmp_path / 'old', FakeServer(old_server=True))
+    assert rep.fetched == ['bundle'] and any('/api/dr/bundle' in c for c in server.calls)
+    # an admin reading a release before its publication (the shadow run): the
+    # files route names its bundle to them, so it is pulled like a published one
+    server, rep = pull(tmp_path / 'shadow', FakeServer(state='exported'))
+    assert rep.rebuilt and read_release_json(tmp_path / 'shadow' / 'dr' / TAG)['state'] == 'exported'
+
+
 def test_a_second_load_fetches_nothing_and_keeps_the_store(tmp_path):
     server, _ = pull(tmp_path)
     db = tmp_path / 'dr' / TAG / 'meta' / 'campfire.db'
@@ -104,10 +115,11 @@ def test_a_kept_bundle_that_is_no_longer_the_served_one_is_fetched_and_the_store
     assert server.fetches == [server.location] and rep.rebuilt is True
 
 
-def test_a_bundle_that_does_not_verify_is_refused_and_leaves_nothing(tmp_path):
-    server = FakeServer()
-    server.bundle = server.bundle[:-10] + b'0' * 10           # not the bytes its address names
-    with pytest.raises(DRLoadError, match='does not match the hash its address names'):
+@pytest.mark.parametrize('old_server', [False, True])
+def test_a_bundle_that_does_not_verify_is_refused_and_leaves_nothing(tmp_path, old_server):
+    server = FakeServer(old_server=old_server)
+    server.tamper()           # not the bytes the server names (full sha256, or the key's prefix)
+    with pytest.raises(DRLoadError, match='does not match the hash the server gives for it'):
         pull(tmp_path, server)
     root = tmp_path / 'dr' / TAG
     assert not (root / 'meta' / 'campfire.db').exists() and not bundle_path(root, TAG).exists()
@@ -142,6 +154,9 @@ def test_an_unknown_format_version_is_refused_before_anything_is_written(tmp_pat
 def test_a_release_with_no_bundle_is_refused(tmp_path):
     server = FakeServer()
     server.bundle = None
+    with pytest.raises(DRLoadError, match='has no bundle yet'):
+        load_release(server, TAG, data_dir=tmp_path, fetch=server.fetch)
+    server.old_server = True
     with pytest.raises(DRLoadError, match='no bundle you may read'):
         load_release(server, TAG, data_dir=tmp_path, fetch=server.fetch)
     with pytest.raises(DRLoadError, match='not available to you'):
@@ -241,3 +256,59 @@ def test_the_bundle_s_authors_stand_when_the_route_gives_none(tmp_path):
     server = FakeServer(with_record(golden_members(), authors=[{'name': 'Bundle Author'}]), authors=None)
     pull(tmp_path, server)
     assert read_release_json(release_dir(tmp_path, TAG))['authors'] == [{'name': 'Bundle Author'}]
+
+
+def _imaging_store(tmp_path):
+    """The store of the golden field release (its mosaics are stored gzipped)."""
+    from pathlib import Path
+    g = Path(__file__).parent / 'data' / 'golden' / 'imaging-field'
+    members = {str(p.relative_to(g)): p.read_bytes() for p in sorted(g.rglob('*')) if p.is_file()}
+    store, _ = ReleaseStore.build(tmp_path / 'img.db', members, tag='a2744-v0.1', bundle_sha256='sha256:x')
+    return store
+
+
+class _GzSession:
+    def __init__(self, plain: bytes):
+        import gzip
+        self.body = gzip.compress(plain, mtime=0)
+
+    def get(self, url, stream=True, timeout=None):
+        body = self.body
+
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def iter_content(self, chunk_size=65536):
+                yield from (body[i:i + chunk_size] for i in range(0, len(body), chunk_size))
+        return R()
+
+
+MOSAIC = 'data/products/nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_sci.fits.gz'
+
+
+def test_a_gzipped_file_is_verified_against_its_frozen_decompressed_hash(tmp_path):
+    import hashlib
+
+    from campfire.exceptions import DownloadError
+    from campfire.sync import _download_and_verify_key
+    store = _imaging_store(tmp_path)
+    try:
+        row = dict(store._conn.execute("SELECT storage_key, content_hash FROM storage_objects WHERE storage_key = ?",
+                                       (MOSAIC,)).fetchone())
+        frozen = store._conn.execute("SELECT decompressed_sha256, sha256 FROM files WHERE path = ?",
+                                     (MOSAIC.removeprefix('data/products/'),)).fetchone()
+    finally:
+        store.close()
+    # the store carries the frozen hash of the decompressed file, not the download checksum
+    assert row['content_hash'] == f'sha256:{frozen[0]}' and frozen[0] != frozen[1]
+    # a download whose decompressed bytes are not those is refused, and nothing lands
+    products = tmp_path / 'products'
+    with pytest.raises(DownloadError, match='Hash mismatch'):
+        _download_and_verify_key(row, 'https://x/y.gz', products, _GzSession(b'tampered mosaic'))
+    assert not [p for p in products.rglob('*') if p.is_file()]
+    # the check is on what lands (the decompressed bytes)
+    plain = b'SIMPLE  = T'
+    ok = dict(row, content_hash='sha256:' + hashlib.sha256(plain).hexdigest())
+    res = _download_and_verify_key(ok, 'https://x/y.gz', products, _GzSession(plain))
+    assert (products / res['local_path']).read_bytes() == plain and not res['local_path'].endswith('.gz')

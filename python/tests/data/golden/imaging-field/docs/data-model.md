@@ -22,6 +22,7 @@ Key: `path`.
 | `component` | string |  | Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field). |
 | `science_hash` | string |  | sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash). |
 | `stamped` | bool |  | True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card. |
+| `decompressed_sha256` | string |  | sha256 (hex) of the file once decompressed, for a file stored gzipped (a mosaic): the hash fixed when the release was frozen, against which the decompressed file is verified. Empty for a file that is not stored gzipped. |
 
 ## mosaics
 

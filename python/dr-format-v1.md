@@ -327,12 +327,14 @@ products/<relpath>              the bytes, placed by the layout contract from th
 ```
 
 A release is its public tables, and the bundle carries them. The reader asks
-`/api/v1/dr/<tag>/files` for the release's record and `/api/dr/bundle?tag=<tag>`
-for the bundle (a redirect to the archive), signed out where the release pages
-are public, with the caller's credentials when this machine holds some. The
-bundle's key names the first 16 hex digits of its sha256: a kept bundle that
-matches is not fetched again, a fetched one is checked against it, and every
-member is checked against `SHA256SUMS`. A release of an export format or a data
+`/api/v1/dr/<tag>/files` for the release's record, signed out where the release
+pages are public, with the caller's credentials when this machine holds some;
+its `bundle` (`url`, `sha256`, `size_bytes`) names the bundle to whoever the
+route answers. With a server that does not answer it, the reader follows
+`/api/dr/bundle?tag=<tag>`, whose redirect's key names the first 16 hex digits
+of the bundle's sha256. A kept bundle that matches is not fetched again, a
+fetched one is checked against the hash, and every member is checked against
+`SHA256SUMS`. A release of an export format or a data
 model the client does not read is refused before anything is written, naming
 the release's data model and the client's.
 
@@ -343,7 +345,8 @@ six tables the client's queries read, the live mirror's own columns, filled
 from the release's tables (an object's target names, a fit's field, a match's
 object name, a band's wavelength). The `files` table becomes `storage_objects`
 (the byte pull's plan; `content_hash` is the sha256 of the bytes a reader
-downloads, none for a gzipped file, which lands decompressed) and
+downloads; for a gzipped file, which lands decompressed, the frozen hash of
+the decompressed file, `files.decompressed_sha256`) and
 `release_manifest` (address, stamp state, frozen and stamped hashes; read by the
 byte pull, `campfire identify` and `campfire provenance check`). A store built
 with another layout (another client) is rebuilt from the kept bundle when it is

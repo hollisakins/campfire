@@ -154,8 +154,8 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   request; never put its rows in a prebuilt artifact.
 - A reader's tables are ECSV and FITS (`dr_ecsv.py`, `dr_fits.py`, tables and
   columns from the data model, `model/model.json` read through
-  `campfire.model`); the JSON Lines export files are for the client and the
-  API. These are the only writers: the web app redirects to the tables built
+  `campfire.model`); the JSON Lines export files are for the API, and the
+  client reads the bundle (`dr_store.py`). These are the only writers: the web app redirects to the tables built
   here. `download.sh` reads the first four columns of `files.ecsv`
   (`path`, `url`, `size_bytes`, `sha256`): keep them first.
 - `model/model.json` is the release's data model (edit it there and
