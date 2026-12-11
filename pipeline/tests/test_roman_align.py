@@ -133,7 +133,9 @@ def _exposure(field, name, ra, dec, sat=None, snr=100.0, mjd=61000.0,
     os.makedirs(os.path.dirname(path), exist_ok=True)
     prim = fits.PrimaryHDU()
     prim.header.update(CFINSTR='romanwfi', FILTER='F087', EXPMID=mjd)
-    hdus = [prim, fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI')]
+    sci = fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI')
+    sci.header.update(CRVAL1=RA0, CRVAL2=DEC0)    # as ingest writes them
+    hdus = [prim, sci]
     if table:
         n = len(ra)
         hdus.append(fits.BinTableHDU(Table(dict(
@@ -168,6 +170,9 @@ def test_the_table_has_a_row_per_exposure_and_is_kept(env, monkeypatch, capsys,
     assert [by[os.path.basename(p)]['method'] for p in (good, far, none, bare)] \
         == ['general', 'general', 'level2', 'level2']
     assert table.meta['n_level2'] == 2 and table.meta['method'] == 'detector'
+    # without detections the map is anchored at the header's position
+    assert (by[os.path.basename(bare)]['ra0'],
+            by[os.path.basename(bare)]['dec0']) == (RA0, DEC0)
     out = capsys.readouterr().out
     assert 'LEVEL 2 WCS' in out and 'wfi03' in out and 'wfi04' in out
     assert 'more than 20 mas' in out and 'wfi02.fits: 30' in out
@@ -210,7 +215,14 @@ def test_saturated_and_faint_detections_are_not_fitted(env):
     fit = align.fit_exposure(path, refcat, cfg.get('detector'))
     assert fit['n_stars'] == 35 and fit['dx'] == pytest.approx(4.0, abs=0.01)
     faint = _exposure(field, 'r0034201001001001001_0001_wfi02', *det, snr=12.0)
-    assert align.fit_exposure(faint, refcat)['method'] == 'level2'
+    fit = align.fit_exposure(faint, refcat)
+    assert fit['method'] == 'level2'
+    # the map that keeps the Level 2 WCS is anchored at the exposure: one
+    # anchored elsewhere would move positions on the far side of the sky
+    assert abs(fit['ra0'] - RA0) < 0.2 and abs(fit['dec0'] - DEC0) < 0.2
+    back = tiemap.apply_to_sky(det[0], det[1], {k: fit[k] for k in align.MAP_KEYS})
+    assert np.allclose(back[0], det[0], atol=1e-10)
+    assert np.allclose(back[1], det[1], atol=1e-10)
     old = _exposure(field, 'r0034201001001001001_0001_wfi03', *det)
     with fits.open(old, mode='update') as h:
         t = Table(h['ALGNCAT'].data)

@@ -62,7 +62,7 @@ DEFAULTS = dict(
     clip=3.0,              # sigma, iterated
 )
 #: Bump when the fit gives another map from the same inputs.
-_VERSION = 1
+_VERSION = 2
 _MAS = 3.6e6
 _BIN = 40.0               # mas, the offset search's histogram
 STAT_KEYS = ('method', 'n_stars', 'rms_mas', 'off_x_mas', 'off_y_mas', 'note')
@@ -114,13 +114,49 @@ def read_detections(path, snr_min):
     return dict(ra=ra[keep], dec=dec[keep], mjd=mjd)
 
 
-def identity_map(ra0=0.0, dec0=0.0):
+def _mean_direction(ra, dec):
+    """The middle of positions (deg), also across RA = 0."""
+    a, d = np.radians(ra), np.radians(dec)
+    v = np.array([np.mean(np.cos(d) * np.cos(a)),
+                  np.mean(np.cos(d) * np.sin(a)), np.mean(np.sin(d))])
+    return (float(np.degrees(np.arctan2(v[1], v[0])) % 360.0),
+            float(np.degrees(np.arctan2(v[2], np.hypot(v[0], v[1])))))
+
+
+def sky_position(path):
+    """Where the canonical exposure at *path* is on the sky (deg): the middle
+    of its detections, else its header's position.
+
+    A map with no correction still has a tangent point, and the map is only
+    the identity on that point's side of the sky (the projection folds the
+    far side back), so the point has to be the exposure's.
+    """
+    from astropy.io import fits
+    with fits.open(path, memmap=False) as h:
+        if 'ALGNCAT' in h and h['ALGNCAT'].data is not None:
+            c = h['ALGNCAT'].data
+            ra, dec = np.asarray(c['ra'], float), np.asarray(c['dec'], float)
+            ok = np.isfinite(ra) & np.isfinite(dec)
+            if ok.any():
+                return _mean_direction(ra[ok], dec[ok])
+        headers = [h['SCI'].header] if 'SCI' in h else []
+        headers.append(h[0].header)
+        for hdr in headers:
+            for a, d in (('CRVAL1', 'CRVAL2'), ('RA_REF', 'DEC_REF')):
+                if hdr.get(a) is not None and hdr.get(d) is not None:
+                    return float(hdr[a]) % 360.0, float(hdr[d])
+    raise RuntimeError(f'{os.path.basename(path)} has neither detections nor '
+                       f'a position in its header')
+
+
+def identity_map(ra0, dec0):
+    """The map that leaves positions near ``(ra0, dec0)`` where they are."""
     m = dict.fromkeys(MAP_KEYS, 0.0)
     m.update(ra0=float(ra0), dec0=float(dec0), rac=float(ra0), decc=float(dec0))
     return m
 
 
-def _level2(note, ra0=0.0, dec0=0.0, n=0, rms=np.nan, off=(np.nan, np.nan)):
+def _level2(note, ra0, dec0, n=0, rms=np.nan, off=(np.nan, np.nan)):
     return dict(identity_map(ra0, dec0), method='level2', n_stars=int(n),
                 rms_mas=float(rms), off_x_mas=float(off[0]),
                 off_y_mas=float(off[1]), note=note)
@@ -142,13 +178,8 @@ def fit_detector(ra, dec, star_ra, star_dec, config=None):
     cfg = {**DEFAULTS, **(config or {})}
     ra, dec = np.asarray(ra, float), np.asarray(dec, float)
     if not len(ra):
-        return _level2('no detections')
-    # the tangent point: the middle of the detections, also across RA = 0
-    a, d = np.radians(ra), np.radians(dec)
-    v = np.array([np.mean(np.cos(d) * np.cos(a)), np.mean(np.cos(d) * np.sin(a)),
-                  np.mean(np.sin(d))])
-    ra0 = float(np.degrees(np.arctan2(v[1], v[0])) % 360.0)
-    dec0 = float(np.degrees(np.arctan2(v[2], np.hypot(v[0], v[1]))))
+        raise ValueError('no detections to fit')
+    ra0, dec0 = _mean_direction(ra, dec)       # the tangent point
     det = np.c_[_project(ra, dec, ra0, dec0)]
     if not len(star_ra):
         return _level2('no catalog stars on the detector', ra0, dec0)
@@ -226,7 +257,7 @@ def fit_exposure(path, refcat_path, config=None):
     cfg = {**DEFAULTS, **(config or {})}
     det = read_detections(path, float(cfg['snr_min']))
     if isinstance(det, str):
-        return _level2(det)
+        return _level2(det, *sky_position(path))
     cat, unit = _catalog(refcat_path)
     a, d = np.radians(det['ra']), np.radians(det['dec'])
     v = np.c_[np.cos(d) * np.cos(a), np.cos(d) * np.sin(a), np.sin(d)]
