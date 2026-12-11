@@ -1,4 +1,6 @@
-"""A field's tie of its Roman exposures: its align phase.
+"""A field's tie of its Roman exposures: its align phase with
+``[romanwfi.align] method = "tie"`` (the default is ``roman/align.py``, a fit
+per detector, which says why).
 
 Every field shares the canonical exposures (``products/romanwfi/exposures/``),
 so a field's alignment cannot be written to them: two fields over the same
@@ -163,18 +165,3 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
     log(f"tie[{filtname}]: maps for {len(table)} exposure(s) written to "
         f"{os.path.relpath(out, os.path.dirname(field.refcat_dir))}")
     return table
-
-
-def run_align(field, config, filters, n_processes=1, overwrite=False):
-    """The align phase of a Roman field: :func:`tie_filter` per filter."""
-    from campfire_pipeline.config import get_nircam_step_config
-    from campfire_pipeline.nircam import orchestrate as _nircam
-
-    align_cfg = get_nircam_step_config('align', config, field)
-    refcat_path = _nircam._resolve_align_refcat(align_cfg, field.refcat_dir)
-    log(f"=== Align phase: field={field.name}, filters={filters}, "
-        f"catalog={os.path.basename(refcat_path)} ===")
-    for filt in filters:
-        log(f"--- Align: {filt} ---")
-        tie_filter(field, align_cfg, filt, refcat_path, n_processes,
-                   force=overwrite)

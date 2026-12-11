@@ -926,17 +926,44 @@
         f213 = 1.9
 
 [romanwfi.align]
-    # Off by default. A Level 2 file carries the WCS romancal's tweakreg tied
-    # to Gaia, and the combine uses it as delivered. A field turns the phase
-    # on, and names its catalog, in [<field>.romanwfi.align] (absolute /
-    # reference, files in the field's astrometric-catalog directory, as for
-    # NIRCam).
+    # On by default: every exposure is checked against the field's catalog
+    # of Gaia stars. `cfpipe romanwfi refcat` makes it (<field>_gaia_dr4.ecsv
+    # in the field's astrometric-catalog directory; it needs the network,
+    # align does not), or a field names its own in [<field>.romanwfi.align]
+    # (absolute / reference, as for NIRCam). With enabled = false the Level 2 WCS is used
+    # as delivered, unchecked.
     #
-    # The phase is the field's tie of its exposures (roman/tie.py), from the
-    # Level 2 WCS: nothing is fitted to the catalog per exposure, and the
-    # result is kept with the field. Only `enabled`, the catalog keys and
-    # [romanwfi.align.tie] apply; keys not set here are [nircam.align]'s.
-    enabled = false
+    # method = "detector" (roman/align.py): each detector of each exposure is
+    # fitted on its own to the catalog's stars at its epoch, from the
+    # Level 2 WCS. An exposure that cannot be fitted keeps its Level 2 WCS,
+    # with a warning at align and at every combine. method = "tie"
+    # (roman/tie.py): the exposures of a filter are tied to each other, a
+    # map per visit and a shift per detector, from every source they share.
+    # The result is kept with the field, never on the shared exposures. Only
+    # `enabled`, `method`, the catalog keys and the two tables below apply;
+    # keys not set here are [nircam.align]'s.
+    enabled = true
+    method = "detector"
+
+    [romanwfi.align.detector]
+        # Detections used: this S/N or more, and no saturated or unusable
+        # pixel in the core (steps/detect.py).
+        snr_min = 30.0
+        # arcsec. A Level 2 WCS wrong by less than search_radius is found
+        # and corrected; a detection is matched to a star within
+        # match_radius of it once that offset is known.
+        search_radius = 1.0
+        match_radius = 0.1
+        # Stars for a shift and a 2 x 2 matrix; below that a shift alone,
+        # down to min_shift; below that the Level 2 WCS is kept.
+        min_general = 20
+        min_shift = 5
+        # mas per star and axis: a fit scattering more is not used.
+        max_rms = 12.0
+        # mas: a Level 2 WCS further than this from the catalog is reported
+        # (and corrected).
+        warn_offset = 20.0
+        clip = 3.0
 
     [romanwfi.align.tie]
         # A linear map per visit and a shift of its own per detector: where

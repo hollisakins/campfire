@@ -7,8 +7,9 @@ Three phases, as for NIRCam and MIRI:
   per-detector FITS file in the tree every field shares; the others mutate it
   in place. ``bkg`` also detects the sources (``steps/detect.py``), so
   ``detect`` only runs where the detection settings changed.
-* **align**: the field's own tie (``roman/tie.py``). Its result is kept with
-  the field and applied by its combine; no exposure is rewritten.
+* **align**: each exposure fitted to the field's catalog (``roman/align.py``).
+  The result is kept with the field and applied by its combine; no exposure
+  is rewritten.
 * **combine**: NIRCam's (``nircam.orchestrate.run_combine``), which only
   needs a field and its config and reads ``[romanwfi.<step>]`` because the
   config getter follows ``field.instrument``. It opens a Roman file through
@@ -24,9 +25,9 @@ when its Level 2 file changed: ingest records the file's ``file_date`` and
 size (``L2DATE``, ``L2SIZE``), and a replaced file no longer matches them.
 
 A Level 2 file already carries a WCS, tied to Gaia when ``romancal``'s
-tweakreg ran, so the align phase is optional: it runs for a field whose
-``[<field>.romanwfi.align]`` is enabled and names a catalog, and otherwise the
-combine uses the Level 2 WCS as delivered.
+tweakreg ran. The align phase checks and corrects it per detector, and is on
+unless ``[<field>.romanwfi.align]`` disables it; then the combine uses the
+Level 2 WCS as delivered.
 """
 
 import functools
@@ -328,8 +329,8 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
 
 
 def align_enabled(field, config):
-    enabled = bool(get_step_config('align', config, field).get('enabled', False))
-    # the combine's flag files take the maps whenever the tie is enabled,
+    enabled = bool(get_step_config('align', config, field).get('enabled', True))
+    # the combine's flag files take the maps whenever align is enabled,
     # also with --include-unaligned (RomanField.prepare_flags)
     field._align_enabled = enabled
     return enabled
@@ -337,17 +338,18 @@ def align_enabled(field, config):
 
 def run_align(field, config, filters=None, n_processes=1, overwrite=False,
               **kwargs):
-    """The field's tie (``roman/tie.py``), when ``[<field>.romanwfi.align]``
-    is enabled; otherwise a note that the Level 2 WCS is kept."""
+    """The field's align phase (``roman/align.py``), unless
+    ``[<field>.romanwfi.align]`` disables it; then a note that the Level 2
+    WCS is kept."""
     filters = list(filters) if filters else list(field.filters)
     if not align_enabled(field, config):
         log(f"align: not enabled for field '{field.name}' "
             f"([{field.name}.romanwfi.align].enabled); the Level 2 WCS is "
-            f"used as delivered")
+            f"used as delivered, unchecked")
         return
-    from campfire_pipeline.roman import tie
-    tie.run_align(field, config, filters, n_processes=n_processes,
-                  overwrite=overwrite)
+    from campfire_pipeline.roman import align
+    align.run_align(field, config, filters, n_processes=n_processes,
+                    overwrite=overwrite)
 
 
 def run_combine(field, config, filters=None, **kwargs):
@@ -355,7 +357,11 @@ def run_combine(field, config, filters=None, **kwargs):
     filters = list(filters) if filters else list(field.filters)
     if not align_enabled(field, config):
         log("combine: align is not enabled for this field; mosaics are on "
-            "the Level 2 WCS")
+            "the Level 2 WCS, unchecked")
+    else:
+        from campfire_pipeline.roman import align
+        for filt in filters:
+            align.warn_level2(field, filt, 'combine')
     _nircam.run_combine(field, config, filters=filters, **kwargs)
 
 
