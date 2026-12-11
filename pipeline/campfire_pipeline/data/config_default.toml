@@ -967,8 +967,11 @@
     mode = "tile"
     compress_context = true
     write_context = true
-    # Half the detector pixel: the scale of the mission's own mosaics.
-    pixel_scale = "55mas"
+    # On a field's own tiles (a JWST field): 2 x 2 NIRCam 30 mas pixels, so
+    # the grids nest; set [<field>.romanwfi.resample].pixel_scale to change
+    # it. A Roman sky cell is always 55 mas, half the detector pixel, the
+    # scale of the mission's own mosaics (Field.tile_pixel_scale).
+    pixel_scale = "60mas"
     mosaic_name = "mosaic_romanwfi_[filter]_[field_name]_[pixel_scale]_[tile]"
     pixfrac = 1
     kernel = "square"

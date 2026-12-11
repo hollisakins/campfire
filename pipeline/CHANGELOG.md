@@ -27,6 +27,16 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Algorithm
+- **Roman mosaics on a field's own tiles default to 60 mas** (was 55), so
+  each pixel is 2 x 2 NIRCam 30 mas pixels; set
+  `[<field>.romanwfi.resample].pixel_scale` to change it. Sky cells stay at
+  55 mas. Download by field now keeps only files touching the field's tiles
+  when it has no region (it took whole programs). Roman mosaics carry
+  `MJD-BEG` / `MJD-AVG` / `MJD-END` in their SCI header (and so in the split
+  `_sci.fits`), as NIRCam's do; an exposure whose Level 2 file has no
+  `mid_time` takes its mid-time halfway between start and end.
+
 ### Infrastructure
 - **Roman process and combine read and write far less** (for TACC, where the
   Level 2 files sit on storage that reads about 100 MB/s). `process` runs
