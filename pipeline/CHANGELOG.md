@@ -101,7 +101,9 @@ published to PyPI when that PR merges.
 ### Infrastructure
 - **The Roman Level 2 index is built in parallel from `status` and
   `plan`** (`-p`), reports how far it is, and is saved every 500 files, so
-  a scan that is stopped keeps what it read. It was one process, silent,
+  a scan that is stopped keeps what it read. Each writer saves through a
+  temporary file of its own, so jobs that start together do not write into
+  each other's. It was one process, silent,
   and saved only at the end (5,598 new files on a network file system took
   more than six minutes).
 - **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`

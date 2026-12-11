@@ -266,6 +266,13 @@ def _write_index(path, rows):
                   dtype=[int if c in _INT else str for c in COLUMNS])
     table.meta['comment'] = ['Cache of the Level 2 files on disk '
                              '(roman/disk_index.py); safe to delete.']
-    tmp = path.with_name('.' + path.name + '.tmp')
-    table.write(tmp, format='ascii.ecsv', overwrite=True)
-    os.replace(tmp, path)
+    # A name of this process's own: several jobs can save the index at once
+    # (block jobs starting together while a download adds files), and with
+    # one shared name they would write into each other's file.
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        table.write(tmp, format='ascii.ecsv', overwrite=True)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
