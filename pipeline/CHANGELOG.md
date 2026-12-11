@@ -55,6 +55,29 @@ published to PyPI when that PR merges.
   as before and still lose both. Sky cells no longer carry a context image
   (`CON`): a cell's `INPUTS` table lists the exposures that put weight on
   it, and its manifest every exposure within 16 pixels of it.
+- **Roman align is a fit per detector to Gaia, on by default**
+  (`[romanwfi.align] method = "detector"`, `enabled = true`). Each detector
+  of each exposure is fitted on its own to the field's catalog stars at its
+  epoch, from the Level 2 WCS (a shift and a 2 x 2 matrix with 20 stars or
+  more, a shift alone down to 5), so an exposure's map depends on nothing
+  but itself. Measured on NEP F158 (49 detectors, 8 visits, 38 to 68 stars
+  each): the Level 2 WCS is 7.0 mas from Gaia DR4 (median; 10.5 at most), by
+  an offset fixed per detector; detectors of different visits disagree by
+  10.5 mas (median; 15.5 at the 90th percentile) as delivered and 1.2 mas
+  (2.9) after the fit, on unsaturated sources above S/N 200. A Level 2 WCS
+  wrong by up to 1 arcsec is found, corrected and reported; an exposure that
+  cannot be fitted keeps its Level 2 WCS, with a warning at align and at
+  every combine. The tie between visits is kept as `method = "tie"`: it is
+  solved from every source above S/N 50, and fainter and extended sources
+  give offsets that differ from the stars' by 3 to 5 mas, so it left bright
+  stars 3 mas apart. **A Roman field now needs a catalog**, or `enabled = false` to use the
+  Level 2 WCS unchecked: the new `cfpipe romanwfi refcat --field <field>`
+  queries Gaia DR4 over the field's Level 2 files (in cones of 1 degree at
+  most) and writes `<field>_gaia_dr4.ecsv`. It is the only step that needs
+  the network; align stops with that command when the catalog is missing or
+  does not cover an exposure. The detections gain a `sat` column (a saturated or
+  unusable pixel in the core; such sources are not fitted), so `process`
+  detects again on existing exposures; mosaics of aligned fields are rebuilt.
 - **Roman outlier detection runs in blocks** (`[romanwfi.outlier] scope =
   "block"`, the new default; `block_cells = 8`). The pass ran on one grid
   per program covering every exposure, which a survey region cannot hold

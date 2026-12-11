@@ -79,9 +79,34 @@ def process(config, field, filters, processes, overwrite, tiles):
 
 @main.command()
 @common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters whose Level 2 files to cover (default: all).')
+@click.option('--mag-max', default=None, type=float,
+              help='Faintest Gaia G (default: 20.5).')
+@click.option('--overwrite', is_flag=True,
+              help='Query again, also when the catalog covers the field.')
+def refcat(config, field, filters, mag_max, overwrite):
+    """Make the field's catalog of Gaia stars, which align fits to. Needs
+    the network; run it before align."""
+    from campfire_pipeline.config import get_nircam_step_config
+    from campfire_pipeline.roman import refcat as _refcat
+    cfg, field_obj = _setup(config, field)
+    try:
+        _refcat.build(field_obj,
+                      get_nircam_step_config('align', cfg, field_obj),
+                      filters=_filters(filters, field_obj),
+                      mag_max=(_refcat.DEFAULT_MAG_MAX if mag_max is None
+                               else mag_max), overwrite=overwrite)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+
+
+@main.command()
+@common_options
 @processing_options
 def align(config, field, filters, processes, overwrite):
-    """Run the align phase (the field's tie): after process, before combine."""
+    """Run the align phase (each exposure fitted to the catalog): after
+    process, before combine."""
     cfg, field_obj = _setup(config, field)
     run_align(field_obj, cfg, filters=_filters(filters, field_obj),
               n_processes=processes, overwrite=overwrite)

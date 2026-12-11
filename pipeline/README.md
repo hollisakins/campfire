@@ -244,13 +244,23 @@ also detects the sources (`[romanwfi.detect]`) and stores them with the
 exposure; `detect` runs on its own only when those settings change. Process
 steps are shared, so a field cannot override them.
 
-A Level 2 file is already tied to Gaia, so `align` is off unless the field
-turns it on and names a catalog in `[<field>.romanwfi.align]`. Align is the
-field's tie of its own exposures, from the Level 2 WCS: a linear map per visit
-and a shift per detector, against the catalog's stars and the sources the
-exposures share. The maps are written to
-`reference/nircam/<field>/astrom_cats/tie/<field>_<filter>_tie_maps.ecsv`,
-never to the exposures, and the combine applies them. `combine` is NIRCam's
+`align` checks every exposure against Gaia, and is on unless a field sets
+`[<field>.romanwfi.align] enabled = false`. Its catalog is made by
+`cfpipe romanwfi refcat --field <field>`, which queries Gaia DR4 over the
+field's Level 2 files and so needs the network: on a cluster, run it on a
+login node before the jobs. It does nothing while the catalog covers the
+field, and align stops with that command when it does not. A field can name
+a catalog of its own instead (`absolute = "<file>"`). Each detector of each exposure is fitted on its own
+to the catalog's stars at its epoch, from the Level 2 WCS: a shift and a
+2 x 2 matrix, or a shift alone with few stars. A Level 2 WCS that is wrong by
+up to an arcsecond is found, corrected and reported. An exposure that cannot
+be fitted keeps its Level 2 WCS, with a warning at align and at every combine.
+`method = "tie"` ties the exposures of a filter to each other instead. The
+maps are written to
+`reference/nircam/<field>/astrom_cats/tie/<field>_<filter>_tie_maps.ecsv`
+(one row per exposure, with its star count, scatter and how far the Level 2
+WCS was from the catalog), never to the exposures, and the combine applies
+them. `combine` is NIRCam's
 (masks, outlier flags, drizzle, mosaic background); mosaics are
 `mosaic_romanwfi_<filter>_<field>_55mas_<tile>` under
 `products/romanwfi/<field>/<filter>/`.

@@ -42,8 +42,8 @@ queried here: ``cfpipe download --field`` brings the files up to date.
 :class:`RomanField` is the NIRCam :class:`~campfire_pipeline.nircam.field.Field`
 reading that sub-table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
-directory, so the instruments of a field share one; its tie is kept there too
-(``roman/tie.py``), never on the shared exposures.
+directory, so the instruments of a field share one; its alignment is kept
+there too (``roman/align.py``), never on the shared exposures.
 """
 
 import os
@@ -270,10 +270,10 @@ class RomanField(Field):
                 self._areas = []
         return self._areas or None
 
-    # alignment: the field's tie, kept with the field (roman/tie.py) --------
+    # alignment: the field's maps, kept with the field (roman/align.py) -----
     def tie_maps(self, filter_name):
         """``{exposure basename: map}``: the WCS corrections the field's last
-        tie gave its exposures of *filter_name*."""
+        align gave its exposures of *filter_name*."""
         from campfire_pipeline.roman import tie
         path = tie.maps_path(self, filter_name)
         try:
@@ -285,7 +285,7 @@ class RomanField(Field):
             memo[filter_name] = (stamp, tie.read_maps(self, filter_name))
         return memo[filter_name][1]
 
-    #: Whether the resolved configuration enables the field's tie; the
+    #: Whether the resolved configuration enables the field's align; the
     #: orchestrator sets it before the combine (``roman.orchestrate``). The
     #: field's own override decides when nothing has set it.
     _align_enabled = None
@@ -294,7 +294,8 @@ class RomanField(Field):
     def align_enabled(self):
         if self._align_enabled is not None:
             return self._align_enabled
-        return bool((self.step_overrides.get('align') or {}).get('enabled'))
+        return bool((self.step_overrides.get('align') or {}).get('enabled',
+                                                                 True))
 
     def has_alignment(self, path, header):
         filt = str(header.get('FILTER', '') or '').lower()
@@ -304,9 +305,9 @@ class RomanField(Field):
                       exclude_not_aligned=False, fuse_spike=False,
                       wcs_maps=None, **kwargs):
         """NIRCam's gate into the combine. When the field aligns, each
-        exposure's flag file carries its map from the field's tie, which the
-        combine applies in memory; with *exclude_not_aligned* an exposure the
-        tie did not reach is left out."""
+        exposure's flag file carries its map from the field's align, which
+        the combine applies in memory; with *exclude_not_aligned* an exposure
+        the map table does not list is left out."""
         if wcs_maps is None:
             aligned = exclude_not_aligned or self.align_enabled
             wcs_maps = self.tie_maps(filter_name) if aligned else {}
@@ -362,8 +363,8 @@ class RomanField(Field):
         for p in left:
             _flags.remove(work_dir, p)
         if left:
-            log(f"combine: {len(left)} exposure(s) are not in the field's tie "
-                f"and are left out of the mosaic. Run `cfpipe romanwfi align "
+            log(f"combine: {len(left)} exposure(s) are not in the field's map "
+                f"table and are left out of the mosaic. Run `cfpipe romanwfi align "
                 f"--field {self.name}`, or `combine --include-unaligned`.")
         return kept
 

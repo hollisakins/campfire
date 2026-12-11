@@ -300,13 +300,19 @@ def test_step_config_routing(fields_file):
     assert 'romanwfi' in r['mosaic_name']
 
 
-def test_align_is_off_unless_the_field_enables_it(fields_file):
+def test_align_is_on_unless_the_field_disables_it(fields_file, tmp_path):
     from campfire_pipeline.roman import orchestrate
 
     cfg = load_config()
+    assert cfg['romanwfi']['align']['method'] == 'detector'
     assert orchestrate.align_enabled(RomanField.load('deep', fields_file), cfg)
-    assert not orchestrate.align_enabled(
+    assert orchestrate.align_enabled(
         RomanField.load('roman_only', fields_file), cfg)
+    off = tmp_path / 'off.toml'
+    off.write_text('[plain]\ntangent_point = [10.0, -45.0]\n'
+                   '[plain.romanwfi]\nfilters = ["f087"]\nfiles = ["r00342*"]\n'
+                   '[plain.romanwfi.align]\nenabled = false\n')
+    assert not orchestrate.align_enabled(RomanField.load('plain', str(off)), cfg)
 
 
 def test_keyset_order_and_stamp(tmp_path):
