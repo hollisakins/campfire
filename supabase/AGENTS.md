@@ -207,3 +207,9 @@ program is public or the viewer holds access to it. When adding or changing tabl
   processes without Docker (Linux, Apple-silicon macOS; pin the CLI version CI
   uses, `npx -y supabase@2.120.0 …`). `pg_cron` jobs don't run natively.
 - Each git branch is its own local project with its own data and ports.
+- A state the portal shows is in the seed (`seed_admin_fixtures.sql` for
+  hand-written ones), never a throwaway fixture. Two things a reset cannot
+  hold come from `scripts/dr_rehearsal/rehearse.py` (local stack only):
+  `sidecars` writes synthetic spectrum and P(z) files into local storage, and
+  `run --tags DR-seed` builds the seed release's files and its `rel_<tag>`
+  schema, which only the bundle builder fills.

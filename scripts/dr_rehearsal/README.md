@@ -91,6 +91,11 @@ conda run -n campfire python scripts/dr_rehearsal/rehearse.py web-env --write-en
 (cd web && source ~/campfire-local.env && npm run dev)
 ```
 
+For the live catalog's spectrum plots on a plain `db reset` (no rehearsal),
+`rehearse.py sidecars` writes synthetic sidecars (spectrum, 1-D spectrum,
+redshift fit, line fit) for every seed spectrum, and the P(z) files of the
+seed's photometry matches, into the local bucket. It writes no database row.
+
 `web-env` writes the local stack's keys to a file to `source`; it refuses a
 path inside the repository. Sign in as `admin@`, `user@` or `viewer@campfire.dev`
 (`password123`); the release pages are public (`/releases`).

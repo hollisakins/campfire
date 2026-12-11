@@ -5,6 +5,7 @@
     python scripts/dr_rehearsal/rehearse.py sandbox [--tags TAG ...] [--stop-after STEP] [--community campfire] [--review]
     python scripts/dr_rehearsal/rehearse.py serve [--serve-port 8792]
     python scripts/dr_rehearsal/rehearse.py web-env --write-env PATH [--serve-port 8792]
+    python scripts/dr_rehearsal/rehearse.py sidecars
 
 After `supabase db reset` the seed holds published releases as rows only. `run`
 puts a small synthetic file behind every member (synth.py), then takes each
@@ -554,6 +555,48 @@ def after_publication(sb, s3, zenodo, fake, bundles, out: Path) -> None:
     print('look at it: /releases/' + ', /releases/'.join((t['retired'], t['withdrawn'], t['latest'], t['again'])))
 
 
+SIDECARS = ('spectrum_json', 'spectrum_1d_json', 'zfit', 'nirspec_lines_json')
+
+
+def sidecar_keys(fits_path: str, osn_keys: set[str]) -> list[str]:
+    """Where the portal reads the four sidecars of a spectrum (web/lib/r2.ts,
+    resolveObjectBackends): the canonical key when the registry homes it on
+    OSN, otherwise the key derived from the spectrum's own path."""
+    from campfire_layout.bijection import KeyScheme, derive_sibling, key_for_parsed, parse_key
+    out = []
+    for product in SIDECARS:
+        key = derive_sibling(fits_path, product)
+        canonical = key_for_parsed(parse_key(key), scheme=KeyScheme.CANONICAL)
+        out.append(canonical if canonical in osn_keys else key)
+    return out
+
+
+def sidecars(args) -> None:
+    """Synthetic sidecars (spectrum, 1-D spectrum, redshift fit, line fit) for
+    every live seed spectrum, and the P(z) files of the photometry matches
+    that have one, in the local bucket, so the live portal's plots draw (and
+    a release bundled afterwards carries P(z)). Bytes only: no database row
+    is written."""
+    import synth
+    stack = stack_mod.discover()
+    sb, s3 = clients(stack)
+    try:
+        s3.head_bucket(Bucket=BUCKET)
+    except Exception:  # noqa: BLE001
+        s3.create_bucket(Bucket=BUCKET)
+    osn = {r['storage_key'] for r in sb.table('storage_objects').select('storage_key')
+           .eq('backend', 'osn').eq('root', 'live').like('storage_key', '%/nirspec/%').execute().data or []}
+    paths = [r['fits_path'] for r in sb.table('spectra').select('fits_path').not_.is_('fits_path', 'null')
+             .order('spectrum_id').execute().data or []]
+    count = 0
+    for path in paths:
+        for key in sidecar_keys(path, osn):
+            s3.put_object(Bucket=BUCKET, Key=key, Body=synth.spectrum_sidecar(key), ContentType='application/json')
+            count += 1
+    print(f"wrote {count} sidecar files for {len(paths)} spectra into the local bucket '{BUCKET}'")
+    print(f"P(z) files: {fill_pz(sb, s3)}")
+
+
 def serve(args) -> None:
     stack = stack_mod.discover()
     _, s3 = clients(stack)
@@ -583,7 +626,7 @@ def web_env(args) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
-    for name, fn in (('run', run), ('sandbox', sandbox), ('serve', serve), ('web-env', web_env)):
+    for name, fn in (('run', run), ('sandbox', sandbox), ('serve', serve), ('web-env', web_env), ('sidecars', sidecars)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
         p.add_argument('--serve-port', type=int, default=8792, help='port of the bucket stand-in server (default 8792)')

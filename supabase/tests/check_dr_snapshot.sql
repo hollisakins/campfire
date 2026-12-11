@@ -168,7 +168,9 @@ BEGIN
   UPDATE dr_objects SET programs = programs || pub_slug WHERE tag = 'DR-seed' AND object_id = lone_id;
   ALTER TABLE dr_objects ENABLE TRIGGER USER;
 
-  -- 2. build (after the live records changed: the snapshot is the freeze's)
+  -- 2. build (after the live records changed: the snapshot is the freeze's);
+  -- the seed ships DR-seed's snapshot, so this guard drops it and builds its own
+  PERFORM dr_index_drop('DR-seed', 'snapshot');
   UPDATE public.programs SET description = 'zzz edited after the freeze';
   UPDATE public.observations SET pointings = '[{"zzz": true}]'::jsonb;
   DELETE FROM public.shutters;
