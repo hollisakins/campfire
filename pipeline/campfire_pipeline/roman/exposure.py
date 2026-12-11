@@ -508,7 +508,31 @@ class RomanChip:
         if calver:
             primary.append(('CAL_VER', ','.join(calver),
                             'romancal version(s) of the Level 2 inputs'))
-        return primary, []
+        # the FITS WCS time cards a JWST mosaic's SCI carries, so the split
+        # science file alone dates the mosaic (proper motions, epochs)
+        sci = []
+        if starts and ends:
+            sci += [('MJD-BEG', float(min(starts)),
+                     '[d] MJD start of the first exposure'),
+                    ('MJD-END', float(max(ends)),
+                     '[d] MJD end of the last exposure')]
+        if mids:
+            sci.append(('MJD-AVG', float(np.mean(mids)),
+                        '[d] mean MJD mid-time of the exposures'))
+        return primary, sci
+
+
+def _mid_mjd(header):
+    """The exposure's mid-time (MJD): ``EXPMID``, or halfway between
+    ``EXPSTART`` and ``EXPEND`` for an exposure ingested from a Level 2 file
+    without a ``mid_time``."""
+    mid = header.get('EXPMID')
+    if mid is not None:
+        return float(mid)
+    start, end = header.get('EXPSTART'), header.get('EXPEND')
+    if start is None or end is None:
+        return None
+    return (float(start) + float(end)) / 2
 
 
 def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
@@ -532,7 +556,7 @@ def open_chip(path, flags_dir=None, good_bits='~DO_NOT_USE'):
             shape=(int(s['NAXIS2']), int(s['NAXIS1'])),
             pixel_area_arcsec2=float(pixar_a2),
             exposure_id=root.rsplit('_', 1)[0],
-            mid_mjd=p.get('EXPMID'),
+            mid_mjd=_mid_mjd(p),
             program=str(p.get('PROGRAM', '')),
             visit=root.split('_')[0],
             flags_dir=flags_dir, good_bits=good_bits, header=keep)

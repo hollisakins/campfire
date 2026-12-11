@@ -296,7 +296,7 @@ def test_step_config_routing(fields_file):
     d = get_nircam_step_config('detect', cfg, f)
     assert d['minarea'] == 5 and d['fwhm_by_filter']['f158'] == 1.6
     r = get_nircam_step_config('resample', cfg, f)
-    assert r['pixel_scale'] == '55mas'
+    assert r['pixel_scale'] == '60mas'                # nests in NIRCam's 30 mas
     assert 'romanwfi' in r['mosaic_name']
 
 
@@ -843,6 +843,34 @@ def _write_level2(path, *, with_rnoise=False, file_date=None):
         tree['roman']['meta']['file_date'] = Time(file_date, scale='utc')
     asdf.AsdfFile(tree).write_to(path)
     return data, err, vp
+
+
+def test_ingest_takes_the_mid_time_halfway_when_the_level2_has_none(tmp_path):
+    import asdf
+    l2 = str(tmp_path / f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    _write_level2(l2)
+    with asdf.open(l2, mode='rw') as af:
+        del af['roman']['meta']['exposure']['mid_time']
+        af.update()
+    out = str(tmp_path / rx.canonical_name(l2))
+    ingest.convert(l2, out, reduction_version='abc1234')
+    p = fits.getheader(out)
+    assert p['EXPMID'] == pytest.approx((p['EXPSTART'] + p['EXPEND']) / 2, abs=1e-8)
+
+
+def test_a_mosaic_carries_the_fits_time_cards(tmp_path):
+    a = write_exposure(tmp_path, 1, 'wfi01', np.ones((8, 8)))
+    b = write_exposure(tmp_path, 2, 'wfi01', np.ones((8, 8)))
+    with fits.open(b, mode='update') as hdul:     # one ingested without EXPMID
+        h = hdul[0].header
+        del h['EXPMID']
+        h['EXPSTART'], h['EXPEND'] = 61001.0, 61001.004
+    chips = [rx.open_chip(a), rx.open_chip(b)]
+    assert chips[1].mid_mjd == pytest.approx(61001.002)
+    _, sci = rx.RomanChip.mosaic_header(chips)
+    cards = {k: v for k, v, _ in sci}
+    assert cards['MJD-BEG'] == 61000.0 and cards['MJD-END'] == 61001.004
+    assert cards['MJD-AVG'] == pytest.approx((61000.002 + 61001.002) / 2)
 
 
 def test_ingest_converts_a_level2_file(tmp_path):
@@ -1574,6 +1602,26 @@ def _field_download_setup(tmp_path, monkeypatch, files):
                  'size': sizes.get(b['fileSetName'], 1000)} for b in batch]
     monkeypatch.setattr(query, 'list_products_batched', list_products)
     return f, root / 'raw', fetched, sizes
+
+
+def test_a_field_without_a_region_downloads_only_what_touches_its_tiles(
+        tmp_path, monkeypatch):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
+                                               '["r01084*"]')
+    p = tmp_path / 'fields.toml'
+    p.write_text('[deep]\ntangent_point = [263.55, 73.25]\n'
+                 '[deep.t1]\nrotation = 0\n[deep.t1.30mas]\n'
+                 'crpix = [3001, 3001]\nnaxis = [6000, 6000]\n'
+                 '[deep.romanwfi]\nfilters = ["f158"]\nfiles = ["r01084*"]\n')
+    f = RomanField.load('deep', str(p))
+    f.setup_workspace(str(tmp_path / 'root'))
+    n = lambda i: f'r0108401001001001001_000{i}_wfi01_f158'
+    rows = [(n(1), 'F158', 100.0, _IN_NEP, '-', 'WFI_IMAGE', '2026-12-05T10:00:00'),
+            (n(2), 'F158', 100.0, _OUT_NEP, '-', 'WFI_IMAGE', '2026-12-05T10:00:00')]
+    download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
+                                  workers=1)
+    assert [x.name for x in fetched] == [f'{n(1)}_cal.asdf']
 
 
 def test_field_download_fetches_new_and_stale_files_only(tmp_path, monkeypatch):

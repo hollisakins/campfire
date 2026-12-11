@@ -158,6 +158,12 @@ def build(l2_path, reduction_version='unknown'):
         obs = meta['observation']
         start, mid, end = (_get(exp, k) for k in
                            ('start_time', 'mid_time', 'end_time'))
+        if mid is None and start is not None and end is not None:
+            # the data model of some Level 2 files has no mid_time
+            try:
+                mid = start + (end - start) / 2
+            except TypeError:
+                mid = None
         exptime = float(_get(exp, 'exposure_time', default=np.nan))
         xposure = float(_get(exp, 'effective_exposure_time', default=exptime))
         detector = str(_get(meta, 'instrument', 'detector', default='')).upper()
