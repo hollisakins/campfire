@@ -311,7 +311,7 @@ class PublicGuard:
     """
 
     def __init__(self, public_programs: list[dict]):
-        self.public = {p['slug'] for p in public_programs if p.get('is_public') is True}
+        self.public = {p['program_slug'] for p in public_programs if p.get('is_public') is True}
         if len(self.public) != len(public_programs):
             raise SystemExit("PublicGuard: a non-public program reached the program list")
 
@@ -321,7 +321,7 @@ class PublicGuard:
 
     def rows(self, rows: list[dict], key: str, what: str) -> None:
         for row in rows:
-            label = row.get('name') or row.get('target_id') or row.get('storage_key') or row.get('id')
+            label = row.get('target_name') or row.get('observation') or row.get('storage_key')
             self.slug(row.get(key), f"{what} {label!r}")
 
     def filter_slugs(self, slugs: list[str] | None) -> list[str]:
@@ -368,13 +368,13 @@ class IdentityMap:
 
 # === Query Production Data ===
 
-PROGRAM_COLUMNS = ['slug', 'program_name', 'pi_name', 'description', 'cycle', 'is_public']
+PROGRAM_COLUMNS = ['program_slug', 'program_name', 'pi_name', 'description', 'cycle', 'is_public']
 
 
 def fetch_public_programs(supabase) -> list[dict]:
     """Public, non-retired programs from the production registry (the authority)."""
     resp = supabase.table('programs').select(','.join(PROGRAM_COLUMNS + ['retired_at'])) \
-        .eq('is_public', True).is_('retired_at', 'null').order('slug').execute()
+        .eq('is_public', True).is_('retired_at', 'null').order('program_slug').execute()
     return [{k: p.get(k) for k in PROGRAM_COLUMNS} for p in resp.data]
 
 
@@ -396,8 +396,9 @@ def select_targets(supabase, targets_per_program: int, program_slugs: list[str])
     """
     Select a representative subset of targets from production.
 
-    For each program, picks published targets with variety across quality levels:
-    - 1-2 with quality 4 (secure) with flags set
+    For each program, picks published targets with variety across the
+    redshift quality of their object (inspection state lives on objects):
+    - 2 with quality 4 (secure)
     - 1 with quality 2-3 (tentative/probable)
     - 1 with quality 0 (uninspected)
     - 1 with quality 1 (impossible) if available
@@ -409,52 +410,52 @@ def select_targets(supabase, targets_per_program: int, program_slugs: list[str])
     all_targets = []
     seen_ids = set()
 
-    def base(slug):
-        return supabase.table('targets').select('*') \
-            .eq('program_slug', slug).eq('has_published_spectrum', True).order('id')
+    def by_quality(slug, quality, limit):
+        rows = supabase.table('targets').select('*, objects!inner(redshift_quality)') \
+            .eq('program_slug', slug).eq('has_published_spectrum', True) \
+            .eq('objects.redshift_quality', quality).order('target_id').limit(limit).execute().data
+        for t in rows:
+            t['_quality'] = t.pop('objects')['redshift_quality']
+        return rows
 
     for slug in slugs:
         program_targets = []
 
         def take(rows, cap=None):
             for t in rows:
-                if t['target_id'] not in seen_ids:
+                if t['target_name'] not in seen_ids:
                     program_targets.append(t)
-                    seen_ids.add(t['target_id'])
+                    seen_ids.add(t['target_name'])
                     if cap is not None and len(program_targets) >= cap:
                         return
 
-        # Quality 4 (secure) - prefer targets with flags set
-        take(base(slug).eq('redshift_quality', 4).gt('spectral_features', 0).limit(2).execute().data)
-
-        # If we didn't get 2 quality-4, get more without flag requirement
-        if len([t for t in program_targets if t['redshift_quality'] == 4]) < 2:
-            take(base(slug).eq('redshift_quality', 4).limit(2).execute().data, cap=2)
+        # Quality 4 (secure)
+        take(by_quality(slug, 4, 2), cap=2)
 
         # Quality 2-3 (tentative/probable)
         for q in [3, 2]:
-            rows = base(slug).eq('redshift_quality', q).limit(1).execute().data
+            rows = by_quality(slug, q, 1)
             if rows:
                 take(rows)
                 break
 
         # Quality 0 (uninspected)
-        take(base(slug).eq('redshift_quality', 0).limit(1).execute().data)
+        take(by_quality(slug, 0, 1))
 
         # Quality 1 (impossible)
-        take(base(slug).eq('redshift_quality', 1).limit(1).execute().data)
+        take(by_quality(slug, 1, 1))
 
         # Cap at targets_per_program
         program_targets = program_targets[:targets_per_program]
 
         print(f"  Program {slug}: selected {len(program_targets)} targets "
-              f"(qualities: {[t['redshift_quality'] for t in program_targets]})")
+              f"(object qualities: {[t.pop('_quality') for t in program_targets]})")
         all_targets.extend(program_targets)
 
     return all_targets
 
 
-def select_line_fit_targets(supabase, program_slugs: list[str], seen_target_ids: set[str],
+def select_line_fit_targets(supabase, program_slugs: list[str], seen_target_names: set[str],
                             per_program: int = 2, max_total: int = 6) -> list[dict]:
     """Top up the sample with a few targets that carry emission-line fits.
 
@@ -464,15 +465,19 @@ def select_line_fit_targets(supabase, program_slugs: list[str], seen_target_ids:
     quality >= 3 fit with detected lines.
     """
     rows = supabase.table('line_fits') \
-        .select('target_id,program_slug') \
+        .select('spectrum_id,program_slug') \
         .in_('program_slug', sorted(program_slugs)) \
         .gte('z_quality', 3).gt('n_detected', 0) \
         .order('fitted_at', desc=True).limit(80).execute().data
+    # a fit names its spectrum; the spectrum names its target
+    target_of = {s['spectrum_id']: s['target_name'] for s in _in_batches(
+        supabase, 'spectra', 'spectrum_id', sorted({r['spectrum_id'] for r in rows}),
+        select='spectrum_id,target_name')}
     chosen: list[str] = []
     per: dict[str, int] = defaultdict(int)
     for r in rows:
-        tid = r['target_id']
-        if tid in seen_target_ids or tid in chosen or per[r['program_slug']] >= per_program:
+        tid = target_of.get(r['spectrum_id'])
+        if tid is None or tid in seen_target_names or tid in chosen or per[r['program_slug']] >= per_program:
             continue
         chosen.append(tid)
         per[r['program_slug']] += 1
@@ -480,7 +485,7 @@ def select_line_fit_targets(supabase, program_slugs: list[str], seen_target_ids:
             break
     if not chosen:
         return []
-    targets = _in_batches(supabase, 'targets', 'target_id', chosen,
+    targets = _in_batches(supabase, 'targets', 'target_name', chosen,
                           extra=lambda q: q.eq('has_published_spectrum', True))
     print(f"  Line-fit top-up: {len(targets)} targets from {dict(per)}")
     return targets
@@ -490,11 +495,11 @@ def fetch_observations(supabase, obs_names: list[str]) -> list[dict]:
     """Fetch observations for the given observation names."""
     if not obs_names:
         return []
-    return _in_batches(supabase, 'observations', 'name', obs_names)
+    return _in_batches(supabase, 'observations', 'observation', obs_names)
 
 
-def fetch_spectra(supabase, target_ids: list[str]) -> list[dict]:
-    """Fetch the *published* spectra of the given target_ids.
+def fetch_spectra(supabase, target_names: list[str]) -> list[dict]:
+    """Fetch the *published* spectra of the given targets (by name).
 
     Only published rows leave production: a target is admitted on
     ``has_published_spectrum`` and may carry a draft or revoked sibling whose
@@ -502,10 +507,19 @@ def fetch_spectra(supabase, target_ids: list[str]) -> list[dict]:
     draft / revoked lifecycle fixtures are demoted from these published rows
     (``apply_lifecycle_victims``), never taken from production's own drafts.
     """
-    if not target_ids:
+    if not target_names:
         return []
-    return _in_batches(supabase, 'spectra', 'target_id', target_ids,
+    return _in_batches(supabase, 'spectra', 'target_name', target_names,
                        extra=lambda q: q.eq('deploy_status', 'published'))
+
+
+def fetch_objects(supabase, object_ids: list[int]) -> list[dict]:
+    """The production objects of the sampled targets: their inspection state."""
+    if not object_ids:
+        return []
+    return _in_batches(supabase, 'objects', 'object_id', object_ids,
+                       select='object_id,redshift_quality,redshift_inspected,last_inspected_at,'
+                              'last_inspected_by_uuid,last_data_change_at')
 
 
 def fetch_comments(supabase, target_int_ids: list[int]) -> list[dict]:
@@ -539,7 +553,7 @@ def fetch_lines(supabase, spectrum_db_ids: list[int]) -> list[dict]:
 
 def fetch_fields(supabase) -> list[dict]:
     """All non-retired `fields` rows (a handful; NIRCam fields only)."""
-    return supabase.table('fields').select('*').is_('retired_at', 'null').order('name').execute().data
+    return supabase.table('fields').select('*').is_('retired_at', 'null').order('field').execute().data
 
 
 def fetch_photometry(supabase, prod_object_ids: list[int]) -> list[dict]:
@@ -574,22 +588,22 @@ SIDECAR_SUFFIXES = ('_zfit.json', '_lines.json')
 def fetch_storage_rows(supabase, spectra: list[dict]) -> tuple[list[dict], list[dict]]:
     """Production storage_objects rows for the sampled spectra and their sidecars.
 
-    Pass 1 resolves by ``spectrum_id`` (the FITS final, the full JSON and the
+    Pass 1 resolves by ``spectrum_name`` (the FITS final, the full JSON and the
     1-D JSON all carry it); pass 2 fetches the zfit / line-fit sidecars by key,
-    built from the final's directory (those rows carry no spectrum_id).
+    built from the final's directory (those rows carry no spectrum_name).
     Returns (rows, spectra with no production final).
     """
-    spectrum_ids = [s['spectrum_id'] for s in spectra]
-    rows = _in_batches(supabase, 'storage_objects', 'spectrum_id', spectrum_ids,
+    spectrum_names = [s['spectrum_name'] for s in spectra]
+    rows = _in_batches(supabase, 'storage_objects', 'spectrum_name', spectrum_names,
                        extra=lambda q: q.eq('status', 'active'))
     final_dir: dict[str, str] = {}
     for r in rows:
         if r['product_type'] == 'nirspec_spec':
-            final_dir[r['spectrum_id']] = r['storage_key'].rsplit('/', 1)[0]
+            final_dir[r['spectrum_name']] = r['storage_key'].rsplit('/', 1)[0]
     sidecar_keys = [f"{d}/{sid}{suffix}" for sid, d in final_dir.items() for suffix in SIDECAR_SUFFIXES]
     rows += _in_batches(supabase, 'storage_objects', 'storage_key', sidecar_keys,
                         extra=lambda q: q.eq('status', 'active'))
-    missing = [s for s in spectra if s['spectrum_id'] not in final_dir]
+    missing = [s for s in spectra if s['spectrum_name'] not in final_dir]
     return rows, missing
 
 
@@ -601,12 +615,12 @@ def select_nircam(supabase, fields: list[dict], sampled_fields: set[str],
     no published mosaic in any field. Prefers ``preferred``, then fields the
     sampled targets live in.
     """
-    names = [f['name'] for f in fields]
+    names = [f['field'] for f in fields]
     order = ([preferred] if preferred in names else []) \
         + sorted(n for n in names if n in sampled_fields and n != preferred) \
         + sorted(n for n in names if n not in sampled_fields and n != preferred)
     for name in order:
-        n_pub = supabase.table('mosaics').select('id', count='exact') \
+        n_pub = supabase.table('mosaics').select('mosaic_id', count='exact') \
             .eq('field', name).eq('deploy_status', 'published').limit(0).execute().count
         if not n_pub:
             continue
@@ -614,15 +628,15 @@ def select_nircam(supabase, fields: list[dict], sampled_fields: set[str],
             .eq('status', 'published').order('id', desc=True).limit(1).execute().data
         pub_dep = pub_dep[0] if pub_dep else None
         img_q = supabase.table('mosaics').select('*').eq('field', name) \
-            .eq('deploy_status', 'published').order('id')
+            .eq('deploy_status', 'published').order('mosaic_id')
         if pub_dep:
             img_q = img_q.eq('deployment_id', pub_dep['id'])
         images = img_q.limit(n_published).execute().data
         if not images and pub_dep:
             images = supabase.table('mosaics').select('*').eq('field', name) \
-                .eq('deploy_status', 'published').order('id').limit(n_published).execute().data
+                .eq('deploy_status', 'published').order('mosaic_id').limit(n_published).execute().data
         draft = supabase.table('mosaics').select('*').eq('field', name) \
-            .eq('deploy_status', 'draft').order('id').limit(1).execute().data
+            .eq('deploy_status', 'draft').order('mosaic_id').limit(1).execute().data
         deployments = {}
         if pub_dep:
             deployments[pub_dep['id']] = pub_dep
@@ -703,17 +717,17 @@ def generate_programs_sql(programs: list[dict], guard: PublicGuard) -> str:
     lines.append('')
 
     for p in programs:
-        guard.slug(p['slug'], f"program {p['slug']!r}")
+        guard.slug(p['program_slug'], f"program {p['program_slug']!r}")
         if p.get('is_public') is not True:
-            raise SystemExit(f"REFUSING to emit program {p['slug']!r}: is_public is not true")
-        lines.append(f"""INSERT INTO public.programs (slug, program_name, pi_name, description, cycle, is_public)
-VALUES ({sql_escape(p['slug'])}, {sql_escape(p['program_name'])}, {sql_escape(p.get('pi_name'))}, {sql_escape(p.get('description') or '')}, {sql_escape(p.get('cycle'))}, TRUE);""")
+            raise SystemExit(f"REFUSING to emit program {p['program_slug']!r}: is_public is not true")
+        lines.append(f"""INSERT INTO public.programs (program_slug, program_name, pi_name, description, cycle, is_public)
+VALUES ({sql_escape(p['program_slug'])}, {sql_escape(p['program_name'])}, {sql_escape(p.get('pi_name'))}, {sql_escape(p.get('description') or '')}, {sql_escape(p.get('cycle'))}, TRUE);""")
 
     lines.append('')
     return '\n'.join(lines)
 
 
-OBSERVATION_COLUMNS = ['name', 'program_slug', 'jwst_program_id', 'field', 'file_globs', 'gratings',
+OBSERVATION_COLUMNS = ['observation', 'program_slug', 'jwst_program_id', 'field', 'file_globs', 'gratings',
                        'data_subdir', 'pointings', 'config', 'config_hash', 'config_updated_at']
 OBSERVATION_JSON = {'pointings', 'config'}
 
@@ -726,7 +740,7 @@ def generate_observations_sql(observations: list[dict], guard: PublicGuard) -> s
     lines.append('')
 
     for obs in observations:
-        guard.slug(obs['program_slug'], f"observation {obs['name']!r}")
+        guard.slug(obs['program_slug'], f"observation {obs['observation']!r}")
         lines.append(f"INSERT INTO public.observations ({', '.join(OBSERVATION_COLUMNS)})\n"
                      f"VALUES ({sql_row(obs, OBSERVATION_COLUMNS, OBSERVATION_JSON)});")
 
@@ -734,7 +748,7 @@ def generate_observations_sql(observations: list[dict], guard: PublicGuard) -> s
     return '\n'.join(lines)
 
 
-FIELD_COLUMNS = ['name', 'display_name', 'filters', 'tiles', 'fiducial_tiles', 'epochs', 'programs',
+FIELD_COLUMNS = ['field', 'display_name', 'filters', 'tiles', 'fiducial_tiles', 'epochs', 'programs',
                  'jwst_program_ids', 'file_globs', 'center_ra', 'center_dec', 'config',
                  'coverage_area_arcmin2', 'coverage_area_deg2', 'expmap_pixel_scale_arcsec',
                  'config_hash', 'config_updated_at']
@@ -795,33 +809,22 @@ VALUES ({sql_escape(sl['user_id'])}, {sql_escape(sl['username'])}, {sql_escape(s
     return '\n'.join(lines)
 
 
-def generate_objects_sql(
-    objects: list[dict],
+def generate_targets_sql(
+    targets: list[dict],
     target_to_object_db_id: dict[int, int],
-    identity: IdentityMap,
 ) -> str:
-    """Generate INSERT statements for targets (skipping generated columns: redshift)."""
+    """Generate INSERT statements for targets (object_id is the seed object)."""
     lines = ['-- ============================================']
     lines.append('-- 5. Targets (from production)')
     lines.append('-- ============================================')
     lines.append('')
 
-    for obj in objects:
-        inspected_by = sql_escape(identity(obj.get('last_inspected_by')))
-        inspected_at = sql_escape(obj.get('last_inspected_at')) if obj.get('last_inspected_at') else 'NULL'
-
-        # Handle redshift_inspected (numeric type)
-        redshift_inspected = obj.get('redshift_inspected')
-        if redshift_inspected is not None:
-            redshift_inspected_sql = str(redshift_inspected)
-        else:
-            redshift_inspected_sql = 'NULL'
-
-        object_fk = target_to_object_db_id.get(obj['id'])
+    for t in targets:
+        object_fk = target_to_object_db_id.get(t['target_id'])
         object_fk_sql = str(object_fk) if object_fk else 'NULL'
 
-        lines.append(f"""INSERT INTO public.targets (id, target_id, program_slug, observation, field, ra, dec, redshift_auto, redshift_inspected, redshift_quality, spectral_features, dq_flags, max_snr, max_exposure_time, last_inspected_at, last_inspected_by, object_id, has_published_spectrum)
-VALUES ({obj['id']}, {sql_escape(obj['target_id'])}, {sql_escape(obj['program_slug'])}, {sql_escape(obj.get('observation', ''))}, {sql_escape(obj['field'])}, {obj['ra']}, {obj['dec']}, {sql_escape(obj.get('redshift_auto'))}, {redshift_inspected_sql}, {obj.get('redshift_quality', 0)}, {obj.get('spectral_features', 0)}, {obj.get('dq_flags', 0)}, {sql_escape(obj.get('max_snr'))}, {sql_escape(obj.get('max_exposure_time'))}, {inspected_at}, {inspected_by}, {object_fk_sql}, {sql_escape(obj.get('_has_published', True))});""")
+        lines.append(f"""INSERT INTO public.targets (target_id, target_name, program_slug, observation, field, ra, dec, max_snr, max_exposure_time, object_id, has_published_spectrum)
+VALUES ({t['target_id']}, {sql_escape(t['target_name'])}, {sql_escape(t['program_slug'])}, {sql_escape(t.get('observation', ''))}, {sql_escape(t['field'])}, {t['ra']}, {t['dec']}, {sql_escape(t.get('max_snr'))}, {sql_escape(t.get('max_exposure_time'))}, {object_fk_sql}, {sql_escape(t.get('_has_published', True))});""")
 
     lines.append('')
     return '\n'.join(lines)
@@ -840,16 +843,17 @@ def build_seed_objects(
     `supabase db reset` yields a fully-populated `objects` table with
     target FKs and list members linked.
 
-    Returns (objects, target_db_id -> object_db_id map). Each object dict
-    is augmented with a `_db_id` integer used when emitting SQL.
+    Returns (objects, target_id -> object_db_id map). Each object dict
+    is augmented with a `_db_id` integer used when emitting SQL, and carries
+    its name as `object_name`.
+
+    campfire.deploy.objects reads a target's integer key as `id` and its name
+    as `target_id`, and names an object `object_id`; the targets are handed to
+    it in that shape and the objects renamed on the way out.
     """
     spectra_map: dict[str, list[dict]] = defaultdict(list)
     for s in spectra:
-        tid = s.get('target_id') or s.get('object_id')
-        if tid is None:
-            continue
-        spectra_map[tid].append({
-            'target_id': tid,
+        spectra_map[s['target_name']].append({
             'grating': s.get('grating'),
             'signal_to_noise': s.get('signal_to_noise'),
             'exposure_time': s.get('exposure_time'),
@@ -857,7 +861,7 @@ def build_seed_objects(
 
     by_field: dict[str, list[dict]] = defaultdict(list)
     for t in targets:
-        by_field[t['field']].append(t)
+        by_field[t['field']].append({**t, 'id': t['target_id'], 'target_id': t['target_name']})
 
     all_objects: list[dict] = []
     target_to_object_db_id: dict[int, int] = {}
@@ -868,6 +872,7 @@ def build_seed_objects(
         groups = cluster_targets(field_targets, radius_arcsec)
         field_objects = build_objects(field_targets, groups, spectra_map)
         for obj in field_objects:
+            obj['object_name'] = obj.pop('object_id')
             obj['_db_id'] = next_id
             next_id += 1
             for target_db_id in obj['_member_db_ids']:
@@ -907,55 +912,26 @@ def anchor_objects(
     return ordered
 
 
-def backfill_spectra_from_targets(
-    spectra: list[dict],
-    targets: list[dict],
-) -> None:
-    """In-process equivalent of Phase D.1b/D.1c spectra backfill.
-
-    Production (pre-merge) has no spectra.redshift_auto / dq_flags columns, so
-    `fetch_spectra` returns rows missing those keys. The Phase A migration
-    adds the columns and D.1b/D.1c backfills from the parent target. Mirror
-    that here so seeded spectra land with realistic values, matching what
-    post-migration production will look like.
-
-    Mutates spectra in-place.
-    """
-    t_by_target_id = {t['target_id']: t for t in targets}
-    for spec in spectra:
-        tgt = t_by_target_id.get(spec.get('target_id'))
-        if tgt is None:
-            continue
-        # D.1b: fill redshift_auto from target if spec doesn't have one
-        if spec.get('redshift_auto') is None and tgt.get('redshift_auto') is not None:
-            spec['redshift_auto'] = tgt['redshift_auto']
-        # D.1c: OR target dq_flags into spec dq_flags (union)
-        tgt_dq = tgt.get('dq_flags') or 0
-        if tgt_dq:
-            spec['dq_flags'] = (spec.get('dq_flags') or 0) | tgt_dq
-
-
-def lift_inspection_state_to_objects(
+def copy_inspection_state_to_objects(
     objects: list[dict],
     targets: list[dict],
     spectra: list[dict],
+    prod_objects: list[dict],
 ) -> None:
-    """In-process equivalent of the Phase D.1 data migration.
+    """Give each cross-matched seed object the inspection state of production.
 
-    For each cross-matched object, copy inspection state from the best-quality
-    member target (ties broken by max_snr), and set redshift_auto from the
-    highest-S/N member spectrum. Mirrors D.1a/D.1b logic so seeded objects
-    land in the same post-migration state the production D.1 migration
-    produces on real data.
+    The seed objects are re-clustered from the sample, so they are not the
+    production objects; each takes the inspection state of the best-graded
+    production object among its member targets' (ties broken by the member
+    target's max_snr), and redshift_auto from its highest-S/N member spectrum.
 
     Mutates objects in-place.
     """
-    targets_by_id = {t['id']: t for t in targets}
+    targets_by_id = {t['target_id']: t for t in targets}
+    prod_by_id = {o['object_id']: o for o in prod_objects}
     spectra_by_target: dict[str, list[dict]] = defaultdict(list)
     for s in spectra:
-        tid = s.get('target_id')
-        if tid is not None:
-            spectra_by_target[tid].append(s)
+        spectra_by_target[s['target_name']].append(s)
 
     for obj in objects:
         member_targets = [
@@ -963,34 +939,36 @@ def lift_inspection_state_to_objects(
             if tid in targets_by_id
         ]
 
-        # D.1a: best inspected target (quality > 0), tiebreak by max_snr
+        # best inspected production object (quality > 0), tiebreak by the target's max_snr
         inspected = [
-            t for t in member_targets if (t.get('redshift_quality') or 0) > 0
+            (prod_by_id[t['object_id']], t) for t in member_targets
+            if t.get('object_id') in prod_by_id
+            and (prod_by_id[t['object_id']].get('redshift_quality') or 0) > 0
         ]
         if inspected:
-            best = max(
+            best, _ = max(
                 inspected,
-                key=lambda t: (
-                    t.get('redshift_quality') or 0,
-                    t.get('max_snr') or 0,
+                key=lambda pt: (
+                    pt[0].get('redshift_quality') or 0,
+                    pt[1].get('max_snr') or 0,
                 ),
             )
             obj['redshift_inspected'] = best.get('redshift_inspected')
             obj['redshift_quality'] = best.get('redshift_quality') or 0
             obj['last_inspected_at'] = best.get('last_inspected_at')
-            obj['last_inspected_by'] = best.get('last_inspected_by')
-            obj['last_data_change_at'] = best.get('updated_at') or best.get('last_inspected_at')
+            obj['last_inspected_by_uuid'] = best.get('last_inspected_by_uuid')
+            obj['last_data_change_at'] = best.get('last_data_change_at') or best.get('last_inspected_at')
         else:
             obj['redshift_inspected'] = None
             obj['redshift_quality'] = 0
             obj['last_inspected_at'] = None
-            obj['last_inspected_by'] = None
+            obj['last_inspected_by_uuid'] = None
             obj['last_data_change_at'] = None
 
-        # D.1b: object.redshift_auto = redshift_auto of highest-SNR member spectrum
+        # object.redshift_auto = redshift_auto of highest-SNR member spectrum
         candidate_specs = [
             s for m in member_targets
-            for s in spectra_by_target.get(m['target_id'], [])
+            for s in spectra_by_target.get(m['target_name'], [])
             if s.get('redshift_auto') is not None
         ]
         if candidate_specs:
@@ -1020,17 +998,17 @@ def pick_lifecycle_victims(
     """
     spectra_by_target: dict[str, list[dict]] = defaultdict(list)
     for s in spectra:
-        spectra_by_target[s['target_id']].append(s)
+        spectra_by_target[s['target_name']].append(s)
 
     picks: list[tuple[str, dict, dict, dict]] = []
     used_obs: set[str] = set()
-    for t in sorted(targets, key=lambda t: t['target_id']):
+    for t in sorted(targets, key=lambda t: t['target_name']):
         if t['program_slug'] == ANCHOR_PROGRAM or t['observation'] in used_obs:
             continue
-        obj = objects_by_db_id.get(target_to_object_db_id.get(t['id']))
+        obj = objects_by_db_id.get(target_to_object_db_id.get(t['target_id']))
         if obj is None or obj['n_targets'] != 1:
             continue
-        specs = spectra_by_target.get(t['target_id'], [])
+        specs = spectra_by_target.get(t['target_name'], [])
         if len(specs) != 1:
             continue
         status = 'draft' if not picks else 'revoked'
@@ -1050,7 +1028,7 @@ def apply_lifecycle_victims(picks, spectra: list[dict], targets: list[dict]) -> 
     Every sampled spectrum is a production *published* row (``fetch_spectra``
     filters on it); this never promotes a row, it only demotes the two victims.
     """
-    unpublished = [s['id'] for s in spectra if s.get('deploy_status') != 'published']
+    unpublished = [s['spectrum_id'] for s in spectra if s.get('deploy_status') != 'published']
     if unpublished:
         raise SystemExit(f"{len(unpublished)} non-published production spectra reached the sample "
                          f"(ids {unpublished[:5]}); fetch_spectra must filter on deploy_status")
@@ -1095,14 +1073,14 @@ def build_deployments(
     next_id = SYNTHETIC_DEPLOYMENT_ID_BASE
     now = datetime.now(timezone.utc).replace(microsecond=0)
     for obs in observations:
-        if obs['name'] in obs_deployments:
+        if obs['observation'] in obs_deployments:
             continue
         rows[next_id] = {
-            'id': next_id, 'observation': obs['name'], 'field': None,
+            'id': next_id, 'observation': obs['observation'], 'field': None,
             'deployed_at': now.isoformat(), 'status': 'published',
             'published_at': now.isoformat(), 'supabase_only': True,
         }
-        obs_deployments[obs['name']] = rows[next_id]
+        obs_deployments[obs['observation']] = rows[next_id]
         next_id += 1
 
     lifecycle_ids: dict[str, int] = {}
@@ -1141,7 +1119,7 @@ def generate_deployments_sql(deployments: list[dict], observations: list[dict],
     lines.append('-- ============================================')
     lines.append('')
 
-    obs_program = {o['name']: o['program_slug'] for o in observations}
+    obs_program = {o['observation']: o['program_slug'] for o in observations}
     lines.append(f"-- config_snapshot (the ~5 KB pipeline config of each deploy) is kept for the "
                  f"{ANCHOR_PROGRAM!r} deployments only, for size.")
     for dep in deployments:
@@ -1157,20 +1135,20 @@ def generate_deployments_sql(deployments: list[dict], observations: list[dict],
     lines.append('')
     present = real_ids  # a production back-link is kept only when that deployment is seeded
     for obs in observations:
-        dep = obs_deployments.get(obs['name'])
+        dep = obs_deployments.get(obs['observation'])
         if dep:
             lines.append(f"UPDATE public.observations SET latest_deployment_id = {dep['id']} "
-                         f"WHERE name = {sql_escape(obs['name'])};")
+                         f"WHERE observation = {sql_escape(obs['observation'])};")
     for f in fields:
         if f.get('latest_deployment_id') in present:
             lines.append(f"UPDATE public.fields SET latest_deployment_id = {f['latest_deployment_id']} "
-                         f"WHERE name = {sql_escape(f['name'])};")
+                         f"WHERE field = {sql_escape(f['field'])};")
 
     lines.append('')
     return '\n'.join(lines)
 
 
-NIRCAM_IMAGE_COLUMNS = ['id', 'field', 'tile', 'filter', 'pixel_scale', 'extension', 'epoch',
+NIRCAM_IMAGE_COLUMNS = ['mosaic_id', 'field', 'tile', 'filter', 'pixel_scale', 'extension', 'epoch',
                         'file_path', 'file_size', 'deploy_status', 'deployment_id', 'created_at']
 
 
@@ -1204,14 +1182,14 @@ def generate_objects_table_sql(objects: list[dict], identity: IdentityMap) -> st
     lines.append('')
 
     for obj in objects:
-        inspected_by = sql_escape(identity(obj.get('last_inspected_by')))
+        inspected_by = sql_escape(identity(obj.get('last_inspected_by_uuid')))
         inspected_at = sql_escape(obj.get('last_inspected_at')) if obj.get('last_inspected_at') else 'NULL'
         last_data_change_at = sql_escape(obj.get('last_data_change_at')) if obj.get('last_data_change_at') else 'NULL'
         redshift_inspected = obj.get('redshift_inspected')
         redshift_inspected_sql = str(redshift_inspected) if redshift_inspected is not None else 'NULL'
 
-        lines.append(f"""INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
-VALUES ({obj['_db_id']}, {sql_escape(obj['object_id'])}, {sql_escape(obj['field'])}, {obj['ra']}, {obj['dec']}, {obj['n_targets']}, {obj['n_spectra']}, {sql_escape(obj['programs'])}, {sql_escape(obj['gratings'])}, {sql_escape(obj['observations'])}, {sql_escape(obj['max_snr'])}, {sql_escape(obj['max_exposure_time'])}, {sql_escape(obj.get('redshift_auto'))}, {redshift_inspected_sql}, {obj.get('redshift_quality', 0)}, {inspected_at}, {inspected_by}, {last_data_change_at}, {sql_escape(obj.get('_has_published', True))});""")
+        lines.append(f"""INSERT INTO public.objects (object_id, object_name, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
+VALUES ({obj['_db_id']}, {sql_escape(obj['object_name'])}, {sql_escape(obj['field'])}, {obj['ra']}, {obj['dec']}, {obj['n_targets']}, {obj['n_spectra']}, {sql_escape(obj['programs'])}, {sql_escape(obj['gratings'])}, {sql_escape(obj['observations'])}, {sql_escape(obj['max_snr'])}, {sql_escape(obj['max_exposure_time'])}, {sql_escape(obj.get('redshift_auto'))}, {redshift_inspected_sql}, {obj.get('redshift_quality', 0)}, {inspected_at}, {inspected_by}, {last_data_change_at}, {sql_escape(obj.get('_has_published', True))});""")
 
     lines.append('')
     return '\n'.join(lines)
@@ -1225,8 +1203,8 @@ def generate_spectra_sql(spectra: list[dict]) -> str:
     lines.append('')
 
     for spec in spectra:
-        lines.append(f"""INSERT INTO public.spectra (id, target_id, grating, fits_path, cfpipe_version, jwst_version, crds_context, date_obs, reduced_at, file_hash, file_size, signal_to_noise, exposure_time, thumbnail_svg_fnu, thumbnail_svg_flambda, redshift_auto, chi2_min, confidence, dq_flags, deploy_status)
-VALUES ({spec['id']}, {sql_escape(spec.get('target_id') or spec.get('object_id'))}, {sql_escape(spec['grating'])}, {sql_escape(spec['fits_path'])}, {sql_escape(spec.get('cfpipe_version') or spec.get('reduction_version') or 'v0.1')}, {sql_escape(spec.get('jwst_version'))}, {sql_escape(spec.get('crds_context'))}, {sql_escape(spec.get('date_obs'))}, {sql_escape(spec.get('reduced_at'))}, {sql_escape(spec.get('file_hash'))}, {sql_escape(spec.get('file_size'))}, {sql_escape(spec.get('signal_to_noise'))}, {sql_escape(spec.get('exposure_time'))}, {sql_escape(spec.get('thumbnail_svg_fnu'))}, {sql_escape(spec.get('thumbnail_svg_flambda'))}, {sql_escape(spec.get('redshift_auto'))}, {sql_escape(spec.get('chi2_min'))}, {sql_escape(spec.get('confidence'))}, {spec.get('dq_flags') or 0}, {sql_escape(spec.get('deploy_status', 'published'))});""")
+        lines.append(f"""INSERT INTO public.spectra (spectrum_id, target_name, grating, fits_path, cfpipe_version, jwst_version, crds_context, date_obs, reduced_at, file_hash, file_size, signal_to_noise, exposure_time, thumbnail_svg_fnu, thumbnail_svg_flambda, redshift_auto, chi2_min, confidence, dq_flags, deploy_status)
+VALUES ({spec['spectrum_id']}, {sql_escape(spec['target_name'])}, {sql_escape(spec['grating'])}, {sql_escape(spec['fits_path'])}, {sql_escape(spec.get('cfpipe_version') or spec.get('reduction_version') or 'v0.1')}, {sql_escape(spec.get('jwst_version'))}, {sql_escape(spec.get('crds_context'))}, {sql_escape(spec.get('date_obs'))}, {sql_escape(spec.get('reduced_at'))}, {sql_escape(spec.get('file_hash'))}, {sql_escape(spec.get('file_size'))}, {sql_escape(spec.get('signal_to_noise'))}, {sql_escape(spec.get('exposure_time'))}, {sql_escape(spec.get('thumbnail_svg_fnu'))}, {sql_escape(spec.get('thumbnail_svg_flambda'))}, {sql_escape(spec.get('redshift_auto'))}, {sql_escape(spec.get('chi2_min'))}, {sql_escape(spec.get('confidence'))}, {spec.get('dq_flags') or 0}, {sql_escape(spec.get('deploy_status', 'published'))});""")
 
     lines.append('')
     return '\n'.join(lines)
@@ -1234,7 +1212,7 @@ VALUES ({spec['id']}, {sql_escape(spec.get('target_id') or spec.get('object_id')
 
 STORAGE_COLUMNS = ['backend', 'bucket', 'storage_key', 'content_hash', 'sci_dq_hash', 'wcs_hash',
                    'size_bytes', 'stored_size_bytes', 'content_type', 'product_type', 'instrument',
-                   'status', 'observation', 'field', 'filter', 'spectrum_id', 'exposure_ref',
+                   'status', 'observation', 'field', 'filter', 'spectrum_name', 'exposure_ref',
                    'deployment_id', 'cfpipe_version', 'uploaded_by', 'created_at', 'updated_at']
 
 
@@ -1255,15 +1233,15 @@ def generate_storage_objects_sql(storage_rows: list[dict], missing_spectra: list
     lines.append('-- ============================================')
     lines.append('')
 
-    victim_dep = {spectrum['spectrum_id']: lifecycle_ids[status] for status, _, spectrum, _ in picks}
+    victim_dep = {spectrum['spectrum_name']: lifecycle_ids[status] for status, _, spectrum, _ in picks}
 
     def attach(row):
         """Lifecycle deployment for a victim's rows (the zfit / lines sidecars carry no
-        spectrum_id, so match on the key's basename); otherwise keep a production
+        spectrum_name, so match on the key's basename); otherwise keep a production
         deployment_id only when that deployment is seeded."""
         basename = row['storage_key'].rsplit('/', 1)[-1]
-        for spectrum_id, dep_id in victim_dep.items():
-            if row.get('spectrum_id') == spectrum_id or basename.startswith(spectrum_id + '_'):
+        for spectrum_name, dep_id in victim_dep.items():
+            if row.get('spectrum_name') == spectrum_name or basename.startswith(spectrum_name + '_'):
                 return dep_id
         return row.get('deployment_id') if row.get('deployment_id') in seeded_deployment_ids else None
 
@@ -1293,14 +1271,14 @@ def generate_storage_objects_sql(storage_rows: list[dict], missing_spectra: list
         lines.append('')
         lines.append('-- Spectra with no production registry row: synthetic hash + size stand in')
         for spec in missing_spectra:
-            key = f"data/products/nirspec/{spec['observation']}/{spec['spectrum_id']}_spec.fits"
+            key = f"data/products/nirspec/{spec['observation']}/{spec['spectrum_name']}_spec.fits"
             digest = hashlib.sha256(key.encode()).hexdigest()
             emit({
                 'backend': 'osn', 'bucket': 'data', 'storage_key': key,
                 'content_hash': 'sha256:' + digest, 'size_bytes': 1048576,
                 'content_type': 'application/fits', 'product_type': 'nirspec_spec',
                 'instrument': 'nirspec', 'status': 'active', 'observation': spec['observation'],
-                'spectrum_id': spec['spectrum_id'], 'deployment_id': victim_dep.get(spec['spectrum_id']),
+                'spectrum_name': spec['spectrum_name'], 'deployment_id': victim_dep.get(spec['spectrum_name']),
             })
         flush()
 
@@ -1315,8 +1293,8 @@ def generate_storage_objects_sql(storage_rows: list[dict], missing_spectra: list
     return '\n'.join(lines)
 
 
-LINE_FIT_COLUMNS = ['spectrum_id', 'target_id', 'grating', 'program_slug', 'observation', 'z_used',
-                    'z_source', 'z_quality', 'object_id', 'object_version', 'z_fit', 'z_fit_err',
+LINE_FIT_COLUMNS = ['spectrum_id', 'grating', 'program_slug', 'observation', 'z_used',
+                    'z_source', 'z_quality', 'fit_object_name', 'object_version', 'z_fit', 'z_fit_err',
                     'dv', 'dv_err', 'sigma_v', 'sigma_v_err', 'kin_source', 'n_lines', 'n_detected',
                     'n_broad', 'chi2', 'dof', 'fit_version', 'cfpipe_version', 'f_lsf',
                     'spectrum_hash', 'spectrum_science_hash', 'fitted_at', 'created_at', 'updated_at']
@@ -1356,7 +1334,7 @@ def generate_line_fits_sql(line_fits: list[dict], lines_rows: list[dict], guard:
     return '\n'.join(lines)
 
 
-PHOTOMETRY_COLUMNS = ['id', 'object_id', 'field', 'ra', 'dec', 'catalog_name', 'catalog_id',
+PHOTOMETRY_COLUMNS = ['match_id', 'object_id', 'field', 'ra', 'dec', 'catalog_name', 'catalog_id',
                       'match_distance_arcsec', 'photo_z', 'photo_z_err_lo',
                       'photo_z_err_hi', 'has_pz', 'created_at', 'updated_at']
 # one row per band (photometry is the source of truth since phase 2c); snr and
@@ -1376,7 +1354,7 @@ def generate_photometry_sql(photometry: list[dict], photometry_rows: list[dict],
         lines.append('-- No photometry cross-matches in production for the sampled objects')
     fields = set()
     matches = []
-    for row in sorted(photometry, key=lambda r: r['id']):
+    for row in sorted(photometry, key=lambda r: r['match_id']):
         out = dict(row)
         out['object_id'] = prod_to_seed_object[row['object_id']]
         fields.add(row['field'])
@@ -1411,7 +1389,7 @@ def generate_share_links_sql(scopes: list[str], observations: list[dict], guard:
     lines.append('-- 7b. Share links (observation-scoped; one live, one revoked)')
     lines.append('-- ============================================')
     lines.append('')
-    obs_program = {o['name']: o['program_slug'] for o in observations}
+    obs_program = {o['observation']: o['program_slug'] for o in observations}
     for sl, obs in zip(SHARE_LINKS, scopes):
         guard.slug(obs_program.get(obs), f"share link {sl['token']!r} on {obs!r}")
         revoked = "NOW() - INTERVAL '1 day'" if sl['revoked'] else 'NULL'
@@ -1436,11 +1414,11 @@ def generate_user_program_access_sql(programs: list[dict], guard: PublicGuard) -
 
     for user_id in (ADMIN_UUID, USER_UUID, VIEWER_UUID):
         for p in programs:
-            if user_id == VIEWER_UUID and p['slug'] in PROPRIETARY_FIXTURES:
+            if user_id == VIEWER_UUID and p['program_slug'] in PROPRIETARY_FIXTURES:
                 continue
-            guard.slug(p['slug'], f"program access to {p['slug']!r}")
+            guard.slug(p['program_slug'], f"program access to {p['program_slug']!r}")
             lines.append(f"""INSERT INTO public.user_program_access (user_id, program_slug)
-VALUES ({sql_escape(user_id)}, {sql_escape(p['slug'])});""")
+VALUES ({sql_escape(user_id)}, {sql_escape(p['program_slug'])});""")
 
     lines.append('')
     return '\n'.join(lines)
@@ -1534,7 +1512,7 @@ def generate_object_list_members_sql(
         flags = target.get('object_flags', 0) or 0
         if flags == 0:
             continue
-        obj_db_id = target_to_object_db_id.get(target['id'])
+        obj_db_id = target_to_object_db_id.get(target['target_id'])
         if obj_db_id is None:
             continue
         obj = objects_by_db_id[obj_db_id]
@@ -1612,7 +1590,7 @@ def generate_user_lists_sql(
     # durable (ra, dec) key and setting object_id for fast query access.
     sample_targets = [
         t for t in targets
-        if t.get('ra') is not None and target_to_object_db_id.get(t['id'])
+        if t.get('ra') is not None and target_to_object_db_id.get(t['target_id'])
     ][:12]
     if sample_targets:
         for i, lst in enumerate(user_lists):
@@ -1620,7 +1598,7 @@ def generate_user_lists_sql(
             start = i * 3
             members = sample_targets[start:start + 4]
             for target in members:
-                obj_db_id = target_to_object_db_id[target['id']]
+                obj_db_id = target_to_object_db_id[target['target_id']]
                 obj = objects_by_db_id[obj_db_id]
                 lines.append(
                     f"INSERT INTO public.object_list_members (list_id, object_id, ra, dec, added_by) "
@@ -1670,68 +1648,68 @@ _MIXED_FIXTURE_SQL = """-- Objects observed by a public and a proprietary progra
 DO $$
 DECLARE
   cases text[] := ARRAY['external', 'manual', 'public_view', 'impossible', 'accepted', 'uninspected'];
-  slugs text[] := ARRAY(SELECT slug FROM public.programs);
+  slugs text[] := ARRAY(SELECT program_slug FROM public.programs);
   tgt record; obj int; old_obj int; zp double precision; n int := 0; used int[] := '{}';
   dst record; src int; over jsonb;
 BEGIN
   FOR tgt IN
-    SELECT t.target_id, t.field, t.object_id
-    FROM public.targets t JOIN public.programs p ON p.slug = t.program_slug
+    SELECT t.target_name, t.field, t.object_id
+    FROM public.targets t JOIN public.programs p ON p.program_slug = t.program_slug
     WHERE NOT p.is_public
-      AND EXISTS (SELECT 1 FROM public.spectra s WHERE s.target_id = t.target_id AND s.deploy_status = 'published')
-    ORDER BY t.target_id
+      AND EXISTS (SELECT 1 FROM public.spectra s WHERE s.target_name = t.target_name AND s.deploy_status = 'published')
+    ORDER BY t.target_name
   LOOP
     EXIT WHEN n >= cardinality(cases);
     -- a public object of the same field with an automatic redshift; the first
     -- two cases take objects whose public spectrum has a line fit
-    SELECT o.id, o.redshift_auto INTO obj, zp
+    SELECT o.object_id, o.redshift_auto INTO obj, zp
     FROM public.objects o
-    WHERE o.is_active AND o.field = tgt.field AND o.redshift_auto IS NOT NULL AND NOT (o.id = ANY (used))
-      AND NOT EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = ANY (o.programs) AND NOT p.is_public)
-    ORDER BY (EXISTS (SELECT 1 FROM public.line_fits f JOIN public.spectra s ON s.id = f.spectrum_id
-                      JOIN public.targets t2 ON t2.target_id = s.target_id WHERE t2.object_id = o.id)) DESC, o.id
+    WHERE o.is_active AND o.field = tgt.field AND o.redshift_auto IS NOT NULL AND NOT (o.object_id = ANY (used))
+      AND NOT EXISTS (SELECT 1 FROM public.programs p WHERE p.program_slug = ANY (o.programs) AND NOT p.is_public)
+    ORDER BY (EXISTS (SELECT 1 FROM public.line_fits f JOIN public.spectra s ON s.spectrum_id = f.spectrum_id
+                      JOIN public.targets t2 ON t2.target_name = s.target_name WHERE t2.object_id = o.object_id)) DESC, o.object_id
     LIMIT 1;
     CONTINUE WHEN obj IS NULL;
     n := n + 1;
     used := used || obj;
     old_obj := tgt.object_id;
-    UPDATE public.targets SET object_id = obj WHERE target_id = tgt.target_id;
+    UPDATE public.targets SET object_id = obj WHERE target_name = tgt.target_name;
     -- an object left without targets is deleted, as a rebuild of the field would
     DELETE FROM public.objects
-     WHERE id = old_obj AND NOT EXISTS (SELECT 1 FROM public.targets t WHERE t.object_id = old_obj);
+     WHERE object_id = old_obj AND NOT EXISTS (SELECT 1 FROM public.targets t WHERE t.object_id = old_obj);
     -- the stored aggregates, as the scoped recompute gives them for every program
     UPDATE public.objects o SET programs = a.programs, gratings = a.gratings, observations = a.observations,
            n_targets = a.n_targets, n_spectra = a.n_spectra, max_snr = a.max_snr, max_exposure_time = a.max_exposure_time
-      FROM public.object_scoped_aggregates(obj, slugs, false) a WHERE o.id = obj;
+      FROM public.object_scoped_aggregates(obj, slugs, false) a WHERE o.object_id = obj;
     UPDATE public.objects o SET
         redshift_quality = CASE cases[n] WHEN 'impossible' THEN 1 WHEN 'accepted' THEN 3 WHEN 'uninspected' THEN 0 ELSE 4 END,
         redshift_inspected = CASE cases[n] WHEN 'external' THEN zp + 1.5 WHEN 'public_view' THEN zp + 1.5
                                            WHEN 'manual' THEN zp + 0.004 END
         -- 'accepted' sets a grade and no value: pin_redshift_on_signoff copies
         -- the automatic redshift and marks it accepted (inspected_used_auto)
-      WHERE o.id = obj;
+      WHERE o.object_id = obj;
     -- signed off with only the public spectra in view
     UPDATE public.objects o SET reviewed_spectrum_ids = CASE WHEN cases[n] = 'public_view' THEN ARRAY(
-        SELECT s.id FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
-        JOIN public.programs p ON p.slug = s.program_slug
-        WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.id) END
-      WHERE o.id = obj;
+        SELECT s.spectrum_id FROM public.spectra s JOIN public.targets t ON t.target_name = s.target_name
+        JOIN public.programs p ON p.program_slug = s.program_slug
+        WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.spectrum_id) END
+      WHERE o.object_id = obj;
     -- The external and the manual object each get a line fit on a public
     -- spectrum, made at the object's redshift (a copy of a seeded fit).
     IF cases[n] IN ('external', 'manual') THEN
-      SELECT s.id, s.target_id, s.program_slug, s.observation, s.grating INTO dst
-      FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
-      JOIN public.programs p ON p.slug = s.program_slug
+      SELECT s.spectrum_id, s.program_slug, s.observation, s.grating INTO dst
+      FROM public.spectra s JOIN public.targets t ON t.target_name = s.target_name
+      JOIN public.programs p ON p.program_slug = s.program_slug
       WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published'
-        AND NOT EXISTS (SELECT 1 FROM public.line_fits f WHERE f.spectrum_id = s.id)
-      ORDER BY s.id LIMIT 1;
+        AND NOT EXISTS (SELECT 1 FROM public.line_fits f WHERE f.spectrum_id = s.spectrum_id)
+      ORDER BY s.spectrum_id LIMIT 1;
       SELECT f.spectrum_id INTO src FROM public.line_fits f ORDER BY f.spectrum_id LIMIT 1;
-      IF dst.id IS NOT NULL AND src IS NOT NULL THEN
-        over := jsonb_build_object('spectrum_id', dst.id, 'target_id', dst.target_id, 'program_slug', dst.program_slug,
+      IF dst.spectrum_id IS NOT NULL AND src IS NOT NULL THEN
+        over := jsonb_build_object('spectrum_id', dst.spectrum_id, 'program_slug', dst.program_slug,
                                    'observation', dst.observation, 'grating', dst.grating,
                                    -- a fit names its object (lines carry the object's number)
-                                   'object_id', (SELECT o.object_id FROM public.objects o WHERE o.id = obj),
-                                   'z_used', (SELECT o.redshift FROM public.objects o WHERE o.id = obj));
+                                   'fit_object_name', (SELECT o.object_name FROM public.objects o WHERE o.object_id = obj),
+                                   'z_used', (SELECT o.redshift FROM public.objects o WHERE o.object_id = obj));
         INSERT INTO public.line_fits
         SELECT (jsonb_populate_record(NULL::public.line_fits, to_jsonb(f)
                   || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e WHERE to_jsonb(f) ? e.key))).*
@@ -1755,7 +1733,7 @@ def generate_proprietary_fixtures_sql(programs: list[dict]) -> str:
     """Mark PROPRIETARY_FIXTURES proprietary (triggers carry is_public to
     their rows). Emitted before the matview refresh and the release fixtures,
     so both see it."""
-    have = {p['slug'] for p in programs}
+    have = {p['program_slug'] for p in programs}
     missing = [s for s in PROPRIETARY_FIXTURES if s not in have]
     if missing:
         raise SystemExit(f"proprietary fixture programs not in the sample: {missing}")
@@ -1765,7 +1743,7 @@ def generate_proprietary_fixtures_sql(programs: list[dict]) -> str:
         '-- 10b. Proprietary fixtures (public data, flagged proprietary locally; viewer@ is not a member)',
         '-- ============================================',
         '',
-        f'UPDATE public.programs SET is_public = FALSE WHERE slug IN ({slugs});',
+        f'UPDATE public.programs SET is_public = FALSE WHERE program_slug IN ({slugs});',
         '',
         '-- ============================================',
         '-- 10c. Mixed-program fixtures (objects with public and proprietary spectra, one per kind of redshift source)',
@@ -1779,14 +1757,14 @@ def generate_proprietary_fixtures_sql(programs: list[dict]) -> str:
 _SHUTTER_FIXTURE_SQL = """-- Slit apertures for every seeded target (the sample carries none): three
 -- shutters at three nods each, so cutouts draw an overlay and a release
 -- freezes shutters. Before the release fixtures, which freeze them.
-INSERT INTO public.shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id, shutter_state)
-SELECT 900000 + row_number() OVER (ORDER BY t.target_id, d, i), t.field, t.observation, t.target_id,
-       COALESCE(NULLIF(regexp_replace(t.target_id, '^.*_', ''), '')::bigint % 2000000000, 1)::int,
+INSERT INTO public.shutters (shutter_id, field, observation, target_name, source_id, ra, dec, position_angle, shutter_idx, dither_id, shutter_state)
+SELECT 900000 + row_number() OVER (ORDER BY t.target_name, d, i), t.field, t.observation, t.target_name,
+       COALESCE(NULLIF(regexp_replace(t.target_name, '^.*_', ''), '')::bigint % 2000000000, 1)::int,
        t.ra + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * sin(radians(35)) / cos(radians(t.dec)),
        t.dec + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * cos(radians(35)),
        35, i, d, CASE WHEN i = 1 - (d - 1) THEN 'source' ELSE 'open' END
 FROM public.targets t CROSS JOIN generate_series(0, 2) i CROSS JOIN generate_series(0, 2) d
-WHERE t.target_id ~ '_[0-9]+$';
+WHERE t.target_name ~ '_[0-9]+$';
 """
 
 
@@ -1795,7 +1773,7 @@ SELECT 'DR-seed', 'freezing',
        (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL
          -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)
          SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name
-         FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id
+         FROM public.catalog_matches ph JOIN public.objects o ON o.object_id = ph.object_id
          WHERE o.is_active AND o.has_published_spectrum) x),
        'nirspec', 'seed',
        '__ADMIN__', now(), 'Seed fixture: the seeded NIRSpec catalog frozen as a published release.';
@@ -1839,17 +1817,17 @@ _REDSHIFT_AUTO_SPECTRUM_SQL = """\
 -- objects.redshift_auto_spectrum_id is set by compute_object_redshift_auto on
 -- the live site; the sampled rows carry only redshift_auto, so name the
 -- member spectrum that carries that value (no seeded redshift changes)
-UPDATE public.objects o SET redshift_auto_spectrum_id = x.id
-FROM (SELECT DISTINCT ON (t.object_id) t.object_id, s.id
+UPDATE public.objects o SET redshift_auto_spectrum_id = x.spectrum_id
+FROM (SELECT DISTINCT ON (t.object_id) t.object_id, s.spectrum_id
       FROM public.targets t
-      JOIN public.spectra s ON s.target_id = t.target_id
-      JOIN public.objects ob ON ob.id = t.object_id
+      JOIN public.spectra s ON s.target_name = t.target_name
+      JOIN public.objects ob ON ob.object_id = t.object_id
       WHERE s.redshift_auto = ob.redshift_auto
       ORDER BY t.object_id,
                CASE s.grating WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2 WHEN 'G235M' THEN 3
                               WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5 WHEN 'G140H' THEN 6 ELSE 7 END,
-               s.exposure_time DESC NULLS LAST, s.id) x
-WHERE o.id = x.object_id;
+               s.exposure_time DESC NULLS LAST, s.spectrum_id) x
+WHERE o.object_id = x.object_id;
 """
 
 
@@ -1881,7 +1859,7 @@ def generate_dr_fixture_sql() -> str:
     return '\n'.join(lines)
 
 
-def generate_sequence_resets(objects: list[dict], spectra: list[dict],
+def generate_sequence_resets(targets: list[dict], spectra: list[dict],
                              comments: list[dict], flag_entries: list[dict],
                              cross_matched_objects: list[dict],
                              deployments: list[dict], nircam: dict | None,
@@ -1902,8 +1880,8 @@ def generate_sequence_resets(objects: list[dict], spectra: list[dict],
     lines.append('')
 
     # Targets
-    max_obj_id = max((o['id'] for o in objects), default=0)
-    lines.append(f"SELECT setval('public.targets_id_seq', {max_obj_id + 1}, false);")
+    max_target_id = max((t['target_id'] for t in targets), default=0)
+    lines.append(f"SELECT setval('public.targets_id_seq', {max_target_id + 1}, false);")
 
     # Objects (cross-matched)
     max_objects_id = max((o['_db_id'] for o in cross_matched_objects), default=0)
@@ -1911,7 +1889,7 @@ def generate_sequence_resets(objects: list[dict], spectra: list[dict],
         lines.append(f"SELECT setval('public.objects_id_seq', {max_objects_id + 1}, false);")
 
     # Spectra
-    max_spec_id = max((s['id'] for s in spectra), default=0)
+    max_spec_id = max((s['spectrum_id'] for s in spectra), default=0)
     lines.append(f"SELECT setval('public.spectra_id_seq', {max_spec_id + 1}, false);")
 
     # Comments
@@ -1929,10 +1907,10 @@ def generate_sequence_resets(objects: list[dict], spectra: list[dict],
     if max_dep_id > 0:
         lines.append(f"SELECT setval('public.deployments_id_seq', {max_dep_id + 1}, false);")
     nircam_rows = (nircam['images'] + ([nircam['draft_image']] if nircam['draft_image'] else [])) if nircam else []
-    max_img_id = max((i['id'] for i in nircam_rows), default=0)
+    max_img_id = max((i['mosaic_id'] for i in nircam_rows), default=0)
     if max_img_id > 0:
         lines.append(f"SELECT setval('public.mosaics_id_seq', {max_img_id + 1}, false);")
-    max_phot_id = max((p['id'] for p in photometry), default=0)
+    max_phot_id = max((p['match_id'] for p in photometry), default=0)
     if max_phot_id > 0:
         lines.append(f"SELECT setval('public.catalog_matches_id_seq', {max_phot_id + 1}, false);")
 
@@ -1993,11 +1971,11 @@ def generate_sample_seed(args, project_root: Path, supabase_dir: Path, output_pa
 
     # Select representative targets
     print(f"\nSelecting up to {args.objects_per_program} targets per program...")
-    program_slugs = [p['slug'] for p in programs]
+    program_slugs = [p['program_slug'] for p in programs]
     targets = select_targets(supabase, args.objects_per_program, program_slugs)
     if args.line_fit_targets > 0:
         targets += select_line_fit_targets(
-            supabase, program_slugs, {t['target_id'] for t in targets},
+            supabase, program_slugs, {t['target_name'] for t in targets},
             max_total=args.line_fit_targets,
         )
     guard.rows(targets, 'program_slug', 'target')
@@ -2008,37 +1986,36 @@ def generate_sample_seed(args, project_root: Path, supabase_dir: Path, output_pa
         sys.exit(1)
 
     # Build maps
-    target_ids = [t['target_id'] for t in targets]
-    target_int_ids = [t['id'] for t in targets]
-    target_id_map = {t['id']: t['id'] for t in targets}  # identity map (keep original IDs)
-    target_names = {t['id']: t['target_id'] for t in targets}
+    target_name_list = [t['target_name'] for t in targets]
+    target_int_ids = [t['target_id'] for t in targets]
+    target_id_map = {t['target_id']: t['target_id'] for t in targets}  # identity map (keep original IDs)
+    target_names = {t['target_id']: t['target_name'] for t in targets}
 
     # Fetch observations for selected targets
     obs_names = sorted(set(t['observation'] for t in targets if t.get('observation')))
     print(f"Fetching observations for {len(obs_names)} observation names...")
-    observations = sorted(fetch_observations(supabase, obs_names), key=lambda o: o['name'])
+    observations = sorted(fetch_observations(supabase, obs_names), key=lambda o: o['observation'])
     guard.rows(observations, 'program_slug', 'observation')
-    obs_set = {o['name'] for o in observations}
+    obs_set = {o['observation'] for o in observations}
     missing_obs = set(obs_names) - obs_set
     if missing_obs:
         raise SystemExit(f"Targets reference observations missing from the registry: {sorted(missing_obs)}")
     print(f"  Found {len(observations)} observations")
 
     print("Fetching spectra (published only)...")
-    spectra = sorted(fetch_spectra(supabase, target_ids), key=lambda s: s['id'])
+    spectra = sorted(fetch_spectra(supabase, target_name_list), key=lambda s: s['spectrum_id'])
     guard.rows(spectra, 'program_slug', 'spectrum')
     print(f"  Found {len(spectra)} spectra")
     # A stale has_published_spectrum flag could admit a target with no published
     # spectrum; such a target would seed an empty object, so drop it here.
-    with_spectra = {s['target_id'] for s in spectra}
-    orphans = [t['target_id'] for t in targets if t['target_id'] not in with_spectra]
+    with_spectra = {s['target_name'] for s in spectra}
+    orphans = [t['target_name'] for t in targets if t['target_name'] not in with_spectra]
     if orphans:
         print(f"  Dropping {len(orphans)} target(s) with no published spectrum: {orphans[:5]}")
-        targets = [t for t in targets if t['target_id'] in with_spectra]
-        target_ids = [t['target_id'] for t in targets]
-        target_int_ids = [t['id'] for t in targets]
-        target_id_map = {t['id']: t['id'] for t in targets}
-        target_names = {t['id']: t['target_id'] for t in targets}
+        targets = [t for t in targets if t['target_name'] in with_spectra]
+        target_int_ids = [t['target_id'] for t in targets]
+        target_id_map = {t['target_id']: t['target_id'] for t in targets}
+        target_names = {t['target_id']: t['target_name'] for t in targets}
 
     print("Fetching comments...")
     comments = fetch_comments(supabase, target_int_ids)
@@ -2049,7 +2026,7 @@ def generate_sample_seed(args, project_root: Path, supabase_dir: Path, output_pa
     print(f"  Found {len(flag_entries)} audit entries")
 
     print("Fetching emission-line fits...")
-    line_fits = fetch_line_fits(supabase, [s['id'] for s in spectra])
+    line_fits = fetch_line_fits(supabase, [s['spectrum_id'] for s in spectra])
     lines_rows = fetch_lines(supabase, [f['spectrum_id'] for f in line_fits])
     print(f"  Found {len(line_fits)} line fits, {len(lines_rows)} line rows")
 
@@ -2083,35 +2060,35 @@ def generate_sample_seed(args, project_root: Path, supabase_dir: Path, output_pa
     print(f"  {len(cross_matched_objects)} objects "
           f"({len(cross_matched_objects) - n_multi} singletons, {n_multi} multi-target)")
 
-    # Mirror Phase D.1 in-process so seed data matches post-migration shape
-    backfill_spectra_from_targets(spectra, targets)
-    lift_inspection_state_to_objects(cross_matched_objects, targets, spectra)
-    n_inspected = sum(1 for o in cross_matched_objects if o.get('redshift_quality', 0) > 0)
-    print(f"  {n_inspected} objects carry lifted inspection state")
-
-    # Photometry: production object ids -> seed object ids
+    # Production object ids -> seed object ids
     prod_to_seed_object = {}
     for t in targets:
-        if t.get('object_id') is not None and t['id'] in target_to_object_db_id:
-            prod_to_seed_object[t['object_id']] = target_to_object_db_id[t['id']]
+        if t.get('object_id') is not None and t['target_id'] in target_to_object_db_id:
+            prod_to_seed_object[t['object_id']] = target_to_object_db_id[t['target_id']]
+
+    # Inspection state from the members' production objects
+    prod_objects = fetch_objects(supabase, sorted(prod_to_seed_object))
+    copy_inspection_state_to_objects(cross_matched_objects, targets, spectra, prod_objects)
+    n_inspected = sum(1 for o in cross_matched_objects if o.get('redshift_quality', 0) > 0)
+    print(f"  {n_inspected} objects carry production inspection state")
+
     print("Fetching photometry cross-matches...")
     photometry = fetch_photometry(supabase, sorted(prod_to_seed_object))
-    photometry_rows = fetch_photometry_rows(supabase, [m['id'] for m in photometry])
+    photometry_rows = fetch_photometry_rows(supabase, [m['match_id'] for m in photometry])
     print(f"  Found {len(photometry)} cross-matches, {len(photometry_rows)} band rows")
 
     # Lifecycle fixtures: one draft + one revoked spectrum with their deployments
     picks = pick_lifecycle_victims(targets, spectra, objects_by_db_id, target_to_object_db_id)
     apply_lifecycle_victims(picks, spectra, targets)
     for status, t, s, o in picks:
-        print(f"  Lifecycle fixture: spectrum {s['id']} ({s['spectrum_id']}) -> {status}; "
-              f"target {t['id']} / object {o['_db_id']} unpublished")
+        print(f"  Lifecycle fixture: spectrum {s['spectrum_id']} ({s['spectrum_name']}) -> {status}; "
+              f"target {t['target_id']} / object {o['_db_id']} unpublished")
     deployments, lifecycle_ids, real_dep_ids = build_deployments(obs_deployments, nircam, picks, observations)
     share_scopes = pick_share_link_scopes(targets)
 
     # Production identities -> synthetic users
     identity = IdentityMap()
-    identity.note_rows(targets, 'last_inspected_by')
-    identity.note_rows(cross_matched_objects, 'last_inspected_by')
+    identity.note_rows(cross_matched_objects, 'last_inspected_by_uuid')
     identity.note_rows(comments, 'user_id')
     identity.note_rows(flag_entries, 'user_id')
     identity.note_rows(deployments, 'deployed_by')
@@ -2168,7 +2145,7 @@ SET search_path TO public, auth, extensions;
     sql_parts.append(generate_flag_definitions_sql())
     sql_parts.append(generate_user_profiles_sql())
     sql_parts.append(generate_objects_table_sql(cross_matched_objects, identity))
-    sql_parts.append(generate_objects_sql(targets, target_to_object_db_id, identity))
+    sql_parts.append(generate_targets_sql(targets, target_to_object_db_id))
     sql_parts.append(generate_spectra_sql(spectra))
     sql_parts.append(generate_deployments_sql(deployments, observations, obs_deployments, fields,
                                               real_dep_ids, identity, guard))

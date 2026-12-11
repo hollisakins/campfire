@@ -202,7 +202,7 @@ def main(argv: list[str]) -> int:
     for table, row in inserts:
         if table != 'programs':
             continue
-        slug = sql_string(row.get('slug', ''))
+        slug = sql_string(row.get('program_slug', ''))
         if row.get('is_public', '').strip().upper() != 'TRUE':
             problems.append(f"program {slug!r} inserted with is_public = {row.get('is_public')!r}")
         elif slug:

@@ -20,7 +20,7 @@ spec.loader.exec_module(check_seed_privacy)
 ADMIN = '11111111-1111-1111-1111-111111111111'
 
 PUBLIC_PROGRAM = """
-INSERT INTO public.programs (slug, name, is_public)
+INSERT INTO public.programs (program_slug, program_name, is_public)
 VALUES ('public-program', 'A public program', TRUE);
 """
 
@@ -38,7 +38,7 @@ INSERT INTO public.access_codes (code, grants_all_programs, program_slugs, is_ac
 VALUES ('CODE', FALSE, ARRAY['public-program'], TRUE, '{ADMIN}');
 INSERT INTO public.pending_invites (email, program_slugs, invited_by)
 VALUES ('someone@campfire.dev', '{{public-program}}', '{ADMIN}');
-INSERT INTO public.objects (id, object_id, programs)
+INSERT INTO public.objects (object_id, object_name, programs)
 VALUES (1, 'OBJ-1', ARRAY['public-program']);
 """)
     assert rc == 0, out
@@ -66,9 +66,9 @@ def test_private_slug_in_program_slugs_fails(tmp_path, capsys, table, columns, v
 
 def test_private_slug_in_programs_array_and_scalar_fail(tmp_path, capsys):
     rc, out = run(tmp_path, capsys, """
-INSERT INTO public.objects (id, object_id, programs)
+INSERT INTO public.objects (object_id, object_name, programs)
 VALUES (1, 'OBJ-1', ARRAY['private-program']);
-INSERT INTO public.targets (id, target_id, program_slug)
+INSERT INTO public.targets (target_id, target_name, program_slug)
 VALUES (1, 'T-1', 'private-program');
 """)
     assert rc == 1, out
@@ -78,7 +78,7 @@ VALUES (1, 'T-1', 'private-program');
 
 def test_non_public_program_row_fails(tmp_path, capsys):
     rc, out = run(tmp_path, capsys, """
-INSERT INTO public.programs (slug, name, is_public)
+INSERT INTO public.programs (program_slug, program_name, is_public)
 VALUES ('private-program', 'A private program', FALSE);
 """)
     assert rc == 1, out
