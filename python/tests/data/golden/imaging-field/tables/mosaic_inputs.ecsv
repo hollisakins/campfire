@@ -1,0 +1,39 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"instrument","datatype":"string","description":"Instrument of the mosaic (mosaics.instrument)."}
+# - {"name":"field","datatype":"string","description":"Field of the mosaic (mosaics.field)."}
+# - {"name":"tile","datatype":"string","description":"Tile of the mosaic (mosaics.tile)."}
+# - {"name":"filter","datatype":"string","description":"Filter of the mosaic (mosaics.filter)."}
+# - {"name":"pixel_scale","datatype":"string","description":"Pixel scale of the mosaic (mosaics.pixel_scale)."}
+# - {"name":"epoch","datatype":"string","description":"Epoch of the mosaic (mosaics.epoch). Empty for the mosaic of all epochs."}
+# - {"name":"exposure","datatype":"string","description":"File name of the calibrated exposure that was drizzled into the mosaic."}
+# - {"name":"visit","datatype":"string","description":"Visit of the exposure (for JWST, the first part of its name: program, observation, visit). Empty when the telescope has no such unit."}
+# - {"name":"detector","datatype":"string","description":"Detector of the exposure."}
+# - {"name":"date_obs","datatype":"string","description":"Date of the exposure (UTC), from its header."}
+# - {"name":"program_id","datatype":"string","description":"Program of the exposure as its archive numbers it (a JWST or HST program ID), from its header."}
+# - {"name":"calibration_software_version","datatype":"string","description":"Version of the observatory's calibration software the exposure was processed with."}
+# - {"name":"calibration_context","datatype":"string","description":"Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none."}
+# - {"name":"mosaic_pipeline_version","datatype":"string","description":"CAMPFIRE pipeline version that built the mosaic."}
+# - {"name":"manifest_path","datatype":"string","description":"Path of the mosaic's manifest file, which holds the full record (files.path)."}
+# meta: {"release":"a2744-v0.1","table":"mosaic_inputs","data_model":"imaging-field/1"}
+# schema: astropy-2.0
+instrument,field,tile,filter,pixel_scale,epoch,exposure,visit,detector,date_obs,program_id,calibration_software_version,calibration_context,mosaic_pipeline_version,manifest_path
+miri,a2744,full,f770w,60mas,,jw02561003001_02101_00001_mirimage_crf.fits,jw02561003001,mirimage,2022-11-03,02561,1.14.0,jwst_1210.pmap,2.3.0,miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json
+miri,a2744,full,f770w,60mas,,jw02561003001_02101_00002_mirimage_crf.fits,jw02561003001,mirimage,2022-11-03,02561,1.14.0,jwst_1210.pmap,2.3.0,miri/a2744/f770w/mosaic_miri_f770w_a2744_60mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json
+nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json
+nircam,a2744,full,f200w,30mas,2022nov,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f200w/mosaic_nircam_f200w_a2744_30mas_full_2022nov_manifest.json
+nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00001_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00002_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f277w,30mas,,jw02561001001_02101_00003_nrcalong_crf.fits,jw02561001001,nrcalong,2022-11-01,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00001_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00002_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json
+nircam,a2744,full,f277w,30mas,,jw02561002001_02101_00003_nrcalong_crf.fits,jw02561002001,nrcalong,2022-11-02,02561,1.14.0,jwst_1210.pmap,2.3.0,nircam/a2744/f277w/mosaic_nircam_f277w_a2744_30mas_full_manifest.json

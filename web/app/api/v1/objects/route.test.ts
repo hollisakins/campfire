@@ -11,7 +11,7 @@ const USER = 'user-uuid';
 vi.mock('@/lib/api-auth', () => ({
   authenticateApiRequest: async () => ({ userId: USER, method: 'api_key', access: { isAdmin: false, isLinkAccount: false, accessibleSlugs: ['pub'] } }),
 }));
-vi.mock('@/lib/server/bearer-release', () => ({ assertBearerReleaseAccess: async () => ({ tag: null }) }));
+vi.mock('@/lib/server/bearer-release', () => ({ rejectReleaseParam: () => null }));
 vi.mock('@/lib/api-helpers', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api-helpers')>('@/lib/api-helpers');
   return {

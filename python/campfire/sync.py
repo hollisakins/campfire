@@ -17,8 +17,9 @@ import requests
 from tqdm import tqdm
 
 from .api.session import create_download_session
+from .catalog_model import check_catalog_model
 from .db.store import DOWNLOADABLE_PRODUCT_TYPES, FINAL_PRODUCT_TYPES
-from .exceptions import CampfireError, DownloadError
+from .exceptions import CampfireError, ClientTooOld, DownloadError
 
 
 # Single hashing implementation lives in the shared storage core; re-exported
@@ -164,6 +165,27 @@ def _sync_tags(api, store, show_progress):
         return store.upsert_tags(tags_data)
     except requests.RequestException:
         return 0
+
+
+def _parse_ts(ts: str) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _next_storage_cursor(previous: Optional[str], rows) -> Optional[str]:
+    """The storage walk's cursor after applying ``rows``: the newest server
+    ``updated_at`` among them, never behind the cursor the walk started from.
+    Only rows this walk fetched count (see ``LocalStore.get_storage_sync_cursor``)."""
+    latest, latest_dt = previous, _parse_ts(previous) if previous else None
+    for r in rows:
+        ts = r.get("updated_at")
+        dt = _parse_ts(ts) if ts else None
+        if dt is not None and (latest_dt is None or dt > latest_dt):
+            latest, latest_dt = ts, dt
+    return latest
 
 
 def _apply_storage(store, fetched, updated_since, sync_ts):
@@ -425,11 +447,45 @@ def _purge_after_bootstrap(store, purge_ts: str) -> dict:
     return purged
 
 
+#: ``sync_metadata``'s default for ``server_version``: fetch it.
+_FETCH_VERSION = object()
+
+#: ``_meta`` keys holding the catalog model the server served at the last sync.
+CATALOG_MODEL_META = ("catalog_model_major", "catalog_model_minor")
+
+
+def fetch_server_version(api) -> Optional[dict]:
+    """The server's ``/version`` answer, or None when it cannot be read.
+
+    A sync never stops because this check failed (an older server, a network
+    hiccup): only a 426 (:class:`ClientTooOld`) raises, since every later
+    request would be refused the same way.
+    """
+    try:
+        data = api.get_version()
+    except ClientTooOld:
+        raise
+    except Exception:  # noqa: BLE001 - the check is advisory
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _record_catalog_model(store, model) -> None:
+    """Note the server's catalog model in ``_meta`` after a completed sync."""
+    if not isinstance(model, dict):
+        return
+    for key, field in zip(CATALOG_MODEL_META, ("major", "minor")):
+        value = model.get(field)
+        if isinstance(value, int) and not isinstance(value, bool):
+            store.set_meta(key, str(value))
+
+
 def sync_metadata(
     api, store, meta_dir: Path,
     show_progress: bool = False,
     full: bool = False,
     use_snapshot: bool = True,
+    server_version=_FETCH_VERSION,
 ) -> dict:
     """Sync the objects + spectra catalog from the server.
 
@@ -439,6 +495,13 @@ def sync_metadata(
     only fetches records modified since the last sync (incremental), using
     the server-side ``updated_at`` timestamp.
 
+    Before anything else it compares the server's catalog model
+    (``catalog_model`` in ``/version``) with the one this client is written
+    for and raises :class:`~campfire.catalog_model.CatalogModelMismatch`
+    without touching the store when the majors differ. ``server_version`` is
+    an answer the caller already fetched (``fetch_server_version``; None when
+    it could not be read), so the run asks only once.
+
     Returns
     -------
     dict
@@ -446,6 +509,11 @@ def sync_metadata(
         line_fits, tags, stale_count, stale_files, incremental.
     """
     from .db.export import export_catalogs
+
+    if server_version is _FETCH_VERSION:
+        server_version = fetch_server_version(api)
+    catalog_model = (server_version or {}).get("catalog_model")
+    check_catalog_model(catalog_model)
 
     use_bars = show_progress and sys.stderr.isatty()
 
@@ -467,10 +535,11 @@ def sync_metadata(
     cursors = {
         "objects": None if full else store.get_max_objects_updated_at(),
         "spectra": None if full else store.get_max_spectra_updated_at(),
-        # Finals only: the on-demand intermediate rows carry their own
-        # timestamps and must not advance the catalog walk's cursor.
-        "storage": None if full else store.get_max_storage_updated_at(
-            product_types=list(MIRRORED_PRODUCT_TYPES)),
+        # The walk's own recorded cursor, not the mirror's newest row: deploys
+        # and on-demand intermediate pulls also write the mirror, and their
+        # timestamps would skip rows other reducers registered meanwhile. An
+        # index with no recorded cursor walks storage in full once.
+        "storage": None if full else store.get_storage_sync_cursor(),
         "photometry": None if full else store.get_max_photometry_updated_at(),
         "line_fits": None if full else store.get_max_line_fits_updated_at(),
     }
@@ -535,7 +604,8 @@ def sync_metadata(
             if show_progress:
                 print("  Catalog snapshot too old to verify; fetching live.", file=sys.stderr)
             return sync_metadata(api, store, meta_dir, show_progress=show_progress,
-                                 full=True, use_snapshot=False)
+                                 full=True, use_snapshot=False,
+                                 server_version=server_version)
         obj_purged += store.delete_objects_by_ids(deleted.get("objects") or [])
         n = store.delete_spectra_by_ids(deleted.get("spectra") or [])
         if n:
@@ -566,6 +636,8 @@ def sync_metadata(
         store.set_meta("snapshot_started_at", pending["started_at"])
     # Every walk that got here completed: nothing left to recover.
     _set_bootstrap_state(store, None)
+    store.set_storage_sync_cursor(
+        _next_storage_cursor(cursors["storage"], fetched["storage"][0]))
     store.set_meta(_MIRRORED_META, json.dumps(sorted(MIRRORED_PRODUCT_TYPES)))
 
     # 3. Sync tag metadata (single request), then export CSVs.
@@ -577,6 +649,8 @@ def sync_metadata(
     stale = store.get_stale_objects()
 
     obs_set = set(store.get_synced_observations())
+
+    _record_catalog_model(store, catalog_model)
 
     result = {
         "observations": len(obs_set),

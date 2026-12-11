@@ -10,7 +10,7 @@ import math
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from campfire.modality import client_product_types
 
@@ -36,14 +36,20 @@ SCHEMA_VERSION = 13  # 13: spectra.filter (#683); 12: line_fits / catalog_matche
 #
 # Both are read from the product vocabulary (campfire.modality), so an
 # instrument added there is mirrored and fetchable with no edit here: today
-# ("nirspec_spec", "nircam_mosaic") and ("nirspec_spectrum_exposure",
-# "nircam_exposure", "nircam_expmap"). The mosaics of every imaging instrument
-# are finals. When a kind joins the finals, an existing local index walks it
-# once in full on its next sync (sync._newly_mirrored_types); the server's
-# snapshot builder keeps the same list (web/app/api/cron/sync-snapshot/route.ts).
+# ("nirspec_spec", "nircam_mosaic", "miri_mosaic") are the finals. The mosaics
+# of every imaging instrument are finals; what a mosaic was built from (its
+# manifest, the alignment catalog) is pulled with it but is an intermediate,
+# so the catalog sync never mirrors it. When a kind joins the finals, an
+# existing local index walks it once in full on its next sync
+# (sync._newly_mirrored_types); the server's snapshot builder keeps the same
+# list (web/app/api/cron/sync-snapshot/route.ts).
 FINAL_PRODUCT_TYPES = client_product_types(final=True)
 INTERMEDIATE_PRODUCT_TYPES = client_product_types(final=False)
 DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
+
+#: ``_meta`` key holding the catalog sync's storage-walk cursor
+#: (:meth:`LocalStore.get_storage_sync_cursor`).
+STORAGE_SYNC_CURSOR_META = "storage_sync_cursor"
 
 
 # Columns exposed on `objects` from `/sync/objects`.
@@ -1319,29 +1325,24 @@ class LocalStore:
         """Flush pending writes (for callers batching mark_object_* calls)."""
         self._conn.commit()
 
-    def get_max_storage_updated_at(
-        self, product_types: Optional[List[str]] = None,
-    ) -> Optional[str]:
-        """The incremental cursor for a storage walk: the newest ``updated_at``
-        among the mirror rows of ``product_types`` (all rows when None).
+    def get_storage_sync_cursor(self) -> Optional[str]:
+        """The incremental cursor for the catalog sync's storage walk: the
+        newest server ``updated_at`` that walk has seen (None until one has
+        completed, which makes the next walk a full one).
 
-        The catalog sync walks finals only, so its cursor must be computed over
-        finals only: the intermediates a `pull ... --products exposures` indexes on demand
-        carry their own (often newer) timestamps, and a cursor taken over the
-        whole mirror would skip a final update that landed between the last
-        catalog sync and that pull.
+        Kept in ``_meta`` rather than taken as ``MAX(updated_at)`` over the
+        mirror because the mirror has other writers: ``campfire deploy`` /
+        ``push`` record the rows they register (with fresh server timestamps),
+        and ``pull ... --products exposures`` indexes intermediates on demand. A cursor
+        read off the mirror jumped past every row another reducer registered
+        between this machine's last sync and its next deploy, and no later
+        incremental walk ever returned them.
         """
-        if product_types:
-            ph = ",".join("?" * len(product_types))
-            row = self._conn.execute(
-                f"SELECT MAX(updated_at) FROM storage_objects WHERE product_type IN ({ph})",
-                list(product_types),
-            ).fetchone()
-        else:
-            row = self._conn.execute(
-                "SELECT MAX(updated_at) FROM storage_objects"
-            ).fetchone()
-        return row[0] if row and row[0] else None
+        return self.get_meta(STORAGE_SYNC_CURSOR_META) or None
+
+    def set_storage_sync_cursor(self, updated_at: Optional[str]) -> None:
+        """Record the storage walk's cursor (see :meth:`get_storage_sync_cursor`)."""
+        self.set_meta(STORAGE_SYNC_CURSOR_META, updated_at or "")
 
     def purge_stale_storage_objects(
         self,
@@ -1597,14 +1598,16 @@ class LocalStore:
         ).fetchall()
 
         tile_set = set(tiles) if tiles else None
-        from ..modality import mosaic_tile, mosaic_types
-        tiled = set(mosaic_types())
+        from ..modality import tile_keeps
         result: Dict[str, List[dict]] = {}
         for row in rows:
             d = dict(row)
-            if tile_set is not None and d["product_type"] in tiled:
-                if mosaic_tile(d.get("field") or "", d["storage_key"].rsplit("/", 1)[-1]) not in tile_set:
-                    continue
+            # a mosaic's manifest carries the mosaic's name, so the same tile;
+            # a field's alignment catalog names none and is always kept
+            if tile_set is not None and not tile_keeps(
+                    d["product_type"], d.get("field") or "",
+                    d["storage_key"].rsplit("/", 1)[-1], tile_set):
+                continue
             d["status"] = "new" if d["local_file_hash"] is None else "updated"
             # NIRSpec rows key on observation; field-scoped NIRCam rows
             # (observation NULL) key on field.
@@ -2030,6 +2033,39 @@ class LocalStore:
             "SELECT * FROM object_lists ORDER BY is_system DESC, name"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def apply_tag_edit(self, slug: str, action: str, object_ids: Iterable[str],
+                       n_changed: int = 0) -> None:
+        """Mirror a tag edit the server just accepted (``cf.tag_objects`` /
+        ``cf.untag_objects``), so a local query by tag sees it before the next
+        sync. *object_ids* are the ids the server found (changed or not);
+        *n_changed* moves the tag's ``member_count``. Only objects in the
+        mirror get a row. The next sync rewrites these objects' memberships
+        from the server either way (the edit bumps their ``updated_at``).
+        """
+        ids = list(object_ids)
+        if action == "add":
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO object_list_memberships (object_id, list_slug) "
+                "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM objects WHERE object_id = ?)",
+                [(oid, slug, oid) for oid in ids],
+            )
+            delta = n_changed
+        elif action == "remove":
+            self._conn.executemany(
+                "DELETE FROM object_list_memberships WHERE object_id = ? AND list_slug = ?",
+                [(oid, slug) for oid in ids],
+            )
+            delta = -n_changed
+        else:
+            raise ValueError(f"unknown tag action {action!r}")
+        if delta:
+            self._conn.execute(
+                "UPDATE object_lists SET member_count = MAX(0, COALESCE(member_count, 0) + ?) "
+                "WHERE slug = ?",
+                (delta, slug),
+            )
+        self._conn.commit()
 
     # -------------------------------------------------------------------------
     # Photometry

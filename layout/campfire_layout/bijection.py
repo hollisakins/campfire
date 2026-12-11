@@ -41,6 +41,8 @@ class ParsedKey:
     root: str = ROOT_LIVE
     #: The archive content hash (64 hex) or the DR tag; None for live.
     root_id: Optional[str] = None
+    #: The pool of an archive key (``'archive'`` or ``'public'``); None otherwise.
+    pool: Optional[str] = None
 
     @property
     def is_live(self) -> bool:
@@ -79,6 +81,12 @@ def _dispatch(fname: str, table, fallback: Optional[str] = None) -> Optional[str
         if fname.endswith(suffix):
             return ptype
     return fallback
+
+
+# Filename marks of the two imaging products dispatched by hand, the same for
+# every imaging instrument (see products.py).
+MOSAIC_MANIFEST_SUFFIX = "_manifest.json"
+ALIGN_CATALOG_PREFIX = "astrom_cat_"
 
 
 def _plain_filename(product_type: str, fname: str) -> str:
@@ -154,12 +162,18 @@ def parse_relpath(relpath: str) -> ParsedKey:
             return ParsedKey("nircam_rgb", Scope(field=field), seg[3])
         if len(seg) == 4 and seg[3].endswith("_layout.png"):
             return ParsedKey("nircam_layout", Scope(field=field), seg[3])
+        if len(seg) == 4 and seg[3].startswith(ALIGN_CATALOG_PREFIX):
+            return ParsedKey("nircam_align_catalog", Scope(field=field), seg[3])
         if len(seg) == 5:
             filt, fname = seg[3], seg[4]
             scope = Scope(field=field, filt=filt)
             ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
             if ptype:
                 return ParsedKey(ptype, scope, fname)
+            # Before the plain prefix: the manifest is its own product. The
+            # prefix is part of the test (outlier_*_manifest.json is not one).
+            if fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
+                return ParsedKey("nircam_mosaic_manifest", scope, fname)
             if fname.startswith("mosaic"):
                 return ParsedKey("nircam_mosaic", scope, _plain_filename("nircam_mosaic", fname))
             if fname.startswith("expmap"):
@@ -170,17 +184,46 @@ def parse_relpath(relpath: str) -> ParsedKey:
             if fname.endswith(".fits"):
                 return ParsedKey("nircam_exposure", scope, fname)
 
-    if tree == "products" and len(seg) == 5 and seg[1] == "miri":
-        # the NIRCam filter-directory dispatch, under the MIRI product names
+    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+            and seg[3].endswith("_layout.png")):
+        return ParsedKey("miri_layout", Scope(field=seg[2]), seg[3])
+    if (tree == "products" and len(seg) == 4 and seg[1] == "miri"
+            and seg[3].startswith(ALIGN_CATALOG_PREFIX)):
+        return ParsedKey("miri_align_catalog", Scope(field=seg[2]), seg[3])
+
+    if (tree == "products" and len(seg) == 6 and seg[1] == "romanwfi"
+            and seg[2] == "exposures"):
+        # the shared exposure tree, keyed like raw/ (products.py)
+        fname = seg[5]
+        scope = Scope(pid=seg[3], filt=seg[4])
+        for suffix, ptype in (("_preview.png", "romanwfi_exposure_preview"),
+                              ("_full.png", "romanwfi_exposure_full"),
+                              ("_cat.fits", "romanwfi_exposure_sources"),
+                              (".fits", "romanwfi_exposure")):
+            if fname.endswith(suffix):
+                return ParsedKey(ptype, scope, fname)
+
+    if (tree == "products" and len(seg) == 5 and seg[1] in ("miri", "romanwfi")
+            and not (seg[1] == "romanwfi" and seg[2] == "exposures")):
+        # the NIRCam filter-directory dispatch, under the instrument's product
+        # names; a Roman field's directory holds no exposures (they are shared)
+        inst = seg[1]
         fname = seg[4]
         scope = Scope(field=seg[2], filt=seg[3])
         ptype = _dispatch(fname, _NIRCAM_FILTER_SUFFIXES)
-        if ptype:
-            return ParsedKey("miri_" + ptype.removeprefix("nircam_"), scope, fname)
+        if ptype and not (inst == "romanwfi" and "_exposure" in ptype):
+            return ParsedKey(f"{inst}_" + ptype.removeprefix("nircam_"), scope, fname)
+        if inst == "miri" and fname.startswith("mosaic") and fname.endswith(MOSAIC_MANIFEST_SUFFIX):
+            return ParsedKey("miri_mosaic_manifest", scope, fname)
         if fname.startswith("mosaic"):
-            return ParsedKey("miri_mosaic", scope, _plain_filename("miri_mosaic", fname))
-        if fname.endswith(".fits"):
-            return ParsedKey("miri_exposure", scope, fname)
+            return ParsedKey(f"{inst}_mosaic", scope,
+                             _plain_filename(f"{inst}_mosaic", fname))
+        if inst == "miri" and fname.startswith("expmap"):
+            return ParsedKey(
+                "miri_expmap_plot" if fname.endswith(".png") else "miri_expmap",
+                scope, fname)
+        if inst == "miri" and fname.endswith(".fits"):
+            return ParsedKey(f"{inst}_exposure", scope, fname)
 
     if tree == "reference" and len(seg) >= 4 and seg[1] == "nirspec":
         obs = seg[2]
@@ -216,6 +259,10 @@ def parse_relpath(relpath: str) -> ParsedKey:
         if seg[3] == "superbg":
             return ParsedKey("miri_superbg", Scope(field=seg[2]), seg[-1])
 
+    if tree == "reference" and len(seg) >= 5 and seg[1] == "romanwfi":
+        if seg[3] == "masks":
+            return ParsedKey("romanwfi_mask", Scope(field=seg[2]), seg[-1])
+
     if tree == "tiles" and len(seg) == 6 and seg[5].endswith(".png"):
         return ParsedKey(
             "tile",
@@ -230,6 +277,8 @@ def parse_relpath(relpath: str) -> ParsedKey:
         return ParsedKey("raw_nircam", Scope(pid=seg[2], filt=seg[3]), seg[-1])
     if tree == "raw" and len(seg) >= 5 and seg[1] == "miri":
         return ParsedKey("raw_miri", Scope(pid=seg[2], filt=seg[3]), seg[-1])
+    if tree == "raw" and len(seg) >= 5 and seg[1] == "romanwfi":
+        return ParsedKey("raw_romanwfi", Scope(pid=seg[2], filt=seg[3]), seg[-1])
 
     raise LayoutError(f"unrecognized relpath '{relpath}'")
 
@@ -248,17 +297,17 @@ def parse_key(key: str, *, bucket: Optional[str] = None) -> ParsedKey:
     # Content-addressed archive: archive/<sha256 hex>/<relpath>. The relpath is
     # the product's live relpath, so parsing is delegated; the root is kept on
     # the result and every rebuild goes through key_for_parsed.
-    if key.startswith(_keys.ARCHIVE_ROOT + "/"):
+    if _keys.archive_pool(key) is not None:
         seg = key.split("/")
         if len(seg) < 3 or not _keys._SHA256_HEX.match(seg[1]):
-            raise LayoutError(f"unrecognized storage key '{key}' (archive/<sha256>/<relpath> expected)")
+            raise LayoutError(f"unrecognized storage key '{key}' ({seg[0]}/<sha256>/<relpath> expected)")
         inner = parse_relpath("/".join(seg[2:]))
         if inner.root != ROOT_LIVE:
             raise LayoutError(f"unrecognized storage key '{key}' (nested roots)")
         if not products.is_archivable(inner.product_type):
             raise LayoutError(f"unrecognized storage key '{key}' ('{inner.product_type}' is not archivable)")
         return ParsedKey(inner.product_type, inner.scope, inner.filename,
-                         root=ROOT_ARCHIVE, root_id=seg[1])
+                         root=ROOT_ARCHIVE, root_id=seg[1], pool=seg[0])
 
     # Canonical data-bucket key: 'data/' + relpath (mirrored products), or
     # 'data/' + legacy-form prefix (key-only products like photometry, which have
@@ -342,7 +391,8 @@ def key_for_parsed(pk: ParsedKey, *, scheme: KeyScheme = KeyScheme.CANONICAL) ->
     if pk.root == ROOT_ARCHIVE:
         if not pk.root_id:
             raise LayoutError("archive ParsedKey without a content hash cannot be rebuilt")
-        return _keys.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=pk.root_id)
+        return _keys.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=pk.root_id,
+                                 pool=pk.pool or _keys.ARCHIVE_ROOT)
     raise LayoutError(f"a '{pk.root}' path has no storage key")
 
 

@@ -5,13 +5,16 @@ import {
   type S3Client,
 } from '@aws-sdk/client-s3';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
+import { imagingProductTypes } from '@/lib/imaging-instruments';
 import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
 
 /**
  * Retain-on-supersede (data releases).
  *
  * The archive holds exactly the files that releases reference. Before a
- * redeploy overwrites a live NIRSpec final or sidecar whose current bytes a
+ * redeploy overwrites a live NIRSpec final or sidecar, or a file of an imaging
+ * field release (a mosaic or field product), whose current bytes a
  * release has frozen but not yet archived (`retain_required_hashes`), those
  * bytes are copied, server side, into the content-addressed archive
  * (`archive/<sha256>/<relpath>`) and an archive registry row is inserted. The
@@ -33,8 +36,17 @@ import { archiveKey, parseKey, toCanonicalKey } from '@/lib/layout';
  * planned against, since nothing depends on its old bytes.
  */
 
-/** Product types retained on redeploy (decision D-P2-1): the six NIRSpec
- * finals/sidecars. Mosaics are archived by the DR freeze only. */
+/** The products of an imaging field release, per instrument
+ * (`<instrument>_<product>`): the field members `dr_freeze_job` lists. */
+const FIELD_RELEASE_PRODUCTS = [
+  'mosaic', 'expmap', 'expmap_plot', 'layout', 'mosaic_thumbnail', 'mosaic_quicklook', 'mosaic_manifest', 'align_catalog',
+];
+
+/** Product types retained on redeploy: the six NIRSpec finals/sidecars
+ * (decision D-P2-1) and the files of an imaging field release, every
+ * instrument's. A field release is frozen, archived and published in one
+ * command; a deploy of the field in between must not destroy a frozen file.
+ * Mirrors `campfire/deploy/retain.py`. */
 export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'nirspec_spec',
   'spectrum_json',
@@ -42,6 +54,7 @@ export const RETAINED_PRODUCT_TYPES: ReadonlySet<string> = new Set([
   'zfit',
   'nirspec_lines',
   'nirspec_lines_json',
+  ...FIELD_RELEASE_PRODUCTS.flatMap((product) => imagingProductTypes(product)),
 ]);
 
 export interface RetainCandidate {
@@ -62,6 +75,8 @@ export interface LiveRow {
   product_type: string;
   instrument: string | null;
   observation: string | null;
+  field?: string | null;
+  filter?: string | null;
   spectrum_id: string | null;
   program_slug: string | null;
   deployment_id: number | null;
@@ -97,7 +112,7 @@ function isRetainableRow(row: LiveRow, c: RetainCandidate): boolean {
  */
 export async function planRetain(
   candidates: RetainCandidate[],
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
 ): Promise<RetainDecision[]> {
   const canonicalByKey = new Map<string, string | null>();
   for (const c of candidates) {
@@ -116,11 +131,15 @@ export async function planRetain(
       supabase
         .from('storage_objects')
         .select(
-          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, spectrum_id, program_slug, deployment_id, cfpipe_version, updated_at',
+          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, field, filter, spectrum_id, program_slug, deployment_id, cfpipe_version, updated_at',
         )
         .in('storage_key', chunk)
         .eq('status', 'active')
-        .eq('root', 'live'),
+        .eq('root', 'live')
+        // the data store only: a key is unique per backend, and a row of the
+        // same key on another backend must never stand in for the copy a
+        // release froze
+        .eq('backend', 'osn'),
     ),
   );
   for (const { data, error } of results) {
@@ -169,7 +188,7 @@ export type RetainOutcome =
 export interface RetainDeps {
   s3: S3Client;
   bucket: string;
-  supabase: SupabaseClient;
+  supabase: SupabaseClient<Database>;
   actorId?: string | null;
   now?: () => Date;
 }
@@ -231,6 +250,8 @@ export async function executeRetain(
     product_type: row.product_type,
     instrument: row.instrument,
     observation: row.observation,
+    field: row.field ?? null,
+    filter: row.filter ?? null,
     spectrum_id: row.spectrum_id,
     program_slug: row.program_slug,
     deployment_id: row.deployment_id,
@@ -280,8 +301,9 @@ export async function executeRetain(
   try {
     await supabase.rpc('log_deploy_event', {
       p_action: 'archive',
-      p_actor: deps.actorId ?? null,
-      p_observation: row.observation,
+      // NULL is the SQL default; the generated Args type omits null.
+      p_actor: (deps.actorId ?? null) as string,
+      p_observation: row.observation as string,
       p_affected_count: 1,
       p_metadata: { live_key: row.storage_key, archive_key: ak, content_hash: row.content_hash, copied },
     });

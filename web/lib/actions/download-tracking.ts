@@ -1,8 +1,8 @@
 'use server';
 
 import { createServiceClient } from '@/lib/supabase/server';
-import { requestDrTag } from '@/lib/dr/server';
 import { headers } from 'next/headers';
+import type { Json } from '@/lib/supabase/database.types';
 
 export type DownloadType = 'fits_single' | 'fits_object' | 'fits_batch' | 'fits_zip' | 'csv' | 'sed_plot';
 
@@ -24,12 +24,7 @@ export async function trackDownload(params: TrackDownloadParams): Promise<void> 
   try {
     const supabase = createServiceClient();
     const headersList = await headers();
-    // A download under a data release (P6c-2) records the release it came
-    // from, in the snapshot column (no schema change for the log).
-    const release = await requestDrTag();
-    const snapshot = release
-      ? { ...(params.filterSnapshot ?? {}), dr: release }
-      : params.filterSnapshot || null;
+    const snapshot = params.filterSnapshot || null;
 
     // Extract IP and user agent from request headers
     const ipAddress = headersList.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -45,7 +40,7 @@ export async function trackDownload(params: TrackDownloadParams): Promise<void> 
         target_ids: params.targetIds || null,
         target_count: params.targetCount ?? params.targetIds?.length ?? null,
         file_count: params.fileCount ?? null,
-        filter_snapshot: snapshot,
+        filter_snapshot: snapshot as Json,
         ip_address: ipAddress,
         user_agent: userAgent,
       });

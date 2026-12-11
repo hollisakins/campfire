@@ -107,7 +107,7 @@ BEGIN
 
     -- Non-admin users may only touch the inspection set:
     --   redshift_inspected, redshift_quality, last_inspected_at,
-    --   last_inspected_by. version and updated_at are maintained by sibling
+    --   last_inspected_by (stamp_inspector overwrites it and its _uuid). version and updated_at are maintained by sibling
     --   triggers; we explicitly allow them to change so this trigger
     --   doesn't reject writes that went through the legitimate path.
     IF OLD.object_id IS DISTINCT FROM NEW.object_id
@@ -126,6 +126,7 @@ BEGIN
        OR OLD.photo_z_err_hi IS DISTINCT FROM NEW.photo_z_err_hi
        OR OLD.has_photometry IS DISTINCT FROM NEW.has_photometry
        OR OLD.redshift_auto IS DISTINCT FROM NEW.redshift_auto
+       OR OLD.redshift_auto_spectrum_id IS DISTINCT FROM NEW.redshift_auto_spectrum_id
        OR OLD.last_data_change_at IS DISTINCT FROM NEW.last_data_change_at
        OR OLD.staleness_reason IS DISTINCT FROM NEW.staleness_reason
        OR OLD.inspected_used_auto IS DISTINCT FROM NEW.inspected_used_auto
@@ -197,6 +198,53 @@ BEGIN
         -- redshift column handles Impossible (quality=1 → NULL) on its own.
         NEW.redshift_inspected := NULL;
         NEW.inspected_used_auto := false;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+-- 4c. stamp_inspector
+--     objects.last_inspected_by is the inspector's NAME (what the catalog, the
+--     sync stream, the exports and a data release show);
+--     last_inspected_by_uuid is the account, kept for joins and never handed
+--     to a reader. Both are owned here, so no writer has to keep them in step:
+--       - a signed-in user changing an inspection field is the inspector,
+--         whatever the request says (a client may still send its own id in
+--         last_inspected_by; it is overwritten);
+--       - a service-role write (imports, the deploy's carry-over of an
+--         inspection to a rebuilt object) names the account, and the name is
+--         looked up unless the writer supplied one.
+DROP FUNCTION IF EXISTS public.stamp_inspector CASCADE;
+
+CREATE OR REPLACE FUNCTION public.stamp_inspector() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND auth.uid() IS NOT NULL THEN
+        IF NEW.redshift_inspected IS DISTINCT FROM OLD.redshift_inspected
+           OR NEW.redshift_quality IS DISTINCT FROM OLD.redshift_quality
+           OR NEW.last_inspected_at IS DISTINCT FROM OLD.last_inspected_at
+           OR NEW.last_inspected_by IS DISTINCT FROM OLD.last_inspected_by
+           OR NEW.last_inspected_by_uuid IS DISTINCT FROM OLD.last_inspected_by_uuid THEN
+            NEW.last_inspected_by_uuid := auth.uid();
+            NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                      FROM user_profiles p WHERE p.user_id = auth.uid());
+        END IF;
+    ELSIF NEW.last_inspected_by_uuid IS NULL THEN
+        IF TG_OP = 'UPDATE' AND OLD.last_inspected_by_uuid IS NOT NULL THEN
+            NEW.last_inspected_by := NULL;
+        END IF;
+    ELSIF TG_OP = 'INSERT' THEN
+        IF NEW.last_inspected_by IS NULL THEN
+            NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                      FROM user_profiles p WHERE p.user_id = NEW.last_inspected_by_uuid);
+        END IF;
+    ELSIF NEW.last_inspected_by_uuid IS DISTINCT FROM OLD.last_inspected_by_uuid
+          AND NEW.last_inspected_by IS NOT DISTINCT FROM OLD.last_inspected_by THEN
+        NEW.last_inspected_by := (SELECT COALESCE(p.full_name, p.username)
+                                  FROM user_profiles p WHERE p.user_id = NEW.last_inspected_by_uuid);
     END IF;
     RETURN NEW;
 END;
@@ -455,6 +503,22 @@ END;
 $$;
 
 
+-- The pointings table follows observations.pointings. The deploy writes that
+-- column whole, so the observation's rows are replaced whole.
+DROP FUNCTION IF EXISTS public.sync_observation_pointings CASCADE;
+
+CREATE OR REPLACE FUNCTION public.sync_observation_pointings() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    DELETE FROM pointings WHERE observation = NEW.name;
+    INSERT INTO pointings SELECT * FROM pointings_from_jsonb(NEW.name, NEW.pointings);
+    RETURN NULL;
+END;
+$$;
+
+
 -- 5c. handle_new_user
 --     Auto-provisions a user_profiles row for OPEN self-registrations.
 --
@@ -529,6 +593,10 @@ $$;
 
 -- 6. log_list_membership_change
 --    Logs additions and removals from object lists into list_audit_log.
+--    The acting user is auth.uid() for a session. list_members_edit (the API
+--    path) runs as the service role, where auth.uid() is NULL, and names the
+--    user in campfire.list_actor for its transaction instead. A session's own
+--    identity always wins, so the setting cannot reattribute a portal edit.
 DROP FUNCTION IF EXISTS public.log_list_membership_change CASCADE;
 
 CREATE OR REPLACE FUNCTION public.log_list_membership_change() RETURNS trigger
@@ -536,15 +604,18 @@ LANGUAGE plpgsql SECURITY DEFINER
 AS $$
 DECLARE
     v_object_id integer;
+    v_user_id uuid := COALESCE(
+        auth.uid(),
+        NULLIF(current_setting('campfire.list_actor', true), '')::uuid);
 BEGIN
     IF TG_OP = 'INSERT' THEN
         v_object_id := NEW.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (NEW.list_id, NEW.object_id, auth.uid(), 'add', NEW.ra, NEW.dec);
+        VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
     ELSIF TG_OP = 'DELETE' THEN
         v_object_id := OLD.object_id;
         INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
-        VALUES (OLD.list_id, OLD.object_id, auth.uid(), 'remove', OLD.ra, OLD.dec);
+        VALUES (OLD.list_id, OLD.object_id, v_user_id, 'remove', OLD.ra, OLD.dec);
     END IF;
 
     -- Bump objects.updated_at so incremental sync picks up tag changes
@@ -555,6 +626,47 @@ BEGIN
     ELSIF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+-- 7. log_list_member_relink
+--    A coordinate-only member (object_id NULL, left by an objects rebuild that
+--    lost the match) keeps its position on the list. Tagging the object at
+--    that position re-links the row. That is an UPDATE, which the INSERT /
+--    DELETE triggers above never see, but for the user it is an 'add' like
+--    any other: it gets the same audit row and the same objects.updated_at
+--    bump (without the bump no mirror learns of the membership on an
+--    incremental sync).
+--
+--    Only a session's own re-link is a user action:
+--      * relink_list_members_for_field (the objects rebuild) re-links in bulk
+--        by cross-match. Nobody tagged anything, so it is not audited. It runs
+--        in the deploying admin's session by default, so auth.uid() cannot
+--        tell it apart: it sets campfire.system_relink around its UPDATE.
+--        Any other bulk re-link must do the same.
+--      * with no session (service role) there is no user to name; a
+--        service-role writer acting for a user keeps its own audit.
+DROP FUNCTION IF EXISTS public.log_list_member_relink CASCADE;
+
+CREATE OR REPLACE FUNCTION public.log_list_member_relink() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_user_id uuid := auth.uid();
+BEGIN
+    IF v_user_id IS NULL
+       OR current_setting('campfire.system_relink', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+
+    INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
+    VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
+
+    UPDATE objects SET updated_at = NOW() WHERE id = NEW.object_id;
+
     RETURN NULL;
 END;
 $$;
@@ -609,6 +721,11 @@ CREATE TRIGGER pin_redshift_on_signoff_trigger
   BEFORE INSERT OR UPDATE OF redshift_inspected, redshift_quality ON public.objects
   FOR EACH ROW EXECUTE FUNCTION public.pin_redshift_on_signoff();
 
+DROP TRIGGER IF EXISTS stamp_inspector_trigger ON public.objects;
+CREATE TRIGGER stamp_inspector_trigger
+  BEFORE INSERT OR UPDATE ON public.objects
+  FOR EACH ROW EXECUTE FUNCTION public.stamp_inspector();
+
 -- ---------------------------------------------------------------------------
 -- Needs-review
 -- ---------------------------------------------------------------------------
@@ -616,8 +733,12 @@ CREATE TRIGGER pin_redshift_on_signoff_trigger
 -- last_inspected_at: the inspect route, "mark as reviewed", admin SQL) record
 -- the published member spectrum ids the inspector saw and clear the badge.
 -- The database computes the set so no client can write a stale one; the
--- column is not in enforce_object_user_update_scope's list, and the trigger
--- is SECURITY DEFINER so a mixed-program object's members are all seen.
+-- column is not in enforce_object_user_update_scope's list. The trigger is
+-- SECURITY DEFINER (it writes a column the user may not), so it narrows the
+-- members itself to the programs the signing-off user can access: the set is
+-- what that inspector could see, never a proprietary spectrum they could not.
+-- A sign-off that leaves members out leaves the object badged for review
+-- (recompute_needs_review compares the set with the published members).
 DROP FUNCTION IF EXISTS public.stamp_reviewed_spectra CASCADE;
 
 CREATE OR REPLACE FUNCTION public.stamp_reviewed_spectra() RETURNS trigger
@@ -633,6 +754,10 @@ BEGIN
             JOIN spectra s ON s.target_id = t.target_id
             WHERE t.object_id = NEW.id
               AND s.deploy_status = 'published'
+              -- only what the signing-off user could see: the function runs
+              -- as its owner, so the member read is not narrowed by RLS. A
+              -- sign-off with no user (service role) stamps every member.
+              AND (auth.uid() IS NULL OR s.program_slug = ANY (public.accessible_program_slugs()))
         ), '{}'::integer[]);
         NEW.needs_review := false;
     END IF;
@@ -941,6 +1066,22 @@ CREATE TRIGGER propagate_target_publication_to_shutters_trigger
   WHEN (OLD.has_published_spectrum IS DISTINCT FROM NEW.has_published_spectrum)
   EXECUTE FUNCTION public.propagate_target_publication_to_shutters();
 
+-- pointings rows follow observations.pointings. An unchanged value rewrites
+-- nothing, so a repeated deploy keeps the rows as they are.
+DROP TRIGGER IF EXISTS sync_observation_pointings_insert ON public.observations;
+CREATE TRIGGER sync_observation_pointings_insert
+  AFTER INSERT ON public.observations
+  FOR EACH ROW
+  WHEN (NEW.pointings IS NOT NULL)
+  EXECUTE FUNCTION public.sync_observation_pointings();
+
+DROP TRIGGER IF EXISTS sync_observation_pointings_update ON public.observations;
+CREATE TRIGGER sync_observation_pointings_update
+  AFTER UPDATE OF pointings ON public.observations
+  FOR EACH ROW
+  WHEN (OLD.pointings IS DISTINCT FROM NEW.pointings)
+  EXECUTE FUNCTION public.sync_observation_pointings();
+
 
 -- List membership audit (unchanged from pre-Phase-D)
 DROP TRIGGER IF EXISTS track_list_member_insert ON public.object_list_members;
@@ -952,6 +1093,16 @@ DROP TRIGGER IF EXISTS track_list_member_delete ON public.object_list_members;
 CREATE TRIGGER track_list_member_delete
   AFTER DELETE ON public.object_list_members
   FOR EACH ROW EXECUTE FUNCTION public.log_list_membership_change();
+
+-- A coordinate-only member re-linked to an object (see log_list_member_relink).
+-- A row moved from one object to another (a merge) or unlinked (ON DELETE SET
+-- NULL) is not an 'add' and does not fire it.
+DROP TRIGGER IF EXISTS track_list_member_relink ON public.object_list_members;
+CREATE TRIGGER track_list_member_relink
+  AFTER UPDATE OF object_id ON public.object_list_members
+  FOR EACH ROW
+  WHEN (OLD.object_id IS NULL AND NEW.object_id IS NOT NULL)
+  EXECUTE FUNCTION public.log_list_member_relink();
 
 
 -- Open self-registration: provision a default-role profile on auth.users
@@ -1060,11 +1211,13 @@ REVOKE ALL ON FUNCTION public.enforce_profile_role_update_scope() FROM PUBLIC, a
 REVOKE ALL ON FUNCTION public.enforce_spectra_dq_user_update_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.journal_sync_deletions() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.log_list_member_relink() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_list_membership_change() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_object_inspection_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_spectrum_dq_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.pin_redshift_on_signoff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_publication_to_shutters() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.sync_observation_pointings() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_scope_to_spectra() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_photometry_object() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_shutter_publication() FROM PUBLIC, anon;
@@ -1513,3 +1666,9 @@ DROP TRIGGER IF EXISTS deployments_set_instrument_trigger ON public.deployments;
 CREATE TRIGGER deployments_set_instrument_trigger
   BEFORE INSERT ON public.deployments
   FOR EACH ROW EXECUTE FUNCTION public.deployments_set_instrument();
+
+-- dr_releases.known_issues mirrors the release's errata (dr_errata_mirror).
+DROP TRIGGER IF EXISTS dr_errata_mirror_trigger ON public.dr_errata;
+CREATE TRIGGER dr_errata_mirror_trigger
+  AFTER INSERT OR UPDATE OR DELETE ON public.dr_errata
+  FOR EACH ROW EXECUTE FUNCTION public.dr_errata_mirror();

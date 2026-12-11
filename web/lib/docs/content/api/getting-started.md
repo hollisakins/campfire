@@ -8,21 +8,17 @@ If you'd rather click "run all" and read the output, the same flow lives in `pyt
 
 ## 1. Install
 
-You can install the CLI directly from Github: 
-
 ```bash
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" \
-  "campfire @ git+https://github.com/hollisakins/campfire.git#subdirectory=python/"
+pip install campfire-jwst
 ```
 
-Everything in this guide — spectrum plotting, NIRCam cutouts, calibration, and stacking — works with that base install. The only optional extra is interactive Plotly figures:
+This installs the `campfire` command and the `campfire` Python package. Everything in this guide — spectrum plotting, NIRCam cutouts, calibration, and stacking — works with that base install. The only optional extra is interactive Plotly figures:
 
 ```bash
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git#subdirectory=layout" \
-  "campfire[plotting] @ git+https://github.com/hollisakins/campfire.git#subdirectory=python/"
+pip install "campfire-jwst[plotting]"
 ```
+
+To upgrade later, run `pip install -U campfire-jwst`.
 
 ---
 

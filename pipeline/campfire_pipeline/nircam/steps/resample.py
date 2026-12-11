@@ -25,8 +25,10 @@ basename is version-free (epic #261, N2 / D3) — one canonical name per
 ``(field, filter, tile, pixel_scale)`` — so there is no ``_latest_`` alias.
 """
 
+import json
 import os
 import shutil
+from types import SimpleNamespace
 
 from astropy.io import fits
 from shapely.geometry import Polygon
@@ -77,11 +79,17 @@ def _clear_alias(outdir, name):
         os.remove(manifest_path)
 
 
-def _write_alias(outdir, name, full_name, epoch):
+def _write_alias(outdir, name, full_name, epoch, epoch_def=None):
     """Point epoch mosaic ``name`` at the full-field mosaic ``full_name``.
 
     Replaces whatever the epoch slot held (a previous alias, or an epoch
     mosaic drizzled from the same inputs before aliasing existed).
+
+    The alias manifest is the full mosaic's with its own name, ``epoch`` and
+    ``alias_of``. Under schema 2 it also names its own files (``outputs``: the
+    links, with the sizes of what they point at) and carries the epoch's
+    definition (``epoch_def``) in ``tile_def``; ``identity`` stays the full
+    mosaic's, since the two are one mosaic.
     """
     from campfire_pipeline.nircam.manifest import load_manifest, write_manifest
 
@@ -95,6 +103,17 @@ def _write_alias(outdir, name, full_name, epoch):
             os.symlink(target, path)
     manifest = load_manifest(os.path.join(outdir, f'{full_name}_manifest.json'))
     manifest.update({'mosaic_name': name, 'epoch': epoch, 'alias_of': full_name})
+    if manifest.get('schema', 1) >= 2:
+        manifest['outputs'] = [
+            {**out, 'filename': name + out['filename'][len(full_name):]}
+            for out in manifest.get('outputs') or []
+            if out.get('filename', '').startswith(full_name)
+            and os.path.lexists(os.path.join(
+                outdir, name + out['filename'][len(full_name):]))]
+        if epoch_def is not None:
+            manifest['tile_def'] = {**(manifest.get('tile_def') or {}),
+                                    'epoch': json.loads(json.dumps(
+                                        epoch_def, default=str))}
     write_manifest(manifest, os.path.join(outdir, f'{name}_manifest.json'))
 
 
@@ -140,7 +159,7 @@ def _drizzle_tile_via_campfire(
 
 def resample_step(filtname, exposure_files, field, step_config,
                   reduction_version, overwrite=False, tiles=None, epoch=None,
-                  n_threads=1):
+                  n_threads=1, provenance=None):
     """Drizzle-combine canonical exposure files into mosaic tiles.
 
     Parameters
@@ -172,11 +191,17 @@ def resample_step(filtname, exposure_files, field, step_config,
         Worker threads for the mosaic background subtraction (the CLI's
         ``--processes``; tiles are drizzled one at a time, so the cores are
         free). Does not change pixels.
+    provenance : dict, optional
+        Run-level facts for the mosaic manifest (resolved config, config
+        hashes, alignment catalog, exclusions, combine flags); see
+        :func:`manifest.create_manifest`. ``alignment`` may be a callable
+        taking a mosaic's input files: it is resolved per tile, from the
+        exposures that tile is built from.
     """
     from campfire_pipeline.nircam.manifest import (
         BKGSUB_PIXEL_DEFAULTS, MOSAIC_BKGSUB_KEY, bkgsub_stamp_value,
         build_mosaic_name, check_config_changed, check_inputs_changed,
-        create_manifest, load_manifest, write_manifest,
+        create_manifest, load_manifest, record_outputs, write_manifest,
     )
 
     pixel_scale, pixel_scale_str = _resolve_pixel_scale(
@@ -193,7 +218,23 @@ def resample_step(filtname, exposure_files, field, step_config,
 
     flags_dir = field.filter_dir(filtname, work=True)
 
-    for tile in tiles:
+    default_scale = (pixel_scale, pixel_scale_str)
+    # Sky cells of an instrument read through an exposure adapter (Roman WFI)
+    # are drizzled in blocks (``imaging/blocks.py``): each tile below is
+    # planned, the cells to build are held back, and each block of them is
+    # drizzled once and its cells finished.
+    from campfire_pipeline.imaging.exposure import adapter_for
+    chip_inputs = bool(exposure_files) and (
+        adapter_for(exposure_files[0]) is not None)
+    footprints = {}
+
+    def plan(tile):
+        """What to do for *tile*, or None when there is nothing to do."""
+        # a Roman sky cell is always 55 mas, whatever the instrument's scale
+        forced = field.tile_pixel_scale(tile)
+        pixel_scale, pixel_scale_str = (
+            _resolve_pixel_scale(forced) if forced else default_scale)
+        in_block = bool(forced) and chip_inputs
         log(f"resample: tile {tile}, {filtname}, {pixel_scale_str}")
 
         mosaic_name = build_mosaic_name(
@@ -208,11 +249,20 @@ def resample_step(filtname, exposure_files, field, step_config,
 
         log(f"  mosaic → {mosaic_file}")
 
-        tile_polygon = Polygon(field.get_tile_corners(tile))
-        selected = select_overlapping_files(exposure_files, tile_polygon)
+        if in_block:
+            # a little beyond the cell, so that the inputs of a cell do not
+            # depend on the block it is drizzled in
+            from campfire_pipeline.imaging.blocks import cell_sky_polygon
+            tile_polygon = Polygon(cell_sky_polygon(tile))
+            # many cells share the exposures: each footprint is read once
+            selected = select_overlapping_files(
+                exposure_files, tile_polygon, cache=footprints)
+        else:
+            tile_polygon = Polygon(field.get_tile_corners(tile))
+            selected = select_overlapping_files(exposure_files, tile_polygon)
         if not selected:
             log(f"  no exposures overlap {tile}; skipping")
-            continue
+            return None
 
         if epoch:
             full_name = build_mosaic_name(
@@ -236,18 +286,36 @@ def resample_step(filtname, exposure_files, field, step_config,
                     log(f"  epoch {epoch} has every {tile} exposure, but the "
                         f"full-field mosaic is missing or stale; run combine "
                         f"without --epoch first. Skipping")
-                    continue
-                _write_alias(mosaic_outdir, mosaic_name, full_name, epoch)
+                    return None
+                _write_alias(mosaic_outdir, mosaic_name, full_name, epoch,
+                             epoch_def=getattr(field, 'epochs', {}).get(epoch))
                 log(f"  epoch {epoch} has every {tile} exposure; linked to "
                     f"{full_name}")
-                continue
+                return None
             # Not (or no longer) an alias: drop the links before drizzling,
             # so the drizzle can't write through them into the full mosaic.
             _clear_alias(mosaic_outdir, mosaic_name)
 
+        # A sky cell keeps its separate files alone unless the config says
+        # otherwise (keep_i2d, keep_pre_bkgsub): the i2d holds the same
+        # planes again, and a survey has a great many cells. The i2d is
+        # removed last (finish), so a cell without one is complete when its
+        # science file is there, and one with an i2d was interrupted.
+        def keeps(key):
+            value = step_config.get(key)
+            return (not in_block) if value is None else bool(value)
+        keep_i2d = keeps('keep_i2d')
+        if not keep_i2d and not step_config.get('split_extensions', True):
+            raise ValueError(
+                "resample: keep_i2d = false needs split_extensions = true "
+                "(the separate files are then all a mosaic has)")
+        built = os.path.exists(mosaic_file) or (
+            not keep_i2d and os.path.exists(
+                mosaic_file.replace('_i2d.fits', '_sci.fits')))
+
         # Decide if we need to rebuild
         needs_rebuild = overwrite
-        if not needs_rebuild and not os.path.exists(mosaic_file):
+        if not needs_rebuild and not built:
             needs_rebuild = True
             log(f"  mosaic does not exist; building")
         if not needs_rebuild:
@@ -266,42 +334,97 @@ def resample_step(filtname, exposure_files, field, step_config,
             else:
                 log(f"  tile {tile} up-to-date "
                     f"({len(selected)} inputs unchanged); skipping")
+                # the inputs were compared and hold: the manifest then
+                # carries today's plan token, so the planner agrees
+                token = (provenance or {}).get('plan_token')
+                token = token(tile) if callable(token) else token
+                if token is not None:
+                    manifest = load_manifest(manifest_path)
+                    if manifest.get('plan_token') != token:
+                        manifest['plan_token'] = token
+                        write_manifest(manifest, manifest_path)
 
-        if needs_rebuild:
-            log(f"  drizzling {len(selected)} exposures")
+        return SimpleNamespace(
+            tile=tile, pixel_scale=pixel_scale,
+            pixel_scale_str=pixel_scale_str, mosaic_name=mosaic_name,
+            mosaic_outdir=mosaic_outdir, mosaic_file=mosaic_file,
+            manifest_path=manifest_path, selected=selected,
+            needs_rebuild=needs_rebuild, in_block=in_block,
+            keep_i2d=keep_i2d, keep_pre_bkgsub=keeps('keep_pre_bkgsub'))
 
-            crpix, crval, shape, rotation = field.get_tile_wcs(
-                tile, pixel_scale=pixel_scale_str,
-            )
+    def tile_wcs(job):
+        # looked up only for a tile that is drizzled
+        return field.get_tile_wcs(job.tile, pixel_scale=job.pixel_scale_str)
 
-            _drizzle_tile_via_campfire(
-                selected,
-                mosaic_file,
-                crpix=crpix,
-                crval=crval,
-                shape=shape,
-                rotation=rotation,
-                pixel_scale=pixel_scale,
-                resample_cfg=step_config,
-                reduction_version=reduction_version,
-                flags_dir=flags_dir,
-            )
+    def drizzle_one(job):
+        """Drizzle one tile by itself."""
+        log(f"  drizzling {len(job.selected)} exposures")
+        crpix, crval, shape, rotation = tile_wcs(job)
+        _drizzle_tile_via_campfire(
+            job.selected,
+            job.mosaic_file,
+            crpix=crpix,
+            crval=crval,
+            shape=shape,
+            rotation=rotation,
+            pixel_scale=job.pixel_scale,
+            resample_cfg=step_config,
+            reduction_version=reduction_version,
+            flags_dir=flags_dir,
+        )
 
-            # Stamp epoch provenance onto the drizzled i2d (the drizzle
-            # already stamps CMPFRVER/CMPFRTIM). Empty for a
-            # full-field mosaic so normal outputs are unaffected.
-            if epoch:
-                with fits.open(mosaic_file, mode='update') as hdul:
-                    hdul[0].header['CFEPOCH'] = (
-                        epoch, 'CAMPFIRE epoch (exposure subset) name',
-                    )
+    def record(job, inputs=None):
+        """The epoch stamp and the manifest of a mosaic just drizzled, from
+        *inputs* (default: every exposure selected for it)."""
+        inputs = job.selected if inputs is None else inputs
+        # Stamp epoch provenance onto the drizzled i2d (the drizzle
+        # already stamps CMPFRVER/CMPFRTIM). Empty for a
+        # full-field mosaic so normal outputs are unaffected.
+        if epoch:
+            with fits.open(job.mosaic_file, mode='update') as hdul:
+                hdul[0].header['CFEPOCH'] = (
+                    epoch, 'CAMPFIRE epoch (exposure subset) name',
+                )
 
-            manifest = create_manifest(
-                mosaic_name, field, filtname, tile, pixel_scale_str,
-                selected, {'resample': step_config}, epoch=epoch,
-                flags_dir=flags_dir,
-            )
-            write_manifest(manifest, manifest_path)
+        tile_provenance = dict(provenance or {})
+        if callable(tile_provenance.get('alignment')):
+            tile_provenance['alignment'] = tile_provenance['alignment'](inputs)
+        if callable(tile_provenance.get('plan_token')):
+            tile_provenance['plan_token'] = tile_provenance['plan_token'](
+                job.tile)
+        manifest = create_manifest(
+            job.mosaic_name, field, filtname, job.tile, job.pixel_scale_str,
+            inputs, {'resample': step_config}, epoch=epoch,
+            flags_dir=flags_dir,
+            reduction_version=reduction_version,
+            tile_wcs=tile_wcs(job),
+            provenance=tile_provenance,
+        )
+        write_manifest(manifest, job.manifest_path)
+
+    def finish(job):
+        """Everything after the drizzle: the background, the separate
+        extension files, the plots."""
+        tile, mosaic_name = job.tile, job.mosaic_name
+        mosaic_outdir, mosaic_file = job.mosaic_outdir, job.mosaic_file
+        manifest_path, needs_rebuild = job.manifest_path, job.needs_rebuild
+
+        outputs = [os.path.join(mosaic_outdir, f'{mosaic_name}{suffix}')
+                   for suffix in ('_i2d.fits', '_sci.fits', '_err.fits',
+                                  '_wht.fits', '_srcmask.fits', '_exp.fits',
+                                  '_thumb.png', '_quicklook.png')]
+        # A manifest that lists no files is of a build that did not finish:
+        # it is written right after the drizzle, and its files are recorded
+        # last. The separate files on disk may then be an earlier build's.
+        unfinished = not needs_rebuild and (
+            (load_manifest(manifest_path) or {}).get('outputs') == [])
+
+        if not needs_rebuild and not os.path.exists(mosaic_file):
+            # complete, its i2d removed (keep_i2d = false); only the record
+            # of its files may be missing (interrupted after the removal)
+            if unfinished:
+                record_outputs(manifest_path, outputs)
+            return
 
         if step_config.get('background_subtract', True):
             from campfire_pipeline.nircam.bkgsub import SubtractBackground
@@ -377,12 +500,12 @@ def resample_step(filtname, exposure_files, field, step_config,
                 with fits.open(bkg.outfile, mode='update') as hdul:
                     hdul[0].header[MOSAIC_BKGSUB_KEY] = stamp_card
 
-                if step_config.get('keep_pre_bkgsub', True):
+                if job.keep_pre_bkgsub:
                     log(f"  copying input → {os.path.basename(pre_bkg)}")
                     shutil.copy2(mosaic_file, pre_bkg)
                 else:
-                    log("  keep_pre_bkgsub = false; "
-                        "not snapshotting the pre-bkgsub mosaic")
+                    log("  not snapshotting the pre-bkgsub mosaic "
+                        "(keep_pre_bkgsub)")
 
                 log(f"  renaming {os.path.basename(bkg.outfile)} → "
                     f"{os.path.basename(mosaic_file)}")
@@ -428,8 +551,13 @@ def resample_step(filtname, exposure_files, field, step_config,
                 log(f"  {mosaic_name} i2d present but split extensions "
                     f"missing; re-splitting")
 
-        do_split = (needs_rebuild or missing_extensions) and split_enabled
-        do_plot = needs_rebuild and step_config.get('plot', True)
+        if unfinished and split_enabled and os.path.exists(mosaic_file):
+            log(f"  {mosaic_name} was not finished; writing its separate "
+                f"files again")
+        do_split = (needs_rebuild or missing_extensions
+                    or unfinished) and split_enabled
+        do_plot = (needs_rebuild or unfinished) and step_config.get('plot',
+                                                                    True)
 
         if do_split or do_plot:
             with fits.open(mosaic_file) as hdul:
@@ -527,8 +655,91 @@ def resample_step(filtname, exposure_files, field, step_config,
                     )
                     log(f"  saved {os.path.basename(bkg_png)}")
 
+        if not job.keep_i2d and all(
+                os.path.exists(mosaic_file.replace('_i2d.fits', suffix))
+                for suffix in ('_sci.fits', '_err.fits', '_wht.fits')):
+            # last, so an interrupted run still finds the i2d to finish from
+            os.remove(mosaic_file)
+            log(f"  removed {os.path.basename(mosaic_file)} (keep_i2d): the "
+                f"separate files hold its planes")
+
+        # Record what this tile's resample left on disk (the manifest was
+        # written right after the drizzle, before bkgsub and the split).
+        if needs_rebuild or do_split or unfinished:
+            record_outputs(manifest_path, outputs)
+
         # The `version` axis is retired (epic #261, N2 / D3): the mosaic basename
         # is now the single canonical name per (field, filter, tile, pixel_scale),
         # so the old `_latest_` symlink farm that aliased a versioned output has no
         # target to point at and is gone. Readers (rgb, refcat, deploy) resolve the
         # direct version-free name.
+
+    held = {}
+    for tile in tiles:
+        job = plan(tile)
+        if job is None:
+            continue
+        if job.needs_rebuild and job.in_block:
+            held[tile] = job
+            continue
+        if job.needs_rebuild:
+            drizzle_one(job)
+            record(job)
+        finish(job)
+    if held:
+        _resample_blocks(held, exposure_files, step_config, reduction_version,
+                         flags_dir, record, finish)
+
+
+def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
+                     flags_dir, record, finish):
+    """Drizzle the sky cells of *jobs* (``{cell: job}``) in blocks
+    (``imaging/blocks.py``), finishing each block's cells before the next
+    block is drizzled.
+
+    A block's inputs are those of its cells, in the order of
+    *exposure_files*: every block then accumulates a pixel's inputs in the
+    same order, which is what makes a cell independent of its block.
+    """
+    from campfire_pipeline.imaging import blocks, skycells
+    from campfire_pipeline.imaging.exposure import open_chips
+
+    size = int(step_config.get('block_cells', 4))
+    pixfrac = step_config.get('pixfrac', 1.0)
+    kernel = step_config.get('kernel', 'square')
+    weight_type = step_config.get('weight_type', 'ivm')
+    if step_config.get('write_context', True):
+        log("resample: sky cells are written without a context image (the "
+            "INPUTS table and the manifest list a cell's inputs)")
+    groups = blocks.group_cells(list(jobs), size)
+    for n, names in enumerate(groups, start=1):
+        wanted = set()
+        for name in names:
+            wanted.update(jobs[name].selected)
+        inputs = [f for f in exposure_files if f in wanted]
+        windows = [blocks.cell_window(name) for name in names]
+        log(f"resample: block {n}/{len(groups)}: {', '.join(names)} "
+            f"({len(inputs)} exposures, "
+            f"{blocks.block_bytes(windows) / 2 ** 30:.1f} GiB of arrays)")
+        chips = open_chips(inputs, flags_dir=flags_dir,
+                           good_bits=step_config.get('good_bits',
+                                                     '~DO_NOT_USE'))
+        prefix = skycells.cell_origin(names[0])[0]
+        results = blocks.drizzle_block(
+            chips, skycells.region_grid(prefix), windows, pixfrac=pixfrac,
+            kernel=kernel, weight_type=weight_type)
+        for name, result in zip(names, results):
+            job = jobs[name]
+            blocks.write_cell(result, job.mosaic_file,
+                              reduction_version=reduction_version,
+                              pixfrac=pixfrac, kernel=kernel,
+                              weight_type=weight_type)
+            log(f"  wrote {os.path.basename(job.mosaic_file)} "
+                f"({len(result.chips)} contributing chips)")
+            record(job)
+        # the loop's own name still holds views of the block's arrays:
+        # release them all before the cells are finished and the next block
+        # is allocated
+        del results, result, chips
+        for name in names:
+            finish(jobs[name])

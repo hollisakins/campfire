@@ -5,7 +5,7 @@ are in `README.md`.
 
 ```bash
 npm install && npm run dev                       # needs .env.local
-npm run typecheck && npm test && npm run build   # what CI's `web` check runs (+ npm run budget)
+npm run typecheck && npm run db-check && npm test && npm run build   # what CI's `web` check runs (+ npm run budget)
 ```
 
 ## Where things are
@@ -45,6 +45,16 @@ behind every other action on the page and can't be aborted or cached. The patter
   QueryClient is cleared on sign-out.
 - Examples: `/api/shutters`, `/api/objects/adjacent`, `/api/filter-options`,
   `/api/metadata/*`, `/api/lists/membership`.
+
+**The database clients are typed.** `createClient()` and `createServiceClient()`
+return `SupabaseClient<Database>`; type a helper's client parameter the same way,
+never bare `SupabaseClient` or `any`. The typechecker then rejects an unknown
+table, RPC or RPC parameter and a read of a field a select did not return;
+`npm run db-check` checks what it lets through (the column names given to
+filters and sorts, and each select string). Keep a select a single string
+literal, or its columns are not checked. An RPC that returns `jsonb` is typed
+`Json`: cast it once, where it is called, to the shape the code reads. Don't
+widen a value to make a type fit (`?? false`): cast, so the same value is sent.
 
 **Auth.**
 - Server: resolve identity once per request with `getRequestIdentity()` /
@@ -92,6 +102,13 @@ ids, the scope and searches (`selectionParams`) and the display knobs
 column). Measurement columns (`p_line_columns` / `p_band_columns`) are derived
 from the tree with `columnKeys`, never stored separately.
 
+**Plot layouts describe the home view.** Plotly writes user edits into the
+objects it is given and only remembers the ranges of its first draw, so the
+spectrum plots keep the zoom in React (`components/plot/usePlotView.ts`, applied
+by `ResizablePlot`). Don't put `uirevision` on an axis or handle zoom in
+`onRelayout`. After changing plot interaction, run `npm run plot-check`
+(`prototypes/plot-harness/`: the real components in headless Chrome, synthetic data).
+
 **API pagination is keyset.** `/api/v1/objects` and `/api/v1/spectra/list` return
 an opaque cursor (`lib/api-cursor.ts`, fingerprinted against the filter + sort). The
 `/api/v1/sync/*` routes reject `offset>0`. Don't add offset paging. Keep RPC
@@ -99,12 +116,109 @@ parameters that deployed clients still send until the client floor
 (`/api/v1/version`) moves past them, because migrations and the web image don't
 land atomically.
 
+**Catalog sources.** The catalog a page reads is its address, never a
+parameter (`lib/sources/source.ts`): `/nirspec/...` is the live catalog,
+`/releases/<tag>/browse/...` a release (public data, the same for everyone,
+readable signed out), `/snapshots/<tag>/...` its snapshot (the frozen catalog
+of every program, for signed-in members, scoped by the database to the
+programs they may read).
+- The three share one set of page components. A component never asks which
+  kind of source it is on: it takes `useCatalogSource()` /
+  `useReadOnly()` / `useCatalogLinks()` / `useSourceAccess()`
+  (`lib/sources/client.tsx`), offers a feature by a capability (only the live
+  catalog can be edited), and builds links from the source's base.
+- A read hook fetches with `useSourceReads().get('/api/<live path>')` and puts
+  its `key` in the query key. For a release or snapshot the same path is
+  served under `/api/catalog/<kind>/<tag>/`, in the live route's response
+  shape. So a read a release page needs is a path in
+  `app/api/catalog/[kind]/[tag]/[...path]/route.ts` and a method on the
+  adapters, never a branch in a live route.
+- `lib/server/sources/` is the only code that reads a release or snapshot:
+  through `release_query` / `snapshot_query` and their summaries
+  (`reader.ts`), with one adapter per data-model version (`spectroscopy1.ts`
+  for a release, `workspace1.ts` for a snapshot) turning the release's own
+  tables into the shapes the components take. A new data-model version is a
+  new adapter. Nothing reachable from there may read a live catalog table:
+  `isolation.test.ts` walks the imports, and `lib/hooks/source-reads.test.tsx`
+  holds the hooks to the source's routes.
+- **Parity.** A release or snapshot page offers every read feature its live
+  page has (cutouts, slit overlays, previous / next, measurement columns,
+  downloads, exports): leave out only what writes. A feature the live page
+  gains is added to the adapters in the same change; a gap is a defect, not
+  scope. An imaging release's browser is the field page itself
+  (`/releases/<tag>/browse/mosaics`), loaded by the server from the release's
+  own rows (`lib/server/sources/imaging.ts`).
+- Cutouts on a release or snapshot page are asked for by position
+  (`/api/tile-thumbnail?field&ra&dec`), which needs no account and renders
+  public imagery only; never name a live catalog row there. A release and
+  a snapshot each draw their own shutters (their `shutters` table, frozen with
+  the release), never the live overlay.
+- A snapshot object's counts, programs and gratings are recomputed from the
+  member rows the viewer can read (`workspace1.ts`), as on the live object
+  page: the stored aggregates cover every program.
+
+**Data releases.**
+- A release is browsed only at its own address (the catalog sources above).
+  The live pages and routes read the live tables and take no release: a `dr`
+  parameter on a page means nothing, the live `/api/v1` routes refuse it, and
+  only the bearer file routes (`storage/presign`, `storage/download`) serve a
+  release's files for `dr=<tag>` (`lib/server/bearer-release.ts`).
+- Test whether readers can see a release with `releaseReadable()`
+  (`lib/dr-releases.ts`), not `state === 'published'`: a retired field release
+  stays readable.
+- Name a release with `releaseLabel()` / `releaseCiteName()`, never the raw tag.
+- The release pages and `/api/dr/*` take a `ReleaseViewer`
+  (`lib/server/dr-releases.ts`), never a principal. Under
+  `NEXT_PUBLIC_DR_PAGES=public` a signed-out visitor is one, reading as
+  `anon`: the database policies decide what they see (a published or retired
+  release's row, docs, mosaic index and program-less manifest rows), never
+  the service client. Its browser (`/releases/<tag>/browse`) follows the
+  same flag.
+- `/api/dr/file/<key>` hands out any key under `public/` with no account and
+  no database read. That is safe only because nothing but the byte pass
+  writes there (`python/AGENTS.md`); never widen it to another prefix. It
+  follows the pages flag: before the pages are public it answers only the
+  accounts the pages admit.
+- A release names its files by their public address (`files.url`, on the
+  download host). That address is for a person or `curl`: it redirects, and
+  the object store sends no CORS header. What the page itself fetches (a
+  spectrum's JSON files, the files of a zipped download) is addressed by the
+  public key behind it: the delivery front (`publicFrontUrls`) or a signed
+  link for the Worker's proxy (`sources/bulk.ts`).
+- Show a release's DOIs through `releaseDois()` (`lib/dr-releases.ts`): the
+  version DOI is the one cited and linked, the concept DOI is "All versions",
+  and a rehearsal DOI (a sandbox deposit, prefix `10.5072`) is labelled and
+  never linked, cited or put in structured data.
+- Never write "bytes" in public copy about a retired release: "Data is no
+  longer available for download."
+- A withdrawn release's page is built from `dr_release_notice` alone
+  (`getReleaseNotice`, as the viewer), for admins too: never read its row
+  for readers or show its counts, files, bundle, browser or JSON-LD. Its
+  replacement and a superseded release's successor come from
+  `releaseSuccessor()`; errata from `dr_errata` (a withdrawn release's page shows none).
+- A spectroscopy release's browse links show only while `public.releases`
+  names its sealed schema (`releaseBrowsable`).
+- **Published releases stay browsable.** A release freezes data, not the
+  site, and old releases are browsed with today's pages. So a page that can be
+  browsed under a release branches on the data it is given: a field or table a
+  newer release format adds may be absent from an older release, and the page
+  then hides that feature for it. Never make a release-browsable page require
+  something an already published release lacks.
+- A release is public and the same for every reader. Its tables are built
+  once with the release (`python/campfire/dr_ecsv.py`); the web app only
+  redirects to them (`/api/dr/table`). Never build, merge or filter a
+  release's tables per viewer here.
+- The imaging field list (`/imaging`) is always live: an imaging release is
+  one field's.
+
 ## Generated files
 
 Don't hand-edit these; regenerate them (CI fails on drift):
 - `lib/linelist.json`: from `pipeline/.../nirspec/linelist.py` via `scripts/sync_linelist.py`.
 - `lib/layout-products.json`: from `layout/` via `scripts/sync_layout_products.py`.
 - `public/etc/models/`: a verbatim copy of `etc/campfire_etc/models/` via `npm run etc-models`.
+- `lib/supabase/database.types.ts`: the database schema as TypeScript, via
+  `bash scripts/sync_db_types.sh` after a `supabase db reset`.
 - `components/plot/plotly-loadable-ids.json`: hand-maintained, but `npm run budget`
   fails if its ids no longer exist in the build's loadable manifest.
 

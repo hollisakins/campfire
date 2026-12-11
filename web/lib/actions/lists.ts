@@ -1,7 +1,6 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { requestDrTag } from '@/lib/dr/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { fetchMyShareRoles } from '@/lib/server/lists';
@@ -63,7 +62,7 @@ export async function getListsForObject(objectId: number): Promise<{
     return { memberships: [], error: error.message };
   }
 
-  return { memberships: data ?? [] };
+  return { memberships: (data ?? []) as (ObjectListMember & { list: ObjectList })[] };
 }
 
 /**
@@ -90,27 +89,35 @@ export async function getAvailableLists(): Promise<{
     return { lists: [], error: error.message };
   }
 
-  const lists: ObjectList[] = (data ?? []).map(list => ({
+  const lists = (data ?? []).map(list => ({
     ...list,
     shared_role: shareRoles.get(list.id) ?? null,
-  }));
+  })) as ObjectList[];
 
   return { lists };
 }
 
-/**
- * Add an object to a list. Uses upsert with (list_id, ra, dec) as the conflict key
- * to handle the case where a coordinate-only entry already exists (e.g., from migration).
- */
-const READ_ONLY = { error: 'read-only under a data release' } as const;
+/** Postgres unique_violation, here on (list_id, ra, dec). */
+const UNIQUE_VIOLATION = '23505';
 
+/**
+ * Add an object to a list.
+ *
+ * Members are unique on (list_id, ra, dec), so a taken position refuses the
+ * insert. What holds it decides the outcome:
+ *   - a coordinate-only row (object_id NULL, left by an objects rebuild that
+ *     lost the match) is this object's membership waiting to be re-linked, so
+ *     it is re-linked (the database audits that as an add);
+ *   - this object's own row: already tagged, nothing to do;
+ *   - another object's row: a conflict. The tag stays where it is.
+ * Never an upsert on the position: that would also overwrite the last case.
+ */
 export async function addObjectToList(
   listId: number,
   objectId: number,
   ra: number,
   dec: number,
-): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
+): Promise<{ error?: string; conflict?: boolean }> {
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -124,17 +131,38 @@ export async function addObjectToList(
 
   const { error } = await supabase
     .from('object_list_members')
-    .upsert(
-      { list_id: listId, object_id: objectId, ra, dec },
-      { onConflict: 'list_id,ra,dec' }
-    );
-
-  if (error) {
+    .insert({ list_id: listId, object_id: objectId, ra, dec });
+  if (!error) return {};
+  if (error.code !== UNIQUE_VIOLATION) {
     console.error('addObjectToList error:', error);
     return { error: error.message };
   }
 
-  return {};
+  // `object_id IS NULL` is part of the write, so a linked row is never taken over.
+  const { data: relinked, error: relinkError } = await supabase
+    .from('object_list_members')
+    .update({ object_id: objectId })
+    .eq('list_id', listId)
+    .eq('ra', ra)
+    .eq('dec', dec)
+    .is('object_id', null)
+    .select('id');
+  if (relinkError) {
+    console.error('addObjectToList re-link error:', relinkError);
+    return { error: relinkError.message };
+  }
+  if (relinked?.length) return {};
+
+  const { data: own, error: ownError } = await supabase
+    .from('object_list_members')
+    .select('id')
+    .eq('list_id', listId)
+    .eq('object_id', objectId)
+    .limit(1);
+  if (ownError) return { error: ownError.message };
+  if (own?.length) return {};
+
+  return { error: 'Another object at this position already has this tag', conflict: true };
 }
 
 /**
@@ -144,7 +172,6 @@ export async function removeObjectFromList(
   listId: number,
   objectId: number,
 ): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -226,7 +253,6 @@ export async function createList(
   color?: string | null,
   slug?: string,
 ): Promise<{ list?: ObjectList; error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) {
     return { error: 'Not authenticated' };
@@ -315,14 +341,13 @@ export async function createList(
     return { error: error.message };
   }
 
-  return { list: data };
+  return { list: data as ObjectList };
 }
 
 /**
  * Delete a user list (cannot delete system lists).
  */
 export async function deleteList(listId: number): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -354,7 +379,6 @@ export async function updateList(
   listId: number,
   updates: { name?: string; slug?: string; description?: string; visibility?: 'private' | 'public_read' | 'public_edit'; icon?: string | null; color?: string | null },
 ): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -451,7 +475,7 @@ export async function getListsOverview(): Promise<{
       creator_name: list.created_by ? nameMap.get(list.created_by) ?? null : null,
       shared_role: shareRoles.get(list.id) ?? null,
     };
-  });
+  }) as ObjectListOverview[];
 
   return { lists };
 }
@@ -500,12 +524,12 @@ export async function getListBySlug(
 
   const { object_list_members: countArr, ...listFields } = listData;
   const totalMembers = countArr?.[0]?.count ?? 0;
-  const list: ObjectListOverview = {
+  const list = {
     ...listFields,
     member_count: totalMembers,
     creator_name: listFields.created_by ? nameMap.get(listFields.created_by) ?? null : null,
     shared_role: (shareResult.data?.role as ListShareRole | undefined) ?? null,
-  };
+  } as ObjectListOverview;
 
   // Fetch paginated members with joined object data. NOTE: n_spectra / max_snr
   // are NOT read off the objects row — those stored aggregates are computed
@@ -595,7 +619,7 @@ export async function getMyLists(): Promise<{
       member_count: object_list_members?.[0]?.count ?? 0,
       creator_name: null, // Own lists, no need to show creator name
     };
-  });
+  }) as ObjectListOverview[];
 
   return { lists };
 }
@@ -643,7 +667,7 @@ export async function getListShares(listId: number): Promise<{
       ...s,
       username: profileMap.get(s.user_id)?.username ?? null,
       full_name: profileMap.get(s.user_id)?.full_name ?? null,
-    })),
+    })) as ObjectListShareWithUser[],
   };
 }
 
@@ -689,7 +713,6 @@ export async function addListShare(
   granteeUserId: string,
   role: ListShareRole,
 ): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -729,7 +752,6 @@ export async function updateListShare(
   shareId: number,
   role: ListShareRole,
 ): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -754,7 +776,6 @@ export async function updateListShare(
  * Leave a tag that was shared with the current user (delete own share).
  */
 export async function leaveSharedList(listId: number): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 
@@ -780,7 +801,6 @@ export async function leaveSharedList(listId: number): Promise<{ error?: string 
  * remove their own share (leave the tag).
  */
 export async function removeListShare(shareId: number): Promise<{ error?: string }> {
-  if (await requestDrTag()) return READ_ONLY;
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { error: 'Not authenticated' };
 

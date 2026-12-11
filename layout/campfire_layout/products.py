@@ -46,6 +46,7 @@ class ProductSpec:
     mirrored: bool = True                # has a local relpath (False = key-only, e.g. photometry)
     scheme_invariant: bool = False       # key identical across schemes (tiles stay on R2)
     compressed_suffixes: tuple[str, ...] = ()  # filenames ending in these are stored gzipped
+    scratch: bool = False                # a remakeable working file: under $CAMPFIRE_SCRATCH when set (paths.base_root)
     #   (cloud key gains '.gz'); the local file stays uncompressed. See design
     #   note in keys.storage_key / bijection.parse_relpath.
 
@@ -76,6 +77,7 @@ class ProductSpec:
 NS = Instrument.NIRSPEC
 NC = Instrument.NIRCAM
 MI = Instrument.MIRI
+RW = Instrument.ROMANWFI
 LC = LifecycleClass
 
 PRODUCTS: dict[str, ProductSpec] = {}
@@ -100,8 +102,16 @@ def _nircam_field_dir(s: Scope) -> str:
     return f"nircam/{s.field}"
 
 
+def _miri_field_dir(s: Scope) -> str:
+    return f"miri/{s.field}"
+
+
 def _miri_field_filter_dir(s: Scope) -> str:
     return f"miri/{s.field}/{s.filt}"
+
+
+def _romanwfi_field_filter_dir(s: Scope) -> str:
+    return f"romanwfi/{s.field}/{s.filt}"
 
 
 # --- NIRSpec products/ (the spectrum family shares products/nirspec/<obs>/) -------
@@ -199,11 +209,11 @@ _register(ProductSpec(
     subdir=_nircam_field_filter_dir, suffix="_full.png",
     legacy_prefix=lambda s: f"nircam/exposures/{s.field}/{s.filt}",
 ))
-# Drizzled mosaic outputs + their JSON manifests (mosaic_*). Reserved key. The
-# FITS extensions (_i2d/_sci/_err/_wht/_srcmask/_exp) are stored gzipped in the cloud
+# Drizzled mosaic outputs (mosaic_*). Reserved key. The FITS extensions
+# (_i2d/_sci/_err/_wht/_srcmask/_exp) are stored gzipped in the cloud
 # ('.fits.gz' key) so high-NaN mosaics transfer smaller; the local tree keeps the
-# plain '.fits' (pull decompresses). The '_manifest.json' sibling isn't a '.fits'
-# so it stays uncompressed; the '_thumb.png' is a separate product.
+# plain '.fits' (pull decompresses). The '_manifest.json' and '_thumb.png'
+# siblings are separate products (nircam_mosaic_manifest, nircam_mosaic_thumbnail).
 _register(ProductSpec(
     name="nircam_mosaic", instrument=NC, tree="products", bucket="data",
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
@@ -250,6 +260,28 @@ _register(ProductSpec(
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_nircam_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
 ))
+# Mosaic manifest (``mosaic_..._manifest.json``): what a mosaic was built from
+# (inputs, resolved config, software, alignment), sibling of the mosaic FITS.
+# Deployed with its mosaic and a member of the field's releases. Dispatched on
+# the ``mosaic`` prefix AND the ``_manifest.json`` ending, before the plain
+# ``mosaic`` prefix: the ending alone would also claim the outlier step's
+# ``outlier_<visit>_manifest.json`` in the same directory, which is not a
+# product. So ``suffix`` stays None (no clean suffix to dispatch on).
+_register(ProductSpec(
+    name="nircam_mosaic_manifest", instrument=NC, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_nircam_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+# The astrometric reference catalog a field's mosaics were aligned to, as the
+# pipeline used it: a copy written into the field root as
+# ``astrom_cat_<catalog filename>`` (the input stays under
+# reference/.../astrom_cats, kind nircam_astrom_cat, which is user state and
+# never released). Field-scoped; dispatched on the ``astrom_cat_`` prefix.
+_register(ProductSpec(
+    name="nircam_align_catalog", instrument=NC, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",), subdir=_nircam_field_dir,
+    suffix=None, legacy_prefix=None,
+))
 # Field layout plot (``<field>_layout.png``): stacked-filter coverage + tile
 # outlines. Field-scoped, in the field root beside nircam_rgb; the landing-page
 # preview. Suffix-dispatched on ``_layout.png``.
@@ -293,6 +325,93 @@ _register(ProductSpec(
     name="miri_mosaic_quicklook", instrument=MI, tree="products", bucket="data",
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
     subdir=_miri_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_expmap", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_expmap_plot", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+# What a MIRI mosaic was built from, as for NIRCam: its manifest beside it, and
+# the copy of the reference catalog its exposures were aligned to in the field
+# root (products/miri/<field>/). Dispatched by hand, like the NIRCam ones.
+_register(ProductSpec(
+    name="miri_mosaic_manifest", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_miri_field_filter_dir, suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_align_catalog", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",), subdir=_miri_field_dir,
+    suffix=None, legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="miri_layout", instrument=MI, tree="products", bucket="data",
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field",), subdir=_miri_field_dir,
+    suffix="_layout.png", legacy_prefix=None,
+))
+
+# --- Roman WFI imaging products/ -------------------------------------------------
+#
+# Canonical exposures are processed once and shared by every field and sky
+# cell they touch, so they live in one tree keyed like raw/:
+# products/romanwfi/exposures/<pid>/<filter>/. Each field's own products
+# (mosaics) stay under products/romanwfi/<field>/<filter>/, so ``exposures``
+# is not a field name. Local only for now (``bucket=None``): nothing publishes
+# Roman products yet. Giving one a bucket also means listing it in the
+# ``storage_objects`` product-type CHECK (``python/tests/test_registry.py``).
+# The exposures are working files, never published: ``process`` makes them
+# again from the Level 2 files, so they go under $CAMPFIRE_SCRATCH when it is
+# set (``scratch=True``) and count as regenerable.
+ROMANWFI_EXPOSURES_DIR = "exposures"
+
+
+def _romanwfi_exposure_dir(s: Scope) -> str:
+    return f"romanwfi/{ROMANWFI_EXPOSURES_DIR}/{s.pid}/{s.filt}"
+
+
+_register(ProductSpec(
+    name="romanwfi_exposure", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
+    subdir=_romanwfi_exposure_dir, suffix=".fits", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_exposure_preview", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
+    subdir=_romanwfi_exposure_dir, suffix="_preview.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_exposure_full", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
+    subdir=_romanwfi_exposure_dir, suffix="_full.png", legacy_prefix=None,
+))
+# What an exposure's detections are, kept where a scratch purge does not
+# reach (``scratch=False``): the align phase and a run's planning read them
+# without the exposure (``roman/sources.py``).
+_register(ProductSpec(
+    name="romanwfi_exposure_sources", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"),
+    subdir=_romanwfi_exposure_dir, suffix="_cat.fits", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_mosaic", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix=None, legacy_prefix=None,
+    compressed_suffixes=(".fits",),
+))
+_register(ProductSpec(
+    name="romanwfi_mosaic_thumbnail", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix="_thumb.png", legacy_prefix=None,
+))
+_register(ProductSpec(
+    name="romanwfi_mosaic_quicklook", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),
+    subdir=_romanwfi_field_filter_dir, suffix="_quicklook.png", legacy_prefix=None,
 ))
 
 # --- Map tiles (separate 'tiles' bucket, scheme-invariant, stays on R2) ---------
@@ -387,6 +506,12 @@ _register(ProductSpec(
     subdir=lambda s: f"miri/{s.field}/superbg", legacy_prefix=None,
 ))
 
+_register(ProductSpec(
+    name="romanwfi_mask", instrument=RW, tree="reference", bucket=None,
+    lifecycle=LC.USER_STATE, scope_keys=("field",),
+    subdir=lambda s: f"romanwfi/{s.field}/masks", legacy_prefix=None,
+))
+
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----
 
 _register(ProductSpec(
@@ -416,6 +541,12 @@ _register(ProductSpec(
     name="raw_miri", instrument=MI, tree="raw", bucket=None,
     lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
     subdir=lambda s: f"miri/{s.pid}/{s.filt}",
+))
+# Level 2 exposures (``*_cal.asdf``) of the Roman archive, by program and filter.
+_register(ProductSpec(
+    name="raw_romanwfi", instrument=RW, tree="raw", bucket=None,
+    lifecycle=LC.EXTERNAL_MAST, scope_keys=("pid", "filt"),
+    subdir=lambda s: f"romanwfi/{s.pid}/{s.filt}",
 ))
 
 

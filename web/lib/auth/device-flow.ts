@@ -113,7 +113,7 @@ export async function checkDeviceCodeStatus(
   }
 
   return {
-    status: result.status,
+    status: result.status as 'pending' | 'authorized' | 'denied',
     userId: result.user_id,
   };
 }

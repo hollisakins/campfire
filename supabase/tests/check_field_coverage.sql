@@ -227,7 +227,12 @@ DECLARE
   admin uuid := '00000000-0000-0000-0000-0000000000f1';
   got text; r record; types text;
 BEGIN
-  got := pg_temp.zzz_fc_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzzfc-a', '["acswfc/zzz_fc"]', NULL, true))->>'state'$q$);
+  -- one instrument of a field that has two. The freeze job takes the components it is given;
+  -- that a field release holds every instrument is dr_enqueue_freeze's rule (checked below)
+  INSERT INTO dr_releases (tag, state, components, scope, field, freeze_started_at)
+  VALUES ('DR-zzzfc-a', 'freezing', '["acswfc/zzz_fc"]', 'imaging', 'zzz_fc', now());
+  PERFORM public.dr_freeze_job('DR-zzzfc-a');
+  got := (SELECT state FROM dr_releases WHERE tag = 'DR-zzzfc-a');
   IF got <> 'frozen' THEN RAISE EXCEPTION 'the acswfc freeze should succeed, got % (%)', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzzfc-a'); END IF;
 
   SELECT string_agg(product_type, ',' ORDER BY product_type) INTO types FROM dr_manifest WHERE tag = 'DR-zzzfc-a';
@@ -247,7 +252,12 @@ BEGIN
   END IF;
 
   -- NIRCam's component reports NIRCam's area, as before
-  got := pg_temp.zzz_fc_as('authenticated', admin, $q$SELECT (public.dr_enqueue_freeze('DR-zzzfc-n', '["nircam/zzz_fc"]', NULL, true))->>'state'$q$);
+  -- one instrument of a field that has two. The freeze job takes the components it is given;
+  -- that a field release holds every instrument is dr_enqueue_freeze's rule (checked below)
+  INSERT INTO dr_releases (tag, state, components, scope, field, freeze_started_at)
+  VALUES ('DR-zzzfc-n', 'freezing', '["nircam/zzz_fc"]', 'imaging', 'zzz_fc', now());
+  PERFORM public.dr_freeze_job('DR-zzzfc-n');
+  got := (SELECT state FROM dr_releases WHERE tag = 'DR-zzzfc-n');
   IF got <> 'frozen' THEN RAISE EXCEPTION 'the nircam freeze should succeed, got % (%)', got, (SELECT error FROM dr_releases WHERE tag = 'DR-zzzfc-n'); END IF;
   SELECT * INTO r FROM dr_releases WHERE tag = 'DR-zzzfc-n';
   IF (r.counts->'by_component'->'nircam/zzz_fc'->>'area_arcmin2')::float8 <> 120.5 THEN
@@ -257,12 +267,19 @@ BEGIN
     RAISE EXCEPTION 'nircam/<field> took an acswfc field product';
   END IF;
 
-  -- browsing the acswfc release: the field's layout plot is the frozen acswfc one
+  -- the acswfc release's own layout plot is in its file list, under its
+  -- component (what the release's field page reads); the live field summary
+  -- keeps answering from the registry, whatever the session carries
+  SELECT storage_key INTO got FROM dr_manifest
+   WHERE tag = 'DR-zzzfc-a' AND product_type = 'acswfc_layout' AND component = 'acswfc/zzz_fc';
+  IF got IS DISTINCT FROM 'data/products/acswfc/zzz_fc/zzz_fc_layout.png' THEN
+    RAISE EXCEPTION 'the acswfc release should list the frozen acswfc layout, got %', got;
+  END IF;
   PERFORM set_config('campfire.dr_tag', 'DR-zzzfc-a', true);
   SELECT layout_key INTO got FROM public.get_nircam_field_summary('zzz_fc');
   PERFORM set_config('campfire.dr_tag', '', true);
-  IF got IS DISTINCT FROM 'data/products/acswfc/zzz_fc/zzz_fc_layout.png' THEN
-    RAISE EXCEPTION 'under the acswfc release the layout should be the frozen acswfc one, got %', got;
+  IF got IS DISTINCT FROM 'data/products/nircam/zzz_fc/zzz_fc_layout.png' THEN
+    RAISE EXCEPTION 'the live field summary should give the registry''s layout (NIRCam first), got %', got;
   END IF;
 END $$;
 

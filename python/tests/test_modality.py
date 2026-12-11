@@ -34,7 +34,8 @@ def test_products_accept_commas_and_spaces_and_map_to_layout_types():
     names = resolve_products(IMAGING, ['nircam'], ('exposures,expmaps', 'EXPOSURES'), verb='pull')
     assert names == ['exposures', 'expmaps']
     assert IMAGING.pull_types(names, ['nircam']) == ['nircam_exposure', 'nircam_expmap']
-    assert IMAGING.pull_types(names) == ['nircam_exposure', 'nircam_expmap', 'miri_exposure']
+    assert IMAGING.pull_types(names) == [
+        'nircam_exposure', 'nircam_expmap', 'miri_exposure', 'miri_expmap']
     assert SPECTROSCOPY.pull_types(['spectra', 'exposures']) == ['nirspec_spec', 'nirspec_spectrum_exposure']
 
 
@@ -43,22 +44,21 @@ def test_an_unknown_product_or_instrument_is_a_usage_error():
         resolve_products(SPECTROSCOPY, ['nirspec'], ('mosaics',), verb='pull')
     with pytest.raises(click.UsageError, match='no instrument niriss'):
         resolve_instruments(IMAGING, ('niriss',))
-    with pytest.raises(click.UsageError, match='no product expmaps'):
-        resolve_products(IMAGING, ['miri'], ('expmaps',), verb='push')
+    assert resolve_products(IMAGING, ['miri'], (), verb='push') == ['mosaics', 'exposures', 'expmaps']
     assert resolve_instruments(IMAGING, ()) == ['nircam', 'miri']
 
 
-def test_rates_are_pushed_but_not_pulled():
+def test_rates_are_pulled_and_pushed():
+    assert resolve_products(SPECTROSCOPY, ['nirspec'], ('rates',), verb='pull') == ['rates']
     assert resolve_products(SPECTROSCOPY, ['nirspec'], ('rates',), verb='push') == ['rates']
-    with pytest.raises(click.UsageError, match='rates cannot be pulled'):
-        resolve_products(SPECTROSCOPY, ['nirspec'], ('rates',), verb='pull')
+    assert SPECTROSCOPY.pull_types(['rates']) == ['nirspec_rate']
 
 
 def test_migration_hint_offers_both_modalities_for_a_bare_field():
     hint = migration_hint('pull', ['--field', 'nep', '--intermediate'])
-    assert 'campfire pull spec --field nep --products spectra,exposures' in hint
+    assert 'campfire pull spec --field nep --products spectra,exposures,rates' in hint
     assert 'campfire pull im --field nep --products mosaics,exposures,expmaps' in hint
-    # push carries rates in the spectroscopy rewrite (push can send them)
+    # both verbs carry rates in the spectroscopy rewrite
     assert '--products spectra,exposures,rates' in migration_hint('push', ['--obs', 'x', '--intermediate'])
 
 
@@ -272,3 +272,31 @@ def test_pull_imaging_all_discovers_fields_without_mosaics(tmp_path, monkeypatch
     assert isinstance(res.exception, _Stop), res.output
     assert refreshed == [None]
     assert verified == [['cosmos', 'nep']]
+
+
+def test_mosaics_are_pulled_with_what_they_were_built_from():
+    from campfire.db.store import DOWNLOADABLE_PRODUCT_TYPES, FINAL_PRODUCT_TYPES
+    from campfire.modality import (IMAGING, mosaic_companion_types, mosaic_tile, mosaic_types,
+                                   tile_keeps)
+
+    assert IMAGING.pull_types(['mosaics'], ['nircam']) == [
+        'nircam_mosaic', 'nircam_mosaic_manifest', 'nircam_align_catalog']
+    assert IMAGING.pull_types(['mosaics'], ['miri']) == [
+        'miri_mosaic', 'miri_mosaic_manifest', 'miri_align_catalog']
+    types = IMAGING.pull_types(['mosaics'])
+    # downloadable, but indexed on demand: the catalog sync mirrors the FITS only
+    assert set(types) <= set(DOWNLOADABLE_PRODUCT_TYPES)
+    assert set(types) & set(FINAL_PRODUCT_TYPES) == {'nircam_mosaic', 'miri_mosaic'}
+    assert mosaic_types() == ('nircam_mosaic', 'miri_mosaic')
+    assert set(mosaic_companion_types()) == set(types) - set(mosaic_types())
+    # a manifest narrows by tile like its mosaic; a field's alignment catalog
+    # names no tile and is never dropped; other products are not narrowed
+    assert mosaic_tile('cosmos', 'mosaic_nircam_f444w_cosmos_30mas_A1_manifest.json') == 'A1'
+    for inst in ('nircam', 'miri'):
+        f = 'f444w' if inst == 'nircam' else 'f770w'
+        assert tile_keeps(f'{inst}_mosaic', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A1_sci.fits.gz', {'A1'})
+        assert not tile_keeps(f'{inst}_mosaic', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A2_sci.fits.gz', {'A1'})
+        assert tile_keeps(f'{inst}_mosaic_manifest', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A1_manifest.json', {'A1'})
+        assert not tile_keeps(f'{inst}_mosaic_manifest', 'cosmos', f'mosaic_{inst}_{f}_cosmos_30mas_A2_manifest.json', {'A1'})
+        assert tile_keeps(f'{inst}_align_catalog', 'cosmos', 'astrom_cat_0123456789ab_ref.fits', {'A1'})
+        assert tile_keeps(f'{inst}_expmap', 'cosmos', 'expmap.fits', {'A1'})

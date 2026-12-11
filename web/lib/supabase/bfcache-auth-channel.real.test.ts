@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GoTrueClient } from '@supabase/auth-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { installAuthChannelBfcacheGuard } from './bfcache-auth-channel';
 
 const STORAGE_KEY = 'sb-bfcache-real-test';
@@ -69,7 +70,7 @@ describe('installAuthChannelBfcacheGuard with a real GoTrueClient', () => {
 
     const target = new EventTarget();
     const onIdentityChanged = vi.fn();
-    installAuthChannelBfcacheGuard({ auth: client } as unknown as SupabaseClient, {
+    installAuthChannelBfcacheGuard({ auth: client } as unknown as SupabaseClient<Database>, {
       getUserId: () => null,
       onIdentityChanged,
       target,

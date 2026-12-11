@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import {
   getAccessContext,
   invalidateAccessContext,
@@ -24,7 +25,7 @@ interface Fixture {
   errors?: Partial<Record<string, { message: string }>>;
 }
 
-function fakeDb(fx: Fixture, calls: string[] = []): SupabaseClient {
+function fakeDb(fx: Fixture, calls: string[] = []): SupabaseClient<Database> {
   const from = (table: string) => {
     calls.push(table);
     const filters: [string, unknown][] = [];
@@ -47,7 +48,7 @@ function fakeDb(fx: Fixture, calls: string[] = []): SupabaseClient {
     };
     return builder;
   };
-  return { from } as unknown as SupabaseClient;
+  return { from } as unknown as SupabaseClient<Database>;
 }
 
 const U = '00000000-0000-0000-0000-00000000000a';

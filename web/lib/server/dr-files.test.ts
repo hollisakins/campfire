@@ -23,6 +23,8 @@ function fakeTable(rows: Row[]) {
       return narrow((r) => r.program_slug == null || slugs.includes(String(r.program_slug)));
     },
     order: () => chain,
+    // one page of the listing (a page shorter than asked for ends it)
+    range: (from: number, to: number) => Promise.resolve({ data: state.rows.slice(from, to + 1), error: null }),
     then: (res: (v: { data: Row[]; error: null }) => unknown) => Promise.resolve({ data: state.rows, error: null }).then(res),
   });
   return chain;
@@ -31,6 +33,7 @@ function fakeTable(rows: Row[]) {
 let manifest: Row[] = [];
 let archiveRegistry: Row[] = [];
 let signed: string[][] = [];
+let names: (string | null)[][] = [];
 let serviceQueries = 0;
 
 vi.mock('@/lib/supabase/service', () => ({
@@ -43,8 +46,10 @@ vi.mock('@/lib/supabase/service', () => ({
   }),
 }));
 vi.mock('@/lib/r2', () => ({
-  generateDownloadUrls: async (keys: string[]) => {
+  generateDownloadUrls: async (keys: string[], _ttl: number, opts: { attachmentName?: (base: string) => string } = {}) => {
     signed.push(keys);
+    // the name each url would download under, when the caller renames
+    names.push(keys.map((k) => (opts.attachmentName ? opts.attachmentName(k.split('/').pop() as string) : null)));
     return keys.map((k) => `https://osn.example/${k}?sig=1`);
   },
 }));
@@ -54,13 +59,17 @@ vi.mock('@/lib/server/cdn-front', () => ({
 }));
 
 import {
+  listReleaseInventory,
   listReleaseMembers,
   listReleaseMembersIn,
   releaseDownloadUrls,
   releaseFrontUrls,
-  resolveReleaseMembers,
   resolveReleaseMembersAs,
 } from './dr-files';
+
+// every member, whatever its program: the resolver with no scope to apply
+const resolveReleaseMembers = (sb: never, tag: string, keys: string[]) =>
+  resolveReleaseMembersAs(sb, tag, keys, { accessible: [], isAdmin: true });
 
 const viewer = { from: (table: string) => { if (table !== 'dr_manifest') throw new Error(table); return fakeTable(manifest); } } as never;
 
@@ -83,6 +92,7 @@ beforeEach(() => {
   manifest = [];
   archiveRegistry = [];
   signed = [];
+  names = [];
   serviceQueries = 0;
 });
 
@@ -145,6 +155,24 @@ describe('listReleaseMembers', () => {
   });
 });
 
+describe('listReleaseInventory', () => {
+  it('keeps the files a retired release gave up on the list, marked unavailable', async () => {
+    manifest = [
+      member('data/products/nircam/f/f444w/expmap_f_f444w.fits', { byte_state: 'retired', archive_key: 'archive/x/expmap', product_type: 'nircam_expmap', component: 'nircam/f', program_slug: null }),
+      member('data/products/nircam/f/f200w/expmap_f_f200w.fits', { byte_state: 'copied', archive_key: 'archive/y/expmap', product_type: 'nircam_expmap', component: 'nircam/f', program_slug: null }),
+      member('data/products/nircam/f/f277w/expmap_f_f277w.fits', { byte_state: 'pending', product_type: 'nircam_expmap', component: 'nircam/f', program_slug: null }),
+    ];
+    const out = await listReleaseInventory(viewer, 'DR-t', { component: 'nircam/f', productTypes: ['nircam_expmap'] });
+    expect(out.map((m) => [m.storageKey.split('/').pop(), m.available]).sort()).toEqual([
+      ['expmap_f_f200w.fits', true],
+      ['expmap_f_f444w.fits', false],
+    ]);
+    // the archived-only listing, which is what URLs are signed from, leaves it out
+    manifest = manifest.slice(0, 1);
+    expect(await listReleaseMembers(viewer, 'DR-t', { component: 'nircam/f', productTypes: ['nircam_expmap'] })).toEqual([]);
+  });
+});
+
 describe('releaseFrontUrls / releaseDownloadUrls', () => {
   it('mints front urls on the archive key with the registry identity and registration time', async () => {
     manifest = [member(CANON_FITS, { byte_state: 'stamped', archive_key: ARCH_FITS, stamped_hash: 'sha256:' + 's'.repeat(64) })];
@@ -169,6 +197,18 @@ describe('releaseFrontUrls / releaseDownloadUrls', () => {
     expect(signed).toEqual([[ARCH_FITS]]);
     expect(urls.get(LIVE_FITS)).toBe(`https://osn.example/${ARCH_FITS}?sig=1`);
     expect(urls.get(CANON_JSON)).toBeNull();
+    // no version given: the stored name
+    expect(names).toEqual([[null]]);
+  });
+
+  it('names a browser download with the release version, and only a browser download', async () => {
+    manifest = [member(CANON_FITS, { byte_state: 'copied', archive_key: ARCH_FITS })];
+    const members = await resolveReleaseMembers(viewer, 'DR-t', [LIVE_FITS]);
+    await releaseDownloadUrls(members, 3600, { attachment: true, version: 'v1.3' });
+    await releaseDownloadUrls(members, 3600, { version: 'v1.3' });
+    const base = ARCH_FITS.split('/').pop() as string;
+    expect(names[0]).toEqual([base.replace(/_spec\.fits$/, '_v1.3_spec.fits')]);
+    expect(names[1]).toEqual([null]);
   });
 });
 
@@ -183,6 +223,15 @@ describe('listReleaseMembersIn', () => {
     const out = await listReleaseMembersIn(viewer, 'DR-t', { components: ['nircam/a2744', 'nircam/cosmos'], productTypes: ['nircam_layout'] });
     expect(out.map((m) => m.component)).toEqual(['nircam/a2744']);
     expect(await listReleaseMembersIn(viewer, 'DR-t', { components: [] })).toEqual([]);
+  });
+
+  it('reads a list longer than one page of the Data API to its end', async () => {
+    manifest = Array.from({ length: 2300 }, (_, i) => member(`data/products/nircam/a2744/f444w/m${String(i).padStart(4, '0')}_thumb.png`, {
+      product_type: 'nircam_mosaic_thumbnail', component: 'nircam/a2744', program_slug: null, byte_state: 'copied',
+      archive_key: `archive/${'e'.repeat(64)}/products/nircam/a2744/f444w/m${i}_thumb.png`,
+    }));
+    expect(await listReleaseMembersIn(viewer, 'DR-t', { components: ['nircam/a2744'] })).toHaveLength(2300);
+    expect(await listReleaseInventory(viewer, 'DR-t', { component: 'nircam/a2744' })).toHaveLength(2300);
   });
 });
 

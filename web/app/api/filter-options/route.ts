@@ -1,5 +1,4 @@
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { requestDrTag } from '@/lib/dr/server';
 import type { Program } from '@/lib/types';
 
 export interface FilterOptionsResult {
@@ -39,12 +38,9 @@ export async function GET() {
   const { supabase, access } = principal;
 
   try {
-    const drTag = await requestDrTag();
-    // Live: retired programs (renamed or removed) have no data left to filter
-    // on. A release keeps them: its frozen rows still carry the old slug.
-    let programsQuery = supabase.from('programs').select('*');
-    if (!drTag) programsQuery = programsQuery.is('retired_at', null);
-    const { data: allPrograms, error: programsError } = await programsQuery;
+    // Retired programs (renamed or removed) have no data left to filter on.
+    const { data: allPrograms, error: programsError } = await supabase
+      .from('programs').select('*').is('retired_at', null);
     if (programsError) {
       console.error('Error fetching programs:', programsError);
       return Response.json({ ...EMPTY, error: programsError.message } satisfies FilterOptionsResult, { headers: NO_STORE });
@@ -52,18 +48,7 @@ export async function GET() {
 
     // Filter to the accessible set. The old form (is_public OR explicit
     // grant) was wrong for link accounts, whose scoped program is neither.
-    let accessible = new Set(access.accessibleSlugs);
-    // Under a release, only the programs it holds spectra of: `programs`
-    // itself has no frozen counterpart (P6c-2).
-    if (drTag) {
-      const { data: held, error: heldError } = await supabase.rpc('cat_program_slugs');
-      if (heldError) {
-        console.error('Error fetching release programs:', heldError);
-        return Response.json({ ...EMPTY, error: heldError.message } satisfies FilterOptionsResult, { headers: NO_STORE });
-      }
-      const inRelease = new Set<string>((held as string[] | null) ?? []);
-      accessible = new Set([...accessible].filter((s) => inRelease.has(s)));
-    }
+    const accessible = new Set(access.accessibleSlugs);
     const accessiblePrograms = (allPrograms || []).filter((p) => accessible.has(p.slug));
     if (accessiblePrograms.length === 0) {
       return Response.json(EMPTY, { headers: NO_STORE });
@@ -83,9 +68,7 @@ export async function GET() {
     // new column here is the same trade, so leave the star alone.
     const [{ data: obsData }, { data: filterData, error: filterError }] = await Promise.all([
       supabase.from('observations').select('program_slug, jwst_program_id'),
-      // cat_filter_options: the live matview, or the release's frozen copy
-      // while a release is being browsed (P6b-2 / P6c-1).
-      supabase.from('cat_filter_options').select('*').single(),
+      supabase.from('mv_filter_options').select('*').single(),
     ]);
 
     const pidsBySlug: Record<string, number[]> = {};
@@ -99,7 +82,7 @@ export async function GET() {
     const programs: Program[] = accessiblePrograms.map((p) => ({
       ...p,
       jwst_pids: pidsBySlug[p.slug]?.sort((a, b) => a - b) || [],
-    }));
+    })) as Program[];
 
     if (filterError) {
       console.error('Error fetching filter options:', filterError);

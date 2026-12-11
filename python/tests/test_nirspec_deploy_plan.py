@@ -258,6 +258,9 @@ def entry_stubs(fake_obs, monkeypatch):
         return p, {}
     monkeypatch.setattr(push, 'plan_remote_push', fake_plan_remote_push)
     monkeypatch.setattr(push, 'open_reducer_store', lambda: None)
+    # nothing to prune: a first deploy (prune itself is test_deploy_prune.py)
+    import campfire.deploy.prune as prune
+    monkeypatch.setattr(prune, 'plan_prune', lambda sb, obs, t, s: prune.PrunePlan())
     return seen
 
 
@@ -266,6 +269,8 @@ def test_dry_run_prints_the_plan_and_writes_nothing(fake_obs, entry_stubs, monke
     monkeypatch.setattr(dmod, 'upload_files_parallel',
                         lambda *a, **k: pytest.fail('dry run uploaded'))
     monkeypatch.setattr('builtins.input', lambda *a: pytest.fail('dry run prompted'))
+    monkeypatch.setattr(dmod, 'generate_spectrum_products',
+                        lambda *a: pytest.fail('dry run built spectrum JSON'))
 
     result = dmod.deploy_observation(fake_obs.obs, {}, dry_run=True)
 
@@ -273,8 +278,10 @@ def test_dry_run_prints_the_plan_and_writes_nothing(fake_obs, entry_stubs, monke
     out = capsys.readouterr().out
     assert 'Deploy plan: demo_p1' in out
     assert 'Spectrum-exposure intermediates' in out
-    # the registry check never asks for the wcs_hash backfill write
-    assert entry_stubs['calls'] == [{'n': 18, 'apply_backfill': False}]
+    # the registry check never asks for the wcs_hash backfill write, and covers
+    # the files on disk only: the 6 JSON sidecars are counted, not built
+    assert entry_stubs['calls'] == [{'n': 12, 'apply_backfill': False}]
+    assert 'sidecar file(s) built at deploy' in out
     assert _scratch_dirs(fake_obs.obs_dir) == []
 
 
@@ -436,3 +443,40 @@ def test_live_run_uploads_exactly_the_planned_files(fake_obs, entry_stubs, monke
     assert 'files:    16 uploaded' in out and '2 already in the cloud' in out
     assert 'objects:  2 updated, 0 new (of 10 in cosmos)' in out
     assert _scratch_dirs(fake_obs.obs_dir) == []
+
+
+# ---------------------------------------------------------------------------
+# Dry run: sidecars are counted, not built
+# ---------------------------------------------------------------------------
+
+def test_dry_run_plan_counts_sidecars_without_building_them(fake_obs, tmp_path, monkeypatch):
+    for name in ('generate_spectrum_products', 'generate_zfit_json',
+                 'generate_thumbnails_from_fits'):
+        monkeypatch.setattr(dmod, name, lambda *a, _n=name: pytest.fail(f'dry run called {_n}'))
+    plan = _build(fake_obs, tmp_path, build_sidecars=False)
+    groups = {g.label: g for g in plan.file_groups}
+    assert len(groups['Final spectra (FITS)'].tasks) == 2
+    assert groups['Spectrum JSON (full + 1-D)'].tasks == []
+    assert groups['Spectrum JSON (full + 1-D)'].pending == 4
+    assert groups['Redshift fits (zfit JSON)'].pending == 2
+    # only files that exist go to the registry check
+    assert len(plan.upload_tasks) == 2 + 2 + 6 + 2
+    assert not any(k.endswith('.json') and 'lines' not in k
+                   for k in (t.r2_key for t in plan.upload_tasks))
+
+    plan.push = _push_for(plan)
+    text = render_plan(plan, dry_run=True)
+    json_row = next(line for line in text.splitlines() if 'Spectrum JSON' in line)
+    assert json_row.split()[-4:] == ['4', '-', '-', '-']
+    total_row = next(line for line in text.splitlines() if line.strip().startswith('Total'))
+    assert total_row.split()[1] == '18'
+    assert '6 sidecar file(s) built at deploy' in text
+    assert '12 file(s) to upload' in text
+
+
+def test_supabase_only_dry_run_builds_nothing(fake_obs, tmp_path, monkeypatch):
+    monkeypatch.setattr(dmod, 'generate_thumbnails_from_fits',
+                        lambda p: pytest.fail('dry run built thumbnails'))
+    plan = _build(fake_obs, tmp_path, supabase_only=True, build_sidecars=False)
+    assert plan.upload_tasks == [] and plan.file_groups == []
+

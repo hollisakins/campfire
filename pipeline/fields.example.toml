@@ -26,6 +26,11 @@
 #                   Same brace syntax as `files`. Per-step `files_to_skip`
 #                   (e.g. under `[field.resample]`) stacks on top of this.
 #   tangent_point = [RA, Dec] for mosaic WCS reference
+#   region        = optional Roman sky map projection region (e.g. "261p72");
+#                   a field named after a region has it without the key.
+#                   `--tiles` then names its sky cells relatively (x68y60, or
+#                   a block x66-70y58-62), and tangent_point defaults to the
+#                   region's.
 #
 # Tile WCS definitions nest under the field:
 #   [field.tile_name]
@@ -67,14 +72,10 @@
 #       enabled = true
 #       theta_min = 25.0
 #       theta_max = 35.0
-#   [field.jhat]                             # single catalog for all filters
-#       refcat = "gaia_dr3.cat"
-#   [field.jhat.refcat_dict]                 # or per-filter catalogs
-#       f444w = "gaia_dr3_f444w.cat"
-#       f200w = "gaia_dr3_f200w.cat"
-#   If both are given, refcat_dict wins per-filter and refcat is the fallback.
+#   [field.align]                            # the catalog the field is aligned to
+#       absolute = "gaia_dr3.ecsv"
 #
-# Pre-JHAT astrometric shifts (opt-in, declared as an array of tables):
+# Astrometric shifts applied before align (opt-in, declared as an array of tables):
 #   [[field.wcs_shift]]
 #       files     = ['jw01837002007*', 'jw01837002009*']  # rootname globs
 #       filters   = ['f090w']     # optional; default = all field filters
@@ -83,9 +84,9 @@
 #       delta_roll = 0.0          # default 0.0
 #       scale     = 1.0           # default 1.0
 #   Each entry shifts the GWCS of the matched exposures via
-#   ``jwst.tweakreg.utils.adjust_wcs`` before the ``jhat`` step. Used to
+#   ``jwst.tweakreg.utils.adjust_wcs`` before the align phase. Used to
 #   pre-correct visits with bad astrometry that would otherwise fall
-#   outside JHAT's source-matching radius. Multiple ``[[ ]]`` entries
+#   outside align's source-matching radius. Multiple ``[[ ]]`` entries
 #   stack independently; first match wins for any given exposure.
 #
 # Per-field RGB composite (consumed only by `cfpipe nircam rgb`):
@@ -166,3 +167,33 @@
         #     # a filter that takes another filter's per-visit corrections
         #     [example_cosmos.miri.align.borrow]
         #         f2550w = "f770w"
+
+
+    # Roman WFI imaging of the same field (cfpipe romanwfi), from Level 2
+    # exposures. Filters, files and step overrides sit under `romanwfi`; the
+    # tangent point and tiles above are shared (add a 55mas tile for it).
+    [example_cosmos.romanwfi]
+        filters = ['f087', 'f158']
+        files = ['r0034201001001001001*']
+        # skip = ['r0034201001001001001_0003_wfi13*']
+
+        # The Level 2 WCS is used as delivered unless align is enabled.
+        # [example_cosmos.romanwfi.align]
+        #     enabled = true
+        #     absolute = "example_cosmos_gaia.ecsv"
+
+        # [example_cosmos.romanwfi.bkg.striping]
+        #     per_amp = true
+
+
+# A Roman field on a projection region of the sky map: its tiles are the
+# region's sky cells (`--tiles x68y60`, `--tiles x66-70y58-62`), drizzled at
+# 55 mas on the tangent point of the region.
+# Its files are those on disk that match `files` and touch the region:
+# files = ['*'] takes every program there (`cfpipe download --instrument
+# romanwfi --field nep --discover` lists them), ['r01084*'] one program.
+# [nep]
+#     region = "261p72"
+#     [nep.romanwfi]
+#         filters = ['f158']
+#         files = ['r01084*']

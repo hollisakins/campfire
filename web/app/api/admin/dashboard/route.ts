@@ -127,7 +127,7 @@ export async function GET() {
     })(),
     deployments: (async () => {
       const { data, error } = await supabase.rpc('get_admin_deployments', {
-        p_status: null, p_instrument: null,
+        p_status: null as unknown as string, p_instrument: null as unknown as string,
         p_sort_column: 'deployed_at', p_sort_direction: 'desc',
         p_page: 1, p_page_size: DEPLOYMENTS_SHOWN,
       });
@@ -140,7 +140,7 @@ export async function GET() {
     })(),
     events: (async () => {
       const { data, error } = await supabase.rpc('get_admin_deploy_events', {
-        p_action: null, p_observation: null, p_field: null,
+        p_action: null as unknown as string, p_observation: null as unknown as string, p_field: null as unknown as string,
         p_sort_column: 'occurred_at', p_sort_direction: 'desc',
         p_page: 1, p_page_size: EVENTS_SHOWN,
       });

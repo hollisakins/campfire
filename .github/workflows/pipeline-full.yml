@@ -1,0 +1,52 @@
+name: Pipeline full suite
+
+# The whole of pipeline/tests, the tests marked `slow` included. PRs run the
+# suite without them (python.yml, `pipeline` job); this catches what they miss
+# on every merge to dev that touches the pipeline or the layout, and on demand
+# (Actions -> Pipeline full suite -> Run workflow, on any branch).
+#
+# A test is marked `slow` (`@pytest.mark.slow`) when it takes more than a few
+# seconds on its own; the marker is registered in pipeline/pyproject.toml.
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "pipeline/**"
+      - "layout/**"
+      - "!**/*.md"
+      - "!pipeline/experiments/**"
+      - ".github/workflows/pipeline-full.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline-full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            layout/pyproject.toml
+            pipeline/pyproject.toml
+            python/pyproject.toml
+      - name: Install (as in python.yml's pipeline job)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./layout
+          pip install -e ./pipeline pytest pytest-xdist
+          pip install -e ./python "supabase>=2.0" "boto3>=1.28" "spectres>=2.2"
+      - name: Pipeline tests (all, slow included)
+        run: pytest pipeline/tests -q -p no:cacheprovider -n auto --durations=15

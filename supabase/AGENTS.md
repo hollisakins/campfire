@@ -14,6 +14,12 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   and commit both together. `ops/scripts/deploy-dev.sh` applies them to staging
   (a nightly copy of production's database) when the PR merges to `dev`, and
   `ops/scripts/deploy.sh` to production when the release reaches `main`.
+- **Generate a branch's migrations last**, just before the PR merges: merge
+  `dev`, delete the branch's generated migrations and regenerate them from the
+  merged schema files (re-stamp hand-written ones). Each must sort after the
+  newest migration on `dev` (CI checks; `db push` refuses an older one), and a
+  regenerated function body then carries every merged change instead of
+  reverting another branch's.
 - Every new migration starts with exactly these two lines (CI checks the first two
   non-comment lines):
   ```sql
@@ -28,6 +34,11 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   operators, text-search objects, DML, and **renames**. pg-delta turns a rename
   into DROP + CREATE, so rename with a hand-written `ALTER … RENAME` migration,
   then generate a second migration for the function bodies and comments that change with it.
+- A CHECK widened on a large table (`storage_objects`, `dr_manifest`) is
+  hand-edited in the generated migration to `NOT VALID`, with its
+  `VALIDATE CONSTRAINT` in a second migration file. A migration is one
+  transaction, so a VALIDATE in the same file scans while the table is still
+  locked.
 - Read generated migrations before committing: pg-delta may emit `GRANT` / `REVOKE`
   lines from default privileges that you did not write.
 - If a migration adds, removes or renames a seeded column or table, regenerate
@@ -35,12 +46,98 @@ regenerate the seed) are in `README.md`. This file holds the rules.
   `seed_admin_fixtures.sql` is hand-maintained and builds on the rows `seed.sql` inserts.
 
 - **Imaging tables carry an instrument.** `exposures` (the per-exposure review
-  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`, source view
-  `cat_mosaics`) hold every imaging instrument, with `instrument` in the row
+  table) and `mosaics` (the mosaic index; frozen twin `dr_mosaics`) hold every imaging instrument, with `instrument` in the row
   identity; a field deployment has `deployments.instrument`. A query for one
   instrument's rows of a field filters on it. A new instrument's token goes
   into the instrument CHECKs and its product types into the `storage_objects`
   CHECK together with its layout.
+## Catalog model version
+
+`catalog_model_version()` is the version of the live catalog's tables, as
+`(major, minor)`. Clients compare the major with the one they were written
+for (`GET /api/v1/version` reports it; `begin_deploy_scope` refuses a writer
+that states another). A migration that renames or removes a catalog column or
+table, or changes what one means or a key, raises the major in the same
+migration, and the client (`python/campfire/catalog_model.py`) moves with it;
+one that only adds a column or a table raises the minor. Guard:
+`check_catalog_model.sql`.
+
+## Release schemas
+
+The live catalog queries read the live tables only. There is no request
+header, pre-request hook or view that swaps them for a release's rows: a
+release is read from its own schema, as below. The frozen spectroscopy tables
+(`dr_spectra`, `dr_objects`, ...) are the source of a release's exports, index
+schema and snapshot, and are admin-only; the frozen rows a release page reads
+directly (`dr_releases`, `dr_docs`, `dr_manifest`, `dr_mosaics`, `dr_fields`)
+keep their reader policies. Guard: `check_no_release_read_path.sql`.
+
+A published spectroscopy release has a schema of its own, `rel_<tag>`, created
+by the `dr_index_*` functions from the release's files (`campfire dr index`).
+These schemas are not in `supabase/schemas/` and never get a migration: each
+keeps the columns of its day. They are sealed (a trigger rejects writes, the
+owner is `campfire_release_owner`, a role without login) and granted SELECT to
+`anon`, `authenticated`, `service_role` and `campfire_reader`, with no
+row-level rules: a release is public. Never join a live table from a query
+over one, never alter one in place (drop and rebuild it with
+`campfire dr index TAG --rebuild`), and never expose one through PostgREST
+(`config.toml` `schemas`). Guard: `check_dr_index.sql`.
+
+A release's snapshot, `snap_<tag>`, is the other kind: the whole frozen catalog,
+proprietary programs included, copied from the frozen rows by
+`dr_snapshot_build`. It is sealed the same way but granted to `authenticated`
+and `service_role` only, and every table carries one policy, the live table's
+read rule (`dr_snapshot_seal_internal`), with one difference: an object is
+read by the programs of its frozen spectra (`evidence_programs`), not by every
+program its live row named. When a live read policy on `spectra`,
+`targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
+`programs`, `observations` or `shutters` changes, change the snapshot's rule
+with it (all eleven are copied from the rows frozen with the release, `dr_*`,
+never from a live table); the
+guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
+with the frozen tables' policies. Never grant a snapshot schema to `anon` or
+`campfire_reader`.
+
+The portal reads a release schema through `release_query(tag, table, tree,
+sort, …)`, `release_neighbors` (previous / next of a row in that order) and
+`release_summary(tag)` only: the live catalog's predicate tree
+compiled against the release's own columns (the whitelist is read from the
+schema), keyset- or offset-paged, and the counts its menus and program pages
+show. They are the catalog functions `anon` may execute, and they are
+SECURITY DEFINER: keep them reading nothing but the sealed schema of a
+release `public.releases` lists. How a data model's tables join is
+`release_query_correlations`; a new data-model version adds its entry there.
+Guard: `check_release_query.sql`.
+
+A snapshot is read through `snapshot_query` / `snapshot_neighbors` /
+`snapshot_summary`: the same queries (`dr_schema_query`,
+`dr_schema_neighbors`, shared by both entry points) run SECURITY INVOKER,
+so the snapshot's row rules apply to the caller. Never make them SECURITY
+DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
+cut to its columns, so the deploy-time aggregates on `objects` are neither
+filterable nor sortable there either. Guard: `check_dr_snapshot.sql` (4b).
+
+## Publishing a release
+
+`dr_publish` is the publish gate: a ready release goes out only with a
+publish record (`dr_deposits`, written through the `dr_deposit_*` RPCs and
+`dr_publish_checks_set`) whose checks passed for its current bundle and, with
+a DOI record, once that record is published. An identity in the record (the
+draft, the DOI) is written once; a deposited bundle is not replaced
+(`dr_bundle_set`); a sandbox DOI (prefix `10.5072`) publishes only as a
+rehearsal and is flagged on the release row (`doi_rehearsal`). `dr_deposits`
+and `dr_deposit_series` are admin-only: the release row carries the DOIs.
+Don't add a way to publish around the gate; a fixture that needs a published
+release records the choice (`dr_deposit_begin(tag, 'none')` and its checks).
+Guard: `check_dr_deposit.sql`.
+
+A withdrawn release's row stays readable by admins only. What anyone may
+read of it is `dr_release_notice` (SECURITY DEFINER, executable by `anon`):
+its fixed list of keys, and the replacement only while that release is
+readable. Never add a column of the row to it, and never widen the
+`dr_releases` policies for a withdrawn state. `dr_errata` is read like
+`dr_docs`; a withdrawn release's errata are not in the notice (its page
+shows none). Guard: `check_dr_withdrawal.sql`.
 
 ## Tests
 
@@ -67,7 +164,11 @@ program is public or the viewer holds access to it. When adding or changing tabl
 - **A new program-gated catalog table** gets the same shape as `spectra`: a
   trigger-maintained `is_public` column and a read policy of the form
   `(NOT is_link_account() AND is_public) OR <scope array>`. Then extend
-  `check_is_public_scoping.sql`.
+  `check_is_public_scoping.sql`. A table whose rows belong to one row of a
+  gated table (`line_fits` and `lines` to a spectrum, `pointings` to an
+  observation) instead reads through its parent: `EXISTS (SELECT 1 FROM
+  <parent> WHERE <key>)`, which runs under the caller's own policy on the
+  parent. Add it to `check_access_matrix.sql`.
 - **A new catalog table readable by the public SQL login** (`campfire_reader`)
   needs a grant in `tables.sql`, a `reader_select_*` policy in `policies.sql`
   that uses column predicates only (the role has no JWT, so no helper

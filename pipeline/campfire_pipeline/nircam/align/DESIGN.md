@@ -1,8 +1,8 @@
 # NIRCam `align` — coarse-per-pool + gated fine
 
-**Status:** implemented. Opt-in per field, **default off** — a field enables it
-in `fields.toml` (`[<field>.align].enabled = true` + `refcat = "<file>.ecsv"`);
-otherwise the reduction is byte-for-byte the JHAT path. Lives in
+**Status:** implemented, and the only alignment method for NIRCam. A field
+names its catalog in `fields.toml` (`[<field>.align]`, `refcat = "<file>.ecsv"`).
+Lives in
 `campfire_pipeline/nircam/align/` (`detect.py`, `footprint.py`, `solve.py`,
 `apply.py`), driven from `nircam/orchestrate.py` and enumerated by
 `nircam/association.py`.
@@ -49,8 +49,8 @@ pool first, then only frees a per-detector fit where the residual demands it.
 
 `align` is the phase **between process and combine** (`orchestrate.run_align`;
 `cfpipe nircam align`, `run --align`; `run --all` is process, align, combine).
-Process never aligns an align-enabled field: `_active_process_steps` drops
-`jhat` and adds nothing in its place. Sections 11 and 12 describe the phase;
+Process never aligns: the retired `jhat` step is not in its step list and
+nothing takes its place. Sections 11 and 12 describe the phase;
 sections 3 to 5 describe its first stage, the fit of each visit to the catalog.
 
 - **`wcs_shift` is kept**, in process. It still applies manual per-exposure

@@ -8,7 +8,7 @@ import { downloadSingleFile } from './DownloadButtons';
 import { formatExposureTime } from './plotting-utils';
 import { DQ_FLAGS, decodeBitmask, encodeBitmask } from '@/lib/flags';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource, useReadOnly } from '@/lib/sources/client';
 import { useFileAvailability } from './release-files';
 import { disperserLabel, type Spectrum } from '@/lib/types';
 
@@ -44,8 +44,8 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
   const { user, userProfile } = useAuth();
   // Release browsing: read-only; the plot and the download exist only for
   // the members whose archived copies the release holds (P6c-2).
-  const drTag = useDrTag();
-  const readOnly = drTag !== null;
+  const source = useCatalogSource();
+  const readOnly = useReadOnly();
   const files = useFileAvailability(spectrum.fits_path);
   const canEdit = !!(user && userProfile?.can_inspect) && !readOnly;
 
@@ -97,13 +97,13 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
     setDownloading(true);
     setDownloadError(null);
     try {
-      await downloadSingleFile(spectrum.fits_path, drTag);
+      await downloadSingleFile(spectrum.fits_path, source);
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : 'Download failed');
     } finally {
       setDownloading(false);
     }
-  }, [spectrum.fits_path, drTag]);
+  }, [spectrum.fits_path, source]);
 
   const dqSelected = decodeBitmask(dqBitmask, DQ_FLAGS);
 

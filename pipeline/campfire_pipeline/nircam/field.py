@@ -40,14 +40,15 @@ _PIXEL_SCALE_RE = re.compile(r'^(\d+)mas$')
 _BRACE_RE = re.compile(r'\{([^{}]*)\}')
 
 
-def _extract_pid(pattern):
+def _extract_pid(pattern, pid_re=None):
     """Pull the PID out of a JWST file glob (e.g. 'jw01727*' → '1727').
 
     JWST filenames carry the PID zero-padded to 5 digits, but the on-disk raw
     layout under ``$CAMPFIRE_ROOT/raw/nircam/`` uses the unpadded integer form,
-    so leading zeros are stripped.
+    so leading zeros are stripped. ``pid_re`` is another observatory's file
+    prefix (``Field.pid_re``); the default is JWST's.
     """
-    m = _PID_RE.match(pattern)
+    m = (pid_re or _PID_RE).match(pattern)
     return str(int(m.group(1))) if m else None
 
 
@@ -209,7 +210,7 @@ def _parse_wcs_shift_rules(field_name, raw, field_filters):
 _EPOCH_ALLOWED = {'files', 'date_range'}
 
 
-def _parse_epochs(field_name, raw):
+def _parse_epochs(field_name, raw, pid_re=None, pid_hint="'jwNNNNN' (5-digit PID)"):
     """Normalize the ``[<field>.epochs.<name>]`` tables into a dict.
 
     Each epoch names a *subset* of the field's exposures, defined by an optional
@@ -252,11 +253,11 @@ def _parse_epochs(field_name, raw):
                 files = [files]
             files = [p for raw_p in files for p in _expand_braces(raw_p)]
             files = list(np.unique(files))
-            bad = [p for p in files if _extract_pid(p) is None]
+            bad = [p for p in files if _extract_pid(p, pid_re) is None]
             if bad:
                 raise ValueError(
                     f"Field '{field_name}': epoch '{name}' `files` patterns "
-                    f"must start with 'jwNNNNN' (5-digit PID). Offending: {bad}"
+                    f"must start with {pid_hint}. Offending: {bad}"
                 )
 
         date_range = entry.get('date_range')
@@ -305,8 +306,8 @@ KNOWN_STEPS = frozenset({
 # reserved: ``[<field>.miri]`` is that instrument's table (its own ``filters``,
 # ``files``, ``skip``, ``epochs`` and step overrides), read by its Field class.
 RESERVED_KEYS = frozenset({
-    'filters', 'files', 'skip', 'tangent_point', 'rgb', 'epochs',
-    'fiducial_tiles', 'miri',
+    'filters', 'files', 'skip', 'tangent_point', 'region', 'rgb', 'epochs',
+    'fiducial_tiles', 'miri', 'romanwfi',
 }) | KNOWN_STEPS
 
 
@@ -317,6 +318,14 @@ class Field:
     # together with ``known_steps`` and :meth:`_instrument_table`.
     instrument: ClassVar[str] = 'nircam'
     known_steps: ClassVar[frozenset] = KNOWN_STEPS
+    # How a file glob names its program: the prefix every ``files`` / ``skip``
+    # entry must start with (the raw tree is organized by program), and how
+    # an error message describes it. JWST's here; Roman's in ``RomanField``.
+    pid_re: ClassVar = _PID_RE
+    pid_hint: ClassVar[str] = "'jwNNNNN' (5-digit PID)"
+    file_prefix: ClassVar[str] = 'jw'
+    # What the process phase starts from, under ``raw/<instrument>/<pid>/``.
+    raw_suffix: ClassVar[str] = '_uncal.fits'
 
     name: str
     filters: List[str]
@@ -338,6 +347,11 @@ class Field:
     # (FitsGL, epic #337). Empty when undeclared; `fiducial_tile_set()` also honors
     # a per-tile `fiducial = true` fallback.
     fiducial_tiles: List[str] = field(default_factory=list)
+    # A projection region of the Roman sky map (``261p72``): the field's
+    # ``region`` key, or its own name when that is a region. Tile arguments
+    # then name its sky cells relatively (``x68y60``; :meth:`resolve_tiles`),
+    # and the tangent point defaults to the region's.
+    region: Optional[str] = None
 
     # Populated by setup_workspace()
     campfire_root: Optional[str] = None
@@ -405,14 +419,16 @@ class Field:
         file_patterns = [p for raw in file_patterns for p in _expand_braces(raw)]
         file_patterns = list(np.unique(file_patterns))
 
-        # Validate: every pattern must start with jwNNNNN so we can locate
-        # the PID-organized raw directory.
-        bad = [p for p in file_patterns if _extract_pid(p) is None]
-        if bad:
+        from campfire_pipeline.imaging import skycells
+        region = fc.get('region')
+        if region is not None and not skycells.is_region(region):
             raise ValueError(
-                f"Field '{name}': every entry in `files` must start with "
-                f"'jwNNNNN' (5-digit PID). Offending patterns: {bad}"
-            )
+                f"Field '{name}': region '{region}' is not a projection region "
+                "of the Roman sky map (e.g. 261p72)")
+        if region is None and skycells.is_region(name):
+            region = name
+
+        cls._check_globs(name, 'files', file_patterns, region)
 
         # Field-level skip list: applied to every step that resolves files via
         # get_uncal_files / get_exposure_files. Stacks with caller-passed skip.
@@ -421,14 +437,15 @@ class Field:
             skip_patterns = [skip_patterns]
         skip_patterns = [p for raw in skip_patterns for p in _expand_braces(raw)]
         skip_patterns = list(np.unique(skip_patterns))
-        bad_skip = [p for p in skip_patterns if _extract_pid(p) is None]
-        if bad_skip:
-            raise ValueError(
-                f"Field '{name}': every entry in `skip` must start with "
-                f"'jwNNNNN' (5-digit PID). Offending patterns: {bad_skip}"
-            )
+        cls._check_globs(name, 'skip', skip_patterns, region)
 
-        tangent_point = tuple(fc['tangent_point'])
+        if 'tangent_point' in fc:
+            tangent_point = tuple(fc['tangent_point'])
+        elif region is not None:
+            tangent_point = tuple(skycells.region_tangent_point(region))
+        else:
+            raise ValueError(
+                f"Field '{name}' needs a `tangent_point` or a `region`.")
 
         known_steps = cls.known_steps
 
@@ -467,7 +484,8 @@ class Field:
                                                  filters)
 
         # Parse [<field>.epochs.<name>] tables (combine-time exposure subsets).
-        epochs = _parse_epochs(name, ic.get('epochs'))
+        epochs = _parse_epochs(name, ic.get('epochs'), cls.pid_re,
+                               cls.pid_hint)
 
         # Field-level fiducial tile set (FitsGL field-composite view, epic #337).
         # A list of already-declared tile names; validated against `tiles` so a
@@ -500,7 +518,18 @@ class Field:
             wcs_shift_rules=wcs_shift_rules,
             epochs=epochs,
             fiducial_tiles=list(raw_fiducial),
+            region=region,
         )
+
+    @classmethod
+    def _check_globs(cls, name, key, patterns, region):
+        """Refuse a `files` / `skip` glob that doesn't start with a program
+        (``jwNNNNN``): the raw tree is searched by program directory."""
+        bad = [p for p in patterns if _extract_pid(p, cls.pid_re) is None]
+        if bad:
+            raise ValueError(
+                f"Field '{name}': every entry in `{key}` must start with "
+                f"{cls.pid_hint}. Offending patterns: {bad}")
 
     @classmethod
     def _instrument_table(cls, name, fc):
@@ -512,7 +541,8 @@ class Field:
     @property
     def pids(self):
         """Unique JWST program IDs referenced by this field's `files` patterns."""
-        return sorted({_extract_pid(p) for p in self.files if _extract_pid(p)})
+        return sorted({_extract_pid(p, self.pid_re) for p in self.files
+                       if _extract_pid(p, self.pid_re)})
 
     def setup_workspace(self, campfire_root=None):
         """Create the directory tree for this field.
@@ -631,7 +661,7 @@ class Field:
                       for p in self.get_exposure_files(filt)}
             for name in os.listdir(link_dir):
                 path = os.path.join(link_dir, name)
-                if (name.startswith('jw') and name.endswith('.fits')
+                if (name.startswith(self.file_prefix) and name.endswith('.fits')
                         and name not in wanted):
                     os.remove(path)      # excluded or gone since the last call
             for name, src in wanted.items():
@@ -725,9 +755,10 @@ class Field:
             raise RuntimeError("setup_workspace() must be called first")
         result = []
         for pattern in self.files:
-            pid = _extract_pid(pattern)
+            pid = _extract_pid(pattern, self.pid_re)
             stage_dir = os.path.join(self.raw_root, pid)
-            full_pattern = os.path.join(stage_dir, filter_name, pattern + '*_uncal.fits')
+            full_pattern = os.path.join(stage_dir, filter_name,
+                                        pattern + '*' + self.raw_suffix)
             result.extend(glob(full_pattern))
 
         effective_skip = (list(self.skip)
@@ -739,11 +770,12 @@ class Field:
         if effective_skip:
             excluded = set()
             for exc_pattern in effective_skip:
-                pid = _extract_pid(exc_pattern)
+                pid = _extract_pid(exc_pattern, self.pid_re)
                 if pid is None:
                     continue
                 stage_dir = os.path.join(self.raw_root, pid)
-                full_exc = os.path.join(stage_dir, filter_name, exc_pattern + '*_uncal.fits')
+                full_exc = os.path.join(stage_dir, filter_name,
+                                        exc_pattern + '*' + self.raw_suffix)
                 excluded.update(glob(full_exc))
             result = [f for f in result if f not in excluded]
 
@@ -810,39 +842,18 @@ class Field:
         """
         from campfire_pipeline.nircam import flags as _flags
 
-        filter_dir = self.filter_dir(filter_name)
         flags_dir = self.filter_dir(filter_name, work=True) if work else None
-
-        result = []
-        for pattern in self.files:
-            full_pattern = os.path.join(filter_dir, pattern + '*.fits')
-            # Keep only canonical files — exclude transient sidecars and
-            # diagnostic outputs that share the directory.
-            for path in glob(full_pattern):
-                base = os.path.basename(path)
-                # Skip transient staging sidecars sharing the directory:
-                # atomic_save
-                # stages as '<name>.tmp.fits' ('.tmp' before the extension so
-                # the datamodel format dispatch still sees '.fits'). An
-                # interrupted atomic_save leaves a truncated, WCS-less
-                # '.tmp.fits' that the plain '*.fits' glob would otherwise pull
-                # in as a phantom input (missing meta.wcs blows up outlier).
-                if base.endswith('.tmp') or base.removesuffix('.fits').endswith('.tmp'):
-                    continue
-                if base.endswith('_jump.fits'):
-                    continue
-                result.append(path)
+        result = self._exposure_candidates(filter_name)
 
         effective_skip = (list(self.skip)
                           + list(self.excluded_exposures.get(filter_name, []))
                           + list(skip or []))
         effective_skip = [p for raw in effective_skip for p in _expand_braces(raw)]
         if effective_skip:
-            excluded = set()
-            for exc_pattern in effective_skip:
-                full_exc = os.path.join(filter_dir, exc_pattern + '*.fits')
-                excluded.update(glob(full_exc))
-            result = [f for f in result if f not in excluded]
+            from fnmatch import fnmatch
+            result = [f for f in result if not any(
+                fnmatch(os.path.basename(f), p + '*.fits')
+                for p in effective_skip)]
 
         if work:
             result = [f for f in result
@@ -866,6 +877,32 @@ class Field:
             result = self.filter_files_to_epoch(result, epoch)
         return result
 
+    def _exposure_candidates(self, filter_name):
+        """The canonical exposure files of *filter_name* before the skip
+        lists and the other filters of :meth:`get_exposure_files`: the
+        field's `files` globs in its filter directory."""
+        filter_dir = self.filter_dir(filter_name)
+        result = []
+        for pattern in self.files:
+            full_pattern = os.path.join(filter_dir, pattern + '*.fits')
+            # Keep only canonical files — exclude transient sidecars and
+            # diagnostic outputs that share the directory.
+            for path in glob(full_pattern):
+                base = os.path.basename(path)
+                # Skip transient staging sidecars sharing the directory:
+                # atomic_save
+                # stages as '<name>.tmp.fits' ('.tmp' before the extension so
+                # the datamodel format dispatch still sees '.fits'). An
+                # interrupted atomic_save leaves a truncated, WCS-less
+                # '.tmp.fits' that the plain '*.fits' glob would otherwise pull
+                # in as a phantom input (missing meta.wcs blows up outlier).
+                if base.endswith('.tmp') or base.removesuffix('.fits').endswith('.tmp'):
+                    continue
+                if base.endswith('_jump.fits'):
+                    continue
+                result.append(path)
+        return list(dict.fromkeys(result))
+
     def get_exposure_path(self, rootname, filter_name, work=False):
         """Return the canonical path for a given exposure rootname.
 
@@ -883,7 +920,7 @@ class Field:
 
     def prepare_flags(self, filter_name, status=None, overwrite=False,
                       exclude_not_aligned=False, fuse_spike=False,
-                      wcs_maps=None):
+                      wcs_maps=None, reset=(), keep_spike_setting=False):
         """Bring a filter's combine flag files up to date; return the admitted
         canonical exposure paths.
 
@@ -913,6 +950,15 @@ class Field:
         ``wcs_maps`` (``{basename: map}``, see ``flags.map_cards``) records a
         WCS correction to drizzle each exposure with; used by the
         reference-catalog build only.
+
+        ``reset`` names exposures (basenames) whose flag files are reset even
+        though they look current: the combine phase passes the ones whose
+        bad_pixel / outlier config hashes no longer match the config.
+
+        With ``keep_spike_setting`` an existing flag file keeps the spike-mask
+        setting it was made with, whatever ``fuse_spike`` says: a standalone
+        resample runs no step that could derive the flags again, so it must
+        not reset them (it checks the setting itself and refuses a change).
         """
         from campfire_pipeline.nircam import flags as _flags
 
@@ -926,8 +972,13 @@ class Field:
         wanted = set()
         for src in canon:
             wanted.add(os.path.basename(_flags.flag_path(work_dir, src)))
-            _flags.ensure(work_dir, src, fuse_spike=fuse_spike,
-                          overwrite=overwrite,
+            fuse = fuse_spike
+            if keep_spike_setting:
+                made = _flags.read_header(work_dir, src)
+                if made is not None:
+                    fuse = bool(made.get('SPKFUSED', False))
+            _flags.ensure(work_dir, src, fuse_spike=fuse,
+                          overwrite=overwrite or os.path.basename(src) in reset,
                           wcs_map=(wcs_maps or {}).get(os.path.basename(src)))
         for name in os.listdir(work_dir):
             if name.endswith(_flags.SUFFIX) and name not in wanted:
@@ -936,6 +987,12 @@ class Field:
         if status is not None:
             status.load_flags(canon, work_dir)
         return sorted(canon)
+
+    def has_alignment(self, path, header):
+        """Whether the exposure *path* (primary header *header*) carries a
+        completed alignment: a real ``CFP_ALGN`` solution."""
+        from campfire_pipeline.common import cfp
+        return cfp.step_value(header, 'CFP_ALGN') not in (None, cfp.NOT_ALIGNED)
 
     def _quarantine_not_aligned(self, canon, work_dir):
         """Drop exposures without a completed alignment from the combine input.
@@ -953,7 +1010,7 @@ class Field:
           force it in with ``combine --include-unaligned``.
         * **no ``CFP_ALGN`` at all** — align has not solved this exposure (it was
           never run, was run over a different filter/tile subset, or its worker
-          died). Since an align-enabled field replaces ``jhat``, this exposure
+          died). This exposure
           has no automatic astrometric correction (at most a manual
           ``wcs_shift`` offset). Run ``cfpipe nircam align``.
 
@@ -981,7 +1038,7 @@ class Field:
                 f"--include-unaligned`.")
         if unstamped:
             log(f"combine: quarantined {len(unstamped)} exposure(s) with NO "
-                f"alignment stamp — align is enabled but has not solved them "
+                f"alignment stamp — align has not solved them "
                 f"(raw WCS). Run `cfpipe nircam align`, or `combine "
                 f"--include-unaligned`.")
         return kept
@@ -1017,12 +1074,13 @@ class Field:
             (crpix, crval, shape, rotation). ``crpix`` is 0-indexed; all
             other values match the tile config directly.
         """
-        if tile_name not in self.tiles:
+        tile = self._tile(tile_name)
+        forced = self.tile_pixel_scale(tile_name)
+        if forced is not None and pixel_scale != forced:
             raise ValueError(
-                f"Tile '{tile_name}' not found for field '{self.name}'. "
-                f"Available: {list(self.tiles.keys())}"
+                f"Tile '{tile_name}' is a Roman sky cell: its grid is "
+                f"{forced}, not {pixel_scale} (see tile_pixel_scale)."
             )
-        tile = self.tiles[tile_name]
 
         m = _PIXEL_SCALE_RE.match(pixel_scale)
         if not m:
@@ -1050,6 +1108,55 @@ class Field:
         rotation = tile.get('rotation', 0)
         crval = list(tile.get('tangent_point', list(self.tangent_point)))
         return crpix, crval, shape, rotation
+
+    def _tile(self, tile_name):
+        """The tile table of *tile_name*: the field's own, or else, for a
+        name like ``149p03x33y40``, that Roman sky cell
+        (``imaging/skycells.py``). Sky cells are not added to ``tiles``, so
+        they are drizzled only when named."""
+        if tile_name in self.tiles:
+            return self.tiles[tile_name]
+        from campfire_pipeline.imaging import skycells
+        if skycells.is_skycell(tile_name):
+            return skycells.skycell_tile(tile_name)
+        raise ValueError(
+            f"Tile '{tile_name}' not found for field '{self.name}'. "
+            f"Available: {list(self.tiles.keys())}, or a Roman sky cell "
+            f"(e.g. 149p03x33y40)"
+        )
+
+    def resolve_tiles(self, names):
+        """The tile names a ``--tiles`` argument gives, with sky cells
+        spelled in full: a tile of the field stays as it is, a cell name or
+        range expands (:func:`~campfire_pipeline.imaging.skycells.expand_cells`,
+        relative to :attr:`region`). Order kept, duplicates dropped; ``None``
+        for no names. ``ValueError`` for a name that is neither."""
+        if not names:
+            return None
+        from campfire_pipeline.imaging import skycells
+        out = []
+        for name in names:
+            if name in self.tiles:
+                out.append(name)
+            elif skycells.is_cells(name):
+                out.extend(skycells.expand_cells(name, self.region))
+            else:
+                raise ValueError(
+                    f"Tile '{name}' not found for field '{self.name}'. "
+                    f"Available: {list(self.tiles.keys())}, or a Roman sky "
+                    "cell (e.g. 149p03x33y40"
+                    + (", x33y40 or x30-35y38-42" if self.region else "")
+                    + ")")
+        return list(dict.fromkeys(out))
+
+    def tile_pixel_scale(self, tile_name):
+        """The pixel scale *tile_name* must be drizzled at whatever the
+        instrument's ``pixel_scale`` (``'55mas'`` for a Roman sky cell), or
+        ``None`` for a tile of the field."""
+        if tile_name in self.tiles:
+            return None
+        from campfire_pipeline.imaging import skycells
+        return skycells.PIXEL_SCALE if skycells.is_skycell(tile_name) else None
 
     def _reference_pixel_scale(self, tile_name, tile):
         """Return ``(scale_mas, section_dict)`` for the first WCS subsection."""
@@ -1120,12 +1227,7 @@ class Field:
             List of [RA, Dec] corners (4 entries, FITS pixel order:
             (1,1), (nx,1), (nx,ny), (1,ny)).
         """
-        if tile_name not in self.tiles:
-            raise ValueError(
-                f"Tile '{tile_name}' not found for field '{self.name}'. "
-                f"Available: {list(self.tiles.keys())}"
-            )
-        tile = self.tiles[tile_name]
+        tile = self._tile(tile_name)
         if 'corners' in tile:
             return tile['corners']
         return self._compute_corners_from_wcs(tile_name, tile)

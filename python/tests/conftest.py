@@ -26,6 +26,18 @@ def _never_the_real_data_root(monkeypatch, tmp_path_factory):
 # Shared in-memory fakes (tests/fakes.py, tests/fake_s3.py)
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _test_templates(monkeypatch):
+    """Release pages and Zenodo descriptions are written from the tests' own
+    templates (tests/templates.py), never from the shipped ones: those are
+    the owner's prose, and no test may depend on its wording."""
+    from campfire import dr_record
+
+    from .templates import TEMPLATES
+    shipped = dr_record.load_template
+    monkeypatch.setattr(dr_record, 'load_template', lambda name: TEMPLATES[name] if name in TEMPLATES else shipped(name))
+
+
 @pytest.fixture
 def fake_postgrest():
     """Factory for the shared PostgREST fake: ``fake_postgrest(tables={...},

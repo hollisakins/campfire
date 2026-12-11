@@ -11,12 +11,18 @@ import {
   formatFileSize,
   transferBytes,
   type EmbeddedDownloadToken,
+  buildPublicDownloadScript,
 } from '@/lib/nircam-download-script';
 import { mintNircamDownloadToken } from '@/lib/actions/download-token';
 
 interface CurlScriptGeneratorProps {
   selectedImages: NircamProductRow[];
   className?: string;
+  /** Build the script for a release: its archived files, named with its version. */
+  release?: { tag: string; version: string | null; label?: string };
+  /** A published release read at its own address: storage key -> the file's
+   *  public address. The script then needs no account and no token. */
+  publicUrls?: Record<string, string>;
 }
 
 // Where the script will send its API calls: this deployment. The component is
@@ -55,6 +61,8 @@ interface TokenState {
 export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
   selectedImages,
   className = '',
+  release,
+  publicUrls,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -74,6 +82,7 @@ export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
       setTokenState(null);
       return;
     }
+    if (publicUrls) return; // public files: nothing to mint
     let cancelled = false;
     mintNircamDownloadToken()
       .then((res) => {
@@ -97,19 +106,21 @@ export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isExpanded]);
+  }, [isExpanded, publicUrls]);
 
   // Only build once the panel is open and the token answer is in: a
   // whole-field selection is thousands of lines, and the generation timestamp
   // should be when the user looked.
   const script = useMemo(
     () =>
-      isExpanded && tokenState && !tokenState.linkRefused
-        ? buildNircamDownloadScript(selectedImages, siteOrigin(), { token: tokenState.token ?? undefined })
-        : '',
-    [isExpanded, tokenState, selectedImages],
+      publicUrls
+        ? (isExpanded ? buildPublicDownloadScript(selectedImages, publicUrls, siteOrigin(), { release }) : '')
+        : isExpanded && tokenState && !tokenState.linkRefused
+          ? buildNircamDownloadScript(selectedImages, siteOrigin(), { token: tokenState.token ?? undefined, release })
+          : '',
+    [isExpanded, tokenState, selectedImages, release, publicUrls],
   );
-  const preparing = isExpanded && tokenState === null;
+  const preparing = isExpanded && tokenState === null && !publicUrls;
   // A share-link visitor, whether or not they got a credential: no account,
   // so no API key and no CLI to point them at.
   const shareLinkSession = tokenState?.linkRefused || tokenState?.token?.shareLink === true;
@@ -193,7 +204,7 @@ export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
               </div>
             </div>
           )}
-          {!preparing && !tokenState?.token && (
+          {!preparing && !tokenState?.token && !publicUrls && (
             <div className="px-4 pt-4">
               <div className="flex items-start gap-2 rounded-lg p-3 bg-amber-100 dark:bg-amber-900/40 border border-amber-200 dark:border-amber-800/50">
                 <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-800 dark:text-amber-300" />
@@ -262,7 +273,7 @@ export const CurlScriptGenerator: React.FC<CurlScriptGeneratorProps> = ({
 
           {/* Programmatic access pointer. Not for a share-link visitor: the
               CLI and the Python client both want an account's API key. */}
-          {!shareLinkSession && (
+          {!shareLinkSession && !publicUrls && (
           <div className="px-4 pb-4">
             <div className="flex items-start gap-2 bg-background border border-border rounded-lg p-3">
               <Info className="w-4 h-4 text-text-secondary mt-0.5 shrink-0" />

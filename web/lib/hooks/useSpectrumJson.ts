@@ -14,30 +14,44 @@
 // before the 2-D S/N array lands. When the front is not configured the same
 // queries fall back to /api/spectrum and /api/redshift-fit, which stream.
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useQuery, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { SpectrumData, SpectrumData1D } from '@/app/api/spectrum/route';
 import type { RedshiftFitData } from '@/app/api/redshift-fit/route';
 import type { LineFitData } from '@/app/api/line-fit/route';
 import {
   NO_FRONT,
-  sidecarRouteUrl,
+  sidecarAddress,
   spectrum1dSources,
   spectrumSidecarsKey,
   spectrumJsonKey,
   spectrum1dKey,
   redshiftFitKey,
   lineFitKey,
+  type SidecarAddress,
   type SpectrumSidecarUrls,
 } from '@/lib/spectrum-sidecars';
 import { fetchJson } from '@/lib/fetch-json';
-import { useDrTag } from '@/lib/dr/client';
+import { useCatalogSource } from '@/lib/sources/client';
+import { sourceUrl } from '@/lib/sources/source';
 
-// Under a data release (P6c-2) every fetch names the release: the resolve
-// and the streaming routes answer with the release's archived copies, and the
-// cache keys carry the tag so live and release entries never mix. `dr` is
-// null for the live catalog; the hooks read it from the DrProvider.
-type Dr = string | null | undefined;
+// On a release or snapshot page every fetch goes to the source's own routes,
+// which answer with the release's copies, and the cache keys carry the
+// source so live and release entries never mix. `dr` is that address; null
+// for the live catalog.
+type Dr = SidecarAddress | null | undefined;
+
+/**
+ * Where the current page's spectra are read from: the source's own routes
+ * for a release or snapshot (lib/sources), else the live routes.
+ */
+export function useSidecarAddress(): SidecarAddress {
+  const source = useCatalogSource();
+  return useMemo(
+    () => (source.api ? { key: source.key, route: (livePath: string) => sourceUrl(source, livePath) } : sidecarAddress(null)),
+    [source],
+  );
+}
 
 // Sidecars only change on a re-deploy, and the routes already let the browser
 // keep them for a day; 30 min is long enough for a whole inspection session.
@@ -61,12 +75,12 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 }
 
 export function fetchSidecarUrls(fitsPath: string, dr?: Dr): Promise<SpectrumSidecarUrls> {
-  return fetchJson<SpectrumSidecarUrls>(`/api/spectrum/sidecars?path=${encodeURIComponent(fitsPath)}`, { dr });
+  return fetchJson<SpectrumSidecarUrls>(sidecarAddress(dr).route(`/api/spectrum/sidecars?path=${encodeURIComponent(fitsPath)}`));
 }
 
 export function spectrumSidecarsQueryOptions(fitsPath: string, dr?: Dr) {
   return {
-    queryKey: spectrumSidecarsKey(fitsPath, dr),
+    queryKey: spectrumSidecarsKey(fitsPath, sidecarAddress(dr).key),
     queryFn: () => fetchSidecarUrls(fitsPath, dr),
     staleTime: URLS_STALE_MS,
     gcTime: URLS_STALE_MS,
@@ -120,7 +134,7 @@ export async function fetchSpectrumJson(client: QueryClient, fitsPath: string, d
   const urls = await sidecarUrls(client, fitsPath, dr);
   const res = await fetchSidecar(
     urls.front ? urls.spectrum : null,
-    sidecarRouteUrl(`/api/spectrum?path=${encodeURIComponent(fitsPath)}`, dr),
+    sidecarAddress(dr).route(`/api/spectrum?path=${encodeURIComponent(fitsPath)}`),
     'Failed to load spectrum',
   );
   return res.json();
@@ -153,7 +167,7 @@ export async function fetchRedshiftFit(client: QueryClient, fitsPath: string, dr
       console.warn('zfit front fetch failed; falling back to /api/redshift-fit', err);
     }
   }
-  const res = await fetch(sidecarRouteUrl(`/api/redshift-fit?path=${encodeURIComponent(fitsPath)}`, dr));
+  const res = await fetch(sidecarAddress(dr).route(`/api/redshift-fit?path=${encodeURIComponent(fitsPath)}`));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed to load redshift fit (${res.status})`);
   return res.json();
@@ -175,7 +189,7 @@ export async function fetchLineFit(client: QueryClient, fitsPath: string, dr?: D
       console.warn('line-fit front fetch failed; falling back to /api/line-fit', err);
     }
   }
-  const res = await fetch(sidecarRouteUrl(`/api/line-fit?path=${encodeURIComponent(fitsPath)}`, dr));
+  const res = await fetch(sidecarAddress(dr).route(`/api/line-fit?path=${encodeURIComponent(fitsPath)}`));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed to load line fit (${res.status})`);
   return res.json();
@@ -183,7 +197,7 @@ export async function fetchLineFit(client: QueryClient, fitsPath: string, dr?: D
 
 export function spectrumJsonQueryOptions(client: QueryClient, fitsPath: string, dr?: Dr) {
   return {
-    queryKey: spectrumJsonKey(fitsPath, dr),
+    queryKey: spectrumJsonKey(fitsPath, sidecarAddress(dr).key),
     queryFn: () => fetchSpectrumJson(client, fitsPath, dr),
     staleTime: SIDECAR_STALE_MS,
     gcTime: SIDECAR_GC_MS,
@@ -192,7 +206,7 @@ export function spectrumJsonQueryOptions(client: QueryClient, fitsPath: string, 
 
 export function spectrum1dQueryOptions(client: QueryClient, fitsPath: string, dr?: Dr) {
   return {
-    queryKey: spectrum1dKey(fitsPath, dr),
+    queryKey: spectrum1dKey(fitsPath, sidecarAddress(dr).key),
     queryFn: () => fetchSpectrum1d(client, fitsPath, dr),
     staleTime: SIDECAR_STALE_MS,
     gcTime: SIDECAR_GC_MS,
@@ -201,7 +215,7 @@ export function spectrum1dQueryOptions(client: QueryClient, fitsPath: string, dr
 
 export function redshiftFitQueryOptions(client: QueryClient, fitsPath: string, dr?: Dr) {
   return {
-    queryKey: redshiftFitKey(fitsPath, dr),
+    queryKey: redshiftFitKey(fitsPath, sidecarAddress(dr).key),
     queryFn: () => fetchRedshiftFit(client, fitsPath, dr),
     staleTime: SIDECAR_STALE_MS,
     gcTime: SIDECAR_GC_MS,
@@ -210,7 +224,7 @@ export function redshiftFitQueryOptions(client: QueryClient, fitsPath: string, d
 
 export function lineFitQueryOptions(client: QueryClient, fitsPath: string, dr?: Dr) {
   return {
-    queryKey: lineFitKey(fitsPath, dr),
+    queryKey: lineFitKey(fitsPath, sidecarAddress(dr).key),
     queryFn: () => fetchLineFit(client, fitsPath, dr),
     staleTime: SIDECAR_STALE_MS,
     gcTime: SIDECAR_GC_MS,
@@ -228,7 +242,7 @@ export function useSpectrumCacheTrim(trigger: unknown): void {
 /** The full spectrum JSON (1-D + 2-D S/N). */
 export function useSpectrumJson(fitsPath: string, enabled = true) {
   const client = useQueryClient();
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   const query = useQuery({ ...spectrumJsonQueryOptions(client, fitsPath, dr), enabled });
   useSpectrumCacheTrim(query.data);
   return query;
@@ -239,7 +253,7 @@ export function useSpectrumJson(fitsPath: string, enabled = true) {
  * only landing that would bound the cache. */
 export function useSpectrum1d(fitsPath: string, enabled = true) {
   const client = useQueryClient();
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   const query = useQuery({ ...spectrum1dQueryOptions(client, fitsPath, dr), enabled });
   useSpectrumCacheTrim(query.data);
   return query;
@@ -247,7 +261,7 @@ export function useSpectrum1d(fitsPath: string, enabled = true) {
 
 export function useRedshiftFit(fitsPath: string, enabled = true) {
   const client = useQueryClient();
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   return useQuery({ ...redshiftFitQueryOptions(client, fitsPath, dr), enabled });
 }
 
@@ -255,7 +269,7 @@ export function useRedshiftFit(fitsPath: string, enabled = true) {
  * "Lines" toggle), never prefetched — most spectra have no line fit yet. */
 export function useLineFit(fitsPath: string, enabled = true) {
   const client = useQueryClient();
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   return useQuery({ ...lineFitQueryOptions(client, fitsPath, dr), enabled });
 }
 
@@ -263,7 +277,7 @@ export function useLineFit(fitsPath: string, enabled = true) {
  * row already carries the scalars the caller needs). */
 export function useRedshiftFits(fitsPaths: string[], enabled?: boolean[]) {
   const client = useQueryClient();
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   return useQueries({
     queries: fitsPaths.map((p, i) => ({
       ...redshiftFitQueryOptions(client, p, dr),
@@ -355,6 +369,6 @@ export function fullPayloadIsSeparate(urls: SpectrumSidecarUrls | null | undefin
 
 /** The resolved sidecar urls as a query (shared with every sidecar fetch). */
 export function useSpectrumSidecarUrls(fitsPath: string, enabled = true) {
-  const dr = useDrTag();
+  const dr = useSidecarAddress();
   return useQuery({ ...spectrumSidecarsQueryOptions(fitsPath, dr), enabled });
 }

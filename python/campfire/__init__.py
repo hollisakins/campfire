@@ -2,7 +2,7 @@
 CAMPFIRE Python API Client
 
 Python interface for querying and downloading NIRSpec spectroscopic data
-from the CAMPFIRE archive (COSMOS Archive of MultiPle-Field Internal Reductions & Extractions).
+from the CAMPFIRE archive (COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Reductions & Extractions).
 """
 
 from .client import Campfire
@@ -23,7 +23,9 @@ from .exceptions import (
     APIError,
     DRModeError,
     DRLoadError,
+    ClientTooOld,
 )
+from .catalog_model import CatalogModelMismatch
 from .flags import (
     RedshiftQuality,
     DQFlags,
@@ -68,6 +70,8 @@ __all__ = [
     "APIError",
     "DRModeError",
     "DRLoadError",
+    "ClientTooOld",
+    "CatalogModelMismatch",
     # Flags
     "RedshiftQuality",
     "DQFlags",

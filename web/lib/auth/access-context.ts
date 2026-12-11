@@ -30,6 +30,7 @@
 // backstop, and link traffic is negligible.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { createServiceClient } from '@/lib/supabase/service';
 
 /**
@@ -112,7 +113,7 @@ function deadContext(userId: string): AccessContext {
   };
 }
 
-async function computeAccessContext(userId: string, db: SupabaseClient): Promise<AccessContext> {
+async function computeAccessContext(userId: string, db: SupabaseClient<Database>): Promise<AccessContext> {
   // One wall-clock hop: the three independent reads in parallel.
   const [profileRes, grantsRes, programsRes] = await Promise.all([
     db
@@ -209,7 +210,7 @@ function sweep(now: number): void {
  *
  * `db` is injectable for tests; production callers omit it.
  */
-export function getAccessContext(userId: string, db?: SupabaseClient): Promise<AccessContext> {
+export function getAccessContext(userId: string, db?: SupabaseClient<Database>): Promise<AccessContext> {
   const now = Date.now();
   const hit = cache.get(userId);
   if (hit && hit.expiresAt > now) return hit.promise;

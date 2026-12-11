@@ -18,10 +18,12 @@ import os
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import log
-from campfire_pipeline.common.parallel import dispatch
 from campfire_pipeline.config import get_nircam_step_config as get_step_config
 from campfire_pipeline.nircam import orchestrate as _nircam
 from campfire_pipeline.nircam.status import StepStatus
+
+# carries the run's config hashes into the worker processes (common/cfp.py)
+dispatch = _nircam.dispatch
 
 # [miri.align] settings that are angles on the sky, and the same in its tie.
 _ALIGN_ANGLES = ('match_radius', 'd2d_max', 'max_residual_arcsec', 'tolerance')
@@ -307,10 +309,24 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
             f"{filtname} have not reached this step; skipping until the whole "
             f"filter has")
         return
-    if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures):
+    # Exposures left under another config (outside the run's tiles, or with
+    # no uncal on disk to remake them from) are donors and are not rewritten:
+    # bkg already ran on the frame this step made for them, and a new stamp
+    # would hide the mismatch combine refuses them for.
+    hold = _nircam._held_exposures(field, own, status, overwrite=overwrite)
+    if aux is not None:
+        hold += _nircam._held_exposures(aux, auxiliary, status,
+                                        overwrite=overwrite)
+    held = set(hold)
+    if not overwrite and all(status.has(f, 'CFP_SBKG') for f in exposures
+                             if f not in held):
         log(f"superbg: CFP_SBKG already set on all {len(exposures)} exposures "
             f"for {filtname}; skipping")
         return
+    if hold:
+        log(f"superbg: {len(hold)} exposure(s) of {filtname} were processed "
+            f"under a different config and are left as they are (donors "
+            f"only)")
     from campfire_pipeline.miri.steps.superbg import run_superbg
     cfg = get_step_config('superbg', config, field)
     bkg_cfg = get_step_config('bkg', config, field)
@@ -318,7 +334,7 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
     mask_cfg = dict(bkg_cfg.get('mask', {}), **(cfg.get('mask') or {}))
     written = run_superbg(exposures, field, filtname, cfg, mask_cfg,
                           n_processes=n_processes, auxiliary=auxiliary,
-                          bkg_config=bkg_cfg)
+                          bkg_config=bkg_cfg, hold=hold)
     status.mark_all(written, 'CFP_SBKG')
 
 
@@ -342,6 +358,15 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
     filters = list(filters) if filters else list(field.filters)
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== MIRI process phase: field={field.name}, filters={filters} ===")
+    # Stamp each hashed step's config hash beside its card (the table is
+    # config.HASHED_STEPS['miri']), and reprocess what was made under another.
+    expected = _nircam._activate_config_hashes(config, field)
+    if not overwrite:
+        _nircam._reprocess_mismatched(field, filters, status, expected,
+                                      tiles=tiles)
+        if field.auxiliary_field() is not None:
+            _nircam._reprocess_mismatched(field.auxiliary_field(), filters,
+                                          status, expected)
     prefetch_process_references(field, filters, status=status,
                                 overwrite=overwrite)
     if field.auxiliary_field() is not None:
@@ -355,8 +380,10 @@ def run_process(field, config, filters=None, n_processes=1, overwrite=False,
 
 
 def run_step(step_name, field, config, filters=None, n_processes=1,
-             overwrite=False, tiles=None, epoch=None):
-    """Run one named step across the field's filters."""
+             overwrite=False, tiles=None, epoch=None, **checks):
+    """Run one named step across the field's filters. ``checks`` are the
+    combine config-check overrides a standalone resample takes
+    (``allow_unhashed``, ``allow_config_mismatch``)."""
     if step_name not in STEP_NAMES:
         raise ValueError(f"Unknown step '{step_name}'. Known: {STEP_NAMES}")
     filters = list(filters) if filters else list(field.filters)
@@ -368,10 +395,12 @@ def run_step(step_name, field, config, filters=None, n_processes=1,
         for filt in filters:
             _nircam.run_step(step_name, _field_for_filter(field, config, filt),
                              config, filters=[filt], n_processes=n_processes,
-                             overwrite=overwrite, tiles=tiles, epoch=epoch)
+                             overwrite=overwrite, tiles=tiles, epoch=epoch,
+                             **checks)
         return
     status = _scan_status(field, filters, overwrite=overwrite)
     log(f"=== Step '{step_name}': field={field.name}, filters={filters} ===")
+    _nircam._activate_config_hashes(config, field)
     if step_name in _CRDS_STEPS:
         from campfire_pipeline.nircam.prefetch import (
             prefetch_process_references)

@@ -134,6 +134,20 @@ def test_archive_keys_parse_read_only(case):
     # The live key is a different object: rebuilding a LIVE parse of the same relpath gives it.
     live = L.parse_relpath(case["relpath"])
     assert live.is_live and L.key_for_parsed(live) == case["live_canonical"]
+    # The public pool: the same key shape under public/, the same object rules.
+    assert pk.pool == "archive" and L.archive_pool(key) == "archive"
+    public = L.repool_key(key, "public")
+    assert public == "public/" + key.split("/", 1)[1] and L.archive_pool(public) == "public"
+    ppk = L.parse_key(public)
+    assert (ppk.root, ppk.root_id, ppk.pool) == (L.ROOT_ARCHIVE, case["root_id"], "public")
+    assert (ppk.product_type, ppk.scope, ppk.filename) == (pk.product_type, pk.scope, pk.filename)
+    assert L.key_for_parsed(ppk) == public and L.repool_key(public, "archive") == key
+    assert L.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=case["root_id"], pool="public") == public
+    assert L.key_to_relpath(public) == case["relpath"]
+    assert L.is_readable_key(public) and not L.is_writable_key(public)
+    with pytest.raises(L.LayoutError):
+        L.archive_key(pk.product_type, pk.scope, pk.filename, content_hash=case["root_id"], pool="live")
+    assert L.archive_pool(case["live_canonical"]) is None and L.archive_pool("public") is None
     assert L.is_readable_key(key) is True and L.is_known_key(key) is True
     assert L.is_writable_key(key) is False
     assert L.is_compressed_key(key) is case["compressed"]
@@ -188,11 +202,15 @@ def test_archive_rejected_hashes_and_products():
 
 
 def test_dr_tree_helpers(tmp_path):
-    assert L.is_dr_tag("DR2026.1") and not L.is_dr_tag("2026.1") and not L.is_dr_tag("DR2026")
-    assert L.dr_dir("DR2026.1", root=tmp_path) == tmp_path / "dr" / "DR2026.1"
+    # the pattern the database enforces: a release is named by scope and version
+    for tag in ("cosmos-v1.3", "goods-n-v1.0", "nirspec-v1.0", "DR2026.1"):
+        assert L.is_dr_tag(tag), tag
+    for tag in ("v", "_x", "-x", "has space", "a/b", "x" * 65, ""):
+        assert not L.is_dr_tag(tag), tag
+    assert L.dr_dir("cosmos-v1.3", root=tmp_path) == tmp_path / "dr" / "cosmos-v1.3"
     assert L.roots(tmp_path).dr == tmp_path / "dr"
     with pytest.raises(LayoutError):
-        L.dr_dir("nope", root=tmp_path)
+        L.dr_dir("no/pe", root=tmp_path)
 
 
 def test_live_parses_default_to_live_root():
@@ -280,3 +298,24 @@ def test_cross_package_agreement(tmp_path, monkeypatch):
                     data_subdir="7076", files=["jw*"], gratings=["PRISM"])
     o.setup_workspace_directory(str(tmp_path / "raw"), str(tmp_path / "products"))
     assert Path(o.workspace_dir) == expected
+
+
+def test_scratch_products_follow_campfire_scratch(tmp_path, monkeypatch):
+    from campfire_layout import Scope, dir_for, local_path, scratch_work_dir
+    from campfire_layout import products
+    root, scratch = tmp_path / 'root', tmp_path / 'scratch'
+    scope = Scope(pid='1084', filt='f158', field='deep')
+    monkeypatch.delenv('CAMPFIRE_SCRATCH', raising=False)
+    assert dir_for('romanwfi_exposure', scope, root=root).is_relative_to(root)
+    assert scratch_work_dir() is None
+    monkeypatch.setenv('CAMPFIRE_SCRATCH', str(scratch))
+    assert (dir_for('romanwfi_exposure', scope, root=root)
+            == scratch / 'products/romanwfi/exposures/1084/f158')
+    assert local_path('romanwfi_exposure_preview', scope, 'x_preview.png',
+                      root=root).is_relative_to(scratch)
+    assert dir_for('romanwfi_mosaic', scope, root=root).is_relative_to(root)
+    assert scratch_work_dir() == scratch / 'tmp'
+    # only remakeable, unpublished products may be working files
+    for spec in products.PRODUCTS.values():
+        if spec.scratch:
+            assert spec.bucket is None and spec.lifecycle.value == 'regenerable'

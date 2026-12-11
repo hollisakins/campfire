@@ -14,108 +14,418 @@ by scientific impact:
   internal refactors, tests). Triggers a **PATCH** bump.
 
 Versions are git tags of the form `pipeline-vX.Y.Z` (resolved by
-`setuptools-scm`). Install a specific release — `campfire-layout` is a sibling
-package in the same repository that isn't on PyPI, so install it alongside:
+`setuptools-scm`), and each is published to PyPI. Install a specific release:
 
 ```
-pip install \
-  "campfire-layout @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=layout" \
-  "campfire-pipeline @ git+https://github.com/hollisakins/campfire.git@pipeline-vX.Y.Z#subdirectory=pipeline"
+pip install campfire-pipeline==X.Y.Z
 ```
 
 Release procedure: entries accumulate under `## Unreleased` below; run
 `scripts/release-pr.sh --pipeline X.Y.Z` (or the `/release` slash command) to
-release them with everything on `dev`. The tag is created when that PR merges.
+release them with everything on `dev`. The tag is created and the release
+published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+- **MIRI `detector1` runs with the CRDS parameters at every filter**
+  (`[miri.detector1] shower_filters = []`, was F560W, F770W, F1000W). The
+  stronger cosmic-ray shower settings flagged jumps on 99% of pixels (35%
+  with CRDS), made mosaics no deeper on SMILES and up to 23% shallower in some
+  Abell 2744 visits at F1000W, and took 22% of one COSMOS-3D source's F1000W
+  flux. With CRDS parameters the frames match the archive's.
+
 ### Algorithm
+- **MIRI super-background: pools, masks and templates** (`miri/superbg.py`,
+  `miri/steps/superbg.py`, `miri/visitmask.py`). Depth below is the scatter of
+  0.3" apertures on blank sky, ours over the reference's.
+  - `pool = "auto"` (default; `"time"` keeps the nearest-in-time pools)
+    searches per visit for a pool of whole visits, runs the best candidates
+    and the time pool through the template, the flags and the `bkg` step, and
+    scores each by aperture scatter in the visit's mosaic. A candidate
+    replaces the time pool only if it is more than `auto_margin = 0.02` better
+    at `auto_confidence = 0.975` over bootstrap draws, and never if it leaves
+    uncovered any part of the visit the time pool covers (aperture scatter
+    cannot see a hole). Abell 2744: 0.4-0.7% deeper at F770W, F1000W, F1280W
+    and F1800W, a few visits ~10% deeper, no filter shallower.
+  - Masks: each pass also detects sources in the mosaic of each visit
+    (`visit_masks = true`, dilation `[miri.superbg.visit_mask]`); on Abell
+    2744 F770W faint injected sources were caught 67-100% of the time against
+    ~20% and kept 93-98% of their flux against 78-88%, mosaic 6% deeper. The
+    template's masks take half the `bkg` step's dilation
+    (`[miri.superbg.mask]`): 0.5-5% deeper on SMILES and Abell 2744, source
+    fluxes within 0.05% to F1800W (0.5% at F2100W/F2550W). A field can add a
+    sky mask (`mask_file` in `[<field>.miri.superbg]`).
+  - Template holes (pixels masked in every donor) are flagged `DO_NOT_USE`
+    and filled by the mosaic (`hole_fill = 0`); `hole_fill > 0` interpolates
+    them, which spread warm pixels into negative blobs (Abell 2744 F560W: 5%
+    noisier). Inside a visit's holes, warm pixels (above 4x every neighbor on
+    the stack) are flagged: in program 7078 F560W ~200 of them outnumbered the
+    real sources and left six of eight exposures unaligned.
+  - `donor_match = 16`: before the donors are combined, each pool member's
+    smooth deviation from the pool median (16 px block-median mesh) is
+    removed, so a pixel with only some of the pool as donors gets the
+    template the whole pool would give. Noise at masked fake-source sites
+    4-5% lower, same recovered flux, mosaics 0.2-1.1% deeper; it removed
+    disks of light around sources in small-dither visits.
+  - `fill_pool = 16`: where every other exposure of a visit masks a pixel
+    (a small-dither visit around a bright source), its template there is the
+    median of all other visits' exposures, offset to the rest of its template.
+    The few frames of the pool's other visit had left haloes (Abell 2744
+    F1000W visit 4530001001: light 2.5-3" from its brightest star 0.023
+    MJy/sr, now 0.009). Depth unchanged or up to 0.5% deeper over nine
+    filters; fluxes and under-mask recovery unchanged.
+  - F2100W/F2550W add their visit's fine structure only where the exposure
+    has at least `min_pool` donors: from a few siblings it made Abell 2744's
+    mosaics 1.5x (F2550W) and 1.12x (F2100W) noisier.
+  - `[miri.superbg.by_filter.<filter>]` replaces any key for one filter, and
+    `max_days = 0` means no limit. Per-pixel medians over a stack take one
+    sort (0.3 s instead of ~20 s for 48 full frames).
+- **MIRI `bkg`: windowed rows and columns, and inverse-variance weights.**
+  After the full-length row and column medians, the levels left along each
+  row and column in 256 px windows are removed (`[miri.bkg.striping]
+  row_window`, `column_window`; `readout.windowed_term`), each scaled by
+  n / (n + `window_shrink` = 64) for its n unmasked pixels so it fades to 0
+  under a mask; this removes detector-aligned spikes and striping that drifts
+  along the row. A source the mask misses loses a share of its flux to it:
+  on Abell 2744 F1000W, injected sources at unmasked sites kept 0.98x their
+  flux (S/N 0.98x; 0.93x with 128 px windows), masked sources and bright
+  fluxes are unchanged. The variance rescaled to the measured sky scatter is
+  written into `VAR_RNOISE`, as NIRCam's step does, so the drizzle's `ivm`
+  weights are inverse variances: with read noise alone the sky ran 12-35x
+  sqrt(`VAR_RNOISE`) by visit, visits were mis-weighted and the mosaic
+  background lifted one visit's sky by 0.2 sigma; mosaics 1-6% deeper at
+  F770W and F1000W.
+- **MIRI `edge` flags no rows by default** (`rows = 0`, was 16): after
+  `superbg` only the top 4-12 rows at F1500W-F2550W keep structure, and 16
+  rows made every mosaic 0.5-1.4% shallower and left seams between SMILES
+  pointings. `lyot_rows` / `lyot_columns` flag the Lyot field's margin alone,
+  for a field whose top Lyot rows a donor visit spoils (Abell 2744 F1500W:
+  16 rows removed a glow at 0.0-0.4% of depth).
+- **MIRI mosaic background masks take NIRCam's dilation at its angular
+  scale** (`[miri.resample] tier_dilate_size = [17, 13, 11, 9]`, half the
+  pixel count at 60 mas), removing more diffuse light around bright galaxies
+  and stars.
+- **Checks.** SMILES against DR1, scatter of 0.33" apertures, before
+  `donor_match`, `fill_pool` and the windowed terms: 0.99-1.015 of DR1's from
+  F560W to F1800W, 0.90-0.93 at F2100W and F2550W. Abell 2744 against the
+  UNCOVER v0.1 mosaics (`lyot_rows = 16` for that field), before the windowed
+  terms: 1.08-1.14 from F560W to F1800W, 1.47-1.53 at F2100W and F2550W; the
+  256 px windows were measured at F1000W only.
+- **Roman mosaics on a field's own tiles default to 60 mas** (was 55), so
+  each pixel is 2 x 2 NIRCam 30 mas pixels; set
+  `[<field>.romanwfi.resample].pixel_scale` to change it. Sky cells stay at
+  55 mas. Download by field now keeps only files touching the field's tiles
+  when it has no region (it took whole programs). Roman mosaics carry
+  `MJD-BEG` / `MJD-AVG` / `MJD-END` in their SCI header (and so in the split
+  `_sci.fits`), as NIRCam's do; an exposure whose Level 2 file has no
+  `mid_time` takes its mid-time halfway between start and end.
+- **Roman sky cells are drizzled in blocks** (`imaging/blocks.py`): up to
+  `[romanwfi.resample].block_cells` x `block_cells` cells (default 4) as one
+  array, cut into the cells. A detector falls on four to nine cells and was
+  read and mapped once for each; now once per block. On 32 NEP F158 cells,
+  4 x 4 blocks took 168 s against 435 s cell by cell (40 detector reads
+  against 143; peak memory 16 GiB against 5). Cells and blocks are windows
+  of one pixel grid per projection region, so a cell is the same whatever
+  block made it: bit-identical at `pixfrac = 1` (all 32 cells, block sizes 1
+  to 6), to float rounding below it. Two things changed in the pixels to
+  get there. The drizzle library clips an input that is partly on the
+  output array along straight lines between its corners, and distortion
+  bows a WFI detector's edges by up to 4.5 pixels, so a sliver along the
+  edges was lost, a different one on each array: **the outer 6 pixels of
+  every detector now get no weight in a sky cell** (0.6% of its area). And a
+  block reaches 16 pixels beyond its cells, so a cell's outer pixels no
+  longer lack weight. Tiles of a field, for every instrument, are drizzled
+  as before and still lose both. Sky cells no longer carry a context image
+  (`CON`): a cell's `INPUTS` table lists the exposures that put weight on
+  it, and its manifest every exposure within 16 pixels of it.
+- **Roman align is a fit per detector to Gaia, on by default**
+  (`[romanwfi.align] method = "detector"`, `enabled = true`). Each detector
+  of each exposure is fitted on its own to the field's catalog stars at its
+  epoch, from the Level 2 WCS (a shift and a 2 x 2 matrix with 20 stars or
+  more, a shift alone down to 5), so an exposure's map depends on nothing
+  but itself. Measured on NEP F158 (49 detectors, 8 visits, 38 to 68 stars
+  each): the Level 2 WCS is 7.0 mas from Gaia DR4 (median; 10.5 at most), by
+  an offset fixed per detector; detectors of different visits disagree by
+  10.5 mas (median; 15.5 at the 90th percentile) as delivered and 1.2 mas
+  (2.9) after the fit, on unsaturated sources above S/N 200. A Level 2 WCS
+  wrong by up to 1 arcsec is found, corrected and reported; an exposure that
+  cannot be fitted keeps its Level 2 WCS, with a warning at align and at
+  every combine. The tie between visits is kept as `method = "tie"`: it is
+  solved from every source above S/N 50, and fainter and extended sources
+  give offsets that differ from the stars' by 3 to 5 mas, so it left bright
+  stars 3 mas apart. **A Roman field now needs a catalog**, or `enabled = false` to use the
+  Level 2 WCS unchecked: the new `cfpipe romanwfi refcat --field <field>`
+  queries Gaia DR4 over the field's Level 2 files (in cones of 1 degree at
+  most) and writes `<field>_gaia_dr4.ecsv`. It is the only step that needs
+  the network; align stops with that command when the catalog is missing or
+  does not cover an exposure. The detections gain a `sat` column (a saturated or
+  unusable pixel in the core; such sources are not fitted), so `process`
+  detects again on existing exposures; mosaics of aligned fields are rebuilt.
+- **Roman outlier detection runs in blocks** (`[romanwfi.outlier] scope =
+  "block"`, the new default; `block_cells = 8`). The pass ran on one grid
+  per program covering every exposure, which a survey region cannot hold
+  (105,000 pixels across) and which cannot be split between jobs. It now
+  runs on windows of the projection region's grid at the detector's scale
+  (110 mas, 2 x 2 pixels of a sky cell), a block of exposures at a time.
+  Three changes make an exposure's flags the same whatever the block: each
+  exposure is drizzled by itself onto a window holding it whole; an
+  exposure is compared with every exposure of its program that overlaps
+  it, also outside the tiles a run is for; and its flags are derived
+  without its own earlier outlier flags and replace them (they were added
+  to). Each flag file records what its flags were derived from (`OUTSET`),
+  so an exposure is flagged again only when it or an exposure it overlaps
+  changes, is added or removed; the per-visit outlier manifests are not
+  written in this scope. A flag file whose flags come out unchanged keeps
+  its token, so no mosaic is rebuilt for it. Existing Roman flags are
+  derived again on the next combine (the config hash changed), and their
+  mosaics rebuilt.
+  Existing cell mosaics are not rebuilt by this change alone.
+
+### Infrastructure
+- **MAST search drops MRS detector files filed under MIRI imaging.** With
+  `--backend search` (and `--target`), imaging taken alongside MRS listed the
+  two spectrograph detectors' files of each exposure under the imaging filter
+  (programs 4530 and 7078 on Abell 2744: 105 files, 36 GB). The default
+  backend was not affected.
+- **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
+  lists the field's sky cells with coverage and their blocks from the Level
+  2 index alone (`roman/plan.py`), and with `--out` writes two job lists:
+  `process --part K/N`, which share no exposure, and `combine --block
+  <block>`, one block of cells each. A block job combines on a view of the
+  field that holds the block's exposures alone (its inputs and every
+  exposure the outlier pass compares them with) and keeps its flag files in
+  a directory of its own (`products/romanwfi_work/<field>/<filter>/blocks/
+  <block>/`), so jobs running at once write no file in common. It only
+  reads exposures, and stops when one it needs is not processed or not in
+  the map table. On NEP F158 (49 detectors, 86 cells, 10 blocks) two block
+  jobs run at once gave the same 14 cells as one combine of them: all 56
+  sci/err/wht/srcmask planes and the 12 outlier planes bit-identical.
+  `plan` leaves out blocks whose cells are all current: a cell's manifest
+  records a `plan_token`, a digest of the Level 2 identity, map and mask of
+  each input and of each exposure it is compared with, and of the config,
+  which the plan recomputes without opening an exposure. A cell counts
+  only when it was finished: its manifest lists the science, error and
+  weight files and each is on disk at the recorded size; a resample that
+  finds a manifest listing no files writes the separate files again. A
+  block job holds the exposures it compares to the process config, as it
+  does its inputs. Combining a
+  region field without `--tiles` makes its covered sky cells.
+- **A Roman sky cell keeps its separate files only** (`_sci`, `_err`,
+  `_wht`, `_srcmask`, `_exp`): the `_i2d.fits` is removed once they are
+  written, and no pre-background copy is made. New key
+  `[<instrument>.resample] keep_i2d`; unset, it and `keep_pre_bkgsub` are
+  true for a field's own tiles (as before, for every instrument) and false
+  for a sky cell. A cell then has no `_bkgsub.png` plot, which is drawn
+  from the copy.
+- **A Roman exposure's detections outlive a scratch purge.** `process`
+  also writes them to a small file per exposure under `$CAMPFIRE_ROOT`
+  (`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`, about
+  110 kB; `romanwfi_exposure_sources` in the layout), and `align` reads that
+  file, not the exposure. A field whose exposures were purged is aligned as
+  before, and an exposure made again with the same detections keeps its
+  fit: on NEP F158 (49 detectors), deleting the exposures, aligning and
+  processing again left the detections files untouched and the map table
+  byte-identical. An exposure processed before this gets its file at the
+  next align. Detections made from another version of a Level 2 file (it
+  was reprocessed and replaced) are not used: the exposure counts as not
+  processed until `process` makes it again. `cfpipe romanwfi status` starts with counts per stage (Level
+  2 files, processed, on disk, fitted, on their Level 2 WCS) taken from
+  those records, and `--summary` prints only them. `align.maps_for` gives a
+  job on part of a field its maps without writing the field's table, so
+  jobs running at once share no file they write. Fixed: an empty note in
+  the map table came back as `0.0` after a second align.
+- **Roman process and combine read and write far less** (for TACC, where the
+  Level 2 files sit on storage that reads about 100 MB/s). `process` runs
+  the steps an exposure needs in one pass: per WFI detector, 136 MB read and
+  351 MB written, against 1.2 GB read and 1.4 GB written step by step (each
+  save also wrote the file twice; a Roman exposure is now saved in one
+  write). Output is identical. A new `CAMPFIRE_SCRATCH` (optional, for every
+  instrument) holds working files that can be made again: the Roman
+  canonical exposures and previews, which are no longer meant for publishing
+  (layout: `scratch=True`, regenerable), and the outlier step's temporary
+  files. `process` makes again whatever was purged. A combine flag file now
+  records a digest of its exposure (pixels, noise arrays, WCS, masks), so an exposure
+  rewritten with the same content (made again after a purge, or re-saved)
+  keeps its outlier and bad-pixel flags and its mosaics are not rebuilt; any
+  real change still resets them. In the combine, manifests hash each input once per run instead of
+  once per manifest (the outlier pass wrote a manifest per visit, each
+  hashing every exposure of the program), and a Roman field's user masks go
+  to its flag files, so the combine never writes the shared exposures. On 25
+  exposures the combine read 27 GB instead of 93 GB and wrote 8.8 GB less.
+- **The tie (`align/tie.py`, NIRCam and Roman) scales to tens of thousands
+  of exposures.** The source positions and stars' proper-motion errors are
+  eliminated exactly before the factorization, sources are linked against
+  the nearby ones only, and only the stars that can reach a visit are moved
+  to its epoch. Results are unchanged (program 1084: maps equal to 1e-13
+  mas). On synthetic Roman fields, 4,000 exposures took 1.8 s instead of 7.5
+  minutes, and 40,000 exposures 52 s in 3.7 GB.
+
+### Algorithm
+- **Roman exposures are shared by every field, and a field's alignment is
+  its own.** A canonical Roman exposure is made once, under
+  `products/romanwfi/exposures/<PID>/<filter>/`, and belongs to every field
+  whose Level 2 files include it; a field's directory keeps only its mosaics.
+  Process steps are shared, so a field can no longer override `ingest`, `bkg`,
+  `detect` or `preview`. `bkg` now also detects the sources
+  (`[romanwfi.detect]`, stored as `ALGNCAT`, card `CFP_SRC`). `cfpipe romanwfi
+  align` no longer fits exposures to the catalog or rewrites them: it ties the
+  field's exposures from their Level 2 WCS (a linear map per visit and a shift
+  per detector, against the catalog's stars and the shared sources), writes
+  the maps to the field's `astrom_cats/tie/`, and the combine applies them;
+  exposures the tie did not reach are left out of the mosaic. On program 1084
+  (25 F158 exposures, Gaia DR4), the median offset between overlapping
+  exposures of different visits went from 6.5 mas (Level 2 WCS) to 1.3 mas,
+  90th percentile 12.9 to 4.2 mas. Canonical exposures in a field's own
+  directory, from before, are no longer read; process names them.
+
+## v1.0.6 — 2026-12-10
+
+### Calibration
+- **Gaia queries use DR4 (`gaiadr4.gaia_source`, epoch 2017.5), not DR3.**
+  `refcat.query_gaia` serves `cfpipe nircam refcat query --backend gaia`, the
+  Gaia stars of `ls_dr10` catalogs (`--stars gaia`) and `refcat add-gaia`. DR4
+  proper motions are about three times more precise at G 18–20 (median error
+  0.17 against 0.51 mas/yr), and more stars have one. Catalogs already on disk
+  don't change; ones queried from now on do. Spike masks stay on DR3, which
+  alone has the archive's 2MASS and AllWISE cross-matches.
+
+- **The empirical NIRSpec wavelength zero-point correction is on by default**
+  (`[nirspec.stage2].empirical_wavecorr = true`, was `false`): the JADES DR4
+  correction of Scholtz et al. 2025 is added to the CRDS `wavecorr` reference in
+  stage 2. Wavelengths change for spectra reduced from stage 2 on with this
+  default; spectra reduced before it used the plain CRDS file unless an
+  observation set the option. The file a spectrum was reduced with is in its
+  `R_WAVCOR` header keyword.
+
+### Algorithm
+- **`cfpipe romanwfi align` works on romancal Level 2 WCSs.** tweakwcs
+  refused to refine the tangent-plane correction romancal's tweakreg leaves in
+  the gwcs (it carries a Roman name, not JWST's), so every exposure came out
+  NOT_ALIGNED; align now picks the corrector of the matching name. Source
+  detection on Roman files masks only DO_NOT_USE, not SATURATED: romancal fits
+  a saturated pixel from its unsaturated reads, and those star cores still
+  centroid to under 10 mas, so masking them dropped most Gaia stars brighter
+  than G ~ 18 and left residuals over the 0.1" gate. On program 1084 (25 F158
+  exposures, Gaia DR4) the Level 2 WCSs sit about 3 mas from Gaia, 9 mas at
+  worst; aligned and tied, under 1 mas.
+- **NIRCam mosaics no longer carry the drizzle context extension by default**
+  (`[nircam.resample].write_context = false`, was `true`).
+- **NIRCam fields are always aligned by `align`; the `jhat` step is retired.**
+  `[nircam.align]` has no `enabled` switch any more: every NIRCam field runs the
+  align phase and must name its catalog in `[<field>.align]` (a field that names
+  none gets an error from `cfpipe nircam align`). `jhat` is no longer a process
+  step or a command; its module is kept, marked deprecated. No pixel changes for a
+  field that already had `enabled = true`. A field that was still aligned by `jhat`
+  must be aligned again before it can be combined: combine leaves out exposures
+  with no align solution (`--include-unaligned` overrides). `[miri.align]` and
+  `[romanwfi.align]` keep their `enabled` switch.
+- **Fixed-slit stage 2a honours `set_stellarity`.** Standalone fixed-slit exposures have
+  no MSA metafile, so `set_stellarity` was never applied and jwst's `srctype` fell back to
+  the APT source type. An APT `EXTENDED` target got the uniform path-loss correction,
+  `fix_units` then marked every exposure `SRCFLUX=F`, and stage 2b skipped the source,
+  leaving no spectrum (GO 2285). `set_stellarity` now maps to the `srctype` step's
+  `source_type` override with jwst's MSA threshold (> 0.75 or negative → `POINT`, else
+  `EXTENDED`), so with the default 1.0 fixed-slit targets are reduced as point sources
+  like MSA sources. Fixed-slit targets that APT already marks `POINT` are unchanged.
+- **Step config hashes for the imaging instruments, and mosaic manifest schema 2.** No
+  pixel changes for the same input and config; categorized Algorithm (not Infrastructure)
+  because `combine` can now refuse and `process` can now reprocess.
+  - *Per instrument.* Which steps are hashed is a table per instrument
+    (`config.HASHED_STEPS`); the hashing, the checks and the manifest read the table, the
+    config section and the key chain of the field they are given. NIRCam's table is the
+    list below. MIRI's is detector1, image2, edge, superbg (with the source mask of
+    `[miri.bkg]` it runs with), bkg and outlier, so `cfpipe miri process` stamps and
+    reprocesses, and `cfpipe miri combine` / `resample` / `run` check, with the same
+    `--allow-unhashed` / `--allow-config-mismatch` overrides. **Every existing MIRI
+    reduction needs `--allow-unhashed` until it is reprocessed**, like NIRCam's.
+    Roman WFI's is ingest (no parameters today), bkg and outlier: `cfpipe romanwfi
+    process` stamps them and, when the config of a step changed, ingests the exposure
+    again from its Level 2 file so bkg never runs twice on the same pixels;
+    `cfpipe romanwfi combine` / `resample` / `run` check, with the same overrides. A Roman
+    reduction made before this needs `--allow-unhashed` until it is reprocessed.
+  - *Config hashes.* Each pixel-affecting step (detector1, jackknife, persistence, wisp,
+    image2, edge, bkg, diag_striping, spike_mask, bad_pixel, outlier) writes a 12-character
+    hash of its resolved config beside its step card (`CFH_<step>` next to `CFP_<step>`).
+    `plot` keys and outlier's `in_memory` are excluded; everything else in the step's
+    section counts
+    (`config.step_config_hashes`, classification pinned by
+    `tests/test_nircam_config_hash.py`). The astrometry steps (wcs_shift, jhat, align) keep
+    their existing mechanisms (the WCS hash and the align card's catalog hash); resample
+    keeps its manifest `config_hash`. The cards are written by `cfp.format`, so no step
+    module changed.
+  - *`combine` / `resample` refuse* input exposures whose process-step hashes differ from
+    the current config (`--allow-config-mismatch` overrides) or that carry none because
+    they were processed before the hashes existed (`--allow-unhashed`). **Every existing
+    reduction needs `--allow-unhashed` until it is reprocessed.**
+    On an align-enabled field, exposures without a completed alignment are not checked
+    (combine keeps them out of the mosaic) unless `--include-unaligned` puts them back.
+    An exposure that went past a step the config has since switched on (jackknife,
+    diag_striping) counts as mismatched too; likewise combine flags made with bad_pixel
+    off are derived again once it is switched on.
+  - *`process` (without `--overwrite`) reprocesses* a mismatched exposure from its uncal
+    file, so after a refused combine `cfpipe nircam process` redoes exactly what the config
+    change touched. An exposure whose uncal is not on disk, or that carries no hashes, is
+    left as it is. `cfpipe nircam check` reports both groups per filter. A step that
+    works on a whole batch (NIRCam persistence; MIRI superbg, which takes the whole
+    filter whatever `--tiles` says) uses such an exposure as context and does not rewrite
+    it: rewritten, it would carry the current hash over pixels the later steps had
+    already changed, and pass the combine check.
+  - *Within combine*, a spike mask from a different config is recomputed. The combine
+    flag files (`nircam/flags.py`) record the bad_pixel / outlier config hash beside each
+    stamp, and flags made under another config are reset so those steps run again. The
+    per-detector bad-pixel masks carry the bad_pixel hash too and are rebuilt under a new
+    one (once for masks that predate it). A spike mask or flags with no hash at all (made
+    before the hashes existed) are derived again once too, with or without
+    `--allow-unhashed`: these steps are the combine's own, and the manifest records the
+    current config for them. A standalone `cfpipe nircam resample` runs none of them, so
+    it does not reset flag files (it would drop their outlier stamps without redoing
+    outlier) and it checks what they left: the flags' hashes, the spike mask's, and the
+    spike-mask setting the flags were made with. It refuses and points at `combine`, or
+    resamples them as they are with `--allow-config-mismatch` (another config) or
+    `--allow-unhashed` (no hash). A `--tiles` / `--epoch` run resets only the flag files of
+    its own exposures; the rest keep their stamps until the combine that covers them.
+  - *Mixed CRDS contexts or `jwst` versions* among a combine's inputs are reported as a
+    warning, never refused, and neither is part of the config hashes: whether a difference
+    matters for NIRCam imaging is the reducer's call. The manifest records both per input.
+  - *Manifest schema 2* (additive; `"schema": 2`), the same for every imaging
+    instrument, which it names (`instrument`). A filter aligned with another filter's
+    visit corrections records that filter's catalogs and `alignment.borrowed_from`. An
+    epoch alias's manifest lists its own files and its epoch definition. Per input: the exposure identity the
+    deploy uses (`canonical_hash`, SCI+DQ+CFMASK+CFSPIKE; `file_hash` stays SCI+DQ),
+    `program`, `cal_ver`, `crds_ctx`, and `detector` from the exposure's header (it was
+    read from a fixed place in the file name: `nrcalong.fits` for JWST, empty for Roman).
+    The resample `config_hash` now covers the drizzle's `weight_type` and `good_bits`
+    when they are set away from their defaults (no existing tile goes stale). Per
+    mosaic: `excluded` (reviewer exclusions and the field `skip` list), the one resolved
+    `config` of the instrument and its `config_hashes`, `tile_def` (the fields.toml tile and the WCS
+    it was drizzled onto), `software` versions, the `alignment` catalogs (name, sha256
+    and, for align, `role`: the `reference` catalog when the field names one, and the
+    `absolute` one; the solved-against catalog is the one that mosaic's own input
+    exposures say, which is not always the one configured now),
+    `outputs` (file names and sizes, recorded after bkgsub and the split), the combine
+    `flags`, and an `identity` hash over inputs, config hashes and tile WCS. Every schema-1
+    key keeps its name and meaning, so no tile goes stale and schema-1 manifests still
+    load. `pipeline_version` now honours the `[pipeline].version` override, like
+    `CMPFRVER`. Manifests are written atomically, through a hidden temporary file that
+    is not read as a product if a crash leaves it behind.
 - **MIRI imaging reduction: `cfpipe miri`.** A new arm for full-frame MIRI
   imaging, with the same three phases and the same per-exposure files as
   NIRCam. A field's MIRI filters live in `[<field>.miri]` of `fields.toml`
   (tangent point and tiles are the field's, shared with NIRCam) and its
   settings in `[miri.*]`.
-  - *process*: `detector1` and `image2` with the CRDS parameters (CRDS
-    corrects cosmic-ray showers from F560W to F1500W; `shower_filters` gives
-    listed filters stronger settings, none by default: at F560W and F1000W
-    they made mosaics no deeper on SMILES and up to 23% shallower in some
-    Abell 2744 visits at F1000W), `edge` (flags everything outside the imager
-    and Lyot fields, the LRS slit included, and an optional margin of rows,
-    `rows = 0` by default: after `superbg` only the top 4-12 rows at
-    F1500W-F2550W keep any structure, and a 16-row margin made every mosaic
-    0.5-1.4% shallower on SMILES and Abell 2744 and left noisier seams
-    between SMILES pointings; `lyot_rows` and `lyot_columns` flag the Lyot
-    field's margin alone, for a field whose top Lyot rows a donor visit
-    spoils: 16 rows removed a glow along Abell 2744 F1500W's Lyot edge at
-    0.0-0.4% of depth), `superbg`, `bkg`, `preview`.
+  - *process*: `detector1` and `image2` (stock, with cosmic-ray showers
+    corrected at F560W to F1000W), `edge` (flags everything outside the imager
+    and Lyot fields, the LRS slit included, and a configurable margin of
+    rows), `superbg`, `bkg`, `preview`.
   - `superbg` is the step with no NIRCam counterpart: per filter, the median
     of the field's own exposures with sources masked and the exposure itself
     left out, subtracted from each exposure and stored with it. Each visit's
     template uses the exposures nearest to it in time (`max_days = 5`, up to
     `max_pool = 48`), because the detector pattern changes over days; a visit
     with fewer than `min_pool = 12` takes the nearest 12 anyway and is
-    reported. `[miri.superbg.by_filter.<filter>]` replaces any of these for
-    one filter, and `max_days = 0` means no limit. The template's masks are
-    the `bkg` step's with half its dilation (`[miri.superbg.mask]`): the
-    median already rejects what few donors share, and the smaller masks made
-    mosaics 0.5-5% deeper on SMILES and Abell 2744 with source fluxes
-    unchanged (within 0.05% to F1800W, 0.5% at F2100W/F2550W). Each mask pass detects sources both in
-    every exposure and in the mosaic of each visit (`visit_masks = true`), the
-    two masks combined (the mosaic's dilation 0.6x the exposure's,
-    `[miri.superbg.visit_mask]`): on Abell 2744 F770W faint injected sources
-    were caught 67-100% of the time against about 20%, kept 93-98% of their
-    flux against 78-88%, the mosaic came out 6% deeper, and 36% of the good
-    pixels were masked against 25%. A field can add a mask of its own
-    (`mask_file` in `[<field>.miri.superbg]`: a FITS image with a celestial
-    WCS, such as a segmentation map of deeper imaging), resampled onto each
-    exposure and added to the masks in every pass. Per-pixel medians across
-    a stack are taken by one sort (numpy's `nanmedian` loops per pixel there:
-    0.3 s instead of about 20 s for 48 full frames). Pixels that stand out of a visit's stack are flagged. F2100W
-    and F2550W add the fine structure of the exposure's own visit, where the
-    exposure has at least `min_pool` donors: on Abell 2744 (one F2550W visit
-    of 4 exposures, F2100W pools of 12) the term, built from a few siblings,
-    made the mosaics 1.5x (F2550W) and 1.12x (F2100W) noisier than without it.
-    Before the donors are combined, each pool member's smooth deviation from
-    the pool's median (16 px mesh, `donor_match`) is removed, so a pixel
-    whose donors are only a subset of the pool gets the template the whole
-    pool would give: the noise at masked fake-source sites is 4-5% lower
-    with the same recovered flux, and the mosaics 0.2-1.1% deeper. Where
-    every other exposure of a visit masks a pixel, its template there comes
-    from all the other visits' exposures (`fill_pool = 16`, the mesh cell of
-    the offset to the rest of the template): a small-dither visit masks the
-    same area around a bright source in every exposure, and the few frames
-    of its pool's other visit, the only donors there, left disks of light
-    around those sources (Abell 2744 F1000W visit 4530001001: the light 2.5-3"
-    from its brightest star 0.023 MJy/sr against 0.009). Depth unchanged or
-    up to 0.5% deeper across the nine Abell 2744 filters, fluxes and
-    under-mask recovery unchanged.
-  - `pool = "auto"` (the default; `"time"` keeps the pools above) searches,
-    per visit, for a pool of whole visits that flattens the visit's own
-    exposures, then runs the best candidates and the time pool through the
-    template, the flags and the `bkg` step and scores each by the scatter of
-    0.33" apertures on background in the visit's mosaic (an aperture with an
-    uncovered pixel scores infinite). The winner replaces the time pool only
-    if it is more than `auto_margin = 0.02` better at `auto_confidence =
-    0.975` over bootstrap draws of the apertures, and never if it leaves more
-    of the visit uncovered than the time pool does: aperture scatter cannot
-    see a hole, and on Abell 2744 F560W the best-scoring pool of one visit
-    left 3% of it without coverage. Against `"time"` on Abell 2744: 0.4-0.7%
-    deeper mosaics at F770W, F1000W, F1280W and F1800W, a few visits about
-    10% deeper, no filter shallower and no coverage lost.
-  - Holes of the template (pixels masked in every donor) are left without a
-    template and flagged `DO_NOT_USE` (`hole_fill = 0`), and the mosaic
-    fills them from other exposures; `hole_fill > 0` interpolates them
-    instead, and also treats as holes the pixels whose donors would add more
-    than `hole_noise` times the exposure's own pixel noise. Interpolation
-    spreads warm pixels beside a hole into it: on Abell 2744 F560W it left
-    negative blobs and a mosaic 5% noisier than with holes flagged, which
-    cost under 0.1% of its coverage. Inside the holes of
-    a visit, warm pixels are found on the stack with sources left in, as
-    pixels more than four times any neighbor (no catalog-matched source peak in single exposures of SMILES, PRIMER or Abell 2744 at 5.6-10 microns reaches that): under the source masks of
-    program 7078 about 200 pixels, hot that season and flagged in every other
-    visit, had stayed in all eight F560W exposures, outnumbered the real
-    sources in the alignment catalogs and left six of the eight unaligned.
-    With them flagged the visit aligns (947 matches).
+    reported. Pixels that stand out of a visit's stack are flagged. F2100W
+    and F2550W add the fine structure of the exposure's own visit.
   - A field with too few exposures of its own can borrow from others:
     `auxiliary = [...]` in `[<field>.miri]` lists exposures taken elsewhere
     within a few days, which are reduced through `superbg` only (under
@@ -124,21 +434,10 @@ release them with everything on `dev`. The tag is created when that PR merges.
     it helped slightly in one test (SMILES F770W with PRIMER-COSMOS) and hurt
     with extended targets or mismatched background levels.
   - `bkg` runs the shared background chain with a level per region (imager,
-    Lyot), a 2-D mesh and one median per column and per row, rescales the
-    variance to the scatter measured on the cleaned frame, and writes that
-    total into `VAR_RNOISE`, as NIRCam's step does, so that the drizzle's
-    `ivm` weights are inverse variances. With read noise alone in
-    `VAR_RNOISE`, the sky noise ran 12-35x sqrt(`VAR_RNOISE`) by visit on
-    Abell 2744 F770W (by readout), visits were mis-weighted against each
-    other, and the mosaic background over-masked a single-integration visit
-    and lifted its sky by 0.2 sigma; with the total, that offset is gone and
-    the mosaics are 1-6% deeper (F770W, F1000W).
+    Lyot), a 2-D mesh and one median per column and per row, and rescales all
+    three variance arrays.
   - *align* and *combine* are NIRCam's, run one filter at a time so that
     matching radii and the mosaic background settings scale with the PSF.
-    The mosaic background's source masks take NIRCam's dilation at its
-    angular scale, half its pixel count at 60 mas
-    (`[miri.resample] tier_dilate_size`), which removes more of the diffuse
-    light around bright galaxies and stars.
     `[<field>.miri.align.reference_by_filter]` gives a filter a reference
     catalog of its own, and `[<field>.miri.align.borrow]` lets a filter with
     too few sources (F2550W) take the per-visit corrections of another filter
@@ -146,26 +445,240 @@ release them with everything on `dev`. The tag is created when that PR merges.
   - Mosaics are `mosaic_miri_<filter>_<field>_60mas_<tile>`; `campfire-layout`
     gains the MIRI exposure, mosaic, mask and super-background products.
   - Checked on SMILES (PID 1207, eight filters) against the SMILES DR1
-    mosaics on their pixel grid: scatter of 0.33" apertures on background
-    0.99-1.015 of DR1's from F560W to F1800W and 0.90-0.93 at F2100W and
-    F2550W, on the same apertures; bright-source fluxes within 3%. Not yet handled: persistence, subarrays beyond their own level and
+    mosaics on the same pixel grid: 5-sigma depth 0.87 to 0.99 of SMILES',
+    5-arcsec sky scatter 0.63 to 0.79 of SMILES', bright-source fluxes within
+    3%. Not yet handled: persistence, subarrays beyond their own level and
     template, publishing (`campfire deploy` does not read `[<field>.miri]`).
   - NIRCam output is unchanged. Shared code that became instrument-aware:
     `Field` (an `instrument` and its table of `fields.toml`), the step-config
     getter, `StepStatus` (a keyset), the exposure association (`MIR_IMAGE`,
     `mirimage`) and the tile-overlap test (array shape from the header).
+- **Roman WFI imaging reduction: `cfpipe romanwfi`.** A new arm that starts
+  from the Level 2 exposures (`*_cal.asdf`) and runs the same three phases as
+  NIRCam and MIRI. A field's Roman filters live in `[<field>.romanwfi]` of
+  `fields.toml` (tangent point and tiles are the field's) and its settings in
+  `[romanwfi.*]`. `romancal` and `roman_datamodels` are not needed.
+  - `cfpipe download --instrument romanwfi` downloads a program's Level 2
+    imaging into `raw/romanwfi/<pid>/<filter>/`, found through MAST's Roman
+    mission search (the CAOM catalog listed one visit of a program whose
+    every exposure the mission search had). `--filters` applies, and
+    `--target` / `--radius` keep the detectors whose footprint touches the
+    cone.
+  - *process*: `ingest`, `bkg`, `preview`. `ingest` writes one FITS file per
+    detector, `<exposure>_wfiNN.fits`, in MJy/sr, with the data quality flags
+    remapped to the JWST bit convention, the Level 2 gwcs (and a TAN-SIP
+    approximation of it) and, where the Level 2 file has none, a read-noise
+    variance derived from `err**2 - var_poisson`. The ASDF file is only read.
+  - `bkg` runs the shared background chain with the WFI's readout terms: a
+    level per amplifier (32), a 2-D mesh, a level per column and a level per
+    row common to the detector, which is where the 1/f noise of an H4RG read
+    through 32 amplifiers at once sits. `striping.per_amp` adds each
+    amplifier's own slow drift (off: it also takes real sky structure). The
+    variances then take the form the combine reads: `VAR_RNOISE` becomes the
+    background-limited variance (read noise plus the Poisson noise of the
+    subtracted background, from the smooth model, scaled to the measured sky
+    scatter) and `VAR_POISSON` what is above it.
+  - *align* is NIRCam's and off by default: a Level 2 WCS is already tied to
+    Gaia and is used as delivered. `[<field>.romanwfi.align]` turns it on and
+    names the catalog; each exposure is then fitted on its own
+    (`pool = "exposure"`). Borrowing another filter's solution is not
+    supported.
+  - *combine* is NIRCam's. Roman files reach the drizzle and the outlier pass
+    as chips through an adapter seam (`imaging/exposure.py`, ported from the
+    HST work with `imaging/grid.py`, `mosaic_io.py` and `outlier.py`): a
+    canonical file names its instrument in `CFINSTR`, and files without it
+    take the JWST datamodel path as before. The outlier pass flags a visit's
+    chips in groups that lie on top of each other, against whatever overlaps
+    them. Mosaics are `mosaic_romanwfi_<filter>_<field>_55mas_<tile>`;
+    `campfire-layout` gains the Roman exposure, mosaic, mask and raw
+    products.
+  - Checked on the simulated High Latitude survey exposures (program 342,
+    F087, four detectors of one visit): the reduction runs from the Level 2
+    files to the mosaic. With a readout pattern measured on thermal-vacuum
+    darks added to one detector, `bkg` leaves row medians at 1.15x and
+    column medians at 1.15x the white-noise floor (from 11.8x and 4.6x) and
+    4.4-arcsec means at 1.5x (from 6.5x); in the mosaic the pattern's 4.4-arcsec scatter drops to
+    a third of what it is without the row and column terms. With each
+    exposure's WCS moved by 0.3 to 0.6 arcsec (a shift and a roll of up to 80
+    arcsec), `align` returns it to within 2 mas of where aligning the unmoved
+    exposures to the same catalog puts them.
+    Not yet handled: real 1/f in Level 2 data (the simulations have none, and
+    the pattern added is the raw one, before any reference-pixel correction),
+    persistence and saturation flags beyond the Level 2 ones, the web side
+    and publishing.
+  - NIRCam and MIRI output is unchanged. Shared code that became
+    instrument-aware: `Field` (how a file glob names its program, the raw
+    suffix), the exposure association (`WFI_IMAGE`, `wfi01`-`wfi18`), and the
+    places align, masks and previews open an exposure (`model_io`).
+- **A Roman sky cell is a tile of every field, for every imaging instrument.**
+  `--tiles 149p03x33y40` builds the mosaic on that cell of the Roman sky map
+  (CRDS `roman_wfi_skycells_0002`): its tangent point, north up, 5000 x 5000
+  pixels of 55 mas. A sky cell is always drizzled at 55 mas, whatever the
+  instrument's `pixel_scale`, so NIRCam and MIRI mosaics can be made on the
+  same grid as Roman's, and as the archive's Level 3 products. Only named
+  cells are built; a field's own tile of the same name takes precedence. The
+  grid follows from the cell's name and its projection region, so the package
+  carries only the region table (`data/roman_skycells.json`, from
+  `scripts/sync_roman_skycells.py`). `cfpipe download --instrument romanwfi
+  --target <cell>` downloads the detectors that touch a cell.
+- **Sky-cell names in both versions of the Roman sky map.** CRDS
+  `roman_wfi_skycells_0001` and `_0002` share their projection regions but lay
+  a named cell out differently: version 1 swaps the cell's indices and puts
+  east to the right, so `261p72x68y60` is about 2 degrees from its version 2
+  namesake. MAST holds coadds of both (romancal before 1.2.0: version 1), so a
+  name read off an older coadd found no files. `cfpipe download --instrument
+  romanwfi --target <cell> --skycell-version 1` reads the name in version 1;
+  mosaics are still made on version 2 grids only. `sync_roman_skycells.py
+  --check` now compares centres and corners of every cell of 15 regions in
+  both maps (before, only the reference pixel).
+- **A grid whose tangent point is the north pole is no longer turned by 180
+  degrees.** astropy's default `LONPOLE` is 0 there (180 everywhere else);
+  tile grids and sky cells now set 180, as gwcs and the sky map do. Only the
+  sky cells of region `135p90` change.
+- **Roman's outlier pass drizzles each exposure once (`scope = "filter"`).**
+  The per-visit pass builds a grid for each group of a visit (one detector's
+  dithers) and drizzles onto it every exposure that can reach the group. A
+  Roman detector is larger than a sky cell, so every exposure near a cell
+  reached every group and was drizzled tens of times over (a 179-exposure
+  F158 cell: about 7,600 single drizzles, 2.5 h). The new pass drizzles each
+  exposure once onto a grid covering all of them, builds one median, and tests
+  every exposure against it, one pass per program, in `--processes` workers.
+  The flags stay whole-chip and in the shared work directory, so every tile
+  reuses them, and each visit keeps its manifest. On the COSMOS cell
+  149p03x33y40 (24 exposures): 1.5 min instead of 6, 96% of the per-visit
+  pass's flags found again; the rest are rims and near-threshold groups, as
+  many found only by the new pass. It is the Roman default; NIRCam and MIRI
+  keep the per-visit pass. `[romanwfi.outlier].scratch_dir` moves the
+  temporary files (default: the work directory). The changed setting marks
+  existing Roman outlier flags stale, so the next combine flags again.
 - **A pointing folded from visits either side of PA 0 gets the right angle.**
   Its `pa_aper` was the plain mean, so a mask observed at 359.9 and 0.1 degrees
   got 180 and an upside-down footprint. It's now averaged across 0 (0.0 there);
   angles that don't straddle 0 keep their previous values.
 
 ### Infrastructure
+- **A Roman exposure is ingested again when its Level 2 file changes.**
+  Ingest records the Level 2 file's `file_date` and size in the canonical
+  header (`L2DATE`, `L2SIZE`, beside `L2FILE`), and the process phase compares
+  them with the file on disk: when MAST reprocessed a file and the download
+  replaced it, the exposure is ingested again and every later step follows.
+  Exposures ingested before these cards existed are reported and left as
+  they are (`--overwrite` ingests them again); one whose Level 2 file is gone
+  from disk is kept. The cards are read by the status scan that already
+  opens every header. Ingest now takes the filter from the file name, so a
+  Level 2 file in a moved or merged directory lands in its filter's
+  directory. `cfpipe download --field` says why a program has nothing in the
+  field: its search rows counted by the first test each fails (not science
+  imaging, by exposure type; other filters; outside the region; `files` or
+  `skip`).
+- **The Roman download retry wait is read when the retry runs**, not bound as
+  a default argument, so a test that sets `RETRY_WAIT_S` takes effect. Downloads
+  still wait 30 s before retrying; the two retry tests drop from 30 s to under
+  0.1 s each.
+- **Roman files are found by name, a field's are chosen by globs and
+  footprint, and `cfpipe download --instrument romanwfi --field` keeps them up
+  to date.** Every `*_cal.asdf` under `raw/romanwfi/` is found wherever it sits
+  (moved or merged directories work; a name on disk twice is an error), with
+  its `file_date`, versions, exposure type and footprint read from the file and
+  cached in `raw/romanwfi/index.ecsv`, which is checked against each file's
+  size and modification time and safe to delete. A field's files are those
+  matching its `files` globs and no `skip` glob, science imaging only
+  (wavefront-sensing files already on disk drop out), and touching its region,
+  padded by one cell, from the box each region has in the sky map (now in
+  `data/roman_skycells.json`). A glob need not name a program; `files = ["*"]`
+  needs a region. `--field` refreshes the programs the globs name (or, for
+  `*`, those on disk) with one search each, and downloads new files and those
+  MAST reprocessed since: its `filedate` later than the file's `file_date`, or
+  a different size (on 231 files the two always agreed; 4 had been reprocessed
+  under the same romancal and CRDS context). A stale file is replaced where it
+  sits; files MAST no longer lists are kept. `--discover` searches the region
+  (one coordinate range, the narrower; the mission search fails on both
+  together) and reports its programs; `--download-discovered` fetches those the
+  globs admit. `--program` downloads skip files already current anywhere on
+  disk and replace stale ones too. `--target <region>` is a region. A download
+  that ends short of the listed size is a failure, never put in place (for
+  JWST too); files that fail are tried once more after the whole download,
+  those that fail again are listed, and the command exits 1. `process` warns
+  about unreadable Level 2 files rather than leaving them out quietly. The
+  index stats files in threads, for network file systems: a scan of 30,000
+  files with 1 ms per operation takes 2 s, not 46.
+- **A field can sit on a Roman sky map region, and `--tiles` names its cells
+  relatively.** `region = "261p72"` in a field's table (or a field named after
+  the region) makes `--tiles x68y60` sky cell `261p72x68y60` and `--tiles
+  x66-70y58-62` the 25 cells of that block, for every instrument's commands;
+  full cell names, and full names with ranges, work in any field. The tangent
+  point defaults to the region's, so such a field needs no `tangent_point`.
+  Mosaics are named with the full cell name, however the tile was typed.
+- **`cfpipe download --instrument romanwfi` downloads science imaging only**
+  (`exposure_type` WFI_IMAGE in the mission search). Wavefront-sensing
+  exposures (WFI_WFSC), taken through the imaging filters in commissioning and
+  not aligned to Gaia by romancal, were downloaded with them; they are now
+  skipped with a count per type. Files already on disk are not touched.
+- **Faster test suite in CI.** Tests that take more than ~5 s on their own are
+  marked `slow` (13 tests); PRs run the rest in parallel (`-n auto -m "not slow"`),
+  and the whole suite runs on each merge to `dev` (`pipeline-full.yml`). The align
+  tests build their synthetic stars on stamps instead of over the whole detector
+  (bit-identical images). No pipeline code changed.
+- **`cfpipe download --instrument romanwfi` lists products in batches and
+  checks the answer.** Product lists come from the Roman `list_products` in
+  parallel batches of 25 with retries, as for JWST, instead of one request for
+  every selected detector, which hung on large selections. File sets a batch
+  leaves out are asked for again, and the download stops with an error if any
+  is still missing; file sets MAST lists without a `_cal.asdf` (not calibrated
+  yet, only an `_uncal.asdf`) are skipped with a count.
+- **The per-exposure `bkg` chain holds less memory, with identical output.**
+  Each round frees its full-frame terms before the next allocates its own; the
+  Roman row and column terms are views of their 1-D profiles; on one thread the
+  disk dilation runs in row bands and the biweight statistics take their
+  chunked path (both already used on several threads, and bit-identical). On a
+  Roman detector: 5.0 to 3.5 GB peak, 17 to 14 s. NIRCam and MIRI outputs are
+  unchanged.
+- **`lz4` is a dependency:** Roman Level 2 files store their arrays as
+  lz4-compressed ASDF blocks.
+- **Alignment catalog copy in the products tree.** When a mosaic is built, the astrometric
+  catalogs its exposures were aligned to (the align step's `reference` and `absolute`
+  catalogs, or jhat's) are each
+  copied into the field's products root as `astrom_cat_<sha12>_<catalog filename>` (the
+  first 12 hex digits of its content hash, so a catalog edited in place gets a new copy and
+  the one earlier mosaics name is kept; new layout kinds
+  `nircam_align_catalog` / `miri_align_catalog`, each in its instrument's own products
+  tree; rewritten only when missing or different), and the mosaic
+  manifest's `alignment.catalogs[]` entry names it (`copy`). The catalog in the reference
+  tree stays the input and is never deployed; the copy is what `campfire deploy --field`
+  uploads and a field release freezes. The mosaic manifest is now its own layout kind
+  (`nircam_mosaic_manifest` / `miri_mosaic_manifest`; it used to parse as the mosaic).
+  Manifests and catalog copies form a product kind of their own (`provenance`), which the
+  client pulls with mosaics and does not mirror. No pixel changes.
+- **`cfpipe miri expmap`.** Per-filter exposure maps, the field layout plot and
+  its coverage summary for a MIRI field, under `products/miri/<field>/`. It is
+  NIRCam's command and code, with one difference: the footprint of a
+  calibrated exposure is its science pixels (not flagged `NON_SCIENCE`,
+  `NO_FLAT_FIELD` or `REFERENCE_PIXEL`, inside the imager and Lyot fields less
+  the `edge` margin), placed through the exposure's WCS (`miri/footprint.py`).
+  The `S_REGION` outline of the whole array overstated exposure time × area by
+  about 50% on SMACS 0723; the pixel footprint agrees with the mosaics'
+  exposure-time planes to under 0.3% there. Maps carry a `FOOTPRNT` card
+  (`sregion` or `pixels`); NIRCam maps are unchanged apart from that card.
 - **A mosaic's pixel-scale label is rounded, not truncated.** A numeric
   `pixel_scale` such as 0.0599894 was labelled `59mas` in file names and tile
   keys; it is now `60mas`. Scales that are whole numbers of mas are unchanged.
 - **`scripts/release-pr.sh` takes `--pipeline X.Y.Z`** (and `--client A.B.C`
   for the Python client) instead of a bare version; the release branch is
   `release/<date>`.
+- **zfit downloads its template grids instead of building them.** The
+  default grids are published as GitHub Release assets and fetched on first
+  use, checked against SHA-256 sums shipped in the package
+  (`data/template_grids.json`); a machine builds a grid only when none with
+  its fingerprint is published. bagpipes and pyneb are no longer
+  dependencies: building needs the hollisakins/bagpipes fork with its BPASS
+  stellar grids, and refuses a bagpipes configured with other stellar models,
+  which before silently built different templates. The stellar grid file is
+  now part of the fingerprint, so existing grids are replaced once, by
+  identical ones (checked: the published grids equal those built before).
+- **Releases are published to PyPI:** `pip install campfire-pipeline==X.Y.Z`
+  installs a tagged release with `cfpipe`, replacing installs from git URLs.
+  The pipeline requires `campfire-layout` at least at the version its release
+  leaves on `main`.
 
 ## v1.0.5 — 2026-12-04
 
@@ -229,11 +742,6 @@ release them with everything on `dev`. The tag is created when that PR merges.
   per program, as for NIRCam; `--filters` and `--obs-id` apply. `campfire-layout`
   gains the `miri` instrument and the `raw_miri` product. Download only: there
   is no MIRI reduction yet.
-  - With `--backend search` (and `--target`, which always uses it), imaging
-    taken alongside MRS spectroscopy also listed the two spectrograph detector
-    files of each exposure, filed under the imaging filter (programs 4530 and
-    7078 on Abell 2744: 105 files, 36 GB). They are now dropped by detector.
-    The default backend was not affected.
 - **zfit never uses a missing or out-of-date template grid** (#746). Each grid
   file now records a fingerprint of the code and config that built it (the
   continuum SEDs, `dv`, the redshift range and bins, and `SFHZ_GRID_VERSION`).

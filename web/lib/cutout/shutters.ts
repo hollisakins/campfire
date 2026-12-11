@@ -6,6 +6,7 @@
 // one observation the figure routes refuse anyway — get no overlay at all.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 
 /** Widest field of view (arcsec) the shutter overlay is drawn for. Beyond
  *  this a 0.2″ shutter is well under a pixel on a default panel, and the
@@ -35,7 +36,7 @@ export interface FigureShutter {
  * field; ordered so the overlay is stable between renders.
  */
 export async function fetchShuttersInBox(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   args: { field: string; ra: number; dec: number; halfArcsec: number; includeUnpublished: boolean },
 ): Promise<FigureShutter[]> {
   const { field, ra, dec, includeUnpublished } = args;
@@ -45,8 +46,7 @@ export async function fetchShuttersInBox(
   let query = supabase
     .from('shutters')
     .select(
-      'object_id, observation, center_ra, center_dec, position_angle, shutter_state, ' +
-        'aperture_width_arcsec, aperture_height_arcsec',
+      'object_id, observation, center_ra, center_dec, position_angle, shutter_state, aperture_width_arcsec, aperture_height_arcsec',
     )
     .eq('field', field)
     .gte('center_ra', ra - dRa)
@@ -69,7 +69,7 @@ export async function fetchShuttersInBox(
  * whatever else happens to share the field of view. Falls back to the
  * in-view set when the registry has no rows for the field.
  */
-export async function fetchFieldObservations(supabase: SupabaseClient, field: string): Promise<string[]> {
+export async function fetchFieldObservations(supabase: SupabaseClient<Database>, field: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('observations')
     .select('name')

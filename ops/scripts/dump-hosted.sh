@@ -10,8 +10,7 @@
 # postgres.<ref>); the direct db.<ref>.supabase.co host is IPv6-only.
 #
 # Writes into <out dir>:
-#   roles.sql               cluster roles + role settings (statement_timeout,
-#                           pgrst.db_pre_request on authenticator)
+#   roles.sql               cluster roles + role settings (statement_timeout)
 #   schema.sql              everything but auth/storage DDL and supabase_migrations
 #   migrations_history.sql  supabase_migrations.schema_migrations (the CLI dump skips it)
 #   data.sql                all rows, COPY format (auth.* and public.*; the empty
@@ -52,5 +51,4 @@ union all select 'auth_migrations_max', max(version)::bigint from auth.schema_mi
 SQL
 psql "$OLD" -At -F'|' -f "${OPS_DIR}/sql/fingerprint.sql" > fingerprint-hosted.txt
 
-grep -q 'pgrst.db_pre_request' roles.sql || echo "WARNING: roles.sql lacks the authenticator pgrst.db_pre_request setting" >&2
 step "done"; ls -la "$OUT"; cat reference.txt

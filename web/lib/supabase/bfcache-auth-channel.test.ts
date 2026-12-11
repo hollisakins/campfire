@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AuthApiError, AuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { installAuthChannelBfcacheGuard } from './bfcache-auth-channel';
 
 /** A BroadcastChannel stand-in: a real EventTarget (so `dispatchEvent` reaches listeners) plus `close()`. */
@@ -36,7 +37,7 @@ function fakeClient(storedUserId: string | null, { channel = true } = {}) {
   return { auth, original, delivered };
 }
 
-const asClient = (c: unknown) => c as SupabaseClient;
+const asClient = (c: unknown) => c as SupabaseClient<Database>;
 
 function pageshow(persisted: boolean): Event {
   return Object.assign(new Event('pageshow'), { persisted });

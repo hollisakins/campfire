@@ -468,211 +468,211 @@ VALUES ('55555555-5555-5555-5555-555555555555', 'link-seed000000000002', 'Seed o
 -- 4b. Objects (cross-matched from targets; anchor program first)
 -- ============================================
 
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (1, 'J001402.86-302218.7', 'a2744', 3.5119292, -30.37185879999, 1, 1, ARRAY['castellano3073'], ARRAY['PRISM'], ARRAY['castellano3073_p5'], 13.8931951522827, 6564.999, 9.87591848625155, NULL, 4, '2026-04-21T02:22:08.261+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (2, 'J001403.33-302121.7', 'a2744', 3.5138941, -30.3560274, 1, 1, ARRAY['castellano3073'], ARRAY['PRISM'], ARRAY['castellano3073_p5'], 7.12572908401489, 4376.666, 9.22403790492478, 0.0, 4, '2026-04-21T02:54:32.37+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (3, 'J001404.34-302225.5', 'a2744', 3.5180991, -30.3737443, 1, 1, ARRAY['castellano3073'], ARRAY['PRISM'], ARRAY['castellano3073_p5'], 59.9776420593262, 6564.999, 1.85639238727045, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (4, 'J001359.80-302055.3', 'a2744', 3.4991594, -30.3486842, 1, 1, ARRAY['castellano3073'], ARRAY['PRISM'], ARRAY['castellano3073_p10'], 10.2120056152344, 6564.999, 9.16419120229702, NULL, 1, '2026-04-21T02:53:39.075+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-27T22:37:59.87722', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (5, 'J224845.77-443308.8', 'Abell S1063', 342.1907043457, -44.55244064331, 1, 1, ARRAY['glimpse_ddt'], ARRAY['G395M'], ARRAY['glimpse_ddt'], 6.25930404663086, 33262.668, 7.89342120792135, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (6, 'J224846.43-443227.5', 'Abell S1063', 342.1934601, -44.5409847, 1, 1, ARRAY['glimpse_ddt'], ARRAY['G395M'], ARRAY['glimpse_ddt'], 8.77455043792725, 40703.001, 7.88482244214372, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (7, 'J224900.21-443309.5', 'Abell S1063', 342.25088500976, -44.55265045166, 1, 1, ARRAY['glimpse_ddt'], ARRAY['G395M'], ARRAY['glimpse_ddt'], 191.672805786133, 73965.669, 3.62399631951276, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (8, 'J001424.92-302256.0', 'a2744', 3.603845, -30.3822348, 1, 3, ARRAY['glass'], ARRAY['G140H', 'G235H', 'G395H'], ARRAY['glass'], 17.7681827545166, 17506.668, 7.87371567353204, NULL, 4, '2026-04-20T15:21:57.509+00:00', '22222222-2222-2222-2222-222222222222', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (9, 'J001425.08-302249.6', 'a2744', 3.60450886025875, -30.3804438850008, 1, 3, ARRAY['glass'], ARRAY['G140H', 'G235H', 'G395H'], ARRAY['glass'], 43.0754089355469, 17506.668, 7.87800864339684, NULL, 4, '2026-04-20T14:54:44.411962+00:00', NULL, '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (10, 'J001425.25-302343.4', 'a2744', 3.60520206170442, -30.3953802025267, 1, 3, ARRAY['glass'], ARRAY['G140H', 'G235H', 'G395H'], ARRAY['glass'], 31.0884571075439, 11671.112, 4.28268663358037, NULL, 3, '2026-04-20T15:19:34.821+00:00', '22222222-2222-2222-2222-222222222222', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (11, 'J001425.55-302251.6', 'a2744', 3.6064583, -30.3809939, 1, 3, ARRAY['glass'], ARRAY['G140H', 'G235H', 'G395H'], ARRAY['glass'], 10.2328386306763, 17506.668, 3.39436965692043, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (12, 'J001419.36-302308.7', 'a2744', 3.58066460882022, -30.3857369006011, 1, 3, ARRAY['glass'], ARRAY['G140H', 'G235H', 'G395H'], ARRAY['glass'], 135.977035522461, 11671.112, 1.08574317627647, NULL, 1, '2026-04-20T15:09:41.978+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-27T22:37:59.87722', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (13, 'J001417.89-302306.8', 'a2744', 3.5745358, -30.3852342, 1, 3, ARRAY['spurs'], ARRAY['G140M', 'G235M', 'G395M'], ARRAY['spurs_a2744'], 15.5433235168457, 105040.008, 5.76202408087537, NULL, 4, '2026-02-23T23:04:51.221+00:00', '22222222-2222-2222-2222-222222222222', '2026-06-08T21:08:51.904017', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (14, 'J001420.99-302313.1', 'a2744', 3.5874494, -30.3869682, 1, 3, ARRAY['spurs'], ARRAY['G140M', 'G235M', 'G395M'], ARRAY['spurs_a2744'], 33.8818574853801, 70026.672, 1.8630697094343, NULL, 4, '2026-02-23T23:14:46.451+00:00', '22222222-2222-2222-2222-222222222222', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (15, 'J001425.94-302521.0', 'a2744', 3.6080742, -30.42249679999, 1, 3, ARRAY['spurs'], ARRAY['G140M', 'G235M', 'G395M'], ARRAY['spurs_a2744'], 7.44097471237183, 105040.008, 6.11655873514521, NULL, 3, '2026-03-03T15:01:22.125+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-08T21:08:51.904017', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (16, 'J001424.99-302434.3', 'a2744', 3.6041269, -30.40954049999, 1, 3, ARRAY['spurs'], ARRAY['G140M', 'G235M', 'G395M'], ARRAY['spurs_a2744'], 5.13064810636179, 105040.008, 1.7099305610071, NULL, 1, '2026-03-03T15:04:09.004+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (17, 'J001408.16-302111.9', 'a2744', 3.53399636010912, -30.3533084683372, 1, 1, ARRAY['uncover'], ARRAY['PRISM'], ARRAY['uncover1'], 42.3091351245345, 15755.994, 6.77063418207849, NULL, 4, '2026-04-11T14:37:36.842+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-27T22:37:59.87722', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (18, 'J001420.34-302037.1', 'a2744', 3.58476006546697, -30.3436275275351, 1, 1, ARRAY['uncover'], ARRAY['PRISM'], ARRAY['uncover1'], 1126.70075766724, 57771.9779999999, 4.46597071135177, NULL, 4, '2026-03-05T14:26:28.347+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (19, 'J001417.07-302104.3', 'a2744', 3.57114034979, -30.35120275893, 1, 1, ARRAY['uncover'], ARRAY['PRISM'], ARRAY['uncover2'], 2.79459503963219, 15755.994, 15.9917233825464, 3.15, 3, '2026-04-14T03:50:05.997+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-27T22:37:59.87722', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (20, 'J001422.18-302558.2', 'a2744', 3.59241986887, -30.4328280623, 1, 1, ARRAY['uncover'], ARRAY['PRISM'], ARRAY['uncover2'], 26.8993648946486, 15755.994, 6.74088322825684, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (21, 'J001417.24-302052.0', 'a2744', 3.57184303231, -30.34779059309, 1, 1, ARRAY['uncover'], ARRAY['PRISM'], ARRAY['uncover2'], 80.4888318742973, 15755.994, 19.5218523587758, NULL, 1, '2026-04-14T03:50:39.041+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-10T14:42:37.381127', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (22, 'J023959.04-013658.6', 'a370', 39.9959826863312, -1.61626761767985, 1, 1, ARRAY['canucs'], ARRAY['PRISM'], ARRAY['canucs_a370_p1'], 16.9799575805664, 2844.834, 7.8676498441685, NULL, 4, '2026-04-20T15:41:22.516+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T15:41:22.557256', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (23, 'J023955.47-013624.5', 'a370', 39.9811387705305, -1.60681811177443, 1, 1, ARRAY['canucs'], ARRAY['PRISM'], ARRAY['canucs_a370_p1'], 94.4910736083984, 2844.834, 3.13470214939785, NULL, 4, '2026-04-15T13:04:37.474+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T13:04:37.511151', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (24, 'J023954.88-013726.5', 'a370', 39.9786835200722, -1.62401997847797, 1, 1, ARRAY['canucs'], ARRAY['PRISM'], ARRAY['canucs_a370_p1'], 53.7983856201172, 2844.834, 2.20754646907051, NULL, 0, NULL, NULL, NULL, FALSE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (25, 'J065816.29-555716.0', 'bullet', 104.56787931107, -55.95443204973, 1, 1, ARRAY['silverbullet'], ARRAY['PRISM'], ARRAY['silverbullet_p1'], 38.8777809143066, 3501.333, 5.09305865935224, NULL, 4, '2026-04-16T13:36:55.619567+00:00', NULL, '2026-04-16T13:36:55.619567', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (26, 'J065810.66-555659.5', 'bullet', 104.54440510867, -55.94985858574, 1, 1, ARRAY['silverbullet'], ARRAY['PRISM'], ARRAY['silverbullet_p1'], 50.477409362793, 3501.333, 7.17477769248804, 0.0, 4, '2026-04-16T13:38:01.479+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-16T13:38:01.600605', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (27, 'J065830.38-555817.4', 'bullet', 104.62657058162, -55.97150148863, 1, 1, ARRAY['silverbullet'], ARRAY['PRISM'], ARRAY['silverbullet_p1'], 5.31549692153931, 3501.333, 3.88937561159279, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (28, 'J100027.97+021149.6', 'cosmos', 150.1165406, 2.1971091, 1, 1, ARRAY['capers'], ARRAY['PRISM'], ARRAY['capers_cosmos_p1'], 8.72323131561279, 5689.668, 9.81, NULL, 4, '2025-12-01T02:13:44.613+00:00', '11111111-1111-1111-1111-111111111111', '2026-07-28T03:07:02.875572', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (29, 'J100033.85+021403.8', 'cosmos', 150.1410605, 2.234396, 1, 1, ARRAY['capers'], ARRAY['PRISM'], ARRAY['capers_cosmos_p1'], 15.4197883605957, 5689.668, 3.12, NULL, 4, '2025-12-08T18:22:33.113+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T19:48:02.7478', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (30, 'J100035.24+021358.9', 'cosmos', 150.1468444, 2.2330289, 1, 1, ARRAY['capers'], ARRAY['PRISM'], ARRAY['capers_cosmos_p1'], 10.0045595169067, 5689.668, 2.05, NULL, 3, '2026-01-24T14:56:15.707+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-20T19:48:02.7478', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (31, 'J100035.56+021353.4', 'cosmos', 150.1481632, 2.2315022, 1, 1, ARRAY['capers'], ARRAY['PRISM'], ARRAY['capers_cosmos_p1'], 5.34026384353638, 5689.668, 1.45, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (32, 'J100027.47+021237.0', 'cosmos', 150.1144598, 2.2102887, 1, 1, ARRAY['capers'], ARRAY['PRISM'], ARRAY['capers_cosmos_p1'], 9.68301105499268, 5689.668, 0.01, NULL, 1, '2025-12-01T19:54:32.479+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-20T19:48:02.7478', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (33, 'J100021.31+022231.5', 'cosmos', 150.08877783526, 2.37542419998, 1, 1, ARRAY['cosmos_ddt'], ARRAY['PRISM'], ARRAY['cosmos_ddt'], 8.31935977935791, 11817, 8.29, 8.29, 4, '2025-11-24T19:17:40.326+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T19:47:58.0118', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (34, 'J100033.33+022331.7', 'cosmos', 150.13885781521, 2.39212903182, 1, 1, ARRAY['cosmos_ddt'], ARRAY['PRISM'], ARRAY['cosmos_ddt'], 33.3951377868652, 17725.5, 6.08, NULL, 4, '2025-11-26T21:13:41.202+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T19:47:58.0118', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (35, 'J100026.13+021949.9', 'cosmos', 150.10887318839, 2.33053948973, 1, 1, ARRAY['cosmos_ddt'], ARRAY['PRISM'], ARRAY['cosmos_ddt'], 41.6441192626953, 17725.5, 2.57, 3.25, 3, '2025-11-27T14:14:54.131+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-20T19:47:58.0118', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (36, 'J100027.62+022038.0', 'cosmos', 150.1150995, 2.34390197, 1, 1, ARRAY['cosmos_ddt'], ARRAY['PRISM'], ARRAY['cosmos_ddt'], 35.1333274841309, 17725.5, 0.16, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (37, 'J100027.92+021939.0', 'cosmos', 150.11634468635, 2.32749389858, 1, 1, ARRAY['cosmos_ddt'], ARRAY['PRISM'], ARRAY['cosmos_ddt'], 1.35104219627319, 5908.5, 5.98, NULL, 1, '2026-03-13T01:43:32.472+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-20T19:47:58.0118', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (38, 'J100021.50+021919.4', 'cosmos', 150.089588816773, 2.32204809016912, 1, 1, ARRAY['go2565'], ARRAY['PRISM'], ARRAY['go2565_cosmos_p2'], 23.4962062835693, 1969.5, 0.726583314647539, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (39, 'J100017.30+022353.3', 'cosmos', 150.072093365221, 2.39813035468158, 1, 3, ARRAY['gto_wide'], ARRAY['G235H', 'G395H', 'PRISM'], ARRAY['gto_wide_cosmos_p2'], 53.8396025491391, 2407.167, 3.71558464027109, NULL, 4, '2026-03-02T22:46:01.505+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-20T19:48:31.071612', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (40, 'J100020.73+022343.4', 'cosmos', 150.08639198022, 2.39538304767996, 1, 3, ARRAY['gto_wide'], ARRAY['G235H', 'G395H', 'PRISM'], ARRAY['gto_wide_cosmos_p2'], 26.9555814153741, 2407.167, 3.47051068356605, NULL, 4, '2026-03-02T22:52:22.597+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-20T19:48:31.071612', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (41, 'J100039.42+022614.0', 'cosmos', 150.164260774181, 2.43722708479813, 1, 3, ARRAY['gto_wide'], ARRAY['G235H', 'G395H', 'PRISM'], ARRAY['gto_wide_cosmos_p1'], 15.2902790408234, 2407.167, 1.58309902565892, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (42, 'J100030.32+022247.7', 'cosmos', 150.126315771801, 2.37992087841997, 1, 3, ARRAY['gto_wide'], ARRAY['G235H', 'G395H', 'PRISM'], ARRAY['gto_wide_cosmos_p2'], 9.43333088561917, 2407.167, 14.6254611459534, NULL, 1, '2026-03-23T17:38:14.581+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T19:48:31.071612', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (43, 'J141943.69+525622.8', 'egs', 214.93202575588, 52.93965299287, 1, 2, ARRAY['c3po'], ARRAY['G140M', 'G395M'], ARRAY['c3po_p1'], 13.0352552814173, 47268, 6.97227185401783, NULL, 4, '2026-03-18T18:41:30.117+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-11T22:37:33.015827', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (44, 'J141949.04+525712.8', 'egs', 214.95434957908, 52.95356600936, 1, 2, ARRAY['c3po'], ARRAY['G140M', 'G395M'], ARRAY['c3po_p1'], 8.79077616220792, 31512, 1.38946449029713, NULL, 4, '2026-03-27T16:12:25.755+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-11T22:37:33.015827', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (45, 'J142003.21+525526.9', 'egs', 215.0133717, 52.9241314, 1, 2, ARRAY['c3po'], ARRAY['G140M', 'G395M'], ARRAY['c3po_p1'], 5.93888235092163, 23634, 6.64057939348826, NULL, 2, '2026-03-20T21:34:43.802+00:00', '11111111-1111-1111-1111-111111111111', '2026-07-01T19:06:38.324976', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (46, 'J142004.64+525515.1', 'egs', 215.019316, 52.920874, 1, 2, ARRAY['c3po'], ARRAY['G140M', 'G395M'], ARRAY['c3po_p1'], 16.8466243743896, 11817, 2.93107800692463, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (47, 'J142004.45+525519.5', 'egs', 215.0185291, 52.92208079999, 1, 2, ARRAY['c3po'], ARRAY['G140M', 'G395M'], ARRAY['c3po_p1'], 9.26083278656006, 7878, 8.47941518191452, 6.18, 1, '2026-03-18T18:43:13.083+00:00', '11111111-1111-1111-1111-111111111111', '2026-06-11T22:37:33.015827', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (48, 'J141855.81+524529.1', 'egs', 214.732525, 52.75809, 1, 1, ARRAY['ceers'], ARRAY['PRISM'], ARRAY['ceers2'], 5.86340618133545, 3063.666, 10.245, NULL, 4, '2026-02-15T20:27:50.913+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:43:23.031413', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (49, 'J142052.50+530411.5', 'egs', 215.2187624, 53.0698619, 1, 4, ARRAY['ceers'], ARRAY['G140M', 'G235M', 'G395M', 'PRISM'], ARRAY['ceers1'], 16.3467388153076, 3063.666, 8.625, NULL, 4, '2026-02-16T03:39:54.681+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:43:25.157692', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (50, 'J141932.40+525009.8', 'egs', 214.884985, 52.836045, 1, 1, ARRAY['ceers'], ARRAY['PRISM'], ARRAY['ceers2'], 9.30502319335938, 6127.332, 6.77, 6.55, 3, '2026-03-17T19:50:50.541+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-15T22:43:23.031413', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (51, 'J141936.67+525239.6', 'egs', 214.9027897, 52.877674, 1, 1, ARRAY['ceers'], ARRAY['PRISM'], ARRAY['ceers2'], 36.0962219238281, 4084.888, 0.765, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (52, 'J141924.95+525043.6', 'egs', 214.853942, 52.845449, 1, 1, ARRAY['ceers'], ARRAY['PRISM'], ARRAY['ceers2'], 1.76403966614655, 6127.332, 2.18, NULL, 1, '2026-03-17T19:16:06.328+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-15T22:43:23.031413', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (53, 'J141946.36+525632.8', 'egs', 214.943147, 52.942441, 2, 2, ARRAY['ceers_ddt', 'thrils'], ARRAY['G395M', 'PRISM'], ARRAY['ceers_ddt', 'thrils_p1'], 8.50328731536865, 31512, 11.43, NULL, 4, '2026-02-15T19:21:44.125+00:00', '11111111-1111-1111-1111-111111111111', '2026-07-01T19:06:38.324976', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (54, 'J141943.59+525431.3', 'egs', 214.9316241, 52.9086844, 1, 1, ARRAY['ceers_ddt'], ARRAY['PRISM'], ARRAY['ceers_ddt'], 681.710327148438, 18381.999, 3.43, NULL, 4, '2026-03-20T15:13:18.49+00:00', '22222222-2222-2222-2222-222222222222', '2026-06-18T16:16:41.001399', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (55, 'J141924.66+525615.3', 'egs', 214.8527412, 52.9375728, 1, 1, ARRAY['ceers_ddt'], ARRAY['PRISM'], ARRAY['ceers_ddt'], 23.9000282287598, 18381.999, 2.87, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (56, 'J141934.29+525154.6', 'egs', 214.89286483217, 52.86516618835, 1, 2, ARRAY['egs4106'], ARRAY['G395M', 'PRISM'], ARRAY['egs4106_p8'], 29.7012821594895, 27573, 6.68556708348396, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (57, 'J141937.50+525242.4', 'egs', 214.90623152573, 52.87843735958, 1, 2, ARRAY['egs_bubbles'], ARRAY['G140H', 'G395M'], ARRAY['mason_egs_p3'], 24.9492435455322, 14005.332, 5.05032503955792, NULL, 4, '2026-03-17T19:19:39.032+00:00', '22222222-2222-2222-2222-222222222222', '2026-05-31T14:52:39.143938', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (58, 'J141957.50+525159.6', 'egs', 214.9895934, 52.8665541, 1, 2, ARRAY['egs_bubbles'], ARRAY['G140H', 'G395M'], ARRAY['mason_egs_p1'], 30.4056911468506, 14005.332, 8.2764071837889, NULL, 4, '2026-03-17T21:29:35.961+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-15T22:43:29.377191', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (59, 'J141931.70+525039.7', 'egs', 214.8820827, 52.84435519999, 1, 2, ARRAY['egs_bubbles'], ARRAY['G140H', 'G395M'], ARRAY['mason_egs_p3'], 155.184906209106, 4668.444, 1.04090539484729, NULL, 3, '2026-03-18T16:25:45.084+00:00', '22222222-2222-2222-2222-222222222222', '2026-07-01T19:06:38.324976', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (60, 'J141957.97+525113.3', 'egs', 214.991531, 52.8536884, 1, 2, ARRAY['egs_bubbles'], ARRAY['G140H', 'G395M'], ARRAY['mason_egs_p1'], 4.12216775072448, 14005.332, 1.20916585479125, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (61, 'J141933.52+524958.7', 'egs', 214.88968350269, 52.83297844693, 1, 2, ARRAY['oceans'], ARRAY['G235H', 'G395H'], ARRAY['oceans_p3'], 19.3628921508789, 14588.89, 5.66528222168463, NULL, 4, '2026-03-24T15:17:12.894921+00:00', NULL, '2026-07-01T19:06:38.324976', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (62, 'J142005.30+525514.8', 'egs', 215.02207039344, 52.92078615907, 1, 2, ARRAY['oceans'], ARRAY['G235H', 'G395H'], ARRAY['oceans_p5'], 52.7724113464355, 14588.89, 4.54206935559173, NULL, 4, '2026-03-24T15:18:50.218813+00:00', NULL, '2026-07-01T19:06:38.324976', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (63, 'J141940.99+525242.0', 'egs', 214.92080281929, 52.87833211578, 1, 2, ARRAY['oceans'], ARRAY['G235H', 'G395H'], ARRAY['oceans_p2'], 17.8035926818848, 14588.89, 3.62785392560911, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (64, 'J141933.16+525113.1', 'egs', 214.88817389346, 52.85363046761, 1, 2, ARRAY['oceans'], ARRAY['G235H', 'G395H'], ARRAY['oceans_p3'], 4.16975831985474, 7294.445, 5.95939237920022, NULL, 1, '2026-03-17T22:54:34.12+00:00', '22222222-2222-2222-2222-222222222222', '2026-05-29T14:41:06.353235', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (65, 'J142015.92+525614.6', 'egs', 215.0663228, 52.9373838, 1, 3, ARRAY['spurs'], ARRAY['G140M', 'G235M', 'G395M'], ARRAY['spurs_egs'], 5.49886681493791, 105040.008, 7.09932270072318, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (66, 'J141946.74+525553.2', 'egs', 214.944763, 52.931451, 1, 1, ARRAY['thrils'], ARRAY['G395M'], ARRAY['thrils_p1'], 39.0382840249812, 31512, 7.92224311263161, NULL, 4, '2026-03-17T21:02:25.872+00:00', '22222222-2222-2222-2222-222222222222', '2026-06-11T22:37:33.015827', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (67, 'J141940.22+525340.8', 'egs', 214.917581, 52.894662, 1, 1, ARRAY['thrils'], ARRAY['G395M'], ARRAY['thrils_p1'], 8.12840461730957, 15756, 3.21716157309831, NULL, 3, '2026-03-17T21:07:05.468+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-15T22:43:31.50813', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (68, 'J141948.07+525634.4', 'egs', 214.950295, 52.942885, 1, 1, ARRAY['thrils'], ARRAY['G395M'], ARRAY['thrils_p1'], 1.98553538663515, 15756, 7.44782985263407, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (69, 'J141943.76+525619.0', 'egs', 214.932314, 52.938602, 1, 1, ARRAY['thrils'], ARRAY['G395M'], ARRAY['thrils_p1'], 2.99191212654114, 10504, 4.62485339666669, NULL, 1, '2026-03-17T18:03:03.104+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:43:31.50813', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (70, 'J123702.70+621446.4', 'goods-n', 189.26123, 62.246235, 1, 2, ARRAY['diver'], ARRAY['G140M', 'PRISM'], ARRAY['diver'], 14.3944774252203, 30636.67, 7.00985578555159, NULL, 4, '2026-04-20T15:44:38.063+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T15:44:38.116464', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (71, 'J123639.07+621715.2', 'goods-n', 189.16278894, 62.28755082, 1, 2, ARRAY['diver'], ARRAY['G140M', 'PRISM'], ARRAY['diver'], 46.3914037272153, 73528.008, 7.01439913410932, NULL, 4, '2026-04-20T15:35:02.844+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T15:35:02.886056', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (72, 'J123645.79+621349.9', 'goods-n', 189.19078222219, 62.23053524669, 1, 1, ARRAY['diver'], ARRAY['G140M'], ARRAY['diver'], 2.01213338367259, 12254.668, 0.710418342932017, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (73, 'J123624.94+621711.8', 'goods-n', 189.1039, 62.28662, 1, 1, ARRAY['diver'], ARRAY['G140M'], ARRAY['diver'], 1140.81947331925, 12254.668, 7.14402271161341, NULL, 1, '2026-03-03T23:23:30.645+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-12T04:22:47.21665', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (74, 'J123646.96+621656.9', 'goods-n', 189.195652162598, 62.2824716488022, 1, 2, ARRAY['go_1871'], ARRAY['G235H', 'G395H'], ARRAY['go1871'], 11.6778049468994, 52520.004, 7.08892805016374, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (75, 'J033236.06-274735.3', 'goods-s', 53.15025, -27.79313999999, 1, 1, ARRAY['goods_s_transients_cyc4'], ARRAY['PRISM'], ARRAY['goods_s_transients_cyc4_p9'], 14.7302141189575, 24947.001, 1.20548443357198, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (76, 'J033228.60-274557.0', 'goods-s', 53.1191872, -27.7658422, 1, 3, ARRAY['jades'], ARRAY['G140M', 'G395M', 'PRISM'], ARRAY['jades_gds_udeep'], 794.81066496152, 157997.673, 1.8831, NULL, 4, '2026-03-20T15:12:58.504+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-12T04:23:46.196811', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (77, 'J033239.18-274832.6', 'goods-s', 53.16324079999, -27.80905669999, 1, 3, ARRAY['jades'], ARRAY['G140M', 'G395M', 'PRISM'], ARRAY['jades_gds_udeep'], 674.838541102711, 157997.673, 2.6336, NULL, 4, '2026-03-20T15:13:53.438+00:00', '22222222-2222-2222-2222-222222222222', '2026-09-07T09:03:46.939795', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (78, 'J033240.69-274839.1', 'goods-s', 53.1695425, -27.81086549999, 1, 3, ARRAY['jades'], ARRAY['G140M', 'G395M', 'PRISM'], ARRAY['jades_gds_udeep'], 6.63948847210555, 33262.668, 2.8014, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (79, 'J033215.54-275324.9', 'goods-s', 53.0647508, -27.8902398, 1, 1, ARRAY['oasis'], ARRAY['PRISM'], ARRAY['oasis_p2'], 9.8499900137333, 99788.004, 13.0276, NULL, 4, '2026-03-10T01:19:26.459+00:00', '11111111-1111-1111-1111-111111111111', '2026-09-07T09:03:46.939795', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (80, 'J033239.47-274807.9', 'goods-s', 53.1644669, -27.802186, 1, 1, ARRAY['oasis'], ARRAY['PRISM'], ARRAY['oasis_p1'], 61.2623274516264, 99788.004, 8.4728, NULL, 4, '2026-04-20T15:34:28.418+00:00', '22222222-2222-2222-2222-222222222222', '2026-09-07T09:03:46.939795', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (81, 'J033245.71-274844.4', 'goods-s', 53.1904605, -27.8123198, 1, 1, ARRAY['oasis'], ARRAY['PRISM'], ARRAY['oasis_p1'], 51.7391282965086, 99788.004, 0.5716, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (82, 'J021721.60-020852.7', 'j0217m0208', 34.33999, -2.14797777777778, 1, 1, ARRAY['shellqs'], ARRAY['G395M'], ARRAY['shellqs_j0217m0208'], 107.536285400391, 3063.666, 6.20445398343638, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (83, 'J041610.98-240336.5', 'macs0416', 64.0457466, -24.06013339999, 1, 2, ARRAY['macs0416_4750'], ARRAY['G140M', 'G395M'], ARRAY['macs0416_4750_p3'], 3.74362874031067, 17506.668, 0.903470186975866, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (84, 'J041738.31-115413.8', 'macs0417', 64.4096196535826, -11.9038408103671, 1, 1, ARRAY['canucs'], ARRAY['PRISM'], ARRAY['canucs_macs0417_p1'], 14.8954219818115, 2844.834, 7.43206438260491, NULL, 3, '2026-04-20T15:44:03.077+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T15:44:03.110629', FALSE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (85, 'J064740.93+701441.6', 'macs0647', 101.920529, 70.244899, 1, 1, ARRAY['macs0647jd_coe'], ARRAY['PRISM'], ARRAY['macs0647_jd23'], 38.4994430541992, 6564.999, 7.46786060105356, NULL, 4, '2026-04-20T15:35:39.372+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-20T15:35:39.40556', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (86, 'J064744.43+701153.9', 'macs0647', 101.935131, 70.198295, 1, 1, ARRAY['macs0647jd_coe'], ARRAY['PRISM'], ARRAY['macs0647_jd23'], 4.4227557182312, 6564.999, 3.11928406005676, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (87, 'J064759.82+701319.0', 'macs0647', 101.999242, 70.221946, 1, 1, ARRAY['macs0647jd_coe'], ARRAY['PRISM'], ARRAY['macs0647_jd23'], 2.81045031547546, 6564.999, 19.0522414178259, NULL, 1, '2026-03-23T17:37:45.016+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-12T01:00:19.59914', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (88, 'J120610.75-084801.6', 'macs1206', 181.544790833333, -8.80044166666664, 1, 1, ARRAY['snake_ls1_ddt'], ARRAY['PRISM'], ARRAY['snake_ls1_ddt'], 150.143325805664, 3720.168, 1.03702867670691, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (89, 'J191709.03-333207.1', 'pg004', 289.28760574266, -33.53529204384, 1, 2, ARRAY['venus'], ARRAY['G395M', 'PRISM'], ARRAY['venus_pg004'], 2.54434260148772, 1750.668, 6.2589703384933, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (90, 'J021724.49-050936.5', 'uds', 34.352043301, -5.16014123859998, 1, 1, ARRAY['excels'], ARRAY['G140M'], ARRAY['excels_p1'], 28.0334720611572, 14443.002, 1.08877179431729, NULL, 4, '2026-03-11T18:08:07.873+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:42:25.55693', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (91, 'J021732.13-050931.5', 'uds', 34.383881482, -5.15874725100002, 1, 1, ARRAY['excels'], ARRAY['G140M'], ARRAY['excels_p1'], 49.0449829101562, 14443.002, 0.920050141338241, NULL, 4, '2026-03-11T18:07:35.048+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:42:25.55693', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (92, 'J021732.42-050919.7', 'uds', 34.385098823, -5.1554780628, 1, 1, ARRAY['excels'], ARRAY['G140M'], ARRAY['excels_p1'], 20.9555263519287, 14443.002, 0.668326032010216, NULL, 3, '2026-03-11T18:04:47.164+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:42:25.55693', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (93, 'J021725.59-050936.5', 'uds', 34.356641399, -5.16014126930003, 1, 2, ARRAY['excels'], ARRAY['G140M', 'G395M'], ARRAY['excels_p1'], 79.900032043457, 14443.002, 2.7283921001659, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (94, 'J021732.92-050858.3', 'uds', 34.3871778898, -5.14951727979, 1, 1, ARRAY['mom'], ARRAY['PRISM'], ARRAY['mom_uds_p1'], 17.2507858276367, 15756.003, 8.25, NULL, 4, '2025-11-29T23:02:41.159+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:41:53.174816', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (95, 'J021723.92-050830.5', 'uds', 34.34967122579, -5.14181249816, 1, 1, ARRAY['mom'], ARRAY['PRISM'], ARRAY['mom_uds_p1'], 18.0987567901611, 15756.003, 7.77, NULL, 4, '2025-11-29T23:04:58.706+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:41:53.174816', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (96, 'J021726.58-050820.4', 'uds', 34.36074043847, -5.13900005835, 1, 1, ARRAY['mom'], ARRAY['PRISM'], ARRAY['mom_uds_p1'], 28.8400325775146, 15756.003, 3.98, 3.17, 3, '2025-11-27T17:27:07.9+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:41:53.174816', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (97, 'J021732.59-051015.9', 'uds', 34.38579713419, -5.17106957886, 1, 1, ARRAY['mom'], ARRAY['PRISM'], ARRAY['mom_uds_p1'], 13.4890146255493, 15756.003, 1.64, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (98, 'J021724.18-050709.4', 'uds', 34.35073837609, -5.11928752133, 1, 1, ARRAY['mom'], ARRAY['PRISM'], ARRAY['mom_uds_p1'], 3.47511172294617, 15756.003, 7.72, NULL, 1, '2026-01-19T16:50:45.072+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:41:55.317647', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (99, 'J021754.78-051712.6', 'uds', 34.47825482781, -5.28683182108, 1, 2, ARRAY['rubies'], ARRAY['G395M', 'PRISM'], ARRAY['rubies_uds_p33'], 27.747127532959, 2844.834, 9.65970210668439, NULL, 4, '2026-01-19T17:07:06.475+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-15T22:41:57.475615', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (100, 'J021744.39-051616.0', 'uds', 34.43496274852, -5.27111916641, 1, 2, ARRAY['rubies'], ARRAY['G395M', 'PRISM'], ARRAY['rubies_uds_p33'], 38.0464820861816, 2844.834, 9.30071634428875, NULL, 4, '2025-12-12T16:52:08.072+00:00', '11111111-1111-1111-1111-111111111111', '2026-04-15T22:41:57.475615', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (101, 'J021709.52-051454.6', 'uds', 34.2896592, -5.24851100000001, 1, 2, ARRAY['rubies'], ARRAY['G395M', 'PRISM'], ARRAY['rubies_uds_p13'], 23.5743370056152, 2844.834, 6.80310187990531, 1.44, 3, '2026-03-26T19:52:49.505+00:00', '22222222-2222-2222-2222-222222222222', '2026-04-15T22:42:01.920376', TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (102, 'J021754.78-051802.5', 'uds', 34.47823351273, -5.30070428768, 1, 1, ARRAY['rubies'], ARRAY['G395M'], ARRAY['rubies_uds_p33'], 3.62243223190308, 2844.834, 6.71793678757388, NULL, 0, NULL, NULL, NULL, TRUE);
-INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES (103, 'J021749.82-051735.9', 'uds', 34.4575768553, -5.29331206222, 1, 2, ARRAY['rubies'], ARRAY['G395M', 'PRISM'], ARRAY['rubies_uds_p33'], 35.8706321716309, 2844.834, 4.37610209339374, NULL, 1, '2026-02-08T21:30:07.992+00:00', '11111111-1111-1111-1111-111111111111', '2026-08-24T15:54:03.97477', TRUE);
 
 -- ============================================
@@ -4891,8 +4891,6 @@ VALUES ('22222222-2222-2222-2222-222222222222', 'uncover');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('22222222-2222-2222-2222-222222222222', 'venus');
 INSERT INTO public.user_program_access (user_id, program_slug)
-VALUES ('33333333-3333-3333-3333-333333333333', 'c3po');
-INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'canucs');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'capers');
@@ -4944,8 +4942,6 @@ INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'silverbullet');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'snake_ls1_ddt');
-INSERT INTO public.user_program_access (user_id, program_slug)
-VALUES ('33333333-3333-3333-3333-333333333333', 'spurs');
 INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ('33333333-3333-3333-3333-333333333333', 'thrils');
 INSERT INTO public.user_program_access (user_id, program_slug)
@@ -5409,14 +5405,119 @@ INSERT INTO public.access_codes (code, description, grants_all_programs, program
 VALUES ('SEED-PROGRAM-ACCESS', 'Access code scoped to castellano3073', FALSE, ARRAY['castellano3073'], TRUE, '11111111-1111-1111-1111-111111111111');
 
 -- ============================================
+-- 10b. Proprietary fixtures (public data, flagged proprietary locally; viewer@ is not a member)
+-- ============================================
+
+UPDATE public.programs SET is_public = FALSE WHERE slug IN ('c3po', 'spurs');
+
+-- ============================================
+-- 10c. Mixed-program fixtures (objects with public and proprietary spectra, one per kind of redshift source)
+-- ============================================
+
+-- Objects observed by a public and a proprietary program, one per kind of
+-- redshift source a release reports (dr_object_redshift_source): a
+-- proprietary target is attached to a public object of its field, and the
+-- object is given the inspection state of the case. Chosen by query, not by
+-- id, so the fixture follows the sampled rows.
+--   external     typed, proprietary spectra in view, no public spectrum agrees
+--   manual       typed, a public spectrum agrees
+--   public_view  typed, signed off with only public spectra in view
+--   impossible   no redshift
+--   accepted     the automatic redshift of a public spectrum, accepted at sign-off
+--   uninspected  the automatic redshift
+DO $$
+DECLARE
+  cases text[] := ARRAY['external', 'manual', 'public_view', 'impossible', 'accepted', 'uninspected'];
+  slugs text[] := ARRAY(SELECT slug FROM public.programs);
+  tgt record; obj int; old_obj int; zp double precision; n int := 0; used int[] := '{}';
+  dst record; src int; over jsonb;
+BEGIN
+  FOR tgt IN
+    SELECT t.target_id, t.field, t.object_id
+    FROM public.targets t JOIN public.programs p ON p.slug = t.program_slug
+    WHERE NOT p.is_public
+      AND EXISTS (SELECT 1 FROM public.spectra s WHERE s.target_id = t.target_id AND s.deploy_status = 'published')
+    ORDER BY t.target_id
+  LOOP
+    EXIT WHEN n >= cardinality(cases);
+    -- a public object of the same field with an automatic redshift; the first
+    -- two cases take objects whose public spectrum has a line fit
+    SELECT o.id, o.redshift_auto INTO obj, zp
+    FROM public.objects o
+    WHERE o.is_active AND o.field = tgt.field AND o.redshift_auto IS NOT NULL AND NOT (o.id = ANY (used))
+      AND NOT EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = ANY (o.programs) AND NOT p.is_public)
+    ORDER BY (EXISTS (SELECT 1 FROM public.line_fits f JOIN public.spectra s ON s.id = f.spectrum_id
+                      JOIN public.targets t2 ON t2.target_id = s.target_id WHERE t2.object_id = o.id)) DESC, o.id
+    LIMIT 1;
+    CONTINUE WHEN obj IS NULL;
+    n := n + 1;
+    used := used || obj;
+    old_obj := tgt.object_id;
+    UPDATE public.targets SET object_id = obj WHERE target_id = tgt.target_id;
+    -- an object left without targets is deleted, as a rebuild of the field would
+    DELETE FROM public.objects
+     WHERE id = old_obj AND NOT EXISTS (SELECT 1 FROM public.targets t WHERE t.object_id = old_obj);
+    -- the stored aggregates, as the scoped recompute gives them for every program
+    UPDATE public.objects o SET programs = a.programs, gratings = a.gratings, observations = a.observations,
+           n_targets = a.n_targets, n_spectra = a.n_spectra, max_snr = a.max_snr, max_exposure_time = a.max_exposure_time
+      FROM public.object_scoped_aggregates(obj, slugs, false) a WHERE o.id = obj;
+    UPDATE public.objects o SET
+        redshift_quality = CASE cases[n] WHEN 'impossible' THEN 1 WHEN 'accepted' THEN 3 WHEN 'uninspected' THEN 0 ELSE 4 END,
+        redshift_inspected = CASE cases[n] WHEN 'external' THEN zp + 1.5 WHEN 'public_view' THEN zp + 1.5
+                                           WHEN 'manual' THEN zp + 0.004 END
+        -- 'accepted' sets a grade and no value: pin_redshift_on_signoff copies
+        -- the automatic redshift and marks it accepted (inspected_used_auto)
+      WHERE o.id = obj;
+    -- signed off with only the public spectra in view
+    UPDATE public.objects o SET reviewed_spectrum_ids = CASE WHEN cases[n] = 'public_view' THEN ARRAY(
+        SELECT s.id FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+        JOIN public.programs p ON p.slug = s.program_slug
+        WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.id) END
+      WHERE o.id = obj;
+    -- The external and the manual object each get a line fit on a public
+    -- spectrum, made at the object's redshift (a copy of a seeded fit).
+    IF cases[n] IN ('external', 'manual') THEN
+      SELECT s.id, s.target_id, s.program_slug, s.observation, s.grating INTO dst
+      FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+      JOIN public.programs p ON p.slug = s.program_slug
+      WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published'
+        AND NOT EXISTS (SELECT 1 FROM public.line_fits f WHERE f.spectrum_id = s.id)
+      ORDER BY s.id LIMIT 1;
+      SELECT f.spectrum_id INTO src FROM public.line_fits f ORDER BY f.spectrum_id LIMIT 1;
+      IF dst.id IS NOT NULL AND src IS NOT NULL THEN
+        over := jsonb_build_object('spectrum_id', dst.id, 'target_id', dst.target_id, 'program_slug', dst.program_slug,
+                                   'observation', dst.observation, 'grating', dst.grating,
+                                   -- a fit names its object (lines carry the object's number)
+                                   'object_id', (SELECT o.object_id FROM public.objects o WHERE o.id = obj),
+                                   'z_used', (SELECT o.redshift FROM public.objects o WHERE o.id = obj));
+        INSERT INTO public.line_fits
+        SELECT (jsonb_populate_record(NULL::public.line_fits, to_jsonb(f)
+                  || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e WHERE to_jsonb(f) ? e.key))).*
+        FROM public.line_fits f WHERE f.spectrum_id = src;
+        INSERT INTO public.lines
+        SELECT (jsonb_populate_record(NULL::public.lines, to_jsonb(l)
+                  || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e
+                      WHERE to_jsonb(l) ? e.key AND e.key = 'spectrum_id')
+                  || jsonb_build_object('object_id', obj))).*
+        FROM public.lines l WHERE l.spectrum_id = src;
+      END IF;
+    END IF;
+  END LOOP;
+  IF n < cardinality(cases) THEN
+    RAISE EXCEPTION 'seed: only % of % mixed-program fixtures could be built', n, cardinality(cases);
+  END IF;
+END $$;
+
+-- ============================================
 -- 11. Materialized View Refresh
 -- ============================================
 
 REFRESH MATERIALIZED VIEW public.mv_filter_options;
 REFRESH MATERIALIZED VIEW public.mv_programs_overview;
+REFRESH MATERIALIZED VIEW public.mv_observations_overview;
 
 -- ============================================
--- 13. Data release fixture (P4a): DR-seed, frozen by the real freeze
+-- 13. Data release fixtures (P4a): DR-seed (NIRSpec) and <field>-v0.1, frozen by the real freeze
 -- ============================================
 
 -- objects.search_text is trigger-maintained on the live site; the sampled
@@ -5424,15 +5525,42 @@ REFRESH MATERIALIZED VIEW public.mv_programs_overview;
 -- (the browsing-mode harness searches it on both sides)
 SELECT public.recompute_object_search_text();
 
-INSERT INTO public.dr_releases (tag, state, components, created_by, freeze_started_at, notes)
+-- objects.redshift_auto_spectrum_id is set by compute_object_redshift_auto on
+-- the live site; the sampled rows carry only redshift_auto, so name the
+-- member spectrum that carries that value (no seeded redshift changes)
+UPDATE public.objects o SET redshift_auto_spectrum_id = x.id
+FROM (SELECT DISTINCT ON (t.object_id) t.object_id, s.id
+      FROM public.targets t
+      JOIN public.spectra s ON s.target_id = t.target_id
+      JOIN public.objects ob ON ob.id = t.object_id
+      WHERE s.redshift_auto = ob.redshift_auto
+      ORDER BY t.object_id,
+               CASE s.grating WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2 WHEN 'G235M' THEN 3
+                              WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5 WHEN 'G140H' THEN 6 ELSE 7 END,
+               s.exposure_time DESC NULLS LAST, s.id) x
+WHERE o.id = x.object_id;
+
+-- Slit apertures for every seeded target (the sample carries none): three
+-- shutters at three nods each, so cutouts draw an overlay and a release
+-- freezes shutters. Before the release fixtures, which freeze them.
+INSERT INTO public.shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id, shutter_state)
+SELECT 900000 + row_number() OVER (ORDER BY t.target_id, d, i), t.field, t.observation, t.target_id,
+       COALESCE(NULLIF(regexp_replace(t.target_id, '^.*_', ''), '')::bigint % 2000000000, 1)::int,
+       t.ra + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * sin(radians(35)) / cos(radians(t.dec)),
+       t.dec + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * cos(radians(35)),
+       35, i, d, CASE WHEN i = 1 - (d - 1) THEN 'source' ELSE 'open' END
+FROM public.targets t CROSS JOIN generate_series(0, 2) i CROSS JOIN generate_series(0, 2) d
+WHERE t.target_id ~ '_[0-9]+$';
+
+INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
 SELECT 'DR-seed', 'freezing',
        (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL
-         SELECT DISTINCT 'nircam/' || field FROM public.mosaics WHERE deploy_status = 'published' UNION ALL
          -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)
          SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name
          FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id
          WHERE o.is_active AND o.has_published_spectrum) x),
-       '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded catalog frozen as a published release.';
+       'nirspec', 'seed',
+       '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded NIRSpec catalog frozen as a published release.';
 SELECT public.dr_freeze_job('DR-seed');
 UPDATE public.dr_releases SET state = 'published', published_at = now(),
        published_by = '11111111-1111-1111-1111-111111111111' WHERE tag = 'DR-seed' AND state = 'frozen';
@@ -5440,6 +5568,31 @@ DO $$ BEGIN
   IF (SELECT state FROM public.dr_releases WHERE tag = 'DR-seed') <> 'published' THEN
     RAISE EXCEPTION 'seed: DR-seed freeze failed: %', (SELECT error FROM public.dr_releases WHERE tag = 'DR-seed');
   END IF;
+END $$;
+
+-- A release has one scope, so each seeded imaging field is its own release
+-- (<field>-v0.1), with every instrument that has published mosaics of it,
+-- frozen by the same real freeze.
+DO $$
+DECLARE
+  f text;
+  t text;
+BEGIN
+  FOR f IN SELECT DISTINCT field FROM public.mosaics WHERE deploy_status = 'published' ORDER BY 1 LOOP
+    t := f || '-v0.1';
+    INSERT INTO public.dr_releases (tag, state, components, scope, field, version_label, created_by, freeze_started_at, notes)
+    VALUES (t, 'freezing',
+            (SELECT jsonb_agg(c ORDER BY c) FROM (SELECT DISTINCT instrument || '/' || f AS c FROM public.mosaics
+                                                  WHERE field = f AND deploy_status = 'published') x),
+            'imaging', f, 'v0.1',
+            '11111111-1111-1111-1111-111111111111', now(), 'Seed fixture: the seeded imaging field frozen as a published release.');
+    PERFORM public.dr_freeze_job(t);
+    UPDATE public.dr_releases SET state = 'published', published_at = now(),
+           published_by = '11111111-1111-1111-1111-111111111111' WHERE tag = t AND state = 'frozen';
+    IF (SELECT state FROM public.dr_releases WHERE tag = t) <> 'published' THEN
+      RAISE EXCEPTION 'seed: % freeze failed: %', t, (SELECT error FROM public.dr_releases WHERE tag = t);
+    END IF;
+  END LOOP;
 END $$;
 
 -- ============================================

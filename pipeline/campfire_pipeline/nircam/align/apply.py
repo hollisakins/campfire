@@ -33,16 +33,17 @@ is read by the pipeline; they exist to be audited.
 
 import io
 import os
-import warnings
 
 import numpy as np
 from astropy.io import fits
 
 from campfire_pipeline.common import cfp
 from campfire_pipeline.common.io import atomic_save, log
+from campfire_pipeline.imaging.exposure import model_io
 from campfire_pipeline.nircam.align.detect import (
     DETECT_DQ_BITS,
     ab_zeropoint_from_sci_header,
+    detect_dq_bits,
     detect_sources,
 )
 from campfire_pipeline.nircam.align.solve import (
@@ -376,12 +377,12 @@ def _propagate_refcat(refcat, path, key):
         return refcat
 
 
-def _detect_mask(model):
+def _detect_mask(model, dq_bits=DETECT_DQ_BITS):
     mask = ~np.isfinite(np.asarray(model.data, dtype=float))
     if getattr(model, 'err', None) is not None:
         mask |= ~np.isfinite(np.asarray(model.err, dtype=float))
     if getattr(model, 'dq', None) is not None:
-        mask |= (np.asarray(model.dq).astype(np.uint32) & DETECT_DQ_BITS) != 0
+        mask |= (np.asarray(model.dq).astype(np.uint32) & dq_bits) != 0
     return mask
 
 
@@ -402,10 +403,14 @@ def _detect_fingerprint(header, detect_cfg):
     steps = {k: str(header.get(k, '')) for k in _PIXEL_STEPS}
     steps.update({k: str(header[k]) for k in _OPTIONAL_PIXEL_STEPS
                   if k in header})
-    token = json.dumps(
-        {'steps': steps,
-         'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}},
-        sort_keys=True, default=str)
+    parts = {'steps': steps,
+             'detect': {k: detect_cfg[k] for k in sorted(detect_cfg)}}
+    # The masked DQ bits enter only when they differ from the default, so the
+    # lists stored before they were recorded (NIRCam, MIRI) stay valid.
+    dq_bits = detect_dq_bits(header)
+    if dq_bits != DETECT_DQ_BITS:
+        parts['dq_bits'] = int(dq_bits)
+    token = json.dumps(parts, sort_keys=True, default=str)
     return hashlib.sha1(token.encode()).hexdigest()[:16]
 
 
@@ -443,6 +448,7 @@ def _load_detector(path, detector, detect_cfg, ImageModel):
     # fallback, objmag_lim skipped loudly) — read cheaply before the datamodel.
     with fits.open(path, memmap=False) as hdul:
         zeropoint = ab_zeropoint_from_sci_header(hdul['SCI'].header)
+        dq_bits = detect_dq_bits(hdul[0].header)
         fingerprint = _detect_fingerprint(hdul[0].header, detect_cfg)
         cat = _stored_detections(hdul, fingerprint)
 
@@ -456,7 +462,7 @@ def _load_detector(path, detector, detect_cfg, ImageModel):
             err = (np.asarray(model.err, dtype=float)
                    if getattr(model, 'err', None) is not None else None)
             cat = detect_sources(np.asarray(model.data, dtype=float), err,
-                                 mask=_detect_mask(model),
+                                 mask=_detect_mask(model, dq_bits),
                                  zeropoint=zeropoint, **detect_cfg)
         cat.meta['detect_fp'] = fingerprint
     finally:
@@ -548,10 +554,7 @@ def apply_tie_map(path, wcs_map, refcat_hash=None):
     tie was made against.
     """
     from campfire_pipeline.nircam.align import tiemap
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        from jwst.datamodels import ImageModel
-        from jwst.assign_wcs.util import update_fits_wcsinfo
+    ImageModel, update_fits_wcsinfo = model_io(path)
 
     with fits.open(path, memmap=False) as hdul:
         value = str(hdul[0].header.get('CFP_ALGN', ''))
@@ -683,9 +686,7 @@ def _load_members(members, config):
     psf_by_filter = {str(k).lower(): float(v)
                      for k, v in (config.get('psf_fwhm_by_filter') or {}).items()}
     default_fwhm = detect_cfg.get('fwhm', 1.5)
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        from jwst.datamodels import ImageModel
+    ImageModel, _ = model_io(members[0].path) if members else (None, None)
     detectors = []
     for m in members:
         member_cfg = dict(detect_cfg)
@@ -697,10 +698,8 @@ def _load_members(members, config):
 def _write_pool(members, solution, detectors, refcat_hash, version=None):
     """Write one pool's solution to its files (corrected gwcs, ``CFP_ALGN``,
     diagnostics), or the ``NOT_ALIGNED`` sentinel for what was rejected."""
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        from jwst.datamodels import ImageModel
-        from jwst.assign_wcs.util import update_fits_wcsinfo
+    ImageModel, update_fits_wcsinfo = (model_io(members[0].path) if members
+                                       else (None, None))
 
     by_detector = {d.detector: d for d in solution.detectors}
     # The detection catalogs are still live here (the solve read, never replaced,

@@ -456,7 +456,7 @@ def process_inspections(supabase, input_path: Path, jwt_secret: str,
                     "redshift_inspected": None,
                     "redshift_quality": quality,
                     "last_inspected_at": now,
-                    "last_inspected_by": inspector_uuid,
+                    "last_inspected_by_uuid": inspector_uuid,
                 })
                 .eq("id", obj["id"])
                 .execute()

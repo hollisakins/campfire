@@ -329,12 +329,13 @@ GRANT ALL ON TABLE public.line_fits_status TO authenticated;
 GRANT ALL ON TABLE public.line_fits_status TO service_role;
 
 -- ============================================================================
--- reader.objects / reader.dr_objects (Catalog Read Model phase 4)
+-- reader.objects (Catalog Read Model phase 4)
 -- ============================================================================
 -- The objects tables carry aggregates over every member (programs,
 -- observations, gratings, n_targets, n_spectra, max_snr, max_exposure_time,
--- search_text; evidence_programs and z_source_spectrum_id on the twin), private
--- members included: the API recomputes them per caller
+-- search_text; evidence_programs on the twin), private
+-- members included, and redshift_auto_spectrum_id can name a private or
+-- unpublished member: the API recomputes them per caller
 -- (object_scoped_aggregates, get_objects_for_sync) and the query whitelist
 -- leaves them out. For the public SQL reader these views are the same rows
 -- and columns with the aggregates computed over the public, published members
@@ -364,7 +365,13 @@ SELECT o.id, o.object_id, o.field, o.ra, o.dec, o.created_at,
        o.last_inspected_at, o.last_inspected_by, o.last_data_change_at, o.staleness_reason,
        o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum,
        CASE WHEN a.use_stored THEN o.search_text ELSE a.search_text END AS search_text,
-       o.is_public
+       o.is_public,
+       -- the spectrum's id only when the reader can read that spectrum
+       CASE WHEN a.use_stored
+              OR EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+                         WHERE s.id = o.redshift_auto_spectrum_id AND s.is_public AND s.deploy_status = 'published'
+                           AND t.is_public AND t.has_published_spectrum)
+            THEN o.redshift_auto_spectrum_id END AS redshift_auto_spectrum_id
 FROM public.objects o
 CROSS JOIN pub
 CROSS JOIN LATERAL (
@@ -400,71 +407,35 @@ WHERE o.is_public AND o.is_active AND o.has_published_spectrum;
 ALTER VIEW "reader"."objects" OWNER TO "postgres";
 COMMENT ON VIEW "reader"."objects" IS 'objects for the public SQL reader (campfire_reader): the public, active objects with a published spectrum, their member aggregates computed over public published members only. Same columns as public.objects.';
 
-CREATE OR REPLACE VIEW "reader"."dr_objects" WITH (security_barrier = true) AS
-WITH pub AS (
-  SELECT COALESCE(array_agg(p.slug), '{}'::text[]) AS slugs FROM public.programs p WHERE p.is_public
-)
-SELECT o.tag, o.id, o.object_id, o.field, o.ra, o.dec, o.created_at,
-       CASE WHEN a.use_stored THEN o.n_targets ELSE a.n_targets END AS n_targets,
-       CASE WHEN a.use_stored THEN o.n_spectra ELSE a.n_spectra END AS n_spectra,
-       CASE WHEN a.use_stored THEN o.programs ELSE a.programs END AS programs,
-       CASE WHEN a.use_stored THEN o.gratings ELSE a.gratings END AS gratings,
-       CASE WHEN a.use_stored THEN o.observations ELSE a.observations END AS observations,
-       CASE WHEN a.use_stored THEN o.max_snr ELSE a.max_snr END AS max_snr,
-       CASE WHEN a.use_stored THEN o.max_exposure_time ELSE a.max_exposure_time END AS max_exposure_time,
-       o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi, o.has_photometry, o.updated_at,
-       o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.inspected_used_auto, o.redshift,
-       o.last_inspected_at, o.last_inspected_by, o.last_data_change_at, o.staleness_reason,
-       o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum,
-       CASE WHEN a.use_stored THEN o.search_text ELSE a.search_text END AS search_text,
-       CASE WHEN a.use_stored THEN o.evidence_programs
-            ELSE ARRAY(SELECT e FROM unnest(o.evidence_programs) AS e WHERE e = ANY (a.programs) ORDER BY e) END AS evidence_programs,
-       CASE WHEN a.use_stored OR EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = o.tag AND s.id = o.z_source_spectrum_id
-                                           AND s.is_public AND s.deploy_status = 'published')
-            THEN o.z_source_spectrum_id ELSE NULL END AS z_source_spectrum_id,
-       o.is_public
-FROM public.dr_objects o
-CROSS JOIN pub
-CROSS JOIN LATERAL (
-  WITH m AS (
-    SELECT t.target_id, t.program_slug, t.observation
-    FROM public.dr_targets t
-    WHERE t.tag = o.tag AND t.object_id = o.id AND t.is_public AND t.has_published_spectrum
-  ), sp AS (
-    SELECT s.grating, s.signal_to_noise, s.exposure_time
-    FROM public.dr_spectra s
-    WHERE s.tag = o.tag AND s.target_id IN (SELECT target_id FROM m) AND s.is_public AND s.deploy_status = 'published'
-  )
-  SELECT (o.programs <@ pub.slugs
-          AND NOT EXISTS (SELECT 1 FROM public.dr_targets t
-                          WHERE t.tag = o.tag AND t.object_id = o.id AND (NOT t.is_public OR NOT t.has_published_spectrum))
-          AND NOT EXISTS (SELECT 1 FROM public.dr_targets t JOIN public.dr_spectra s ON s.tag = t.tag AND s.target_id = t.target_id
-                          WHERE t.tag = o.tag AND t.object_id = o.id
-                            AND (NOT s.is_public OR s.deploy_status <> 'published'))
-          -- the freeze copies the published spectra and the live aggregates as they
-          -- were: a member the freeze left out (a draft) is counted by the stored
-          -- values but is not a frozen row, so the stored counts must equal the
-          -- frozen members' (as object_scoped_aggregates requires)
-          AND o.n_spectra = (SELECT count(*) FROM public.dr_targets t JOIN public.dr_spectra s ON s.tag = t.tag AND s.target_id = t.target_id
-                             WHERE t.tag = o.tag AND t.object_id = o.id)
-          AND o.n_targets = (SELECT count(*) FROM public.dr_targets t WHERE t.tag = o.tag AND t.object_id = o.id)) AS use_stored,
-         COALESCE((SELECT array_agg(DISTINCT m.program_slug ORDER BY m.program_slug) FROM m), '{}')::text[] AS programs,
-         COALESCE((SELECT array_agg(DISTINCT sp.grating ORDER BY sp.grating) FROM sp WHERE sp.grating IS NOT NULL), '{}')::text[] AS gratings,
-         COALESCE((SELECT array_agg(DISTINCT m.observation ORDER BY m.observation) FROM m WHERE m.observation IS NOT NULL), '{}')::text[] AS observations,
-         (SELECT count(*) FROM m)::integer AS n_targets,
-         (SELECT count(*) FROM sp)::integer AS n_spectra,
-         (SELECT max(sp.signal_to_noise) FROM sp) AS max_snr,
-         (SELECT max(sp.exposure_time) FROM sp) AS max_exposure_time,
-         concat_ws(' ', o.object_id,
-                   (SELECT string_agg(DISTINCT m.target_id, ' ') FROM m),
-                   (SELECT string_agg(DISTINCT m.program_slug, ' ') FROM m),
-                   (SELECT string_agg(DISTINCT m.observation, ' ') FROM m)) AS search_text
-) a
-WHERE o.is_public AND o.is_active AND o.has_published_spectrum
-  AND EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = o.tag AND r.state = 'published');
-
-ALTER VIEW "reader"."dr_objects" OWNER TO "postgres";
-COMMENT ON VIEW "reader"."dr_objects" IS 'dr_objects for the public SQL reader (campfire_reader): the frozen public objects of published releases, their member aggregates computed over the frozen public published members only. Same columns as public.dr_objects.';
-
 GRANT SELECT ON TABLE "reader"."objects" TO "campfire_reader";
-GRANT SELECT ON TABLE "reader"."dr_objects" TO "campfire_reader";
+
+-- public.releases: the public registry of data releases, for SQL readers to
+-- find a release and the schema that holds its tables. One row per release
+-- readers may see (published or retired). schema_name and data_model are set
+-- once a spectroscopy release's index is sealed (SELECT * FROM
+-- <schema_name>.objects); an imaging release has no schema. Owned by
+-- postgres and not security_invoker on purpose: it shows these few columns
+-- of readable releases to roles that hold no policy on the tables behind it.
+CREATE OR REPLACE VIEW "public"."releases" AS
+SELECT r.tag,
+       CASE r.scope WHEN 'nirspec' THEN 'spectroscopy' WHEN 'imaging' THEN 'imaging' END AS collection,
+       r.field,
+       r.version_label AS version,
+       r.state,
+       r.doi,
+       r.published_at,
+       i.data_model,
+       i.schema_name,
+       EXISTS (SELECT 1 FROM public.dr_index_schemas s
+               WHERE s.tag = r.tag AND s.kind = 'snapshot' AND s.state = 'sealed') AS has_snapshot,
+       r.concept_doi,
+       r.doi_rehearsal
+FROM public.dr_releases r
+LEFT JOIN public.dr_index_schemas i ON i.tag = r.tag AND i.kind = 'release' AND i.state = 'sealed'
+WHERE r.state IN ('published', 'retired');
+
+ALTER VIEW "public"."releases" OWNER TO "postgres";
+COMMENT ON VIEW "public"."releases" IS 'Public registry of CAMPFIRE data releases: tag, collection (spectroscopy, imaging), field, version, state (published, retired), DOI (this version''s; concept_doi is the DOI of every version of its collection; doi_rehearsal marks a test DOI that does not resolve), and for a spectroscopy release the data model and the schema that holds its tables (SELECT * FROM <schema_name>.objects); has_snapshot says whether signed-in members can also browse the frozen catalog of every program.';
+
+REVOKE ALL ON TABLE "public"."releases" FROM "anon", "authenticated";
+GRANT SELECT ON TABLE "public"."releases" TO "anon", "authenticated", "service_role", "campfire_reader";

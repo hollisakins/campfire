@@ -16,13 +16,16 @@ DECLARE
   pairs text[][] := ARRAY[
     ['spectra',                 'dr_spectra',          ''],
     ['targets',                 'dr_targets',          ''],
-    ['objects',                 'dr_objects',          'evidence_programs,z_source_spectrum_id'],
+    ['objects',                 'dr_objects',          'evidence_programs'],
     ['line_fits',      'dr_line_fits',        'stale_spectrum'],  -- stale_redshift is live since phase 2a
     ['lines',          'dr_lines',   ''],
     ['catalog_matches',       'dr_catalog_matches',       ''],
     ['photometry', 'dr_photometry', ''],
     ['mosaics',           'dr_mosaics',    ''],
     ['fields',                  'dr_fields',           ''],
+    ['programs',                'dr_programs',         ''],
+    ['observations',            'dr_observations',     ''],
+    ['shutters',                'dr_shutters',         ''],
     ['mv_filter_options',       'dr_filter_options',   '']
   ];
   live text; frozen text; extras text[];
@@ -105,11 +108,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = ('public.' || frozen)::regclass AND c.contype = 'f') THEN
       RAISE EXCEPTION 'parity: % has a foreign key', frozen;
     END IF;
-    -- 6. read under RLS by authenticated, never anon, never written directly
+    -- 6. read under RLS by authenticated, never written directly; anon reads
+    -- only the mosaic index and the manifest (check_reader_role.sql, 4b)
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || frozen)::regclass) THEN
       RAISE EXCEPTION 'parity: % has RLS disabled', frozen;
     END IF;
-    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') THEN
+    IF has_table_privilege('anon', 'public.' || frozen, 'SELECT') AND frozen NOT IN ('dr_mosaics', 'dr_fields', 'dr_manifest') THEN
       RAISE EXCEPTION 'parity: anon can read %', frozen;
     END IF;
     IF NOT has_table_privilege('authenticated', 'public.' || frozen, 'SELECT')

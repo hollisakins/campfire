@@ -1,0 +1,1665 @@
+{
+ "_comment": "The data model of a release's tables: every column with its type, unit and description. Source of truth for python/campfire/dr_ecsv.py (the only table writer) and for the data-model document a release carries (dr_ecsv.data_model_markdown). A column is {name, type, unit, description}; 'from' names the export-row key it is read from when that differs from its name (in every table `<thing>_id` is the number and `<thing>_name` the name, whatever the export row calls them); type 'list' is written as a comma-separated string; 'values' / 'bits' document an enumeration / a bitmask. 'unit' is always present: null means dimensionless or not applicable. 'wide' spreads a nested object into <key>_<field> columns; 'extract' lifts one nested value into a column; 'drop' names export-row keys left out; a table with 'from' and 'explode' is built from another stream's rows, one row per entry of a nested object; one with 'from' and 'group' is built from another table's rows, one row per distinct 'by' values, each row's 'spread' value naming the column ('<value>_<field>') its fields go to, 'first' columns taken from the group's first row and 'sum' columns added up; with 'over', a row stands for each entry of its list at that key (a mosaic's file lists the mosaics it is) and a row without the list is left out. A data model lists every table it holds, derived ones too. mosaic_inputs has no export stream: the bundle builds its rows from the release's mosaic manifest files (dr_bundle.mosaic_input_rows). programs, observations, pointings and shutters have none either: the bundle builds their rows from the program, observation and shutter records frozen with the release (dr_programs, dr_observations, dr_shutters), for its public spectra (dr_draft.program_tables, dr_draft.shutter_rows); pointings.footprint holds numbers. photometry_bands has none: the bundle builds its rows from the bands of the photometry rows (dr_pz.band_rows). photometry_pz has none: the bundle builds its rows from the P(z) files of the release's public photometry matches (dr_pz.pz_rows); its list columns hold numbers. python/tests/test_dr_ecsv.py fails on a column without a description.",
+ "_models": {
+  "spectroscopy": {
+   "version": 1,
+   "tables": [
+    "objects",
+    "spectra",
+    "line_fits",
+    "lines",
+    "photometry",
+    "photometry_bands",
+    "photometry_pz",
+    "programs",
+    "observations",
+    "pointings",
+    "shutters",
+    "manifest"
+   ]
+  },
+  "imaging-field": {
+   "version": 1,
+   "tables": [
+    "manifest",
+    "mosaics",
+    "mosaic_inputs"
+   ]
+  }
+ },
+ "objects": {
+  "name": "objects",
+  "description": "One row per object: a sky position observed by one or more spectra, with the collaboration's redshift for it.",
+  "key": [
+   "object_id"
+  ],
+  "columns": [
+   {
+    "name": "object_id",
+    "from": "id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier: the key of this table. spectra.object_id and photometry.object_id refer to it. Only valid within this release; not intended for long-term reference."
+   },
+   {
+    "name": "object_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Coordinate-based object name. spectra.object_name, line_fits.object_name and lines.object_name refer to it."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field the object is in."
+   },
+   {
+    "name": "ra",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Right ascension (ICRS)."
+   },
+   {
+    "name": "dec",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Declination (ICRS)."
+   },
+   {
+    "name": "programs",
+    "type": "list",
+    "unit": null,
+    "description": "CAMPFIRE programs with a spectrum of this object in the release."
+   },
+   {
+    "name": "observations",
+    "type": "list",
+    "unit": null,
+    "description": "Observations with a spectrum of this object in the release."
+   },
+   {
+    "name": "gratings",
+    "type": "list",
+    "unit": null,
+    "description": "Gratings of the object's spectra in the release (see filters for the filter of each)."
+   },
+   {
+    "name": "filters",
+    "type": "list",
+    "unit": null,
+    "description": "Filters of the object's spectra in the release. Together with gratings: one grating observed with two filters shows once there and twice here."
+   },
+   {
+    "name": "n_targets",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of targets (one per observation that placed a shutter on the object) with a spectrum in the release."
+   },
+   {
+    "name": "n_spectra",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of spectra of this object in the release."
+   },
+   {
+    "name": "max_snr",
+    "type": "float64",
+    "unit": null,
+    "description": "Highest signal_to_noise among the object's spectra in the release."
+   },
+   {
+    "name": "max_exposure_time",
+    "type": "float64",
+    "unit": "s",
+    "description": "Longest exposure_time among the object's spectra in the release."
+   },
+   {
+    "name": "has_photometry",
+    "type": "bool",
+    "unit": null,
+    "description": "Whether the object is matched to a source of a photometric catalog (see the photometry table)."
+   },
+   {
+    "name": "photo_z",
+    "type": "float64",
+    "unit": null,
+    "description": "Photometric redshift of the matched catalog source."
+   },
+   {
+    "name": "photo_z_err_lo",
+    "type": "float64",
+    "unit": null,
+    "description": "Lower uncertainty of photo_z."
+   },
+   {
+    "name": "photo_z_err_hi",
+    "type": "float64",
+    "unit": null,
+    "description": "Upper uncertainty of photo_z."
+   },
+   {
+    "name": "redshift",
+    "type": "float64",
+    "unit": null,
+    "description": "The object's best available redshift: redshift_inspected when an inspector set one, else redshift_auto. Empty when redshift_quality is 1 (impossible to determine)."
+   },
+   {
+    "name": "redshift_quality",
+    "type": "int64",
+    "unit": null,
+    "description": "Visual inspection grade of the redshift.",
+    "values": {
+     "0": "not inspected",
+     "1": "impossible to determine",
+     "2": "tentative",
+     "3": "probable",
+     "4": "secure"
+    }
+   },
+   {
+    "name": "redshift_source",
+    "type": "string",
+    "unit": null,
+    "description": "Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this release. 'manual': an inspector set it. 'external': it comes from outside this release, likely proprietary spectra. Empty when the object has no redshift."
+   },
+   {
+    "name": "redshift_inspected",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift set at inspection (typed, or the automatic redshift accepted at inspection). Empty when not inspected."
+   },
+   {
+    "name": "inspected_used_auto",
+    "type": "bool",
+    "unit": null,
+    "description": "True when redshift_inspected is the automatic redshift (accepted at inspection), false when an inspector overrode it manually."
+   },
+   {
+    "name": "redshift_auto",
+    "type": "float64",
+    "unit": null,
+    "description": "Automatic redshift: the template-fit redshift of the object's best spectrum (PRISM preferred, then the medium and high-resolution gratings; a grating redshift that agrees with the PRISM one replaces it)."
+   },
+   {
+    "name": "redshift_auto_spectrum_id",
+    "from": "z_source_spectrum_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier (spectra.spectrum_id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this release."
+   },
+   {
+    "name": "last_inspected_at",
+    "type": "string",
+    "unit": null,
+    "description": "Time of the last inspection (UTC, ISO 8601)."
+   },
+   {
+    "name": "last_inspected_by",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the inspector at the last inspection."
+   },
+   {
+    "name": "reviewed_spectrum_ids",
+    "type": "list",
+    "unit": null,
+    "description": "Numeric identifiers (spectra.spectrum_id) of the spectra of this release that were available to the inspector at the last inspection."
+   }
+  ],
+  "drop": [
+   "member_target_ids",
+   "evidence_programs",
+   "is_active",
+   "needs_review",
+   "version"
+  ]
+ },
+ "spectra": {
+  "name": "spectra",
+  "description": "One row per spectrum: one target observed with one grating in one observation.",
+  "key": [
+   "spectrum_id"
+  ],
+  "columns": [
+   {
+    "name": "spectrum_id",
+    "from": "id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this release; not intended for long-term reference."
+   },
+   {
+    "name": "spectrum_name",
+    "from": "spectrum_id",
+    "type": "string",
+    "unit": null,
+    "description": "Spectrum name: observation, grating, filter and MSA ID. files.spectrum_name, line_fits.spectrum_name and lines.spectrum_name refer to it."
+   },
+   {
+    "name": "target_name",
+    "from": "target_id",
+    "type": "string",
+    "unit": null,
+    "description": "Target name: the observation and MSA ID."
+   },
+   {
+    "name": "object_id",
+    "from": "object_db_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty if the target has no object."
+   },
+   {
+    "name": "object_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Name of that object (objects.object_name)."
+   },
+   {
+    "name": "program_slug",
+    "type": "string",
+    "unit": null,
+    "description": "Program the spectrum comes from."
+   },
+   {
+    "name": "observation",
+    "type": "string",
+    "unit": null,
+    "description": "Observation the spectrum comes from."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the target."
+   },
+   {
+    "name": "grating",
+    "type": "string",
+    "unit": null,
+    "description": "NIRSpec disperser."
+   },
+   {
+    "name": "filter",
+    "type": "string",
+    "unit": null,
+    "description": "NIRSpec filter."
+   },
+   {
+    "name": "signal_to_noise",
+    "type": "float64",
+    "unit": null,
+    "description": "Peak signal-to-noise of the extracted 1D spectrum."
+   },
+   {
+    "name": "exposure_time",
+    "type": "float64",
+    "unit": "s",
+    "description": "Effective exposure time (FITS keyword EFFEXPTM)."
+   },
+   {
+    "name": "redshift_auto",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift derived from automatic template-fitting of this spectrum."
+   },
+   {
+    "name": "chi2_min",
+    "type": "float64",
+    "unit": null,
+    "description": "Chi-squared of the best template fit."
+   },
+   {
+    "name": "confidence",
+    "type": "float64",
+    "unit": null,
+    "description": "Confidence of the template-fit redshift."
+   },
+   {
+    "name": "dq_flags",
+    "type": "int64",
+    "unit": null,
+    "description": "Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md).",
+    "bits": {
+     "1": "chip_gap: spectrum affected by a detector chip gap",
+     "2": "contamination: contamination from a nearby source or open shutter",
+     "4": "stuck_shutter: possible stuck closed shutter",
+     "8": "multiple_sources: multiple sources in the slitlet",
+     "16": "no_detection: no source detected in the spectrum",
+     "32": "low_snr: low signal-to-noise ratio",
+     "64": "spectral_overlap: spectral overlap in a grating spectrum",
+     "128": "prism_corrupted: PRISM data corrupted or unusable",
+     "256": "grating_corrupted: grating data corrupted or unusable"
+    }
+   },
+   {
+    "name": "date_obs",
+    "type": "string",
+    "unit": null,
+    "description": "Date of the observation."
+   },
+   {
+    "name": "reduced_at",
+    "type": "string",
+    "unit": null,
+    "description": "Time the spectrum was reduced (UTC)."
+   },
+   {
+    "name": "cfpipe_version",
+    "type": "string",
+    "unit": null,
+    "description": "Version of the CAMPFIRE pipeline that reduced it."
+   },
+   {
+    "name": "jwst_version",
+    "type": "string",
+    "unit": null,
+    "description": "Version of the jwst calibration package."
+   },
+   {
+    "name": "crds_context",
+    "type": "string",
+    "unit": null,
+    "description": "CRDS calibration context."
+   },
+   {
+    "name": "file_size",
+    "type": "int64",
+    "unit": "byte",
+    "description": "Size of the spec.fits file."
+   },
+   {
+    "name": "file_hash",
+    "type": "string",
+    "unit": null,
+    "description": "sha256 of the spec.fits as reduced (including all header info)."
+   },
+   {
+    "name": "science_hash",
+    "type": "string",
+    "unit": null,
+    "description": "sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords)."
+   }
+  ],
+  "drop": [
+   "fits_path"
+  ]
+ },
+ "line_fits": {
+  "name": "line_fits",
+  "description": "One row per emission-line fit of a spectrum: the redshift it was made at and its global results. The lines themselves are in the lines table. Joins to spectra on spectrum_id.",
+  "key": [
+   "spectrum_id"
+  ],
+  "columns": [
+   {
+    "name": "spectrum_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table."
+   },
+   {
+    "name": "spectrum_name",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the fitted spectrum (spectra.spectrum_name)."
+   },
+   {
+    "name": "target_name",
+    "from": "target_id",
+    "type": "string",
+    "unit": null,
+    "description": "Target of the fitted spectrum (spectra.target_name)."
+   },
+   {
+    "name": "object_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the object the redshift was taken from (objects.object_name)."
+   },
+   {
+    "name": "program_slug",
+    "type": "string",
+    "unit": null,
+    "description": "Program the spectrum comes from."
+   },
+   {
+    "name": "observation",
+    "type": "string",
+    "unit": null,
+    "description": "Observation the spectrum comes from."
+   },
+   {
+    "name": "grating",
+    "type": "string",
+    "unit": null,
+    "description": "NIRSpec disperser."
+   },
+   {
+    "name": "z_used",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift the lines were fit at."
+   },
+   {
+    "name": "z_source",
+    "type": "string",
+    "unit": null,
+    "description": "Where z_used came from: 'inspected' (the object's redshift at the time) or 'auto' (the spectrum's template-fit redshift)."
+   },
+   {
+    "name": "z_quality",
+    "type": "int64",
+    "unit": null,
+    "description": "Inspection grade of the object when the fit was made.",
+    "values": {
+     "0": "not inspected",
+     "1": "impossible to determine",
+     "2": "tentative",
+     "3": "probable",
+     "4": "secure"
+    }
+   },
+   {
+    "name": "z_fit",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift from the global line velocity."
+   },
+   {
+    "name": "z_fit_err",
+    "type": "float64",
+    "unit": null,
+    "description": "Uncertainty of z_fit."
+   },
+   {
+    "name": "dv",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Global velocity offset of the lines relative to z_used."
+   },
+   {
+    "name": "dv_err",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Uncertainty of dv."
+   },
+   {
+    "name": "sigma_v",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Global intrinsic velocity dispersion of the lines."
+   },
+   {
+    "name": "sigma_v_err",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Uncertainty of sigma_v."
+   },
+   {
+    "name": "kin_source",
+    "type": "string",
+    "unit": null,
+    "description": "How the global kinematics were set: 'anchor' (from the strongest line complexes), 'default', or 'none'."
+   },
+   {
+    "name": "n_lines",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of lines with a flux measurement."
+   },
+   {
+    "name": "n_detected",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of lines above the detection threshold."
+   },
+   {
+    "name": "n_broad",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of accepted broad components."
+   },
+   {
+    "name": "chi2",
+    "type": "float64",
+    "unit": null,
+    "description": "Chi-squared summed over the fitted windows."
+   },
+   {
+    "name": "dof",
+    "type": "int64",
+    "unit": null,
+    "description": "Degrees of freedom summed over the fitted windows."
+   },
+   {
+    "name": "f_lsf",
+    "type": "float64",
+    "unit": null,
+    "description": "Scale applied to the nominal resolution curve for the line-spread function."
+   },
+   {
+    "name": "fit_version",
+    "type": "string",
+    "unit": null,
+    "description": "Version of the line-fit algorithm."
+   },
+   {
+    "name": "cfpipe_version",
+    "type": "string",
+    "unit": null,
+    "description": "Version of the CAMPFIRE pipeline that made the fit."
+   },
+   {
+    "name": "fitted_at",
+    "type": "string",
+    "unit": null,
+    "description": "Time of the fit (UTC)."
+   },
+   {
+    "name": "spectrum_hash",
+    "type": "string",
+    "unit": null,
+    "description": "sha256 of the spectrum file the fit was made on."
+   },
+   {
+    "name": "spectrum_science_hash",
+    "type": "string",
+    "unit": null,
+    "description": "Science-content sha256 of that spectrum file."
+   },
+   {
+    "name": "stale_redshift",
+    "type": "bool",
+    "unit": null,
+    "description": "True when the object's redshift or grade had changed since the fit, at the freeze."
+   },
+   {
+    "name": "stale_spectrum",
+    "type": "bool",
+    "unit": null,
+    "description": "True when the spectrum had been re-reduced since the fit, at the freeze."
+   }
+  ],
+  "drop": [
+   "lines",
+   "object_version"
+  ]
+ },
+ "lines": {
+  "name": "lines",
+  "description": "One row per emission line of a line fit. Joins to line_fits and to spectra on spectrum_id.",
+  "key": [
+   "spectrum_id",
+   "line"
+  ],
+  "from": "line_fits",
+  "explode": {
+   "path": [
+    "lines"
+   ],
+   "key": "line",
+   "order_by": "wave_rest",
+   "carry": [
+    "spectrum_id",
+    "spectrum_name",
+    "object_id"
+   ]
+  },
+  "columns": [
+   {
+    "name": "spectrum_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id)."
+   },
+   {
+    "name": "spectrum_name",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the fitted spectrum (spectra.spectrum_name)."
+   },
+   {
+    "name": "object_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the object the fit's redshift was taken from (objects.object_name)."
+   },
+   {
+    "name": "line",
+    "type": "string",
+    "unit": null,
+    "description": "Line name (e.g. OIII5007). A doublet total has its own name."
+   },
+   {
+    "name": "label",
+    "type": "string",
+    "unit": null,
+    "description": "Display label of the line."
+   },
+   {
+    "name": "component",
+    "type": "string",
+    "unit": null,
+    "description": "'narrow' or 'broad'."
+   },
+   {
+    "name": "wave_rest",
+    "type": "float64",
+    "unit": "Angstrom",
+    "description": "Rest wavelength (vacuum)."
+   },
+   {
+    "name": "wave_obs",
+    "type": "float64",
+    "unit": "um",
+    "description": "Observed wavelength of the fitted line."
+   },
+   {
+    "name": "flux",
+    "type": "float64",
+    "unit": "erg / (s cm2)",
+    "description": "Line flux."
+   },
+   {
+    "name": "flux_err",
+    "type": "float64",
+    "unit": "erg / (s cm2)",
+    "description": "Uncertainty of flux."
+   },
+   {
+    "name": "snr",
+    "type": "float64",
+    "unit": null,
+    "description": "flux / flux_err."
+   },
+   {
+    "name": "ew_rest",
+    "type": "float64",
+    "unit": "Angstrom",
+    "description": "Rest-frame equivalent width. Empty when the continuum is undetected (flags bit 128)."
+   },
+   {
+    "name": "ew_rest_err",
+    "type": "float64",
+    "unit": "Angstrom",
+    "description": "Uncertainty of ew_rest."
+   },
+   {
+    "name": "cont",
+    "type": "float64",
+    "unit": "erg / (s cm2 Angstrom)",
+    "description": "Continuum flux density at the line."
+   },
+   {
+    "name": "cont_err",
+    "type": "float64",
+    "unit": "erg / (s cm2 Angstrom)",
+    "description": "Uncertainty of cont."
+   },
+   {
+    "name": "dv",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Velocity offset of the line relative to the fit's z_used."
+   },
+   {
+    "name": "dv_err",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Uncertainty of dv. Empty when dv was fixed."
+   },
+   {
+    "name": "sigma_v",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Intrinsic velocity dispersion of the line."
+   },
+   {
+    "name": "sigma_v_err",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Uncertainty of sigma_v. Empty when sigma_v was fixed."
+   },
+   {
+    "name": "sigma_lsf_kms",
+    "type": "float64",
+    "unit": "km / s",
+    "description": "Instrumental dispersion (line-spread function) at the line."
+   },
+   {
+    "name": "flags",
+    "type": "int64",
+    "unit": null,
+    "description": "Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).",
+    "bits": {
+     "1": "tied: flux is ratio-tied to its doublet primary",
+     "2": "blended: unresolved, folded into a blend primary; no flux of its own",
+     "4": "blend: this line's flux includes blended companions",
+     "8": "edge: fit window truncated by the valid wavelength range",
+     "16": "kin_global: velocity offset and width fixed to the spectrum's global kinematics",
+     "32": "kin_default: velocity offset and width fixed to defaults (no anchoring complex)",
+     "64": "broad: a broad component was accepted on this line",
+     "128": "no_continuum: continuum undetected at the line; no equivalent width",
+     "256": "fit_failed: nonlinear refinement failed; the grid/linear solution is kept",
+     "512": "masked: more than 30% of the window pixels were masked",
+     "1024": "sigma_unresolved: intrinsic width not constrained by the line-spread function",
+     "2048": "resolved: doublet total whose members were fit as separate components"
+    }
+   },
+   {
+    "name": "complex",
+    "type": "int64",
+    "unit": null,
+    "description": "Index of the group of lines fitted together that this line belongs to, within its spectrum's fit."
+   },
+   {
+    "name": "blend_into",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the line this one is folded into when unresolved (flags bit 2)."
+   },
+   {
+    "name": "tied_to",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the line this one's kinematics are tied to."
+   },
+   {
+    "name": "members",
+    "type": "list",
+    "unit": null,
+    "description": "For a doublet total: the two lines it was built from."
+   },
+   {
+    "name": "chi2",
+    "type": "float64",
+    "unit": null,
+    "description": "Chi-squared of the line's complex (repeats on every line of the complex)."
+   },
+   {
+    "name": "dof",
+    "type": "int64",
+    "unit": null,
+    "description": "Degrees of freedom of the line's complex."
+   },
+   {
+    "name": "npix",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of pixels in the line's complex."
+   }
+  ]
+ },
+ "photometry": {
+  "name": "photometry",
+  "description": "One row per match of an object to a source of an external photometric catalog, with that catalog's photometry.",
+  "key": [
+   "match_id"
+  ],
+  "columns": [
+   {
+    "name": "match_id",
+    "from": "id",
+    "type": "int64",
+    "unit": null,
+    "description": "Match number: the key of this table."
+   },
+   {
+    "name": "object_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier of the matched object (objects.object_id)."
+   },
+   {
+    "name": "programs",
+    "type": "list",
+    "unit": null,
+    "description": "CAMPFIRE programs with a spectrum of the object in the release."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the catalog."
+   },
+   {
+    "name": "catalog_name",
+    "type": "string",
+    "unit": null,
+    "description": "Name and version of the photometric catalog."
+   },
+   {
+    "name": "catalog_id",
+    "type": "string",
+    "unit": null,
+    "description": "Source identifier in that catalog."
+   },
+   {
+    "name": "ra",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Right ascension of the catalog source (ICRS)."
+   },
+   {
+    "name": "dec",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Declination of the catalog source (ICRS)."
+   },
+   {
+    "name": "match_distance_arcsec",
+    "type": "float64",
+    "unit": "arcsec",
+    "description": "Separation between the object and the catalog source."
+   },
+   {
+    "name": "photo_z",
+    "type": "float64",
+    "unit": null,
+    "description": "Photometric redshift from the catalog."
+   },
+   {
+    "name": "photo_z_err_lo",
+    "type": "float64",
+    "unit": null,
+    "description": "Lower uncertainty of photo_z."
+   },
+   {
+    "name": "photo_z_err_hi",
+    "type": "float64",
+    "unit": null,
+    "description": "Upper uncertainty of photo_z."
+   },
+   {
+    "name": "has_pz",
+    "type": "bool",
+    "unit": null,
+    "description": "Whether the catalog provides a redshift probability distribution for the source."
+   }
+  ],
+  "extract": [
+   {
+    "name": "flux_unit",
+    "type": "string",
+    "unit": null,
+    "description": "Unit of the <band>_flux and <band>_flux_err columns of this row.",
+    "from": [
+     "photometry",
+     "flux_unit"
+    ]
+   }
+  ],
+  "wide": {
+   "path": [
+    "photometry",
+    "bands"
+   ],
+   "order_by": null,
+   "fields": [
+    {
+     "name": "flux",
+     "type": "float64",
+     "unit": null,
+     "description": "Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."
+    },
+    {
+     "name": "flux_err",
+     "type": "float64",
+     "unit": null,
+     "description": "Uncertainty of the band's flux."
+    }
+   ]
+  }
+ },
+ "photometry_bands": {
+  "name": "photometry_bands",
+  "description": "One row per band of each photometric catalog in the release: the wavelength its <band>_flux columns of the photometry table are measured at. Joins to photometry on catalog_name.",
+  "key": [
+   "catalog_name",
+   "band"
+  ],
+  "columns": [
+   {
+    "name": "catalog_name",
+    "type": "string",
+    "unit": null,
+    "description": "Photometric catalog, with its version (photometry.catalog_name)."
+   },
+   {
+    "name": "band",
+    "type": "string",
+    "unit": null,
+    "description": "Band: the prefix of its <band>_flux and <band>_flux_err columns in the photometry table."
+   },
+   {
+    "name": "wav",
+    "type": "float64",
+    "unit": "um",
+    "description": "Effective wavelength of the band."
+   },
+   {
+    "name": "wav_min",
+    "type": "float64",
+    "unit": "um",
+    "description": "Short-wavelength edge of the band."
+   },
+   {
+    "name": "wav_max",
+    "type": "float64",
+    "unit": "um",
+    "description": "Long-wavelength edge of the band."
+   }
+  ]
+ },
+ "photometry_pz": {
+  "name": "photometry_pz",
+  "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The two list columns hold numbers, comma-separated.",
+  "key": [
+   "match_id"
+  ],
+  "columns": [
+   {
+    "name": "match_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Match number (photometry.match_id): the key of this table."
+   },
+   {
+    "name": "object_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier of the object (objects.object_id)."
+   },
+   {
+    "name": "object_name",
+    "type": "string",
+    "unit": null,
+    "description": "Coordinate-based name of the object (objects.object_name)."
+   },
+   {
+    "name": "catalog_name",
+    "type": "string",
+    "unit": null,
+    "description": "Photometric catalog the fit comes from, with its version."
+   },
+   {
+    "name": "z_best",
+    "type": "float64",
+    "unit": null,
+    "description": "Best-fit photometric redshift of the catalog."
+   },
+   {
+    "name": "chi2",
+    "type": "float64",
+    "unit": null,
+    "description": "Chi-squared of the best fit."
+   },
+   {
+    "name": "z_grid_min",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift of the first value of pz. Value i (from 0) is at z_grid_min + i * z_grid_step."
+   },
+   {
+    "name": "z_grid_step",
+    "type": "float64",
+    "unit": null,
+    "description": "Redshift step between the values of pz."
+   },
+   {
+    "name": "pz",
+    "type": "list",
+    "unit": null,
+    "description": "P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling)."
+   },
+   {
+    "name": "template_wav_min",
+    "type": "float64",
+    "unit": "um",
+    "description": "Observed wavelength of the first value of template_flux. Value i (from 0) is at template_wav_min * exp(i / template_resolution)."
+   },
+   {
+    "name": "template_resolution",
+    "type": "float64",
+    "unit": null,
+    "description": "Resolution of the template: wavelength over the spacing of its values."
+   },
+   {
+    "name": "template_flux",
+    "type": "list",
+    "unit": "uJy",
+    "description": "Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog's template has them."
+   }
+  ]
+ },
+ "programs": {
+  "name": "programs",
+  "description": "One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.",
+  "key": [
+   "program_slug"
+  ],
+  "columns": [
+   {
+    "name": "program_slug",
+    "from": "slug",
+    "type": "string",
+    "unit": null,
+    "description": "CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it."
+   },
+   {
+    "name": "program_name",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the program."
+   },
+   {
+    "name": "pi_name",
+    "type": "string",
+    "unit": null,
+    "description": "Principal investigator(s) of the program."
+   },
+   {
+    "name": "cycle",
+    "type": "int64",
+    "unit": null,
+    "description": "JWST cycle of the program."
+   },
+   {
+    "name": "jwst_program_ids",
+    "type": "list",
+    "unit": null,
+    "description": "JWST program numbers (STScI) of the program's observations in the release."
+   },
+   {
+    "name": "description",
+    "type": "string",
+    "unit": null,
+    "description": "Short description of the program."
+   }
+  ]
+ },
+ "observations": {
+  "name": "observations",
+  "description": "One row per observation with a spectrum in the release: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.",
+  "key": [
+   "observation"
+  ],
+  "columns": [
+   {
+    "name": "observation",
+    "from": "name",
+    "type": "string",
+    "unit": null,
+    "description": "CAMPFIRE identifier of the observation: the key of this table. spectra.observation refers to it."
+   },
+   {
+    "name": "program_slug",
+    "type": "string",
+    "unit": null,
+    "description": "Program of the observation (programs.program_slug)."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field the observation is in."
+   },
+   {
+    "name": "jwst_program_id",
+    "type": "int64",
+    "unit": null,
+    "description": "JWST program number (STScI) of the observation."
+   },
+   {
+    "name": "n_pointings",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of MSA pointings of the observation."
+   }
+  ]
+ },
+ "pointings": {
+  "name": "pointings",
+  "description": "One row per NIRSpec MSA pointing of an observation in the release: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.",
+  "key": [
+   "observation",
+   "pointing_id"
+  ],
+  "columns": [
+   {
+    "name": "observation",
+    "type": "string",
+    "unit": null,
+    "description": "Observation the pointing belongs to (observations.observation)."
+   },
+   {
+    "name": "pointing_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release."
+   },
+   {
+    "name": "msa_metadata_id",
+    "from": "msametid",
+    "type": "int64",
+    "unit": null,
+    "description": "MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several)."
+   },
+   {
+    "name": "msa_metadata_file",
+    "from": "msametfl",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the MSA metadata file of the mask (MSAMETFL)."
+   },
+   {
+    "name": "visit_ids",
+    "type": "list",
+    "unit": null,
+    "description": "JWST visit identifiers of the pointing. Empty for a pointing recorded by its mask alone."
+   },
+   {
+    "name": "jwst_program_id",
+    "from": "jwst_program",
+    "type": "int64",
+    "unit": null,
+    "description": "JWST program number (STScI) the pointing was observed under."
+   },
+   {
+    "name": "jwst_observation_ids",
+    "from": "jwst_obs_ids",
+    "type": "list",
+    "unit": null,
+    "description": "JWST observation numbers of the pointing within its program."
+   },
+   {
+    "name": "ra",
+    "from": "ra_center",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Right ascension of the center of the MSA (ICRS)."
+   },
+   {
+    "name": "dec",
+    "from": "dec_center",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Declination of the center of the MSA (ICRS)."
+   },
+   {
+    "name": "position_angle",
+    "from": "pa_aper",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Position angle of the aperture, east of north."
+   },
+   {
+    "name": "gratings",
+    "type": "list",
+    "unit": null,
+    "description": "Dispersers observed at the pointing."
+   },
+   {
+    "name": "filters",
+    "type": "list",
+    "unit": null,
+    "description": "Filters observed at the pointing."
+   },
+   {
+    "name": "n_exposures",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of exposures taken at the pointing."
+   },
+   {
+    "name": "n_dithers",
+    "type": "int64",
+    "unit": null,
+    "description": "Number of dither (nod) positions."
+   },
+   {
+    "name": "exposure_time",
+    "from": "exptime_total",
+    "type": "float64",
+    "unit": "s",
+    "description": "Total exposure time of the pointing, all dispersers together."
+   },
+   {
+    "name": "date_obs_start",
+    "type": "string",
+    "unit": null,
+    "description": "UTC start of the first exposure (ISO 8601)."
+   },
+   {
+    "name": "date_obs_end",
+    "type": "string",
+    "unit": null,
+    "description": "UTC start of the last exposure (ISO 8601)."
+   },
+   {
+    "name": "footprint",
+    "type": "list",
+    "unit": "deg",
+    "description": "Outline of the four MSA quadrants on the sky: 32 numbers, the right ascension and declination of the four corners of quadrant 1, then of quadrants 2, 3 and 4."
+   }
+  ]
+ },
+ "shutters": {
+  "name": "shutters",
+  "description": "One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
+  "key": [
+   "shutter_id"
+  ],
+  "columns": [
+   {
+    "name": "shutter_id",
+    "from": "id",
+    "type": "int64",
+    "unit": null,
+    "description": "Numeric identifier: the key of this table. Only valid within this release."
+   },
+   {
+    "name": "target_name",
+    "from": "object_id",
+    "type": "string",
+    "unit": null,
+    "description": "Target the aperture was placed for (spectra.target_name)."
+   },
+   {
+    "name": "observation",
+    "type": "string",
+    "unit": null,
+    "description": "Observation of the target (observations.observation)."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the observation."
+   },
+   {
+    "name": "source_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Source number of the target in the MSA configuration."
+   },
+   {
+    "name": "ra",
+    "from": "center_ra",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Right ascension of the aperture center (ICRS)."
+   },
+   {
+    "name": "dec",
+    "from": "center_dec",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Declination of the aperture center (ICRS)."
+   },
+   {
+    "name": "position_angle",
+    "type": "float64",
+    "unit": "deg",
+    "description": "Position angle of the aperture on the sky, east of north."
+   },
+   {
+    "name": "shutter_idx",
+    "type": "int64",
+    "unit": null,
+    "description": "Index of the shutter within its slitlet."
+   },
+   {
+    "name": "dither_id",
+    "type": "int64",
+    "unit": null,
+    "description": "Nod position the row belongs to."
+   },
+   {
+    "name": "shutter_state",
+    "values": {
+     "source": "holds the target",
+     "open": "open, on sky",
+     "stuck_closed": "failed closed"
+    },
+    "type": "string",
+    "unit": null,
+    "description": "Role of the shutter."
+   },
+   {
+    "name": "aperture_name",
+    "type": "string",
+    "unit": null,
+    "description": "Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2)."
+   },
+   {
+    "name": "aperture_width_arcsec",
+    "type": "float64",
+    "unit": "arcsec",
+    "description": "Extent of the aperture across the slit (dispersion direction)."
+   },
+   {
+    "name": "aperture_height_arcsec",
+    "type": "float64",
+    "unit": "arcsec",
+    "description": "Extent of the aperture along the slit (spatial direction)."
+   }
+  ]
+ },
+ "manifest": {
+  "name": "files",
+  "description": "One row per file of the release: where it is, how large, and the sha256 that verifies it.",
+  "key": [
+   "path"
+  ],
+  "columns": [
+   {
+    "name": "path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the file within the release: the key of this table. download.sh saves the file there."
+   },
+   {
+    "name": "url",
+    "type": "string",
+    "unit": null,
+    "description": "Address the file downloads from, signed out. Empty while the release's copy is not made."
+   },
+   {
+    "name": "size_bytes",
+    "type": "int64",
+    "unit": "byte",
+    "description": "Size of the file as it downloads."
+   },
+   {
+    "name": "sha256",
+    "type": "string",
+    "unit": null,
+    "description": "sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded."
+   },
+   {
+    "name": "product_type",
+    "type": "string",
+    "unit": null,
+    "description": "Kind of product (e.g. nirspec_spec: the spectrum FITS file; nirspec_lines: the line-fit FITS file; <instrument>_mosaic: a mosaic; <instrument>_mosaic_manifest: what a mosaic was built from)."
+   },
+   {
+    "name": "instrument",
+    "type": "string",
+    "unit": null,
+    "description": "Instrument the file is from: nirspec, or the imaging instrument (nircam, miri, ...). Empty for a file of no instrument."
+   },
+   {
+    "name": "spectrum_name",
+    "from": "spectrum_id",
+    "type": "string",
+    "unit": null,
+    "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files."
+   },
+   {
+    "name": "program_slug",
+    "type": "string",
+    "unit": null,
+    "description": "Program the file comes from. Empty for field-level files."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the file, for imaging products."
+   },
+   {
+    "name": "component",
+    "type": "string",
+    "unit": null,
+    "description": "Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument's files of the field)."
+   },
+   {
+    "name": "science_hash",
+    "type": "string",
+    "unit": null,
+    "description": "sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash)."
+   },
+   {
+    "name": "stamped",
+    "type": "bool",
+    "unit": null,
+    "description": "True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card."
+   }
+  ],
+  "drop": [
+   "storage_key",
+   "backend",
+   "bucket",
+   "content_hash",
+   "archive_key",
+   "byte_state",
+   "stamped_hash",
+   "delivered_hash",
+   "delivered_size_bytes",
+   "mosaics"
+  ]
+ },
+ "mosaics": {
+  "name": "mosaics",
+  "from": "manifest",
+  "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
+  "key": [
+   "instrument",
+   "field",
+   "tile",
+   "filter",
+   "pixel_scale",
+   "epoch"
+  ],
+  "group": {
+   "over": "mosaics",
+   "by": [
+    "instrument",
+    "field",
+    "tile",
+    "filter",
+    "pixel_scale",
+    "epoch"
+   ],
+   "first": [
+    "telescope"
+   ],
+   "spread": "extension",
+   "fields": [
+    "path"
+   ],
+   "sum": [
+    "size_bytes"
+   ]
+  },
+  "columns": [
+   {
+    "name": "instrument",
+    "type": "string",
+    "unit": null,
+    "description": "Instrument of the mosaic (nircam, miri, ...)."
+   },
+   {
+    "name": "telescope",
+    "type": "string",
+    "unit": null,
+    "description": "Telescope the instrument is on (JWST, HST)."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the mosaic."
+   },
+   {
+    "name": "tile",
+    "type": "string",
+    "unit": null,
+    "description": "Tile of the field the mosaic covers ('full': the whole field)."
+   },
+   {
+    "name": "filter",
+    "type": "string",
+    "unit": null,
+    "description": "Filter of the mosaic."
+   },
+   {
+    "name": "pixel_scale",
+    "type": "string",
+    "unit": null,
+    "description": "Pixel scale of the mosaic (e.g. 30mas)."
+   },
+   {
+    "name": "epoch",
+    "type": "string",
+    "unit": null,
+    "description": "Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs."
+   },
+   {
+    "name": "sci_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the science image (files.path)."
+   },
+   {
+    "name": "err_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the uncertainty image (files.path)."
+   },
+   {
+    "name": "wht_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the weight image (files.path)."
+   },
+   {
+    "name": "srcmask_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the source mask (files.path)."
+   },
+   {
+    "name": "size_bytes",
+    "type": "int64",
+    "unit": "byte",
+    "description": "Size of the mosaic's files together, as they download."
+   }
+  ]
+ },
+ "mosaic_inputs": {
+  "name": "mosaic_inputs",
+  "description": "One row per exposure that went into a mosaic, from the mosaic's manifest file. The exposures are not files of the release; their names are the pipeline's, which start with the archive's exposure name.",
+  "key": [
+   "instrument",
+   "field",
+   "tile",
+   "filter",
+   "pixel_scale",
+   "epoch",
+   "exposure"
+  ],
+  "columns": [
+   {
+    "name": "instrument",
+    "type": "string",
+    "unit": null,
+    "description": "Instrument of the mosaic (mosaics.instrument)."
+   },
+   {
+    "name": "field",
+    "type": "string",
+    "unit": null,
+    "description": "Field of the mosaic (mosaics.field)."
+   },
+   {
+    "name": "tile",
+    "type": "string",
+    "unit": null,
+    "description": "Tile of the mosaic (mosaics.tile)."
+   },
+   {
+    "name": "filter",
+    "type": "string",
+    "unit": null,
+    "description": "Filter of the mosaic (mosaics.filter)."
+   },
+   {
+    "name": "pixel_scale",
+    "type": "string",
+    "unit": null,
+    "description": "Pixel scale of the mosaic (mosaics.pixel_scale)."
+   },
+   {
+    "name": "epoch",
+    "type": "string",
+    "unit": null,
+    "description": "Epoch of the mosaic (mosaics.epoch). Empty for the mosaic of all epochs."
+   },
+   {
+    "name": "exposure",
+    "from": "filename",
+    "type": "string",
+    "unit": null,
+    "description": "File name of the calibrated exposure that was drizzled into the mosaic."
+   },
+   {
+    "name": "visit",
+    "type": "string",
+    "unit": null,
+    "description": "Visit of the exposure (for JWST, the first part of its name: program, observation, visit). Empty when the telescope has no such unit."
+   },
+   {
+    "name": "detector",
+    "type": "string",
+    "unit": null,
+    "description": "Detector of the exposure."
+   },
+   {
+    "name": "date_obs",
+    "type": "string",
+    "unit": null,
+    "description": "Date of the exposure (UTC), from its header."
+   },
+   {
+    "name": "program_id",
+    "from": "program",
+    "type": "string",
+    "unit": null,
+    "description": "Program of the exposure as its archive numbers it (a JWST or HST program ID), from its header."
+   },
+   {
+    "name": "calibration_software_version",
+    "from": "cal_ver",
+    "type": "string",
+    "unit": null,
+    "description": "Version of the observatory's calibration software the exposure was processed with."
+   },
+   {
+    "name": "calibration_context",
+    "from": "crds_ctx",
+    "type": "string",
+    "unit": null,
+    "description": "Reference-file context the exposure was calibrated with (for JWST, the CRDS context). Empty when the calibration records none."
+   },
+   {
+    "name": "mosaic_pipeline_version",
+    "type": "string",
+    "unit": null,
+    "description": "CAMPFIRE pipeline version that built the mosaic."
+   },
+   {
+    "name": "manifest_path",
+    "type": "string",
+    "unit": null,
+    "description": "Path of the mosaic's manifest file, which holds the full record (files.path)."
+   }
+  ]
+ }
+}

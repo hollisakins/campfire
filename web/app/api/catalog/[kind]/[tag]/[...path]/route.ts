@@ -1,0 +1,217 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { localizeUrl } from '@/lib/host-aliases';
+import { generateDownloadUrl } from '@/lib/r2';
+import { openCatalog, type OpenCatalog } from '@/lib/server/sources';
+import {
+  filterOptionsOf, observationStatsOf, observationsOf, overviewOf, programsOf, type SidecarKind,
+} from '@/lib/server/sources/adapter';
+import { BULK_FILE_LIMIT, bulkDownload, type FitsRef } from '@/lib/server/sources/bulk';
+import { exportList } from '@/lib/server/sources/export';
+import { SourceNotFound } from '@/lib/server/sources/reader';
+import { streamSidecar } from '@/lib/server/sidecar-stream';
+import { NO_FRONT } from '@/lib/spectrum-sidecars';
+import {
+  parseFiltersFromURL, parsePaginationFromURL, parseSortingFromURL, parseViewModeFromURL,
+} from '@/lib/utils/url-params';
+import { rootOf } from '@/lib/catalog-query/legacy';
+
+export const runtime = 'nodejs';
+
+/**
+ * GET /api/catalog/<release|snapshot>/<tag>/...
+ *
+ * The reads of a release or snapshot (lib/sources/source.ts). The paths
+ * below mirror the live routes' and answer in the same shapes, so a hook
+ * only changes its prefix:
+ *
+ *   spectra                       the list page (filters, sort, page as the page URL carries them)
+ *   export                        the same list, every page, as CSV (a snapshot's is the reader's own)
+ *   filter-options                programs, fields, observations, bands
+ *   objects/lines?spectra=        emission-line fits of some spectra
+ *   objects/near?ra&dec&radius    nearby objects
+ *   objects/adjacent?id=          the previous and next object in the filtered, sorted list
+ *   catalog-query/count           how many rows a filter state selects
+ *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
+ *   photometry-pz?object_id=      the P(z) curve and best-fit template of an object
+ *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
+ *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
+ *   redshift-fit?path=  line-fit?path=
+ *   download?path=                the spectrum's FITS (a redirect)
+ *   download/bundle?path=&path=   several spectra, as links for one zipped download
+ *   download/list                 the FITS of the filtered list, likewise
+ *   metadata/overview | programs | programs/<slug> | observations
+ *
+ * Everything is read through the release's own schema
+ * (lib/server/sources): never a live table. Responses vary by cookie: a
+ * snapshot is scoped to the viewer, and whether a release is readable signed
+ * out follows NEXT_PUBLIC_DR_PAGES.
+ */
+
+const SHORT = { 'Cache-Control': 'private, max-age=60', Vary: 'Cookie' };
+const LONG = { 'Cache-Control': 'private, max-age=600', Vary: 'Cookie' };
+const SIDECAR_CACHE = 'private, max-age=86400, stale-while-revalidate=3600';
+const MAX_LINE_IDS = 50;
+
+function json(body: unknown, headers: Record<string, string> = SHORT, status = 200) {
+  return NextResponse.json(body, { status, headers });
+}
+
+function fail(status: number, error: string) {
+  return NextResponse.json({ error }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+async function stream(catalog: OpenCatalog, path: string | null, kind: SidecarKind) {
+  if (!path) return fail(400, 'path is required');
+  const key = await catalog.adapter.sidecarKey(path, kind);
+  if (!key) return fail(404, 'Not found');
+  const out = await streamSidecar(key, SIDECAR_CACHE);
+  if (out.status === 'ok' && out.response) return out.response;
+  return fail(out.status === 'missing' ? 404 : 502, out.status === 'missing' ? 'Not found' : 'Failed to load the file');
+}
+
+async function respond(catalog: OpenCatalog, path: string[], request: NextRequest): Promise<Response> {
+  const q = request.nextUrl.searchParams;
+  const route = path.join('/');
+  const { adapter, reader } = catalog;
+
+  switch (route) {
+    case 'spectra': {
+      const viewMode = parseViewModeFromURL(q);
+      const { page, pageSize } = parsePaginationFromURL(q);
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
+      const result = await adapter.list({
+        filters: parseFiltersFromURL(q, rootOf(viewMode)),
+        page, pageSize, sortColumn, sortDirection, viewMode,
+        includeCount: q.get('count') !== '0',
+      });
+      return json(result);
+    }
+    case 'export': {
+      const viewMode = parseViewModeFromURL(q);
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
+      const out = await exportList(adapter, { filters: parseFiltersFromURL(q, rootOf(viewMode)), sortColumn, sortDirection, viewMode });
+      if ('error' in out) return fail(400, out.error);
+      return new Response(out.csv, {
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="campfire-${catalog.tag}-${catalog.kind === 'snapshot' ? 'snapshot-' : ''}${viewMode}.csv"`,
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    }
+    case 'filter-options':
+      return json(filterOptionsOf(await reader.summary()), LONG);
+    case 'objects/lines': {
+      const ids = (q.get('spectra') ?? '').split(',').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0);
+      if (ids.length === 0 || ids.length > MAX_LINE_IDS) return fail(400, `spectra takes 1 to ${MAX_LINE_IDS} ids`);
+      return json(await adapter.lines(ids));
+    }
+    case 'objects/adjacent': {
+      const id = q.get('id');
+      if (!id) return fail(400, 'Missing id');
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, 'objects');
+      return json(await adapter.adjacent(id, { filters: parseFiltersFromURL(q, 'objects'), sortColumn, sortDirection }));
+    }
+    case 'catalog-query/count': {
+      const viewMode = parseViewModeFromURL(q);
+      const result = await adapter.list({
+        filters: parseFiltersFromURL(q, rootOf(viewMode)), page: 1, pageSize: 1,
+        sortColumn: viewMode === 'spectra' ? 'spectrum_id' : 'object_id', sortDirection: 'asc', viewMode, includeCount: true,
+      });
+      return json({ total: result.error ? -1 : result.total, view: viewMode });
+    }
+    case 'objects/near': {
+      const [ra, dec, radius] = ['ra', 'dec', 'radius'].map((k) => Number(q.get(k)));
+      const limit = Math.min(Math.max(1, Number(q.get('limit') ?? 10) || 10), 50);
+      if (![ra, dec, radius].every(Number.isFinite) || radius <= 0 || radius > 600) return fail(400, 'ra, dec and radius (arcsec, at most 600) are required');
+      return json({ objects: await adapter.near(ra, dec, radius, limit, q.get('exclude')) });
+    }
+    case 'shutters': {
+      const [ra, dec, fov] = ['ra', 'dec', 'fov'].map((k) => Number(q.get(k) ?? (k === 'fov' ? '5' : NaN)));
+      const field = q.get('field');
+      if (!field || ![ra, dec, fov].every(Number.isFinite) || fov <= 0 || fov > 60) return fail(400, 'ra, dec, field and fov (arcsec, at most 60) are required');
+      return json({ shutters: await adapter.shutters(field, ra, dec, fov) }, LONG);
+    }
+    case 'photometry-pz': {
+      const name = q.get('object_id');
+      if (!name) return fail(400, 'Missing object_id parameter');
+      const curve = await adapter.pz(name);
+      return curve ? json(curve, LONG) : fail(404, 'Not found');
+    }
+    case 'spectrum/sidecars': {
+      const p = q.get('path');
+      if (!p) return fail(400, 'path is required');
+      // a spectrum the source does not hold answers like "no front": the
+      // streaming paths then decide, and they answer 404
+      return json((await adapter.sidecars(p)) ?? { ...NO_FRONT, has_spectrum: false, has_1d: false, has_zfit: false, has_lines: false }, LONG);
+    }
+    case 'spectrum':
+      return stream(catalog, q.get('path'), q.get('include') === '1d' ? 'spectrum_1d' : 'spectrum');
+    case 'redshift-fit':
+      return stream(catalog, q.get('path'), 'zfit');
+    case 'line-fit':
+      return stream(catalog, q.get('path'), 'lines');
+    case 'download/list': {
+      // the FITS of a filtered list, for one zipped download
+      const viewMode = parseViewModeFromURL(q);
+      const { sortColumn, sortDirection } = parseSortingFromURL(q, viewMode);
+      const listed = await adapter.listFits({ filters: parseFiltersFromURL(q, rootOf(viewMode)), viewMode, sortColumn, sortDirection }, BULK_FILE_LIMIT);
+      if ('error' in listed) return json({ files: null, zipFilename: null, error: listed.error });
+      if (listed.total > BULK_FILE_LIMIT) {
+        return json({ files: null, zipFilename: null, error: `Too many spectra (${listed.total}); narrow the filters to at most ${BULK_FILE_LIMIT}` });
+      }
+      return json(await bulkDownload(listed.files, `campfire-${catalog.tag}-spectra.zip`), { 'Cache-Control': 'private, no-store' });
+    }
+    case 'download/bundle': {
+      // several named spectra (an object's), for one zipped download
+      const paths = q.getAll('path').slice(0, BULK_FILE_LIMIT);
+      const refs: FitsRef[] = [];
+      for (const p of paths) {
+        const fits = await adapter.fits(p);
+        if (fits) refs.push({ path: p, ...fits });
+      }
+      return json(await bulkDownload(refs, `${q.get('name') ?? catalog.tag}_spectra.zip`.replace(/[^A-Za-z0-9._+-]/g, '_')), { 'Cache-Control': 'private, no-store' });
+    }
+    case 'download': {
+      const p = q.get('path');
+      if (!p) return fail(400, 'path is required');
+      const fits = await adapter.fits(p);
+      if (!fits) return fail(404, 'Not found');
+      // a release's public address is on the download host: a visitor on an
+      // alias hostname is sent to that host's alias
+      const url = 'url' in fits ? localizeUrl(fits.url, request.headers.get('host')) : await generateDownloadUrl(fits.key, 3600);
+      return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': 'private, no-store' } });
+    }
+    case 'metadata/overview':
+      return json({ overview: overviewOf(await reader.summary()), isAuthenticated: true }, LONG);
+    case 'metadata/programs':
+      return json({ programs: programsOf(await reader.summary()), isAuthenticated: true }, LONG);
+    case 'metadata/observations':
+      return json({ observations: observationsOf(await reader.summary()), isAuthenticated: true }, LONG);
+    default:
+      break;
+  }
+  if (path.length === 3 && path[0] === 'metadata' && path[1] === 'programs') {
+    const summary = await reader.summary();
+    const program = programsOf(summary).find((p) => p.slug === path[2]) ?? null;
+    if (!program) return json({ program: null, observations: [], error: 'Program not found', isAuthenticated: true });
+    return json({ program, observations: observationStatsOf(summary, program.slug), isAuthenticated: true }, LONG);
+  }
+  return fail(404, 'Not found');
+}
+
+export async function GET(
+  request: NextRequest,
+  ctx: { params: Promise<{ kind: string; tag: string; path: string[] }> },
+) {
+  const { kind, tag, path } = await ctx.params;
+  try {
+    const opened = await openCatalog(kind, tag);
+    if (!opened.ok) return fail(opened.status, opened.status === 401 ? 'Unauthorized' : 'Not found');
+    return await respond(opened.catalog, path, request);
+  } catch (err) {
+    if (err instanceof SourceNotFound) return fail(404, 'Not found');
+    console.error(`catalog ${kind}/${tag}/${path.join('/')} error:`, err);
+    return fail(500, 'Failed to read the catalog');
+  }
+}

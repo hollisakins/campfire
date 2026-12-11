@@ -251,12 +251,13 @@ def _grow_kwargs(step_config):
 
 
 def _program_id(path):
-    """Extract 5-digit JWST program id from a CRF filename.
+    """Program id from the canonical filename.
 
-    JWST filenames follow the convention ``jw<PPPPP><OOO><VVV>_...`` where
-    ``PPPPP`` is the 5-digit program id (chars 2-7 of the basename).
+    JWST: ``jw<PPPPP><OOO><VVV>_...``, the 5-digit program id is chars 2-7 of
+    the basename. Roman: ``r<PPPPP><plan><pass>..._...``, chars 1-6.
     """
-    return os.path.basename(path)[2:7]
+    base = os.path.basename(path)
+    return base[1:6] if base.startswith('r') else base[2:7]
 
 
 def _polygon_overlap(region_a, region_b):
@@ -416,3 +417,267 @@ def outlier_step_campfire(visit, visit_files, filter_files, sregions,
     )
 
     _write_outlier_manifest(visit, field, filtname, all_inputs, manifest_path)
+
+
+def outlier_filter_campfire(visits, filter_files, sregions, field, step_config,
+                            processes=1, overwrite=False, status=None):
+    """Outlier detection over many visits in one pass per program
+    (``scope = "filter"``; ``imaging/outlier.py:flag_chips_once``).
+
+    ``visits`` is ``{visit: visit_files}``. Each visit is judged up to date
+    and recorded exactly as :func:`outlier_step_campfire` does: the same
+    comparison set (``_compute_overlap_inputs``), the same manifest. What
+    changes is the work: the pending visits of one program are flagged
+    together, each exposure drizzled once onto a grid covering them and their
+    comparison exposures, against one median. Only programs are kept apart
+    (one pass each), as the per-visit pass keeps them apart unless
+    ``cross_program_overlap`` is set. Needs inputs with an exposure adapter
+    (Roman WFI): the JWST datamodel pass has no single-pass form.
+    """
+    from collections import defaultdict
+
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.outlier import flag_chips_once
+
+    visits = {v: files for v, files in visits.items() if files}
+    if not visits:
+        return
+    filtname = next(iter(visits.values()))[0].split('/')[-2]
+    flags_dir = field.filter_dir(filtname, work=True)
+    cross_program = step_config.get('cross_program_overlap', False)
+
+    todo = {}
+    for visit, visit_files in sorted(visits.items()):
+        all_inputs = _compute_overlap_inputs(
+            visit_files, filter_files, sregions, cross_program)
+        manifest_path = os.path.join(
+            field.filter_dir(filtname), f'outlier_{visit}_manifest.json')
+        if not overwrite and _visit_is_up_to_date(
+                visit, visit_files, all_inputs, manifest_path, status,
+                flags_dir=flags_dir):
+            continue
+        todo[visit] = (visit_files, all_inputs, manifest_path)
+    if not todo:
+        return
+
+    passes = defaultdict(list)
+    for visit, (visit_files, _, _) in todo.items():
+        passes['all' if cross_program else _program_id(visit_files[0])].append(
+            visit)
+
+    snr = tuple(float(x) for x in step_config.get('snr', '3.0 2.0').split())
+    scale = tuple(float(x) for x in step_config.get('scale', '1.2 0.7').split())
+    workdir = step_config.get('scratch_dir') or None
+    if workdir:
+        workdir = os.path.expandvars(os.path.expanduser(workdir))
+    else:
+        from campfire_layout import scratch_work_dir
+        workdir = scratch_work_dir()
+        workdir = None if workdir is None else str(workdir)
+    if workdir:
+        os.makedirs(workdir, exist_ok=True)
+    for program, members in sorted(passes.items()):
+        targets = sorted({f for v in members for f in todo[v][0]})
+        material = sorted({f for v in members for f in todo[v][1]})
+        log(f"Outlier (campfire, one pass) on {len(members)} visits of "
+            f"program {program}: {len(targets)} exposures to flag, "
+            f"{len(material)} in the stack")
+        chips = open_chips(
+            material, flags_dir=flags_dir,
+            good_bits=step_config.get('good_bits', '~DO_NOT_USE'))
+        if chips is None:
+            raise ValueError(
+                'outlier: scope = "filter" needs exposures with an adapter '
+                '(Roman WFI); NIRCam and MIRI run per visit (scope = "visit")')
+        flag_chips_once(
+            chips, targets, flags_dir, snr=snr, scale=scale,
+            pixfrac=float(step_config.get('pixfrac', 1.0)),
+            kernel=step_config.get('kernel', 'square'),
+            processes=processes, workdir=workdir,
+            plot=step_config.get('plot', False))
+        for visit in members:
+            _, all_inputs, manifest_path = todo[visit]
+            _write_outlier_manifest(visit, field, filtname, all_inputs,
+                                    manifest_path)
+
+
+# --- scope = "block": a region's grid, in blocks -------------------------------
+
+#: Card of a flag file: the digest of what its outlier flags were derived
+#: from (:func:`_comparison_digest`).
+SET_CARD = 'OUTSET'
+#: Bump when the block pass changes what it finds from the same inputs.
+_BLOCK_PASS_VERSION = 1
+#: Grid pixels (110 mas) by which two exposures' outlines may miss each
+#: other and still be compared: beyond what the pass reads around a chip.
+_NEAR = 48
+
+
+def _flag_token(flags_dir, path):
+    """What the outlier pass reads of one exposure, as a string: the
+    digest of its content, its WCS correction, its user mask and its
+    bad-pixel stamp, all from its flag file."""
+    hdr = flags.read_header(flags_dir, path)
+    if hdr is None:
+        return f"{os.path.basename(path)}:none"
+    parts = [os.path.basename(path), str(hdr.get('CANID', '')),
+             str(hdr.get(flags.MASK_CARD, '')), str(hdr.get('CFP_BPIX', ''))]
+    parts += [repr(float(hdr[k])) for k in flags._MAP_KEYS if k in hdr]
+    return ':'.join(parts)
+
+
+def _comparison_digest(tokens):
+    import hashlib
+    text = '\n'.join([f'block-pass-{_BLOCK_PASS_VERSION}'] + sorted(tokens))
+    return hashlib.sha256(text.encode()).hexdigest()[:20]
+
+
+def _block_geometry(filter_files, sregions):
+    """Where each exposure is on its projection region's outlier grid.
+
+    Returns ``{path: (region, (x0, y0, x1, y1))}``: the region the
+    exposure's centre is in (``skycells.region_at``) and its outline's
+    bounds there, in pixels of ``skycells.region_grid(region, binning=2)``,
+    and ``{region: {path: bounds}}`` with the bounds on a region's grid of
+    every exposure within reach of it."""
+    from campfire_pipeline.imaging import skycells
+
+    corners = {}
+    for path, sregion in zip(filter_files, sregions):
+        parts = sregion.split()
+        ra = np.array([float(v) for v in parts[2::2]])
+        dec = np.array([float(v) for v in parts[3::2]])
+        corners[path] = (ra, dec)
+    home, by_region = {}, {}
+    for path, (ra, dec) in corners.items():
+        rc = (ra - ra[0] + 180.0) % 360.0 - 180.0 + ra[0]      # across RA 0
+        home[path] = skycells.region_at(float(rc.mean()) % 360.0,
+                                        float(dec.mean()))
+    for region in sorted(set(home.values())):
+        grid = skycells.region_grid(region, binning=2)
+        ra0, dec0 = skycells.region_tangent_point(region)
+        bounds = by_region.setdefault(region, {})
+        for path, (ra, dec) in corners.items():
+            # a tangent plane is good for the region and what borders it
+            dra = ((ra - ra0 + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec0))
+            if home[path] != region and max(np.abs(dra).max(),
+                                            np.abs(dec - dec0).max()) > 8.0:
+                continue
+            x, y = grid.world_to_pixel(ra, dec)
+            bounds[path] = (float(x.min()), float(y.min()),
+                            float(x.max()), float(y.max()))
+    return {p: (home[p], by_region[home[p]][p]) for p in filter_files}, by_region
+
+
+def block_comparison_sets(filter_files, sregions, cross_program=False):
+    """``{path: [paths]}``: for each exposure, the exposures of its program
+    (of any program with *cross_program*) whose outlines come within
+    ``_NEAR`` grid pixels of its own, itself included, sorted. The rule is
+    about a pair of exposures only, so a set does not depend on which other
+    exposures a run is asked for."""
+    from shapely import STRtree, box
+
+    placed, by_region = _block_geometry(filter_files, sregions)
+    sets = {}
+    for region, bounds in by_region.items():
+        paths = sorted(bounds)
+        tree = STRtree([box(*bounds[p]) for p in paths])
+        for path in filter_files:
+            if placed[path][0] != region:
+                continue
+            x0, y0, x1, y1 = placed[path][1]
+            near = tree.query(box(x0 - _NEAR, y0 - _NEAR, x1 + _NEAR,
+                                  y1 + _NEAR))
+            sets[path] = sorted(
+                paths[i] for i in near
+                if cross_program
+                or _program_id(paths[i]) == _program_id(path))
+    return sets, placed
+
+
+def outlier_block_campfire(target_files, filter_files, sregions, field,
+                           step_config, processes=1, overwrite=False):
+    """Outlier detection in blocks of a projection region's grid
+    (``scope = "block"``; ``imaging/outlier.py:flag_chips_block``).
+
+    ``target_files`` are the exposures to bring up to date, ``filter_files``
+    every exposure of the filter admitted to the combine (the targets among
+    them), ``sregions`` their footprints. An exposure is compared with every
+    exposure of ``filter_files`` near it (:func:`block_comparison_sets`),
+    whatever the run was asked for, and its flag file records a digest of
+    those (``OUTSET``): it is flagged again when any of them changes, or one
+    is added or removed. Returns the exposures that were flagged.
+    """
+    from collections import defaultdict
+
+    from campfire_pipeline.imaging import skycells
+    from campfire_pipeline.imaging.exposure import open_chips
+    from campfire_pipeline.imaging.outlier import flag_chips_block
+
+    if not target_files:
+        return []
+    filtname = target_files[0].split('/')[-2]
+    flags_dir = field.filter_dir(filtname, work=True)
+    cross_program = step_config.get('cross_program_overlap', False)
+    sets, placed = block_comparison_sets(filter_files, sregions, cross_program)
+    tokens = {p: _flag_token(flags_dir, p) for p in filter_files}
+    digests = {p: _comparison_digest(tokens[q] for q in sets[p])
+               for p in target_files}
+
+    pending = []
+    for path in target_files:
+        hdr = flags.read_header(flags_dir, path)
+        if overwrite or hdr is None or 'CFP_OUT' not in hdr \
+                or hdr.get(SET_CARD) != digests[path]:
+            pending.append(path)
+    log(f"outlier: {len(pending)} of {len(target_files)} exposure(s) of "
+        f"{filtname} to flag (the others were flagged against the same "
+        f"exposures)")
+    if not pending:
+        return []
+
+    # blocks: the pending exposures of a program whose centres share a
+    # square of their region's grid
+    size = max(int(step_config.get('block_cells', 8)), 1) * skycells.STEP // 2
+    blocks = defaultdict(list)
+    for path in pending:
+        region, (x0, y0, x1, y1) = placed[path]
+        program = 'all' if cross_program else _program_id(path)
+        blocks[(program, region, int((x0 + x1) / 2 // size),
+                int((y0 + y1) / 2 // size))].append(path)
+
+    snr = tuple(float(x) for x in step_config.get('snr', '3.0 2.0').split())
+    scale = tuple(float(x) for x in step_config.get('scale', '1.2 0.7').split())
+    workdir = step_config.get('scratch_dir') or None
+    if workdir:
+        workdir = os.path.expandvars(os.path.expanduser(workdir))
+    else:
+        from campfire_layout import scratch_work_dir
+        workdir = scratch_work_dir()
+        workdir = None if workdir is None else str(workdir)
+    if workdir:
+        os.makedirs(workdir, exist_ok=True)
+    for n, (key, targets) in enumerate(sorted(blocks.items()), start=1):
+        program, region = key[0], key[1]
+        material = sorted({q for p in targets for q in sets[p]})
+        log(f"Outlier (campfire, block {n}/{len(blocks)}) on program "
+            f"{program}, region {region}: {len(targets)} exposures to flag, "
+            f"{len(material)} in the stack")
+        chips = open_chips(
+            material, flags_dir=flags_dir,
+            good_bits=step_config.get('good_bits', '~DO_NOT_USE'))
+        if chips is None:
+            raise ValueError(
+                'outlier: scope = "block" needs exposures with an adapter '
+                '(Roman WFI); NIRCam and MIRI run per visit (scope = "visit")')
+        for chip in chips:
+            # without its own earlier outlier flags: see imaging/outlier.py
+            chip.flag_planes = tuple(p for p in flags.PLANES if p != 'OUT')
+        flag_chips_block(
+            chips, targets, flags_dir,
+            skycells.region_grid(region, binning=2), snr=snr, scale=scale,
+            cards={p: {SET_CARD: digests[p]} for p in targets},
+            pixfrac=float(step_config.get('pixfrac', 1.0)),
+            kernel=step_config.get('kernel', 'square'),
+            processes=processes, workdir=workdir)
+    return pending

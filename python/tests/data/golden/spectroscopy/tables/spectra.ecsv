@@ -1,0 +1,35 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"spectrum_id","datatype":"int64","description":"Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this release; not intended for long-term reference."}
+# - {"name":"spectrum_name","datatype":"string","description":"Spectrum name: observation, grating, filter and MSA ID. files.spectrum_name, line_fits.spectrum_name and lines.spectrum_name refer to it."}
+# - {"name":"target_name","datatype":"string","description":"Target name: the observation and MSA ID."}
+# - {"name":"object_id","datatype":"int64","description":"Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty if the target has no object."}
+# - {"name":"object_name","datatype":"string","description":"Name of that object (objects.object_name)."}
+# - {"name":"program_slug","datatype":"string","description":"Program the spectrum comes from."}
+# - {"name":"observation","datatype":"string","description":"Observation the spectrum comes from."}
+# - {"name":"field","datatype":"string","description":"Field of the target."}
+# - {"name":"grating","datatype":"string","description":"NIRSpec disperser."}
+# - {"name":"filter","datatype":"string","description":"NIRSpec filter."}
+# - {"name":"signal_to_noise","datatype":"float64","description":"Peak signal-to-noise of the extracted 1D spectrum."}
+# - {"name":"exposure_time","unit":"s","datatype":"float64","description":"Effective exposure time (FITS keyword EFFEXPTM)."}
+# - {"name":"redshift_auto","datatype":"float64","description":"Redshift derived from automatic template-fitting of this spectrum."}
+# - {"name":"chi2_min","datatype":"float64","description":"Chi-squared of the best template fit."}
+# - {"name":"confidence","datatype":"float64","description":"Confidence of the template-fit redshift."}
+# - {"name":"dq_flags","datatype":"int64","description":"Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md)."}
+# - {"name":"date_obs","datatype":"string","description":"Date of the observation."}
+# - {"name":"reduced_at","datatype":"string","description":"Time the spectrum was reduced (UTC)."}
+# - {"name":"cfpipe_version","datatype":"string","description":"Version of the CAMPFIRE pipeline that reduced it."}
+# - {"name":"jwst_version","datatype":"string","description":"Version of the jwst calibration package."}
+# - {"name":"crds_context","datatype":"string","description":"CRDS calibration context."}
+# - {"name":"file_size","unit":"byte","datatype":"int64","description":"Size of the spec.fits file."}
+# - {"name":"file_hash","datatype":"string","description":"sha256 of the spec.fits as reduced (including all header info)."}
+# - {"name":"science_hash","datatype":"string","description":"sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords)."}
+# meta: {"release":"nirspec-v0.1","table":"spectra","data_model":"spectroscopy/1"}
+# schema: astropy-2.0
+spectrum_id,spectrum_name,target_name,object_id,object_name,program_slug,observation,field,grating,filter,signal_to_noise,exposure_time,redshift_auto,chi2_min,confidence,dq_flags,date_obs,reduced_at,cfpipe_version,jwst_version,crds_context,file_size,file_hash,science_hash
+54821,castellano3073_p10_prism_clear_16876,castellano3073_p10_16876,4,J001359.80-302055.3,castellano3073,castellano3073_p10,a2744,PRISM,CLEAR,10.2120056152344,6564.999,9.16419120229702,333.28,57.1,0,2023-10-24,,v0.3,1.20.2,jwst_1481.pmap,8640,sha256:234ec693e36802e49c0a20b462eee744d4fc8db387e772b654eb32a1bccd38da,sha256:034c3b61ab23afc69711eb4b786bfd7963b86af52d76ca734d94801f57aa6433
+24791,ceers2_prism_clear_80041,ceers2_80041,48,J141855.81+524529.1,ceers,ceers2,egs,PRISM,CLEAR,5.86340618133545,3063.666,10.245,408.67,84,0,2023-02-10,,v0.2,1.20.2,jwst_1464.pmap,8640,sha256:b71bf237ef4b24da38bf916378d98ec1acd9225839b12010d767622d8f942559,sha256:884ad0dbda26692e92cd226c5b6a543525607695d40726d48284f183649cce89
+145254,go1871_g235h_f170lp_1032,go1871_1032,74,J123646.96+621656.9,go_1871,go1871,goods-n,G235H,F170LP,2.33855228396866,52520.004,3.71534870371505,802.572021484375,81.7006072998047,0,2023-02-10,2026-09-17T20:51:43.456416+00:00,0.6.1.dev12+g46e8959,1.20.2,jwst_1481.pmap,8640,sha256:86b36ed78bf173cdcc282caeecfb883568fba28308f612041e5d36aba0ccf6a2,sha256:5e62c43623f087c1ea35c4a14c28132ba5f1939111485dce0aafe52a6e4bab42
+145280,go1871_g395h_f290lp_1032,go1871_1032,74,J123646.96+621656.9,go_1871,go1871,goods-n,G395H,F290LP,11.6778049468994,9628.668,7.08892805016374,2637.73608398438,100.000015258789,0,2023-02-11,2026-09-17T20:51:44.745834+00:00,0.6.1.dev12+g46e8959,1.20.2,jwst_1481.pmap,8640,sha256:1cd73641984c72a82d57fe62a136c796e212cc711c85887e2e668466755680ba,sha256:3fde2ca982ed4f605a9a9471b1e81b738039feeaf878d29af7e4771823e79eee

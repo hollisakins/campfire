@@ -4,6 +4,12 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Download } from 'lucide-react';
 import { TileThumbnail, type TileThumbnailKind } from './TileThumbnail';
 import { generateShutterRegion } from '@/lib/actions/shutter-region';
+import { useCatalogSource } from '@/lib/sources/client';
+import { sourceUrl } from '@/lib/sources/source';
+import { fetchJson } from '@/lib/fetch-json';
+import { formatDs9Region } from '@/lib/utils/shutter-region';
+import type { NearbyShuttersResponse } from '@/app/api/shutters/route';
+import { useAuth } from '@/lib/contexts/AuthContext';
 
 interface TileThumbnailWithToggleProps {
   targetId: string;
@@ -39,6 +45,10 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
   linkToMap,
   memberColors,
 }) => {
+  // a release draws its own shutters for anyone; a snapshot's and the live overlay need an account
+  const source = useCatalogSource();
+  const { user } = useAuth();
+  const live = source.kind === 'release' || !!user;
   const [showShutters, setShowShutters] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
@@ -46,7 +56,16 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
     if (downloading) return;
     setDownloading(true);
     try {
-      const result = await generateShutterRegion(targetId, fov);
+      // a release or a snapshot: the region file of its own shutters, formatted here
+      const own = source.kind !== 'live';
+      const path = `/api/shutters?ra=${ra}&dec=${dec}&field=${encodeURIComponent(field)}&fov=${fov}`;
+      const result = own
+        ? await fetchJson<NearbyShuttersResponse>(sourceUrl(source, path))
+            .then((r) => ({
+              text: formatDs9Region(r.shutters, targetId),
+              filename: `${targetId}_shutters.reg`, error: undefined as string | undefined,
+            }))
+        : await generateShutterRegion(targetId, fov);
       if (result.error || !result.text || !result.filename) {
         console.error('Region download failed:', result.error);
         return;
@@ -80,6 +99,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
         linkToMap={linkToMap}
         memberColors={memberColors}
       />
+      {live && (
       <div className="flex items-center gap-3">
         <button
           onClick={() => setShowShutters((prev) => !prev)}
@@ -102,6 +122,7 @@ export const TileThumbnailWithToggle: React.FC<TileThumbnailWithToggleProps> = (
           {downloading ? 'Preparing...' : '.reg'}
         </button>
       </div>
+      )}
     </div>
   );
 };

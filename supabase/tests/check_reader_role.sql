@@ -3,17 +3,16 @@
 --
 --   1. the role exists with its settings (statement timeout, read-only
 --      transactions, search_path), no superuser / createrole / createdb;
---   2. its grant set is exactly the allowlist (SELECT on the catalog tables and
---      the dr_* twins), no sequence, no function, no other table, no other
---      schema;
+--   2. its grant set is exactly the allowlist (SELECT on the catalog tables,
+--      the registry rows of releases and the release schemas), no sequence,
+--      no function, no other table, no other schema;
 --   3. on a fixture with a public and a private program, a draft spectrum, an
 --      inactive object and an unpublished-object target, the reader sees the
 --      public published rows and not one private, draft or inactive row, on
 --      every granted table, children through their parents;
---   4. the seed's DR-seed release (published) reads as frozen: the reader's
---      counts on the dr_* twins equal postgres' counts under the frozen
---      public / published / active columns, and zero rows of a release that
---      is not published;
+--   4. of a published release the reader sees the registry rows (its row,
+--      docs, a field's mosaics and files, program-less manifest rows) and no
+--      frozen catalog table, and nothing of a release that is not published;
 --   5. writes are refused, every function is permission denied, and the
 --      Figure 5 query of the design doc runs.
 --
@@ -46,47 +45,49 @@ END $$;
 -- ============================================================================
 DO $$
 DECLARE
-  -- whole-table SELECT; objects / dr_objects are granted column by column
+  -- whole-table SELECT; objects is granted column by column
   -- (the member aggregates left out) and read through reader.objects /
-  -- reader.dr_objects, which carry them scoped
-  allow text[] := ARRAY['programs','observations','fields','mosaics','targets','spectra',
+  -- which carries them scoped; public.releases is the registry view of
+  -- releases (check_dr_index.sql)
+  allow text[] := ARRAY['programs','observations','pointings','fields','mosaics','targets','spectra',
                         'line_fits','lines','catalog_matches','photometry',
-                        'dr_releases','dr_targets','dr_spectra','dr_line_fits','dr_lines',
-                        'dr_catalog_matches','dr_photometry','dr_mosaics','dr_fields','dr_manifest'];
-  aggregates text[] := ARRAY['programs','observations','gratings','n_targets','n_spectra','max_snr','max_exposure_time','search_text'];
+                        'dr_releases','dr_mosaics','dr_fields','dr_manifest','dr_docs','dr_errata'];
+  aggregates text[] := ARRAY['programs','observations','gratings','n_targets','n_spectra','max_snr','max_exposure_time','search_text','redshift_auto_spectrum_id'];
   got text[]; extra text[]; missing text[]; n int; bad text;
 BEGIN
   SELECT array_agg(DISTINCT table_name ORDER BY table_name) INTO got
   FROM information_schema.role_table_grants
   WHERE grantee = 'campfire_reader' AND privilege_type = 'SELECT' AND table_schema = 'public';
-  -- objects / dr_objects: no aggregate column, every other column
+  -- objects: no aggregate column, every other column
   SELECT count(*), string_agg(table_name || '.' || column_name, ', ') INTO n, bad
   FROM information_schema.role_column_grants
-  WHERE grantee = 'campfire_reader' AND table_schema = 'public' AND table_name IN ('objects', 'dr_objects')
-    AND (column_name = ANY (aggregates) OR column_name IN ('evidence_programs', 'z_source_spectrum_id'));
+  WHERE grantee = 'campfire_reader' AND table_schema = 'public' AND table_name = 'objects'
+    AND (column_name = ANY (aggregates) OR column_name = 'last_inspected_by_uuid');
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: aggregate columns granted on the objects tables: %', bad; END IF;
   SELECT count(*), string_agg(c.table_name || '.' || c.column_name, ', ') INTO n, bad
   FROM information_schema.columns c
-  WHERE c.table_schema = 'public' AND c.table_name IN ('objects', 'dr_objects')
-    AND c.column_name <> ALL (aggregates) AND c.column_name NOT IN ('evidence_programs', 'z_source_spectrum_id')
+  WHERE c.table_schema = 'public' AND c.table_name = 'objects'
+    AND c.column_name <> ALL (aggregates) AND c.column_name <> 'last_inspected_by_uuid'
     AND NOT EXISTS (SELECT 1 FROM information_schema.role_column_grants g
                     WHERE g.grantee = 'campfire_reader' AND g.table_schema = 'public'
                       AND g.table_name = c.table_name AND g.column_name = c.column_name AND g.privilege_type = 'SELECT');
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: objects columns without SELECT: %', bad; END IF;
   -- the reader views, with the tables' columns in the tables' order
-  IF NOT (has_table_privilege('campfire_reader', 'reader.objects', 'SELECT')
-          AND has_table_privilege('campfire_reader', 'reader.dr_objects', 'SELECT')) THEN
-    RAISE EXCEPTION 'READER 2: reader.objects / reader.dr_objects not granted';
+  IF NOT has_table_privilege('campfire_reader', 'reader.objects', 'SELECT') THEN
+    RAISE EXCEPTION 'READER 2: reader.objects not granted';
   END IF;
   -- the same columns with the same types (order is the schema file's; the
   -- migration chain's physical order may differ, as check_dr_parity notes)
+  -- except the inspector's account (last_inspected_by_uuid): the reader gets
+  -- the name (last_inspected_by) only
   IF (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'reader' AND table_name = 'objects')
-     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'objects')
-     OR (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'reader' AND table_name = 'dr_objects')
-     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'dr_objects') THEN
-    RAISE EXCEPTION 'READER 2: the reader views do not carry the tables'' columns and types';
+     <> (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'objects' AND column_name <> 'last_inspected_by_uuid') THEN
+    RAISE EXCEPTION 'READER 2: reader.objects does not carry the table''s columns and types';
   END IF;
-  got := ARRAY(SELECT t FROM unnest(got) t WHERE t NOT IN ('objects', 'dr_objects'));
+  got := ARRAY(SELECT t FROM unnest(got) t WHERE t NOT IN ('objects', 'releases'));
+  IF NOT has_table_privilege('campfire_reader', 'public.releases', 'SELECT') THEN
+    RAISE EXCEPTION 'READER 2: public.releases (the registry of releases) not granted';
+  END IF;
   SELECT array_agg(t) INTO extra FROM unnest(got) t WHERE t <> ALL (allow);
   SELECT array_agg(t) INTO missing FROM unnest(allow) t WHERE t <> ALL (COALESCE(got, '{}'));
   IF extra IS NOT NULL THEN RAISE EXCEPTION 'READER 2: SELECT granted beyond the allowlist: %', extra; END IF;
@@ -96,8 +97,9 @@ BEGIN
   WHERE grantee = 'campfire_reader' AND privilege_type <> 'SELECT';
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: non-SELECT privileges: %', bad; END IF;
   SELECT count(*) INTO n FROM information_schema.role_table_grants
-  WHERE grantee = 'campfire_reader' AND NOT (table_schema = 'public' OR (table_schema = 'reader' AND table_name IN ('objects', 'dr_objects')));
-  IF n > 0 THEN RAISE EXCEPTION 'READER 2: grants outside public and the two reader views'; END IF;
+  WHERE grantee = 'campfire_reader' AND NOT (table_schema = 'public' OR (table_schema = 'reader' AND table_name = 'objects')
+                                             OR table_schema ~ '^rel_');      -- a release's own schema (dr_index_seal)
+  IF n > 0 THEN RAISE EXCEPTION 'READER 2: grants outside public, reader.objects and the release schemas'; END IF;
   -- the project's functions (owned by postgres; extension functions such as
   -- pg_trgm's are PUBLIC by design and carry no data)
   SELECT count(*), string_agg(p.proname, ', ') INTO n, bad
@@ -109,11 +111,11 @@ BEGIN
   WHERE s.sequence_schema = 'public' AND has_sequence_privilege('campfire_reader', format('%I.%I', s.sequence_schema, s.sequence_name), 'SELECT,USAGE');
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: sequence privileges'; END IF;
   -- every allowlisted table (and the two column-granted ones) has RLS on and a reader policy
-  SELECT count(*), string_agg(t, ', ') INTO n, bad FROM unnest(allow || ARRAY['objects', 'dr_objects']) t
+  SELECT count(*), string_agg(t, ', ') INTO n, bad FROM unnest(allow || ARRAY['objects']) t
   WHERE NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = t AND 'campfire_reader' = ANY (p.roles))
      OR NOT (SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE ns.nspname = 'public' AND c.relname = t);
   IF n > 0 THEN RAISE EXCEPTION 'READER 2: allowlisted tables without RLS or a reader policy: %', bad; END IF;
-  RAISE NOTICE 'OK 2: grant set = allowlist (% tables + objects / dr_objects by column + 2 reader views), SELECT only, no functions, no sequences, every table under RLS with a reader policy', array_length(allow, 1);
+  RAISE NOTICE 'OK 2: grant set = allowlist (% tables + objects by column + reader.objects + the releases registry), SELECT only, no functions, no sequences, every table under RLS with a reader policy', array_length(allow, 1);
 END $$;
 
 -- ============================================================================
@@ -123,9 +125,9 @@ INSERT INTO programs (slug, program_name, is_public) VALUES
   ('zzz_rr_pub',  'Reader Public Program',  true),
   ('zzz_rr_priv', 'Reader Private Program', false);
 INSERT INTO fields (name) VALUES ('zzz_rr_field');
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
-  ('zzz_rr_obs_pub',  'zzz_rr_pub',  9301, 'zzz_rr_field'),
-  ('zzz_rr_obs_priv', 'zzz_rr_priv', 9302, 'zzz_rr_field');
+INSERT INTO observations (name, program_slug, jwst_program_id, field, pointings) VALUES
+  ('zzz_rr_obs_pub',  'zzz_rr_pub',  9301, 'zzz_rr_field', '[{"msametid": 1}]'),
+  ('zzz_rr_obs_priv', 'zzz_rr_priv', 9302, 'zzz_rr_field', '[{"msametid": 1}]');
 INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, is_active) VALUES
   ('ZZZ-RR-PUB',      'zzz_rr_field', 161.0, 3.0, ARRAY['zzz_rr_pub'],  ARRAY['zzz_rr_obs_pub'],  true,  true),
   ('ZZZ-RR-PRIV',     'zzz_rr_field', 161.1, 3.1, ARRAY['zzz_rr_priv'], ARRAY['zzz_rr_obs_priv'], true,  true),
@@ -164,6 +166,12 @@ UPDATE objects SET n_targets = 2, n_spectra = 2, gratings = ARRAY['G395M', 'PRIS
 UPDATE objects SET n_targets = 2, n_spectra = 1, gratings = ARRAY['PRISM'],
        search_text = 'ZZZ-RR-PUB zzz-rr-t-pub zzz-rr-t-pub-nospec zzz_rr_pub zzz_rr_obs_pub'
  WHERE object_id = 'ZZZ-RR-PUB';
+-- the spectrum an automatic redshift is taken from: the mixed object's is its
+-- private member's, the public object's its own published spectrum
+UPDATE objects o SET redshift_auto_spectrum_id = s.id
+FROM spectra s
+WHERE (o.object_id, s.fits_path) IN (('ZZZ-RR-MIXED', '/tmp/zzz_rr_mix_priv_spec.fits'),
+                                     ('ZZZ-RR-PUB',   '/tmp/zzz_rr_pub_spec.fits'));
 INSERT INTO line_fits (spectrum_id, target_id, grating, program_slug, observation, z_used, z_source, fit_version)
 SELECT s.id, s.target_id, s.grating, s.program_slug, s.observation, 5.0, 'inspected', 'rr'
 FROM spectra s WHERE s.fits_path LIKE '/tmp/zzz_rr_%';
@@ -210,6 +218,7 @@ DECLARE
     ['programs',        $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_rr_%'$q$,                              '1'],
     ['programs:private',$q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_rr_%' AND NOT is_public$q$,           '0'],
     ['observations',    $q$SELECT count(*) FROM observations WHERE name LIKE 'zzz_rr_%'$q$,                          '1'],
+    ['pointings',       $q$SELECT count(*) FROM pointings WHERE observation LIKE 'zzz_rr_%'$q$,                      '1'],
     ['fields',          $q$SELECT count(*) FROM fields WHERE name = 'zzz_rr_field'$q$,                               '1'],
     ['mosaics',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field'$q$,                       '1'],
     ['objects',         $q$SELECT count(*) FROM objects WHERE object_id LIKE 'ZZZ-RR-%'$q$,                          '3'],
@@ -225,6 +234,9 @@ DECLARE
     ['objects:mixed-aggregates', $q$SELECT count(*) FROM objects WHERE object_id = 'ZZZ-RR-MIXED' AND programs = ARRAY['zzz_rr_pub'] AND observations = ARRAY['zzz_rr_obs_pub'] AND gratings = ARRAY['PRISM'] AND n_targets = 1 AND n_spectra = 1 AND search_text NOT LIKE '%priv%'$q$, '1'],
     ['objects:spectrumless-target-recomputed', $q$SELECT count(*) FROM objects WHERE object_id = 'ZZZ-RR-PUB' AND gratings = ARRAY['PRISM'] AND n_targets = 1 AND n_spectra = 1 AND search_text = 'ZZZ-RR-PUB zzz-rr-t-pub zzz_rr_pub zzz_rr_obs_pub'$q$, '1'],
     ['objects:all-visible-stored', $q$SELECT count(*) FROM objects o WHERE o.object_id = 'ZZZ-RR-MIXED-ALLPUB' AND o.n_targets = 1 AND o.search_text = 'stored'$q$, '1'],
+    ['objects:redshift-spectrum-private-hidden', $q$SELECT count(*) FROM objects WHERE object_id = 'ZZZ-RR-MIXED' AND redshift_auto_spectrum_id IS NULL$q$, '1'],
+    ['objects:redshift-spectrum-public-shown', $q$SELECT count(*) FROM objects o JOIN spectra s ON s.id = o.redshift_auto_spectrum_id WHERE o.object_id = 'ZZZ-RR-PUB' AND s.fits_path = '/tmp/zzz_rr_pub_spec.fits'$q$, '1'],
+    ['objects:redshift-spectrum-column-denied', $q$SELECT count(redshift_auto_spectrum_id) FROM public.objects$q$, '-1'],
     ['objects:star-denied', $q$SELECT count(*) FROM (SELECT * FROM public.objects) x$q$, '-1'],
     ['objects:aggregate-column-denied', $q$SELECT count(programs) FROM public.objects$q$, '-1'],
     ['objects:id-column-allowed', $q$SELECT count(id) FROM public.objects WHERE object_id LIKE 'ZZZ-RR-%'$q$, '3']
@@ -246,100 +258,148 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- 4. the published release reads as frozen; an unpublished one is invisible
+-- 4. releases: the reader sees the registry rows of a published release (its
+--    row, its docs, a field's mosaics, field row and files, the manifest rows
+--    no program owns) and none of the frozen catalog tables: a spectroscopy
+--    release's catalog is read in its own schema (check_dr_index.sql)
 -- ============================================================================
 DO $$
 DECLARE
-  tag_pub text; want int; got int; t text;
-  twins text[] := ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
-                        'dr_photometry','dr_mosaics','dr_fields','dr_manifest'];
+  tag_pub text; tag_field text; want int; got int; t text;
 BEGIN
-  SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' ORDER BY tag LIMIT 1;
-  IF tag_pub IS NULL THEN
-    RAISE EXCEPTION 'READER 4: the seed carries no published release (DR-seed expected)';
+  SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' AND scope = 'nirspec' ORDER BY tag LIMIT 1;
+  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'imaging' ORDER BY tag LIMIT 1;
+  IF tag_pub IS NULL OR tag_field IS NULL THEN
+    RAISE EXCEPTION 'READER 4: the seed should carry a published NIRSpec release (DR-seed) and a field release, got % / %', tag_pub, tag_field;
   END IF;
-  -- the release row itself
-  IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> 1 THEN
-    RAISE EXCEPTION 'READER 4: the reader does not see the published release %', tag_pub;
+  IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> 1
+     OR pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM releases WHERE tag IN (%L, %L)$q$, tag_pub, tag_field)) <> 2 THEN
+    RAISE EXCEPTION 'READER 4: the reader does not see the published releases';
   END IF;
-  -- frozen rows: the reader's count equals postgres' count under the frozen public/published/active columns
-  SELECT count(*) INTO want FROM dr_objects WHERE tag = tag_pub AND is_public AND is_active AND has_published_spectrum;
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_objects WHERE tag = %L$q$, tag_pub));   -- reader.dr_objects
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_objects: reader % vs frozen public %', got, want; END IF;
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(id) FROM public.dr_objects WHERE tag = %L$q$, tag_pub));  -- the policy on the table
-  IF got <> want THEN RAISE EXCEPTION 'READER 4 public.dr_objects: reader % vs frozen public %', got, want; END IF;
-  -- the view's aggregates describe the frozen visible members: n_spectra is the
-  -- count of the reader-visible frozen spectra of the object's visible targets,
-  -- gratings are theirs, n_targets the visible targets (a draft the freeze left
-  -- out, a private or spectrum-less member never counted)
-  got := pg_temp.zzz_rr_count(format($q$
-    SELECT count(*) FROM dr_objects o
-    WHERE o.tag = %L
-      AND (o.n_spectra <> (SELECT count(*) FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-                           WHERE s.tag = o.tag AND t.object_id = o.id)
-           OR o.n_targets <> (SELECT count(*) FROM dr_targets t WHERE t.tag = o.tag AND t.object_id = o.id)
-           OR NOT (o.gratings <@ COALESCE((SELECT array_agg(DISTINCT s.grating) FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-                                           WHERE s.tag = o.tag AND t.object_id = o.id), '{}'::text[])))$q$, tag_pub));
-  IF got <> 0 THEN RAISE EXCEPTION 'READER 4: % frozen object(s) whose aggregates do not describe their visible frozen members', got; END IF;
-  -- the same on the live view, over the fixture and the seed
-  got := pg_temp.zzz_rr_count($q$
-    SELECT count(*) FROM objects o
-    WHERE o.n_spectra <> (SELECT count(*) FROM spectra s JOIN targets t ON t.target_id = s.target_id WHERE t.object_id = o.id)
-       OR o.n_targets <> (SELECT count(*) FROM targets t WHERE t.object_id = o.id)
-       OR NOT (o.gratings <@ COALESCE((SELECT array_agg(DISTINCT s.grating) FROM spectra s JOIN targets t ON t.target_id = s.target_id WHERE t.object_id = o.id), '{}'::text[]))$q$);
-  IF got <> 0 THEN RAISE EXCEPTION 'READER 4: % live object(s) whose aggregates do not describe their visible members', got; END IF;
-  -- the manifest follows the frozen spectrum, not the live program flag: a
-  -- NIRSpec member is visible exactly when its dr_spectra row is, a field
-  -- product always, a program-scoped row without a spectrum never
-  SELECT count(*) INTO want FROM dr_manifest m WHERE m.tag = tag_pub
-     AND ((m.spectrum_id IS NOT NULL AND EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = m.tag AND s.spectrum_id = m.spectrum_id
-                                                   AND s.is_public AND s.deploy_status = 'published'))
-          OR (m.spectrum_id IS NULL AND m.program_slug IS NULL));
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest WHERE tag = %L$q$, tag_pub));
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_manifest: reader % vs frozen visible %', got, want; END IF;
-  -- hide one frozen spectrum (as a freeze of a then-private program would): its manifest rows go with it,
-  -- although its program is public live; the manifest never names a spectrum the reader cannot query
-  UPDATE dr_spectra SET is_public = false WHERE tag = tag_pub AND spectrum_id = (SELECT spectrum_id FROM dr_spectra WHERE tag = tag_pub AND is_public ORDER BY spectrum_id LIMIT 1);
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest m WHERE m.tag = %L AND m.spectrum_id IS NOT NULL
-                                        AND NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = m.tag AND s.spectrum_id = m.spectrum_id)$q$, tag_pub));
-  IF got <> 0 THEN RAISE EXCEPTION 'READER 4 dr_manifest: % row(s) name a spectrum the reader cannot see', got; END IF;
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest WHERE tag = %L$q$, tag_pub));
-  IF got >= want THEN RAISE EXCEPTION 'READER 4 dr_manifest: hiding a frozen spectrum hid no manifest row (% vs %)', got, want; END IF;
-  -- dr_filter_options (arrays over every frozen member) is not the reader's
-  IF pg_temp.zzz_rr_count('SELECT count(*) FROM dr_filter_options') <> -1 THEN
-    RAISE EXCEPTION 'READER 4: dr_filter_options is readable';
+  -- the frozen catalog tables, the filter options and the export ledger are not the reader's
+  FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
+                           'dr_photometry','dr_filter_options','dr_exports','dr_index_schemas',
+                           'dr_programs','dr_observations','dr_shutters','dr_release_totals'] LOOP
+    IF pg_temp.zzz_rr_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
+      RAISE EXCEPTION 'READER 4 %: readable', t;
+    END IF;
+  END LOOP;
+  -- the release row's counts, as the reader gets them, are the public
+  -- programs': the seed release freezes proprietary programs too, and no
+  -- number on the row may cover them (the totals are admin-only)
+  IF NOT EXISTS (SELECT 1 FROM dr_spectra WHERE tag = tag_pub AND NOT is_public) THEN
+    RAISE EXCEPTION 'READER 4: the seed release should freeze a proprietary program';
   END IF;
-  -- no frozen aggregate names a private program
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_objects o WHERE o.tag = %L AND EXISTS (SELECT 1 FROM unnest(o.programs || o.evidence_programs) p WHERE p NOT IN (SELECT slug FROM programs))$q$, tag_pub));
-  IF got <> 0 THEN RAISE EXCEPTION 'READER 4: % frozen object(s) name a program the reader cannot see', got; END IF;
-  SELECT count(*) INTO want FROM dr_spectra WHERE tag = tag_pub AND is_public AND deploy_status = 'published';
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_spectra WHERE tag = %L$q$, tag_pub));
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_spectra: reader % vs frozen public %', got, want; END IF;
-  SELECT count(*) INTO want FROM dr_lines l WHERE l.tag = tag_pub
-     AND EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = l.tag AND s.id = l.spectrum_id AND s.is_public AND s.deploy_status = 'published');
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_lines WHERE tag = %L$q$, tag_pub));
-  IF got <> want THEN RAISE EXCEPTION 'READER 4 dr_lines: reader % vs frozen public %', got, want; END IF;
-  SELECT count(*) INTO want FROM dr_photometry p WHERE p.tag = tag_pub
-     AND EXISTS (SELECT 1 FROM dr_catalog_matches m JOIN dr_objects o ON o.tag = m.tag AND o.id = m.object_id
-                 WHERE m.tag = p.tag AND m.id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum);
-  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_photometry WHERE tag = %L$q$, tag_pub));
-  IF got <> want THEN RAISE EXCEPTION 'READER 4 dr_photometry: reader % vs frozen public %', got, want; END IF;
-  -- a private frozen row never shows
-  IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_spectra WHERE tag = %L AND NOT is_public$q$, tag_pub)) <> 0
-     OR pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_objects WHERE tag = %L AND NOT is_public$q$, tag_pub)) <> 0 THEN
-    RAISE EXCEPTION 'READER 4: a private frozen row is visible';
+  SELECT count(*) INTO want FROM dr_spectra WHERE tag = tag_pub AND program_slug = ANY (public.dr_public_programs(tag_pub));
+  IF pg_temp.zzz_rr_count(format($q$SELECT (counts->>'spectra')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR pg_temp.zzz_rr_count(format($q$SELECT (counts->'public'->>'spectra')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR want >= (SELECT count(*) FROM dr_spectra WHERE tag = tag_pub) THEN
+    RAISE EXCEPTION 'READER 4: the release row''s spectra count is not the public programs'' (%)', want;
   END IF;
-  -- unpublish the release: every twin goes dark for the reader
-  UPDATE dr_releases SET state = 'withdrawn' WHERE tag = tag_pub;
-  FOREACH t IN ARRAY twins LOOP
-    got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM %I WHERE tag = %L$q$, t, tag_pub));
+  SELECT count(*) INTO want FROM dr_manifest WHERE tag = tag_pub AND program_slug = ANY (public.dr_public_programs(tag_pub));
+  IF pg_temp.zzz_rr_count(format($q$SELECT (counts->>'manifest')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR pg_temp.zzz_rr_count(format($q$SELECT (counts->'by_component'->'nirspec'->>'files')::int FROM dr_releases WHERE tag = %L$q$, tag_pub)) <> want
+     OR pg_temp.zzz_rr_count(format($q$SELECT (counts->>'nirspec_programs')::int FROM dr_releases WHERE tag = %L$q$, tag_pub))
+        <> cardinality(public.dr_public_programs(tag_pub))
+     OR pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_releases WHERE tag = %L AND counts ?| ARRAY['frozen_programs','frozen_observations','shutters','redshift_auto_mismatch']$q$, tag_pub)) <> 0 THEN
+    RAISE EXCEPTION 'READER 4: the release row carries a count that covers proprietary programs';
+  END IF;
+  -- the manifest: rows no program owns (page figures, field products), never a spectrum's
+  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'READER 4: the seed release should freeze spectra';
+  END IF;
+  FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
+    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_id IS NULL AND program_slug IS NULL;
+    got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest WHERE tag = %L$q$, t));
+    IF got <> want THEN RAISE EXCEPTION 'READER 4 dr_manifest %: reader % vs program-less %', t, got, want; END IF;
+  END LOOP;
+  -- the field release: its published mosaic rows, its field row and its files
+  SELECT count(*) INTO want FROM dr_mosaics WHERE tag = tag_field AND deploy_status = 'published';
+  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_mosaics WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_mosaics: reader % vs frozen published %', got, want; END IF;
+  IF pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_fields WHERE tag = %L$q$, tag_field)) <> 1 THEN
+    RAISE EXCEPTION 'READER 4 dr_fields: the field release should show its one field row';
+  END IF;
+  SELECT count(*) INTO want FROM dr_manifest WHERE tag = tag_field;
+  got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM dr_manifest WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'READER 4 dr_manifest (field): reader % vs frozen %', got, want; END IF;
+  -- a release readers cannot see is invisible
+  UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'releases', 'dr_docs', 'dr_errata', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
+    got := pg_temp.zzz_rr_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
     IF got <> 0 THEN RAISE EXCEPTION 'READER 4 %: % row(s) visible of a withdrawn release', t, got; END IF;
   END LOOP;
-  IF pg_temp.zzz_rr_count('SELECT count(*) FROM dr_releases') <> 0 THEN
-    RAISE EXCEPTION 'READER 4: a withdrawn release is listed';
+  UPDATE dr_releases SET state = 'published' WHERE tag IN (tag_pub, tag_field);
+  RAISE NOTICE 'OK 4: the reader sees the registry rows of % and % (program-less manifest rows only), no frozen catalog table, nothing of a withdrawn release', tag_pub, tag_field;
+END $$;
+
+-- ============================================================================
+-- 4b. anon (a signed-out visitor of the release pages): the release row, its
+--     docs, its mosaic index and the manifest rows no program owns, of a
+--     published or retired release; the frozen catalog tables stay closed
+-- ============================================================================
+CREATE FUNCTION pg_temp.zzz_anon_count(p_sql text) RETURNS int
+LANGUAGE plpgsql AS $$
+DECLARE n int;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  SET LOCAL ROLE anon;
+  EXECUTE p_sql INTO n;
+  RESET ROLE;
+  RETURN n;
+EXCEPTION WHEN insufficient_privilege THEN
+  RESET ROLE;
+  RETURN -1;
+END $$;
+
+DO $$
+DECLARE
+  tag_pub text; tag_field text; want int; got int; t text;
+BEGIN
+  SELECT tag INTO tag_pub FROM dr_releases WHERE state = 'published' AND scope = 'nirspec' ORDER BY tag LIMIT 1;
+  SELECT tag INTO tag_field FROM dr_releases WHERE state = 'published' AND scope = 'imaging' ORDER BY tag LIMIT 1;
+  INSERT INTO dr_docs (tag, slug, title, markdown, position) VALUES (tag_pub, 'zzz-anon', 'zzz', 'zzz', 99);
+  -- exactly the readable releases are listed
+  SELECT count(*) INTO want FROM dr_releases WHERE state IN ('published', 'retired');
+  got := pg_temp.zzz_anon_count('SELECT count(*) FROM public.dr_releases');
+  IF got <> want THEN RAISE EXCEPTION 'ANON dr_releases: anon % vs readable %', got, want; END IF;
+  SELECT count(*) INTO want FROM dr_docs WHERE tag = tag_pub;
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_docs WHERE tag = %L$q$, tag_pub));
+  IF got <> want THEN RAISE EXCEPTION 'ANON dr_docs: anon % vs %', got, want; END IF;
+  SELECT count(*) INTO want FROM dr_mosaics WHERE tag = tag_field AND deploy_status = 'published';
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_mosaics WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_mosaics: anon % vs frozen published %', got, want; END IF;
+  -- the field record of a release with a published mosaic of that field
+  SELECT count(*) INTO want FROM dr_fields f WHERE f.tag = tag_field
+    AND EXISTS (SELECT 1 FROM dr_mosaics ni WHERE ni.tag = f.tag AND ni.field = f.name AND ni.deploy_status = 'published');
+  got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_fields WHERE tag = %L$q$, tag_field));
+  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_fields: anon % vs fields with a published mosaic %', got, want; END IF;
+  -- the manifest: rows no program owns, never a spectrum's
+  FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
+    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_id IS NULL AND program_slug IS NULL;
+    got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_manifest WHERE tag = %L$q$, t));
+    IF got <> want THEN RAISE EXCEPTION 'ANON dr_manifest %: anon % vs program-less %', t, got, want; END IF;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'ANON: the seed release should freeze spectra';
   END IF;
-  UPDATE dr_releases SET state = 'published' WHERE tag = tag_pub;
-  RAISE NOTICE 'OK 4: % reads as frozen for the reader (manifest through the frozen spectrum, filter options withheld); withdrawn = invisible on all % twins', tag_pub, array_length(twins, 1);
+  -- the frozen catalog, the options and the export ledger are not anon's
+  FOREACH t IN ARRAY ARRAY['dr_objects','dr_targets','dr_spectra','dr_line_fits','dr_lines','dr_catalog_matches',
+                           'dr_photometry','dr_filter_options','dr_exports',
+                           'dr_programs','dr_observations','dr_shutters'] LOOP
+    IF pg_temp.zzz_anon_count(format('SELECT count(*) FROM public.%I', t)) <> -1 THEN
+      RAISE EXCEPTION 'ANON %: readable', t;
+    END IF;
+  END LOOP;
+  -- a release readers cannot see is invisible to anon
+  UPDATE dr_releases SET state = 'withdrawn' WHERE tag IN (tag_pub, tag_field);
+  FOREACH t IN ARRAY ARRAY['dr_releases', 'dr_docs', 'dr_errata', 'dr_mosaics', 'dr_fields', 'dr_manifest'] LOOP
+    got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.%I WHERE tag IN (%L, %L)$q$, t, tag_pub, tag_field));
+    IF got <> 0 THEN RAISE EXCEPTION 'ANON %: % row(s) visible of a withdrawn release', t, got; END IF;
+  END LOOP;
+  UPDATE dr_releases SET state = 'published' WHERE tag IN (tag_pub, tag_field);
+  DELETE FROM dr_docs WHERE tag = tag_pub AND slug = 'zzz-anon';
+  RAISE NOTICE 'OK 4b: anon reads the release pages'' rows of % and %, and no frozen catalog table', tag_pub, tag_field;
 END $$;
 
 -- ============================================================================

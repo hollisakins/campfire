@@ -230,6 +230,19 @@ results = cf.query_objects(tags=['lrd', 'blagn'])
 
 Tags also surface as `Object.tags` on the dataclass returned by `cf.get_object()`.
 
+Tag and untag objects on tags you created:
+
+```python
+sample = cf.query_objects(redshift_range=(6, 9), redshift_quality=[3, 4])
+result = cf.tag_objects('yourname/high-z', sample)      # a table, a list of IDs, or one ID
+# {'tag': 'yourname/high-z', 'action': 'add',
+#  'changed': [...], 'unchanged': [...], 'conflict': [...], 'not_found': [...]}
+
+cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
+```
+
+`changed` lists the objects this call tagged (or untagged), `unchanged` the ones already in that state, and `not_found` the IDs that are unknown or outside your access. `conflict` is normally empty: it lists objects that were not tagged because another object at exactly the same position already carries the tag. Tags are created in the [web portal](/nirspec/tags), and only your own tags can be edited from Python: shared and community tags (`lrd`, `blagn`, ...) are edited in the portal.
+
 ---
 
 ## Working with an Object
@@ -495,7 +508,7 @@ flux, err = synthetic_photometry(
 
 ## Plotting helpers
 
-CAMPFIRE includes Plotly-based plotting functions for interactive use. Requires the `plotting` extra (`pip install "campfire[plotting]"`).
+CAMPFIRE includes Plotly-based plotting functions for interactive use. Requires the `plotting` extra (`pip install "campfire-jwst[plotting]"`).
 
 ```python
 from campfire import plot_spectrum, plot_redshift_fit, plot_spectrum_simple
@@ -590,6 +603,8 @@ cf.get_fields()        # ['cosmos', 'uds', ...]
 cf.get_gratings()      # ['PRISM', 'G395M', ...]
 cf.get_observations()  # ['ember_uds_p4', ...]
 cf.get_tags()          # astropy Table: slug, name, member_count
+cf.tag_objects(tag, objects)     # add objects to one of your own tags
+cf.untag_objects(tag, objects)   # remove them
 ```
 
 ---

@@ -357,6 +357,65 @@ def set_active_deployment(client, keys: list[str], deployment_id: int) -> int:
     return len(keys)
 
 
+def cloud_mosaic_keys(client, field: str, instrument: str) -> set[str]:
+    """The storage keys of the field's mosaics the cloud holds for
+    *instrument*: every tile, filter, pixel scale and epoch, draft or
+    published (a draft mosaic names its catalog too; a revoked one is in no
+    release). An epoch that is another mosaic under a second name shares its
+    key."""
+    out: set[str] = set()
+    page = 1000
+    for start in range(0, 1_000_000, page):
+        rows = (client.table('mosaics').select('file_path')
+                .eq('field', field).eq('instrument', instrument)
+                .neq('deploy_status', 'revoked')
+                .order('id').range(start, start + page - 1).execute().data) or []
+        out.update(r['file_path'] for r in rows if r.get('file_path'))
+        if len(rows) < page:
+            break
+    return out
+
+
+def supersede_unused_align_catalogs(client, field: str, keep_keys: set[str], *,
+                                    product_type: str = 'nircam_align_catalog') -> int:
+    """Mark a field's live alignment catalog copies outside *keep_keys* as
+    superseded; returns how many. *product_type* is one instrument's
+    ``<instrument>_align_catalog``: another instrument's copies are not touched.
+
+    A copy is named by its content (``astrom_cat_<sha12>_<name>``), so a field
+    re-aligned to another catalog registers a new key and the old row would
+    stay active for good; a release freeze takes every active field row. The
+    bytes stay in the bucket, and releases that already froze the old copy keep
+    their archived one. A key that comes back is registered active again.
+
+    A copy a release has frozen and not archived yet is left active: the byte
+    pass reads a member from its live row, and a superseded row is no source
+    (the same reason a deploy copies such an object before overwriting it,
+    ``deploy/retain.py``; nothing is overwritten here, so nothing is copied).
+    The next whole-field deploy after that release is archived retires it. If
+    the server cannot say what releases still need, nothing is superseded.
+    """
+    resp = (client.table('storage_objects')
+            .select('id, storage_key, content_hash')
+            .eq('field', field).eq('product_type', product_type)
+            .eq('root', 'live').eq('status', 'active')
+            .execute())
+    stale = [r for r in (resp.data or []) if r['storage_key'] not in keep_keys]
+    if not stale:
+        return 0
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(client, [r['content_hash'] for r in stale if r.get('content_hash')])
+    except Exception:  # noqa: BLE001 - superseding is tidying; never worth stranding a release
+        return 0
+    ids = [r['id'] for r in stale if r.get('content_hash') not in needed]
+    if ids:
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', ids).eq('status', 'active').execute())
+    return len(ids)
+
+
 def backfill_wcs_hashes(client, pairs: list[tuple[str, str]]) -> int:
     """Record ``wcs_hash`` on legacy rows the push planner proved unchanged.
 
@@ -445,17 +504,88 @@ def fetch_active_sci_dq_hashes(client, keys: list[str]) -> dict[str, str]:
     return out
 
 
+class ExposureHeldByRelease(RuntimeError):
+    """An exposure's current registry row is one a data release still needs."""
+
+
+def supersede_exposure_conflicts(client, rows: list[dict]) -> dict[str, int]:
+    """Retire the active rows another key holds for the exposures in *rows*.
+
+    The registry keeps one current object per ``(product_type, exposure_ref)``
+    (``idx_storage_objects_product_exposure_active``), but the ref is the JWST
+    filename stem and carries no observation. A re-reduction deployed under a new
+    observation name (a rename, a split) re-uploads the same exposures under new
+    keys while the old observation is still live -- the window
+    ``deploy rename-migrate`` needs -- and its registry upsert would violate the
+    index. The incoming row is the current one, so the other key's row is marked
+    ``superseded``: its bytes stay where they are (nothing collects superseded
+    objects), and ``deploy remove`` of the old observation deletes them with the
+    rest of its live rows, whatever their status.
+
+    A row a data release has frozen and not archived yet is never superseded (the
+    byte pass reads a member from its live row; see :func:`supersede_align_catalog`).
+    That raises :class:`ExposureHeldByRelease` instead, as does a server that cannot
+    say what releases need. Returns ``{observation: rows superseded}``.
+    """
+    wanted: dict[str, dict[str, tuple]] = {}
+    for r in rows:
+        ref = r.get('exposure_ref')
+        if ref:
+            wanted.setdefault(r['product_type'], {})[ref] = (
+                r.get('backend'), r.get('bucket'), r['storage_key'])
+    stale: list[dict] = []
+    for product_type, refs in wanted.items():
+        for chunk in url_batches(sorted(refs)):
+            resp = (client.table('storage_objects')
+                    .select('id, backend, bucket, storage_key, exposure_ref, observation, content_hash')
+                    .eq('product_type', product_type).eq('status', 'active')
+                    .in_('exposure_ref', chunk)
+                    .execute())
+            stale.extend(
+                row for row in (resp.data or [])
+                if (row['backend'], row['bucket'], row['storage_key']) != refs[row['exposure_ref']])
+    if not stale:
+        return {}
+    from campfire.deploy.retain import required_hashes
+    try:
+        needed = required_hashes(client, [r['content_hash'] for r in stale if r.get('content_hash')])
+    except Exception as exc:  # noqa: BLE001 - surfaced as the refusal below
+        raise ExposureHeldByRelease(
+            f"{len(stale)} exposure file(s) are registered under another key and the server could "
+            f"not say whether a data release still needs them ({exc}); nothing was superseded") from exc
+    held = [r for r in stale if r.get('content_hash') in needed]
+    if held:
+        obs = sorted({r.get('observation') or '?' for r in held})
+        raise ExposureHeldByRelease(
+            f"{len(held)} exposure file(s) this deploy re-registers are held by a data release "
+            f"through observation(s) {', '.join(obs)} (first: {held[0]['storage_key']}). "
+            "Wait until the release's byte pass has archived them, then re-run the deploy")
+    for chunk in url_batches([r['id'] for r in stale]):
+        (client.table('storage_objects')
+         .update({'status': 'superseded'})
+         .in_('id', chunk).eq('status', 'active').execute())
+    out: dict[str, int] = {}
+    for r in stale:
+        out[r.get('observation') or '?'] = out.get(r.get('observation') or '?', 0) + 1
+    return out
+
+
 def upsert_storage_objects(client, rows: list[dict], batch_size: int = UPSERT_BATCH) -> int:
     """Upsert registry rows keyed on ``(backend, bucket, storage_key)``.
 
     Idempotent: a re-deploy of the same key overwrites the existing row in place
-    (stable legacy keys ⇒ no supersede churn in F1). Returns rows written.
+    (stable legacy keys ⇒ no supersede churn in F1). An exposure another key
+    still holds is taken over first (:func:`supersede_exposure_conflicts`).
+    Returns rows written.
     """
     if not rows:
         return 0
     from campfire.transient import retry_transient
     for i in range(0, len(rows), batch_size):
         batch = rows[i:i + batch_size]
+        taken = supersede_exposure_conflicts(client, batch)
+        for obs, n in sorted(taken.items()):
+            print(f"  Took over {n} exposure file(s) registered to {obs} (marked superseded)")
         # postgrest-py retries only GET/HEAD, so a POST written into a pooled
         # HTTP/2 connection the server already closed (e.g. one left idle at the
         # deploy's "Proceed?" prompt) surfaced as "Server disconnected" and

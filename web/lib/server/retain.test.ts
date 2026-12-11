@@ -37,7 +37,8 @@ function row(over: Partial<LiveRow> = {}): LiveRow {
 }
 
 /**
- * Minimal PostgREST fake: `.from('storage_objects').select().in().eq().eq()` → rows;
+ * Minimal PostgREST fake: `.from('storage_objects').select().in().eq().eq().eq()` → rows
+ * (status, root, and the data store's backend: recorded in `scoped`);
  * `rpc('retain_required_hashes')` → the asked hashes that are in `required` (a frozen,
  * unarchived release member; by default the fixture row's hash so the plan tests
  * exercise the retain path).
@@ -45,12 +46,18 @@ function row(over: Partial<LiveRow> = {}): LiveRow {
 function fakeSupabase(rows: LiveRow[], required: string[] = [SHA_A], collecting: string[] = []) {
   const upserts: Array<{ row: Record<string, unknown>; opts: unknown }> = [];
   const rpcs: Array<{ name: string; args: unknown }> = [];
+  const scoped: string[] = [];
   const client = {
     from: (table: string) => ({
       select: () => ({
         in: (_col: string, keys: string[]) => ({
           eq: () => ({
-            eq: async () => ({ data: rows.filter((r) => keys.includes(r.storage_key)), error: null }),
+            eq: () => ({
+              eq: async (col: string, value: string) => {
+                scoped.push(`${col}=${value}`);
+                return { data: rows.filter((r) => keys.includes(r.storage_key)), error: null };
+              },
+            }),
           }),
         }),
       }),
@@ -78,10 +85,11 @@ function fakeSupabase(rows: LiveRow[], required: string[] = [SHA_A], collecting:
       return { data: null, error: null };
     },
   };
-  const out: { client: never; upserts: typeof upserts; rpcs: typeof rpcs; bucket?: { sent: Array<{ kind: string }> }; bucketCallsAtRegister?: string[] } = {
+  const out: { client: never; upserts: typeof upserts; rpcs: typeof rpcs; scoped: string[]; bucket?: { sent: Array<{ kind: string }> }; bucketCallsAtRegister?: string[] } = {
     client: client as never,
     upserts,
     rpcs,
+    scoped,
   };
   return out;
 }
@@ -114,9 +122,11 @@ function fakeS3(objects: Record<string, { size: number; etag: string }>, opts: {
 
 describe('planRetain', () => {
   it('retains a changed live NIRSpec final, by canonical key, with the archive key of the OLD hash', async () => {
-    const { client } = fakeSupabase([row()]);
+    const { client, scoped } = fakeSupabase([row()]);
     const [d] = await planRetain([{ key: LEGACY_SPEC, newHash: SHA_B }], client);
     expect(d.action).toBe('retain');
+    // only the data store's row is the live copy: a row of the same key on another backend never is
+    expect(scoped).toEqual(['backend=osn']);
     if (d.action === 'retain') {
       expect(d.archiveKey).toBe(ARCHIVE_SPEC);
       expect(d.row.storage_key).toBe(LIVE_SPEC);
@@ -161,6 +171,24 @@ describe('planRetain', () => {
     const ds = await planRetain([{ key: LIVE_SPEC, newHash: SHA_A }, { key: LIVE_EXPOSURE }], client);
     expect(ds.map((d) => d.action)).toEqual(['skip-unchanged', 'skip-type']);
     expect(rpcs).toEqual([]);
+  });
+
+  it('retains a frozen mosaic and field product of a NIRCam field release, not an exposure', async () => {
+    const MOSAIC = 'data/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz';
+    const LAYOUT = 'data/products/nircam/cosmos/cosmos_layout.png';
+    const EXPOSURE = 'data/products/nircam/cosmos/f444w/jw01727028001_04101_00003_nrcalong.fits';
+    const nircam = { instrument: 'nircam', observation: null, spectrum_id: null, program_slug: null, field: 'cosmos' };
+    const { client } = fakeSupabase([
+      row({ ...nircam, storage_key: MOSAIC, product_type: 'nircam_mosaic', filter: 'f444w', stored_size_bytes: 400 }),
+      row({ ...nircam, id: 2, storage_key: LAYOUT, product_type: 'nircam_layout' }),
+      row({ ...nircam, id: 3, storage_key: EXPOSURE, product_type: 'nircam_exposure', filter: 'f444w' }),
+    ]);
+    const ds = await planRetain([{ key: MOSAIC, newHash: SHA_B }, { key: LAYOUT, newHash: SHA_B }, { key: EXPOSURE, newHash: SHA_B }], client);
+    expect(ds.map((d) => d.action)).toEqual(['retain', 'retain', 'skip-type']);
+    // the archive key keeps the mosaic's gzipped cloud name under its content hash
+    expect(ds[0]).toMatchObject({
+      archiveKey: `archive/${'a'.repeat(64)}/products/nircam/cosmos/f444w/mosaic_nircam_f444w_cosmos_30mas_A1_sci.fits.gz`,
+    });
   });
 
   it('surfaces a failing lookup instead of guessing', async () => {

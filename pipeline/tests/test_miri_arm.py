@@ -394,6 +394,7 @@ def test_bkg_frame_removes_levels_rows_columns_and_gradient():
     assert 15 < level < 25
 
 
+@pytest.mark.slow
 def test_superbg_group_recovers_pattern_and_warm_pixels():
     from campfire_pipeline.miri.steps.superbg import reduce_group
     rng = np.random.default_rng(2)
@@ -421,3 +422,84 @@ def test_superbg_group_recovers_pattern_and_warm_pixels():
     assert len(members) == n and coverage[region].max() <= n
     assert not out['short'].any()
     assert out['srcmask'][:, region].mean() < 0.2       # noise is not masked
+
+
+def test_expmap_command_writes_the_miri_fields_maps(fields_file, tmp_path, monkeypatch):
+    """`cfpipe miri expmap` is NIRCam's exposure-map code on the MIRI field:
+    the maps and the layout land under products/miri/<field>/."""
+    import json
+    from astropy.io import fits
+    from click.testing import CliRunner
+    from campfire_pipeline.miri import cli
+
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    f = MiriField.load('goodss', fields_file)
+    f.setup_workspace(str(tmp_path))
+
+    def exposure(filt, name, ra):
+        sci = fits.ImageHDU(np.zeros((4, 4), np.float32), name='SCI')
+        sci.header['S_REGION'] = (
+            f'POLYGON ICRS {ra} -27.80 {ra + 0.03} -27.80 {ra + 0.03} -27.77 {ra} -27.77')
+        prim = fits.PrimaryHDU()
+        prim.header['XPOSURE'] = 100.0
+        fits.HDUList([prim, sci]).writeto(os.path.join(f.filter_dir(filt), name))
+
+    exposure('f770w', 'jw01207002001_02101_00001_mirimage.fits', 53.10)
+    exposure('f770w', 'jw01207002001_02101_00002_mirimage.fits', 53.11)
+    exposure('f2100w', 'jw01207002001_02103_00001_mirimage.fits', 53.10)
+    monkeypatch.setattr(cli, '_setup', lambda config, field: (None, f))
+
+    res = CliRunner().invoke(cli.main, ['expmap', '--field', 'goodss'])
+    assert res.exit_code == 0, res.output
+    products = tmp_path / 'products' / 'miri' / 'goodss'
+    data = fits.getdata(products / 'f770w' / 'expmap_goodss_f770w.fits')
+    assert data.max() == 200.0                      # the two dithers overlap
+    assert (products / 'f770w' / 'expmap_goodss_f770w.png').exists()
+    assert (products / 'f2100w' / 'expmap_goodss_f2100w.fits').exists()
+    assert (products / 'goodss_layout.png').exists()
+    layout = json.loads((products / 'goodss_layout.json').read_text())
+    assert layout['field'] == 'goodss' and layout['coverage_area_arcmin2'] > 0
+
+
+def test_expmap_footprint_is_the_science_pixels_not_the_array():
+    """The MIRI exposure-map footprint leaves out what S_REGION and the
+    region rectangles take in: the coronagraph fields, non-science pixels
+    inside the imager and Lyot fields, and the edge margin."""
+    from astropy.wcs import WCS
+    from campfire_pipeline.miri import footprint
+
+    dq = np.zeros(constants.FULL_SHAPE, np.uint32)
+    dq[850:900, 100:160] = footprint.NON_SCIENCE        # the Lyot spot
+    dq[400:500, 600:700] = 1                            # DO_NOT_USE alone: kept
+    mask = footprint.science_mask(dq, 'FULL', rows=16, columns=0)
+    assert not mask[500, 330] and not mask[300, 100]    # between / below the fields
+    assert not mask[875, 130]                           # non-science in the Lyot
+    assert mask[450, 650] and mask[800, 50]
+    assert not mask[10, 600] and mask[30, 600]          # the edge margin
+    assert footprint.edge_margin('rows=16, columns=2') == (16, 2)
+    assert footprint.edge_margin(None) == (0, 0)
+
+    # an exposure at 0.11"/pixel on a 0.5" map, the same orientation
+    det = WCS(naxis=2)
+    det.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    det.wcs.crval = [53.1, -27.8]
+    det.wcs.crpix = [516.5, 512.5]
+    det.wcs.cdelt = [-0.11 / 3600, 0.11 / 3600]
+    grid = WCS(naxis=2)
+    grid.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    grid.wcs.crval = [53.1, -27.8]
+    grid.wcs.crpix = [150.5, 150.5]
+    grid.wcs.cdelt = [-0.5 / 3600, 0.5 / 3600]
+    cov = footprint.coverage(
+        mask, lambda ra, dec: det.all_world2pix(ra, dec, 0),
+        lambda x, y: det.all_pix2world(x, y, 0), grid, (300, 300))
+    assert set(np.unique(cov)) == {0.0, 1.0}
+    assert cov.sum() * 0.25 == pytest.approx(mask.sum() * 0.11 ** 2, rel=0.01)
+
+    def cell(row, col):
+        ra, dec = det.all_pix2world(col, row, 0)
+        x, y = grid.all_world2pix(ra, dec, 0)
+        return cov[int(np.rint(y)), int(np.rint(x))]
+    assert cell(450, 650) == 1 and cell(800, 50) == 1
+    assert cell(875, 130) == 0 and cell(300, 100) == 0
+

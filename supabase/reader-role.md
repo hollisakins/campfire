@@ -77,7 +77,8 @@ Live catalog, the rows a signed-out reader of the portal sees:
 |---|---|
 | `programs` | public programs |
 | `observations` | observations of public programs |
-| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `search_text`) count public published members only |
+| `pointings` | the NIRSpec MSA pointings of each visible observation (one row per observation and `pointing_id`: where the instrument pointed, what was taken, the outline of the four MSA quadrants) |
+| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `search_text`) count public published members only; `redshift_auto_spectrum_id` (the `spectra.id` that `redshift_auto` is taken from) is empty when that spectrum is not public and published |
 | `targets` | public, with a published spectrum (one row per MSA target per observation) |
 | `spectra` | public and published (one row per reduced spectrum; `fits_path` is the storage key) |
 | `line_fits` | the fit run of each visible spectrum (provenance: `z_used`, `stale_redshift`, versions) |
@@ -87,25 +88,37 @@ Live catalog, the rows a signed-out reader of the portal sees:
 | `mosaics` | published mosaics of every imaging instrument (`instrument`; one row per instrument, field, tile, filter, pixel scale, extension and epoch; `file_path` is the storage key). Named `nircam_images` until December 2026 |
 | `fields` | fields with a published mosaic |
 
-Published data releases, frozen as they were at the freeze: `dr_releases`
-(`tag`, `state`, `doi`, `frozen_at`, `counts`) and the twins `dr_objects`,
-`dr_targets`, `dr_spectra`, `dr_line_fits`, `dr_lines`, `dr_catalog_matches`,
-`dr_photometry`, `dr_mosaics` (`dr_nircam_images` until December 2026),
-`dr_fields`, `dr_manifest`, each keyed by
-`tag`, each with the live table's columns. A release's public rows are the ones
-public at the freeze (the frozen `is_public` column), so a release reads the
-same way forever; `dr_manifest` (the release's file list: storage key, hashes,
-archive key) follows the same rule through the frozen spectrum, plus the
-field products. The portal's per-release filter options are not exposed.
+`objects` resolves to a view in the `reader` schema (the role's `search_path`
+is `reader, public`): the same rows and columns as the table, with the member
+aggregates computed over the public published members, since the table's
+stored aggregates count every member, private programs included. The table
+itself is granted without those columns, so `SELECT * FROM public.objects` is
+refused while `SELECT * FROM objects` works; `public.objects.id` and the other
+plain columns remain readable for joins.
 
-`objects` and `dr_objects` resolve to views in the `reader` schema (the role's
-`search_path` is `reader, public`): the same rows and columns as the tables,
-with the member aggregates computed over the public published members, since
-the tables' stored aggregates count every member, private programs included.
-The tables themselves are granted without those columns, so
-`SELECT * FROM public.objects` is refused while `SELECT * FROM objects` works;
-`public.objects.id` and the other plain columns remain readable for joins.
-On `dr_objects` the same applies to `evidence_programs` and `z_source_spectrum_id`.
+## Data releases
+
+`releases` lists the published releases: `tag`, `collection` (`spectroscopy`
+or `imaging`), `field`, `version`, `state`, `doi` (this version's; `concept_doi`
+is the DOI of every version of its collection, and `doi_rehearsal` marks a test
+DOI that does not resolve), and for a spectroscopy release `data_model` and
+`schema_name`.
+
+A spectroscopy release has a schema of its own, named in `schema_name`
+(`rel_nirspec_v1_0` for `nirspec-v1.0`). It holds the release's tables exactly
+as published in its files: `objects`, `spectra`, `line_fits`, `lines`,
+`photometry` and `files`, with the columns, units and descriptions of the
+release's data model (`\d+ rel_nirspec_v1_0.objects` shows them). The tables
+are read-only, the same for every reader, and never change: a query against a
+release schema returns the same rows for as long as the release exists. The
+schema can be read while the release is published or retired; a release that
+is withdrawn, or not yet published, has none this login can open.
+
+An imaging release has no schema. Its mosaics are in `dr_mosaics` (one row per
+instrument, tile, filter, pixel scale, extension and epoch), its
+field in `dr_fields` and its files in `dr_manifest`, each keyed by `tag`.
+`dr_releases` and `dr_docs` hold a release's page text and documentation;
+`dr_errata` its dated errata.
 
 Nothing else: no functions, no user tables, no storage registry, no
 unpublished or private row under any query (`supabase/tests/check_reader_role.sql`
@@ -126,9 +139,10 @@ the JWT is.
   moved since; join it when you care.
 - `photometry.mag` is AB (`23.9 - 2.5 log10(flux[µJy])`), NULL for a
   non-positive flux.
+- `last_inspected_by` is the inspector's name.
 - Bookkeeping columns (`version`, `staleness_reason`, `search_text`,
-  `reviewed_spectrum_ids`, `last_inspected_by`) are internal and may change
-  meaning between releases.
+  `reviewed_spectrum_ids`) are internal and may change meaning between
+  releases.
 
 ## The example query
 
@@ -145,13 +159,14 @@ WHERE o.redshift >= 4.9
 ORDER BY o.redshift DESC;
 ```
 
-The same against a release:
+The same against a release, in the release's own columns:
 
 ```sql
-SELECT o.object_id, o.redshift
-FROM dr_objects o
-WHERE o.tag = 'DR2026.1' AND o.redshift >= 4.9
-  AND EXISTS (SELECT 1 FROM dr_lines l WHERE l.tag = o.tag AND l.object_id = o.id AND l.line = 'CIII1908' AND l.snr >= 5);
+SELECT o.object_name, o.redshift
+FROM rel_nirspec_v1_0.objects o
+WHERE o.redshift >= 4.9
+  AND EXISTS (SELECT 1 FROM rel_nirspec_v1_0.lines l
+              WHERE l.object_id = o.object_id AND l.line = 'CIII1908' AND l.snr >= 5);
 ```
 
 The portal's Advanced Filters modal copies a query as the same JSON tree the

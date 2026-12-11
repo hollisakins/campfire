@@ -4,6 +4,7 @@ import { parseFiltersFromURL, parseSortingFromURL } from '@/lib/utils/url-params
 import { normalizeFilters } from '@/lib/catalog-query/legacy';
 import { resolveSelection } from '@/lib/server/catalog-query';
 import { sortParams } from '@/lib/catalog-query/selection';
+import type { Database } from '@/lib/supabase/database.types';
 
 export interface AdjacentObjectsResponse {
   prev: string | null;
@@ -55,7 +56,7 @@ export async function GET(request: NextRequest) {
       p_sort_column: sortColumn,
       p_sort_direction: sortDirection,
       p_object_ids: selection.ids,
-    });
+    } as Database['public']['Functions']['get_adjacent_objects']['Args']);
     if (error) {
       console.error('adjacent objects error:', error);
       return Response.json({ error: error.message }, { status: 500 });

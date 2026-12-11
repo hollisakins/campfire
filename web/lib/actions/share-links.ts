@@ -1,7 +1,6 @@
 'use server';
 
 import { createHash, randomBytes } from 'crypto';
-import { assertLiveRequest } from '@/lib/dr/server';
 import { invalidateAccessContext } from '@/lib/auth/access-context';
 import { requireAdmin as requireAdminIdentity } from '@/lib/auth/identity';
 import { createServiceClient } from '@/lib/supabase/server';
@@ -73,8 +72,7 @@ export interface ShareLinksResult {
 // `authenticated`, but a `select('*')` would turn that into a hard error rather
 // than a silent omission, so name the columns.
 const LINK_COLUMNS =
-  'token, label, observation, field, include_drafts, allow_download, ' +
-  'created_at, expires_at, revoked_at, last_seen_at, view_count';
+  'token, label, observation, field, include_drafts, allow_download, created_at, expires_at, revoked_at, last_seen_at, view_count';
 
 export async function getShareLinks(): Promise<ShareLinksResult> {
   try {
@@ -117,7 +115,6 @@ export interface MintShareLinkResult {
  */
 export async function mintShareLink(params: MintShareLinkParams): Promise<MintShareLinkResult> {
   try {
-    await assertLiveRequest();
     const { userId } = await requireAdmin();
 
     const observation = params.observation?.trim() || null;
@@ -208,7 +205,6 @@ export async function mintShareLink(params: MintShareLinkParams): Promise<MintSh
  */
 export async function revokeShareLink(token: string): Promise<{ error?: string }> {
   try {
-    await assertLiveRequest();
     await requireAdmin();
     const service = createServiceClient();
 

@@ -169,7 +169,7 @@ export async function getMapLayers(
     return { layers: [], error: error.message, isAuthenticated: true };
   }
 
-  return { layers: data || [], isAuthenticated: true };
+  return { layers: (data || []) as unknown as MapLayer[], isAuthenticated: true };
 }
 
 /**
@@ -202,14 +202,14 @@ export async function getFieldMarkers(
 ): Promise<MapMarkersResult> {
   const supabase = await createClient();
 
-  const { data, error } = await paginateQuery<MapMarker>(
+  const { data, error } = await paginateQuery(
     () => supabase
       .from('targets')
       .select('target_id, ra, dec, redshift, redshift_quality, field, program_slug, observation')
       .eq('field', field)
       .order('target_id'),
     1000,
-  );
+  ) as { data: MapMarker[]; error: Error | null };
 
   if (error) {
     return { markers: data, error: error.message };

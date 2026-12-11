@@ -54,7 +54,7 @@ from campfire.modality import IMAGING
 from campfire.deploy.supabase import (
     ScopeLease, deploy_event_metadata,
     get_supabase_client, get_user_id_from_token, insert_deployment, log_deploy_event,
-    mark_deployment_completed,
+    mark_deployment_completed, normalize_changelog,
 )
 
 # The OSN data backend NIRCam canonical intermediates are homed on (epic #210/#216,
@@ -190,8 +190,7 @@ IMAGING_PROFILES = {
         instrument='nircam', label='NIRCam', exposure_glob='jw*.fits',
         cfp_to_stage=tuple(_CFP_TO_STAGE), first_stage='detector1',
         combine_stamps=('CFP_BPIX', 'CFP_OUT')),
-    # MIRI aligns to the field's NIRCam catalogs, and makes no exposure maps or
-    # layout plot (its vocabulary has no `expmaps`).
+    # MIRI aligns to the field's NIRCam catalogs.
     'miri': ImagingProfile(
         instrument='miri', label='MIRI', exposure_glob='jw*_mirimage.fits',
         cfp_to_stage=tuple(_MIRI_CFP_TO_STAGE), first_stage='detector1',
@@ -780,7 +779,8 @@ def _read_field_provenance(dirs, field, filters, *, prefer_mosaic=True, profile=
 
 def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
                   products=None, tiles=None, steal_lease=False, auto_approve=False,
-                  explicit_products=False, instrument='nircam'):
+                  explicit_products=False, changelog=None, no_changelog=False,
+                  changelog_if_changed=False, instrument='nircam'):
     """Deploy one imaging instrument's products of a field: plan, confirm,
     execute (epic #261, N1/N2). The name is historical: *instrument* picks the
     :class:`ImagingProfile`, NIRCam by default.
@@ -837,10 +837,24 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
         nothing on disk is then an error, as for push and pull.
     auto_approve : bool
         Skip the confirmation prompt.
+    changelog : str, optional
+        What changed in this deploy, recorded on the deployment (one
+        instrument's) and shown on the field page until the field's next
+        release. Without it (and without ``no_changelog``) a deploy on a
+        terminal whose plan changes mosaic files asks for one after the
+        confirmation; Enter skips. Never asked under ``auto_approve`` (a note
+        says how to record one).
+    no_changelog : bool
+        Never ask for a changelog.
+    changelog_if_changed : bool
+        Record *changelog* only when this instrument's plan sends a file. Set
+        when one ``--changelog`` covers a field deploy of several instruments,
+        so the text is not put on an instrument the run did not change.
     instrument : str
         The imaging instrument (a key of :data:`IMAGING_PROFILES`). One deploy
         is one instrument's products of the field.
     """
+    changelog = normalize_changelog(changelog)
     plan = _build_nircam_plan(field, filters, draft=draft, products=products, tiles=tiles,
                               explicit_products=explicit_products, instrument=instrument)
     if plan is None:
@@ -862,7 +876,18 @@ def deploy_nircam(field, config, filters=None, dry_run=False, draft=False,
         if resp.strip().lower() != 'y':
             print("Aborted.")
             return
-    _execute_nircam_plan(plan, client, store, config, steal_lease=steal_lease)
+    # The plan is what knows whether mosaics change, which is when a changelog
+    # is worth asking for; asked once the deploy is confirmed.
+    if changelog is None and not no_changelog and plan.push is not None:
+        n_changing = sum(1 for t in plan.push.to_upload if t.r2_key in plan.mosaic_keys)
+        changelog = _ask_changelog(field, n_changing,
+                                   interactive=False if auto_approve else None,
+                                   instrument=imaging_profile(instrument).label)
+    elif (changelog is not None and changelog_if_changed and plan.push is not None
+          and not plan.push.to_upload and not plan.manifests_to_send):
+        changelog = None
+    _execute_nircam_plan(plan, client, store, config, steal_lease=steal_lease,
+                         changelog=changelog)
 
 
 def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
@@ -972,6 +997,13 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
     # <instrument>_mosaic_thumbnail storage_objects row (key-derived product_type)
     # but NO mosaics row; the web shows them on the sci extension row.
     mosaic_thumb_tasks = discover_mosaic_thumbnail_tasks(mosaics, field)
+    # The alignment catalog copies the manifests name ride the same plan (their
+    # bytes are stable, so the whole-file hash decides like any other file).
+    catalog_tasks = discover_align_catalog_tasks(dirs, mosaics, field, profile)
+    # Manifests are planned apart: one is sent only when the cloud's mosaic
+    # moved past it (see _manifests_to_send), since its timestamp makes its
+    # hash change on every rebuild.
+    manifest_pairs = discover_mosaic_manifest_tasks(mosaics, field, profile)
 
     # Batch-level provenance (audit B2). Without mosaics in the selection they
     # are not part of this deployment, so a stale on-disk i2d must not supply
@@ -998,7 +1030,9 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
             FileGroup('Layout plots', layout_tasks),
             FileGroup('Mosaics (FITS)', mosaic_tasks),
             FileGroup('Mosaic thumbnails (PNG)', mosaic_thumb_tasks),
+            FileGroup('Alignment catalogs', catalog_tasks),
         ],
+        manifest_pairs=manifest_pairs,
         records=records,
         mosaics=mosaics,
         cfpipe_version=cfpipe_version,
@@ -1008,6 +1042,8 @@ def _build_nircam_plan(field, filters, *, draft, products=None, tiles=None,
         draft=draft,
         products=products,
         tiles=list(tiles) if tiles else [],
+        whole_field=('mosaics' in want and not tiles
+                     and set(filters) == set(available)),
         warnings=warnings,
         fits_keys={t.r2_key for t in fits_tasks},
     )
@@ -1019,14 +1055,23 @@ def _check_nircam_plan_remote(client, plan, store, *, progress=True):
     dry run writes nothing to the server)."""
     from campfire.deploy.push import plan_remote_push
     plan.existing_exposures = len(_existing_exposure_keys(client, plan.records))
-    plan.push, _ = plan_remote_push(client, store, plan.upload_tasks,
-                                    backend=_CANONICAL_BACKEND, progress=progress)
+    plan.push, server_rows = plan_remote_push(client, store, plan.upload_tasks,
+                                              backend=_CANONICAL_BACKEND, progress=progress)
+    if plan.manifest_pairs:
+        manifest_push, manifest_rows = plan_remote_push(
+            client, store, [t for t, _ in plan.manifest_pairs],
+            backend=_CANONICAL_BACKEND, progress=False)
+        plan.manifests_to_send = len(_manifests_to_send(
+            plan.manifest_pairs, {t.r2_key for t in manifest_push.to_upload}, manifest_rows,
+            server_rows, {t.r2_key for t in plan.push.to_upload} & plan.mosaic_keys))
 
 
-def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
-    """Carry out a confirmed field plan: deployment, one upload, catalog, summary."""
+def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False, changelog=None):
+    """Carry out a confirmed field plan: deployment, one upload, catalog, summary.
+    *changelog* is recorded on the deployment row."""
     from campfire.deploy.push import plan_remote_push, registration_flusher
-    from campfire.deploy.registry import set_active_deployment
+    from campfire.deploy.registry import (
+        cloud_mosaic_keys, set_active_deployment, supersede_unused_align_catalogs)
 
     field, draft, instrument = plan.field, plan.draft, plan.instrument
     user_id = get_user_id_from_token(config)
@@ -1046,9 +1091,9 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     # prompt): cheap, since files the first pass confirmed take the stat fast
     # path. This pass writes the legacy exposure wcs_hash backfill a dry run
     # must not.
-    push_plan, _ = plan_remote_push(client, store, plan.upload_tasks,
-                                    backend=_CANONICAL_BACKEND, progress=False,
-                                    apply_backfill=True)
+    push_plan, server_rows = plan_remote_push(client, store, plan.upload_tasks,
+                                              backend=_CANONICAL_BACKEND, progress=False,
+                                              apply_backfill=True)
     if plan.push is not None and (
             len(push_plan.to_upload), len(push_plan.unchanged)) != (
             len(plan.push.to_upload), len(plan.push.unchanged)):
@@ -1063,7 +1108,7 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
         client, field=field, instrument=instrument, deployed_by=user_id,
         status='draft' if draft else 'published', n_targets=len(plan.records),
         cfpipe_version=plan.cfpipe_version, jwst_version=plan.jwst_version,
-        crds_context=plan.crds_context)
+        crds_context=plan.crds_context, changelog=changelog)
     status_word = 'draft, admin-only' if draft else 'published, public'
     print(f"Deployment #{deployment_id} opened ({status_word})")
 
@@ -1109,6 +1154,37 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
                 print(f"    ... and {len(failures) - 10} more")
     else:
         print("\nNothing to upload: the cloud already holds every file")
+
+    # ---- Mosaic manifests ----------------------------------------------------
+    # After their mosaics, under the same deployment, and decided on what
+    # actually landed: a mosaic whose upload failed keeps its previous manifest.
+    planned_mosaics = {t.r2_key for t in push_plan.to_upload} & mosaic_keys
+    failed_mosaics = planned_mosaics - uploaded
+    manifests_uploaded: set[str] = set()
+    manifests_to_send: list = []
+    manifest_rows: dict = {}
+    if plan.manifest_pairs:
+        manifest_plan, manifest_rows = plan_remote_push(
+            client, store, [t for t, _ in plan.manifest_pairs],
+            backend=_CANONICAL_BACKEND, progress=False)
+        manifests_to_send = _manifests_to_send(
+            plan.manifest_pairs, {t.r2_key for t in manifest_plan.to_upload}, manifest_rows,
+            server_rows, planned_mosaics & uploaded, failed_mosaics)
+        if manifests_to_send:
+            manifest_flusher = registration_flusher(
+                client, store, manifest_plan, backend=_CANONICAL_BACKEND,
+                deployment_id=deployment_id, uploaded_by=user_id,
+                max_workers=upload_workers, heartbeat=lease.heartbeat)
+            _ok, m_failed, m_failures = upload_files_parallel(
+                config, manifests_to_send, desc='OSN manifest upload',
+                max_workers=upload_workers, succeeded_out=manifests_uploaded,
+                backend=_CANONICAL_BACKEND, on_success=manifest_flusher.add)
+            manifest_flusher.flush()
+            n_failed += m_failed
+            print(f"  {len(manifests_uploaded):,} mosaic manifest(s) uploaded"
+                  + (f", {m_failed} failed" if m_failed else ''))
+            for msg in m_failures[:10]:
+                print(f"    - {msg}")
 
     # ---- Catalog ------------------------------------------------------------
     print("\nWriting catalog...")
@@ -1170,8 +1246,38 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     # consistently. NOT on a --draft re-deploy: draft is staging, so
     # already-published unchanged objects stay on their published deployment
     # (only the new/changed ones stage as draft), else the live field goes dark.
-    if deployment_id and not draft and unchanged_keys:
-        set_active_deployment(client, sorted(unchanged_keys - uploaded), deployment_id)
+    if deployment_id and not draft:
+        # A manifest that was not sent (unchanged, or held back) follows its
+        # mosaic to the new deployment, so it stays visible and is frozen with
+        # it. Not past a mosaic whose upload failed: that one stays where it is.
+        # Nor one whose own upload failed: the cloud copy describes the mosaic
+        # this deploy replaced, so it stays behind until a re-run sends it.
+        kept_manifests = {t.r2_key for t, keys in plan.manifest_pairs
+                          if t.r2_key in manifest_rows and not (keys & failed_mosaics)
+                          } - {t.r2_key for t in manifests_to_send}
+        repoint = sorted((unchanged_keys - uploaded) | kept_manifests)
+        if repoint:
+            set_active_deployment(client, repoint, deployment_id)
+
+        # Alignment catalog copies no manifest of the field names any more (the
+        # field was re-aligned to another catalog) leave the live registry, so
+        # a later release does not list a catalog none of its mosaics used.
+        # Only when this deploy carried every mosaic and all of it landed:
+        # otherwise a mosaic it did not send may still name the old copy.
+        catalog_keys = {t.r2_key for g in plan.file_groups
+                        if g.label == 'Alignment catalogs' for t in g.tasks}
+        # "Every mosaic" is the field's in the cloud, not this machine's: a
+        # checkout holding some of the filters, tiles or epochs must not
+        # retire the catalog the other mosaics name.
+        local_mosaics = {m['storage_key'] for m in plan.mosaics}
+        if (plan.whole_field and catalog_keys and not n_failed
+                and cloud_mosaic_keys(client, field, instrument) <= local_mosaics):
+            n_dropped = supersede_unused_align_catalogs(
+                client, field, catalog_keys,
+                product_type=imaging_profile(instrument).kind('align_catalog'))
+            if n_dropped:
+                print(f"  {n_dropped:,} alignment catalog cop{'y' if n_dropped == 1 else 'ies'} "
+                      f"no longer used by any mosaic: marked superseded")
 
     # Field registry: the fields.toml config + this instrument's deploy-computed
     # survey area (issue #303), recorded per instrument so no instrument's deploy
@@ -1236,6 +1342,34 @@ def _execute_nircam_plan(plan, client, store, config, *, steal_lease=False):
     if plan.mosaics:
         catalog.append(f"{n_img:,} mosaic index rows")
     print(f"  catalog:  {', '.join(catalog)}")
+
+
+def _ask_changelog(field, n_changing, *, ask=input, interactive=None, instrument=None):
+    """Ask what changed when a deploy is about to change mosaics. The entry is
+    one instrument's (*instrument*, its display name, says which).
+
+    Returns the entry, or None: nothing changes, the terminal is not
+    interactive (a note says how to record one), or the answer is empty.
+    """
+    if n_changing == 0:
+        return None
+    if interactive is None:
+        interactive = sys.stdin.isatty()
+    which = f"{instrument} " if instrument else ''
+    if not interactive:
+        print(f"  No changelog for {n_changing} changed {which}mosaic file(s): pass "
+              f"--changelog \"...\" to record what changed, or --no-changelog.")
+        return None
+    print(f"  {n_changing} {which}mosaic file(s) of {field} change in this deploy.")
+    while True:
+        try:
+            answer = ask("  What changed? (shown on the field page; Enter to skip): ")
+        except EOFError:
+            return None
+        try:
+            return normalize_changelog(answer)
+        except ValueError as e:
+            print(f"  {e}")
 
 
 def _existing_exposure_keys(client, records, batch_size=500, instrument=None):
@@ -1456,8 +1590,8 @@ def discover_mosaics(dirs, field, filters, profile=None):
                     'extension': ext, 'storage_key': key,
                     'content_type': (_GZIP_CONTENT_TYPE if is_compressed_key(key)
                                      else _FITS_CONTENT_TYPE),
-                    'mosaic_name': base, 'alias_of': alias_of,
-                    'instrument': instrument,
+                    'mosaic_name': base, 'manifest_path': manifest_path,
+                    'alias_of': alias_of, 'instrument': instrument,
                 })
     return out
 
@@ -1525,6 +1659,124 @@ _MOSAIC_PNG_RENDITIONS = (
     ('_thumb.png', 'mosaic_thumbnail'),
     ('_quicklook.png', 'mosaic_quicklook'),
 )
+
+
+_JSON_CONTENT_TYPE = 'application/json'
+
+
+def discover_mosaic_manifest_tasks(mosaics, field, profile=None):
+    """One ``(task, mosaic_keys)`` pair per mosaic base: the upload task of its
+    ``<base>_manifest.json`` (layout kind ``<instrument>_mosaic_manifest``) and
+    the storage keys of that mosaic's files being deployed.
+
+    The manifest says what the mosaic was built from (inputs, resolved config,
+    software, alignment). It carries a timestamp, so its bytes change on every
+    rebuild even when the mosaic's do not: the caller uploads it only together
+    with its mosaic (see :func:`_manifests_to_send`), never on its own hash.
+
+    An epoch alias has a manifest of its own, under the epoch's name, and no
+    stored files of its own: its keys are the full-field mosaic's it links to,
+    so its manifest travels when that mosaic does.
+    """
+    profile = profile or imaging_profile(None)
+    by_base = {}
+    for m in mosaics:
+        path = m.get('manifest_path')
+        if path is None or not path.exists():
+            continue
+        filt = m['path'].parent.name
+        entry = by_base.setdefault((filt, m['mosaic_name']), {'path': path, 'keys': set()})
+        entry['keys'].add(m['storage_key'])
+    pairs = []
+    for (filt, _base), entry in sorted(by_base.items()):
+        key = storage_key(profile.kind('mosaic_manifest'), Scope(field=field, filt=filt),
+                          entry['path'].name, scheme=KeyScheme.CANONICAL)
+        pairs.append((UploadTask(local_path=entry['path'], r2_key=key,
+                                 content_type=_JSON_CONTENT_TYPE), entry['keys']))
+    return pairs
+
+
+def _registered_at(row):
+    """When a registry row's bytes were last registered (``updated_at`` is
+    written with them and not moved by a re-point), or None."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str((row or {})['updated_at']).replace('Z', '+00:00'))
+    except (KeyError, ValueError):
+        return None
+
+
+def _manifests_to_send(pairs, changed_manifest_keys, manifest_rows, mosaic_rows,
+                       uploaded_mosaic_keys, failed_mosaic_keys=frozenset()):
+    """Which manifests to upload, of those whose bytes differ from the cloud
+    copy. A manifest carries a timestamp, so one that only differs by a rebuild
+    stays as it is in the cloud, describing the mosaic that is there. It is
+    sent when the cloud's mosaic is no longer the one its cloud manifest
+    describes:
+
+    - it was never uploaded (a mosaic deployed before manifests were);
+    - a file of its mosaic is uploaded in this deploy;
+    - a file of its mosaic was registered after it. That is a mosaic uploaded
+      by ``campfire push im`` before this deploy, or an earlier deploy whose
+      manifest upload failed after its mosaic's succeeded.
+
+    Never while a file of its mosaic failed to upload in this deploy
+    (*failed_mosaic_keys*): the cloud still holds the previous mosaic, and
+    the manifest must not get ahead of it.
+    """
+    send = []
+    for task, mosaic_keys in pairs:
+        if task.r2_key not in changed_manifest_keys or (mosaic_keys & failed_mosaic_keys):
+            continue
+        row = manifest_rows.get(task.r2_key)
+        if row is None or (mosaic_keys & uploaded_mosaic_keys):
+            send.append(task)
+            continue
+        at = _registered_at(row)
+        newer = [_registered_at(mosaic_rows.get(k)) for k in mosaic_keys]
+        if at is not None and any(t is not None and t > at for t in newer):
+            send.append(task)
+    return send
+
+
+def discover_align_catalog_tasks(dirs, mosaics, field, profile=None):
+    """Upload tasks for the alignment catalog copies the deployed mosaics name
+    (layout kind ``<instrument>_align_catalog``: each instrument's products
+    root holds the copies its own mosaics used).
+
+    The pipeline copies the astrometric reference catalog it used into the
+    field's products root (``astrom_cat_<name>``) and records the copy in each
+    mosaic manifest (``alignment.catalogs[].copy``). Only copies a deployed
+    mosaic's manifest names are sent, so a leftover from an earlier reduction
+    does not ride into the cloud. Manifests that predate the copy name none.
+    """
+    import json
+    from campfire_layout import ALIGN_CATALOG_PREFIX
+    profile = profile or imaging_profile(None)
+    names = set()
+    for path in {m['manifest_path'] for m in mosaics if m.get('manifest_path') is not None}:
+        try:
+            alignment = json.loads(path.read_text()).get('alignment') or {}
+        except Exception:
+            continue
+        for cat in alignment.get('catalogs') or []:
+            copy = (cat or {}).get('copy')
+            if isinstance(copy, str) and copy.startswith(ALIGN_CATALOG_PREFIX) and '/' not in copy:
+                names.add(copy)
+    tasks = []
+    for name in sorted(names):
+        path = dirs['products'] / name
+        if not path.exists():
+            print(f"  Warning: alignment catalog copy {name} is named by a manifest "
+                  f"but is not in {dirs['products']}")
+            continue
+        tasks.append(UploadTask(
+            local_path=path,
+            r2_key=storage_key(profile.kind('align_catalog'), Scope(field=field), name,
+                               scheme=KeyScheme.CANONICAL),
+            content_type=(_FITS_CONTENT_TYPE if name.endswith('.fits')
+                          else 'application/octet-stream')))
+    return tasks
 
 
 def discover_mosaic_thumbnail_tasks(mosaics, field):

@@ -157,6 +157,20 @@ def read_release_json(root: Path) -> Optional[dict]:
 # fetching the files
 # ---------------------------------------------------------------------------
 
+PUBLIC_SCOPE = 'public'
+
+
+def _prefer_public(files: list[dict]) -> list[dict]:
+    """The files to fetch: a table's ``public`` file (the programs public at
+    the freeze, built once) instead of those programs' own files. The server
+    flags each program file the public one covers (``covered_by_public``);
+    those are dropped for a table whose public file is listed, so a reader of
+    public data fetches one file per table and merges nothing. Files of
+    proprietary programs, never covered, are kept and merged in as before."""
+    has_public = {f.get('stream') for f in files if f.get('scope') == PUBLIC_SCOPE}
+    return [f for f in files if not (f.get('covered_by_public') and f.get('stream') in has_public)]
+
+
 def _file_entry(root: Path, f: dict) -> dict:
     stream, scope = f.get('stream'), f.get('scope')
     if stream not in STREAMS:
@@ -421,7 +435,7 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
     if fmt not in FORMAT_VERSIONS:
         raise DRLoadError(f"release {tag} is export format version {fmt!r}; this client reads "
                           f"{', '.join(str(v) for v in FORMAT_VERSIONS)} (update campfire)")
-    entries = [_file_entry(root, f) for f in info.get('files') or []]
+    entries = [_file_entry(root, f) for f in _prefer_public(info.get('files') or [])]
     if not entries:
         raise DRLoadError(f"release {tag} has no export file you may read"
                           + ('' if info.get('complete', True) else ' (its export is not complete yet)'))
@@ -473,8 +487,9 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
         store.close()
         report.counts = dict((read_release_json(root) or {}).get('counts_loaded') or {})
 
-    meta = {k: info.get(k) for k in ('tag', 'state', 'format_version', 'components', 'counts', 'frozen_at',
-                                     'published_at', 'doi', 'notes', 'known_issues', 'complete', 'programs')}
+    meta = {k: info.get(k) for k in ('tag', 'scope', 'field', 'version_label', 'state', 'format_version',
+                                     'components', 'counts', 'frozen_at', 'published_at', 'doi', 'notes',
+                                     'known_issues', 'complete', 'programs')}
     meta['loaded_at'] = datetime.now(timezone.utc).isoformat()
     meta['schema_version'] = SCHEMA_VERSION
     meta['counts_loaded'] = report.counts

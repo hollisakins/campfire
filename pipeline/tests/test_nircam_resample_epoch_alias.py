@@ -49,6 +49,7 @@ def setup(tmp_path, monkeypatch):
 
     field = types.SimpleNamespace(
         name='rxcj2211', tiles={'main': None},
+        tile_pixel_scale=lambda tile: None,
         filter_dir=lambda f, work=False: str(tmp_path),
         get_tile_corners=lambda t: [(0, 0), (0, 1), (1, 1), (1, 0)],
         get_tile_wcs=lambda t, pixel_scale: (None, None, None, 0),
@@ -101,3 +102,38 @@ def test_partial_epoch_clears_links_then_drizzles(setup):
         run()
     assert not (d / f'{ALIAS}_manifest.json').exists()
     assert (d / f'{FULL}_i2d.fits').read_bytes() == b'full'
+
+
+def test_a_schema2_alias_manifest_names_its_own_files_and_epoch(setup):
+    """Under manifest schema 2 the alias keeps the full mosaic's inputs and
+    identity (they are one mosaic), and lists the epoch's own files (the
+    links) with the epoch's definition."""
+    d, _, run = setup
+    full = json.loads((d / f'{FULL}_manifest.json').read_text())
+    full.update({
+        'schema': 2, 'instrument': 'nircam', 'identity': 'sha256:abc',
+        'tile_def': {'pixel_scale': '30mas'},
+        'outputs': [{'filename': f'{FULL}_i2d.fits', 'size': 4},
+                    {'filename': f'{FULL}_sci.fits', 'size': 4},
+                    {'filename': f'{FULL}_err.fits', 'size': 9}],   # not on disk
+    })
+    (d / f'{FULL}_manifest.json').write_text(json.dumps(full))
+    resample_mod.resample_step(
+        'f444w', ['/w/a_cal.fits', '/w/b_cal.fits'],
+        types.SimpleNamespace(
+            name='rxcj2211', tiles={'main': None},
+            tile_pixel_scale=lambda tile: None,
+            epochs={'ep01': {'files': ['jw01*']}},
+            filter_dir=lambda f, work=False: str(d),
+            get_tile_corners=lambda t: [(0, 0), (0, 1), (1, 1), (1, 0)],
+            get_tile_wcs=lambda t, pixel_scale: (None, None, None, 0)),
+        {'pixel_scale': '30mas'}, 'v1', epoch='ep01')
+    m = json.loads((d / f'{ALIAS}_manifest.json').read_text())
+    assert (m['schema'], m['alias_of'], m['epoch']) == (2, FULL, 'ep01')
+    assert m['identity'] == 'sha256:abc' and m['inputs'] == full['inputs']
+    assert m['outputs'] == [{'filename': f'{ALIAS}_i2d.fits', 'size': 4},
+                            {'filename': f'{ALIAS}_sci.fits', 'size': 4}]
+    assert m['tile_def'] == {'pixel_scale': '30mas',
+                             'epoch': {'files': ['jw01*']}}
+    # the full mosaic's own manifest is untouched
+    assert json.loads((d / f'{FULL}_manifest.json').read_text()) == full

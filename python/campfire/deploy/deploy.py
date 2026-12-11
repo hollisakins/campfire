@@ -427,6 +427,7 @@ def _build_nirspec_plan(
     source_ids: list[int] | None,
     draft: bool,
     defer_rebuild: bool,
+    build_sidecars: bool = True,
 ) -> NirspecDeployPlan:
     """The local half of an observation's deploy plan.
 
@@ -434,6 +435,12 @@ def _build_nirspec_plan(
     spectrum JSON pair, the zfit and line-fit JSON) into *temp_dir*, embeds
     the SVG thumbnails in the spectra records, and loads the pointings and
     shutters. Touches no network: the remote half is :func:`_check_plan_remote`.
+
+    With ``build_sidecars=False`` (a dry run) the spectrum JSON pair, the zfit
+    JSON and the thumbnails are not generated: reading every final is most of
+    a dry run's time, and the files would be deleted unused. Their groups carry
+    a count of the files the deploy will build (``FileGroup.pending``) and stay
+    out of the registry check; the finals they derive from are still checked.
     """
     field = get_field(summary)
     program_slug = get_program_slug(summary)
@@ -454,14 +461,18 @@ def _build_nirspec_plan(
     finals: list[UploadTask] = []
     sidecars: list[UploadTask] = []
     thumb_map: dict[str, dict] = {}
-    for spec_path in tqdm(spec_paths, desc="Generating spectrum JSON", unit="file"):
+    for spec_path in (tqdm(spec_paths, desc="Generating spectrum JSON", unit="file")
+                      if build_sidecars else spec_paths):
         if supabase_only:
-            try:
-                thumb_map[spec_path.name] = generate_thumbnails_from_fits(spec_path)
-            except Exception as e:
-                print(f"  Warning: {spec_path.name}: {e}")
+            if build_sidecars:
+                try:
+                    thumb_map[spec_path.name] = generate_thumbnails_from_fits(spec_path)
+                except Exception as e:
+                    print(f"  Warning: {spec_path.name}: {e}")
             continue
         finals.append(task(spec_path, 'nirspec_spec', 'application/fits'))
+        if not build_sidecars:
+            continue
         json_path, json_1d_path, thumbs = generate_spectrum_products(spec_path, temp_dir)
         thumb_map[spec_path.name] = thumbs
         sidecars.append(task(json_path, 'spectrum_json', 'application/json'))
@@ -475,8 +486,8 @@ def _build_nirspec_plan(
     exposure_files: list = []
     rate_files: list = []
     if not supabase_only:
-        zfits = [task(generate_zfit_json(p, temp_dir), 'zfit', 'application/json')
-                 for p in zfit_paths]
+        zfits = ([task(generate_zfit_json(p, temp_dir), 'zfit', 'application/json')
+                  for p in zfit_paths] if build_sidecars else [])
         line_tasks = lines_upload_tasks(obs_name, lines_paths, temp_dir)
         # Canonical spectrum-exposures (epic #210, B5) go up on every deploy,
         # narrowed to --source-ids. Detector rate files (P1) are per detector,
@@ -487,8 +498,10 @@ def _build_nirspec_plan(
         rate_files = discover_rate_files(obs_dir)
         file_groups = [
             FileGroup('Final spectra (FITS)', finals),
-            FileGroup('Spectrum JSON (full + 1-D)', sidecars),
-            FileGroup('Redshift fits (zfit JSON)', zfits),
+            FileGroup('Spectrum JSON (full + 1-D)', sidecars,
+                      pending=0 if build_sidecars else 2 * len(finals)),
+            FileGroup('Redshift fits (zfit JSON)', zfits,
+                      pending=0 if build_sidecars else len(zfit_paths)),
             FileGroup('Line fits (FITS + JSON)', line_tasks),
             FileGroup('Spectrum-exposure intermediates',
                       [task(p, 'nirspec_spectrum_exposure', 'application/fits')
@@ -567,7 +580,8 @@ def _build_nirspec_plan(
     )
 
 
-def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = True) -> None:
+def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = True,
+                       prune: bool = True) -> None:
     """The remote half of the plan, read-only: which targets already exist,
     which files the cloud registry already holds, and (for --draft) how many
     published spectra the deploy would take back to draft.
@@ -575,6 +589,10 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = T
     ``plan_remote_push`` runs without its wcs_hash backfill here, so a dry run
     writes nothing to the server (it refreshes the local mirror's cache only,
     as ``campfire push --dry-run`` does).
+
+    ``prune`` (off for a ``--source-ids`` deploy, whose summary is a subset)
+    also plans the targets, spectra and files the new summary no longer has
+    (``deploy/prune.py``).
     """
     plan.existing_targets = len(check_existing_objects(sb, [t['object_id'] for t in plan.targets]))
     if plan.draft:
@@ -587,6 +605,17 @@ def _check_plan_remote(sb, plan: NirspecDeployPlan, store, *, progress: bool = T
         from campfire.deploy.push import plan_remote_push
         plan.push, _ = plan_remote_push(sb, store, plan.upload_tasks, backend='osn',
                                         progress=progress)
+    if prune:
+        from campfire.deploy.prune import plan_prune
+        plan.prune = plan_prune(sb, plan.obs_name, plan.targets, plan.spectra)
+        if plan.prune.refused:
+            plan.warnings.append("Prune refused: " + plan.prune.refused)
+        if plan.prune.kept:
+            shown = ', '.join(plan.prune.kept[:5]) + (' ...' if len(plan.prune.kept) > 5 else '')
+            plan.warnings.append(
+                f"{len(plan.prune.kept):,} target(s)/spectra not in this reduction are KEPT: they "
+                f"carry comments, DQ flags or flag history ({shown}).\n"
+                "Move that state with `deploy rename-migrate`, or clear it with `deploy remove`.")
 
 
 def _finish_nirspec_deployment(sb, deployment_id, push_plan, *, draft: bool,
@@ -715,12 +744,12 @@ def deploy_observation(
             supabase_only=supabase_only, force_overwrite=force_overwrite,
             include_shutters=include_shutters, include_photometry=include_photometry,
             skip_astrometry=skip_astrometry, source_ids=source_ids, draft=draft,
-            defer_rebuild=defer_rebuild)
+            defer_rebuild=defer_rebuild, build_sidecars=not dry_run)
         store = None
         if not supabase_only:
             from campfire.deploy.push import open_reducer_store
             store = open_reducer_store()
-        _check_plan_remote(sb, plan, store)
+        _check_plan_remote(sb, plan, store, prune=not source_ids)
 
         print()
         print(render_nirspec_plan(plan, dry_run=dry_run))
@@ -883,6 +912,26 @@ def _execute_nirspec_plan(
     if plan.lines_paths:
         publish_line_fits(sb, obs_name, plan.lines_paths, program_slug=plan.program_slug)
 
+    # Prune what this reduction no longer has (deploy/prune.py). Re-planned here,
+    # under the lease and after the new catalog landed, so it acts on what the
+    # database holds now rather than on the pre-prompt read.
+    if plan.prune is not None:
+        from campfire.deploy.prune import apply_prune, plan_prune
+        prune_plan = plan_prune(sb, obs_name, plan.targets, plan.spectra)
+        pruned = apply_prune(sb, config, obs_name, prune_plan,
+                             delete_files=not plan.supabase_only)
+        if any(pruned.values()):
+            print(f"  pruned (not in this reduction): {pruned['targets']:,} targets, "
+                  f"{pruned['spectra']:,} spectra, {pruned['files']:,} files, "
+                  f"{pruned['grid']:,} grid rows")
+        if pruned['files_held']:
+            print(f"  {pruned['files_held']:,} pruned file(s) left in place: a data release still "
+                  f"needs them (or its state could not be read); a later deploy removes them")
+        if prune_plan.refused:
+            print(f"  ! prune refused: {prune_plan.refused}")
+
+    # After the prune: a surviving target that lost a grating must not keep the
+    # max S/N / exposure time of the deleted spectrum.
     recompute_target_aggregates(sb, [t['object_id'] for t in plan.targets])
 
     parts = []

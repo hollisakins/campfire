@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { bandFilterRpcParams, distanceReference, getAccessiblePrograms, invalidLineParam, isAdminUser, isMeasurementSort, lineFilterRpcParams, measurementColumnsRpcParams, parseCSV, parseTreeParam, resolveListIds, treeRejection } from '@/lib/api-helpers';
 import { apiFilterTree } from '@/lib/catalog-query/api-params';
 import { createServiceClient } from '@/lib/supabase/server';
+import type { Database, Json } from '@/lib/supabase/database.types';
 import { authenticateApiRequest } from '@/lib/api-auth';
-import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
+import { rejectReleaseParam } from '@/lib/server/bearer-release';
 import {
   cursorFingerprint,
   cursorRpcParams,
@@ -34,6 +35,9 @@ import {
  * honoured for one client release and answered with a `Deprecation` header.
  */
 export async function GET(request: NextRequest) {
+  // Live-only by contract: a `dr` parameter is refused, not ignored.
+  const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
+  if (dr400) return dr400;
   const principal = await authenticateApiRequest(request);
   const userId = principal?.userId ?? null;
 
@@ -52,11 +56,7 @@ export async function GET(request: NextRequest) {
     }
 
     const searchParams = request.nextUrl.searchParams;
-    // `dr=<tag>`: browse a data release (P6c-2), gated against the caller's
-    // own visibility before the header is forwarded.
-    const release = await assertBearerReleaseAccess(request, principal!);
-    if (release.response) return release.response;
-    const supabase = createServiceClient({ dr: release.tag });
+    const supabase = createServiceClient();
 
     // Objects with no published spectrum are admin-only, gated behind an
     // explicit opt-in (include_unpublished=true). Fail-closed otherwise
@@ -148,10 +148,10 @@ export async function GET(request: NextRequest) {
       ...lineFilterRpcParams(searchParams),
       ...bandFilterRpcParams(searchParams),
       ...measurementColumnsRpcParams(searchParams),
-    };
+    } as Database['public']['Functions']['get_filtered_objects_paginated']['Args'];
     const reference = distanceReference(searchParams);
     const { data, error } = tree.tree
-      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree, ...common, ...reference })
+      ? await supabase.rpc('catalog_query_objects', { p_tree: tree.tree as Json, ...common, ...reference })
       : await supabase.rpc('get_filtered_objects_paginated', common);
 
     const rejected = treeRejection(error);
@@ -188,7 +188,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const objects: Record<string, unknown>[] = result.targets || [];
+    const objects: Record<string, unknown>[] = (result.targets || []) as Record<string, unknown>[];
     return NextResponse.json(
       { data: objects, pagination },
       { headers },

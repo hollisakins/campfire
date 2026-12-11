@@ -47,6 +47,7 @@ class FileGroup:
 
     label: str
     tasks: list  # list[UploadTask]
+    pending: int = 0  # files the deploy builds that a dry run does not (no size yet)
 
     @property
     def nbytes(self) -> int:
@@ -93,18 +94,25 @@ def _group_split(group: FileGroup, push) -> tuple[int, int]:
 def _render_files(groups: list[FileGroup], push, notes: list[str] = ()) -> list[str]:
     """The ``Files → OSN`` table: one row per non-empty group, a total, and
     (with a push plan) the upload / already-in-cloud split."""
-    groups = [g for g in groups if g.tasks]
+    groups = [g for g in groups if g.tasks or g.pending]
     out = ['', "Files → OSN"]
     width = max([len(g.label) for g in groups] + [len('Total')]) + 2
     head = f"  {'':<{width}}{'files':>7}{'size':>11}"
     if push is not None:
         head += f"{'upload':>9}{'in cloud':>10}"
     out.append(head)
-    tot_n = tot_b = tot_up = tot_skip = 0
+    tot_n = tot_b = tot_up = tot_skip = n_pending = 0
     for g in groups:
+        n_pending += g.pending
+        tot_n += len(g.tasks) + g.pending
+        if g.pending and not g.tasks:
+            row = f"  {g.label:<{width}}{g.pending:>7,}{'-':>11}"
+            if push is not None:
+                row += f"{'-':>9}{'-':>10}"
+            out.append(row)
+            continue
         nbytes = g.nbytes
-        row = f"  {g.label:<{width}}{len(g.tasks):>7,}{format_bytes(nbytes):>11}"
-        tot_n += len(g.tasks)
+        row = f"  {g.label:<{width}}{len(g.tasks) + g.pending:>7,}{format_bytes(nbytes):>11}"
         tot_b += nbytes
         if push is not None:
             up, skip = _group_split(g, push)
@@ -124,6 +132,9 @@ def _render_files(groups: list[FileGroup], push, notes: list[str] = ()) -> list[
             out.append(f"  ! {len(push.missing):,} file(s) missing locally, not uploaded")
     else:
         out.append("  (not compared with the cloud registry)")
+    if n_pending:
+        out.append(f"  {n_pending:,} sidecar file(s) built at deploy, not in the sizes "
+                   "or the upload count")
     out.extend(f"  {n}" for n in notes)
     return out
 
@@ -193,6 +204,7 @@ class NirspecDeployPlan:
     existing_targets: Optional[int] = None
     n_published_redraft: Optional[int] = None
     push: object = None  # campfire.storage.plan.PushPlan
+    prune: object = None  # campfire.deploy.prune.PrunePlan; None = not checked / --source-ids
 
     @property
     def upload_tasks(self) -> list:
@@ -231,6 +243,17 @@ def render_nirspec_plan(plan: NirspecDeployPlan, *, dry_run: bool) -> str:
                   else "; inspection kept")
     rows.append(("Targets (source × observation)", f"{len(plan.targets):,}", tnote))
     rows.append(("Spectra (target × grating)", f"{len(plan.spectra):,}", ''))
+    pr = plan.prune
+    if pr is not None and not pr.refused and not pr.empty:
+        note = f"{len(pr.targets):,} targets, {len(pr.spectra):,} spectra"
+        extra = [f"{len(pr.files):,} files"] if pr.files and not plan.supabase_only else []
+        if pr.grid_ids:
+            extra.append(f"{len(pr.grid_ids):,} grid rows")
+        if extra:
+            note += f"; deletes {', '.join(extra)}"
+        if pr.files and plan.supabase_only:
+            note += f"; {len(pr.files):,} files left (--supabase-only)"
+        rows.append(("Pruned (not in this reduction)", f"{len(pr.targets) + len(pr.spectra):,}", note))
     if plan.n_line_fits:
         rows.append(("Line fits", f"{plan.n_line_fits:,}", "inspected-redshift fits only"))
     if plan.pointings is not None:
@@ -303,15 +326,24 @@ class NircamDeployPlan:
     products: list[str] = field(default_factory=lambda: ['mosaics', 'exposures', 'expmaps'])
     offered: list[str] = field(default_factory=lambda: ['mosaics', 'exposures', 'expmaps'])
     tiles: list[str] = field(default_factory=list)
+    # Every mosaic of the field is in this deploy (no filter or tile narrowing):
+    # only then does the plan know every alignment catalog the field still uses.
+    whole_field: bool = False
 
     warnings: list[str] = field(default_factory=list)
 
     # Execution inputs: the exposure FITS tasks (audit counts) and the mosaic keys
     fits_keys: set = field(default_factory=set, repr=False)
 
+    # One (upload task, its mosaic's keys) per mosaic manifest. Kept out of
+    # `file_groups`: a manifest is not sent on its own hash (its timestamp
+    # changes on every rebuild) but when the cloud's mosaic moved past it.
+    manifest_pairs: list = field(default_factory=list, repr=False)
+
     # Remote check (read-only)
     existing_exposures: Optional[int] = None
     push: object = None  # campfire.storage.plan.PushPlan
+    manifests_to_send: Optional[int] = None  # of manifest_pairs, as planned
 
     @property
     def upload_tasks(self) -> list:
@@ -354,6 +386,10 @@ def render_nircam_plan(plan: NircamDeployPlan, *, dry_run: bool) -> str:
     notes = [f"Not in this deploy: {', '.join(left_out)}"] if left_out else []
     if plan.tiles:
         notes.append(f"Mosaics narrowed to tile(s): {', '.join(plan.tiles)}")
+    if plan.manifest_pairs:
+        n = plan.manifests_to_send
+        notes.append(f"Mosaic manifests: {'?' if n is None else f'{n:,}'} to upload "
+                     f"of {len(plan.manifest_pairs):,} (sent with their mosaics)")
     out += _render_files(plan.file_groups, plan.push, notes)
 
     rows: list[tuple[str, str, str]] = []

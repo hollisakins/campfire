@@ -186,6 +186,12 @@ SYNTHETIC_UUIDS = (ADMIN_UUID, USER_UUID, VIEWER_UUID, LINK_OBS_UUID, LINK_REVOK
 # control, all in this program.
 ANCHOR_PROGRAM = 'castellano3073'
 
+# Programs the seed marks proprietary (after inserting them as the public
+# programs they are in production), so the local site and the data-release
+# fixtures exercise access control: admin@ and user@ are members, viewer@ is
+# not. The data is public; only the local flag changes.
+PROPRIETARY_FIXTURES = ('c3po', 'spurs')
+
 # Synthetic deployments (published rows for observations that have none, the
 # draft and the revoked lifecycle fixtures) are numbered from here: above
 # production's id space, so a production foreign key (fields / storage rows)
@@ -1204,7 +1210,7 @@ def generate_objects_table_sql(objects: list[dict], identity: IdentityMap) -> st
         redshift_inspected = obj.get('redshift_inspected')
         redshift_inspected_sql = str(redshift_inspected) if redshift_inspected is not None else 'NULL'
 
-        lines.append(f"""INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by, last_data_change_at, has_published_spectrum)
+        lines.append(f"""INSERT INTO public.objects (id, object_id, field, ra, dec, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, redshift_auto, redshift_inspected, redshift_quality, last_inspected_at, last_inspected_by_uuid, last_data_change_at, has_published_spectrum)
 VALUES ({obj['_db_id']}, {sql_escape(obj['object_id'])}, {sql_escape(obj['field'])}, {obj['ra']}, {obj['dec']}, {obj['n_targets']}, {obj['n_spectra']}, {sql_escape(obj['programs'])}, {sql_escape(obj['gratings'])}, {sql_escape(obj['observations'])}, {sql_escape(obj['max_snr'])}, {sql_escape(obj['max_exposure_time'])}, {sql_escape(obj.get('redshift_auto'))}, {redshift_inspected_sql}, {obj.get('redshift_quality', 0)}, {inspected_at}, {inspected_by}, {last_data_change_at}, {sql_escape(obj.get('_has_published', True))});""")
 
     lines.append('')
@@ -1430,6 +1436,8 @@ def generate_user_program_access_sql(programs: list[dict], guard: PublicGuard) -
 
     for user_id in (ADMIN_UUID, USER_UUID, VIEWER_UUID):
         for p in programs:
+            if user_id == VIEWER_UUID and p['slug'] in PROPRIETARY_FIXTURES:
+                continue
             guard.slug(p['slug'], f"program access to {p['slug']!r}")
             lines.append(f"""INSERT INTO public.user_program_access (user_id, program_slug)
 VALUES ({sql_escape(user_id)}, {sql_escape(p['slug'])});""")
@@ -1648,17 +1656,215 @@ VALUES ('SEED-PROGRAM-ACCESS', {sql_escape(f'Access code scoped to {ANCHOR_PROGR
     return '\n'.join(lines)
 
 
+_MIXED_FIXTURE_SQL = """-- Objects observed by a public and a proprietary program, one per kind of
+-- redshift source a release reports (dr_object_redshift_source): a
+-- proprietary target is attached to a public object of its field, and the
+-- object is given the inspection state of the case. Chosen by query, not by
+-- id, so the fixture follows the sampled rows.
+--   external     typed, proprietary spectra in view, no public spectrum agrees
+--   manual       typed, a public spectrum agrees
+--   public_view  typed, signed off with only public spectra in view
+--   impossible   no redshift
+--   accepted     the automatic redshift of a public spectrum, accepted at sign-off
+--   uninspected  the automatic redshift
+DO $$
+DECLARE
+  cases text[] := ARRAY['external', 'manual', 'public_view', 'impossible', 'accepted', 'uninspected'];
+  slugs text[] := ARRAY(SELECT slug FROM public.programs);
+  tgt record; obj int; old_obj int; zp double precision; n int := 0; used int[] := '{}';
+  dst record; src int; over jsonb;
+BEGIN
+  FOR tgt IN
+    SELECT t.target_id, t.field, t.object_id
+    FROM public.targets t JOIN public.programs p ON p.slug = t.program_slug
+    WHERE NOT p.is_public
+      AND EXISTS (SELECT 1 FROM public.spectra s WHERE s.target_id = t.target_id AND s.deploy_status = 'published')
+    ORDER BY t.target_id
+  LOOP
+    EXIT WHEN n >= cardinality(cases);
+    -- a public object of the same field with an automatic redshift; the first
+    -- two cases take objects whose public spectrum has a line fit
+    SELECT o.id, o.redshift_auto INTO obj, zp
+    FROM public.objects o
+    WHERE o.is_active AND o.field = tgt.field AND o.redshift_auto IS NOT NULL AND NOT (o.id = ANY (used))
+      AND NOT EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = ANY (o.programs) AND NOT p.is_public)
+    ORDER BY (EXISTS (SELECT 1 FROM public.line_fits f JOIN public.spectra s ON s.id = f.spectrum_id
+                      JOIN public.targets t2 ON t2.target_id = s.target_id WHERE t2.object_id = o.id)) DESC, o.id
+    LIMIT 1;
+    CONTINUE WHEN obj IS NULL;
+    n := n + 1;
+    used := used || obj;
+    old_obj := tgt.object_id;
+    UPDATE public.targets SET object_id = obj WHERE target_id = tgt.target_id;
+    -- an object left without targets is deleted, as a rebuild of the field would
+    DELETE FROM public.objects
+     WHERE id = old_obj AND NOT EXISTS (SELECT 1 FROM public.targets t WHERE t.object_id = old_obj);
+    -- the stored aggregates, as the scoped recompute gives them for every program
+    UPDATE public.objects o SET programs = a.programs, gratings = a.gratings, observations = a.observations,
+           n_targets = a.n_targets, n_spectra = a.n_spectra, max_snr = a.max_snr, max_exposure_time = a.max_exposure_time
+      FROM public.object_scoped_aggregates(obj, slugs, false) a WHERE o.id = obj;
+    UPDATE public.objects o SET
+        redshift_quality = CASE cases[n] WHEN 'impossible' THEN 1 WHEN 'accepted' THEN 3 WHEN 'uninspected' THEN 0 ELSE 4 END,
+        redshift_inspected = CASE cases[n] WHEN 'external' THEN zp + 1.5 WHEN 'public_view' THEN zp + 1.5
+                                           WHEN 'manual' THEN zp + 0.004 END
+        -- 'accepted' sets a grade and no value: pin_redshift_on_signoff copies
+        -- the automatic redshift and marks it accepted (inspected_used_auto)
+      WHERE o.id = obj;
+    -- signed off with only the public spectra in view
+    UPDATE public.objects o SET reviewed_spectrum_ids = CASE WHEN cases[n] = 'public_view' THEN ARRAY(
+        SELECT s.id FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+        JOIN public.programs p ON p.slug = s.program_slug
+        WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published' ORDER BY s.id) END
+      WHERE o.id = obj;
+    -- The external and the manual object each get a line fit on a public
+    -- spectrum, made at the object's redshift (a copy of a seeded fit).
+    IF cases[n] IN ('external', 'manual') THEN
+      SELECT s.id, s.target_id, s.program_slug, s.observation, s.grating INTO dst
+      FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+      JOIN public.programs p ON p.slug = s.program_slug
+      WHERE t.object_id = obj AND p.is_public AND s.deploy_status = 'published'
+        AND NOT EXISTS (SELECT 1 FROM public.line_fits f WHERE f.spectrum_id = s.id)
+      ORDER BY s.id LIMIT 1;
+      SELECT f.spectrum_id INTO src FROM public.line_fits f ORDER BY f.spectrum_id LIMIT 1;
+      IF dst.id IS NOT NULL AND src IS NOT NULL THEN
+        over := jsonb_build_object('spectrum_id', dst.id, 'target_id', dst.target_id, 'program_slug', dst.program_slug,
+                                   'observation', dst.observation, 'grating', dst.grating,
+                                   -- a fit names its object (lines carry the object's number)
+                                   'object_id', (SELECT o.object_id FROM public.objects o WHERE o.id = obj),
+                                   'z_used', (SELECT o.redshift FROM public.objects o WHERE o.id = obj));
+        INSERT INTO public.line_fits
+        SELECT (jsonb_populate_record(NULL::public.line_fits, to_jsonb(f)
+                  || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e WHERE to_jsonb(f) ? e.key))).*
+        FROM public.line_fits f WHERE f.spectrum_id = src;
+        INSERT INTO public.lines
+        SELECT (jsonb_populate_record(NULL::public.lines, to_jsonb(l)
+                  || (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(over) e
+                      WHERE to_jsonb(l) ? e.key AND e.key = 'spectrum_id')
+                  || jsonb_build_object('object_id', obj))).*
+        FROM public.lines l WHERE l.spectrum_id = src;
+      END IF;
+    END IF;
+  END LOOP;
+  IF n < cardinality(cases) THEN
+    RAISE EXCEPTION 'seed: only % of % mixed-program fixtures could be built', n, cardinality(cases);
+  END IF;
+END $$;"""
+
+
+def generate_proprietary_fixtures_sql(programs: list[dict]) -> str:
+    """Mark PROPRIETARY_FIXTURES proprietary (triggers carry is_public to
+    their rows). Emitted before the matview refresh and the release fixtures,
+    so both see it."""
+    have = {p['slug'] for p in programs}
+    missing = [s for s in PROPRIETARY_FIXTURES if s not in have]
+    if missing:
+        raise SystemExit(f"proprietary fixture programs not in the sample: {missing}")
+    slugs = ', '.join(sql_escape(s) for s in PROPRIETARY_FIXTURES)
+    return '\n'.join([
+        '-- ============================================',
+        '-- 10b. Proprietary fixtures (public data, flagged proprietary locally; viewer@ is not a member)',
+        '-- ============================================',
+        '',
+        f'UPDATE public.programs SET is_public = FALSE WHERE slug IN ({slugs});',
+        '',
+        '-- ============================================',
+        '-- 10c. Mixed-program fixtures (objects with public and proprietary spectra, one per kind of redshift source)',
+        '-- ============================================',
+        '',
+        _MIXED_FIXTURE_SQL,
+        '',
+    ])
+
+
+_SHUTTER_FIXTURE_SQL = """-- Slit apertures for every seeded target (the sample carries none): three
+-- shutters at three nods each, so cutouts draw an overlay and a release
+-- freezes shutters. Before the release fixtures, which freeze them.
+INSERT INTO public.shutters (id, field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx, dither_id, shutter_state)
+SELECT 900000 + row_number() OVER (ORDER BY t.target_id, d, i), t.field, t.observation, t.target_id,
+       COALESCE(NULLIF(regexp_replace(t.target_id, '^.*_', ''), '')::bigint % 2000000000, 1)::int,
+       t.ra + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * sin(radians(35)) / cos(radians(t.dec)),
+       t.dec + ((i - 1 + (d - 1)) * 0.529 / 3600.0) * cos(radians(35)),
+       35, i, d, CASE WHEN i = 1 - (d - 1) THEN 'source' ELSE 'open' END
+FROM public.targets t CROSS JOIN generate_series(0, 2) i CROSS JOIN generate_series(0, 2) d
+WHERE t.target_id ~ '_[0-9]+$';
+"""
+
+
+_DR_FIXTURE_SQL = """INSERT INTO public.dr_releases (tag, state, components, scope, version_label, created_by, freeze_started_at, notes)
+SELECT 'DR-seed', 'freezing',
+       (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL
+         -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)
+         SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name
+         FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id
+         WHERE o.is_active AND o.has_published_spectrum) x),
+       'nirspec', 'seed',
+       '__ADMIN__', now(), 'Seed fixture: the seeded NIRSpec catalog frozen as a published release.';
+SELECT public.dr_freeze_job('DR-seed');
+UPDATE public.dr_releases SET state = 'published', published_at = now(),
+       published_by = '__ADMIN__' WHERE tag = 'DR-seed' AND state = 'frozen';
+DO $$ BEGIN
+  IF (SELECT state FROM public.dr_releases WHERE tag = 'DR-seed') <> 'published' THEN
+    RAISE EXCEPTION 'seed: DR-seed freeze failed: %', (SELECT error FROM public.dr_releases WHERE tag = 'DR-seed');
+  END IF;
+END $$;
+
+-- A release has one scope, so each seeded imaging field is its own release
+-- (<field>-v0.1), with every instrument that has published mosaics of it,
+-- frozen by the same real freeze.
+DO $$
+DECLARE
+  f text;
+  t text;
+BEGIN
+  FOR f IN SELECT DISTINCT field FROM public.mosaics WHERE deploy_status = 'published' ORDER BY 1 LOOP
+    t := f || '-v0.1';
+    INSERT INTO public.dr_releases (tag, state, components, scope, field, version_label, created_by, freeze_started_at, notes)
+    VALUES (t, 'freezing',
+            (SELECT jsonb_agg(c ORDER BY c) FROM (SELECT DISTINCT instrument || '/' || f AS c FROM public.mosaics
+                                                  WHERE field = f AND deploy_status = 'published') x),
+            'imaging', f, 'v0.1',
+            '__ADMIN__', now(), 'Seed fixture: the seeded imaging field frozen as a published release.');
+    PERFORM public.dr_freeze_job(t);
+    UPDATE public.dr_releases SET state = 'published', published_at = now(),
+           published_by = '__ADMIN__' WHERE tag = t AND state = 'frozen';
+    IF (SELECT state FROM public.dr_releases WHERE tag = t) <> 'published' THEN
+      RAISE EXCEPTION 'seed: % freeze failed: %', t, (SELECT error FROM public.dr_releases WHERE tag = t);
+    END IF;
+  END LOOP;
+END $$;
+"""
+
+
+_REDSHIFT_AUTO_SPECTRUM_SQL = """\
+-- objects.redshift_auto_spectrum_id is set by compute_object_redshift_auto on
+-- the live site; the sampled rows carry only redshift_auto, so name the
+-- member spectrum that carries that value (no seeded redshift changes)
+UPDATE public.objects o SET redshift_auto_spectrum_id = x.id
+FROM (SELECT DISTINCT ON (t.object_id) t.object_id, s.id
+      FROM public.targets t
+      JOIN public.spectra s ON s.target_id = t.target_id
+      JOIN public.objects ob ON ob.id = t.object_id
+      WHERE s.redshift_auto = ob.redshift_auto
+      ORDER BY t.object_id,
+               CASE s.grating WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2 WHEN 'G235M' THEN 3
+                              WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5 WHEN 'G140H' THEN 6 ELSE 7 END,
+               s.exposure_time DESC NULLS LAST, s.id) x
+WHERE o.id = x.object_id;
+"""
+
+
 def generate_dr_fixture_sql() -> str:
     """A tiny published data release frozen from the seeded catalog (P4a).
 
     Runs the real freeze (dr_freeze_job) over the rows above, so the fixture
     can never drift from the seed: whatever is published here is what
     DR-seed carries. The RLS matrix (supabase/tests/check_dr_freeze.sql) and
-    the later export / web work read it. Components: the NIRSpec catalog and
-    the seeded NIRCam field's published mosaics.
+    the later export / web work read it. A release has one scope, so there
+    are two kinds: DR-seed (the NIRSpec catalog with its photometry) and one
+    <field>-v0.1 per seeded NIRCam field with published mosaics.
     """
     lines = ['-- ============================================']
-    lines.append('-- 13. Data release fixture (P4a): DR-seed, frozen by the real freeze')
+    lines.append('-- 13. Data release fixtures (P4a): DR-seed (NIRSpec) and <field>-v0.1, frozen by the real freeze')
     lines.append('-- ============================================')
     lines.append('')
     lines.append('-- objects.search_text is trigger-maintained on the live site; the sampled')
@@ -1666,23 +1872,11 @@ def generate_dr_fixture_sql() -> str:
     lines.append('-- (the browsing-mode harness searches it on both sides)')
     lines.append('SELECT public.recompute_object_search_text();')
     lines.append('')
-    lines.append("INSERT INTO public.dr_releases (tag, state, components, created_by, freeze_started_at, notes)")
-    lines.append("SELECT 'DR-seed', 'freezing',")
-    lines.append("       (SELECT jsonb_agg(c) FROM (SELECT 'nirspec' AS c UNION ALL")
-    lines.append("         SELECT DISTINCT 'nircam/' || field FROM public.mosaics WHERE deploy_status = 'published' UNION ALL")
-    lines.append("         -- every photometry catalog with a cross-match on a frozen object (P6b-2: band filters)")
-    lines.append("         SELECT DISTINCT 'photometry/' || ph.field || '/' || ph.catalog_name")
-    lines.append("         FROM public.catalog_matches ph JOIN public.objects o ON o.id = ph.object_id")
-    lines.append("         WHERE o.is_active AND o.has_published_spectrum) x),")
-    lines.append(f"       '{ADMIN_UUID}', now(), 'Seed fixture: the seeded catalog frozen as a published release.';")
-    lines.append("SELECT public.dr_freeze_job('DR-seed');")
-    lines.append("UPDATE public.dr_releases SET state = 'published', published_at = now(),")
-    lines.append(f"       published_by = '{ADMIN_UUID}' WHERE tag = 'DR-seed' AND state = 'frozen';")
-    lines.append("DO $$ BEGIN")
-    lines.append("  IF (SELECT state FROM public.dr_releases WHERE tag = 'DR-seed') <> 'published' THEN")
-    lines.append("    RAISE EXCEPTION 'seed: DR-seed freeze failed: %', (SELECT error FROM public.dr_releases WHERE tag = 'DR-seed');")
-    lines.append("  END IF;")
-    lines.append("END $$;")
+    lines.append(_REDSHIFT_AUTO_SPECTRUM_SQL.rstrip('\n'))
+    lines.append('')
+    lines.append(_SHUTTER_FIXTURE_SQL.rstrip('\n'))
+    lines.append('')
+    lines.append(_DR_FIXTURE_SQL.replace('__ADMIN__', ADMIN_UUID).rstrip('\n'))
     lines.append('')
     return '\n'.join(lines)
 
@@ -1699,6 +1893,8 @@ def generate_sequence_resets(objects: list[dict], spectra: list[dict],
     lines.append('')
     lines.append('REFRESH MATERIALIZED VIEW public.mv_filter_options;')
     lines.append('REFRESH MATERIALIZED VIEW public.mv_programs_overview;')
+    # the observation tables of the program pages read this one (no scheduler runs locally)
+    lines.append('REFRESH MATERIALIZED VIEW public.mv_observations_overview;')
     lines.append('')
     lines.append('-- ============================================')
     lines.append('-- 12. Reset Sequences')
@@ -1992,6 +2188,7 @@ SET search_path TO public, auth, extensions;
         targets, target_to_object_db_id, objects_by_db_id,
     ))
     sql_parts.append(generate_access_codes_sql(guard))
+    sql_parts.append(generate_proprietary_fixtures_sql(programs))
     sql_parts.append(generate_dr_fixture_sql())
     sql_parts.append(generate_sequence_resets(
         targets, spectra, comments, flag_entries, cross_matched_objects,

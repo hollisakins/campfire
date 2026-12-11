@@ -6,6 +6,11 @@
  *     (spectrum sidecars, NIRCam PNG/FITS, …): token-gated, Cache API-backed,
  *     Range-aware. See object.ts (perf T2-D1, #507).
  *   - `/proxy` — the per-file CORS proxy for the bulk FITS-ZIP download, below.
+ *   - `/public/<sha256>/<relpath>` — a file of a data release's public pool, the
+ *     stable address a release's file list and `download.sh` name. No token: a
+ *     redirect to the portal's signed-out file route, which hands out a
+ *     short-lived link to the object. Only `public/` keys of that exact shape;
+ *     nothing else in the bucket is reachable this way.
  * plus `/health`, the probe the external uptime monitor reads.
  *
  * `/proxy` is a credential-free, per-file CORS proxy. Vercel authorizes a download (RLS),
@@ -30,6 +35,31 @@ export interface Env {
   JWT_SECRET: string; // shared HMAC secret with the Next.js server action
   ALLOWED_ORIGINS: string; // comma-separated browser origins allowed to read responses
   ALLOWED_FETCH_HOSTS: string; // comma-separated object-store hosts the proxy may fetch
+  PUBLIC_FILE_ORIGIN?: string; // the portal that resolves public-pool files (default: campfire-jwst.org)
+  // `<this Worker's hostname>=<portal origin>` pairs, comma-separated: the
+  // portal a request that came in on an alias hostname is sent to
+  PUBLIC_FILE_ORIGIN_ALIASES?: string;
+}
+
+/** `/public/<64 hex>/<relpath>`: a key of the archive's public pool, safe path segments only. */
+const PUBLIC_KEY = /^\/public\/[0-9a-f]{64}(\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
+
+/** The public pool: redirect a well-formed key to the portal's signed-out file route. */
+export function handlePublic(request: Request, url: URL, env: Env): Response {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+  }
+  if (!PUBLIC_KEY.test(url.pathname)) return new Response('Not found', { status: 404 });
+  // A visitor who reached the Worker on an alias hostname is on a network
+  // that may block the primary domain: send them to the portal's alias.
+  const alias = (env.PUBLIC_FILE_ORIGIN_ALIASES || '').split(',')
+    .map((pair) => pair.split('=').map((x) => x.trim()))
+    .find(([host]) => host && host.toLowerCase() === url.hostname.toLowerCase())?.[1];
+  const origin = (alias || env.PUBLIC_FILE_ORIGIN || 'https://campfire-jwst.org').replace(/\/+$/, '');
+  return new Response(null, {
+    status: 302,
+    headers: { Location: `${origin}/api/dr/file${url.pathname}`, 'Cache-Control': 'public, max-age=300' },
+  });
 }
 
 export default {
@@ -43,6 +73,10 @@ export default {
     // Content-addressed product delivery (perf T2-D1, #507) — see object.ts.
     if (url.pathname.startsWith('/o/')) {
       return handleObject(request, url, env, ctx);
+    }
+
+    if (url.pathname.startsWith('/public/')) {
+      return handlePublic(request, url, env);
     }
 
     if (request.method === 'OPTIONS') {

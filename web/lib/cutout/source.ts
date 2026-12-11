@@ -20,6 +20,7 @@ import {
   type TrilogyStats,
 } from '@fitsgl/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/lib/supabase/database.types";
 import { loadManifest } from './manifest';
 import type { BandSource } from './index';
 import type { Limits } from './render';
@@ -246,7 +247,7 @@ export function displayDefaults(
  * intentionally see draft-backed datasets, matching the map).
  */
 async function fetchFieldDataset(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean },
 ): Promise<{
@@ -254,7 +255,7 @@ async function fetchFieldDataset(
   config: FitsglConfig;
   isPublic: boolean;
   sourceVersion: string;
-} | null> {
+} | 'withheld' | null> {
   const { data: rows, error } = await supabase
     .from('fitsgl_datasets')
     .select('prefix, field, kind, tiles, bands, pixel_scale, fitsgl_json_url, is_default, deployed_at')
@@ -276,7 +277,7 @@ async function fetchFieldDataset(
   if (pubErr) {
     throw new Error(`fitsgl_dataset_is_public failed for field ${field}: ${pubErr.message}`);
   }
-  if (opts.requirePublic && !isPublic) return null;
+  if (opts.requirePublic && !isPublic) return 'withheld';
 
   const sourceVersion = String(ds.deployed_at);
   const config = await loadFitsglConfig(ds.fitsgl_json_url, cachingFetchAtVersion(sourceVersion));
@@ -298,7 +299,7 @@ async function toBandSource(band: FitsglBand, sourceVersion: string): Promise<Ba
  * failure, so callers can fall back to the legacy path during the transition.
  */
 export async function resolveFieldCutoutSource(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean } = {},
 ): Promise<FieldCutoutSource | null> {
@@ -312,18 +313,23 @@ export interface FieldCutoutSourceResult {
    *  The legacy fallback render is still right to serve, but not to store
    *  under the key a FitsGL render will later want (#509). */
   failed: boolean;
+  /** True when the field has a pyramid that `requirePublic` held back (it is
+   *  backed by unpublished mosaics). A caller that may show public imagery
+   *  only must not fall back to the legacy tiles for such a field. */
+  withheld?: boolean;
 }
 
 /** `resolveFieldCutoutSource`, keeping "no pyramid" and "could not tell"
  *  apart for callers that persist what they render. */
 export async function resolveFieldCutoutSourceResult(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean } = {},
 ): Promise<FieldCutoutSourceResult> {
   try {
     const ds = await fetchFieldDataset(supabase, field, opts);
     if (!ds) return { source: null, failed: false };
+    if (ds === 'withheld') return { source: null, failed: false, withheld: true };
     const chosen = chooseBands(ds.config);
     const bands = await Promise.all(chosen.map((band) => toBandSource(band, ds.sourceVersion)));
     return {
@@ -406,7 +412,7 @@ export interface FieldScienceSource {
  * inventory (a client error, not a fallback case).
  */
 export async function resolveFieldScienceSource(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   field: string,
   opts: { requirePublic?: boolean; bands?: string[]; rgb?: CompositeRequest } = {},
 ): Promise<FieldScienceSource | null> {
@@ -414,7 +420,7 @@ export async function resolveFieldScienceSource(
     console.error(`FitsGL science source unavailable for field ${field}:`, err);
     return null;
   });
-  if (!ds) return null;
+  if (!ds || ds === 'withheld') return null;
 
   const inventory = ds.config.dataset.bands;
   const byName = new Map(inventory.map((b) => [b.name.toLowerCase(), b]));

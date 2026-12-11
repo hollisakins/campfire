@@ -8,6 +8,7 @@ MIRI imaging CLI.
     cfpipe miri run --all  # whole pipeline
     cfpipe miri status     # per-exposure CFP_* completion table
     cfpipe miri reset      # clear CFP_* keys / wipe canonical files
+    cfpipe miri expmap     # exposure maps + field layout
 """
 
 from campfire_pipeline import _thread_caps  # noqa: F401  (must precede numpy/matplotlib)
@@ -17,7 +18,7 @@ import os
 import click
 
 from campfire_pipeline.common import cfp as cfp_mod
-from campfire_pipeline.common.cli import VariadicOption
+from campfire_pipeline.common.cli import VariadicOption, resolve_tiles
 from campfire_pipeline.common.io import log
 from campfire_pipeline.config import load_config, setup_environment
 from campfire_pipeline.miri.field import MiriField
@@ -25,7 +26,8 @@ from campfire_pipeline.miri.orchestrate import (
     CFP_STEPS, STEP_NAMES, run_align, run_combine, run_process, run_step,
 )
 from campfire_pipeline.nircam.cli import (
-    common_options, epoch_option, processing_options, tile_option,
+    _run_checked, common_options, config_check_options, epoch_option,
+    processing_options, tile_option,
 )
 
 # Steps that cannot be re-run on their own output: image2 would calibrate
@@ -76,7 +78,7 @@ def process(config, field, filters, processes, overwrite, tiles):
     cfg, field_obj = _setup(config, field)
     run_process(field_obj, cfg, filters=_filters(filters, field_obj),
                 n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None)
+                tiles=resolve_tiles(field_obj, tiles))
 
 
 @main.command()
@@ -96,14 +98,18 @@ def align(config, field, filters, processes, overwrite):
 @epoch_option
 @click.option('--include-unaligned', is_flag=True,
               help='Include exposures the align phase left NOT_ALIGNED.')
+@config_check_options
 def combine(config, field, filters, processes, overwrite, tiles, epoch,
-            include_unaligned):
+            include_unaligned, allow_unhashed, allow_config_mismatch):
     """Run the combine phase (apply_mask -> resample)."""
     cfg, field_obj = _setup(config, field)
-    run_combine(field_obj, cfg, filters=_filters(filters, field_obj),
-                n_processes=processes, overwrite=overwrite,
-                tiles=list(tiles) if tiles else None, epoch=epoch,
-                include_unaligned=include_unaligned)
+    _run_checked(run_combine, field_obj, cfg,
+                 filters=_filters(filters, field_obj),
+                 n_processes=processes, overwrite=overwrite,
+                 tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
+                 include_unaligned=include_unaligned,
+                 allow_unhashed=allow_unhashed,
+                 allow_config_mismatch=allow_config_mismatch)
 
 
 @main.command()
@@ -120,8 +126,10 @@ def combine(config, field, filters, processes, overwrite, tiles, epoch,
 @click.option('--all', 'do_all', is_flag=True, help='Run all phases.')
 @click.option('--include-unaligned', is_flag=True,
               help='Include NOT_ALIGNED exposures in the combine.')
+@config_check_options
 def run(config, field, filters, processes, overwrite, tiles, epoch,
-        do_process, do_align, do_combine, do_all, include_unaligned):
+        do_process, do_align, do_combine, do_all, include_unaligned,
+        allow_unhashed, allow_config_mismatch):
     """Run process, align and/or combine in one invocation."""
     if do_all:
         do_process = do_combine = True
@@ -130,7 +138,7 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
             "Specify --process, --align, --combine, or --all.")
     cfg, field_obj = _setup(config, field)
     filter_list = _filters(filters, field_obj)
-    tile_list = list(tiles) if tiles else None
+    tile_list = resolve_tiles(field_obj, tiles)
     from campfire_pipeline.config import get_nircam_step_config
     align_on = get_nircam_step_config('align', cfg, field_obj).get(
         'enabled', False)
@@ -142,25 +150,32 @@ def run(config, field, filters, processes, overwrite, tiles, epoch,
         run_align(field_obj, cfg, filters=filter_list, n_processes=processes,
                   overwrite=overwrite)
     if do_combine:
-        run_combine(field_obj, cfg, filters=filter_list,
-                    n_processes=processes, overwrite=overwrite,
-                    tiles=tile_list, epoch=epoch,
-                    include_unaligned=include_unaligned)
+        _run_checked(run_combine, field_obj, cfg, filters=filter_list,
+                     n_processes=processes, overwrite=overwrite,
+                     tiles=tile_list, epoch=epoch,
+                     include_unaligned=include_unaligned,
+                     allow_unhashed=allow_unhashed,
+                     allow_config_mismatch=allow_config_mismatch)
 
 
 def _make_step_command(step_name):
-    @click.command(name=step_name, help=f"Run the {step_name} step.")
-    @common_options
-    @processing_options
-    @tile_option
-    @epoch_option
-    def _cmd(config, field, filters, processes, overwrite, tiles, epoch):
+    def _cmd(config, field, filters, processes, overwrite, tiles, epoch,
+             **checks):
         cfg, field_obj = _setup(config, field)
-        run_step(step_name, field_obj, cfg,
-                 filters=_filters(filters, field_obj), n_processes=processes,
-                 overwrite=overwrite, tiles=list(tiles) if tiles else None,
-                 epoch=epoch)
-    return _cmd
+        _run_checked(run_step, step_name, field_obj, cfg,
+                     filters=_filters(filters, field_obj),
+                     n_processes=processes, overwrite=overwrite,
+                     tiles=resolve_tiles(field_obj, tiles), epoch=epoch,
+                     **checks)
+    if step_name == 'resample':
+        # a standalone resample writes mosaic manifests, so it takes the
+        # combine's config check and its overrides
+        _cmd = config_check_options(_cmd)
+    for option in (epoch_option, tile_option, processing_options,
+                   common_options):
+        _cmd = option(_cmd)
+    return click.command(name=step_name,
+                         help=f"Run the {step_name} step.")(_cmd)
 
 
 for _name in STEP_NAMES:
@@ -304,3 +319,46 @@ def auxiliary(config, field, filters, max_days):
             continue
         report(field_obj, [filt], float(days), int(sb.get('min_pool', 12)),
                echo=click.echo)
+
+
+@main.command()
+@common_options
+@click.option('--filters', multiple=True, default=None, cls=VariadicOption,
+              help='Filters to process (default: all from field).')
+@click.option('--stage', type=click.Choice(['uncal', 'canonical']),
+              default='canonical', show_default=True,
+              help='Source files: uncal (raw quick-look) or canonical '
+                   '(processed exposures).')
+@click.option('--pixel-scale', type=float, default=0.5, show_default=True,
+              help='Output pixel scale in arcsec/pix.')
+@click.option('--padding', type=float, default=30.0, show_default=True,
+              help='Sky padding around the union footprint, arcsec.')
+@click.option('--out-dir', default=None,
+              help='Base products dir; per-filter FITS/PDF/PNG land in '
+                   '<out-dir>/<filter>/, the field layout + footprints at its '
+                   'root (default: {products}/miri/<field>/).')
+@click.option('--processes', '-p', default=1, type=int, show_default=True,
+              help='Per-filter parallelism (one filter per worker).')
+@click.option('--overwrite', is_flag=True,
+              help='Rebuild even if the expmap FITS already exists '
+                   '(plots + layout are always re-rendered).')
+def expmap(config, field, filters, stage, pixel_scale, padding,
+           out_dir, processes, overwrite):
+    """Build per-filter exposure maps (FITS + light PDF + dark PNG), the field
+    layout plot + coverage JSON, and footprint regions.
+
+    NIRCam's command and code (``nircam/expmap.py``), with MIRI's footprint:
+    the science pixels of each calibrated exposure (``miri/footprint.py``).
+    """
+    _, field_obj = _setup(config, field)
+    from campfire_pipeline.nircam.expmap import run_expmap
+    run_expmap(
+        field_obj,
+        filters=_filters(filters, field_obj),
+        stage=stage,
+        pixel_scale=pixel_scale,
+        padding=padding,
+        out_dir=out_dir,
+        n_processes=processes,
+        overwrite=overwrite,
+    )

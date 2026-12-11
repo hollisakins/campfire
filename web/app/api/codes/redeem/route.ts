@@ -24,6 +24,12 @@ const STATUS_RESPONSES: Record<string, { error: string; http: number }> = {
   no_programs: { error: 'This code does not grant access to any programs', http: 400 },
 };
 
+interface RedeemResult {
+  status?: string;
+  grants_all_programs?: boolean;
+  programs_granted?: number;
+}
+
 export async function POST(request: NextRequest) {
   const { user, supabase } = await getRequestIdentity();
 
@@ -48,10 +54,11 @@ export async function POST(request: NextRequest) {
     // Normalize code (uppercase, trim)
     const normalizedCode = code.trim().toUpperCase();
 
-    const { data: result, error: rpcError } = await supabase.rpc(
+    const { data, error: rpcError } = await supabase.rpc(
       'redeem_access_code',
       { p_code: normalizedCode }
     );
+    const result = data as unknown as RedeemResult | null;
 
     if (rpcError || !result?.status) {
       console.error('Error redeeming code:', rpcError);

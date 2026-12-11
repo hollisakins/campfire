@@ -38,7 +38,12 @@ BEGIN
   SELECT count(*), string_agg(DISTINCT table_name, ', ')
     INTO n, bad
   FROM information_schema.role_table_grants
-  WHERE grantee = 'anon' AND table_schema = 'public';
+  WHERE grantee = 'anon' AND table_schema = 'public'
+    -- the release pages, signed out: SELECT under the reader's rule
+    -- (check_reader_role.sql, 4b), the public registry of releases, and
+    -- nothing else
+    AND NOT (privilege_type = 'SELECT' AND table_name IN ('dr_releases', 'dr_docs', 'dr_errata', 'dr_mosaics', 'dr_fields', 'dr_manifest',
+                                                           'releases'));    -- the public registry view (check_dr_index.sql)
   IF n > 0 THEN
     RAISE EXCEPTION 'LINT 2: anon holds privileges on % relation grant(s) in public: %', n, bad;
   END IF;
@@ -49,13 +54,12 @@ BEGIN
   JOIN pg_namespace ns ON ns.oid = p.pronamespace
   JOIN pg_roles r ON r.oid = p.proowner
   WHERE ns.nspname = 'public' AND r.rolname = 'postgres'
-    -- dr_request_context is PostgREST's pre-request hook (P6b-2): it runs as
-    -- the request role on EVERY Data API request, anonymous ones included, so
-    -- anon must be able to execute it or every anon request fails. It reads
-    -- nothing for the caller: with the X-Campfire-DR header it checks the tag
-    -- against dr_visible_tags() and either sets a transaction-local setting
-    -- or raises PT404; without the header it returns (check_cat_views.sql).
-    AND p.proname <> 'dr_request_context'
+    -- release_query and release_summary read published releases, which are
+    -- public and the same for every reader: the catalog functions a
+    -- signed-out visitor calls
+    -- (check_release_query.sql)
+    AND p.proname NOT IN ('release_query', 'release_summary', 'release_neighbors',
+                          'dr_release_notice')   -- what a withdrawn release's page says (check_dr_withdrawal.sql)
     AND (has_function_privilege('anon', p.oid, 'EXECUTE')
          OR EXISTS (SELECT 1 FROM unnest(p.proacl) a WHERE a::text LIKE '=X/%'));
   IF n > 0 THEN
@@ -74,7 +78,7 @@ BEGIN
     RAISE EXCEPTION 'LINT 4: % default-privilege entr(ies) for postgres still grant anon or PUBLIC execute', n;
   END IF;
 
-  RAISE NOTICE 'OK lints: no PUBLIC policies, no anon relation privileges, no anon/PUBLIC function execute, clean defaults.';
+  RAISE NOTICE 'OK lints: no PUBLIC policies, no anon relation privileges beyond the four release-page tables, no anon/PUBLIC function execute, clean defaults.';
 END $$;
 
 -- ============================================================================
@@ -86,9 +90,10 @@ INSERT INTO programs (slug, program_name, is_public) VALUES
 
 INSERT INTO fields (name) VALUES ('zzz_am_field');
 
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
-  ('zzz_am_obs_pub',  'zzz_am_pub',  9201, 'zzz_am_field'),
-  ('zzz_am_obs_priv', 'zzz_am_priv', 9202, 'zzz_am_field');
+-- one pointing each: the pointings table is filled from this column
+INSERT INTO observations (name, program_slug, jwst_program_id, field, pointings) VALUES
+  ('zzz_am_obs_pub',  'zzz_am_pub',  9201, 'zzz_am_field', '[{"msametid": 1}]'),
+  ('zzz_am_obs_priv', 'zzz_am_priv', 9202, 'zzz_am_field', '[{"msametid": 1}]');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000c1', 'zzz-am-admin@test.invalid'),
@@ -166,7 +171,8 @@ DECLARE
     ['catalog_matches',  $q$SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_am_cat'$q$],
     ['comments',           $q$SELECT count(*) FROM comments WHERE content = 'zzz am note'$q$],
     ['flag_audit_log',     $q$SELECT count(*) FROM flag_audit_log WHERE user_id = '00000000-0000-0000-0000-0000000000c2'$q$],
-    ['programs',           $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_am_%'$q$]
+    ['programs',           $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_am_%'$q$],
+    ['pointings',          $q$SELECT count(*) FROM pointings WHERE observation LIKE 'zzz_am_%'$q$]
   ];
   -- expected counts: [anon, nogrant, grantee, admin]; -1 = permission denied
   expected int[][] := ARRAY[
@@ -176,7 +182,8 @@ DECLARE
     [-1, 1, 2, 2],   -- catalog_matches
     [-1, 0, 1, 1],   -- comments (on the private object)
     [-1, 0, 1, 1],   -- flag_audit_log (on the private object)
-    [-1, 1, 2, 2]    -- programs (private row visible only with a grant / admin)
+    [-1, 1, 2, 2],   -- programs (private row visible only with a grant / admin)
+    [-1, 1, 2, 2]    -- pointings (as their observation)
   ];
   i int; got int; who text;
 BEGIN

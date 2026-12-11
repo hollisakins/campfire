@@ -4,9 +4,15 @@ A directory holding ``README.md`` (the markdown shown on ``/releases/<tag>``)
 plus its figures is pushed with ``campfire dr page push <tag> <dir>``: the
 files go to the OSN data bucket under the release's immutable prefix and
 ``dr_page_set`` records the markdown on the release row and the figures as
-manifest rows of component ``page``. The page is authored while the release
-is unpublished and frozen with it; the database refuses a published tag, and
-the CLI checks the row before uploading anything.
+manifest rows of component ``page``. The page says what the release is, in
+words: the data is frozen, the page is not. It can be set from the freeze
+onwards and edited after publication (the database then dates the edit); only
+a withdrawn release refuses. The CLI checks the row before uploading anything.
+
+A ``docs/`` subdirectory holds the documentation pages the release keeps as its
+own copy (``docs/<name>.md``, shown under ``/releases/<tag>/docs/<slug>``):
+text only, stored in the database by ``dr_docs_set``, editable the same way.
+`campfire dr release` drafts both (``dr_draft.py``).
 
 Keys are **content-addressed**: ``dr/<tag>/page/<sha16>/<name>``, where
 ``<sha16>`` is the first 16 hex characters of the asset's sha256, computed
@@ -35,7 +41,9 @@ MAX_ASSET_BYTES = 25 * 1024 * 1024
 MAX_ASSETS = 50
 MAX_MARKDOWN_BYTES = 1024 * 1024
 README = 'README.md'
-EDITABLE_STATES = frozenset({'frozen', 'failed', 'exporting', 'exported', 'copying', 'ready'})
+EDITABLE_STATES = frozenset({'frozen', 'failed', 'exporting', 'exported', 'copying', 'ready', 'published', 'retired'})
+DOCS_DIR = 'docs'
+MAX_DOCS = 20
 
 
 class PageError(ValueError):
@@ -63,6 +71,53 @@ class PageAsset:
 class PageDocument:
     markdown: str
     assets: list[PageAsset] = field(default_factory=list)
+    #: ``[{slug, title, markdown}]`` of ``docs/*.md`` in name order, or None
+    #: when the directory has no ``docs/`` (the release's docs are then left
+    #: as they are).
+    docs: list[dict] | None = None
+
+
+def doc_slug(name: str) -> str:
+    """``01-NIRCam_reduction.md`` -> ``nircam-reduction``: the file's stem,
+    lowercased, without an ordering prefix, on the slug alphabet."""
+    stem = name[:-3] if name.lower().endswith('.md') else name
+    stem = re.sub(r'^\d+[-_.]', '', stem)
+    slug = re.sub(r'[^a-z0-9]+', '-', stem.lower()).strip('-')
+    if not slug:
+        raise PageError(f"docs file {name!r} gives an empty slug")
+    return slug[:64]
+
+
+def doc_title(markdown: str, fallback: str) -> str:
+    """The first ``# heading`` of a docs page, else *fallback*."""
+    for line in markdown.splitlines():
+        m = re.match(r'^#\s+(.+?)\s*#*\s*$', line)
+        if m:
+            return m.group(1)[:200]
+    return fallback[:200]
+
+
+def collect_docs_dir(directory: Path) -> list[dict]:
+    """``docs/*.md`` as ``[{slug, title, markdown}]``, in file-name order."""
+    docs, seen = [], set()
+    for p in sorted(directory.iterdir()):
+        if p.name.startswith('.'):
+            continue
+        if not p.is_file() or not p.name.lower().endswith('.md'):
+            raise PageError(f"{p} is not a markdown file (docs/ holds .md pages only)")
+        text = p.read_text(encoding='utf-8')
+        if not text.strip():
+            raise PageError(f"{p} is empty")
+        if len(text.encode('utf-8')) > MAX_MARKDOWN_BYTES:
+            raise PageError(f"{p} exceeds 1 MB")
+        slug = doc_slug(p.name)
+        if slug in seen:
+            raise PageError(f"two docs files give the slug {slug!r}")
+        seen.add(slug)
+        docs.append({'slug': slug, 'title': doc_title(text, slug), 'markdown': text})
+    if len(docs) > MAX_DOCS:
+        raise PageError(f"{len(docs)} docs pages; at most {MAX_DOCS}")
+    return docs
 
 
 def page_prefix(tag: str) -> str:
@@ -84,10 +139,12 @@ def asset_name(tag: str, storage_key: str) -> str:
 
 
 def collect_page_dir(directory: str | os.PathLike) -> PageDocument:
-    """Read ``README.md`` and every other regular file of *directory* (no
-    subdirectories, no hidden files), each read once and hashed from the
+    """Read ``README.md``, every other regular file of *directory* (figures;
+    no hidden files) and the pages of its ``docs/`` subdirectory when it has
+    one (no other subdirectory). Figures are read once and hashed from the
     bytes that will be uploaded. Validates names and sizes the way
-    ``dr_page_set`` does, so a bad directory fails before any upload."""
+    ``dr_page_set`` / ``dr_docs_set`` do, so a bad directory fails before any
+    upload."""
     d = Path(directory)
     if not d.is_dir():
         raise PageError(f"{d} is not a directory")
@@ -100,8 +157,12 @@ def collect_page_dir(directory: str | os.PathLike) -> PageDocument:
     if len(markdown.encode('utf-8')) > MAX_MARKDOWN_BYTES:
         raise PageError(f"{readme} exceeds 1 MB")
     assets: list[PageAsset] = []
+    docs = None
     for p in sorted(d.iterdir()):
         if p.name == README or p.name.startswith('.'):
+            continue
+        if p.name == DOCS_DIR and p.is_dir():
+            docs = collect_docs_dir(p)
             continue
         if not p.is_file():
             raise PageError(f"{p} is not a regular file (subdirectories are not pushed)")
@@ -115,7 +176,7 @@ def collect_page_dir(directory: str | os.PathLike) -> PageDocument:
         assets.append(PageAsset(p.name, p, size, 'sha256:' + hashlib.sha256(data).hexdigest(), ctype, data))
     if len(assets) > MAX_ASSETS:
         raise PageError(f"{len(assets)} assets; at most {MAX_ASSETS}")
-    return PageDocument(markdown, assets)
+    return PageDocument(markdown, assets, docs)
 
 
 def fetch_release_state(client, tag: str) -> str | None:
@@ -128,8 +189,8 @@ def check_editable(client, tag: str) -> str:
     state = fetch_release_state(client, tag)
     if state is None:
         raise PageError(f"no release {tag} (or not visible to this account)")
-    if state in ('published', 'withdrawn'):
-        raise PageError(f"release {tag} is {state}; its page is frozen with it")
+    if state == 'withdrawn':
+        raise PageError(f"release {tag} is withdrawn; its page is not edited")
     if state not in EDITABLE_STATES:
         raise PageError(f"release {tag} is {state}; set its page once the freeze has landed")
     return state
@@ -188,21 +249,27 @@ def _put_asset(s3, bucket: str, tag: str, asset: PageAsset, log) -> str:
 
 def push_page(client, s3, bucket: str, tag: str, directory: str | os.PathLike, *,
               dry_run: bool = False, log=None) -> dict:
-    """Upload the directory's assets and set the page. Returns the
-    ``dr_page_set`` summary (or the plan under ``dry_run``) with ``uploads``
-    (per asset: uploaded / reused) and ``deleted`` (the ``removed_keys`` the
-    database retired, deleted from the bucket after the call)."""
+    """Upload the directory's assets, set the page, and set the release's
+    docs when the directory has a ``docs/``. Returns the ``dr_page_set``
+    summary (or the plan under ``dry_run``) with ``uploads`` (per asset:
+    uploaded / reused), ``deleted`` (the ``removed_keys`` the database
+    retired, deleted from the bucket after the call) and ``docs`` (how many
+    pages were set, None when untouched). *s3* may be None for a page without
+    figures (a draft)."""
     say = log or (lambda m: None)
     doc = collect_page_dir(directory)
     state = check_editable(client, tag)
     plan = [{'name': a.name, 'storage_key': a.storage_key(tag), 'content_hash': a.content_hash,
              'size_bytes': a.size_bytes, 'content_type': a.content_type} for a in doc.assets]
-    say(f"{tag} ({state}): {len(doc.markdown.encode('utf-8')):,} bytes of markdown, {len(plan)} asset(s)")
+    say(f"{tag} ({state}): {len(doc.markdown.encode('utf-8')):,} bytes of markdown, {len(plan)} asset(s)"
+        + (f", {len(doc.docs)} docs page(s)" if doc.docs is not None else ''))
     for a in plan:
         say(f"  {a['storage_key']}  {a['size_bytes']:,} B")
     if dry_run:
         return {'tag': tag, 'state': state, 'dry_run': True, 'markdown_bytes': len(doc.markdown.encode('utf-8')),
-                'assets': plan}
+                'assets': plan, 'docs': None if doc.docs is None else [d['slug'] for d in doc.docs]}
+    if doc.assets and s3 is None:
+        raise PageError("the page has figures; pushing them needs OSN credentials for the data bucket")
     uploads = {a.name: _put_asset(s3, bucket, tag, a, say) for a in doc.assets}
     payload = [{'name': a['name'], 'storage_key': a['storage_key'], 'content_hash': a['content_hash'],
                 'size_bytes': a['size_bytes'], 'backend': 'osn', 'bucket': 'data'} for a in plan]
@@ -219,12 +286,25 @@ def push_page(client, s3, bucket: str, tag: str, directory: str | os.PathLike, *
         raise RuntimeError(f"dr_page_set returned an unexpected payload: {data!r}")
     # exactly the keys the database retired in its transaction, nothing else
     removed = [k for k in (data.get('removed_keys') or []) if isinstance(k, str) and k.startswith(page_prefix(tag))]
+    deleted = []
     for k in removed:
+        if s3 is None:
+            say(f"  retired {k} left in the bucket (no OSN credentials)")
+            continue
         s3.delete_object(Bucket=bucket, Key=k)
+        deleted.append(k)
         say(f"  deleted retired {k}")
     data = dict(data)
     data['uploads'] = uploads
-    data['deleted'] = removed
+    data['deleted'] = deleted
+    data['docs'] = None
+    if doc.docs is not None:
+        try:
+            resp = client.rpc('dr_docs_set', {'p_tag': tag, 'p_docs': doc.docs}).execute()
+        except Exception as e:  # noqa: BLE001
+            raise PageError(f"the page is set, but dr_docs_set refused the docs: "
+                            f"{getattr(e, 'message', None) or e}") from e
+        data['docs'] = int((resp.data or {}).get('docs') or 0) if isinstance(resp.data, dict) else len(doc.docs)
     return data
 
 

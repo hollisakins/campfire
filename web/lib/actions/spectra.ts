@@ -11,6 +11,7 @@ import { filterTree, resolveSelection, treeRejection } from '@/lib/server/catalo
 import { displayParams, selectionParams, sortParams } from '@/lib/catalog-query/selection';
 import { treeReadsColumn } from '@/lib/catalog-query/vocabulary';
 import type { FilterOptions } from './filter-params';
+import type { Database } from '@/lib/supabase/database.types';
 export type { FilterOptions, FilterMode } from './filter-params';
 
 export interface SpectraResult {
@@ -121,7 +122,10 @@ export async function getSpectra(
     if (tree) delete callParams.p_radius_degrees;
 
     // Call the RPC function for server-side filtering, sorting, and pagination
-    const { data, error } = await supabase.rpc(rpcName, callParams);
+    const { data, error } = await supabase.rpc(
+      rpcName,
+      callParams as Database['public']['Functions'][typeof rpcName]['Args'],
+    );
 
     if (error) {
       console.error('Error fetching spectra:', error);
@@ -139,7 +143,7 @@ export async function getSpectra(
 
     // The RPC returns a single row with targets array and total_count
     const result = data?.[0] || { targets: [], total_count: 0 };
-    const targets = result.targets || [];
+    const targets = (result.targets || []) as unknown[];
     // -1 = count skipped (p_include_count false); the caller fills it in.
     const rawCount = Number(result.total_count);
     const totalCount = Number.isFinite(rawCount) ? rawCount : 0;
@@ -309,12 +313,12 @@ export async function getSpectrumById(targetId: string): Promise<{
       };
     }
 
-    const spectra: Spectrum[] = data.spectra || [];
+    const spectra = (data.spectra || []) as Spectrum[];
     const maxSnr = spectra.length > 0
       ? Math.max(...spectra.map(s => s.signal_to_noise || 0))
       : null;
 
-    const spectrumTarget: SpectrumTarget = {
+    const spectrumTarget = {
       id: data.id,
       target_id: data.target_id,
       program_slug: data.program_slug,
@@ -336,7 +340,7 @@ export async function getSpectrumById(targetId: string): Promise<{
       max_snr: maxSnr ?? undefined,
       num_gratings: spectra.length,
       parent_object_id: data.parent_object?.object_id ?? undefined,
-    };
+    } as SpectrumTarget;
 
     return {
       spectrum: spectrumTarget,
@@ -473,7 +477,7 @@ export async function getPinnedObjectsMetadata(
       metadata[row.target_id] = {
         field: row.field,
         redshift: row.redshift,
-        redshift_quality: row.redshift_quality,
+        redshift_quality: row.redshift_quality as number,
       };
     }
 
