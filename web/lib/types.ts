@@ -189,14 +189,12 @@ export interface AccountRequest {
 // are pulled from the parent object by the spectra RPC and surfaced here so
 // the table renderer can type them as `DbTarget`.
 //
-// Key naming (rework): `target_key_tmp` is the target's integer key
-// (targets.target_id) under a temporary name while the app is renamed; it
-// becomes `target_id` once everything compiles. Map rows from the database
-// with `targetFromDb()` (lib/row-keys.ts). In objects mode the table reuses this shape for
-// an object row: `target_key_tmp` then holds the object's key and
-// `target_name` the object's name.
+// `target_id` is the row's integer key: the target's (targets.target_id) for
+// the live spectra RPC, the spectrum's for a release or snapshot in spectra
+// mode. In objects mode the table reuses this shape for an object row:
+// `target_id` then holds the object's key and `target_name` the object's name.
 export interface DbTarget {
-  target_key_tmp: number;
+  target_id: number;
   target_name: string;
   program_slug: string;
   field: string;
@@ -215,8 +213,8 @@ export interface DbTarget {
 }
 
 export interface Spectrum {
-  /** spectra.spectrum_id, the integer key (temporary name; see DbTarget). */
-  spectrum_key_tmp: number;
+  /** spectra.spectrum_id, the integer key. */
+  spectrum_id: number;
   /** Stable filename-derived name (basename of fits_path with `_spec.fits` stripped). */
   spectrum_name: string;
   target_name: string;  // FK to targets.target_name
@@ -309,7 +307,7 @@ export interface ObjectListOverview extends ObjectList {
 
 export interface ObjectListMemberWithObject extends ObjectListMember {
   object: {
-    object_key_tmp: number;
+    object_id: number;
     object_name: string;
     field: string;
     ra: number;
@@ -670,8 +668,8 @@ export interface SpectrumTarget extends DbTarget {
 // Member targets are stateless provenance — inspection state lives on the
 // parent object.
 export interface ObjectMemberTarget {
-  /** targets.target_id, the integer key (temporary name; see DbTarget). */
-  target_key_tmp: number;
+  /** targets.target_id, the integer key. */
+  target_id: number;
   target_name: string;
   program_slug: string;
   program_name: string;
@@ -708,8 +706,8 @@ export interface ObjectPhotometry {
 }
 
 export interface ObjectDetail {
-  /** objects.object_id, the integer key (temporary name; see DbTarget). */
-  object_key_tmp: number;
+  /** objects.object_id, the integer key. */
+  object_id: number;
   object_name: string;
   field: string;
   ra: number;

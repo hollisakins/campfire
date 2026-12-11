@@ -4,7 +4,6 @@ import { createClient } from '@/lib/supabase/server';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { fetchMyShareRoles } from '@/lib/server/lists';
-import { objectFromDb } from '@/lib/row-keys';
 import type {
   ObjectList,
   ObjectListMember,
@@ -578,9 +577,8 @@ export async function getListBySlug(
 
   const members: ObjectListMemberWithObject[] = (membersData ?? []).map(m => {
     if (!m.object) return { ...m, object: null } as ObjectListMemberWithObject;
-    const obj = objectFromDb(m.object);
-    const agg = scopedAgg.get(obj.object_key_tmp) ?? { n_spectra: 0, max_snr: null };
-    return { ...m, object: { ...obj, n_spectra: agg.n_spectra, max_snr: agg.max_snr } } as ObjectListMemberWithObject;
+    const agg = scopedAgg.get(m.object.object_id) ?? { n_spectra: 0, max_snr: null };
+    return { ...m, object: { ...m.object, n_spectra: agg.n_spectra, max_snr: agg.max_snr } } as ObjectListMemberWithObject;
   });
 
   return {

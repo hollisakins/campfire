@@ -1,10 +1,9 @@
 import { NextRequest } from 'next/server';
 import { getRequestPrincipal } from '@/lib/auth/identity';
-import { objectFromDb } from '@/lib/row-keys';
 
 export interface NearbyObject {
-  /** objects.object_id, the integer key (temporary name; see lib/row-keys.ts). */
-  object_key_tmp: number;
+  /** objects.object_id, the integer key. */
+  object_id: number;
   object_name: string;
   field: string;
   ra: number;
@@ -74,7 +73,7 @@ export async function GET(request: NextRequest) {
       console.error('objects near error:', error);
       return Response.json({ error: error.message }, { status: 500 });
     }
-    const body: NearbyObjectsResponse = { objects: (data ?? []).map((row) => objectFromDb(row) as NearbyObject) };
+    const body: NearbyObjectsResponse = { objects: (data ?? []) as NearbyObject[] };
     return Response.json(body, { headers });
   } catch (err) {
     console.error('objects near error:', err);

@@ -50,7 +50,7 @@ const DEFAULT_FILTERS: FilterState = {
 };
 
 const ALL_COLUMNS = [
-  { id: 'target_id', label: 'Target ID', alwaysVisible: true },
+  { id: 'target_name', label: 'Target ID', alwaysVisible: true },
   { id: 'field', label: 'Field', defaultVisible: true },
   { id: 'observation', label: 'Observation', defaultVisible: false },
   { id: 'gratings', label: 'Gratings', defaultVisible: true },
@@ -757,7 +757,7 @@ export default function OverflowPanelPage() {
                   const quality = getQualityDef(row.redshift_quality);
                   return (
                     <tr
-                      key={row.target_key_tmp}
+                      key={row.target_id}
                       className={`
                         border-b border-border last:border-0
                         ${idx % 2 === 0 ? 'bg-background' : 'bg-slate-50/50 dark:bg-slate-800/50'}
@@ -766,7 +766,7 @@ export default function OverflowPanelPage() {
                     >
                       {visibleColumns.map(col => (
                         <td key={col.id} className="px-4 py-2.5 whitespace-nowrap">
-                          {col.id === 'target_id' && (
+                          {col.id === 'target_name' && (
                             <span className="font-mono text-sm text-primary">{row.target_name}</span>
                           )}
                           {col.id === 'field' && (

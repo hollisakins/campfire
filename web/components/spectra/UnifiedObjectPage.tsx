@@ -40,7 +40,7 @@ interface UnifiedObjectPageProps {
 
 function buildInitialVisibility(members: ObjectMemberTarget[]): Record<number, boolean> {
   const v: Record<number, boolean> = {};
-  for (const m of members) for (const s of m.spectra) v[s.spectrum_key_tmp] = true;
+  for (const m of members) for (const s of m.spectra) v[s.spectrum_id] = true;
   return v;
 }
 
@@ -90,7 +90,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
     if (!member) return;
     setSpectrumVisibility(prev => {
       const next = { ...prev };
-      for (const s of member.spectra) next[s.spectrum_key_tmp] = visible;
+      for (const s of member.spectra) next[s.spectrum_id] = visible;
       return next;
     });
   }, [object.member_targets]);
@@ -110,7 +110,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
 
   const handleExpandAll = useCallback(() => {
     const all = new Set<number>();
-    for (const m of object.member_targets) for (const s of m.spectra) all.add(s.spectrum_key_tmp);
+    for (const m of object.member_targets) for (const s of m.spectra) all.add(s.spectrum_id);
     setExpandedSpectra(all);
   }, [object.member_targets]);
 
@@ -140,15 +140,15 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const jumpedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!spectrumParam) return;
-    const key = `${object.object_key_tmp}:${spectrumParam}`;
+    const key = `${object.object_id}:${spectrumParam}`;
     if (jumpedRef.current === key) return;
     const match = object.member_targets
       .flatMap(m => m.spectra)
       .find(s => s.spectrum_name === spectrumParam);
     if (!match) return;
     jumpedRef.current = key;
-    handleJumpToSpectrum(match.spectrum_key_tmp);
-  }, [spectrumParam, object.object_key_tmp, object.member_targets, handleJumpToSpectrum]);
+    handleJumpToSpectrum(match.spectrum_id);
+  }, [spectrumParam, object.object_id, object.member_targets, handleJumpToSpectrum]);
 
   // Section 1 filter pills.
   const sortedGratings = useMemo(() =>
@@ -184,7 +184,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
             ? m.target_name
             : `${m.target_name} (${disperserLabel(s.grating, s.filter)})`,
           color: getSpectrumShade(colors[m.target_name], i),
-          visible: spectrumVisibility[s.spectrum_key_tmp] ?? true,
+          visible: spectrumVisibility[s.spectrum_id] ?? true,
         }))
     ),
     [filteredMembers, spectrumVisibility, selectedGrating, colors, plottable]
@@ -223,20 +223,20 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
     version: object.version,
   }), [object.redshift_auto, object.redshift_inspected, object.redshift_quality, object.inspected_used_auto, object.last_inspected_at, object.last_inspected_by, object.version]);
 
-  const inspection = useInspectionState(object.object_key_tmp, initialInspection);
+  const inspection = useInspectionState(object.object_id, initialInspection);
 
   // Reset inspection + expansion when navigating between objects.
-  const prevObjectIdRef = useRef(object.object_key_tmp);
+  const prevObjectIdRef = useRef(object.object_id);
   useEffect(() => {
-    if (object.object_key_tmp !== prevObjectIdRef.current) {
-      prevObjectIdRef.current = object.object_key_tmp;
+    if (object.object_id !== prevObjectIdRef.current) {
+      prevObjectIdRef.current = object.object_id;
       inspection.resetState(initialInspection);
       setExpandedSpectra(new Set());
       setSpectrumVisibility(buildInitialVisibility(object.member_targets));
       setReviewedLocally(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [object.object_key_tmp]);
+  }, [object.object_id]);
 
   // Block accidental nav with unsaved inspection state.
   useEffect(() => {
@@ -252,7 +252,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
   const cutoutMemberColors = useMemo(() => {
     const mc: Record<string, string> = {};
     for (const m of object.member_targets) {
-      const anyVisible = m.spectra.some(s => spectrumVisibility[s.spectrum_key_tmp] ?? true);
+      const anyVisible = m.spectra.some(s => spectrumVisibility[s.spectrum_id] ?? true);
       if (anyVisible) mc[m.target_name] = colors[m.target_name];
     }
     return mc;
@@ -304,7 +304,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
               </h1>
               <StalenessBadge
                 needsReview={!reviewedLocally && object.needs_review}
-                objectId={object.object_key_tmp}
+                objectId={object.object_id}
                 version={inspection.version}
                 canMarkReviewed={!readOnly && !!userProfile?.can_inspect}
                 onReviewed={() => setReviewedLocally(true)}
@@ -422,7 +422,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
                   navigation, and without a remount the viewer's uirevision
                   would carry one object's zoom onto the next object's plot. */}
               <MultiSpectrumViewer
-                key={object.object_key_tmp}
+                key={object.object_id}
                 sources={sources}
                 grating={selectedGrating}
                 redshift={object.redshift}
@@ -474,7 +474,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
           {/* comments belong to the live catalog: a release or snapshot has none */}
           {source.capabilities.edit && (
             <section className="mb-8">
-              <ObjectComments objectDbId={object.object_key_tmp} memberTargets={object.member_targets} />
+              <ObjectComments objectDbId={object.object_id} memberTargets={object.member_targets} />
             </section>
           )}
 
@@ -492,7 +492,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
 
       {!readOnly && (
         <FloatingInspectionPanel
-          objectId={object.object_key_tmp}
+          objectId={object.object_id}
           ra={object.ra}
           dec={object.dec}
           inspection={inspection}

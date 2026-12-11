@@ -36,7 +36,7 @@ const SIBLINGS: [SidecarKind, string][] = [
 
 function spectrumOf(s: Row): Spectrum {
   return {
-    spectrum_key_tmp: Number(s.spectrum_id),
+    spectrum_id: Number(s.spectrum_id),
     spectrum_name: str(s.spectrum_name) ?? '',
     target_name: str(s.target_name) ?? '',
     grating: str(s.grating) ?? '',
@@ -147,7 +147,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         const m = members.get(Number(o.object_id)) ?? { targets: [], spectra: [] };
         const agg = scoped(m.targets, m.spectra);
         return {
-          target_key_tmp: Number(o.object_id),
+          target_id: Number(o.object_id),
           target_name: str(o.object_name) ?? '',
           field: str(o.field) ?? '',
           ra: Number(o.ra),
@@ -195,7 +195,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         const o = t ? objectById.get(Number(t.object_id)) : undefined;
         const slug = str(s.program_slug) ?? '';
         return {
-          target_key_tmp: Number(s.spectrum_id),
+          target_id: Number(s.spectrum_id),
           target_name: str(s.target_name) ?? '',
           parent_object_name: str(o?.object_name) ?? undefined,
           program_slug: slug,
@@ -328,7 +328,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     if (targets.length === 0) return null;
     const programName = new Map(programs.map((p) => [String(p.program_slug), str(p.program_name)]));
     const memberTargets: ObjectMemberTarget[] = targets.map((t) => ({
-      target_key_tmp: Number(t.target_id),
+      target_id: Number(t.target_id),
       target_name: String(t.target_name),
       program_slug: String(t.program_slug),
       program_name: programName.get(String(t.program_slug)) ?? String(t.program_slug),
@@ -341,7 +341,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     })).sort((a, b) => (b.max_snr || 0) - (a.max_snr || 0));
 
     const header: ObjectHeader = {
-      object_key_tmp: id,
+      object_id: id,
       object_name: str(o.object_name) ?? name,
       field: str(o.field) ?? '',
       ra: Number(o.ra),
@@ -523,13 +523,13 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     async near(ra, dec, radiusArcsec, limit, exclude) {
       const rows = await reader.all('objects', { cone: { ra, dec, radius: radiusArcsec / 3600 } }, 2000);
       const close = nearest(rows.map((o) => ({
-        object_key_tmp: Number(o.object_id), object_name: str(o.object_name) ?? '', field: str(o.field) ?? '',
+        object_id: Number(o.object_id), object_name: str(o.object_name) ?? '', field: str(o.field) ?? '',
         ra: Number(o.ra), dec: Number(o.dec), redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
         gratings: strings(o.gratings), n_spectra: Number(o.n_spectra ?? 0), distance: 0,
       })), ra, dec, limit, exclude);
-      const members = await membersOf(close.map((o) => o.object_key_tmp));
+      const members = await membersOf(close.map((o) => o.object_id));
       return close.map((o) => {
-        const m = members.get(o.object_key_tmp) ?? { targets: [], spectra: [] };
+        const m = members.get(o.object_id) ?? { targets: [], spectra: [] };
         const agg = scoped(m.targets, m.spectra);
         return { ...o, gratings: agg.gratings, n_spectra: agg.n_spectra };
       });

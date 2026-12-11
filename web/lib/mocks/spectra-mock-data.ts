@@ -28,7 +28,7 @@ const GRATINGS = ['PRISM', 'G140M', 'G235M', 'G395M'] as const;
 // Helper to generate random spectra for an object
 function generateSpectra(objectId: string, gratingSet: string[], baseSNR: number, dqFlags: number): Spectrum[] {
   return gratingSet.map((grating) => ({
-    spectrum_key_tmp: Math.floor(Math.random() * 100000),
+    spectrum_id: Math.floor(Math.random() * 100000),
     spectrum_name: `${objectId}_${grating.toLowerCase()}`,
     target_name: objectId,
     grating,
@@ -140,7 +140,7 @@ function generateMockSpectra(): SpectrumTarget[] {
     const totalExptime = spectra.reduce((sum, s) => sum + ((s as Spectrum & { exptime?: number }).exptime || 0), 0);
 
     objects.push({
-      target_key_tmp: id++,
+      target_id: id++,
       target_name: objectId,
       program_slug: config.program.program_slug,
       program_name: config.program.program_name || undefined,

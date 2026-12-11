@@ -12,7 +12,7 @@ import type { CommentWithUser } from '@/lib/types';
 import { MessageSquare, Send } from 'lucide-react';
 
 interface MemberTarget {
-  target_key_tmp: number;
+  target_id: number;
   target_name: string;
 }
 
@@ -35,7 +35,7 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
 
   const [newComment, setNewComment] = useState('');
   const [selectedTargetId, setSelectedTargetId] = useState<string>(
-    memberTargets.length === 1 ? String(memberTargets[0].target_key_tmp) : ''
+    memberTargets.length === 1 ? String(memberTargets[0].target_id) : ''
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,12 +46,12 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
   const targetDisplayMap = useMemo(() => {
     const map: Record<number, string> = {};
     for (const m of memberTargets) {
-      map[m.target_key_tmp] = m.target_name;
+      map[m.target_id] = m.target_name;
     }
     return map;
   }, [memberTargets]);
 
-  const memberDbIds = useMemo(() => memberTargets.map(m => m.target_key_tmp), [memberTargets]);
+  const memberDbIds = useMemo(() => memberTargets.map(m => m.target_id), [memberTargets]);
 
   // The comment read was prod's single most expensive query shape: 346
   // comments exist across 42 k objects, yet every object view ran the
@@ -184,7 +184,7 @@ export const ObjectComments: React.FC<ObjectCommentsProps> = ({ objectDbId, memb
               >
                 <option value="">General</option>
                 {memberTargets.map(m => (
-                  <option key={m.target_key_tmp} value={String(m.target_key_tmp)}>
+                  <option key={m.target_id} value={String(m.target_id)}>
                     {m.target_name}
                   </option>
                 ))}

@@ -8,7 +8,7 @@ import type { ObjectMemberTarget, Spectrum } from '@/lib/types';
 
 interface SpectraDetailSectionProps {
   members: ObjectMemberTarget[];
-  /** Spectrum key (spectrum_key_tmp) → visible? (sidebar checkboxes). */
+  /** Spectrum key (spectrum_id) → visible? (sidebar checkboxes). */
   spectrumVisibility: Record<number, boolean>;
   /** target name → hex color (member palette) */
   colors: Record<string, string>;
@@ -43,7 +43,7 @@ export const SpectraDetailSection: React.FC<SpectraDetailSectionProps> = ({
       members.flatMap(m =>
         m.spectra
           .map((spectrum, memberIndex) => ({ member: m, spectrum, memberIndex }))
-          .filter(({ spectrum }) => spectrumVisibility[spectrum.spectrum_key_tmp] ?? true)
+          .filter(({ spectrum }) => spectrumVisibility[spectrum.spectrum_id] ?? true)
       ),
     [members, spectrumVisibility]
   );
@@ -59,7 +59,7 @@ export const SpectraDetailSection: React.FC<SpectraDetailSectionProps> = ({
       if (e.key !== 'j' && e.key !== 'J' && e.key !== 'k' && e.key !== 'K') return;
 
       const els = cards
-        .map(c => document.getElementById(`spec-card-${c.spectrum.spectrum_key_tmp}`))
+        .map(c => document.getElementById(`spec-card-${c.spectrum.spectrum_id}`))
         .filter((el): el is HTMLElement => el != null);
       if (els.length === 0) return;
 
@@ -93,7 +93,7 @@ export const SpectraDetailSection: React.FC<SpectraDetailSectionProps> = ({
     );
   }
 
-  const allExpanded = cards.every(c => expanded.has(c.spectrum.spectrum_key_tmp));
+  const allExpanded = cards.every(c => expanded.has(c.spectrum.spectrum_id));
 
   return (
     <div>
@@ -123,13 +123,13 @@ export const SpectraDetailSection: React.FC<SpectraDetailSectionProps> = ({
       <div className="space-y-3">
         {cards.map(({ member, spectrum, memberIndex }) => (
           <SpectrumDetailCard
-            key={spectrum.spectrum_key_tmp}
-            cardId={`spec-card-${spectrum.spectrum_key_tmp}`}
+            key={spectrum.spectrum_id}
+            cardId={`spec-card-${spectrum.spectrum_id}`}
             spectrum={spectrum}
             targetName={member.target_name}
             color={getSpectrumShade(colors[member.target_name], memberIndex)}
-            expanded={expanded.has(spectrum.spectrum_key_tmp)}
-            onToggle={() => onToggleExpand(spectrum.spectrum_key_tmp)}
+            expanded={expanded.has(spectrum.spectrum_id)}
+            onToggle={() => onToggleExpand(spectrum.spectrum_id)}
             objectRedshift={objectRedshift}
           />
         ))}

@@ -130,7 +130,7 @@ export const NearbyObjects: React.FC<NearbyObjectsProps> = ({
                 const quality = getQualityInfo(obj.redshift_quality);
                 return (
                   <tr
-                    key={obj.object_key_tmp}
+                    key={obj.object_id}
                     className="border-b border-border hover:bg-card-hover transition-colors"
                   >
                     <td className="py-3 px-4">

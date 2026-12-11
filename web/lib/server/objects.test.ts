@@ -9,10 +9,10 @@ import { scopeObjectAggregates } from './objects';
 import type { ObjectMemberTarget, Spectrum } from '@/lib/types';
 
 const spec = (over: Partial<Spectrum>): Spectrum => ({
-  spectrum_key_tmp: 1, spectrum_name: 's', target_name: 't', grating: 'PRISM', fits_path: 'p', ...over,
+  spectrum_id: 1, spectrum_name: 's', target_name: 't', grating: 'PRISM', fits_path: 'p', ...over,
 } as Spectrum);
 const member = (over: Partial<ObjectMemberTarget>): ObjectMemberTarget => ({
-  target_key_tmp: 1, target_name: 't', program_slug: 'prog', program_name: 'Prog', observation: 'o',
+  target_id: 1, target_name: 't', program_slug: 'prog', program_name: 'Prog', observation: 'o',
   ra: 0, dec: 0, max_snr: null, max_exposure_time: null, spectra: [], ...over,
 });
 
@@ -23,11 +23,11 @@ describe('scopeObjectAggregates', () => {
   it('recomputes counts, programs, gratings and maxima from the scoped members', () => {
     const out = scopeObjectAggregates([
       member({ program_slug: 'b', spectra: [
-        spec({ spectrum_key_tmp: 1, grating: 'PRISM', signal_to_noise: 5, exposure_time: 100 }),
-        spec({ spectrum_key_tmp: 2, grating: 'G140M', signal_to_noise: null, exposure_time: 300 }),
+        spec({ spectrum_id: 1, grating: 'PRISM', signal_to_noise: 5, exposure_time: 100 }),
+        spec({ spectrum_id: 2, grating: 'G140M', signal_to_noise: null, exposure_time: 300 }),
       ] }),
-      member({ target_key_tmp: 2, target_name: 't2', program_slug: 'a', spectra: [
-        spec({ spectrum_key_tmp: 3, grating: 'PRISM', signal_to_noise: 12, exposure_time: null }),
+      member({ target_id: 2, target_name: 't2', program_slug: 'a', spectra: [
+        spec({ spectrum_id: 3, grating: 'PRISM', signal_to_noise: 12, exposure_time: null }),
       ] }),
     ]);
     expect(out).toEqual({

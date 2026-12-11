@@ -29,7 +29,7 @@ export const runtime = 'nodejs';
  *   filter-options                programs, fields, observations, bands
  *   objects/lines?spectra=        emission-line fits of some spectra
  *   objects/near?ra&dec&radius    nearby objects
- *   objects/adjacent?id=          the previous and next object in the filtered, sorted list
+ *   objects/adjacent?object_name= the previous and next object in the filtered, sorted list
  *   catalog-query/count           how many rows a filter state selects
  *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
  *   photometry-pz?object_name=    the P(z) curve and best-fit template of an object
@@ -107,8 +107,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return json(await adapter.lines(ids));
     }
     case 'objects/adjacent': {
-      const id = q.get('id');
-      if (!id) return fail(400, 'Missing id');
+      // `id` is the parameter's old name (it always took the name)
+      const id = q.get('object_name') || q.get('id');
+      if (!id) return fail(400, 'Missing object_name');
       const { sortColumn, sortDirection } = parseSortingFromURL(q, 'objects');
       return json(await adapter.adjacent(id, { filters: parseFiltersFromURL(q, 'objects'), sortColumn, sortDirection }));
     }

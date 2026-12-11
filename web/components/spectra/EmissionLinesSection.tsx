@@ -109,13 +109,13 @@ const FitHeader: React.FC<{ fit: ObjectLineFit; observation?: string; showObserv
 export const EmissionLinesSection: React.FC<EmissionLinesSectionProps> = ({ spectra }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const inView = useInView(ref);
-  const ids = useMemo(() => spectra.map((s) => s.spectrum_key_tmp), [spectra]);
+  const ids = useMemo(() => spectra.map((s) => s.spectrum_id), [spectra]);
   const { data, isPending, error } = useObjectLinesQuery(ids, inView);
   const [showComponents, setShowComponents] = useState(false);
 
   const observationOf = useMemo(() => {
     const m = new Map<number, string | undefined>();
-    for (const s of spectra) m.set(s.spectrum_key_tmp, s.observation);
+    for (const s of spectra) m.set(s.spectrum_id, s.observation);
     return m;
   }, [spectra]);
   const observations = new Set(spectra.map((s) => s.observation).filter(Boolean));

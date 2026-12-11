@@ -19,7 +19,6 @@ import { generateDownloadUrls } from '@/lib/r2';
 import { hmacBase64Url } from '@/lib/server/worker-token';
 import { urlForRequest } from '@/lib/server/request-host';
 import { authorizeKeysInChunks } from '@/lib/server/authorized-keys';
-import { spectrumFromDb, type WithSpectrumId } from '@/lib/row-keys';
 import { imagingProductTypes } from '@/lib/imaging-instruments';
 
 // The exposure-map FITS of every imaging instrument (`<instrument>_expmap`).
@@ -101,7 +100,7 @@ interface ObjectsCsvRow {
 }
 
 interface SpectraCsvRow {
-  spectrum_key_tmp: number;    // spectra.spectrum_id — keyset cursor, not a CSV column
+  spectrum_id: number;         // spectra.spectrum_id — keyset cursor, not a CSV column
   spectrum_name: string | null;
   target_name: string;
   grating: string;
@@ -206,11 +205,10 @@ export async function generateCSV(
     }
 
     // Spectra mode: one row per spectrum (target_name, grating, filter).
-    const { data: dbRows, error: rpcError } = await paginateRpcKeyset<WithSpectrumId<SpectraCsvRow>>(
+    const { data: rows, error: rpcError } = await paginateRpcKeyset<SpectraCsvRow>(
       supabase, 'get_csv_export_spectra', { ...selection.params, ...displayParams(filters, root), p_spectrum_ids: selection.ids },
       { cursorParam: 'p_after_id', getCursor: r => r.spectrum_id, maxRows: CSV_EXPORT_ROW_LIMIT },
     );
-    const rows: SpectraCsvRow[] = dbRows.map(r => spectrumFromDb(r));
 
     if (rpcError) {
       console.error('Error fetching spectra CSV data:', rpcError);

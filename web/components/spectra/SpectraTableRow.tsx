@@ -34,7 +34,7 @@ export const SpectraTableRow = memo(SpectraTableRowComponent, (prevProps, nextPr
   return (
     // The row's key: object key in objects mode, target key in spectra mode
     // (one mode per table instance, so the comparison never mixes the two).
-    prevProps.row.original.target_key_tmp === nextProps.row.original.target_key_tmp &&
+    prevProps.row.original.target_id === nextProps.row.original.target_id &&
     prevProps.visibleColumnIds === nextProps.visibleColumnIds
   );
 });

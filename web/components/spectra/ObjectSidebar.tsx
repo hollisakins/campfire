@@ -8,7 +8,7 @@ interface ObjectSidebarProps {
   members: ObjectMemberTarget[];
   /** Color per target name (sidebar palette). */
   colors: Record<string, string>;
-  /** Spectrum key (spectrum_key_tmp) → visible? */
+  /** Spectrum key (spectrum_id) → visible? */
   spectrumVisibility: Record<number, boolean>;
   /** Per-spectrum checkbox toggle. */
   onSpectrumVisibility: (spectrumId: number, visible: boolean) => void;
@@ -24,7 +24,7 @@ function targetState(member: ObjectMemberTarget, visibility: Record<number, bool
   if (member.spectra.length === 0) return 'off';
   let onCount = 0;
   for (const s of member.spectra) {
-    if (visibility[s.spectrum_key_tmp]) onCount++;
+    if (visibility[s.spectrum_id]) onCount++;
   }
   if (onCount === 0) return 'off';
   if (onCount === member.spectra.length) return 'on';
@@ -77,25 +77,25 @@ export const ObjectSidebar: React.FC<ObjectSidebarProps> = ({
               {/* Child spectrum rows */}
               <ul className="pl-5 mt-0.5 space-y-0.5">
                 {member.spectra.map((spectrum, i) => {
-                  const visible = spectrumVisibility[spectrum.spectrum_key_tmp] ?? true;
+                  const visible = spectrumVisibility[spectrum.spectrum_id] ?? true;
                   const childColor = getSpectrumShade(targetColor, i);
 
                   return (
-                    <li key={spectrum.spectrum_key_tmp} className="flex items-center gap-1.5">
+                    <li key={spectrum.spectrum_id} className="flex items-center gap-1.5">
                       <span className="text-text-tertiary text-xs leading-none select-none">
                         ↳
                       </span>
                       <input
                         type="checkbox"
                         checked={visible}
-                        onChange={(e) => onSpectrumVisibility(spectrum.spectrum_key_tmp, e.target.checked)}
+                        onChange={(e) => onSpectrumVisibility(spectrum.spectrum_id, e.target.checked)}
                         style={{ accentColor: childColor }}
                         className="rounded border-border-strong focus:ring-accent w-3.5 h-3.5"
                         title={`Toggle ${spectrum.grating} on the comparison plot`}
                       />
                       <button
                         type="button"
-                        onClick={() => onJumpToSpectrum(spectrum.spectrum_key_tmp)}
+                        onClick={() => onJumpToSpectrum(spectrum.spectrum_id)}
                         className="flex-1 min-w-0 text-left text-xs px-1 py-0.5 rounded hover:bg-card-hover dark:hover:bg-card hover:text-primary dark:hover:text-primary text-text-primary"
                         title={`Jump to ${spectrum.grating} card`}
                       >

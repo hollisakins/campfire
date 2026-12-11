@@ -67,7 +67,7 @@ export const NearbyObjectsPreview: React.FC<NearbyObjectsPreviewProps> = ({
 
           return (
             <button
-              key={obj.object_key_tmp}
+              key={obj.object_id}
               onClick={() => {
                 if (inQueue) {
                   onNavigate(objId);

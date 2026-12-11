@@ -36,7 +36,7 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
   onSave,
   onSaveAndNext,
 }) => {
-  const memberTargetIds = object.member_targets.map(m => m.target_key_tmp);
+  const memberTargetIds = object.member_targets.map(m => m.target_id);
 
   return (
     <div className="flex-shrink-0 w-[320px] border-l border-border
@@ -75,7 +75,7 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
           onNavigate={onNavigateToObject}
         />
         <CommentsPreview
-          objectDbId={object.object_key_tmp}
+          objectDbId={object.object_id}
           memberTargetIds={memberTargetIds}
           commentCount={commentCount}
         />

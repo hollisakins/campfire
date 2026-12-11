@@ -6,7 +6,6 @@ import { getRequestIdentity } from '@/lib/auth/identity';
 import { getAccessContext } from '@/lib/auth/access-context';
 import { createServiceClient } from '@/lib/supabase/service';
 import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum } from '@/lib/types';
-import { spectrumFromDb } from '@/lib/row-keys';
 
 /**
  * The object page's data, in the order the page needs it (perf T2-E, #510):
@@ -157,8 +156,7 @@ export async function loadObjectHeader(objectName: string): Promise<{
     ]);
     if (spectraError) return { object: null, error: spectraError.message, isAuthenticated: true };
     const spectraByTarget = new Map<string, Spectrum[]>();
-    for (const row of spectraRows || []) {
-      const s = spectrumFromDb(row) as Spectrum;
+    for (const s of (spectraRows || []) as Spectrum[]) {
       const list = spectraByTarget.get(s.target_name) ?? [];
       list.push(s);
       spectraByTarget.set(s.target_name, list);
@@ -167,7 +165,7 @@ export async function loadObjectHeader(objectName: string): Promise<{
 
     // Member targets are stateless provenance — inspection lives on the parent object.
     const memberTargets: ObjectMemberTarget[] = (memberRows || []).map((m) => ({
-      target_key_tmp: m.target_id,
+      target_id: m.target_id,
       target_name: m.target_name,
       program_slug: m.program_slug,
       program_name: programName.get(m.program_slug) || m.program_slug,
@@ -180,7 +178,7 @@ export async function loadObjectHeader(objectName: string): Promise<{
     })).sort((a: ObjectMemberTarget, b: ObjectMemberTarget) => (b.max_snr || 0) - (a.max_snr || 0));
 
     const object: ObjectHeader = {
-      object_key_tmp: row.object_id,
+      object_id: row.object_id,
       object_name: row.object_name,
       field: row.field,
       ra: row.ra,

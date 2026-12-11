@@ -5,7 +5,6 @@ import { loadObjectHeader, loadObjectPhotometryOf } from '@/lib/server/objects';
 import { getRequestIdentity } from '@/lib/auth/identity';
 import { paginateRpc } from '@/lib/supabase/paginate';
 import type { SpectrumTarget, Spectrum, ObjectDetail, PinnedObjectMetadata } from '@/lib/types';
-import { spectrumFromDb } from '@/lib/row-keys';
 import { filterNodes, normalizeFilters, rootOf } from '@/lib/catalog-query/legacy';
 import { filterTree, resolveSelection, treeRejection } from '@/lib/server/catalog-query';
 import { displayParams, selectionParams, sortParams } from '@/lib/catalog-query/selection';
@@ -154,7 +153,7 @@ export async function getSpectra(
       if (viewMode === 'objects') {
         // Objects mode: map object fields into SpectrumTarget shape
         return {
-          target_key_tmp: obj.object_id,
+          target_id: obj.object_id,
           target_name: obj.object_name, // display the object name in the ID column
           field: obj.field,
           ra: obj.ra,
@@ -195,12 +194,10 @@ export async function getSpectra(
         } as unknown as SpectrumTarget;
       }
 
-      const spectra: Spectrum[] = (obj.spectra || []).map(
-        (sp: Omit<Spectrum, 'spectrum_key_tmp'> & { spectrum_id: number }) => spectrumFromDb(sp),
-      );
+      const spectra: Spectrum[] = obj.spectra || [];
 
       return {
-        target_key_tmp: obj.target_id,
+        target_id: obj.target_id,
         target_name: obj.target_name,
         parent_object_name: obj.parent_object_name ?? undefined,
         program_slug: obj.program_slug,

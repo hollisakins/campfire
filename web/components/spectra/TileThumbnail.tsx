@@ -74,7 +74,7 @@ export const TileThumbnail: React.FC<TileThumbnailProps> = ({
   const assetVersion = useAssetVersion(field);
   const src = (byPosition
     ? `/api/tile-thumbnail?field=${encodeURIComponent(field!)}&ra=${ra}&dec=${dec}&size=${size}&fov=${fov}`
-    : `/api/tile-thumbnail?target_id=${encodeURIComponent(targetName)}&kind=${kind}&size=${size}&fov=${fov}`)
+    : `/api/tile-thumbnail?${kind}_name=${encodeURIComponent(targetName)}&size=${size}&fov=${fov}`)
     + (assetVersion ? `&v=${assetVersion}` : '');
 
   // Shutter geometry, keyed on the coordinates (not on color/visibility

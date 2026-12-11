@@ -54,7 +54,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(r.spectra.map((o) => o.target_name).sort()).toEqual(tables.objects.map((o) => o.object_name).sort());
     const first = r.spectra[0];
     const row = tables.objects.find((o) => o.object_name === first.target_name) as Row;
-    expect(first.target_key_tmp).toBe(row.object_id);
+    expect(first.target_id).toBe(row.object_id);
     expect(first.programs).toEqual(row.programs);
     expect(first.n_spectra).toBe(row.n_spectra);
   });
@@ -63,7 +63,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     const r = await make().list({ ...list, viewMode: 'spectra', sortColumn: 'spectrum_name' });
     expect(r.total).toBe(tables.spectra.length);
     for (const row of r.spectra) {
-      const s = tables.spectra.find((x) => x.spectrum_id === row.target_key_tmp) as Row;
+      const s = tables.spectra.find((x) => x.spectrum_id === row.target_id) as Row;
       const o = tables.objects.find((x) => x.object_id === s.object_id) as Row;
       expect(row.parent_object_name).toBe(o.object_name);
       expect(row.ra).toBe(o.ra);
@@ -99,7 +99,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     const members = tables.spectra.filter((s) => s.object_id === o.object_id);
     expect(object.object_name).toBe(o.object_name);
     expect(object.n_spectra).toBe(members.length);
-    expect(object.member_targets.flatMap((m) => m.spectra).map((s) => s.spectrum_key_tmp).sort()).toEqual(members.map((s) => s.spectrum_id).sort());
+    expect(object.member_targets.flatMap((m) => m.spectra).map((s) => s.spectrum_id).sort()).toEqual(members.map((s) => s.spectrum_id).sort());
     expect(new Set(object.member_targets.map((m) => m.target_name))).toEqual(new Set(members.map((s) => s.target_name)));
     for (const s of object.member_targets.flatMap((m) => m.spectra)) {
       const u = sidecars[s.fits_path];
@@ -367,12 +367,12 @@ describe('the measurement columns and the bulk files of a release list', () => {
     const photo = tables.photometry[0];
     const band = (Object.keys(photo).find((c) => c.endsWith('_flux') && typeof photo[c] === 'number' && (photo[c] as number) > 0) as string).replace(/_flux$/, '');
     const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, show_lines: [String(line.line)], show_bands: [band] } });
-    const row = r.spectra.find((o) => o.target_key_tmp === spectrum.object_id)!;
+    const row = r.spectra.find((o) => o.target_id === spectrum.object_id)!;
     const best = Math.max(...tables.lines
       .filter((l) => l.line === line.line && tables.spectra.some((s) => s.spectrum_id === l.spectrum_id && s.object_id === spectrum.object_id))
       .map((l) => Number(l.snr)));
     expect(row.line_columns?.[String(line.line)].snr).toBe(best);
-    const withBand = r.spectra.find((o) => o.target_key_tmp === photo.object_id)!;
+    const withBand = r.spectra.find((o) => o.target_id === photo.object_id)!;
     expect(withBand.band_columns?.[band].mag).toBeCloseTo(23.9 - 2.5 * Math.log10(photo[`${band}_flux`] as number), 9);
     // nothing asked for, nothing computed
     const plain = await make().list({ ...list, viewMode: 'objects' });

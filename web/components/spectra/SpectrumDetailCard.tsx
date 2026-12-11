@@ -71,7 +71,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
     inflight.current = ctl;
 
     try {
-      const res = await fetch(`/api/spectra/${spectrum.spectrum_key_tmp}/dq`, {
+      const res = await fetch(`/api/spectra/${spectrum.spectrum_id}/dq`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dq_flags: nextMask }),
@@ -91,7 +91,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
         inflight.current = null;
       }
     }
-  }, [canEdit, dqBitmask, spectrum.spectrum_key_tmp]);
+  }, [canEdit, dqBitmask, spectrum.spectrum_id]);
 
   const handleDownload = useCallback(async () => {
     setDownloading(true);
@@ -223,7 +223,7 @@ export const SpectrumDetailCard: React.FC<SpectrumDetailCardProps> = ({
               bare
               fitsPath={spectrum.fits_path}
               grating={spectrum.grating}
-              spectrumId={spectrum.spectrum_key_tmp}
+              spectrumId={spectrum.spectrum_id}
               initialRedshift={objectRedshift}
             />
           )}

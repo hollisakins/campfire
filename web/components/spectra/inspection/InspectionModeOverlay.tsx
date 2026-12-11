@@ -110,7 +110,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
   const activeTab = tabs[activeTabIdx];
 
   const initialData = useMemo(() => inspectionInitialFromObject(currentObject), [currentObject]);
-  const inspectionState = useInspectionState(currentObject.object_key_tmp, initialData);
+  const inspectionState = useInspectionState(currentObject.object_id, initialData);
 
   // Spectrum + zfit sidecars for every grating go through the shared
   // TanStack cache (#500), so the SpectrumPlot below finds them warm.
@@ -148,12 +148,12 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
         return;
       }
       try {
-        const memberIds = currentObject.member_targets.map(m => m.target_key_tmp);
+        const memberIds = currentObject.member_targets.map(m => m.target_id);
         const [objectRes, targetRes] = await Promise.all([
           supabase
             .from('comments')
             .select('*', { count: 'exact', head: true })
-            .eq('object_id', currentObject.object_key_tmp)
+            .eq('object_id', currentObject.object_id)
             .eq('is_deleted', false),
           memberIds.length > 0
             ? supabase
@@ -171,7 +171,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
       }
     }
     fetchCommentCount();
-  }, [currentObject.object_key_tmp, currentObject.member_targets, user, supabase]);
+  }, [currentObject.object_id, currentObject.member_targets, user, supabase]);
 
   // Handle queue redirect: if initial object isn't in the queue, jump to first.
   const redirectHandledRef = useRef(false);
@@ -496,7 +496,7 @@ export const InspectionModeOverlay: React.FC<InspectionModeOverlayProps> = ({
                   key={`${activeTab.targetName}-${activeTab.spectrum.grating}`}
                   fitsPath={activeTab.spectrum.fits_path}
                   grating={activeTab.spectrum.grating}
-                  spectrumId={activeTab.spectrum.spectrum_key_tmp}
+                  spectrumId={activeTab.spectrum.spectrum_id}
                   initialRedshift={currentRedshift}
                   inspectionMode
                   onRedshiftChange={canEdit ? handleRedshiftSliderChange : undefined}
