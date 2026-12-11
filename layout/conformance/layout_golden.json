@@ -638,6 +638,19 @@
       "tree_class": "regenerable"
     },
     {
+      "product_type": "romanwfi_exposure_sources",
+      "scope": {
+        "pid": "342",
+        "filt": "f158"
+      },
+      "filename": "r0034201001001001001_0001_wfi01_cat.fits",
+      "relpath": "products/romanwfi/exposures/342/f158/r0034201001001001001_0001_wfi01_cat.fits",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "regenerable"
+    },
+    {
       "product_type": "romanwfi_mosaic",
       "scope": {
         "field": "hlwas",

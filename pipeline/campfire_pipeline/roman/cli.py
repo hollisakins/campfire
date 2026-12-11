@@ -214,27 +214,73 @@ def _steps_of(path, flags_dir):
     return steps
 
 
+def stage_counts(field_obj, filt):
+    """Where the field's Level 2 files of one filter stand, stage by stage,
+    from records a scratch purge leaves: the Level 2 index, the detections
+    files (``roman/sources.py``) and the field's map table."""
+    from campfire_pipeline.roman import align as align_mod
+    from campfire_pipeline.roman import sources
+    l2 = field_obj.get_l2_files(filt)
+    names = {os.path.basename(field_obj.exposure_path(f)) for f in l2}
+    kept, _ = sources.of_field(field_obj, filt, make=False)
+    processed = {n for n, p in kept.items() if p.endswith(sources.SUFFIX)}
+    on_disk = {os.path.basename(p) for p in field_obj.get_exposure_files(filt)}
+    table = align_mod.read_table(field_obj, filt)
+    methods = {}
+    if table is not None:
+        for row in table:
+            if str(row['name']) in names:
+                method = (str(row['method']) if 'method' in table.colnames
+                          else 'tie')
+                methods[method] = methods.get(method, 0) + 1
+    return dict(level2=len(names), processed=len(processed),
+                on_disk=len(on_disk), aligned=methods,
+                not_aligned=len(names) - sum(methods.values()))
+
+
+def _log_stages(field_obj, filt, counts, aligned=True):
+    n = counts['level2']
+    log(f'Field: {field_obj.name}  |  Filter: {filt}  |  {n} Level 2 file(s)')
+    log(f"  process  {counts['processed']:>6d}/{n} have detections on record; "
+        f"{counts['on_disk']} exposure(s) on disk")
+    if not aligned:
+        log('  align    off: the Level 2 WCS as delivered')
+    else:
+        fitted = {m: c for m, c in counts['aligned'].items() if m != 'level2'}
+        how = ', '.join(f'{c} {m}' for m, c in sorted(fitted.items())) or '0'
+        log(f"  align    {sum(fitted.values()):>6d}/{n} fitted ({how}); "
+            f"{counts['aligned'].get('level2', 0)} on their Level 2 WCS; "
+            f"{counts['not_aligned']} not in the table")
+
+
 @main.command()
 @common_options
 @click.option('--filters', multiple=True, default=None, cls=VariadicOption,
               help='Filters to check (default: all from field).')
-def status(config, field, filters):
-    """Show CFP_* completion status for each canonical exposure."""
+@click.option('--summary', is_flag=True,
+              help='Only the counts per stage, not a line per exposure.')
+def status(config, field, filters, summary):
+    """Show where the field stands: counts per stage, then the CFP_*
+    completion status of each canonical exposure on disk."""
     cfg, field_obj = _setup(config, field)
     cols = [(n, k) for n, k in CFP_STEPS if k is not None]
     for filt in _filters(filters, field_obj):
+        log('')
+        _log_stages(field_obj, filt, stage_counts(field_obj, filt),
+                    aligned=align_enabled(field_obj, cfg))
+        if summary:
+            continue
         exposures = sorted(field_obj.get_exposure_files(filt))
         if not exposures:
             log(f'{filt}: no canonical exposures of the field\'s Level 2 '
-                'files yet (run process)')
+                'files on disk (process makes them)')
             continue
         flags_dir = field_obj.filter_dir(filt, work=True)
         rows = {os.path.basename(f).removesuffix('.fits'):
                 _steps_of(f, flags_dir) for f in exposures}
         width = max(len(r) for r in rows) + 2
         log('')
-        log(f'Field: {field_obj.name}  |  Filter: {filt}  |  '
-            f'{len(rows)} exposures')
+        log(f'{len(rows)} exposure(s) on disk')
         log('  Legend: + = done, . = not yet')
         log(' ' * width + ''.join(_LABELS[n].ljust(5) for n, _ in cols))
         for root, steps in rows.items():

@@ -389,6 +389,14 @@ _register(ProductSpec(
     lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"), scratch=True,
     subdir=_romanwfi_exposure_dir, suffix="_full.png", legacy_prefix=None,
 ))
+# What an exposure's detections are, kept where a scratch purge does not
+# reach (``scratch=False``): the align phase and a run's planning read them
+# without the exposure (``roman/sources.py``).
+_register(ProductSpec(
+    name="romanwfi_exposure_sources", instrument=RW, tree="products", bucket=None,
+    lifecycle=LC.REGENERABLE, scope_keys=("pid", "filt"),
+    subdir=_romanwfi_exposure_dir, suffix="_cat.fits", legacy_prefix=None,
+))
 _register(ProductSpec(
     name="romanwfi_mosaic", instrument=RW, tree="products", bucket=None,
     lifecycle=LC.CLOUD_PRODUCT, scope_keys=("field", "filt"),

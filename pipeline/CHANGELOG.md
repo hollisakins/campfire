@@ -99,6 +99,21 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **A Roman exposure's detections outlive a scratch purge.** `process`
+  also writes them to a small file per exposure under `$CAMPFIRE_ROOT`
+  (`products/romanwfi/exposures/<PID>/<filter>/<exposure>_cat.fits`, about
+  110 kB; `romanwfi_exposure_sources` in the layout), and `align` reads that
+  file, not the exposure. A field whose exposures were purged is aligned as
+  before, and an exposure made again with the same detections keeps its
+  fit: on NEP F158 (49 detectors), deleting the exposures, aligning and
+  processing again left the detections files untouched and the map table
+  byte-identical. An exposure processed before this gets its file at the
+  next align. `cfpipe romanwfi status` starts with counts per stage (Level
+  2 files, processed, on disk, fitted, on their Level 2 WCS) taken from
+  those records, and `--summary` prints only them. `align.maps_for` gives a
+  job on part of a field its maps without writing the field's table, so
+  jobs running at once share no file they write. Fixed: an empty note in
+  the map table came back as `0.0` after a second align.
 - **Roman process and combine read and write far less** (for TACC, where the
   Level 2 files sit on storage that reads about 100 MB/s). `process` runs
   the steps an exposure needs in one pass: per WFI detector, 136 MB read and

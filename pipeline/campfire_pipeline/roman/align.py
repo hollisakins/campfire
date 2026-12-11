@@ -35,10 +35,16 @@ at every combine. An exposure whose Level 2 WCS was more than
 The catalog is the field's (``roman/refcat.py``; ``cfpipe romanwfi refcat``
 makes it from Gaia), never fetched here: align needs no network.
 
+The fit reads an exposure's detections file (``roman/sources.py``), not the
+exposure, so a field is aligned whether or not its exposures are still on
+scratch.
+
 The result is one row per exposure in the field's map table
 (``tie.maps_path``), which the combine applies through the field's flag
-files. A row is kept while its exposure, the catalog and the settings are
-unchanged.
+files. A row is kept while its exposure's detections, the catalog and the
+settings are unchanged. Only ``cfpipe romanwfi align`` writes the table; a
+job that combines a part of a field takes its maps from :func:`maps_for`,
+which writes nothing, so jobs running at once cannot spoil it.
 """
 
 import hashlib
@@ -85,8 +91,8 @@ def _catalog(path):
 
 
 def read_detections(path, snr_min):
-    """The detections of a canonical exposure the fit may use, or a string
-    saying why there are none."""
+    """The detections the fit may use, from a detections file or a canonical
+    exposure, or a string saying why there are none."""
     from astropy.io import fits
     with fits.open(path, memmap=False) as h:
         if 'ALGNCAT' not in h:
@@ -252,7 +258,8 @@ def fit_detector(ra, dec, star_ra, star_dec, config=None):
 
 
 def fit_exposure(path, refcat_path, config=None):
-    """:func:`fit_detector` for the canonical exposure at *path*."""
+    """:func:`fit_detector` for the exposure whose detections file (or
+    canonical exposure) is at *path*."""
     from campfire_pipeline.nircam.refcat.motion import propagate_to_epoch
     cfg = {**DEFAULTS, **(config or {})}
     det = read_detections(path, float(cfg['snr_min']))
@@ -274,10 +281,22 @@ def fit_exposure(path, refcat_path, config=None):
 
 
 def _key(path, refcat_hash, cfg):
-    token = json.dumps({'exposure': _identity(path), 'refcat': refcat_hash,
+    """What a fit depends on: the exposure's detections (``SRCID`` of its
+    detections file, so an exposure made again unchanged keeps its fit), the
+    catalog and the settings."""
+    from campfire_pipeline.roman import sources
+    src = sources.identity(path)
+    exposure = (f'{sources.exposure_name(path)}:{src}' if src
+                else _identity(path))
+    token = json.dumps({'exposure': exposure, 'refcat': refcat_hash,
                         'config': {k: cfg[k] for k in sorted(cfg)},
                         'version': _VERSION}, sort_keys=True, default=str)
     return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _refcat_hash(path):
+    from campfire_pipeline.nircam import orchestrate as _nircam
+    return _nircam._refcat_hash(path)
 
 
 def _fit_worker(path, refcat_path, cfg):
@@ -325,36 +344,84 @@ def warn_level2(field, filtname, where, names=None):
     return len(bad)
 
 
-def align_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
-                 force=False):
-    """Fit every exposure of *filtname* to the catalog and write the field's
-    map table. Returns the table."""
+def _rows(field, cfg, filtname, refcat_path, paths, n_processes=1,
+          force=False):
+    """The fit of each exposure in *paths* (``{name: detections file}``):
+    the field's table row where its key still holds, else a new fit.
+    Returns ``({name: row}, {name: key}, how many were fitted)``."""
     from campfire_pipeline.common.parallel import dispatch
-    from campfire_pipeline.nircam import orchestrate as _nircam
 
-    cfg = {**DEFAULTS, **(align_cfg.get('detector') or {})}
-    paths = field.get_exposure_files(filtname)
-    if not paths:
-        log(f"align[{filtname}]: no exposures")
-        return None
-    refcat_hash = _nircam._refcat_hash(refcat_path)
-    keys = {p: _key(p, refcat_hash, cfg) for p in paths}
+    refcat_hash = _refcat_hash(refcat_path)
+    keys = {n: _key(p, refcat_hash, cfg) for n, p in paths.items()}
     previous = {}
     table = None if force else read_table(field, filtname)
     if table is not None and 'key' in table.colnames:
-        previous = {str(r['key']): {c: r[c] for c in table.colnames}
+        # an empty note is read back masked
+        previous = {str(r['key']): {c: ('' if np.ma.is_masked(r[c]) else r[c])
+                                    for c in table.colnames}
                     for r in table}
-    todo = [p for p in paths if keys[p] not in previous]
-    log(f"align[{filtname}]: {len(todo)} of {len(paths)} exposure(s) to fit "
-        f"to {os.path.basename(refcat_path)}")
-    fits_ = dispatch(_fit_worker, [(p, refcat_path, cfg) for p in todo],
+    todo = [n for n in paths if keys[n] not in previous]
+    fits_ = dispatch(_fit_worker, [(paths[n], refcat_path, cfg) for n in todo],
                      n_processes=n_processes, use_starmap=True)
     new = dict(zip(todo, fits_))
+    rows = {n: (new[n] if n in new else previous[keys[n]]) for n in paths}
+    return rows, keys, len(todo)
+
+
+def maps_for(field, align_cfg, filtname, names, refcat_path, n_processes=1):
+    """The maps of the exposures *names* of the field, without writing
+    anything: the field's table rows that still hold, and a fit for the
+    others. Returns ``({name: map}, {name: why})``, the second for the
+    exposures that keep their Level 2 WCS.
+
+    A fit depends on its own exposure alone, so a job that combines a part
+    of a field gets the maps the field's align would give it, and jobs that
+    run at once share no file they write. ``cfpipe romanwfi align`` is what
+    writes the field's table.
+    """
+    from campfire_pipeline.roman import sources
+
+    cfg = {**DEFAULTS, **(align_cfg.get('detector') or {})}
+    found, _ = sources.of_field(field, filtname)
+    paths = {n: found[n] for n in names if n in found}
+    rows, _, n_new = _rows(field, cfg, filtname, refcat_path, paths,
+                           n_processes)
+    log(f"align[{filtname}]: maps for {len(paths)} exposure(s), "
+        f"{n_new} fitted here")
+    return {n: {k: float(r[k]) for k in MAP_KEYS} for n, r in rows.items()}, {
+        n: str(r['note']) for n, r in rows.items()
+        if str(r['method']) == 'level2'}
+
+
+def align_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
+                 force=False):
+    """Fit every exposure of *filtname* to the catalog and write the field's
+    map table. Returns the table.
+
+    The exposures are the field's Level 2 files that have detections
+    (``roman/sources.py``): the canonical exposures need not be on disk.
+    """
+    from campfire_pipeline.roman import sources
+
+    cfg = {**DEFAULTS, **(align_cfg.get('detector') or {})}
+    paths, missing = sources.of_field(field, filtname)
+    if missing:
+        log(f"align[{filtname}]: {missing} Level 2 file(s) are not "
+            f"processed yet and are left out (run `cfpipe romanwfi process "
+            f"--field {field.name}`)")
+    if not paths:
+        log(f"align[{filtname}]: no exposures")
+        return None
+    rows_by, keys, n_new = _rows(field, cfg, filtname, refcat_path, paths,
+                                 n_processes, force)
+    refcat_hash = _refcat_hash(refcat_path)
+    log(f"align[{filtname}]: {n_new} of {len(paths)} exposure(s) fitted "
+        f"to {os.path.basename(refcat_path)}")
     columns = ('name',) + MAP_KEYS + STAT_KEYS + ('key',)
     rows = {c: [] for c in columns}
     for p in paths:
-        row = new[p] if p in new else previous[keys[p]]
-        rows['name'].append(os.path.basename(p))
+        row = rows_by[p]
+        rows['name'].append(p)
         rows['key'].append(keys[p])
         for c in MAP_KEYS:
             rows[c].append(float(row[c]))
