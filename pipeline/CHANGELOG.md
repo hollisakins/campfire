@@ -99,6 +99,11 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **The Roman Level 2 index is built in parallel from `status` and
+  `plan`** (`-p`), reports how far it is, and is saved every 500 files, so
+  a scan that is stopped keeps what it read. It was one process, silent,
+  and saved only at the end (5,598 new files on a network file system took
+  more than six minutes).
 - **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
   lists the field's sky cells with coverage and their blocks from the Level
   2 index alone (`roman/plan.py`), and with `--out` writes two job lists:
