@@ -16,7 +16,7 @@ DECLARE
   pairs text[][] := ARRAY[
     ['spectra',                 'dr_spectra',          ''],
     ['targets',                 'dr_targets',          ''],
-    ['objects',                 'dr_objects',          'evidence_programs,z_source_spectrum_id'],
+    ['objects',                 'dr_objects',          'evidence_programs'],
     ['line_fits',      'dr_line_fits',        'stale_spectrum'],  -- stale_redshift is live since phase 2a
     ['lines',          'dr_lines',   ''],
     ['catalog_matches',       'dr_catalog_matches',       ''],

@@ -77,7 +77,8 @@ Live catalog, the rows a signed-out reader of the portal sees:
 |---|---|
 | `programs` | public programs |
 | `observations` | observations of public programs |
-| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `search_text`) count public published members only |
+| `pointings` | the NIRSpec MSA pointings of each visible observation (one row per observation and `pointing_id`: where the instrument pointed, what was taken, the outline of the four MSA quadrants) |
+| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`, `search_text`) count public published members only; `redshift_auto_spectrum_id` (the `spectra.id` that `redshift_auto` is taken from) is empty when that spectrum is not public and published |
 | `targets` | public, with a published spectrum (one row per MSA target per observation) |
 | `spectra` | public and published (one row per reduced spectrum; `fits_path` is the storage key) |
 | `line_fits` | the fit run of each visible spectrum (provenance: `z_used`, `stale_redshift`, versions) |

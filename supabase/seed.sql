@@ -5525,6 +5525,21 @@ REFRESH MATERIALIZED VIEW public.mv_observations_overview;
 -- (the browsing-mode harness searches it on both sides)
 SELECT public.recompute_object_search_text();
 
+-- objects.redshift_auto_spectrum_id is set by compute_object_redshift_auto on
+-- the live site; the sampled rows carry only redshift_auto, so name the
+-- member spectrum that carries that value (no seeded redshift changes)
+UPDATE public.objects o SET redshift_auto_spectrum_id = x.id
+FROM (SELECT DISTINCT ON (t.object_id) t.object_id, s.id
+      FROM public.targets t
+      JOIN public.spectra s ON s.target_id = t.target_id
+      JOIN public.objects ob ON ob.id = t.object_id
+      WHERE s.redshift_auto = ob.redshift_auto
+      ORDER BY t.object_id,
+               CASE s.grating WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2 WHEN 'G235M' THEN 3
+                              WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5 WHEN 'G140H' THEN 6 ELSE 7 END,
+               s.exposure_time DESC NULLS LAST, s.id) x
+WHERE o.id = x.object_id;
+
 -- Slit apertures for every seeded target (the sample carries none): three
 -- shutters at three nods each, so cutouts draw an overlay and a release
 -- freezes shutters. Before the release fixtures, which freeze them.

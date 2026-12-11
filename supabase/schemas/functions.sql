@@ -10066,12 +10066,59 @@ CREATE OR REPLACE FUNCTION public.catalog_model_version()
 RETURNS TABLE (major integer, minor integer)
 LANGUAGE sql IMMUTABLE
 SET search_path = public, pg_temp
-AS $$ SELECT 0, 0 $$;
+AS $$ SELECT 0, 1 $$;
 
 COMMENT ON FUNCTION public.catalog_model_version() IS 'Version of the live catalog tables as (major, minor). A new major is a breaking change (rename, removal, changed meaning); a minor adds columns or tables. Major 0 is the tables before the primary data model.';
 
 REVOKE ALL ON FUNCTION public.catalog_model_version() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.catalog_model_version() TO authenticated, service_role;
+
+
+-- pointings_from_jsonb: an observation's pointings (observations.pointings) as
+-- rows of the pointings table. pointing_id is the position in the array, from
+-- 1, and the footprint is flattened to 32 numbers, both as a data release
+-- builds its pointings table (campfire/dr_draft.py), so the live table and a
+-- release frozen from the same value agree. A missing key gives NULL; a value
+-- that is not an array gives no rows. The select list is in table column order.
+CREATE OR REPLACE FUNCTION public.pointings_from_jsonb(p_observation text, p_pointings jsonb)
+RETURNS SETOF public.pointings
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT p_observation,
+         e.ord,
+         (e.p->>'msametid')::bigint,
+         e.p->>'msametfl',
+         CASE WHEN jsonb_typeof(e.p->'visit_ids') = 'array'
+              THEN ARRAY(SELECT jsonb_array_elements_text(e.p->'visit_ids')) END,
+         (e.p->>'jwst_program')::bigint,
+         CASE WHEN jsonb_typeof(e.p->'jwst_obs_ids') = 'array'
+              THEN ARRAY(SELECT jsonb_array_elements_text(e.p->'jwst_obs_ids')) END,
+         (e.p->>'ra_center')::double precision,
+         (e.p->>'dec_center')::double precision,
+         (e.p->>'pa_aper')::double precision,
+         CASE WHEN jsonb_typeof(e.p->'gratings') = 'array'
+              THEN ARRAY(SELECT jsonb_array_elements_text(e.p->'gratings')) END,
+         CASE WHEN jsonb_typeof(e.p->'filters') = 'array'
+              THEN ARRAY(SELECT jsonb_array_elements_text(e.p->'filters')) END,
+         (e.p->>'n_exposures')::bigint,
+         (e.p->>'n_dithers')::bigint,
+         (e.p->>'exptime_total')::double precision,
+         e.p->>'date_obs_start',
+         e.p->>'date_obs_end',
+         (SELECT CASE WHEN count(*) = 32 THEN array_agg(v.x::double precision ORDER BY q.i, c.j, v.k) END
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.p->'footprint') = 'array' THEN e.p->'footprint' ELSE '[]'::jsonb END)
+                   WITH ORDINALITY AS q(quad, i),
+                 jsonb_array_elements(CASE WHEN jsonb_typeof(q.quad) = 'array' THEN q.quad ELSE '[]'::jsonb END)
+                   WITH ORDINALITY AS c(corner, j),
+                 jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.corner) = 'array' THEN c.corner ELSE '[]'::jsonb END)
+                   WITH ORDINALITY AS v(x, k))
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_pointings) = 'array' THEN p_pointings ELSE '[]'::jsonb END)
+         WITH ORDINALITY AS e(p, ord)
+$$;
+
+REVOKE ALL ON FUNCTION public.pointings_from_jsonb(text, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pointings_from_jsonb(text, jsonb) TO service_role;
 
 
 CREATE OR REPLACE FUNCTION public.deploy_lease_ttl()
@@ -11677,8 +11724,8 @@ BEGIN
   WITH computed AS (
     SELECT o.id,
            o.redshift_auto AS old_auto,
-           o.redshift_quality AS quality,
-           best.new_val
+           best.new_val,
+           best.new_id
     FROM objects o
     LEFT JOIN LATERAL (
       WITH members AS (
@@ -11707,32 +11754,43 @@ BEGIN
       ),
       -- Best member outright: PRISM if present, else best grating.
       base AS (
-        SELECT z FROM members
+        SELECT id, z FROM members
         ORDER BY priority ASC, exposure_time DESC NULLS LAST, id ASC
         LIMIT 1
       ),
       -- PRISM-consistent refinement: best known grating whose auto-fit
       -- agrees with the PRISM anchor. Empty when no PRISM member exists.
       refined AS (
-        SELECT m.z
+        SELECT m.id, m.z
         FROM members m, prism p
         WHERE m.priority BETWEEN 1 AND 6
           AND ABS(m.z - p.z) / (1.0 + p.z) < z_delta
         ORDER BY m.priority ASC, m.exposure_time DESC NULLS LAST, m.id ASC
         LIMIT 1
       )
-      SELECT COALESCE((SELECT z FROM refined), (SELECT z FROM base)) AS new_val
+      -- The redshift and the spectrum it is taken from, as a pair (a member
+      -- row always has an id and a z, so the two COALESCEs agree).
+      SELECT COALESCE((SELECT z FROM refined), (SELECT z FROM base)) AS new_val,
+             COALESCE((SELECT id FROM refined), (SELECT id FROM base)) AS new_id
     ) best ON TRUE
     WHERE o.field = p_field
+  ),
+  upd AS (
+    -- updated_at moves only with the redshift: the sync carries redshift_auto,
+    -- not the spectrum's id.
+    UPDATE objects o
+    SET redshift_auto = c.new_val,
+        redshift_auto_spectrum_id = c.new_id,
+        updated_at = CASE WHEN o.redshift_auto IS DISTINCT FROM c.new_val THEN NOW() ELSE o.updated_at END
+    FROM computed c
+    WHERE o.id = c.id
+      AND (o.redshift_auto IS DISTINCT FROM c.new_val
+           OR o.redshift_auto_spectrum_id IS DISTINCT FROM c.new_id)
+    RETURNING (c.old_auto IS DISTINCT FROM c.new_val) AS z_changed
   )
-  UPDATE objects o
-  SET redshift_auto = c.new_val,
-      updated_at = NOW()
-  FROM computed c
-  WHERE o.id = c.id
-    AND o.redshift_auto IS DISTINCT FROM c.new_val;
+  -- the number of objects whose redshift changed, as before the id was stored
+  SELECT count(*) FILTER (WHERE z_changed) INTO n FROM upd;
 
-  GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END;
 $$;
@@ -12416,11 +12474,7 @@ BEGIN
       -- roll up to (NULL while a target has no active object).
       SELECT s.id, s.spectrum_id, s.program_slug, s.observation, s.target_id,
              t.field AS target_field, o.id AS obj_id, s.file_hash, s.science_hash,
-             s.exposure_time, s.redshift_auto,
-             CASE s.grating
-               WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2
-               WHEN 'G235M' THEN 3 WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5
-               WHEN 'G140H' THEN 6 ELSE 7 END AS prio
+             s.exposure_time, s.redshift_auto
       FROM spectra s
       JOIN targets t ON t.target_id = s.target_id
       LEFT JOIN objects o ON o.id = t.object_id AND o.is_active
@@ -12433,35 +12487,19 @@ BEGIN
       SELECT p.obj_id, array_agg(DISTINCT p.program_slug ORDER BY p.program_slug) AS programs
       FROM pub p WHERE p.obj_id IS NOT NULL GROUP BY p.obj_id
     ),
-    -- Auto-redshift source: the compute_object_redshift_auto rule, set-based,
-    -- for the export's z_source_spectrum_id (the row itself keeps the live
-    -- redshift_auto verbatim; disagreements are counted, not corrected).
-    m AS (
-      SELECT p.obj_id, p.id, p.redshift_auto AS z, p.exposure_time, p.prio
-      FROM pub p WHERE p.obj_id IS NOT NULL AND p.redshift_auto IS NOT NULL
-    ),
-    pz AS (
-      SELECT DISTINCT ON (obj_id) obj_id, z AS prism_z FROM m WHERE prio = 0
-      ORDER BY obj_id, exposure_time DESC NULLS LAST, id
-    ),
-    base AS (
-      SELECT DISTINCT ON (obj_id) obj_id, id, z FROM m
-      ORDER BY obj_id, prio, exposure_time DESC NULLS LAST, id
-    ),
-    refined AS (
-      SELECT DISTINCT ON (m.obj_id) m.obj_id, m.id, m.z
-      FROM m JOIN pz ON pz.obj_id = m.obj_id
-      WHERE m.prio BETWEEN 1 AND 6 AND abs(m.z - pz.prism_z) / (1.0 + pz.prism_z) < 0.01
-      ORDER BY m.obj_id, m.prio, m.exposure_time DESC NULLS LAST, m.id
-    ),
-    zsrc AS (
-      SELECT b.obj_id, COALESCE(rf.id, b.id) AS id, COALESCE(rf.z, b.z) AS z
-      FROM base b LEFT JOIN refined rf ON rf.obj_id = b.obj_id
-    ),
+    -- The spectrum an automatic redshift is taken from is the live column
+    -- (objects.redshift_auto_spectrum_id, set by compute_object_redshift_auto),
+    -- copied like every other. Counted, not corrected: the frozen objects
+    -- whose automatic redshift is not the automatic redshift of one of their
+    -- own published spectra named by that column (the spectrum is a draft or
+    -- revoked, the value is older than the spectrum's, or no spectrum is named).
     mism AS (
       SELECT count(*) AS n
-      FROM objects o JOIN ev ON ev.obj_id = o.id LEFT JOIN zsrc ON zsrc.obj_id = o.id
-      WHERE o.redshift_auto IS DISTINCT FROM zsrc.z
+      FROM objects o JOIN ev ON ev.obj_id = o.id
+      WHERE o.redshift_auto IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM pub p
+                        WHERE p.id = o.redshift_auto_spectrum_id AND p.obj_id = o.id
+                          AND p.redshift_auto = o.redshift_auto)
     ),
     ins_spectra AS (
       INSERT INTO dr_spectra (tag, id, grating, fits_path, signal_to_noise, created_at, updated_at, target_id, thumbnail_svg_fnu, thumbnail_svg_flambda, file_hash, science_hash, file_size, exposure_time, crds_context, jwst_version, cfpipe_version, date_obs, reduced_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status, program_slug, observation, spectrum_id, search_text, is_public, filter)
@@ -12478,12 +12516,11 @@ BEGIN
     ),
     ins_objects AS (
       -- the active objects with a published member; verbatim row + extras
-      INSERT INTO dr_objects (tag, id, object_id, field, ra, dec, created_at, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, photo_z, photo_z_err_lo, photo_z_err_hi, has_photometry, updated_at, redshift_auto, redshift_inspected, redshift_quality, inspected_used_auto, redshift, last_inspected_at, last_inspected_by_uuid, last_inspected_by, last_data_change_at, staleness_reason, reviewed_spectrum_ids, needs_review, version, is_active, has_published_spectrum, search_text, is_public, evidence_programs, z_source_spectrum_id)
+      INSERT INTO dr_objects (tag, id, object_id, field, ra, dec, created_at, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, photo_z, photo_z_err_lo, photo_z_err_hi, has_photometry, updated_at, redshift_auto, redshift_inspected, redshift_quality, inspected_used_auto, redshift, last_inspected_at, last_inspected_by_uuid, last_inspected_by, last_data_change_at, staleness_reason, reviewed_spectrum_ids, needs_review, version, is_active, has_published_spectrum, search_text, is_public, evidence_programs, redshift_auto_spectrum_id)
       SELECT p_tag, o.id, o.object_id, o.field, o.ra, o.dec, o.created_at, o.n_targets, o.n_spectra, o.programs, o.gratings, o.observations, o.max_snr, o.max_exposure_time, o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi, o.has_photometry, o.updated_at, o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.inspected_used_auto, o.redshift, o.last_inspected_at, o.last_inspected_by_uuid, o.last_inspected_by, o.last_data_change_at, o.staleness_reason, o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum, o.search_text, o.is_public,
-             ev.programs, zsrc.id
+             ev.programs, o.redshift_auto_spectrum_id
       FROM objects o
       JOIN ev ON ev.obj_id = o.id
-      LEFT JOIN zsrc ON zsrc.obj_id = o.id
       RETURNING 1
     ),
     ins_lines AS (
@@ -12759,8 +12796,9 @@ BEGIN
              'targets', v_n_targets, 'spectrum_lines', v_n_slines, 'photometry_bands', v_n_bands,
              'mosaics', v_n_nircam, 'fields', v_n_fields,
              'frozen_programs', v_n_programs, 'frozen_observations', v_n_observations, 'shutters', v_n_shutters,
-             -- objects whose live redshift_auto is not the in-snapshot anchor's
-             -- value (informational; the row keeps the live value)
+             -- objects whose automatic redshift is not that of a frozen
+             -- spectrum of theirs named by redshift_auto_spectrum_id
+             -- (informational; the row keeps the live values)
              'redshift_auto_mismatch', v_mismatch,
              -- per product type, so a shortfall (e.g. sidecars whose registry
              -- row did not match the key) shows at freeze time, not in the
@@ -13667,7 +13705,7 @@ SET search_path = public, pg_temp
 AS $$
   WITH o AS (
     SELECT d.redshift::numeric(10,6) AS z, d.redshift_inspected, d.inspected_used_auto, d.reviewed_spectrum_ids,
-           d.z_source_spectrum_id, d.evidence_programs
+           d.redshift_auto_spectrum_id, d.evidence_programs
     FROM dr_objects d WHERE d.tag = p_tag AND d.id = p_object_id
   ),
   m AS (   -- the object's frozen spectra; in_release: of a program the release holds
@@ -13683,7 +13721,7 @@ AS $$
            -- (objects.redshift keeps six decimals; a spectrum's automatic
            -- redshift is compared at that precision)
            (SELECT m.name FROM m WHERE m.in_release AND round(m.redshift_auto::numeric, 6) = o.z
-            ORDER BY (m.id = o.z_source_spectrum_id) DESC, m.id LIMIT 1) AS carried_by,
+            ORDER BY (m.id = o.redshift_auto_spectrum_id) DESC NULLS LAST, m.id LIMIT 1) AS carried_by,
            EXISTS (SELECT 1 FROM m WHERE NOT m.in_release AND round(m.redshift_auto::numeric, 6) = o.z) AS carried_outside,
            EXISTS (SELECT 1 FROM m WHERE m.in_release AND o.z > -1
                      AND abs(m.redshift_auto - o.z::double precision) / (1.0 + o.z::double precision) < 0.01) AS release_agrees,
@@ -13807,14 +13845,13 @@ BEGIN
              'max_snr', agg.max_snr, 'max_exposure_time', agg.max_exposure_time,
              'photo_z', o.photo_z, 'photo_z_err_lo', o.photo_z_err_lo, 'photo_z_err_hi', o.photo_z_err_hi,
              'has_photometry', o.has_photometry,
-             -- the anchor spectrum's id only when it is one of this program's
              -- the automatic redshift's source spectrum, only when it is one of
-             -- the file's programs
+             -- the file's programs (the export key keeps its first name)
              'z_source_spectrum_id', CASE WHEN EXISTS (
                  SELECT 1 FROM dr_spectra zs
                  JOIN dr_targets zt ON zt.tag = zs.tag AND zt.target_id = zs.target_id
                  WHERE zs.tag = o.tag AND zt.object_id = o.id
-                   AND zs.id = o.z_source_spectrum_id AND zs.program_slug = ANY (v_progs)) THEN o.z_source_spectrum_id END,
+                   AND zs.id = o.redshift_auto_spectrum_id AND zs.program_slug = ANY (v_progs)) THEN o.redshift_auto_spectrum_id END,
              -- The redshift and grade are the collaboration's, as frozen,
              -- whichever spectra they rest on; redshift_source says whether the
              -- file's programs hold the evidence (dr_object_redshift_source).

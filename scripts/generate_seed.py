@@ -1835,6 +1835,24 @@ END $$;
 """
 
 
+_REDSHIFT_AUTO_SPECTRUM_SQL = """\
+-- objects.redshift_auto_spectrum_id is set by compute_object_redshift_auto on
+-- the live site; the sampled rows carry only redshift_auto, so name the
+-- member spectrum that carries that value (no seeded redshift changes)
+UPDATE public.objects o SET redshift_auto_spectrum_id = x.id
+FROM (SELECT DISTINCT ON (t.object_id) t.object_id, s.id
+      FROM public.targets t
+      JOIN public.spectra s ON s.target_id = t.target_id
+      JOIN public.objects ob ON ob.id = t.object_id
+      WHERE s.redshift_auto = ob.redshift_auto
+      ORDER BY t.object_id,
+               CASE s.grating WHEN 'PRISM' THEN 0 WHEN 'G395M' THEN 1 WHEN 'G395H' THEN 2 WHEN 'G235M' THEN 3
+                              WHEN 'G235H' THEN 4 WHEN 'G140M' THEN 5 WHEN 'G140H' THEN 6 ELSE 7 END,
+               s.exposure_time DESC NULLS LAST, s.id) x
+WHERE o.id = x.object_id;
+"""
+
+
 def generate_dr_fixture_sql() -> str:
     """A tiny published data release frozen from the seeded catalog (P4a).
 
@@ -1853,6 +1871,8 @@ def generate_dr_fixture_sql() -> str:
     lines.append('-- rows arrive without it, so fill it before the freeze copies the rows')
     lines.append('-- (the browsing-mode harness searches it on both sides)')
     lines.append('SELECT public.recompute_object_search_text();')
+    lines.append('')
+    lines.append(_REDSHIFT_AUTO_SPECTRUM_SQL.rstrip('\n'))
     lines.append('')
     lines.append(_SHUTTER_FIXTURE_SQL.rstrip('\n'))
     lines.append('')

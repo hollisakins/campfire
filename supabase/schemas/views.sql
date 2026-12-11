@@ -333,8 +333,9 @@ GRANT ALL ON TABLE public.line_fits_status TO service_role;
 -- ============================================================================
 -- The objects tables carry aggregates over every member (programs,
 -- observations, gratings, n_targets, n_spectra, max_snr, max_exposure_time,
--- search_text; evidence_programs and z_source_spectrum_id on the twin), private
--- members included: the API recomputes them per caller
+-- search_text; evidence_programs on the twin), private
+-- members included, and redshift_auto_spectrum_id can name a private or
+-- unpublished member: the API recomputes them per caller
 -- (object_scoped_aggregates, get_objects_for_sync) and the query whitelist
 -- leaves them out. For the public SQL reader these views are the same rows
 -- and columns with the aggregates computed over the public, published members
@@ -364,7 +365,13 @@ SELECT o.id, o.object_id, o.field, o.ra, o.dec, o.created_at,
        o.last_inspected_at, o.last_inspected_by, o.last_data_change_at, o.staleness_reason,
        o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum,
        CASE WHEN a.use_stored THEN o.search_text ELSE a.search_text END AS search_text,
-       o.is_public
+       o.is_public,
+       -- the spectrum's id only when the reader can read that spectrum
+       CASE WHEN a.use_stored
+              OR EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON t.target_id = s.target_id
+                         WHERE s.id = o.redshift_auto_spectrum_id AND s.is_public AND s.deploy_status = 'published'
+                           AND t.is_public AND t.has_published_spectrum)
+            THEN o.redshift_auto_spectrum_id END AS redshift_auto_spectrum_id
 FROM public.objects o
 CROSS JOIN pub
 CROSS JOIN LATERAL (

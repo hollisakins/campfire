@@ -90,9 +90,10 @@ INSERT INTO programs (slug, program_name, is_public) VALUES
 
 INSERT INTO fields (name) VALUES ('zzz_am_field');
 
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
-  ('zzz_am_obs_pub',  'zzz_am_pub',  9201, 'zzz_am_field'),
-  ('zzz_am_obs_priv', 'zzz_am_priv', 9202, 'zzz_am_field');
+-- one pointing each: the pointings table is filled from this column
+INSERT INTO observations (name, program_slug, jwst_program_id, field, pointings) VALUES
+  ('zzz_am_obs_pub',  'zzz_am_pub',  9201, 'zzz_am_field', '[{"msametid": 1}]'),
+  ('zzz_am_obs_priv', 'zzz_am_priv', 9202, 'zzz_am_field', '[{"msametid": 1}]');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000c1', 'zzz-am-admin@test.invalid'),
@@ -170,7 +171,8 @@ DECLARE
     ['catalog_matches',  $q$SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_am_cat'$q$],
     ['comments',           $q$SELECT count(*) FROM comments WHERE content = 'zzz am note'$q$],
     ['flag_audit_log',     $q$SELECT count(*) FROM flag_audit_log WHERE user_id = '00000000-0000-0000-0000-0000000000c2'$q$],
-    ['programs',           $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_am_%'$q$]
+    ['programs',           $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_am_%'$q$],
+    ['pointings',          $q$SELECT count(*) FROM pointings WHERE observation LIKE 'zzz_am_%'$q$]
   ];
   -- expected counts: [anon, nogrant, grantee, admin]; -1 = permission denied
   expected int[][] := ARRAY[
@@ -180,7 +182,8 @@ DECLARE
     [-1, 1, 2, 2],   -- catalog_matches
     [-1, 0, 1, 1],   -- comments (on the private object)
     [-1, 0, 1, 1],   -- flag_audit_log (on the private object)
-    [-1, 1, 2, 2]    -- programs (private row visible only with a grant / admin)
+    [-1, 1, 2, 2],   -- programs (private row visible only with a grant / admin)
+    [-1, 1, 2, 2]    -- pointings (as their observation)
   ];
   i int; got int; who text;
 BEGIN

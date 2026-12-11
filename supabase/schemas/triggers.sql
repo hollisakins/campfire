@@ -126,6 +126,7 @@ BEGIN
        OR OLD.photo_z_err_hi IS DISTINCT FROM NEW.photo_z_err_hi
        OR OLD.has_photometry IS DISTINCT FROM NEW.has_photometry
        OR OLD.redshift_auto IS DISTINCT FROM NEW.redshift_auto
+       OR OLD.redshift_auto_spectrum_id IS DISTINCT FROM NEW.redshift_auto_spectrum_id
        OR OLD.last_data_change_at IS DISTINCT FROM NEW.last_data_change_at
        OR OLD.staleness_reason IS DISTINCT FROM NEW.staleness_reason
        OR OLD.inspected_used_auto IS DISTINCT FROM NEW.inspected_used_auto
@@ -497,6 +498,22 @@ BEGIN
        SET has_published_spectrum = NEW.has_published_spectrum
      WHERE s.object_id = NEW.target_id
        AND s.has_published_spectrum IS DISTINCT FROM NEW.has_published_spectrum;
+    RETURN NULL;
+END;
+$$;
+
+
+-- The pointings table follows observations.pointings. The deploy writes that
+-- column whole, so the observation's rows are replaced whole.
+DROP FUNCTION IF EXISTS public.sync_observation_pointings CASCADE;
+
+CREATE OR REPLACE FUNCTION public.sync_observation_pointings() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    DELETE FROM pointings WHERE observation = NEW.name;
+    INSERT INTO pointings SELECT * FROM pointings_from_jsonb(NEW.name, NEW.pointings);
     RETURN NULL;
 END;
 $$;
@@ -1049,6 +1066,22 @@ CREATE TRIGGER propagate_target_publication_to_shutters_trigger
   WHEN (OLD.has_published_spectrum IS DISTINCT FROM NEW.has_published_spectrum)
   EXECUTE FUNCTION public.propagate_target_publication_to_shutters();
 
+-- pointings rows follow observations.pointings. An unchanged value rewrites
+-- nothing, so a repeated deploy keeps the rows as they are.
+DROP TRIGGER IF EXISTS sync_observation_pointings_insert ON public.observations;
+CREATE TRIGGER sync_observation_pointings_insert
+  AFTER INSERT ON public.observations
+  FOR EACH ROW
+  WHEN (NEW.pointings IS NOT NULL)
+  EXECUTE FUNCTION public.sync_observation_pointings();
+
+DROP TRIGGER IF EXISTS sync_observation_pointings_update ON public.observations;
+CREATE TRIGGER sync_observation_pointings_update
+  AFTER UPDATE OF pointings ON public.observations
+  FOR EACH ROW
+  WHEN (OLD.pointings IS DISTINCT FROM NEW.pointings)
+  EXECUTE FUNCTION public.sync_observation_pointings();
+
 
 -- List membership audit (unchanged from pre-Phase-D)
 DROP TRIGGER IF EXISTS track_list_member_insert ON public.object_list_members;
@@ -1184,6 +1217,7 @@ REVOKE ALL ON FUNCTION public.log_object_inspection_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.log_spectrum_dq_changes() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.pin_redshift_on_signoff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_publication_to_shutters() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.sync_observation_pointings() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.propagate_target_scope_to_spectra() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_photometry_object() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_shutter_publication() FROM PUBLIC, anon;
