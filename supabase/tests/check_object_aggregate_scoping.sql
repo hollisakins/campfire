@@ -33,28 +33,28 @@ BEGIN
   -- Fixtures: one public + one proprietary program, one object spanning both,
   -- one target (with one spectrum) per program. Global stored aggregates on the
   -- object deliberately span both programs.
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_test_pub',  'Scoping Test Public',  true),
     ('zzz_test_prop', 'Scoping Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('obs_pub',  'zzz_test_pub',  9991, 'zzz_test_field'),
     ('obs_prop', 'zzz_test_prop', 9992, 'zzz_test_field');
 
-  INSERT INTO objects (object_id, field, ra, dec,
+  INSERT INTO objects (object_name, field, ra, dec,
                        n_targets, n_spectra, programs, gratings, observations,
                        max_snr, max_exposure_time)
   VALUES ('TEST-OBJ-SCOPING', 'zzz_test_field', 150.0, 2.0,
           2, 2, ARRAY['zzz_test_prop','zzz_test_pub'],
           ARRAY['G395M','PRISM'], ARRAY['obs_prop','obs_pub'],
           30.0, 2000.0)
-  RETURNING id INTO v_obj_id;
+  RETURNING object_id INTO v_obj_id;
 
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-scoping-pub',  'zzz_test_field', 150.0, 2.0, 'zzz_test_pub',  'obs_pub',  v_obj_id),
     ('test-scoping-prop', 'zzz_test_field', 150.0, 2.0, 'zzz_test_prop', 'obs_prop', v_obj_id);
 
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time) VALUES
     ('test-scoping-pub',  'PRISM', '/tmp/pub_prism_spec.fits',  10.0, 1000.0),
     ('test-scoping-prop', 'G395M', '/tmp/prop_g395m_spec.fits', 30.0, 2000.0);
 

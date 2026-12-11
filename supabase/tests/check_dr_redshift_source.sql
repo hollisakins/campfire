@@ -44,12 +44,12 @@ BEGIN
    WHERE s.tag = 'DR-seed' AND NOT (s.program_slug = ANY (pub));
   IF priv IS NULL THEN RAISE EXCEPTION 'seed: DR-seed has no proprietary program'; END IF;
 
-  SELECT array_agg(x.id ORDER BY x.id) INTO objs FROM (
-    SELECT o.id FROM dr_objects o WHERE o.tag = 'DR-seed' AND o.evidence_programs <@ pub ORDER BY 1 LIMIT 9) x;
-  SELECT array_agg(x.target_id ORDER BY x.target_id) INTO tgts FROM (
-    SELECT t.target_id FROM dr_targets t
+  SELECT array_agg(x.object_id ORDER BY x.object_id) INTO objs FROM (
+    SELECT o.object_id FROM dr_objects o WHERE o.tag = 'DR-seed' AND o.evidence_programs <@ pub ORDER BY 1 LIMIT 9) x;
+  SELECT array_agg(x.target_name ORDER BY x.target_name) INTO tgts FROM (
+    SELECT t.target_name FROM dr_targets t
     WHERE t.tag = 'DR-seed' AND NOT (t.program_slug = ANY (pub))
-      AND EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = t.tag AND s.target_id = t.target_id)
+      AND EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = t.tag AND s.target_name = t.target_name)
     ORDER BY 1 LIMIT 8) x;
   IF COALESCE(cardinality(objs), 0) < 9 OR COALESCE(cardinality(tgts), 0) < 8 THEN
     RAISE EXCEPTION 'seed: need 9 public objects and 8 proprietary targets (%), have % and %', priv, cardinality(objs), cardinality(tgts);
@@ -59,18 +59,18 @@ BEGIN
     -- attach one proprietary target (and its spectra) to the public object;
     -- the ninth object (I) keeps public spectra only
     IF i <= 8 THEN
-      UPDATE dr_targets SET object_id = objs[i] WHERE tag = 'DR-seed' AND target_id = tgts[i];
+      UPDATE dr_targets SET object_id = objs[i] WHERE tag = 'DR-seed' AND target_name = tgts[i];
       UPDATE dr_objects SET evidence_programs = evidence_programs
-          || (SELECT t.program_slug FROM dr_targets t WHERE t.tag = 'DR-seed' AND t.target_id = tgts[i])
-        WHERE tag = 'DR-seed' AND id = objs[i];
+          || (SELECT t.program_slug FROM dr_targets t WHERE t.tag = 'DR-seed' AND t.target_name = tgts[i])
+        WHERE tag = 'DR-seed' AND object_id = objs[i];
     END IF;
     UPDATE dr_spectra s SET redshift_auto = CASE WHEN s.program_slug = ANY (pub) THEN 2.0 ELSE 5.0 END
-      FROM dr_targets t WHERE s.tag = 'DR-seed' AND t.tag = s.tag AND t.target_id = s.target_id AND t.object_id = objs[i];
+      FROM dr_targets t WHERE s.tag = 'DR-seed' AND t.tag = s.tag AND t.target_name = s.target_name AND t.object_id = objs[i];
     INSERT INTO zzz_fx
     SELECT labels[i], objs[i],
-           array_agg(s.id ORDER BY s.id) FILTER (WHERE s.program_slug = ANY (pub)),
-           min(s.id) FILTER (WHERE NOT (s.program_slug = ANY (pub)))
-    FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
+           array_agg(s.spectrum_id ORDER BY s.spectrum_id) FILTER (WHERE s.program_slug = ANY (pub)),
+           min(s.spectrum_id) FILTER (WHERE NOT (s.program_slug = ANY (pub)))
+    FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_name = s.target_name
     WHERE s.tag = 'DR-seed' AND t.object_id = objs[i];
   END LOOP;
   IF EXISTS (SELECT 1 FROM zzz_fx WHERE pub_ids IS NULL OR (priv_id IS NULL) <> (label = 'I')) THEN
@@ -96,12 +96,12 @@ BEGIN
                ('F', 1, NULL, NULL, 2.0, false), ('G', 0, NULL, 5.0, 5.0, false), ('H', 4, 5.0, 5.0, 2.0, false),
                ('J', 3, 2.0, 2.0, 2.0, true), ('K', 3, 5.0, 5.0, 5.0, true), ('I', 4, 2.0, 2.0, 2.0, false)
        ) AS v(label, q, zi, z, za, used) ON v.label = fx.label
-  WHERE o.tag = 'DR-seed' AND o.id = fx.obj;
+  WHERE o.tag = 'DR-seed' AND o.object_id = fx.obj;
 
   CREATE TEMP TABLE zzz_rows ON COMMIT DROP AS
     SELECT fx.label, x.row_json AS r
     FROM zzz_fx fx
-    JOIN dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) x ON (x.row_json->>'id')::int = fx.obj;
+    JOIN dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) x ON (x.row_json->>'object_id')::int = fx.obj;
   IF (SELECT count(*) FROM zzz_rows) <> 9 THEN RAISE EXCEPTION 'a fixture object is missing from the public objects'; END IF;
 
   -- ------------------------------------------------------------------ 1.
@@ -113,36 +113,36 @@ BEGIN
       WHEN 'F' THEN IF src IS NOT NULL THEN RAISE EXCEPTION 'case F (Impossible) has no redshift and no source, got %', src; END IF;
       WHEN 'I' THEN IF src IS DISTINCT FROM 'manual' THEN RAISE EXCEPTION 'case I (departed sign-off spectrum, a release spectrum agrees): expected manual, got %', src; END IF;
       WHEN 'J' THEN
-        IF NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.id = ANY (c.pub_ids) AND s.spectrum_id = src) THEN
+        IF NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.spectrum_id = ANY (c.pub_ids) AND s.spectrum_name = src) THEN
           RAISE EXCEPTION 'case J (accepted automatic redshift of a release spectrum): expected its name, got %', src;
         END IF;
     END CASE;
   END LOOP;
   -- a departed sign-off spectrum and no agreeing release spectrum: external
-  UPDATE dr_objects o SET redshift_inspected = 5.0, redshift = 5.0 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'I';
+  UPDATE dr_objects o SET redshift_inspected = 5.0, redshift = 5.0 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.object_id = fx.obj AND fx.label = 'I';
   IF dr_object_redshift_source('DR-seed', (SELECT obj FROM zzz_fx WHERE label = 'I'), pub) IS DISTINCT FROM 'external' THEN
     RAISE EXCEPTION 'a typed redshift with a departed sign-off spectrum and no agreeing release spectrum should be external';
   END IF;
   -- an empty sign-off set on a mixed object counts as outside spectra in view
-  UPDATE dr_objects o SET reviewed_spectrum_ids = '{}' FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'E';
+  UPDATE dr_objects o SET reviewed_spectrum_ids = '{}' FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.object_id = fx.obj AND fx.label = 'E';
   IF dr_object_redshift_source('DR-seed', (SELECT obj FROM zzz_fx WHERE label = 'E'), pub) IS DISTINCT FROM 'external' THEN
     RAISE EXCEPTION 'an unrecorded sign-off set on a mixed object should not make a redshift manual';
   END IF;
   -- an accepted automatic value that no spectrum carries any more is an
   -- inspector's: manual when a release spectrum agrees, external otherwise
-  UPDATE dr_objects o SET redshift_inspected = 2.01, redshift = 2.01 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'J';
+  UPDATE dr_objects o SET redshift_inspected = 2.01, redshift = 2.01 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.object_id = fx.obj AND fx.label = 'J';
   IF dr_object_redshift_source('DR-seed', (SELECT obj FROM zzz_fx WHERE label = 'J'), pub) IS DISTINCT FROM 'manual' THEN
     RAISE EXCEPTION 'an accepted automatic value no spectrum carries, agreeing with a release spectrum, should be manual';
   END IF;
-  UPDATE dr_objects o SET redshift_inspected = 7.0, redshift = 7.0 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'J';
+  UPDATE dr_objects o SET redshift_inspected = 7.0, redshift = 7.0 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.object_id = fx.obj AND fx.label = 'J';
   IF dr_object_redshift_source('DR-seed', (SELECT obj FROM zzz_fx WHERE label = 'J'), pub) IS DISTINCT FROM 'external' THEN
     RAISE EXCEPTION 'an accepted automatic value no spectrum carries, with proprietary spectra in view and none agreeing, should be external';
   END IF;
   -- a spectrum's automatic redshift is matched at the six decimals the object keeps
-  UPDATE dr_objects o SET redshift_quality = 0, redshift_inspected = NULL, redshift = 2.0, redshift_auto = 2.0000004 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.id = fx.obj AND fx.label = 'J';
-  UPDATE dr_spectra s SET redshift_auto = 2.0000004 FROM zzz_fx fx WHERE s.tag = 'DR-seed' AND s.id = fx.pub_ids[1] AND fx.label = 'J';
+  UPDATE dr_objects o SET redshift_quality = 0, redshift_inspected = NULL, redshift = 2.0, redshift_auto = 2.0000004 FROM zzz_fx fx WHERE o.tag = 'DR-seed' AND o.object_id = fx.obj AND fx.label = 'J';
+  UPDATE dr_spectra s SET redshift_auto = 2.0000004 FROM zzz_fx fx WHERE s.tag = 'DR-seed' AND s.spectrum_id = fx.pub_ids[1] AND fx.label = 'J';
   IF dr_object_redshift_source('DR-seed', (SELECT obj FROM zzz_fx WHERE label = 'J'), pub)
-       IS DISTINCT FROM (SELECT s.spectrum_id FROM dr_spectra s, zzz_fx fx WHERE s.tag = 'DR-seed' AND s.id = fx.pub_ids[1] AND fx.label = 'J') THEN
+       IS DISTINCT FROM (SELECT s.spectrum_name FROM dr_spectra s, zzz_fx fx WHERE s.tag = 'DR-seed' AND s.spectrum_id = fx.pub_ids[1] AND fx.label = 'J') THEN
     RAISE EXCEPTION 'the freeze''s own source spectrum, equal to six decimals, was not named';
   END IF;
   RAISE NOTICE 'OK 1: redshift_source, case by case (proprietary programs: %)', priv;
@@ -151,7 +151,7 @@ BEGIN
   -- Every object's redshift, grade and inspection are published as frozen.
   SELECT count(*) INTO bad
   FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) x
-  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (x.row_json->>'id')::int
+  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.object_id = (x.row_json->>'object_id')::int
   WHERE (x.row_json->>'redshift')::numeric IS DISTINCT FROM o.redshift::numeric
      OR (x.row_json->>'redshift_inspected')::numeric IS DISTINCT FROM o.redshift_inspected::numeric
      OR (x.row_json->>'redshift_auto')::float8 IS DISTINCT FROM o.redshift_auto
@@ -164,10 +164,10 @@ BEGIN
   -- the automatic redshift's source spectrum name public spectra only.
   SELECT count(*) INTO bad
   FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) x
-  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (x.row_json->>'id')::int
+  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.object_id = (x.row_json->>'object_id')::int
   CROSS JOIN LATERAL (
-    SELECT array_agg(s.id) AS ids, count(*) AS n FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-    WHERE s.tag = 'DR-seed' AND t.object_id = o.id AND s.program_slug = ANY (pub)) m
+    SELECT array_agg(s.spectrum_id) AS ids, count(*) AS n FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_name = s.target_name
+    WHERE s.tag = 'DR-seed' AND t.object_id = o.object_id AND s.program_slug = ANY (pub)) m
   WHERE NOT (ARRAY(SELECT jsonb_array_elements_text(x.row_json->'programs')) <@ pub)
      OR NOT (ARRAY(SELECT jsonb_array_elements_text(x.row_json->'evidence_programs')) <@ pub)
      OR (x.row_json->>'n_spectra')::int <> m.n
@@ -181,9 +181,9 @@ BEGIN
   SELECT count(*) INTO bad
   FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) x
   WHERE x.row_json->>'redshift_source' IS NOT NULL AND x.row_json->>'redshift_source' NOT IN ('manual', 'external')
-    AND NOT EXISTS (SELECT 1 FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_id = s.target_id
-                    WHERE s.tag = 'DR-seed' AND t.object_id = (x.row_json->>'id')::int AND s.program_slug = ANY (pub)
-                      AND s.spectrum_id = x.row_json->>'redshift_source'
+    AND NOT EXISTS (SELECT 1 FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_name = s.target_name
+                    WHERE s.tag = 'DR-seed' AND t.object_id = (x.row_json->>'object_id')::int AND s.program_slug = ANY (pub)
+                      AND s.spectrum_name = x.row_json->>'redshift_source'
                       AND round(s.redshift_auto::numeric, 6) = (x.row_json->>'redshift')::numeric);
   IF bad <> 0 THEN RAISE EXCEPTION '% redshift sources name a spectrum that is not in the release or does not carry the redshift', bad; END IF;
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) x
@@ -194,7 +194,7 @@ BEGIN
   -- ------------------------------------------------------------------ 3.
   -- Every line fit of a public program is published, with its files.
   IF (SELECT count(*) FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000))
-       <> (SELECT count(*) FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.id = f.spectrum_id
+       <> (SELECT count(*) FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.spectrum_id = f.spectrum_id
            WHERE f.tag = 'DR-seed' AND s.program_slug = ANY (pub)) THEN
     RAISE EXCEPTION 'a line fit of a public program is left out';
   END IF;

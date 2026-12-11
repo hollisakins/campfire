@@ -24,18 +24,18 @@ BEGIN;
 
 -- Two programs. zzz_sl_open is PUBLIC: an ordinary user sees it via the
 -- is_public union in accessible_program_slugs(), and a link account must not.
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_sl_prog', 'Share Link Test Program', false),
   ('zzz_sl_open', 'Share Link Public Program', true);
 
 -- Two observations in the SAME program: sharing one must not expose its
 -- sibling. This is the case a program-scoped link could never express.
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_obs_shared',  'zzz_sl_prog', 9101, 'zzz_sl_field'),
   ('zzz_obs_sibling', 'zzz_sl_prog', 9102, 'zzz_sl_field'),
   ('zzz_obs_open',    'zzz_sl_open', 9103, 'zzz_sl_field');
 
-INSERT INTO fields (name) VALUES ('zzz_sl_field'), ('zzz_sl_other');
+INSERT INTO fields (field) VALUES ('zzz_sl_field'), ('zzz_sl_other');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000a1', 'zzz-admin@test.invalid'),
@@ -75,33 +75,33 @@ INSERT INTO share_links (token, label, observation, field, link_user_id, link_pa
   ('zzz_tok_flddr', 'fld+drf link', NULL,             'zzz_sl_field', '00000000-0000-0000-0000-0000000000b6', 'x', true,  true,  '00000000-0000-0000-0000-0000000000a1', NULL);
 
 -- Objects: one per observation, plus a draft-only object in the shared scope.
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES
   ('ZZZ-OBJ-SHARED',  'zzz_sl_field', 150.0, 2.0, ARRAY['zzz_sl_prog'], ARRAY['zzz_obs_shared'],  true),
   ('ZZZ-OBJ-SIBLING', 'zzz_sl_field', 150.1, 2.1, ARRAY['zzz_sl_prog'], ARRAY['zzz_obs_sibling'], true),
   ('ZZZ-OBJ-OPEN',    'zzz_sl_field', 150.2, 2.2, ARRAY['zzz_sl_open'], ARRAY['zzz_obs_open'],    true),
   ('ZZZ-OBJ-DRAFT',   'zzz_sl_field', 150.3, 2.3, ARRAY['zzz_sl_prog'], ARRAY['zzz_obs_shared'],  false);
 
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
-SELECT v.tid, 'zzz_sl_field', v.ra, 2.0, v.prog, v.obs, o.id, v.pub
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
+SELECT v.tid, 'zzz_sl_field', v.ra, 2.0, v.prog, v.obs, o.object_id, v.pub
 FROM (VALUES
   ('zzz-t-shared',  150.0, 'zzz_sl_prog', 'zzz_obs_shared',  'ZZZ-OBJ-SHARED',  true),
   ('zzz-t-sibling', 150.1, 'zzz_sl_prog', 'zzz_obs_sibling', 'ZZZ-OBJ-SIBLING', true),
   ('zzz-t-open',    150.2, 'zzz_sl_open', 'zzz_obs_open',    'ZZZ-OBJ-OPEN',    true),
   ('zzz-t-draft',   150.3, 'zzz_sl_prog', 'zzz_obs_shared',  'ZZZ-OBJ-DRAFT',   false)
 ) AS v(tid, ra, prog, obs, oid, pub)
-JOIN objects o ON o.object_id = v.oid;
+JOIN objects o ON o.object_name = v.oid;
 
--- spectrum_id (the natural key storage_objects joins on) is GENERATED from
+-- spectrum_name (the natural key storage_objects joins on) is GENERATED from
 -- fits_path: basename minus the _spec.fits suffix.
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status) VALUES
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status) VALUES
   ('zzz-t-shared',  'PRISM', '/tmp/zzz_shared_spec.fits',  'published'),
   ('zzz-t-sibling', 'PRISM', '/tmp/zzz_sibling_spec.fits', 'published'),
   ('zzz-t-open',    'PRISM', '/tmp/zzz_open_spec.fits',    'published'),
   ('zzz-t-draft',   'PRISM', '/tmp/zzz_draft_spec.fits',   'draft');
 
 INSERT INTO catalog_matches (object_id, field, ra, dec, catalog_name)
-SELECT o.id, 'zzz_sl_field', o.ra, o.dec, 'zzz_cat' FROM objects o
-WHERE o.object_id IN ('ZZZ-OBJ-SHARED', 'ZZZ-OBJ-SIBLING', 'ZZZ-OBJ-OPEN');
+SELECT o.object_id, 'zzz_sl_field', o.ra, o.dec, 'zzz_cat' FROM objects o
+WHERE o.object_name IN ('ZZZ-OBJ-SHARED', 'ZZZ-OBJ-SIBLING', 'ZZZ-OBJ-OPEN');
 
 -- NIRCam: a published mosaic in each field, plus a draft AND a revoked one in
 -- the shared field -- include_drafts must reach the former and never the latter.
@@ -124,40 +124,36 @@ INSERT INTO deployments (id, observation, field, status) VALUES
   (990005, NULL,              'zzz_sl_field', 'revoked');
 
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes,
-                             content_type, product_type, status, spectrum_id, deployment_id)
-SELECT 'osn', 'data', '/zzz/'||s.target_id, 'sha256:'||md5(s.target_id), 1, 'application/fits', 'nirspec_spec', 'active', s.spectrum_id, NULL
-FROM spectra s WHERE s.target_id IN ('zzz-t-shared', 'zzz-t-sibling', 'zzz-t-open', 'zzz-t-draft');
+                             content_type, product_type, status, spectrum_name, deployment_id)
+SELECT 'osn', 'data', '/zzz/'||s.target_name, 'sha256:'||md5(s.target_name), 1, 'application/fits', 'nirspec_spec', 'active', s.spectrum_name, NULL
+FROM spectra s WHERE s.target_name IN ('zzz-t-shared', 'zzz-t-sibling', 'zzz-t-open', 'zzz-t-draft');
 
 INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes,
-                             content_type, product_type, status, spectrum_id, deployment_id) VALUES
+                             content_type, product_type, status, spectrum_name, deployment_id) VALUES
   ('osn', 'data', '/zzz/mosaic_shared', 'sha256:h1', 1, 'application/fits', 'nircam_mosaic', 'active', NULL, 990003),
   ('osn', 'data', '/zzz/mosaic_other',  'sha256:h2', 1, 'application/fits', 'nircam_mosaic', 'active', NULL, 990004);
 
-INSERT INTO shutters (field, observation, object_id, source_id, center_ra, center_dec, position_angle, shutter_idx) VALUES
+INSERT INTO shutters (field, observation, target_name, source_id, ra, dec, position_angle, shutter_idx) VALUES
   ('zzz_sl_field', 'zzz_obs_shared',  'ZZZ-OBJ-SHARED',  1, 150.0, 2.0, 0, 0),
   ('zzz_sl_field', 'zzz_obs_sibling', 'ZZZ-OBJ-SIBLING', 2, 150.1, 2.1, 0, 0);
-
-INSERT INTO slit_regions (field, observation, object_id, center_ra, center_dec, position_angle, shutter_idx) VALUES
-  ('zzz_sl_field', 'zzz_obs_shared',  'ZZZ-OBJ-SHARED',  150.0, 2.0, 0, 0),
-  ('zzz_sl_field', 'zzz_obs_sibling', 'ZZZ-OBJ-SIBLING', 150.1, 2.1, 0, 0);
 
 -- Community artifacts: a link account must see none of these, in scope or not.
 INSERT INTO object_lists (id, name, slug, created_by, visibility) VALUES
   (990001, 'ZZZ Public List', 'zzz-public-list', '00000000-0000-0000-0000-0000000000a2', 'public_read');
 
 INSERT INTO object_list_members (list_id, ra, dec, object_id)
-SELECT 990001, o.ra, o.dec, o.id FROM objects o WHERE o.object_id = 'ZZZ-OBJ-SHARED';
+SELECT 990001, o.ra, o.dec, o.object_id FROM objects o WHERE o.object_name = 'ZZZ-OBJ-SHARED';
 
 INSERT INTO list_audit_log (list_id, action, user_id) VALUES
   (990001, 'add', '00000000-0000-0000-0000-0000000000a2');
 
 INSERT INTO comments (user_id, content, object_id)
-SELECT '00000000-0000-0000-0000-0000000000a2', 'internal note', o.id
-FROM objects o WHERE o.object_id = 'ZZZ-OBJ-SHARED';
+SELECT '00000000-0000-0000-0000-0000000000a2', 'internal note', o.object_id
+FROM objects o WHERE o.object_name = 'ZZZ-OBJ-SHARED';
 
 INSERT INTO flag_audit_log (field_name, object_id, user_id)
-SELECT 'redshift_quality', o.id, '00000000-0000-0000-0000-0000000000a2'
-FROM objects o WHERE o.object_id = 'ZZZ-OBJ-SHARED';
+SELECT 'redshift_quality', o.object_id, '00000000-0000-0000-0000-0000000000a2'
+FROM objects o WHERE o.object_name = 'ZZZ-OBJ-SHARED';
 
 
 -- ---------------------------------------------------------------------------
@@ -179,25 +175,24 @@ CREATE OR REPLACE FUNCTION pg_temp.zzz_visible() RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
     'profiles',    (SELECT count(*) FROM user_profiles),
-    'programs',    (SELECT count(*) FROM programs        WHERE slug LIKE 'zzz%'),
-    'observations',(SELECT count(*) FROM observations    WHERE name LIKE 'zzz%'),
-    'targets',     (SELECT count(*) FROM targets         WHERE target_id LIKE 'zzz%'),
-    'spectra',     (SELECT count(*) FROM spectra         WHERE target_id LIKE 'zzz%'),
-    'objects',     (SELECT count(*) FROM objects         WHERE object_id LIKE 'ZZZ%'),
+    'programs',    (SELECT count(*) FROM programs        WHERE program_slug LIKE 'zzz%'),
+    'observations',(SELECT count(*) FROM observations    WHERE observation LIKE 'zzz%'),
+    'targets',     (SELECT count(*) FROM targets         WHERE target_name LIKE 'zzz%'),
+    'spectra',     (SELECT count(*) FROM spectra         WHERE target_name LIKE 'zzz%'),
+    'objects',     (SELECT count(*) FROM objects         WHERE object_name LIKE 'ZZZ%'),
     'photometry',  (SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_cat'),
     'nircam',      (SELECT count(*) FROM mosaics   WHERE field LIKE 'zzz%'),
-    'fields',      (SELECT count(*) FROM fields          WHERE name LIKE 'zzz%'),
+    'fields',      (SELECT count(*) FROM fields          WHERE field LIKE 'zzz%'),
     'map_layers',  (SELECT count(*) FROM map_layers      WHERE field LIKE 'zzz%'),
     'deployments', (SELECT count(*) FROM deployments     WHERE id BETWEEN 990001 AND 990005),
     'storage',     (SELECT count(*) FROM storage_objects WHERE storage_key LIKE '/zzz/%'),
     'shutters',    (SELECT count(*) FROM shutters        WHERE field LIKE 'zzz%'),
-    'slits',       (SELECT count(*) FROM slit_regions    WHERE field LIKE 'zzz%'),
     'lists',       (SELECT count(*) FROM object_lists    WHERE slug LIKE 'zzz%'),
     'list_members',(SELECT count(*) FROM object_list_members WHERE list_id = 990001),
     'list_audit',  (SELECT count(*) FROM list_audit_log  WHERE list_id = 990001),
     'comments',    (SELECT count(*) FROM comments        WHERE content = 'internal note'),
     'flag_audit',  (SELECT count(*) FROM flag_audit_log  WHERE field_name = 'redshift_quality'
-                      AND object_id IN (SELECT id FROM objects WHERE object_id LIKE 'ZZZ%')),
+                      AND object_id IN (SELECT o.object_id FROM objects o WHERE o.object_name LIKE 'ZZZ%')),
     'share_links', (SELECT count(*) FROM share_links     WHERE token LIKE 'zzz%')
   );
 $$;
@@ -226,7 +221,7 @@ BEGIN
     'nircam', 0, 'fields', 0, 'map_layers', 0,   -- no field axis for an obs link
     'deployments', 1,     -- its own scope's deployment only
     'storage', 1,         -- its own spectrum's FITS only
-    'shutters', 1, 'slits', 1,
+    'shutters', 1,
     'lists', 0, 'list_members', 0, 'list_audit', 0,
     'comments', 0, 'flag_audit', 0,
     'share_links', 0      -- must never read the table backing it
@@ -238,8 +233,8 @@ BEGIN
   -- -------------------------------------------------------------------------
   -- 2) Field-scoped link: NIRCam only. The program axis is empty for it, so
   --    every NIRSpec table must be zero -- including the ones with no program
-  --    gate of their own (shutters, slit_regions), which are held solely by
-  --    the observation conjunct.
+  --    gate of their own (shutters), which are held solely by the
+  --    observation conjunct.
   -- -------------------------------------------------------------------------
   PERFORM pg_temp.zzz_as('00000000-0000-0000-0000-0000000000b2');
   v := pg_temp.zzz_visible();
@@ -251,7 +246,7 @@ BEGIN
                           -- NOT the other field's
     'fields', 1, 'map_layers', 1,
     'deployments', 1, 'storage', 1,
-    'shutters', 0, 'slits', 0,
+    'shutters', 0,
     'lists', 0, 'list_members', 0, 'list_audit', 0,
     'comments', 0, 'flag_audit', 0, 'share_links', 0
   );
@@ -275,7 +270,7 @@ BEGIN
   END IF;
   -- Draft opt-in must not reach a REVOKED row -- it relaxes the gate to draft,
   -- never past it.
-  IF EXISTS (SELECT 1 FROM spectra WHERE target_id LIKE 'zzz%' AND deploy_status = 'revoked') THEN
+  IF EXISTS (SELECT 1 FROM spectra WHERE target_name LIKE 'zzz%' AND deploy_status = 'revoked') THEN
     RAISE EXCEPTION 'include_drafts link saw a revoked spectrum';
   END IF;
 
@@ -309,7 +304,7 @@ BEGIN
   IF v <> jsonb_build_object(
        'profiles', 1, 'programs', 0, 'observations', 0, 'targets', 0, 'spectra', 0,
        'objects', 0, 'photometry', 0, 'nircam', 0, 'fields', 0, 'map_layers', 0,
-       'deployments', 0, 'storage', 0, 'shutters', 0, 'slits', 0, 'lists', 0,
+       'deployments', 0, 'storage', 0, 'shutters', 0, 'lists', 0,
        'list_members', 0, 'list_audit', 0, 'comments', 0, 'flag_audit', 0,
        'share_links', 0) THEN
     RAISE EXCEPTION 'revoked link still reads data: %', v;
@@ -338,7 +333,7 @@ BEGIN
   BEGIN
     INSERT INTO comments (user_id, content, object_id)
     VALUES ('00000000-0000-0000-0000-0000000000b1', 'link wuz here',
-            (SELECT id FROM objects WHERE object_id = 'ZZZ-OBJ-SHARED'));
+            (SELECT object_id FROM objects WHERE object_name = 'ZZZ-OBJ-SHARED'));
     RAISE EXCEPTION 'link account was able to comment';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;  -- expected
@@ -381,8 +376,8 @@ BEGIN
   IF (v->>'comments')::int <> 1 OR (v->>'lists')::int <> 1 OR (v->>'flag_audit')::int <> 1 THEN
     RAISE EXCEPTION 'ordinary user lost community artifacts: %', v;
   END IF;
-  IF (v->>'shutters')::int <> 2 OR (v->>'slits')::int <> 2 THEN
-    RAISE EXCEPTION 'ordinary user lost shutters/slits: %', v;
+  IF (v->>'shutters')::int <> 2 THEN
+    RAISE EXCEPTION 'ordinary user lost shutters: %', v;
   END IF;
   IF (v->>'share_links')::int <> 0 THEN
     RAISE EXCEPTION 'non-admin user can read share_links: %', v;

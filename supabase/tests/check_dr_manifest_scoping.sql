@@ -20,10 +20,10 @@
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_dr_manifest_scoping.sql
 BEGIN;
 
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_ms_pub',  'Manifest Scoping Public',  true),
   ('zzz_ms_prop', 'Manifest Scoping Private', false);
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
   ('zzz_ms_obs_pub',  'zzz_ms_pub',  9701, 'zzz_ms_field'),
   ('zzz_ms_obs_prop', 'zzz_ms_prop', 9702, 'zzz_ms_field');
 
@@ -52,7 +52,7 @@ INSERT INTO dr_releases (tag, state, components, created_by, freeze_started_at, 
   ('DR-zzz-ms-freezing', 'freezing', '["nirspec"]'::jsonb, '00000000-0000-0000-0000-0000000000e1', now(), NULL),
   ('DR-zzz-ms-failed',   'failed',   '["nirspec"]'::jsonb, '00000000-0000-0000-0000-0000000000e1', now(), NULL),
   ('DR-zzz-ms-ready',    'ready',    '["nirspec"]'::jsonb, '00000000-0000-0000-0000-0000000000e1', now(), now());
-INSERT INTO dr_manifest (tag, storage_key, component, program_slug, field, product_type, spectrum_id, backend, bucket,
+INSERT INTO dr_manifest (tag, storage_key, component, program_slug, field, product_type, spectrum_name, backend, bucket,
                          content_hash, size_bytes, byte_state, archive_key) VALUES
   ('DR-zzz-ms', 'data/products/nirspec/zzz_ms_obs_pub/pub_1_spec.fits',  'nirspec', 'zzz_ms_pub',  'zzz_ms_field', 'nirspec_spec', 'pub_1_spec',  'osn', 'data',
    'sha256:' || repeat('a1', 32), 100, 'stamped', 'archive/' || repeat('a1', 32) || '/products/nirspec/zzz_ms_obs_pub/pub_1_spec.fits'),

@@ -94,7 +94,7 @@ BEGIN
   END;
   -- the emitted shape
   got := public.catalog_tree_sql('{"v": 1, "and": [{"col": "objects.redshift", "op": "gte", "v": 4.9}, {"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "CIII1908"}, {"col": "snr", "op": "gte", "v": 5}]}]}', 'objects');
-  IF got <> '(r.redshift >= (4.9)::double precision AND EXISTS (SELECT 1 FROM public.lines x1_2 WHERE x1_2.object_id = r.id AND (x1_2.line = ''CIII1908'' AND x1_2.snr >= (5)::double precision)))' THEN
+  IF got <> '(r.redshift >= (4.9)::double precision AND EXISTS (SELECT 1 FROM public.lines x1_2 WHERE x1_2.object_id = r.object_id AND (x1_2.line = ''CIII1908'' AND x1_2.snr >= (5)::double precision)))' THEN
     RAISE EXCEPTION 'unexpected SQL: %', got;
   END IF;
   -- a value with a quote is a literal, never SQL
@@ -104,9 +104,9 @@ BEGIN
 END $$;
 
 -- ------------------------------------------------------------------ fixtures
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_cq_pub', 'CQ public', true), ('zzz_cq_priv', 'CQ private', false);
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES ('cq_obs_pub', 'zzz_cq_pub', 9984, 'zzz_cq_field'), ('cq_obs_priv', 'zzz_cq_priv', 9983, 'zzz_cq_field');
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, redshift_inspected, redshift_quality, gratings)
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_cq_pub', 'CQ public', true), ('zzz_cq_priv', 'CQ private', false);
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES ('cq_obs_pub', 'zzz_cq_pub', 9984, 'zzz_cq_field'), ('cq_obs_priv', 'zzz_cq_priv', 9983, 'zzz_cq_field');
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum, redshift_inspected, redshift_quality, gratings)
   VALUES ('CQ-A', 'zzz_cq_field', 158.0, 2.0, '{zzz_cq_pub}', '{cq_obs_pub}', true, 5.0, 4, '{PRISM}'),
          ('CQ-B', 'zzz_cq_field', 158.1, 2.0, '{zzz_cq_pub}', '{cq_obs_pub}', true, 5.5, 3, '{PRISM,G395M}'),
          ('CQ-C', 'zzz_cq_field', 158.2, 2.0, '{zzz_cq_pub}', '{cq_obs_pub}', true, 2.0, 2, '{PRISM}'),
@@ -115,11 +115,11 @@ INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_publ
          ('CQW-1', 'zzz_cq_wrap', 359.95, 2.0, '{zzz_cq_pub}', '{cq_obs_pub}', true, 1.0, 1, '{PRISM}'),
          -- 9.94 deg from (0, 60): inside a 10 deg cone, outside its 1/cos(dec) RA box (Codex on #659)
          ('CQW-2', 'zzz_cq_wrap', 20.2, 61.5, '{zzz_cq_pub}', '{cq_obs_pub}', true, 1.0, 1, '{PRISM}');
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id)
-  SELECT lower(object_id), field, ra, dec, programs[1], observations[1], id FROM objects WHERE object_id LIKE 'CQ-%';
-INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status)
-  SELECT lower(object_id), 'PRISM', '/tmp/cq_' || lower(object_id) || '.fits', 10.0, 1000.0, 'published' FROM objects WHERE object_id LIKE 'CQ-%';
-INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status)
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id)
+  SELECT lower(object_name), field, ra, dec, programs[1], observations[1], object_id FROM objects WHERE object_name LIKE 'CQ-%';
+INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status)
+  SELECT lower(object_name), 'PRISM', '/tmp/cq_' || lower(object_name) || '.fits', 10.0, 1000.0, 'published' FROM objects WHERE object_name LIKE 'CQ-%';
+INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status)
   VALUES ('cq-b', 'G395M', '/tmp/cq_b_g395m.fits', 20.0, 2000.0, 'published');
 -- fits: A has CIII1908 (S/N 10) and OIII5007 (S/N 8); B has CIII1908 (S/N 3)
 -- and OIII5007 (S/N 12); C has OIII5007 only (S/N 20); P (private) has both.
@@ -128,16 +128,16 @@ INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_ti
 DO $$
 DECLARE r record; v_ver int;
 BEGIN
-  FOR r IN SELECT s.id AS sid, s.target_id, o.object_id, o.version, o.redshift_quality, o.redshift
-             FROM spectra s JOIN targets t ON t.target_id = s.target_id JOIN objects o ON o.id = t.object_id
+  FOR r IN SELECT s.spectrum_id AS sid, o.object_name, o.version, o.redshift_quality, o.redshift
+             FROM spectra s JOIN targets t ON t.target_name = s.target_name JOIN objects o ON o.object_id = t.object_id
             WHERE s.fits_path LIKE '/tmp/cq_%' AND s.grating = 'PRISM' LOOP
-    v_ver := CASE WHEN r.object_id = 'CQ-B' THEN r.version - 1 ELSE r.version END;
+    v_ver := CASE WHEN r.object_name = 'CQ-B' THEN r.version - 1 ELSE r.version END;
     PERFORM public.line_fits_upsert(jsonb_build_array(jsonb_build_object(
-      'spectrum_id', r.sid, 'target_id', r.target_id, 'grating', 'PRISM', 'program_slug', CASE WHEN r.object_id = 'CQ-P' THEN 'zzz_cq_priv' ELSE 'zzz_cq_pub' END,
-      'observation', CASE WHEN r.object_id = 'CQ-P' THEN 'cq_obs_priv' ELSE 'cq_obs_pub' END,
-      'z_used', r.redshift, 'z_source', 'inspected', 'z_quality', r.redshift_quality, 'object_id', r.object_id,
+      'spectrum_id', r.sid, 'grating', 'PRISM', 'program_slug', CASE WHEN r.object_name = 'CQ-P' THEN 'zzz_cq_priv' ELSE 'zzz_cq_pub' END,
+      'observation', CASE WHEN r.object_name = 'CQ-P' THEN 'cq_obs_priv' ELSE 'cq_obs_pub' END,
+      'z_used', r.redshift, 'z_source', 'inspected', 'z_quality', r.redshift_quality, 'fit_object_name', r.object_name,
       'object_version', v_ver, 'n_lines', 2, 'n_detected', 2, 'fit_version', 'test',
-      'lines', CASE r.object_id
+      'lines', CASE r.object_name
         WHEN 'CQ-A' THEN jsonb_build_object('CIII1908', jsonb_build_object('component', 'doublet', 'snr', 10.0, 'flux', 1e-18, 'flux_err', 1e-19, 'members', jsonb_build_array('CIII1907', 'CIII1909')), 'OIII5007', jsonb_build_object('component', 'narrow', 'snr', 8.0, 'flux', 1e-18, 'flux_err', 1e-19))
         WHEN 'CQ-B' THEN jsonb_build_object('CIII1908', jsonb_build_object('component', 'doublet', 'snr', 3.0, 'flux', 1e-18, 'flux_err', 1e-19), 'OIII5007', jsonb_build_object('component', 'narrow', 'snr', 12.0, 'flux', 1e-18, 'flux_err', 1e-19))
         WHEN 'CQ-C' THEN jsonb_build_object('OIII5007', jsonb_build_object('component', 'narrow', 'snr', 20.0, 'flux', 1e-18, 'flux_err', 1e-19))
@@ -146,17 +146,17 @@ BEGIN
   END LOOP;
   -- photometry: A bright in f444w (mag 24), C faint (mag 27)
   PERFORM public.catalog_matches_upsert((
-    SELECT jsonb_agg(jsonb_build_object('object_id', o.id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_cq_cat', 'catalog_id', o.object_id,
-             'photometry', jsonb_build_object('flux_unit', 'uJy', 'bands', jsonb_build_object('f444w', jsonb_build_object('flux', CASE WHEN o.object_id = 'CQ-A' THEN 0.91201 ELSE 0.05754 END, 'flux_err', 0.01, 'wav', 4.4)))))
-    FROM objects o WHERE o.object_id IN ('CQ-A', 'CQ-C')));
+    SELECT jsonb_agg(jsonb_build_object('object_id', o.object_id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_cq_cat', 'catalog_id', o.object_name,
+             'photometry', jsonb_build_object('flux_unit', 'uJy', 'bands', jsonb_build_object('f444w', jsonb_build_object('flux', CASE WHEN o.object_name = 'CQ-A' THEN 0.91201 ELSE 0.05754 END, 'flux_err', 0.01, 'wav', 4.4)))))
+    FROM objects o WHERE o.object_name IN ('CQ-A', 'CQ-C')));
 END $$;
 
 -- ------------------------------------------------------------------ 2
 CREATE FUNCTION pg_temp.cq_sel(p_tree jsonb, p_root text DEFAULT 'objects') RETURNS text[] AS $$
-  SELECT COALESCE(array_agg(o.object_id ORDER BY o.object_id), '{}')
+  SELECT COALESCE(array_agg(o.object_name ORDER BY o.object_name), '{}')
     FROM unnest(public.catalog_match_ids(p_root, p_tree)) AS i(id)
-    JOIN public.objects o ON o.id = i.id
-   WHERE o.object_id LIKE 'CQ-%';
+    JOIN public.objects o ON o.object_id = i.id
+   WHERE o.object_name LIKE 'CQ-%';
 $$ LANGUAGE sql STABLE;
 GRANT EXECUTE ON FUNCTION pg_temp.cq_sel(jsonb, text) TO authenticated, service_role;
 
@@ -188,16 +188,16 @@ BEGIN
   IF pg_temp.cq_sel('{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.06}}') <> ARRAY['CQ-B'] THEN RAISE EXCEPTION 'cone failed: %', pg_temp.cq_sel('{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.06}}'); END IF;
   IF pg_temp.cq_sel('{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.15}}') <> ARRAY['CQ-A', 'CQ-B', 'CQ-C'] THEN RAISE EXCEPTION 'wide cone failed: %', pg_temp.cq_sel('{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.15}}'); END IF;
   -- a cone straddling RA = 0 reaches the object at 359.95 from either side
-  IF (SELECT COALESCE(array_agg(o.object_id), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 0.02, "dec": 2.0, "radius": 0.1}}')) i(id) JOIN objects o ON o.id = i.id WHERE o.object_id LIKE 'CQW-%') <> ARRAY['CQW-1']
-     OR (SELECT COALESCE(array_agg(o.object_id), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 359.99, "dec": 2.0, "radius": 0.1}}')) i(id) JOIN objects o ON o.id = i.id WHERE o.object_id LIKE 'CQW-%') <> ARRAY['CQW-1'] THEN
+  IF (SELECT COALESCE(array_agg(o.object_name), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 0.02, "dec": 2.0, "radius": 0.1}}')) i(id) JOIN objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQW-%') <> ARRAY['CQW-1']
+     OR (SELECT COALESCE(array_agg(o.object_name), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 359.99, "dec": 2.0, "radius": 0.1}}')) i(id) JOIN objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQW-%') <> ARRAY['CQW-1'] THEN
     RAISE EXCEPTION 'cone across RA = 0 failed';
   END IF;
   -- a wide cone away from the equator: the RA box must use the exact small-circle half-width
-  IF (SELECT COALESCE(array_agg(o.object_id), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 0, "dec": 60, "radius": 10}}')) i(id) JOIN objects o ON o.id = i.id WHERE o.object_id LIKE 'CQW-%') <> ARRAY['CQW-2'] THEN
-    RAISE EXCEPTION 'wide high-declination cone failed: %', (SELECT COALESCE(array_agg(o.object_id), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 0, "dec": 60, "radius": 10}}')) i(id) JOIN objects o ON o.id = i.id WHERE o.object_id LIKE 'CQW-%');
+  IF (SELECT COALESCE(array_agg(o.object_name), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 0, "dec": 60, "radius": 10}}')) i(id) JOIN objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQW-%') <> ARRAY['CQW-2'] THEN
+    RAISE EXCEPTION 'wide high-declination cone failed: %', (SELECT COALESCE(array_agg(o.object_name), '{}') FROM unnest(public.catalog_match_ids('objects', '{"cone": {"ra": 0, "dec": 60, "radius": 10}}')) i(id) JOIN objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQW-%');
   END IF;
   -- spectra root: spectra of objects above z = 5 with a CIII line in the fit
-  IF (SELECT count(*) FROM unnest(public.catalog_match_ids('spectra', '{"and": [{"exists": "objects", "where": [{"col": "redshift", "op": "gte", "v": 5}]}, {"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "CIII1908"}]}]}')) i(id) JOIN spectra s ON s.id = i.id WHERE s.fits_path LIKE '/tmp/cq_%') <> 3 THEN
+  IF (SELECT count(*) FROM unnest(public.catalog_match_ids('spectra', '{"and": [{"exists": "objects", "where": [{"col": "redshift", "op": "gte", "v": 5}]}, {"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "CIII1908"}]}]}')) i(id) JOIN spectra s ON s.spectrum_id = i.id WHERE s.fits_path LIKE '/tmp/cq_%') <> 3 THEN
     RAISE EXCEPTION 'spectra root failed';
   END IF;
   RAISE NOTICE 'OK 2: semantics';
@@ -225,7 +225,7 @@ DECLARE
   c jsonb;
 BEGIN
   FOR c IN SELECT jsonb_array_elements(cases) LOOP
-    SELECT COALESCE(array_agg(e ->> 'object_id' ORDER BY e ->> 'object_id'), '{}') INTO legacy
+    SELECT COALESCE(array_agg(e ->> 'object_name' ORDER BY e ->> 'object_name'), '{}') INTO legacy
       FROM public.get_filtered_objects_paginated(
              p_program_slugs := slugs, p_page_size := 1000,
              p_redshift_min := (c #>> '{legacy,p_redshift_min}')::double precision,
@@ -238,7 +238,7 @@ BEGIN
              p_fields := (SELECT array_agg(x) FROM jsonb_array_elements_text(c #> '{legacy,p_fields}') x),
              p_inspected_only := (c #>> '{legacy,p_inspected_only}')::boolean) g,
            jsonb_array_elements(g.targets) e;
-    SELECT COALESCE(array_agg(e ->> 'object_id' ORDER BY e ->> 'object_id'), '{}') INTO tree
+    SELECT COALESCE(array_agg(e ->> 'object_name' ORDER BY e ->> 'object_name'), '{}') INTO tree
       FROM public.catalog_query_objects(c -> 'tree', slugs, p_page_size := 1000) g, jsonb_array_elements(g.targets) e;
     IF legacy IS DISTINCT FROM tree THEN
       RAISE EXCEPTION 'parity (%): legacy % vs tree %', c ->> 'name', legacy, tree;
@@ -266,7 +266,7 @@ BEGIN
   got := public.catalog_tree_sql('{"exists": "lines", "where": [{"col": "snr", "op": "gte", "v": 1}]}', 'objects');
   IF got NOT LIKE '%public.lines %' OR got LIKE '%cat\_%' THEN RAISE EXCEPTION 'the compiler must read the live tables: %', got; END IF;
   ids := public.catalog_match_ids('objects', '{"col": "field", "op": "eq", "v": "zzz_cq_field"}');
-  IF (SELECT count(*) FROM unnest(ids) i JOIN public.objects o ON o.id = i WHERE o.object_id LIKE 'CQ-%') = 0 THEN
+  IF (SELECT count(*) FROM unnest(ids) i JOIN public.objects o ON o.object_id = i WHERE o.object_name LIKE 'CQ-%') = 0 THEN
     RAISE EXCEPTION 'the live fixtures are not selected';
   END IF;
   got := public.catalog_tree_sql('{"exists": "object_list_members"}', 'objects');
@@ -281,30 +281,30 @@ DECLARE r record; n int;
 BEGIN
   SELECT * INTO r FROM public.catalog_query_objects('{"col": "field", "op": "eq", "v": "zzz_cq_field"}', ARRAY['zzz_cq_pub', 'zzz_cq_priv'], p_sort_column := 'redshift', p_sort_direction := 'desc', p_page_size := 2);
   IF r.total_count <> 4 OR jsonb_array_length(r.targets) <> 2 OR NOT r.has_more
-     OR (r.targets -> 0 ->> 'object_id') <> 'CQ-P' OR r.next_sort_num IS NULL THEN
-    RAISE EXCEPTION 'catalog_query_objects page: total %, rows %, has_more %, first %', r.total_count, jsonb_array_length(r.targets), r.has_more, r.targets -> 0 ->> 'object_id';
+     OR (r.targets -> 0 ->> 'object_name') <> 'CQ-P' OR r.next_sort_num IS NULL THEN
+    RAISE EXCEPTION 'catalog_query_objects page: total %, rows %, has_more %, first %', r.total_count, jsonb_array_length(r.targets), r.has_more, r.targets -> 0 ->> 'object_name';
   END IF;
   -- the Line S/N column follows the display line
-  SELECT * INTO r FROM public.catalog_query_objects('{"col": "object_id", "op": "eq", "v": "CQ-A"}', ARRAY['zzz_cq_pub'], p_line := 'CIII1908', p_line_include_stale := true);
+  SELECT * INTO r FROM public.catalog_query_objects('{"col": "object_name", "op": "eq", "v": "CQ-A"}', ARRAY['zzz_cq_pub'], p_line := 'CIII1908', p_line_include_stale := true);
   IF (r.targets -> 0 ->> 'line_snr')::double precision <> 10.0 THEN RAISE EXCEPTION 'line_snr column: %', r.targets -> 0 ->> 'line_snr'; END IF;
   -- the display line never filters: OR over line and photometry keeps the
   -- photometry-only object, with a NULL Line S/N
   SELECT * INTO r FROM public.catalog_query_objects(
     '{"or": [{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "CIII1908"}, {"col": "snr", "op": "gte", "v": 5}]}, {"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "gte", "v": 26}]}]}',
-    ARRAY['zzz_cq_pub'], p_line := 'CIII1908', p_line_snr_min := 5, p_sort_column := 'object_id');
-  IF r.total_count <> 2 OR (r.targets -> 1 ->> 'object_id') <> 'CQ-C' OR (r.targets -> 1 -> 'line_snr') IS DISTINCT FROM 'null'::jsonb THEN
+    ARRAY['zzz_cq_pub'], p_line := 'CIII1908', p_line_snr_min := 5, p_sort_column := 'object_name');
+  IF r.total_count <> 2 OR (r.targets -> 1 ->> 'object_name') <> 'CQ-C' OR (r.targets -> 1 -> 'line_snr') IS DISTINCT FROM 'null'::jsonb THEN
     RAISE EXCEPTION 'display line narrowed the selection: total %, rows %', r.total_count, r.targets;
   END IF;
   -- same for the display band on a line-only tree
   SELECT * INTO r FROM public.catalog_query_objects(
     '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "gte", "v": 5}]}',
-    ARRAY['zzz_cq_pub'], p_band := 'f444w', p_band_mag_max := 25, p_sort_column := 'object_id');
+    ARRAY['zzz_cq_pub'], p_band := 'f444w', p_band_mag_max := 25, p_sort_column := 'object_name');
   IF r.total_count <> 3 THEN RAISE EXCEPTION 'display band narrowed the selection: %', r.total_count; END IF;
   -- a cone tree sorted by distance from its centre: nearest first, distances present
   SELECT * INTO r FROM public.catalog_query_objects('{"cone": {"ra": 158.1, "dec": 2.0, "radius": 0.15}}', ARRAY['zzz_cq_pub'],
     p_sort_column := 'distance', p_sort_direction := 'asc', p_coord_ra := 158.1, p_coord_dec := 2.0);
-  IF r.total_count <> 3 OR (r.targets -> 0 ->> 'object_id') <> 'CQ-B' OR (r.targets -> 1 -> 'distance') IS NULL OR (r.targets -> 1 -> 'distance') = 'null'::jsonb THEN
-    RAISE EXCEPTION 'distance sort on a cone tree: total %, first %, distances %', r.total_count, r.targets -> 0 ->> 'object_id', r.targets -> 1 -> 'distance';
+  IF r.total_count <> 3 OR (r.targets -> 0 ->> 'object_name') <> 'CQ-B' OR (r.targets -> 1 -> 'distance') IS NULL OR (r.targets -> 1 -> 'distance') = 'null'::jsonb THEN
+    RAISE EXCEPTION 'distance sort on a cone tree: total %, first %, distances %', r.total_count, r.targets -> 0 ->> 'object_name', r.targets -> 1 -> 'distance';
   END IF;
   -- ...and without a reference position the sort is refused, not silently replaced
   BEGIN
@@ -313,10 +313,10 @@ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
   -- an empty selection is an empty page
-  SELECT * INTO r FROM public.catalog_query_objects('{"col": "object_id", "op": "eq", "v": "CQ-NONE"}', ARRAY['zzz_cq_pub']);
+  SELECT * INTO r FROM public.catalog_query_objects('{"col": "object_name", "op": "eq", "v": "CQ-NONE"}', ARRAY['zzz_cq_pub']);
   IF r.total_count <> 0 OR jsonb_array_length(r.targets) <> 0 OR r.has_more THEN RAISE EXCEPTION 'empty selection'; END IF;
   -- spectra twin
-  SELECT * INTO r FROM public.catalog_query_spectra('{"exists": "objects", "where": [{"col": "object_id", "op": "eq", "v": "CQ-B"}]}', ARRAY['zzz_cq_pub'], p_sort_column := 'grating');
+  SELECT * INTO r FROM public.catalog_query_spectra('{"exists": "objects", "where": [{"col": "object_name", "op": "eq", "v": "CQ-B"}]}', ARRAY['zzz_cq_pub'], p_sort_column := 'grating');
   IF r.total_count <> 2 THEN RAISE EXCEPTION 'catalog_query_spectra: %', r.total_count; END IF;
   RAISE NOTICE 'OK 6: catalog_query_objects / _spectra';
 END $$;
@@ -324,7 +324,7 @@ END $$;
 -- ------------------------------------------------------------------ 7 (the service role with an explicit scope)
 -- a private list of the admin with CQ-A in it; the seeded user must not see it
 INSERT INTO object_lists (slug, name, visibility, created_by) VALUES ('zzz-cq-private', 'CQ private list', 'private', '11111111-1111-1111-1111-111111111111');
-INSERT INTO object_list_members (list_id, object_id, ra, dec) SELECT l.id, o.id, o.ra, o.dec FROM object_lists l, objects o WHERE l.slug = 'zzz-cq-private' AND o.object_id = 'CQ-A';
+INSERT INTO object_list_members (list_id, object_id, ra, dec) SELECT l.id, o.object_id, o.ra, o.dec FROM object_lists l, objects o WHERE l.slug = 'zzz-cq-private' AND o.object_name = 'CQ-A';
 CREATE TEMP TABLE cq_scope AS SELECT NULL::text[] AS slugs;
 GRANT ALL ON pg_temp.cq_scope TO authenticated, service_role;
 SELECT set_config('request.jwt.claims', '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}', true);
@@ -356,32 +356,32 @@ BEGIN
   END IF;
   -- with the viewer's scope: never the private object, through any node
   FOR t IN SELECT jsonb_array_elements(trees) LOOP
-    SELECT COALESCE(array_agg(o.object_id ORDER BY o.object_id), '{}') INTO got
+    SELECT COALESCE(array_agg(o.object_name ORDER BY o.object_name), '{}') INTO got
       FROM unnest(public.catalog_match_ids('objects', t, slugs, false, viewer)) i(id)
-      JOIN public.objects o ON o.id = i.id WHERE o.object_id LIKE 'CQ-%';
+      JOIN public.objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQ-%';
     IF 'CQ-P' = ANY (got) THEN RAISE EXCEPTION 'private object leaked through % under the viewer''s scope', t; END IF;
   END LOOP;
   -- the admin's private list is invisible to the viewer, visible to its owner
-  SELECT COALESCE(array_agg(o.object_id), '{}') INTO got
+  SELECT COALESCE(array_agg(o.object_name), '{}') INTO got
     FROM unnest(public.catalog_match_ids('objects', '{"exists": "object_list_members"}', slugs, false, viewer)) i(id)
-    JOIN public.objects o ON o.id = i.id WHERE o.object_id LIKE 'CQ-%';
+    JOIN public.objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQ-%';
   IF 'CQ-A' = ANY (got) THEN RAISE EXCEPTION 'a private list leaked to the viewer'; END IF;
-  SELECT COALESCE(array_agg(o.object_id), '{}') INTO got
+  SELECT COALESCE(array_agg(o.object_name), '{}') INTO got
     FROM unnest(public.catalog_match_ids('objects', '{"exists": "object_list_members"}', slugs, false, admin)) i(id)
-    JOIN public.objects o ON o.id = i.id WHERE o.object_id LIKE 'CQ-%';
+    JOIN public.objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQ-%';
   IF NOT ('CQ-A' = ANY (got)) THEN RAISE EXCEPTION 'the owner does not see their own list'; END IF;
   -- unpublished stays hidden unless asked
   UPDATE public.spectra SET deploy_status = 'draft' WHERE fits_path = '/tmp/cq_cq-c.fits';
-  SELECT COALESCE(array_agg(o.object_id), '{}') INTO got
+  SELECT COALESCE(array_agg(o.object_name), '{}') INTO got
     FROM unnest(public.catalog_match_ids('objects', '{"exists": "spectra", "where": [{"col": "grating", "op": "eq", "v": "PRISM"}]}', slugs, false, viewer)) i(id)
-    JOIN public.objects o ON o.id = i.id WHERE o.object_id LIKE 'CQ-%';
+    JOIN public.objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQ-%';
   IF 'CQ-C' = ANY (got) THEN RAISE EXCEPTION 'a draft spectrum reached the viewer''s scope'; END IF;
-  SELECT COALESCE(array_agg(o.object_id), '{}') INTO got
+  SELECT COALESCE(array_agg(o.object_name), '{}') INTO got
     FROM unnest(public.catalog_match_ids('objects', '{"exists": "spectra", "where": [{"col": "grating", "op": "eq", "v": "PRISM"}]}', slugs, true, viewer)) i(id)
-    JOIN public.objects o ON o.id = i.id WHERE o.object_id LIKE 'CQ-%';
+    JOIN public.objects o ON o.object_id = i.id WHERE o.object_name LIKE 'CQ-%';
   IF NOT ('CQ-C' = ANY (got)) THEN RAISE EXCEPTION 'include_unpublished did not admit the draft'; END IF;
   -- the wrapper carries the scope through
-  SELECT COALESCE(array_agg(e ->> 'object_id'), '{}') INTO got
+  SELECT COALESCE(array_agg(e ->> 'parent_object_name'), '{}') INTO got
     FROM public.catalog_query_spectra('{"exists": "objects", "where": [{"col": "field", "op": "eq", "v": "zzz_cq_field"}]}', slugs, p_page_size := 100) g, jsonb_array_elements(g.targets) e;
   IF 'CQ-P' = ANY (got) THEN RAISE EXCEPTION 'catalog_query_spectra leaked the private object to the service role'; END IF;
   RAISE NOTICE 'OK 7: the service role with a viewer''s scope selects what the viewer selects';
@@ -404,30 +404,30 @@ DECLARE
   r record;
 BEGIN
   ids := public.catalog_match_ids('objects', tree);
-  SELECT COALESCE(array_agg(o.object_id ORDER BY o.object_id), '{}') INTO want FROM public.objects o WHERE o.id = ANY(ids);
+  SELECT COALESCE(array_agg(o.object_name ORDER BY o.object_name), '{}') INTO want FROM public.objects o WHERE o.object_id = ANY(ids);
   IF NOT ('CQ-A' = ANY (want)) OR 'CQ-B' = ANY (want) THEN RAISE EXCEPTION 'fixture: expected CQ-A and not CQ-B, got %', want; END IF;
-  SELECT COALESCE(array_agg(g.object_id ORDER BY g.object_id), '{}') INTO got FROM public.get_filtered_object_ids(slugs, p_object_ids := ids) g;
+  SELECT COALESCE(array_agg(g.object_name ORDER BY g.object_name), '{}') INTO got FROM public.get_filtered_object_ids(slugs, p_object_ids := ids) g;
   IF got <> want THEN RAISE EXCEPTION 'get_filtered_object_ids(p_object_ids): % vs %', got, want; END IF;
-  SELECT COALESCE(array_agg(g.object_id ORDER BY g.object_id), '{}') INTO got FROM public.get_csv_export_objects(slugs, p_object_ids := ids) g;
+  SELECT COALESCE(array_agg(g.object_name ORDER BY g.object_name), '{}') INTO got FROM public.get_csv_export_objects(slugs, p_object_ids := ids) g;
   IF got <> want THEN RAISE EXCEPTION 'get_csv_export_objects(p_object_ids): % vs %', got, want; END IF;
   -- the ids combine with the legacy filters (AND): a field no CQ object has empties the set
-  SELECT COALESCE(array_agg(g.object_id), '{}') INTO got FROM public.get_filtered_object_ids(slugs, p_fields := '{no_such_field}', p_object_ids := ids) g;
+  SELECT COALESCE(array_agg(g.object_name), '{}') INTO got FROM public.get_filtered_object_ids(slugs, p_fields := '{no_such_field}', p_object_ids := ids) g;
   IF cardinality(got) <> 0 THEN RAISE EXCEPTION 'p_object_ids did not AND with p_fields: %', got; END IF;
   SELECT * INTO r FROM public.get_adjacent_objects(want[1], slugs, p_object_ids := ids);
-  IF r.total_count <> cardinality(want) OR r.current_index <> 1 OR r.prev_object_id IS NOT NULL
-     OR (cardinality(want) > 1 AND r.next_object_id IS DISTINCT FROM want[2]) THEN
+  IF r.total_count <> cardinality(want) OR r.current_index <> 1 OR r.prev_object_name IS NOT NULL
+     OR (cardinality(want) > 1 AND r.next_object_name IS DISTINCT FROM want[2]) THEN
     RAISE EXCEPTION 'get_adjacent_objects(p_object_ids): %', r;
   END IF;
   sids := public.catalog_match_ids('spectra', tree);
-  SELECT COALESCE(array_agg(g.id ORDER BY g.id), '{}') INTO gotids FROM public.get_csv_export_spectra(slugs, p_spectrum_ids := sids) g;
+  SELECT COALESCE(array_agg(g.spectrum_id ORDER BY g.spectrum_id), '{}') INTO gotids FROM public.get_csv_export_spectra(slugs, p_spectrum_ids := sids) g;
   IF NOT (gotids <@ sids AND sids <@ gotids) OR cardinality(sids) = 0 THEN
     RAISE EXCEPTION 'get_csv_export_spectra(p_spectrum_ids): % vs %', gotids, sids;
   END IF;
   -- the wrappers forward the comment search: a search no comment matches empties the page
-  SELECT COALESCE(array_agg(e ->> 'object_id'), '{}') INTO got
+  SELECT COALESCE(array_agg(e ->> 'object_name'), '{}') INTO got
     FROM public.catalog_query_objects(tree, slugs, p_page_size := 100, p_comment_search := 'zzz-no-such-comment', p_comment_search_scope := 'everyone') g, jsonb_array_elements(g.targets) e;
   IF cardinality(got) <> 0 THEN RAISE EXCEPTION 'catalog_query_objects ignored the comment search: %', got; END IF;
-  SELECT COALESCE(array_agg(e ->> 'target_id'), '{}') INTO got
+  SELECT COALESCE(array_agg(e ->> 'target_name'), '{}') INTO got
     FROM public.catalog_query_spectra(tree, slugs, p_page_size := 100, p_comment_search := 'zzz-no-such-comment', p_comment_search_scope := 'everyone') g, jsonb_array_elements(g.targets) e;
   IF cardinality(got) <> 0 THEN RAISE EXCEPTION 'catalog_query_spectra ignored the comment search: %', got; END IF;
   RAISE NOTICE 'OK 8: the id lists on the other legacy RPCs, the comment search through the wrappers';
@@ -450,12 +450,12 @@ DECLARE
   r record;
 BEGIN
   -- the maps: CQ-A has CIII1908 (S/N 5) and OIII5007; CQ-B has OIII5007 only; the band f444w on CQ-A
-  SELECT COALESCE(array_agg((e -> 'line_columns' -> 'CIII1908' ->> 'snr')::text ORDER BY e ->> 'object_id'), '{}') INTO got
+  SELECT COALESCE(array_agg((e -> 'line_columns' -> 'CIII1908' ->> 'snr')::text ORDER BY e ->> 'object_name'), '{}') INTO got
     FROM public.get_filtered_objects_paginated(slugs, p_line_columns := '{"CIII1908": {}, "OIII5007": {}}', p_line_include_stale := true, p_band_columns := '{"f444w": {}}', p_fields := '{zzz_cq_field}', p_page_size := 10) g, jsonb_array_elements(g.targets) e;
   IF cardinality(got) = 0 THEN RAISE EXCEPTION 'no CQ rows with columns'; END IF;
   SELECT (e -> 'line_columns' -> 'CIII1908' ->> 'snr')::double precision, (e -> 'line_columns' ? 'OIII5007')
     INTO v_snr, v_has FROM public.get_filtered_objects_paginated(slugs, p_line_columns := '{"CIII1908": {}, "OIII5007": {}}', p_line_include_stale := true, p_fields := '{zzz_cq_field}', p_page_size := 10) g, jsonb_array_elements(g.targets) e
-    WHERE e ->> 'object_id' = 'CQ-A';
+    WHERE e ->> 'object_name' = 'CQ-A';
   IF v_snr IS NULL OR NOT COALESCE(v_has, false) THEN RAISE EXCEPTION 'CQ-A line columns: snr % oiii %', v_snr, v_has; END IF;
   -- the band map, on the seeded catalog (the CQ fixture carries no photometry)
   SELECT bool_or(e -> 'band_columns' -> 'f444w' ->> 'mag' IS NOT NULL) INTO v_has2
@@ -464,23 +464,23 @@ BEGIN
   -- the window that admitted the row bounds the shown value: CQ-A's CIII1908 has S/N 5, so an upper bound of 4 shows nothing for it
   SELECT (e -> 'line_columns' -> 'CIII1908' ->> 'snr')::double precision INTO v_snr
     FROM public.get_filtered_objects_paginated(slugs, p_line_columns := '{"CIII1908": {"snr_max": 4}}', p_line_include_stale := true, p_fields := '{zzz_cq_field}', p_page_size := 10) g, jsonb_array_elements(g.targets) e
-    WHERE e ->> 'object_id' = 'CQ-A';
+    WHERE e ->> 'object_name' = 'CQ-A';
   IF v_snr IS NOT NULL THEN RAISE EXCEPTION 'a value outside its window was shown: %', v_snr; END IF;
   SELECT (e -> 'line_columns' -> 'CIII1908' ->> 'snr')::double precision INTO v_snr
     FROM public.get_filtered_objects_paginated(slugs, p_line_columns := '{"CIII1908": {"snr_min": 4}}', p_line_include_stale := true, p_fields := '{zzz_cq_field}', p_page_size := 10) g, jsonb_array_elements(g.targets) e
-    WHERE e ->> 'object_id' = 'CQ-A';
+    WHERE e ->> 'object_name' = 'CQ-A';
   IF v_snr IS NULL THEN RAISE EXCEPTION 'a value inside its window was not shown'; END IF;
   -- display only: the count is the count without them
   SELECT total_count INTO plain FROM public.get_filtered_objects_paginated(slugs, p_fields := '{zzz_cq_field}', p_page_size := 1);
   SELECT total_count INTO with_cols FROM public.get_filtered_objects_paginated(slugs, p_fields := '{zzz_cq_field}', p_line_columns := '{"CIII1908": {}}', p_band_columns := '{"f444w": {}}', p_page_size := 1);
   IF plain <> with_cols THEN RAISE EXCEPTION 'the columns narrowed the list: % vs %', plain, with_cols; END IF;
-  -- the sort key: descending S/N in the named line, NULLs last; an unknown key falls back to object_id
+  -- the sort key: descending S/N in the named line, NULLs last; an unknown key falls back to object_name
   SELECT COALESCE(array_agg((e -> 'line_columns' -> 'OIII5007' ->> 'snr')::double precision), '{}') INTO snrs
     FROM public.get_filtered_objects_paginated(slugs, p_fields := '{zzz_cq_field}', p_line_columns := '{"OIII5007": {}}', p_line_include_stale := true, p_sort_column := 'line_snr:OIII5007', p_sort_direction := 'desc', p_page_size := 10) g, jsonb_array_elements(g.targets) e;
   IF cardinality(snrs) < 2 OR snrs[1] IS NULL OR snrs[1] < snrs[2] THEN RAISE EXCEPTION 'line_snr:OIII5007 desc did not sort: %', snrs; END IF;
-  SELECT COALESCE(array_agg(e ->> 'object_id'), '{}') INTO got
+  SELECT COALESCE(array_agg(e ->> 'object_name'), '{}') INTO got
     FROM public.get_filtered_objects_paginated(slugs, p_fields := '{zzz_cq_field}', p_sort_column := 'line_snr:OIII5007', p_page_size := 10) g, jsonb_array_elements(g.targets) e;
-  IF got <> (SELECT array_agg(x ORDER BY x) FROM unnest(got) x) THEN RAISE EXCEPTION 'an unasked key did not fall back to object_id: %', got; END IF;
+  IF got <> (SELECT array_agg(x ORDER BY x) FROM unnest(got) x) THEN RAISE EXCEPTION 'an unasked key did not fall back to object_name: %', got; END IF;
   -- the spectra list: this spectrum's lines
   SELECT (e -> 'line_columns' -> 'CIII1908' ->> 'snr')::double precision INTO v_snr
     FROM public.get_filtered_spectra_paginated(slugs, p_line_columns := '{"CIII1908": {}}', p_fields := '{zzz_cq_field}', p_sort_column := 'line_snr:CIII1908', p_sort_direction := 'desc', p_page_size := 1) g, jsonb_array_elements(g.targets) e;
@@ -492,7 +492,7 @@ BEGIN
   IF NOT COALESCE(v_has, false) THEN RAISE EXCEPTION 'catalog_query_spectra lost the columns'; END IF;
   SELECT * INTO r FROM public.get_adjacent_objects('CQ-A', slugs, p_fields := '{zzz_cq_field}', p_line_columns := '{"OIII5007": {}}', p_line_include_stale := true, p_sort_column := 'line_snr:OIII5007', p_sort_direction := 'desc');
   IF r.total_count = 0 THEN RAISE EXCEPTION 'get_adjacent_objects with a line_snr:<line> sort found nothing'; END IF;
-  SELECT COALESCE(array_agg(g.object_id), '{}') INTO got FROM public.get_filtered_object_ids(slugs, p_fields := '{zzz_cq_field}', p_line_columns := '{"OIII5007": {}}', p_line_include_stale := true, p_sort_column := 'line_snr:OIII5007', p_sort_direction := 'desc') g;
+  SELECT COALESCE(array_agg(g.object_name), '{}') INTO got FROM public.get_filtered_object_ids(slugs, p_fields := '{zzz_cq_field}', p_line_columns := '{"OIII5007": {}}', p_line_include_stale := true, p_sort_column := 'line_snr:OIII5007', p_sort_direction := 'desc') g;
   IF cardinality(got) = 0 THEN RAISE EXCEPTION 'get_filtered_object_ids with the columns found nothing'; END IF;
   SELECT bool_or(g.line_columns ? 'CIII1908') INTO v_has FROM public.get_csv_export_objects(slugs, p_fields := '{zzz_cq_field}', p_line_columns := '{"CIII1908": {}}', p_line_include_stale := true, p_page_size := 10) g;
   IF NOT COALESCE(v_has, false) THEN RAISE EXCEPTION 'get_csv_export_objects lost the columns'; END IF;
@@ -518,23 +518,23 @@ DECLARE
 BEGIN
   -- objects: a line filter (its value and the maps) ...
   SELECT count(*), count(*) FILTER (WHERE
-           g.line_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_line_values('OIII5007', 5, NULL, true, slugs) v WHERE v.object_id = o.id)
-        OR g.line_columns IS DISTINCT FROM (SELECT v.line_columns FROM public.object_line_columns(lc, true, slugs) v WHERE v.object_id = o.id)
-        OR g.band_columns IS DISTINCT FROM (SELECT v.band_columns FROM public.object_band_columns(bc, slugs) v WHERE v.object_id = o.id)
-        OR g.photometry IS DISTINCT FROM (SELECT public.bands_jsonb_of(m.id) FROM public.catalog_matches m WHERE m.object_id = o.id ORDER BY m.updated_at DESC LIMIT 1))
+           g.line_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_line_values('OIII5007', 5, NULL, true, slugs) v WHERE v.object_id = o.object_id)
+        OR g.line_columns IS DISTINCT FROM (SELECT v.line_columns FROM public.object_line_columns(lc, true, slugs) v WHERE v.object_id = o.object_id)
+        OR g.band_columns IS DISTINCT FROM (SELECT v.band_columns FROM public.object_band_columns(bc, slugs) v WHERE v.object_id = o.object_id)
+        OR g.photometry IS DISTINCT FROM (SELECT public.bands_jsonb_of(m.match_id) FROM public.catalog_matches m WHERE m.object_id = o.object_id ORDER BY m.updated_at DESC LIMIT 1))
     INTO n, bad
     FROM public.get_csv_export_objects(slugs, p_line := 'OIII5007', p_line_snr_min := 5, p_line_include_stale := true,
                                        p_line_columns := lc, p_band_columns := bc) g
-    JOIN public.objects o ON o.object_id = g.object_id;
+    JOIN public.objects o ON o.object_name = g.object_name;
   IF n = 0 OR bad > 0 THEN RAISE EXCEPTION '% CSV objects (line): % of % rows differ from the helpers', who, bad, n; END IF;
   -- ... and a band filter, over the seeded catalog's photometry
   SELECT count(*), count(*) FILTER (WHERE
-           g.band_mag IS DISTINCT FROM (SELECT v.mag FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = o.id)
-        OR g.band_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = o.id)
-        OR g.photometry IS DISTINCT FROM (SELECT public.bands_jsonb_of(m.id) FROM public.catalog_matches m WHERE m.object_id = o.id ORDER BY m.updated_at DESC LIMIT 1))
+           g.band_mag IS DISTINCT FROM (SELECT v.mag FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = o.object_id)
+        OR g.band_snr IS DISTINCT FROM (SELECT v.snr FROM public.object_band_values('f444w', NULL, 30, NULL, NULL, slugs) v WHERE v.object_id = o.object_id)
+        OR g.photometry IS DISTINCT FROM (SELECT public.bands_jsonb_of(m.match_id) FROM public.catalog_matches m WHERE m.object_id = o.object_id ORDER BY m.updated_at DESC LIMIT 1))
     INTO n, bad
     FROM public.get_csv_export_objects(slugs, p_band := 'f444w', p_band_mag_max := 30) g
-    JOIN public.objects o ON o.object_id = g.object_id;
+    JOIN public.objects o ON o.object_name = g.object_name;
   IF n = 0 OR bad > 0 THEN RAISE EXCEPTION '% CSV objects (band): % of % rows differ from the helpers', who, bad, n; END IF;
   -- spectra: the band values and map belong to the spectrum's object
   SELECT count(*), count(*) FILTER (WHERE
@@ -543,7 +543,7 @@ BEGIN
         OR g.band_columns IS DISTINCT FROM (SELECT v.band_columns FROM public.object_band_columns(bc, slugs) v WHERE v.object_id = t.object_id))
     INTO n, bad
     FROM public.get_csv_export_spectra(slugs, p_band := 'f444w', p_band_mag_max := 30, p_band_columns := bc) g
-    JOIN public.targets t ON t.target_id = g.target_id;
+    JOIN public.targets t ON t.target_name = g.target_name;
   IF n = 0 OR bad > 0 THEN RAISE EXCEPTION '% CSV spectra (band): % of % rows differ from the helpers', who, bad, n; END IF;
 END $f$;
 GRANT EXECUTE ON FUNCTION pg_temp.zzz_csv_columns_parity(text[], text) TO authenticated, service_role;
@@ -569,13 +569,13 @@ RESET ROLE;
 -- path narrows the join by the ids' targets and objects).
 UPDATE spectra SET dq_flags = 5 WHERE fits_path = '/tmp/cq_b_g395m.fits';
 UPDATE spectra SET dq_flags = 1 WHERE fits_path = '/tmp/cq_cq-a.fits';
-UPDATE objects SET needs_review = true WHERE object_id = 'CQ-B';
-UPDATE objects SET photo_z = 5.2 WHERE object_id IN ('CQ-A', 'CQ-B');
-UPDATE objects SET photo_z = 1.5 WHERE object_id = 'CQ-C';
-UPDATE objects SET max_snr = CASE object_id WHEN 'CQ-B' THEN 20 ELSE 10 END,
-                   max_exposure_time = CASE object_id WHEN 'CQ-B' THEN 2000 ELSE 1000 END,
-                   has_photometry = object_id IN ('CQ-A', 'CQ-C')
- WHERE object_id LIKE 'CQ-%';
+UPDATE objects SET needs_review = true WHERE object_name = 'CQ-B';
+UPDATE objects SET photo_z = 5.2 WHERE object_name IN ('CQ-A', 'CQ-B');
+UPDATE objects SET photo_z = 1.5 WHERE object_name = 'CQ-C';
+UPDATE objects SET max_snr = CASE object_name WHEN 'CQ-B' THEN 20 ELSE 10 END,
+                   max_exposure_time = CASE object_name WHEN 'CQ-B' THEN 2000 ELSE 1000 END,
+                   has_photometry = object_name IN ('CQ-A', 'CQ-C')
+ WHERE object_name LIKE 'CQ-%';
 -- second measurements, where a bound on the aggregate and a test of one
 -- row disagree: B's G395M spectrum fits OIII5007 at S/N 4 (its PRISM fit
 -- has 12), and A has a second f444w match at mag 26 (S/N 14; the first is
@@ -583,23 +583,23 @@ UPDATE objects SET max_snr = CASE object_id WHEN 'CQ-B' THEN 20 ELSE 10 END,
 DO $$
 DECLARE r record;
 BEGIN
-  SELECT s.id AS sid, s.target_id, o.object_id, o.version, o.redshift_quality, o.redshift INTO r
-    FROM spectra s JOIN targets t ON t.target_id = s.target_id JOIN objects o ON o.id = t.object_id
+  SELECT s.spectrum_id AS sid, o.object_name, o.version, o.redshift_quality, o.redshift INTO r
+    FROM spectra s JOIN targets t ON t.target_name = s.target_name JOIN objects o ON o.object_id = t.object_id
    WHERE s.fits_path = '/tmp/cq_b_g395m.fits';
   PERFORM public.line_fits_upsert(jsonb_build_array(jsonb_build_object(
-    'spectrum_id', r.sid, 'target_id', r.target_id, 'grating', 'G395M', 'program_slug', 'zzz_cq_pub', 'observation', 'cq_obs_pub',
-    'z_used', r.redshift, 'z_source', 'inspected', 'z_quality', r.redshift_quality, 'object_id', r.object_id,
+    'spectrum_id', r.sid, 'grating', 'G395M', 'program_slug', 'zzz_cq_pub', 'observation', 'cq_obs_pub',
+    'z_used', r.redshift, 'z_source', 'inspected', 'z_quality', r.redshift_quality, 'fit_object_name', r.object_name,
     'object_version', r.version, 'n_lines', 1, 'n_detected', 1, 'fit_version', 'test',
     'lines', jsonb_build_object('OIII5007', jsonb_build_object('component', 'narrow', 'snr', 4.0, 'flux', 1e-18, 'flux_err', 1e-19)))));
   PERFORM public.catalog_matches_upsert((
-    SELECT jsonb_agg(jsonb_build_object('object_id', o.id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_cq_cat2', 'catalog_id', o.object_id,
+    SELECT jsonb_agg(jsonb_build_object('object_id', o.object_id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_cq_cat2', 'catalog_id', o.object_name,
              'photometry', jsonb_build_object('flux_unit', 'uJy', 'bands', jsonb_build_object('f444w', jsonb_build_object('flux', 0.1445, 'flux_err', 0.01, 'wav', 4.4)))))
-    FROM objects o WHERE o.object_id = 'CQ-A'));
+    FROM objects o WHERE o.object_name = 'CQ-A'));
 END $$;
 INSERT INTO object_lists (name, slug, created_by, visibility)
   VALUES ('CQ list', 'zzz-cq-list', '22222222-2222-2222-2222-222222222222', 'public_read');
 INSERT INTO object_list_members (list_id, object_id, ra, dec)
-  SELECT (SELECT id FROM object_lists WHERE slug = 'zzz-cq-list'), o.id, o.ra, o.dec FROM objects o WHERE o.object_id IN ('CQ-A', 'CQ-C');
+  SELECT (SELECT id FROM object_lists WHERE slug = 'zzz-cq-list'), o.object_id, o.ra, o.dec FROM objects o WHERE o.object_name IN ('CQ-A', 'CQ-C');
 
 -- legacy parameters as named arguments: a JSON array becomes an array literal,
 -- anything else its text; Postgres resolves each literal to the parameter's type
@@ -653,10 +653,10 @@ BEGIN
     jsonb_build_object('p_band', 'f444w', 'p_band_mag_max', 25, 'p_band_snr_min', 20, 'tree', '{"and": [{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lte", "v": 25}]}, {"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "snr", "op": "gte", "v": 20}]}]}'::jsonb)
   );
   -- the single-row form of those bounds would differ (it admits CQ-B through its S/N 4 fit)
-  IF NOT ('CQ-B' = ANY (ARRAY(SELECT o.object_id FROM unnest(public.catalog_match_ids('objects', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "lte", "v": 10}]}')) i JOIN public.objects o ON o.id = i))) THEN
+  IF NOT ('CQ-B' = ANY (ARRAY(SELECT o.object_name FROM unnest(public.catalog_match_ids('objects', '{"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "OIII5007"}, {"col": "snr", "op": "lte", "v": 10}]}')) i JOIN public.objects o ON o.object_id = i))) THEN
     RAISE EXCEPTION 'fixture: CQ-B should have an OIII5007 row under S/N 10';
   END IF;
-  IF NOT ('CQ-A' = ANY (ARRAY(SELECT o.object_id FROM unnest(public.catalog_match_ids('objects', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "gte", "v": 25}]}')) i JOIN public.objects o ON o.id = i))) THEN
+  IF NOT ('CQ-A' = ANY (ARRAY(SELECT o.object_name FROM unnest(public.catalog_match_ids('objects', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "gte", "v": 25}]}')) i JOIN public.objects o ON o.object_id = i))) THEN
     RAISE EXCEPTION 'fixture: CQ-A should have an f444w row fainter than 25';
   END IF;
   -- over the fixtures with members (CQ-*): the CQW ones have no targets, and
@@ -666,11 +666,11 @@ BEGIN
   FOR c IN SELECT jsonb_array_elements(objects_cases) LOOP
     -- against the table's RPC (get_filtered_object_ids never applied
     -- has_photometry or photo_z: the map and the queue ignored them)
-    EXECUTE format('SELECT COALESCE(array_agg(o.id ORDER BY o.id), ''{}'') FROM public.get_filtered_objects_paginated(%L%s, p_page_size := 1000) g, jsonb_array_elements(g.targets) e JOIN public.objects o ON o.object_id = e ->> ''object_id'' WHERE o.object_id LIKE ''CQ-%%''',
+    EXECUTE format('SELECT COALESCE(array_agg(o.object_id ORDER BY o.object_id), ''{}'') FROM public.get_filtered_objects_paginated(%L%s, p_page_size := 1000) g, jsonb_array_elements(g.targets) e JOIN public.objects o ON o.object_name = e ->> ''object_name'' WHERE o.object_name LIKE ''CQ-%%''',
                    slugs, pg_temp.cq_args(c - 'tree'))
       INTO legacy;
     SELECT COALESCE(array_agg(i ORDER BY i), '{}') INTO tree
-      FROM unnest(public.catalog_match_ids('objects', c -> 'tree')) i JOIN public.objects o ON o.id = i WHERE o.object_id LIKE 'CQ-%';
+      FROM unnest(public.catalog_match_ids('objects', c -> 'tree')) i JOIN public.objects o ON o.object_id = i WHERE o.object_name LIKE 'CQ-%';
     IF legacy IS DISTINCT FROM tree THEN RAISE EXCEPTION 'objects pill parity (%): legacy % vs tree %', c - 'tree', legacy, tree; END IF;
     IF cardinality(tree) > 0 THEN nonempty := nonempty + 1; ELSE RAISE NOTICE 'objects pill parity: % selects nothing here', c - 'tree'; END IF;
   END LOOP;
@@ -698,11 +698,11 @@ BEGIN
     jsonb_build_object('p_band', 'f444w', 'p_band_mag_max', 25, 'tree', '{"exists": "photometry", "where": [{"col": "band", "op": "eq", "v": "f444w"}, {"col": "mag", "op": "lte", "v": 25}]}'::jsonb)
   );
   FOR c IN SELECT jsonb_array_elements(spectra_cases) LOOP
-    EXECUTE format('SELECT COALESCE(array_agg(g.id ORDER BY g.id), ''{}'') FROM public.get_csv_export_spectra(%L%s, p_page_size := 10000) g WHERE g.fits_path LIKE ''/tmp/cq_%%''',
+    EXECUTE format('SELECT COALESCE(array_agg(g.spectrum_id ORDER BY g.spectrum_id), ''{}'') FROM public.get_csv_export_spectra(%L%s, p_page_size := 10000) g WHERE g.fits_path LIKE ''/tmp/cq_%%''',
                    slugs, pg_temp.cq_args(c - 'tree'))
       INTO legacy;
     SELECT COALESCE(array_agg(i ORDER BY i), '{}') INTO tree
-      FROM unnest(public.catalog_match_ids('spectra', c -> 'tree')) i JOIN public.spectra s ON s.id = i WHERE s.fits_path LIKE '/tmp/cq_%';
+      FROM unnest(public.catalog_match_ids('spectra', c -> 'tree')) i JOIN public.spectra s ON s.spectrum_id = i WHERE s.fits_path LIKE '/tmp/cq_%';
     IF legacy IS DISTINCT FROM tree THEN RAISE EXCEPTION 'spectra pill parity (%): legacy % vs tree %', c - 'tree', legacy, tree; END IF;
     IF cardinality(tree) > 0 THEN nonempty := nonempty + 1; ELSE RAISE NOTICE 'spectra pill parity: % selects nothing here', c - 'tree'; END IF;
   END LOOP;
@@ -710,7 +710,7 @@ BEGIN
   -- a grating exclusion: the legacy spectra RPCs read every mode as "any of"
   -- (they returned the excluded grating); the tree excludes it
   SELECT COALESCE(array_agg(s.grating ORDER BY s.grating), '{}') INTO legacy_g
-    FROM unnest(public.catalog_match_ids('spectra', '{"col": "grating", "op": "nin", "v": ["G395M"]}')) i JOIN public.spectra s ON s.id = i WHERE s.fits_path LIKE '/tmp/cq_%';
+    FROM unnest(public.catalog_match_ids('spectra', '{"col": "grating", "op": "nin", "v": ["G395M"]}')) i JOIN public.spectra s ON s.spectrum_id = i WHERE s.fits_path LIKE '/tmp/cq_%';
   IF 'G395M' = ANY (legacy_g) OR cardinality(legacy_g) = 0 THEN RAISE EXCEPTION 'spectra grating exclusion: %', legacy_g; END IF;
   RAISE NOTICE 'OK 11a: every pill''s tree form selects what its parameter did, objects and spectra';
 END $$;
@@ -722,7 +722,7 @@ DECLARE
   sort text; cnt boolean; pg int; a text; b text;
 BEGIN
   IF cardinality(sids) < 3 THEN RAISE EXCEPTION 'fixture: % spectra in the CQ field', cardinality(sids); END IF;
-  FOREACH sort IN ARRAY ARRAY['target_id', 'spectrum_id', 'redshift', 'signal_to_noise', 'grating'] LOOP
+  FOREACH sort IN ARRAY ARRAY['target_name', 'spectrum_name', 'redshift', 'signal_to_noise', 'grating'] LOOP
     FOREACH cnt IN ARRAY ARRAY[true, false] LOOP
       FOREACH pg IN ARRAY ARRAY[1, 2] LOOP
         SELECT g.targets::text || g.total_count || g.has_more INTO a FROM public.get_filtered_spectra_paginated(slugs,
@@ -749,9 +749,9 @@ DECLARE
   viewer uuid := CASE WHEN who = 'service role' THEN '22222222-2222-2222-2222-222222222222'::uuid END;
   ids int[] := public.catalog_match_ids(root, tree, slugs, false, viewer);
   sorts text[] := CASE root
-    WHEN 'spectra' THEN ARRAY['target_id', 'spectrum_id', 'field', 'observation', 'program_slug', 'grating', 'ra', 'dec', 'redshift',
+    WHEN 'spectra' THEN ARRAY['target_name', 'spectrum_name', 'field', 'observation', 'program_slug', 'grating', 'ra', 'dec', 'redshift',
                               'redshift_quality', 'redshift_auto', 'signal_to_noise', 'exposure_time', 'distance', 'line_snr', 'nonsense']
-    ELSE ARRAY['object_id', 'ra', 'dec', 'redshift', 'redshift_quality', 'field', 'n_targets', 'n_spectra', 'max_snr',
+    ELSE ARRAY['object_name', 'ra', 'dec', 'redshift', 'redshift_quality', 'field', 'n_targets', 'n_spectra', 'max_snr',
                'max_exposure_time', 'photo_z', 'distance', 'last_inspected_at', 'line_snr', 'nonsense'] END;
   sort text; dir text; cnt boolean; a record; b record; checked int := 0;
   args text := pg_temp.cq_args(extra);

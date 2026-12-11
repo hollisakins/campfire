@@ -269,7 +269,7 @@ BEGIN
 
   -- 5. the live compiler is as it was
   got := public.catalog_query_node_sql('{"exists": "lines", "where": [{"col": "snr", "op": "gt", "v": 1}]}', 'objects', 'r', 'live', 0, 1, NULL);
-  IF got <> 'EXISTS (SELECT 1 FROM public.lines x0_1 WHERE x0_1.object_id = r.id AND (x0_1.snr > (1)::double precision))' THEN
+  IF got <> 'EXISTS (SELECT 1 FROM public.lines x0_1 WHERE x0_1.object_id = r.object_id AND (x0_1.snr > (1)::double precision))' THEN
     RAISE EXCEPTION 'the live compiler changed: %', got;
   END IF;
   RAISE NOTICE 'OK 5: the live compiler is unchanged';

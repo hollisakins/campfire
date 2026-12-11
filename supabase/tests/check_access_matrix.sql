@@ -84,14 +84,14 @@ END $$;
 -- ============================================================================
 -- Part B: fixture
 -- ============================================================================
-INSERT INTO programs (slug, program_name, is_public) VALUES
+INSERT INTO programs (program_slug, program_name, is_public) VALUES
   ('zzz_am_pub',  'Access Matrix Public Program',  true),
   ('zzz_am_priv', 'Access Matrix Private Program', false);
 
-INSERT INTO fields (name) VALUES ('zzz_am_field');
+INSERT INTO fields (field) VALUES ('zzz_am_field');
 
 -- one pointing each: the pointings table is filled from this column
-INSERT INTO observations (name, program_slug, jwst_program_id, field, pointings) VALUES
+INSERT INTO observations (observation, program_slug, jwst_program_id, field, pointings) VALUES
   ('zzz_am_obs_pub',  'zzz_am_pub',  9201, 'zzz_am_field', '[{"msametid": 1}]'),
   ('zzz_am_obs_priv', 'zzz_am_priv', 9202, 'zzz_am_field', '[{"msametid": 1}]');
 
@@ -108,31 +108,31 @@ INSERT INTO user_profiles (user_id, username, full_name, is_admin, can_comment, 
 INSERT INTO user_program_access (user_id, program_slug) VALUES
   ('00000000-0000-0000-0000-0000000000c2', 'zzz_am_priv');
 
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES
   ('ZZZ-AM-PUB',  'zzz_am_field', 160.0, 3.0, ARRAY['zzz_am_pub'],  ARRAY['zzz_am_obs_pub'],  true),
   ('ZZZ-AM-PRIV', 'zzz_am_field', 160.1, 3.1, ARRAY['zzz_am_priv'], ARRAY['zzz_am_obs_priv'], true);
 
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
-SELECT v.tid, 'zzz_am_field', v.ra, 3.0, v.prog, v.obs, o.id, true
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
+SELECT v.tid, 'zzz_am_field', v.ra, 3.0, v.prog, v.obs, o.object_id, true
 FROM (VALUES
   ('zzz-am-t-pub',  160.0, 'zzz_am_pub',  'zzz_am_obs_pub',  'ZZZ-AM-PUB'),
   ('zzz-am-t-priv', 160.1, 'zzz_am_priv', 'zzz_am_obs_priv', 'ZZZ-AM-PRIV')
-) AS v(tid, ra, prog, obs, oid)
-JOIN objects o ON o.object_id = v.oid;
+) AS v(tid, ra, prog, obs, oname)
+JOIN objects o ON o.object_name = v.oname;
 
-INSERT INTO spectra (target_id, grating, fits_path, deploy_status) VALUES
+INSERT INTO spectra (target_name, grating, fits_path, deploy_status) VALUES
   ('zzz-am-t-pub',  'PRISM', '/tmp/zzz_am_pub_spec.fits',  'published'),
   ('zzz-am-t-priv', 'PRISM', '/tmp/zzz_am_priv_spec.fits', 'published');
 
 INSERT INTO catalog_matches (object_id, field, ra, dec, catalog_name)
-SELECT o.id, 'zzz_am_field', o.ra, o.dec, 'zzz_am_cat' FROM objects o
-WHERE o.object_id IN ('ZZZ-AM-PUB', 'ZZZ-AM-PRIV');
+SELECT o.object_id, 'zzz_am_field', o.ra, o.dec, 'zzz_am_cat' FROM objects o
+WHERE o.object_name IN ('ZZZ-AM-PUB', 'ZZZ-AM-PRIV');
 
 INSERT INTO comments (user_id, content, object_id)
-SELECT '00000000-0000-0000-0000-0000000000c2', 'zzz am note', o.id FROM objects o WHERE o.object_id = 'ZZZ-AM-PRIV';
+SELECT '00000000-0000-0000-0000-0000000000c2', 'zzz am note', o.object_id FROM objects o WHERE o.object_name = 'ZZZ-AM-PRIV';
 
 INSERT INTO flag_audit_log (field_name, object_id, user_id)
-SELECT 'redshift_quality', o.id, '00000000-0000-0000-0000-0000000000c2' FROM objects o WHERE o.object_id = 'ZZZ-AM-PRIV';
+SELECT 'redshift_quality', o.object_id, '00000000-0000-0000-0000-0000000000c2' FROM objects o WHERE o.object_name = 'ZZZ-AM-PRIV';
 
 -- ============================================================================
 -- Part B: the matrix. One helper counts fixture rows on a surface as a principal.
@@ -165,13 +165,13 @@ DECLARE
   nogrant uuid := '00000000-0000-0000-0000-0000000000c3';
   -- surface → (sql over the fixture rows only)
   surfaces text[][] := ARRAY[
-    ['targets',            $q$SELECT count(*) FROM targets WHERE target_id LIKE 'zzz-am-%'$q$],
-    ['objects',            $q$SELECT count(*) FROM objects WHERE object_id LIKE 'ZZZ-AM-%'$q$],
+    ['targets',            $q$SELECT count(*) FROM targets WHERE target_name LIKE 'zzz-am-%'$q$],
+    ['objects',            $q$SELECT count(*) FROM objects WHERE object_name LIKE 'ZZZ-AM-%'$q$],
     ['spectra',            $q$SELECT count(*) FROM spectra WHERE fits_path LIKE '/tmp/zzz_am_%'$q$],
     ['catalog_matches',  $q$SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_am_cat'$q$],
     ['comments',           $q$SELECT count(*) FROM comments WHERE content = 'zzz am note'$q$],
     ['flag_audit_log',     $q$SELECT count(*) FROM flag_audit_log WHERE user_id = '00000000-0000-0000-0000-0000000000c2'$q$],
-    ['programs',           $q$SELECT count(*) FROM programs WHERE slug LIKE 'zzz_am_%'$q$],
+    ['programs',           $q$SELECT count(*) FROM programs WHERE program_slug LIKE 'zzz_am_%'$q$],
     ['pointings',          $q$SELECT count(*) FROM pointings WHERE observation LIKE 'zzz_am_%'$q$]
   ];
   -- expected counts: [anon, nogrant, grantee, admin]; -1 = permission denied

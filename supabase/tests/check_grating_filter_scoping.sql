@@ -26,18 +26,18 @@ DECLARE
   v_ids       TEXT[];
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_gf_pub',  'Grating Filter Test Public',  true),
     ('zzz_gf_prop', 'Grating Filter Test Private', false);
 
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('gf_obs_pub',  'zzz_gf_pub',  9993, 'zzz_gf_field'),
     ('gf_obs_prop', 'zzz_gf_prop', 9994, 'zzz_gf_field');
 
   -- Stored aggregates deliberately span everything, mirroring the deploy-time
   -- builder (python/campfire/deploy/objects.py): publication-status-blind and
   -- across all member programs.
-  INSERT INTO objects (object_id, field, ra, dec,
+  INSERT INTO objects (object_name, field, ra, dec,
                        n_targets, n_spectra, programs, gratings, observations,
                        max_snr, max_exposure_time)
   VALUES
@@ -48,15 +48,15 @@ BEGIN
      1, 2, ARRAY['zzz_gf_pub'], ARRAY['G395M','PRISM'],
      ARRAY['gf_obs_pub'], 20.0, 1500.0);
 
-  SELECT id INTO v_obj_mixed FROM objects WHERE object_id = 'TEST-GF-MIXED';
-  SELECT id INTO v_obj_draft FROM objects WHERE object_id = 'TEST-GF-DRAFT';
+  SELECT object_id INTO v_obj_mixed FROM objects WHERE object_name = 'TEST-GF-MIXED';
+  SELECT object_id INTO v_obj_draft FROM objects WHERE object_name = 'TEST-GF-DRAFT';
 
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-gf-pub',   'zzz_gf_field', 150.0, 2.0, 'zzz_gf_pub',  'gf_obs_pub',  v_obj_mixed),
     ('test-gf-prop',  'zzz_gf_field', 150.0, 2.0, 'zzz_gf_prop', 'gf_obs_prop', v_obj_mixed),
     ('test-gf-draft', 'zzz_gf_field', 150.2, 2.2, 'zzz_gf_pub',  'gf_obs_pub',  v_obj_draft);
 
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-gf-pub',   'PRISM', '/tmp/gf_pub_prism.fits',    10.0, 1000.0, 'published'),
     ('test-gf-prop',  'G395M', '/tmp/gf_prop_g395m.fits',   30.0, 2000.0, 'published'),
     ('test-gf-draft', 'PRISM', '/tmp/gf_draft_prism.fits',  15.0, 1200.0, 'published'),
@@ -136,7 +136,7 @@ BEGIN
   -- The draft-sibling row must display published-only aggregates.
   SELECT r.row INTO v_row
     FROM jsonb_array_elements(v_json) AS r(row)
-    WHERE r.row ->> 'object_id' = 'TEST-GF-DRAFT';
+    WHERE r.row ->> 'object_name' = 'TEST-GF-DRAFT';
   IF v_row -> 'gratings' <> '["PRISM"]'::jsonb OR (v_row ->> 'n_spectra')::int <> 1 THEN
     RAISE EXCEPTION 'draft-sibling row displays unpublished aggregates: gratings=%, n_spectra=%',
       v_row -> 'gratings', v_row ->> 'n_spectra';
@@ -150,7 +150,7 @@ BEGIN
       p_gratings      => ARRAY['G395M'],
       p_gratings_mode => 'any'
     );
-  IF v_count <> 1 OR (v_json -> 0 ->> 'object_id') <> 'TEST-GF-MIXED' THEN
+  IF v_count <> 1 OR (v_json -> 0 ->> 'object_name') <> 'TEST-GF-MIXED' THEN
     RAISE EXCEPTION 'paginated any=G395M wrong rows for full-access viewer: count=%, rows=%', v_count, v_json;
   END IF;
 
@@ -163,12 +163,12 @@ BEGIN
       p_gratings_mode => 'any',
       p_include_unpublished => true
     );
-  IF v_count <> 1 OR (v_json -> 0 ->> 'object_id') <> 'TEST-GF-DRAFT' THEN
+  IF v_count <> 1 OR (v_json -> 0 ->> 'object_name') <> 'TEST-GF-DRAFT' THEN
     RAISE EXCEPTION 'paginated any=G395M include_unpublished wrong rows: count=%, rows=%', v_count, v_json;
   END IF;
 
   -- 3) get_filtered_object_ids must agree with the paginated RPC -------------
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_gf_pub'],
       p_fields        => ARRAY['zzz_gf_field'],
@@ -178,7 +178,7 @@ BEGIN
   IF v_ids <> '{}'::text[] THEN
     RAISE EXCEPTION 'object_ids any=G395M leaked PRISM-only rows: %', v_ids;
   END IF;
-  SELECT COALESCE(array_agg(f.object_id ORDER BY f.object_id), '{}') INTO v_ids
+  SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_ids
     FROM public.get_filtered_object_ids(
       p_program_slugs => ARRAY['zzz_gf_pub'],
       p_fields        => ARRAY['zzz_gf_field'],
@@ -228,7 +228,7 @@ BEGIN
   END IF;
   SELECT r.row INTO v_row
     FROM jsonb_array_elements(v_json) AS r(row)
-    WHERE r.row ->> 'object_id' = 'TEST-GF-DRAFT';
+    WHERE r.row ->> 'object_name' = 'TEST-GF-DRAFT';
   IF v_row -> 'gratings' <> '["PRISM"]'::jsonb OR (v_row ->> 'n_spectra')::int <> 1 THEN
     RAISE EXCEPTION 'authenticated: draft-sibling row displays unpublished aggregates: gratings=%, n_spectra=%',
       v_row -> 'gratings', v_row ->> 'n_spectra';

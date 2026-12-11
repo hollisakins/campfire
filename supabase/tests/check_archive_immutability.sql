@@ -9,11 +9,11 @@
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_archive_immutability.sql
 BEGIN;
 
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_ar_prog', 'Archive Test', true);
-INSERT INTO fields (name) VALUES ('zzz_ar_field');
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES ('zzz_ar_obs', 'zzz_ar_prog', 9301, 'zzz_ar_field');
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_ar_prog', 'Archive Test', true);
+INSERT INTO fields (field) VALUES ('zzz_ar_field');
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES ('zzz_ar_obs', 'zzz_ar_prog', 9301, 'zzz_ar_field');
 
-INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, instrument, status, observation, spectrum_id, root, program_slug, archived_from_key, archived_at, collected_at) VALUES
+INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, instrument, status, observation, spectrum_name, root, program_slug, archived_from_key, archived_at, collected_at) VALUES
   ('osn', 'data', 'data/products/nirspec/zzz_ar_obs/zzz_ar_obs_prism_clear_1_spec.fits',
    'sha256:' || repeat('b', 64), 1000, 'application/fits', 'nirspec_spec', 'nirspec', 'active', 'zzz_ar_obs', 'zzz_ar_obs_prism_clear_1', 'live', 'zzz_ar_prog', NULL, NULL, NULL),
   ('osn', 'data', 'archive/' || repeat('a', 64) || '/products/nirspec/zzz_ar_obs/zzz_ar_obs_prism_clear_1_spec.fits',
@@ -73,7 +73,7 @@ BEGIN
   -- 4b. collection (P4e): archived -> collecting is allowed; a collecting row
   -- is deleted only under campfire.archive_collect (dr_archive_collect_finish);
   -- an archived row is never deleted, even under it; nothing else moves.
-  INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, instrument, status, observation, spectrum_id, root, program_slug, archived_from_key, archived_at)
+  INSERT INTO storage_objects (backend, bucket, storage_key, content_hash, size_bytes, content_type, product_type, instrument, status, observation, spectrum_name, root, program_slug, archived_from_key, archived_at)
   VALUES ('osn', 'data', 'archive/' || repeat('b', 64) || '/products/nirspec/zzz_ar_obs/zzz_b_spec.fits',
           'sha256:' || repeat('b', 64), 1000, 'application/fits', 'nirspec_spec', 'nirspec', 'archived', 'zzz_ar_obs', 'zzz_ar_obs_prism_clear_2', 'archive', 'zzz_ar_prog',
           'data/products/nirspec/zzz_ar_obs/zzz_b_spec.fits', now());

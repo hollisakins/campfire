@@ -2,7 +2,7 @@
 -- compute_object_redshift_auto: the redshift and the spectrum it is taken from
 -- =============================================================================
 -- compute_object_redshift_auto sets objects.redshift_auto and, with it,
--- objects.redshift_auto_spectrum_id (the spectra.id it was taken from); a
+-- objects.redshift_auto_spectrum_id (the spectra.spectrum_id it was taken from); a
 -- data release copies both. This guard pins:
 --   1. the pair, per case of the rule: a PRISM alone; a PRISM with a grating
 --      that agrees within 1% in (1+z) (the grating is taken); a PRISM with a
@@ -20,11 +20,11 @@ BEGIN;
 
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_za_prog', 'Redshift Auto Guard', true);
-INSERT INTO fields (name) VALUES ('zzz_za_field');
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES ('zzz_za_obs', 'zzz_za_prog', 9401, 'zzz_za_field');
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_za_prog', 'Redshift Auto Guard', true);
+INSERT INTO fields (field) VALUES ('zzz_za_field');
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES ('zzz_za_obs', 'zzz_za_prog', 9401, 'zzz_za_field');
 
-INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum) VALUES
+INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum) VALUES
   ('ZZZ-ZA-PRISM',    'zzz_za_field', 150.0, 2.0, ARRAY['zzz_za_prog'], ARRAY['zzz_za_obs'], true),
   ('ZZZ-ZA-REFINED',  'zzz_za_field', 150.1, 2.0, ARRAY['zzz_za_prog'], ARRAY['zzz_za_obs'], true),
   ('ZZZ-ZA-DISAGREE', 'zzz_za_field', 150.2, 2.0, ARRAY['zzz_za_prog'], ARRAY['zzz_za_obs'], true),
@@ -32,8 +32,8 @@ INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_publ
   ('ZZZ-ZA-TWOPRISM', 'zzz_za_field', 150.4, 2.0, ARRAY['zzz_za_prog'], ARRAY['zzz_za_obs'], true),
   ('ZZZ-ZA-NONE',     'zzz_za_field', 150.5, 2.0, ARRAY['zzz_za_prog'], ARRAY['zzz_za_obs'], true);
 
-INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
-SELECT v.tid, 'zzz_za_field', o.ra, 2.0, 'zzz_za_prog', 'zzz_za_obs', o.id, true
+INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
+SELECT v.tid, 'zzz_za_field', o.ra, 2.0, 'zzz_za_prog', 'zzz_za_obs', o.object_id, true
 FROM (VALUES
   ('zzz-za-t-prism',    'ZZZ-ZA-PRISM'),
   ('zzz-za-t-refined',  'ZZZ-ZA-REFINED'),
@@ -43,10 +43,10 @@ FROM (VALUES
   ('zzz-za-t-two-b',    'ZZZ-ZA-TWOPRISM'),
   ('zzz-za-t-none',     'ZZZ-ZA-NONE')
 ) AS v(tid, oid)
-JOIN objects o ON o.object_id = v.oid;
+JOIN objects o ON o.object_name = v.oid;
 
 -- fits_path names the case and whether the spectrum is the one the rule takes
-INSERT INTO spectra (target_id, grating, filter, fits_path, deploy_status, redshift_auto, exposure_time) VALUES
+INSERT INTO spectra (target_name, grating, filter, fits_path, deploy_status, redshift_auto, exposure_time) VALUES
   ('zzz-za-t-prism',    'PRISM', 'CLEAR',  '/tmp/zzz_za_prism_TAKEN.fits',      'published', 1.0,   500),
   ('zzz-za-t-refined',  'PRISM', 'CLEAR',  '/tmp/zzz_za_refined_prism.fits',    'published', 2.50,  500),
   ('zzz-za-t-refined',  'G395M', 'F290LP', '/tmp/zzz_za_refined_TAKEN.fits',    'published', 2.505, 500),
@@ -71,12 +71,12 @@ BEGIN
   IF n <> 5 THEN RAISE EXCEPTION 'first run: expected 5 changed redshifts, got %', n; END IF;
 
   -- 1. each object has the redshift of the spectrum the rule takes, and names it.
-  SELECT string_agg(o.object_id, ', ') INTO bad
+  SELECT string_agg(o.object_name, ', ') INTO bad
   FROM objects o
-  LEFT JOIN LATERAL (SELECT s.id, s.redshift_auto FROM targets t JOIN spectra s ON s.target_id = t.target_id
-                     WHERE t.object_id = o.id AND s.fits_path LIKE '%_TAKEN.fits') w ON true
+  LEFT JOIN LATERAL (SELECT s.spectrum_id, s.redshift_auto FROM targets t JOIN spectra s ON s.target_name = t.target_name
+                     WHERE t.object_id = o.object_id AND s.fits_path LIKE '%_TAKEN.fits') w ON true
   WHERE o.field = 'zzz_za_field'
-    AND (o.redshift_auto IS DISTINCT FROM w.redshift_auto OR o.redshift_auto_spectrum_id IS DISTINCT FROM w.id);
+    AND (o.redshift_auto IS DISTINCT FROM w.redshift_auto OR o.redshift_auto_spectrum_id IS DISTINCT FROM w.spectrum_id);
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'wrong redshift or spectrum for: %', bad; END IF;
   IF (SELECT count(*) FROM objects WHERE field = 'zzz_za_field' AND redshift_auto IS NOT NULL) <> 5 THEN
     RAISE EXCEPTION 'expected 5 objects with an automatic redshift';
@@ -92,9 +92,9 @@ BEGIN
 
   -- 4. only the spectrum changes: the stored one is cleared, as on an object
   -- from before the column; the run names it again and leaves updated_at.
-  UPDATE objects SET redshift_auto_spectrum_id = NULL, updated_at = '2020-01-01' WHERE object_id = 'ZZZ-ZA-PRISM';
+  UPDATE objects SET redshift_auto_spectrum_id = NULL, updated_at = '2020-01-01' WHERE object_name = 'ZZZ-ZA-PRISM';
   n := public.compute_object_redshift_auto('zzz_za_field');
-  SELECT o.updated_at, o.redshift_auto_spectrum_id INTO t, v_id FROM objects o WHERE o.object_id = 'ZZZ-ZA-PRISM';
+  SELECT o.updated_at, o.redshift_auto_spectrum_id INTO t, v_id FROM objects o WHERE o.object_name = 'ZZZ-ZA-PRISM';
   IF n <> 0 OR v_id IS NULL OR t <> '2020-01-01' THEN
     RAISE EXCEPTION 'spectrum-only change: changed %, spectrum %, updated_at %', n, v_id, t;
   END IF;
@@ -102,8 +102,8 @@ BEGIN
   -- a member's redshift moves: the object follows, and updated_at moves.
   UPDATE spectra SET redshift_auto = 1.2 WHERE fits_path = '/tmp/zzz_za_prism_TAKEN.fits';
   n := public.compute_object_redshift_auto('zzz_za_field');
-  IF n <> 1 OR (SELECT redshift_auto FROM objects WHERE object_id = 'ZZZ-ZA-PRISM') <> 1.2
-     OR (SELECT updated_at FROM objects WHERE object_id = 'ZZZ-ZA-PRISM') = '2020-01-01' THEN
+  IF n <> 1 OR (SELECT redshift_auto FROM objects WHERE object_name = 'ZZZ-ZA-PRISM') <> 1.2
+     OR (SELECT updated_at FROM objects WHERE object_name = 'ZZZ-ZA-PRISM') = '2020-01-01' THEN
     RAISE EXCEPTION 'a changed member redshift did not reach the object (changed %)', n;
   END IF;
 END $$;
@@ -120,7 +120,7 @@ BEGIN
                      '{"sub":"00000000-0000-0000-0000-0000000000e7","role":"authenticated"}', true);
   SET LOCAL ROLE authenticated;
   BEGIN
-    UPDATE objects SET redshift_auto_spectrum_id = NULL WHERE object_id = 'ZZZ-ZA-REFINED';
+    UPDATE objects SET redshift_auto_spectrum_id = NULL WHERE object_name = 'ZZZ-ZA-REFINED';
   EXCEPTION WHEN insufficient_privilege THEN
     refused := true;
   END;
