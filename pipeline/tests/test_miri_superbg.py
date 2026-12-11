@@ -672,3 +672,22 @@ def test_hole_in_every_frame_raises_the_aperture_scatter():
     sums = visitmask.aperture_sums(r, holed, pm, shape, grid)
     assert np.isinf(sums).mean() > 0.3
     assert visitmask.scatter(sums) > full
+
+
+def test_visit_grid_ignores_pixels_off_the_wcs_bounding_box(tmp_path):
+    """A WCS that is NaN on part of the frame (reference columns off its
+    bounding box) still gives the visit a finite grid."""
+    from campfire_pipeline.miri import visitmask
+    from _align_gwcs import build_canonical
+    paths = []
+    for k, dx in enumerate((0.0, 3e-5)):
+        p = str(tmp_path / f'e{k}.fits')
+        # 1060 columns: those beyond the helper's 1024-wide bounding box are NaN
+        build_canonical(p, np.zeros((40, 1060), np.float32), ra_ref=80.0 + dx)
+        paths.append(p)
+    g = visitmask.geometry(paths, ['v', 'v'])
+    ny, nx = g['shape']['v']
+    assert 0 < ny < 10000 and 0 < nx < 10000
+    pm = g['pixmap']
+    assert np.isfinite(pm[:, :, :1024]).all()
+    assert np.isnan(pm[:, :, 1030:]).all()

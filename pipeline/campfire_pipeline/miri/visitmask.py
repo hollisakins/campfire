@@ -64,8 +64,11 @@ def geometry(paths, visit, pad=40):
         dec0 = float(np.nanmedian(np.concatenate([radec[i][1].ravel()[::97] for i in idx])))
         w = _tan_wcs(ra0, dec0, (1, 1))
         xy = [np.array(w.all_world2pix(radec[i][0], radec[i][1], 0)) for i in idx]
-        lo = np.floor(np.nanmin([q.reshape(2, -1).min(1) for q in xy], axis=0)) - pad
-        hi = np.ceil(np.nanmax([q.reshape(2, -1).max(1) for q in xy], axis=0)) + pad
+        # the WCS is NaN off its bounding box (reference columns)
+        lo = np.floor(np.nanmin([np.nanmin(q.reshape(2, -1), axis=1)
+                                 for q in xy], axis=0)) - pad
+        hi = np.ceil(np.nanmax([np.nanmax(q.reshape(2, -1), axis=1)
+                                for q in xy], axis=0)) + pad
         shapes[v] = (int(hi[1] - lo[1]), int(hi[0] - lo[0]))
         for k, i in enumerate(idx):
             pixmap[i, ..., 0] = xy[k][0] - lo[0]

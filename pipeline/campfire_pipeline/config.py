@@ -483,9 +483,12 @@ HASHED_STEPS = {
 }
 
 # Config of another step that a hashed step also runs with:
-# ``{instrument: {step: [(other step, key of its section), ...]}}``.
+# ``{instrument: {step: [(other step, key of its section or None for the
+# whole section), ...]}}``. MIRI superbg builds its masks with [miri.bkg.mask]
+# and, with ``pool = "auto"``, scores candidate pools through the whole bkg
+# step (miri/steps/superbg.py::_auto_pools).
 _HASH_EXTRA = {
-    'miri': {'superbg': [('bkg', 'mask')]},
+    'miri': {'superbg': [('bkg', None)]},
 }
 
 # NIRCam's table under its earlier names.
@@ -570,9 +573,12 @@ def step_hash_config(step_name, config, field):
         step_name)
     if not extra:
         return own
+    def section(other, key):
+        cfg = get_nircam_step_config(other, config, field)
+        return cfg if key is None else cfg.get(key, {})
     return {'step': own, 'with': {
-        f'{other}.{key}': _pixel_config(
-            get_nircam_step_config(other, config, field).get(key, {}))
+        (other if key is None else f'{other}.{key}'):
+            _pixel_config(section(other, key))
         for other, key in extra}}
 
 

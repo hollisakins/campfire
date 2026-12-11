@@ -125,6 +125,18 @@ def test_the_superbg_hash_covers_the_source_mask_it_runs_with(config, field):
     assert after['CFP_SBKG'] != before['CFP_SBKG']
 
 
+def test_the_superbg_hash_covers_the_bkg_step_its_pool_search_runs(config, field):
+    # pool = "auto" scores candidate pools through the whole bkg step, so a
+    # bkg setting outside its mask changes the templates superbg makes
+    import copy
+    before = step_config_hashes(config, field)
+    other = copy.deepcopy(config)
+    other['miri']['bkg'].setdefault('striping', {})['row_window'] = 77
+    after = step_config_hashes(other, field)
+    assert after['CFP_SBKG'] != before['CFP_SBKG']
+    assert after['CFP_BKG'] != before['CFP_BKG']
+
+
 def test_resolved_config_is_the_miri_one(config, field):
     resolved = resolve_imaging_config(config, field)
     assert 'superbg' in resolved and 'wisp' not in resolved

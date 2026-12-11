@@ -78,6 +78,9 @@ published to PyPI when that PR merges.
   - F2100W/F2550W add their visit's fine structure only where the exposure
     has at least `min_pool` donors: from a few siblings it made Abell 2744's
     mosaics 1.5x (F2550W) and 1.12x (F2100W) noisier.
+  - The superbg config hash now covers the whole `[miri.bkg]` section (it
+    covered `[miri.bkg.mask]`), since the pool search scores through the
+    `bkg` step: changing any `bkg` setting remakes the templates.
   - `[miri.superbg.by_filter.<filter>]` replaces any key for one filter, and
     `max_days = 0` means no limit. Per-pixel medians over a stack take one
     sort (0.3 s instead of ~20 s for 48 full frames).
