@@ -323,7 +323,7 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     "signal_to_noise" double precision,
     "created_at" timestamp without time zone DEFAULT "now"(),
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "target_id" "text" NOT NULL,
+    "target_name" "text" NOT NULL,
     "thumbnail_svg_fnu" "text",
     "thumbnail_svg_flambda" "text",
     "file_hash" "text",
@@ -360,7 +360,7 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- observation, denormalized so the RLS policies on this table (and on
     -- storage_objects, which routes through it) are row-local instead of
     -- materializing every accessible target per read. Owned by the
-    -- sync_spectra_target_scope trigger: any INSERT, or UPDATE of target_id /
+    -- sync_spectra_target_scope trigger: any INSERT, or UPDATE of target_name /
     -- program_slug / observation, re-copies both from targets, so a client
     -- value is accepted only when it already agrees with the parent; a later
     -- change to the target row cascades via propagate_target_scope_to_spectra.
@@ -370,18 +370,18 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- Stable per-spectrum identifier derived from fits_path: strips the leading
     -- directory and the trailing "_spec.fits" suffix (e.g. ember_cosmos_p1_prism_clear_12345).
     -- Generated/stored so it stays in sync with fits_path with no application code path.
-    "spectrum_id" "text" GENERATED ALWAYS AS (
+    "spectrum_name" "text" GENERATED ALWAYS AS (
       regexp_replace(
         regexp_replace("fits_path", '^.*/', ''),
         '_spec\.fits$', '', 'i'
       )
     ) STORED,
-    -- Denormalized search blob for the spectra-list p_search path: target_id plus
-    -- the spectrum_id derivation. A generated column may not reference another
-    -- generated column (spectrum_id), so the fits_path regexp is mirrored here —
-    -- keep in sync with the spectrum_id expression above. trgm-indexed.
+    -- Denormalized search blob for the spectra-list p_search path: target_name plus
+    -- the spectrum_name derivation. A generated column may not reference another
+    -- generated column (spectrum_name), so the fits_path regexp is mirrored here —
+    -- keep in sync with the spectrum_name expression above. trgm-indexed.
     "search_text" "text" GENERATED ALWAYS AS (
-      "target_id" || ' ' ||
+      "target_name" || ' ' ||
       regexp_replace(
         regexp_replace(COALESCE("fits_path", ''), '^.*/', ''),
         '_spec\.fits$', '', 'i'
@@ -391,13 +391,13 @@ CREATE TABLE IF NOT EXISTS "public"."spectra" (
     -- NIRSpec filter (CLEAR, F070LP, F100LP, F170LP, F290LP): with grating the
     -- disperser setup. One grating can pair with several filters (G140M with
     -- F070LP and F100LP, #683), so the spectrum's identity is
-    -- (target_id, grating, filter), the unique key idx_spectra_target_grating_filter.
+    -- (target_name, grating, filter), the unique key idx_spectra_target_grating_filter.
     -- Deploy writes it from the summary; set_spectrum_filter fills it from
     -- fits_path when a write leaves it NULL, and a path it cannot parse fails
     -- the write here rather than landing a row outside the key.
     "filter" "text" NOT NULL
 );
-COMMENT ON COLUMN "public"."spectra"."filter" IS 'NIRSpec filter paired with grating (CLEAR, F070LP, F100LP, F170LP, F290LP; #683); (target_id, grating, filter) is the spectrum''s unique key. Written by deploy; filled from fits_path by set_spectrum_filter when NULL (spectrum_filter_from_path).';
+COMMENT ON COLUMN "public"."spectra"."filter" IS 'NIRSpec filter paired with grating (CLEAR, F070LP, F100LP, F170LP, F290LP; #683); (target_name, grating, filter) is the spectrum''s unique key. Written by deploy; filled from fits_path by set_spectrum_filter when NULL (spectrum_filter_from_path).';
 COMMENT ON COLUMN "public"."spectra"."is_public" IS 'Planner-visible access scope (Catalog Read Model phase 1, #533): the program''s is_public, trigger-maintained (sync_row_is_public on program_slug changes; propagate_program_is_public when a program flips). select_spectra_by_access tests (NOT link AND is_public) OR program_slug = ANY(scope); same row set, real statistics.';
 
 
@@ -410,7 +410,7 @@ ALTER TABLE "public"."spectra" OWNER TO "postgres";
 -- review). Once a row exceeds the 2 KB toast threshold the toaster moves
 -- its largest values out of line until the row fits this target: the two
 -- SVGs (~0.9 KB each) go first, leaving ~0.5 KB. The target must stay above
--- that remainder -- at 128 the toaster went on to move spectrum_id,
+-- that remainder -- at 128 the toaster went on to move spectrum_name,
 -- fits_path, file_hash and search_text out of line too, turning every read
 -- of them into a TOAST fetch. 1024 moves the thumbnails only; they are read
 -- by the portal's thumbnail page join (<= a page of rows) alone. Existing
@@ -450,25 +450,13 @@ COMMENT ON COLUMN "public"."spectra"."dq_flags" IS 'Phase A: per-spectrum DQ bit
 
 CREATE TABLE IF NOT EXISTS "public"."targets" (
     "id" integer NOT NULL,
-    "target_id" "text" NOT NULL,
+    "target_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
     "dec" double precision NOT NULL,
-    "redshift_auto" double precision,
-    "redshift_quality" integer DEFAULT 0,
-    "spectral_features" integer DEFAULT 0,
-    "dq_flags" integer DEFAULT 0,
     "created_at" timestamp without time zone DEFAULT "now"(),
     "updated_at" timestamp without time zone DEFAULT "now"(),
-    "redshift_inspected" numeric(10,6) DEFAULT NULL::numeric,
-    "last_inspected_at" timestamp with time zone,
-    "last_inspected_by" "uuid",
     "max_snr" double precision,
-    "redshift" numeric(10,6) GENERATED ALWAYS AS (
-CASE
-    WHEN ("redshift_quality" = 1) THEN NULL::double precision
-    ELSE COALESCE(("redshift_inspected")::double precision, "redshift_auto")
-END) STORED,
     "max_exposure_time" double precision,
     "program_slug" "text" NOT NULL,
     "observation" "text" NOT NULL,
@@ -488,42 +476,9 @@ COMMENT ON COLUMN "public"."targets"."is_public" IS 'Planner-visible access scop
 ALTER TABLE "public"."targets" OWNER TO "postgres";
 
 
--- ---------------------------------------------------------------------------
--- DEPRECATED target-tier inspection columns
--- ---------------------------------------------------------------------------
--- Phase D promoted inspection state to objects.  The columns below are kept
--- transitionally to satisfy (a) pre-Phase-D migration provenance and (b) the
--- member_targets payload in get_filtered_objects_paginated, which still reads
--- targets.redshift_auto for display of per-target auto-z.  Remove in Phase E
--- after the reader is swapped to spectra.redshift_auto.
---
--- Until removal:
---   - UI must not surface these as current inspection state.
---   - Writes go to objects (user inspection) or spectra (per-spectrum DQ).
---   - admin_targets_update policy still allows admin writes — needed so the
---     deploy CLI can touch targets during Phase E backfill scripts.
-
-COMMENT ON COLUMN "public"."targets"."redshift_auto" IS 'DEPRECATED (Phase D): per-target auto-z moved to spectra.redshift_auto + objects.redshift_auto aggregate. Still read by get_filtered_objects_paginated member_targets payload for transitional UI. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."redshift_quality" IS 'DEPRECATED (Phase D): inspection state moved to objects.redshift_quality. No-op — no consumer reads this. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."spectral_features" IS 'DEPRECATED (Phase D): spectral-feature flags moved to objects.spectral_features (pending Phase E feature) and/or per-spectrum comments. No-op. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."dq_flags" IS 'DEPRECATED (Phase D): DQ flags moved to spectra.dq_flags (per-spectrum). No-op — no consumer reads this. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."redshift_inspected" IS 'DEPRECATED (Phase D): user override moved to objects.redshift_inspected. No-op. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."last_inspected_at" IS 'DEPRECATED (Phase D): inspection attribution moved to objects.last_inspected_at. No-op. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."last_inspected_by" IS 'DEPRECATED (Phase D): inspection attribution moved to objects.last_inspected_by. No-op. Remove in Phase E.';
-
-COMMENT ON COLUMN "public"."targets"."redshift" IS 'DEPRECATED (Phase D): generated column derived from targets.redshift_inspected/_auto/_quality, all of which are now no-op state. Object-level equivalent lives at objects.redshift. Remove in Phase E with its inputs.';
-
-
-
 CREATE TABLE IF NOT EXISTS "public"."objects" (
     "id" integer NOT NULL,
-    "object_id" "text" NOT NULL,
+    "object_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
     "dec" double precision NOT NULL,
@@ -559,7 +514,6 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
     "last_inspected_by_uuid" "uuid",
     "last_inspected_by" "text",
     "last_data_change_at" timestamp with time zone,
-    "staleness_reason" "text",
     -- Needs-review: the published
     -- member spectrum ids the inspector saw at the last sign-off (stamped by the
     -- stamp_reviewed_spectra trigger on last_inspected_at; NULL = never signed off
@@ -576,7 +530,7 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
     -- is_active; always true in B1, the wiring is what B2 needs. Default true =
     -- fail-closed visible. Distinct from is_active (reconciliation soft-delete).
     "has_published_spectrum" boolean NOT NULL DEFAULT true,
-    -- Denormalized search blob: object_id + member target_ids + program_slugs +
+    -- Denormalized search blob: object_name + member target_names + program_slugs +
     -- observations. Cross-table (member targets), so it cannot be a generated
     -- column; maintained by recompute_object_search_text() at the end of
     -- apply_object_reconciliation (and the legacy objects.py rebuild). Backs the
@@ -608,10 +562,7 @@ COMMENT ON COLUMN "public"."objects"."inspected_used_auto" IS 'True when redshif
 COMMENT ON COLUMN "public"."objects"."redshift_quality" IS 'Phase A: 0=uninspected, 1=Impossible, 2=Tentative, 3=Probable, 4=Secure. Default 0. Empty until Phase D migration.';
 
 
-COMMENT ON COLUMN "public"."objects"."redshift" IS 'Generated column: NULL when redshift_quality = 1 (Impossible), otherwise COALESCE(redshift_inspected, redshift_auto). Mirrors targets.redshift semantics at object level.';
-
-
-COMMENT ON COLUMN "public"."objects"."staleness_reason" IS 'Phase A: one of new_target | reprocessed | membership_changed | migration_conflict. Set by reconcile_field_objects() (Phase C) when last_data_change_at advances past last_inspected_at.';
+COMMENT ON COLUMN "public"."objects"."redshift" IS 'Generated column: NULL when redshift_quality = 1 (Impossible), otherwise COALESCE(redshift_inspected, redshift_auto).';
 
 
 COMMENT ON COLUMN "public"."objects"."reviewed_spectrum_ids" IS 'Needs-review (P3): ids of the published member spectra at the last sign-off, sorted. Stamped by the stamp_reviewed_spectra trigger whenever last_inspected_at changes; NULL until the object is signed off (or seeded by scripts/backfill_reviewed_spectra.py). Never written by clients.';
@@ -1344,21 +1295,20 @@ COMMENT ON TABLE "public"."nirspec_source_review" IS 'Cloud home of the NIRSpec 
 -- `lines` jsonb keyed by the pipeline line name (Halpha, OIII5007, ...,
 -- Halpha_broad), mirroring catalog_matches.photometry so the sync client
 -- pivots it into a wide catalog without a schema change per line. The z_*
--- and object_* columns are the provenance ledger: z_used is the redshift the
+-- columns, fit_object_name and object_version are the provenance ledger: z_used is the redshift the
 -- fluxes were measured at, object_version the objects.version it came from, so
 -- line_fits_status can flag a fit whose inspected redshift has since
 -- moved. program_slug / observation are denormalized for row-local RLS like
 -- spectra; the SELECT policy defers to the parent spectrum's visibility.
 CREATE TABLE IF NOT EXISTS "public"."line_fits" (
     "spectrum_id" integer NOT NULL,
-    "target_id" "text" NOT NULL,
     "grating" "text" NOT NULL,
     "program_slug" "text" NOT NULL,
     "observation" "text" NOT NULL,
     "z_used" double precision NOT NULL,
     "z_source" "text" DEFAULT 'inspected'::"text" NOT NULL,
     "z_quality" integer DEFAULT 0 NOT NULL,
-    "object_id" "text",
+    "fit_object_name" "text",
     "object_version" integer,
     "z_fit" double precision,
     "z_fit_err" double precision,
@@ -1516,7 +1466,7 @@ CREATE TABLE IF NOT EXISTS "public"."storage_objects" (
     "observation" "text",
     "field" "text",
     "filter" "text",
-    "spectrum_id" "text",
+    "spectrum_name" "text",
     "exposure_ref" "text",
     "deployment_id" integer,
     "cfpipe_version" "text",
@@ -1598,9 +1548,9 @@ COMMENT ON TABLE "public"."storage_objects" IS 'Shadow index of every object in 
 
 COMMENT ON COLUMN "public"."storage_objects"."content_hash" IS 'Scheme-prefixed integrity token. ''sha256:<hex>'' is authoritative (deploy hashes the local file; spectra backfill reuses spectra.file_hash). ''etag:<hex>'' is provisional from an S3 LIST/HEAD (no GET) for backfilled objects with no stored sha256; the A1 copy+verify pass (#215) upgrades it to sha256.';
 
-COMMENT ON COLUMN "public"."storage_objects"."filter" IS 'Typed, indexed scope column for per-filter NIRCam products (nircam_exposure/_preview/_full, nircam_mosaic, nircam_expmap), denormalized from the campfire_layout key''s <field>/<filter>/ segment by deploy/row_for_key. NULL for NIRSpec and field-level products (no filter concept). Mirrors observation/field/spectrum_id — lets the registry filter/aggregate by filter without parsing keys.';
+COMMENT ON COLUMN "public"."storage_objects"."filter" IS 'Typed, indexed scope column for per-filter NIRCam products (nircam_exposure/_preview/_full, nircam_mosaic, nircam_expmap), denormalized from the campfire_layout key''s <field>/<filter>/ segment by deploy/row_for_key. NULL for NIRSpec and field-level products (no filter concept). Mirrors observation/field/spectrum_name — lets the registry filter/aggregate by filter without parsing keys.';
 
-COMMENT ON COLUMN "public"."storage_objects"."spectrum_id" IS 'Typed, indexed scope column (not an FK). spectra.spectrum_id is GENERATED from fits_path and not uniquely constrained, so an FK would over-constrain; an index provides the joinability the registry needs.';
+COMMENT ON COLUMN "public"."storage_objects"."spectrum_name" IS 'Typed, indexed scope column (not an FK). spectra.spectrum_name is GENERATED from fits_path and not uniquely constrained, so an FK would over-constrain; an index provides the joinability the registry needs.';
 
 COMMENT ON COLUMN "public"."storage_objects"."exposure_ref" IS 'Stable per-exposure reference for intermediate products (nircam rootname; nirspec (root,nod,detector,source) tuple). Backs the partial unique (product_type, exposure_ref) WHERE status=''active'' — one current object per product/exposure.';
 
@@ -1629,7 +1579,7 @@ CREATE TABLE IF NOT EXISTS "public"."deploy_events" (
     -- NIRCam field scope (audit B5, Phase 3). Mirrors deployments.field; first-
     -- class column (was buried in metadata->>'field'). NULL for NIRSpec events.
     "field" "text",
-    "spectrum_id" "text",
+    "spectrum_name" "text",
     "object_id" integer,
     "status_from" "text",
     "status_to" "text",
@@ -1899,7 +1849,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "signal_to_noise" double precision,
     "created_at" timestamp without time zone,
     "updated_at" timestamp with time zone NOT NULL,
-    "target_id" "text" NOT NULL,
+    "target_name" "text" NOT NULL,
     "thumbnail_svg_fnu" "text",
     "thumbnail_svg_flambda" "text",
     "file_hash" "text",
@@ -1919,40 +1869,31 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "program_slug" "text" NOT NULL,
     "observation" "text" NOT NULL,
     -- generated on the live table; the value is copied (nullable, as live)
-    "spectrum_id" "text",
+    "spectrum_name" "text",
     "search_text" "text",
     "is_public" boolean NOT NULL DEFAULT false,
     "filter" "text" NOT NULL,
     CONSTRAINT "dr_spectra_pkey" PRIMARY KEY ("tag", "id"),
-    CONSTRAINT "dr_spectra_tag_spectrum_id_key" UNIQUE ("tag", "spectrum_id")
+    CONSTRAINT "dr_spectra_tag_spectrum_id_key" UNIQUE ("tag", "spectrum_name")
 );
 
 ALTER TABLE "public"."dr_spectra" OWNER TO "postgres";
 -- same read pattern as the live table: the two SVG thumbnails go out of line
 ALTER TABLE "public"."dr_spectra" SET (toast_tuple_target = 1024);
 
-COMMENT ON TABLE "public"."dr_spectra" IS 'Frozen copy of spectra (every live column, verbatim) for the published members of a data release at the freeze. id is the live spectra.id at the time. Joins to dr_targets on (tag, target_id), like the live tables.';
+COMMENT ON TABLE "public"."dr_spectra" IS 'Frozen copy of spectra (every live column, verbatim) for the published members of a data release at the freeze. id is the live spectra.id at the time. Joins to dr_targets on (tag, target_name), like the live tables.';
 
 -- dr_targets: targets.* of the targets with at least one frozen spectrum.
 CREATE TABLE IF NOT EXISTS "public"."dr_targets" (
     "tag" "text" NOT NULL,
     "id" integer NOT NULL,
-    "target_id" "text" NOT NULL,
+    "target_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
     "dec" double precision NOT NULL,
-    "redshift_auto" double precision,
-    "redshift_quality" integer,
-    "spectral_features" integer,
-    "dq_flags" integer,
     "created_at" timestamp without time zone,
     "updated_at" timestamp without time zone,
-    "redshift_inspected" numeric(10,6),
-    "last_inspected_at" timestamp with time zone,
-    "last_inspected_by" "uuid",
     "max_snr" double precision,
-    -- generated on the live table; the value is copied
-    "redshift" numeric(10,6),
     "max_exposure_time" double precision,
     "program_slug" "text" NOT NULL,
     "observation" "text" NOT NULL,
@@ -1960,7 +1901,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_targets" (
     "has_published_spectrum" boolean NOT NULL,
     "is_public" boolean NOT NULL DEFAULT false,
     CONSTRAINT "dr_targets_pkey" PRIMARY KEY ("tag", "id"),
-    CONSTRAINT "dr_targets_tag_target_id_key" UNIQUE ("tag", "target_id")
+    CONSTRAINT "dr_targets_tag_target_id_key" UNIQUE ("tag", "target_name")
 );
 
 ALTER TABLE "public"."dr_targets" OWNER TO "postgres";
@@ -1972,7 +1913,7 @@ COMMENT ON TABLE "public"."dr_targets" IS 'Frozen copy of targets (every live co
 CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     "tag" "text" NOT NULL,
     "id" integer NOT NULL,
-    "object_id" "text" NOT NULL,
+    "object_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
     "dec" double precision NOT NULL,
@@ -1999,7 +1940,6 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     "last_inspected_by_uuid" "uuid",
     "last_inspected_by" "text",
     "last_data_change_at" timestamp with time zone,
-    "staleness_reason" "text",
     "reviewed_spectrum_ids" integer[],
     "needs_review" boolean NOT NULL,
     "version" integer NOT NULL,
@@ -2015,12 +1955,12 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     "redshift_auto_spectrum_id" integer,
     "is_public" boolean NOT NULL DEFAULT false,
     CONSTRAINT "dr_objects_pkey" PRIMARY KEY ("tag", "id"),
-    CONSTRAINT "dr_objects_tag_object_id_key" UNIQUE ("tag", "object_id")
+    CONSTRAINT "dr_objects_tag_object_id_key" UNIQUE ("tag", "object_name")
 );
 
 ALTER TABLE "public"."dr_objects" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. id is the live objects.id at the time, object_id the public name.';
+COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. id is the live objects.id at the time, object_name the public name.';
 
 
 -- dr_manifest: every storage object the DR references (finals + sidecars per
@@ -2034,7 +1974,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_manifest" (
     "program_slug" "text",
     "field" "text",
     "product_type" "text" NOT NULL,
-    "spectrum_id" "text",
+    "spectrum_name" "text",
     "backend" "text" NOT NULL,
     "bucket" "text" NOT NULL,
     "content_hash" "text" NOT NULL,
@@ -2063,14 +2003,13 @@ COMMENT ON TABLE "public"."dr_manifest" IS 'Storage objects referenced by a data
 CREATE TABLE IF NOT EXISTS "public"."dr_line_fits" (
     "tag" "text" NOT NULL,
     "spectrum_id" integer NOT NULL,
-    "target_id" "text" NOT NULL,
     "grating" "text" NOT NULL,
     "program_slug" "text" NOT NULL,
     "observation" "text" NOT NULL,
     "z_used" double precision NOT NULL,
     "z_source" "text" NOT NULL,
     "z_quality" integer NOT NULL,
-    "object_id" "text",
+    "fit_object_name" "text",
     "object_version" integer,
     "z_fit" double precision,
     "z_fit_err" double precision,
@@ -2312,7 +2251,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
     "id" integer NOT NULL,
     "field" "text" NOT NULL,
     "observation" "text" NOT NULL,
-    "object_id" "text" NOT NULL,
+    "target_name" "text" NOT NULL,
     "source_id" integer NOT NULL,
     "center_ra" double precision NOT NULL,
     "center_dec" double precision NOT NULL,
@@ -2330,7 +2269,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
 
 ALTER TABLE "public"."dr_shutters" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_shutters" IS 'Frozen copy of shutters (every live column, verbatim) for the targets of a data release''s frozen spectra. object_id is the target''s id (targets.target_id), as on the live table.';
+COMMENT ON TABLE "public"."dr_shutters" IS 'Frozen copy of shutters (every live column, verbatim) for the targets of a data release''s frozen spectra. target_name is the target''s name (targets.target_name), as on the live table.';
 
 -- dr_index_schemas: the index schemas built for releases (functions.sql,
 -- "The database index of a release"). One row per release and kind: the
@@ -2653,7 +2592,7 @@ CREATE TABLE IF NOT EXISTS "public"."shutters" (
     "id" integer NOT NULL,
     "field" "text" NOT NULL,
     "observation" "text" NOT NULL,
-    "object_id" "text" NOT NULL,
+    "target_name" "text" NOT NULL,
     "source_id" integer NOT NULL,
     "center_ra" double precision NOT NULL,
     "center_dec" double precision NOT NULL,
@@ -2666,7 +2605,7 @@ CREATE TABLE IF NOT EXISTS "public"."shutters" (
     "aperture_height_arcsec" double precision DEFAULT 0.46 NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"(),
     -- Perf T2-A (#504): the B1 (#217) publication gate, denormalized from the
-    -- shutter's target (shutters.object_id is the target_id namespace) so the
+    -- shutter's target (shutters.target_name is the target's name) so the
     -- read policy is row-local instead of probing objects once per shutter
     -- (a 5 000-row map page cost ~30 k buffers for non-admins). Owned by the
     -- sync_shutter_publication trigger on insert and cascaded from
@@ -2693,39 +2632,6 @@ ALTER SEQUENCE "public"."shutters_id_seq" OWNER TO "postgres";
 
 
 ALTER SEQUENCE "public"."shutters_id_seq" OWNED BY "public"."shutters"."id";
-
-
-
-CREATE TABLE IF NOT EXISTS "public"."slit_regions" (
-    "id" integer NOT NULL,
-    "field" "text" NOT NULL,
-    "observation" "text" NOT NULL,
-    "object_id" "text" NOT NULL,
-    "grating" "text",
-    "center_ra" double precision NOT NULL,
-    "center_dec" double precision NOT NULL,
-    "position_angle" double precision NOT NULL,
-    "shutter_idx" smallint NOT NULL,
-    "created_at" timestamp with time zone DEFAULT "now"()
-);
-
-
-ALTER TABLE "public"."slit_regions" OWNER TO "postgres";
-
-
-CREATE SEQUENCE IF NOT EXISTS "public"."slit_regions_id_seq"
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
-ALTER SEQUENCE "public"."slit_regions_id_seq" OWNER TO "postgres";
-
-
-ALTER SEQUENCE "public"."slit_regions_id_seq" OWNED BY "public"."slit_regions"."id";
 
 
 
@@ -3014,10 +2920,6 @@ ALTER TABLE ONLY "public"."shutters" ALTER COLUMN "id" SET DEFAULT "nextval"('"p
 
 
 
-ALTER TABLE ONLY "public"."slit_regions" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."slit_regions_id_seq"'::"regclass");
-
-
-
 ALTER TABLE ONLY "public"."spectra" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."spectra_id_seq"'::"regclass");
 
 
@@ -3239,11 +3141,6 @@ ALTER TABLE ONLY "public"."shutters"
 
 
 
-ALTER TABLE ONLY "public"."slit_regions"
-    ADD CONSTRAINT "slit_regions_pkey" PRIMARY KEY ("id");
-
-
-
 ALTER TABLE ONLY "public"."deployments"
     ADD CONSTRAINT "deployments_pkey" PRIMARY KEY ("id");
 
@@ -3284,7 +3181,7 @@ ALTER TABLE ONLY "public"."targets"
 
 
 ALTER TABLE ONLY "public"."targets"
-    ADD CONSTRAINT "targets_target_id_key" UNIQUE ("target_id");
+    ADD CONSTRAINT "targets_target_id_key" UNIQUE ("target_name");
 
 
 
@@ -3294,7 +3191,7 @@ ALTER TABLE ONLY "public"."objects"
 
 
 ALTER TABLE ONLY "public"."objects"
-    ADD CONSTRAINT "objects_object_id_key" UNIQUE ("object_id");
+    ADD CONSTRAINT "objects_object_id_key" UNIQUE ("object_name");
 
 
 
@@ -3429,8 +3326,8 @@ ALTER TABLE ONLY "public"."deployments"
 
 
 -- observation and deployment_id reference PK columns, so they are real FKs.
--- spectrum_id / field / exposure_ref are typed, indexed scope columns (not FKs):
--- spectra.spectrum_id is GENERATED from fits_path and not uniquely constrained,
+-- spectrum_name / field / exposure_ref are typed, indexed scope columns (not FKs):
+-- spectra.spectrum_name is GENERATED from fits_path and not uniquely constrained,
 -- so an FK would over-constrain and force tight insert ordering — an index gives
 -- the joinability without those hazards.
 ALTER TABLE ONLY "public"."storage_objects"
@@ -3456,11 +3353,6 @@ ALTER TABLE ONLY "public"."pointings"
 
 ALTER TABLE ONLY "public"."shutters"
     ADD CONSTRAINT "fk_shutters_observation" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name");
-
-
-
-ALTER TABLE ONLY "public"."slit_regions"
-    ADD CONSTRAINT "fk_slit_regions_observation" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name");
 
 
 
@@ -3606,12 +3498,7 @@ ALTER TABLE ONLY "public"."refresh_tokens"
 
 
 ALTER TABLE ONLY "public"."spectra"
-    ADD CONSTRAINT "spectra_target_id_fkey" FOREIGN KEY ("target_id") REFERENCES "public"."targets"("target_id");
-
-
-
-ALTER TABLE ONLY "public"."targets"
-    ADD CONSTRAINT "targets_last_inspected_by_fkey" FOREIGN KEY ("last_inspected_by") REFERENCES "auth"."users"("id");
+    ADD CONSTRAINT "spectra_target_id_fkey" FOREIGN KEY ("target_name") REFERENCES "public"."targets"("target_name");
 
 
 
@@ -4054,11 +3941,6 @@ GRANT ALL ON TABLE "public"."shutters" TO "service_role";
 
 
 
-REVOKE ALL ON TABLE "public"."slit_regions" FROM "anon";
-GRANT ALL ON TABLE "public"."slit_regions" TO "authenticated";
-GRANT ALL ON TABLE "public"."slit_regions" TO "service_role";
-
-
 
 REVOKE ALL ON TABLE "public"."user_profiles" FROM "anon";
 GRANT ALL ON TABLE "public"."user_profiles" TO "authenticated";
@@ -4148,11 +4030,6 @@ GRANT ALL ON SEQUENCE "public"."shutters_id_seq" TO "service_role";
 
 
 
-REVOKE ALL ON SEQUENCE "public"."slit_regions_id_seq" FROM "anon";
-GRANT ALL ON SEQUENCE "public"."slit_regions_id_seq" TO "authenticated";
-GRANT ALL ON SEQUENCE "public"."slit_regions_id_seq" TO "service_role";
-
-
 
 REVOKE ALL ON SEQUENCE "public"."spectra_id_seq" FROM "anon";
 GRANT ALL ON SEQUENCE "public"."spectra_id_seq" TO "authenticated";
@@ -4217,7 +4094,7 @@ GRANT SELECT ON TABLE "public"."mosaics" TO "campfire_reader";
 -- max_snr, max_exposure_time, search_text, redshift_auto_spectrum_id;
 -- evidence_programs on the twin). reader.objects / reader.dr_objects carry
 -- them scoped; the policies of the child tables need only the id columns here.
-GRANT SELECT ("id", "object_id", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "staleness_reason", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."objects" TO "campfire_reader";
+GRANT SELECT ("id", "object_name", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."objects" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."targets" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."spectra" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."line_fits" TO "campfire_reader";

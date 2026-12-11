@@ -19,16 +19,13 @@ CREATE INDEX IF NOT EXISTS idx_targets_field_observation
     ON public.targets USING btree (field, observation);
 
 CREATE INDEX IF NOT EXISTS idx_targets_target_id_trgm
-    ON public.targets USING gin (target_id public.gin_trgm_ops);
-COMMENT ON INDEX "public"."idx_targets_target_id_trgm" IS 'Trigram index for fuzzy text search on object_id. Supports ILIKE with leading/trailing wildcards.
-Example: WHERE object_id ILIKE ''%cosmos%'' will use this index.
+    ON public.targets USING gin (target_name public.gin_trgm_ops);
+COMMENT ON INDEX "public"."idx_targets_target_id_trgm" IS 'Trigram index for fuzzy text search on target_name. Supports ILIKE with leading/trailing wildcards.
+Example: WHERE target_name ILIKE ''%cosmos%'' will use this index.
 Alternative: For prefix-only search, use text_pattern_ops index instead.';
 
 CREATE INDEX IF NOT EXISTS idx_targets_program_slug_field
     ON public.targets USING btree (program_slug, field);
-
-CREATE INDEX IF NOT EXISTS idx_targets_program_slug_quality
-    ON public.targets USING btree (program_slug, redshift_quality);
 
 CREATE INDEX IF NOT EXISTS idx_targets_observation
     ON public.targets USING btree (observation);
@@ -54,9 +51,9 @@ CREATE INDEX IF NOT EXISTS idx_objects_coords
 CREATE INDEX IF NOT EXISTS idx_objects_field
     ON public.objects USING btree (field);
 
--- Keyset walk of a field's objects by object_id (get_field_object_markers, #502).
+-- Keyset walk of a field's objects by object_name (get_field_object_markers, #502).
 CREATE INDEX IF NOT EXISTS idx_objects_field_object_id
-    ON public.objects USING btree (field, object_id);
+    ON public.objects USING btree (field, object_name);
 
 CREATE INDEX IF NOT EXISTS idx_objects_programs
     ON public.objects USING gin (programs);
@@ -68,8 +65,8 @@ CREATE INDEX IF NOT EXISTS idx_objects_gratings
 CREATE INDEX IF NOT EXISTS idx_objects_observations
     ON public.objects USING gin (observations);
 
--- Unified p_search blob (object_id + member target_ids + programs + observations).
--- Replaces the cross-table object_id-ILIKE-OR-EXISTS(targets) predicate, which the
+-- Unified p_search blob (object_name + member target_names + programs + observations).
+-- Replaces the cross-table object_name-ILIKE-OR-EXISTS(targets) predicate, which the
 -- planner could not index and which full-scanned the catalog under ORDER BY + LIMIT.
 CREATE INDEX IF NOT EXISTS idx_objects_search_text_trgm
     ON public.objects USING gin (search_text public.gin_trgm_ops);
@@ -191,16 +188,16 @@ CREATE INDEX IF NOT EXISTS idx_list_audit_user_id
 -- A spectrum is one disperser setup of one target: G140M/F070LP and
 -- G140M/F100LP are two rows (#683). Deploy upserts on this key.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_spectra_target_grating_filter
-    ON public.spectra USING btree (target_id, grating, filter);
+    ON public.spectra USING btree (target_name, grating, filter);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_spectra_fits_path
     ON public.spectra USING btree (fits_path);
 
--- Generated spectrum_id (filename basename) — unique because fits_path is unique
+-- Generated spectrum_name (filename basename) — unique because fits_path is unique
 -- and the regex is deterministic. Btree supports both equality lookups (search)
 -- and ORDER BY (sort) for the spectra table view.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_spectra_spectrum_id
-    ON public.spectra USING btree (spectrum_id);
+    ON public.spectra USING btree (spectrum_name);
 
 -- Index-only publish-scope probe for get_storage_objects_for_sync: its per-row
 -- "spectrum is published and in the caller's programs" check and the page's
@@ -223,18 +220,18 @@ CREATE INDEX IF NOT EXISTS idx_storage_objects_archive_hash
     ON public.storage_objects USING btree (content_hash)
     WHERE root = 'archive';
 CREATE INDEX IF NOT EXISTS idx_storage_objects_archive_spectrum
-    ON public.storage_objects USING btree (spectrum_id, product_type)
+    ON public.storage_objects USING btree (spectrum_name, product_type)
     WHERE root = 'archive';
 CREATE INDEX IF NOT EXISTS idx_storage_objects_archive_program
     ON public.storage_objects USING btree (program_slug)
     WHERE root = 'archive';
 
 CREATE INDEX IF NOT EXISTS idx_spectra_spectrum_id_scope
-    ON public.spectra USING btree (spectrum_id)
+    ON public.spectra USING btree (spectrum_name)
     INCLUDE (deploy_status, program_slug, updated_at);
 
--- Unified p_search blob (target_id + spectrum_id). Replaces the cross-table
--- target_id-ILIKE-OR-spectrum_id-ILIKE predicate with a single indexable column.
+-- Unified p_search blob (target_name + spectrum_name). Replaces the cross-table
+-- target_name-ILIKE-OR-spectrum_name-ILIKE predicate with a single indexable column.
 CREATE INDEX IF NOT EXISTS idx_spectra_search_text_trgm
     ON public.spectra USING gin (search_text public.gin_trgm_ops);
 
@@ -333,7 +330,7 @@ CREATE INDEX IF NOT EXISTS idx_shutters_field
     ON public.shutters USING btree (field);
 
 CREATE INDEX IF NOT EXISTS idx_shutters_object_id
-    ON public.shutters USING btree (object_id);
+    ON public.shutters USING btree (target_name);
 
 -- FK + per-observation deletes/lookups (advisor: unindexed foreign key).
 CREATE INDEX IF NOT EXISTS idx_shutters_observation
@@ -341,7 +338,7 @@ CREATE INDEX IF NOT EXISTS idx_shutters_observation
 
 -- Map / thumbnail shutter lookups are by field then object (perf T1-5, #502).
 CREATE INDEX IF NOT EXISTS idx_shutters_field_object_id
-    ON public.shutters USING btree (field, object_id);
+    ON public.shutters USING btree (field, target_name);
 
 CREATE INDEX IF NOT EXISTS idx_shutters_ra_dec
     ON public.shutters USING btree (center_ra, center_dec);
@@ -351,16 +348,6 @@ CREATE INDEX IF NOT EXISTS idx_shutters_field_id
     ON public.shutters USING btree (field, id);
 
 
--- =============================================================================
--- slit_regions
--- =============================================================================
-
-CREATE INDEX IF NOT EXISTS idx_slit_regions_field
-    ON public.slit_regions USING btree (field);
-
--- FK + per-observation deletes/lookups (advisor: unindexed foreign key).
-CREATE INDEX IF NOT EXISTS idx_slit_regions_observation
-    ON public.slit_regions USING btree (observation);
 
 
 -- =============================================================================
@@ -474,9 +461,6 @@ CREATE INDEX IF NOT EXISTS idx_line_fits_observation
 CREATE INDEX IF NOT EXISTS idx_line_fits_program_slug
     ON public.line_fits USING btree (program_slug);
 
-CREATE INDEX IF NOT EXISTS idx_line_fits_target_id
-    ON public.line_fits USING btree (target_id);
-
 -- Incremental sync (get_line_fits_for_sync p_updated_since).
 CREATE INDEX IF NOT EXISTS idx_line_fits_updated_at
     ON public.line_fits USING btree (updated_at);
@@ -535,7 +519,7 @@ CREATE INDEX IF NOT EXISTS idx_storage_objects_backend_status
 CREATE INDEX IF NOT EXISTS idx_storage_objects_deployment_id
     ON public.storage_objects USING btree (deployment_id);
 
--- Reconcile looks objects up by key; scope joins by observation / spectrum_id.
+-- Reconcile looks objects up by key; scope joins by observation / spectrum_name.
 CREATE INDEX IF NOT EXISTS idx_storage_objects_storage_key
     ON public.storage_objects USING btree (storage_key);
 
@@ -543,7 +527,7 @@ CREATE INDEX IF NOT EXISTS idx_storage_objects_observation
     ON public.storage_objects USING btree (observation);
 
 CREATE INDEX IF NOT EXISTS idx_storage_objects_spectrum_id
-    ON public.storage_objects USING btree (spectrum_id);
+    ON public.storage_objects USING btree (spectrum_name);
 
 -- The admin registry browser's default sort is newest-first — the hot path on
 -- the registry's ever-growing table (admin audit 2026-07-03, P4).
@@ -605,7 +589,7 @@ CREATE INDEX IF NOT EXISTS idx_storage_objects_sync_finals
     ON public.storage_objects USING btree (id)
     INCLUDE (backend, bucket, storage_key, content_hash, sci_dq_hash, size_bytes,
              content_type, product_type, instrument, status, observation, field,
-             "filter", spectrum_id, exposure_ref, deployment_id, cfpipe_version,
+             "filter", spectrum_name, exposure_ref, deployment_id, cfpipe_version,
              created_at, updated_at)
     WHERE status = 'active'
       AND product_type IN ('nirspec_spec', 'nircam_mosaic');
@@ -775,12 +759,12 @@ CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_program
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_observation
     ON public.dr_spectra USING btree (tag, observation);
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_target
-    ON public.dr_spectra USING btree (tag, target_id, grating, filter);
+    ON public.dr_spectra USING btree (tag, target_name, grating, filter);
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_search_text_trgm
     ON public.dr_spectra USING gin (search_text public.gin_trgm_ops);
 -- "which DRs is this spectrum in" (provenance line, identify).
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_spectrum
-    ON public.dr_spectra USING btree (spectrum_id);
+    ON public.dr_spectra USING btree (spectrum_name);
 -- dr_shutters: the snapshot build and the bundle read them by release;
 -- the bundle by the release's observations
 CREATE INDEX IF NOT EXISTS idx_dr_shutters_tag_observation
@@ -835,10 +819,8 @@ CREATE INDEX IF NOT EXISTS idx_dr_manifest_storage_key_hash
 CREATE INDEX IF NOT EXISTS idx_dr_manifest_science_hash
     ON public.dr_manifest USING btree (science_hash) WHERE (science_hash IS NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_dr_manifest_spectrum
-    ON public.dr_manifest USING btree (spectrum_id) WHERE (spectrum_id IS NOT NULL);
+    ON public.dr_manifest USING btree (spectrum_name) WHERE (spectrum_name IS NOT NULL);
 -- dr_line_fits / dr_lines
-CREATE INDEX IF NOT EXISTS idx_dr_line_fits_tag_target
-    ON public.dr_line_fits USING btree (tag, target_id);
 CREATE INDEX IF NOT EXISTS idx_dr_lines_tag_line_snr
     ON public.dr_lines USING btree (tag, line, snr DESC);
 -- dr_catalog_matches / dr_photometry
@@ -880,4 +862,4 @@ CREATE INDEX IF NOT EXISTS idx_dr_spectra_tag_dq_flags
 CREATE INDEX IF NOT EXISTS idx_dr_spectra_observation
     ON public.dr_spectra USING btree (observation);
 CREATE INDEX IF NOT EXISTS idx_dr_targets_target_id_trgm
-    ON public.dr_targets USING gin (target_id public.gin_trgm_ops);
+    ON public.dr_targets USING gin (target_name public.gin_trgm_ops);
