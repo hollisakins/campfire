@@ -317,7 +317,7 @@ ALTER TABLE "public"."fitsgl_datasets" OWNER TO "postgres";
 
 
 CREATE TABLE IF NOT EXISTS "public"."spectra" (
-    "id" integer NOT NULL,
+    "spectrum_id" integer NOT NULL,
     "grating" "text" NOT NULL,
     "fits_path" "text" NOT NULL,
     "signal_to_noise" double precision,
@@ -449,7 +449,7 @@ COMMENT ON COLUMN "public"."spectra"."dq_flags" IS 'Phase A: per-spectrum DQ bit
 
 
 CREATE TABLE IF NOT EXISTS "public"."targets" (
-    "id" integer NOT NULL,
+    "target_id" integer NOT NULL,
     "target_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
@@ -477,7 +477,7 @@ ALTER TABLE "public"."targets" OWNER TO "postgres";
 
 
 CREATE TABLE IF NOT EXISTS "public"."objects" (
-    "id" integer NOT NULL,
+    "object_id" integer NOT NULL,
     "object_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
@@ -497,7 +497,7 @@ CREATE TABLE IF NOT EXISTS "public"."objects" (
     "updated_at" timestamp with time zone DEFAULT "now"(),
     -- Inspection state
     "redshift_auto" double precision,
-    -- spectra.id of the member spectrum redshift_auto was taken from. Not a
+    -- spectra.spectrum_id of the member spectrum redshift_auto was taken from. Not a
     -- foreign key: every path that deletes a spectrum ends in the reconcile
     -- that recomputes it, and the seed inserts objects before spectra.
     "redshift_auto_spectrum_id" integer,
@@ -550,7 +550,7 @@ COMMENT ON TABLE "public"."objects" IS 'Unique sky positions cross-matched acros
 COMMENT ON COLUMN "public"."objects"."redshift_auto" IS 'Phase A: per-object auto-fit redshift, computed post-reconciliation by compute_object_redshift_auto() from the best member spectrum under a grating-priority hierarchy (PRISM > G395M > G395H > G235M > G235H > G140M > G140H, tiebreak on exposure_time); when a grating auto-fit agrees with the PRISM anchor within |dz|/(1+z) < 0.01, the best such grating redshift is adopted for its higher precision. Empty until Phase D migration.';
 
 
-COMMENT ON COLUMN "public"."objects"."redshift_auto_spectrum_id" IS 'spectra.id of the member spectrum redshift_auto was taken from, set with it by compute_object_redshift_auto(). NULL when redshift_auto is NULL.';
+COMMENT ON COLUMN "public"."objects"."redshift_auto_spectrum_id" IS 'spectra.spectrum_id of the member spectrum redshift_auto was taken from, set with it by compute_object_redshift_auto(). NULL when redshift_auto is NULL.';
 
 
 COMMENT ON COLUMN "public"."objects"."redshift_inspected" IS 'Phase A: user-set redshift override at the object level. Empty until Phase D migration. After the pin-on-signoff migration, also populated automatically (= redshift_auto, with inspected_used_auto = true) when an inspector commits a quality flag without typing a numeric override — this stabilizes the displayed redshift across reprocessing.';
@@ -579,7 +579,7 @@ COMMENT ON COLUMN "public"."objects"."is_active" IS 'Phase A: false = soft-delet
 
 
 CREATE TABLE IF NOT EXISTS "public"."catalog_matches" (
-    "id" integer NOT NULL,
+    "match_id" integer NOT NULL,
     "object_id" integer,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
@@ -741,7 +741,7 @@ COMMENT ON TABLE "public"."object_list_shares" IS 'Per-user sharing grants on ob
 
 
 CREATE TABLE IF NOT EXISTS "public"."observations" (
-    "name" "text" NOT NULL,
+    "observation" "text" NOT NULL,
     "program_slug" "text" NOT NULL,
     "jwst_program_id" integer NOT NULL,
     "field" "text" NOT NULL,
@@ -915,7 +915,7 @@ ALTER TABLE ONLY "public"."deployments" ALTER COLUMN "id" SET DEFAULT "nextval"(
 
 
 CREATE TABLE IF NOT EXISTS "public"."programs" (
-    "slug" "text" NOT NULL,
+    "program_slug" "text" NOT NULL,
     "program_name" "text" NOT NULL,
     "pi_name" "text",
     "description" "text",
@@ -947,7 +947,7 @@ ALTER TABLE "public"."programs" OWNER TO "postgres";
 -- config columns so it never clobbers them. Read by get_nircam_fields /
 -- get_nircam_field_summary / getNircamExpmaps.
 CREATE TABLE IF NOT EXISTS "public"."fields" (
-    "name" "text" NOT NULL,
+    "field" "text" NOT NULL,
     "display_name" "text",
     "filters" "text"[] NOT NULL DEFAULT '{}',
     "tiles" "text"[] NOT NULL DEFAULT '{}',
@@ -986,7 +986,7 @@ CREATE TABLE IF NOT EXISTS "public"."fields" (
     -- rows; field_coverage() returns one map for every instrument, which is
     -- what the readers use.
     "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
-    CONSTRAINT "fields_pkey" PRIMARY KEY ("name")
+    CONSTRAINT "fields_pkey" PRIMARY KEY ("field")
 );
 
 
@@ -1005,7 +1005,7 @@ ALTER TABLE "public"."fields" OWNER TO "postgres";
 -- (never NULL) so the unique constraint still dedups full-field mosaics —
 -- Postgres treats NULLs as distinct, which would defeat the upsert.
 CREATE TABLE IF NOT EXISTS "public"."mosaics" (
-    "id" integer NOT NULL,
+    "mosaic_id" integer NOT NULL,
     "field" "text" NOT NULL,
     "tile" "text" NOT NULL,
     "filter" "text" NOT NULL,
@@ -1049,7 +1049,7 @@ CREATE SEQUENCE IF NOT EXISTS "public"."mosaics_id_seq"
 ALTER SEQUENCE "public"."mosaics_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."mosaics_id_seq" OWNED BY "public"."mosaics"."id";
+ALTER SEQUENCE "public"."mosaics_id_seq" OWNED BY "public"."mosaics"."mosaic_id";
 
 
 -- Per-exposure review rows of every imaging instrument (the review queue,
@@ -1169,7 +1169,7 @@ ALTER SEQUENCE "public"."nirspec_rate_exposures_id_seq" OWNED BY "public"."nirsp
 -- REVIVED + REVISED from the epic-#210-B2 dead scaffold: the old spectrum_id NOT
 -- NULL FK to spectra was unsatisfiable for an intermediates-only deploy (which runs
 -- BEFORE stage-3 combine makes any spectrum row), so it is dropped and the table is
--- re-keyed to observations.name (no FK). Deploy-populated (split-ownership upsert,
+-- re-keyed to observations.observation (no FK). Deploy-populated (split-ownership upsert,
 -- campfire.deploy.spectrum_grid) — exp_group comes from the pipeline's CFEXPGRP
 -- header stamp. Admin-only: reduction intermediates, never user-facing science. The
 -- physical object (key/hash/size/backend) lives in storage_objects (product_type
@@ -1214,7 +1214,7 @@ ALTER SEQUENCE "public"."spectrum_exposures_id_seq" OWNER TO "postgres";
 ALTER SEQUENCE "public"."spectrum_exposures_id_seq" OWNED BY "public"."spectrum_exposures"."id";
 
 
-COMMENT ON TABLE "public"."spectrum_exposures" IS 'NIRSpec nods-renderer grid (review loop P4). One row per canonical per-source spectrum-exposure (observation, exposure_root, nod, detector, source_id); deploy-populated, admin-only. exp_group is the pipeline CFEXPGRP grouping. Revived+revised from the epic-#210-B2 scaffold (dropped the spectra FK; re-keyed to observations.name).';
+COMMENT ON TABLE "public"."spectrum_exposures" IS 'NIRSpec nods-renderer grid (review loop P4). One row per canonical per-source spectrum-exposure (observation, exposure_root, nod, detector, source_id); deploy-populated, admin-only. exp_group is the pipeline CFEXPGRP grouping. Revived+revised from the epic-#210-B2 scaffold (dropped the spectra FK; re-keyed to observations.observation).';
 
 COMMENT ON COLUMN "public"."spectrum_exposures"."exposure_root" IS 'Pipeline 2-token root (e.g. jw07076020001_04101), with the exposure token broken out as `nod`. NB: DIFFERENT semantics from nirspec_rate_exposures.exposure_root (3 tokens, detector-stripped) — deliberate, matching observation.group_files and the nods grid key.';
 
@@ -1688,7 +1688,7 @@ ALTER TABLE "public"."sync_snapshots" OWNER TO "postgres";
 CREATE TABLE IF NOT EXISTS "public"."sync_deletions" (
     "id" bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     "stream" "text" NOT NULL,
-    -- objects.id / spectra.id / storage_objects.id / catalog_matches.id /
+    -- objects.object_id / spectra.spectrum_id / storage_objects.id / catalog_matches.match_id /
     -- line_fits.spectrum_id -- the keys the client mirror uses.
     "row_id" bigint NOT NULL,
     -- The deleting transaction's now(): later than any snapshot watermark
@@ -1843,7 +1843,7 @@ COMMENT ON TABLE "public"."dr_releases" IS 'Data releases (P4a): one row per tag
 -- dr_spectra: spectra.* of the published members at the freeze.
 CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "tag" "text" NOT NULL,
-    "id" integer NOT NULL,
+    "spectrum_id" integer NOT NULL,
     "grating" "text" NOT NULL,
     "fits_path" "text" NOT NULL,
     "signal_to_noise" double precision,
@@ -1873,7 +1873,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_spectra" (
     "search_text" "text",
     "is_public" boolean NOT NULL DEFAULT false,
     "filter" "text" NOT NULL,
-    CONSTRAINT "dr_spectra_pkey" PRIMARY KEY ("tag", "id"),
+    CONSTRAINT "dr_spectra_pkey" PRIMARY KEY ("tag", "spectrum_id"),
     CONSTRAINT "dr_spectra_tag_spectrum_id_key" UNIQUE ("tag", "spectrum_name")
 );
 
@@ -1881,12 +1881,12 @@ ALTER TABLE "public"."dr_spectra" OWNER TO "postgres";
 -- same read pattern as the live table: the two SVG thumbnails go out of line
 ALTER TABLE "public"."dr_spectra" SET (toast_tuple_target = 1024);
 
-COMMENT ON TABLE "public"."dr_spectra" IS 'Frozen copy of spectra (every live column, verbatim) for the published members of a data release at the freeze. id is the live spectra.id at the time. Joins to dr_targets on (tag, target_name), like the live tables.';
+COMMENT ON TABLE "public"."dr_spectra" IS 'Frozen copy of spectra (every live column, verbatim) for the published members of a data release at the freeze. spectrum_id is the live spectra.spectrum_id at the time. Joins to dr_targets on (tag, target_name), like the live tables.';
 
 -- dr_targets: targets.* of the targets with at least one frozen spectrum.
 CREATE TABLE IF NOT EXISTS "public"."dr_targets" (
     "tag" "text" NOT NULL,
-    "id" integer NOT NULL,
+    "target_id" integer NOT NULL,
     "target_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
@@ -1900,19 +1900,19 @@ CREATE TABLE IF NOT EXISTS "public"."dr_targets" (
     "object_id" integer,
     "has_published_spectrum" boolean NOT NULL,
     "is_public" boolean NOT NULL DEFAULT false,
-    CONSTRAINT "dr_targets_pkey" PRIMARY KEY ("tag", "id"),
+    CONSTRAINT "dr_targets_pkey" PRIMARY KEY ("tag", "target_id"),
     CONSTRAINT "dr_targets_tag_target_id_key" UNIQUE ("tag", "target_name")
 );
 
 ALTER TABLE "public"."dr_targets" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_targets" IS 'Frozen copy of targets (every live column, verbatim) for the targets of a data release''s frozen spectra. object_id is the live objects.id at the time (NULL or an unfrozen inactive object is possible, as live).';
+COMMENT ON TABLE "public"."dr_targets" IS 'Frozen copy of targets (every live column, verbatim) for the targets of a data release''s frozen spectra. object_id is the live objects.object_id at the time (NULL or an unfrozen inactive object is possible, as live).';
 
 -- dr_objects: objects.* of the active objects with at least one frozen
 -- spectrum, plus the frozen-only extras the exports need.
 CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     "tag" "text" NOT NULL,
-    "id" integer NOT NULL,
+    "object_id" integer NOT NULL,
     "object_name" "text" NOT NULL,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
@@ -1954,13 +1954,13 @@ CREATE TABLE IF NOT EXISTS "public"."dr_objects" (
     -- the freeze, before the live table stored it)
     "redshift_auto_spectrum_id" integer,
     "is_public" boolean NOT NULL DEFAULT false,
-    CONSTRAINT "dr_objects_pkey" PRIMARY KEY ("tag", "id"),
+    CONSTRAINT "dr_objects_pkey" PRIMARY KEY ("tag", "object_id"),
     CONSTRAINT "dr_objects_tag_object_id_key" UNIQUE ("tag", "object_name")
 );
 
 ALTER TABLE "public"."dr_objects" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. id is the live objects.id at the time, object_name the public name.';
+COMMENT ON TABLE "public"."dr_objects" IS 'Frozen copy of objects (every live column, verbatim) for the active objects of a data release with a published member at the freeze, plus evidence_programs. object_id is the live objects.object_id at the time, object_name the public name.';
 
 
 -- dr_manifest: every storage object the DR references (finals + sidecars per
@@ -2039,7 +2039,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_line_fits" (
 
 ALTER TABLE "public"."dr_line_fits" OWNER TO "postgres";
 
-COMMENT ON TABLE "public"."dr_line_fits" IS 'Frozen copy of line_fits (every live column, verbatim) for the fits of a data release''s frozen spectra, with stale_redshift / stale_spectrum computed inside the freeze snapshot. spectrum_id = the live spectra.id at the freeze.';
+COMMENT ON TABLE "public"."dr_line_fits" IS 'Frozen copy of line_fits (every live column, verbatim) for the fits of a data release''s frozen spectra, with stale_redshift / stale_spectrum computed inside the freeze snapshot. spectrum_id = the live spectra.spectrum_id at the freeze.';
 
 -- dr_lines: lines.* of the frozen fits (the line filter's table).
 CREATE TABLE IF NOT EXISTS "public"."dr_lines" (
@@ -2082,7 +2082,7 @@ COMMENT ON TABLE "public"."dr_lines" IS 'Frozen copy of lines (the unnested line
 -- photometry/<field>/<catalog> components.
 CREATE TABLE IF NOT EXISTS "public"."dr_catalog_matches" (
     "tag" "text" NOT NULL,
-    "id" integer NOT NULL,
+    "match_id" integer NOT NULL,
     "object_id" integer,
     "field" "text" NOT NULL,
     "ra" double precision NOT NULL,
@@ -2096,7 +2096,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_catalog_matches" (
     "has_pz" boolean NOT NULL,
     "created_at" timestamp with time zone,
     "updated_at" timestamp with time zone,
-    CONSTRAINT "dr_catalog_matches_pkey" PRIMARY KEY ("tag", "id")
+    CONSTRAINT "dr_catalog_matches_pkey" PRIMARY KEY ("tag", "match_id")
 );
 
 ALTER TABLE "public"."dr_catalog_matches" OWNER TO "postgres";
@@ -2130,7 +2130,7 @@ COMMENT ON TABLE "public"."dr_photometry" IS 'Frozen copy of photometry (the unn
 -- existed are NIRCam's, which is the column default.
 CREATE TABLE IF NOT EXISTS "public"."dr_mosaics" (
     "tag" "text" NOT NULL,
-    "id" integer NOT NULL,
+    "mosaic_id" integer NOT NULL,
     "field" "text" NOT NULL,
     "tile" "text" NOT NULL,
     "filter" "text" NOT NULL,
@@ -2143,7 +2143,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_mosaics" (
     "deploy_status" "text" NOT NULL,
     "deployment_id" integer,
     "instrument" "text" NOT NULL DEFAULT 'nircam'::"text",
-    CONSTRAINT "dr_mosaics_pkey" PRIMARY KEY ("tag", "id")
+    CONSTRAINT "dr_mosaics_pkey" PRIMARY KEY ("tag", "mosaic_id")
 );
 
 ALTER TABLE "public"."dr_mosaics" OWNER TO "postgres";
@@ -2154,7 +2154,7 @@ COMMENT ON TABLE "public"."dr_mosaics" IS 'Frozen copy of mosaics (every live co
 -- frozen targets belong to (what the field pages read).
 CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     "tag" "text" NOT NULL,
-    "name" "text" NOT NULL,
+    "field" "text" NOT NULL,
     "display_name" "text",
     "filters" "text"[] NOT NULL,
     "tiles" "text"[] NOT NULL,
@@ -2177,7 +2177,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_fields" (
     -- fields.instrument_coverage at the freeze; '{}' on rows frozen before the
     -- column existed (they had NIRCam alone, whose coverage is the typed columns).
     "instrument_coverage" "jsonb" NOT NULL DEFAULT '{}'::"jsonb",
-    CONSTRAINT "dr_fields_pkey" PRIMARY KEY ("tag", "name")
+    CONSTRAINT "dr_fields_pkey" PRIMARY KEY ("tag", "field")
 );
 
 ALTER TABLE "public"."dr_fields" OWNER TO "postgres";
@@ -2205,7 +2205,7 @@ ALTER TABLE "public"."dr_filter_options" OWNER TO "postgres";
 -- freeze changes neither.
 CREATE TABLE IF NOT EXISTS "public"."dr_programs" (
     "tag" "text" NOT NULL,
-    "slug" "text" NOT NULL,
+    "program_slug" "text" NOT NULL,
     "program_name" "text" NOT NULL,
     "pi_name" "text",
     "description" "text",
@@ -2216,7 +2216,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_programs" (
     "config_hash" "text",
     "config_updated_at" timestamp with time zone,
     "retired_at" timestamp with time zone,
-    CONSTRAINT "dr_programs_pkey" PRIMARY KEY ("tag", "slug")
+    CONSTRAINT "dr_programs_pkey" PRIMARY KEY ("tag", "program_slug")
 );
 
 ALTER TABLE "public"."dr_programs" OWNER TO "postgres";
@@ -2225,7 +2225,7 @@ COMMENT ON TABLE "public"."dr_programs" IS 'Frozen copy of programs (every live 
 
 CREATE TABLE IF NOT EXISTS "public"."dr_observations" (
     "tag" "text" NOT NULL,
-    "name" "text" NOT NULL,
+    "observation" "text" NOT NULL,
     "program_slug" "text" NOT NULL,
     "jwst_program_id" integer NOT NULL,
     "field" "text" NOT NULL,
@@ -2239,7 +2239,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_observations" (
     "config_hash" "text",
     "config_updated_at" timestamp with time zone,
     "retired_at" timestamp with time zone,
-    CONSTRAINT "dr_observations_pkey" PRIMARY KEY ("tag", "name")
+    CONSTRAINT "dr_observations_pkey" PRIMARY KEY ("tag", "observation")
 );
 
 ALTER TABLE "public"."dr_observations" OWNER TO "postgres";
@@ -2248,13 +2248,13 @@ COMMENT ON TABLE "public"."dr_observations" IS 'Frozen copy of observations (eve
 
 CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
     "tag" "text" NOT NULL,
-    "id" integer NOT NULL,
+    "shutter_id" integer NOT NULL,
     "field" "text" NOT NULL,
     "observation" "text" NOT NULL,
     "target_name" "text" NOT NULL,
     "source_id" integer NOT NULL,
-    "center_ra" double precision NOT NULL,
-    "center_dec" double precision NOT NULL,
+    "ra" double precision NOT NULL,
+    "dec" double precision NOT NULL,
     "position_angle" double precision NOT NULL,
     "shutter_idx" smallint NOT NULL,
     "dither_id" smallint NOT NULL,
@@ -2264,7 +2264,7 @@ CREATE TABLE IF NOT EXISTS "public"."dr_shutters" (
     "aperture_height_arcsec" double precision NOT NULL,
     "created_at" timestamp with time zone,
     "has_published_spectrum" boolean NOT NULL,
-    CONSTRAINT "dr_shutters_pkey" PRIMARY KEY ("tag", "id")
+    CONSTRAINT "dr_shutters_pkey" PRIMARY KEY ("tag", "shutter_id")
 );
 
 ALTER TABLE "public"."dr_shutters" OWNER TO "postgres";
@@ -2589,13 +2589,13 @@ ALTER TABLE "public"."refresh_tokens" OWNER TO "postgres";
 
 
 CREATE TABLE IF NOT EXISTS "public"."shutters" (
-    "id" integer NOT NULL,
+    "shutter_id" integer NOT NULL,
     "field" "text" NOT NULL,
     "observation" "text" NOT NULL,
     "target_name" "text" NOT NULL,
     "source_id" integer NOT NULL,
-    "center_ra" double precision NOT NULL,
-    "center_dec" double precision NOT NULL,
+    "ra" double precision NOT NULL,
+    "dec" double precision NOT NULL,
     "position_angle" double precision NOT NULL,
     "shutter_idx" smallint NOT NULL,
     "dither_id" smallint DEFAULT 0 NOT NULL,
@@ -2631,7 +2631,7 @@ CREATE SEQUENCE IF NOT EXISTS "public"."shutters_id_seq"
 ALTER SEQUENCE "public"."shutters_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."shutters_id_seq" OWNED BY "public"."shutters"."id";
+ALTER SEQUENCE "public"."shutters_id_seq" OWNED BY "public"."shutters"."shutter_id";
 
 
 
@@ -2647,7 +2647,7 @@ CREATE SEQUENCE IF NOT EXISTS "public"."spectra_id_seq"
 ALTER SEQUENCE "public"."spectra_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."spectra_id_seq" OWNED BY "public"."spectra"."id";
+ALTER SEQUENCE "public"."spectra_id_seq" OWNED BY "public"."spectra"."spectrum_id";
 
 
 
@@ -2663,7 +2663,7 @@ CREATE SEQUENCE IF NOT EXISTS "public"."targets_id_seq"
 ALTER SEQUENCE "public"."targets_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."targets_id_seq" OWNED BY "public"."targets"."id";
+ALTER SEQUENCE "public"."targets_id_seq" OWNED BY "public"."targets"."target_id";
 
 
 
@@ -2679,7 +2679,7 @@ CREATE SEQUENCE IF NOT EXISTS "public"."objects_id_seq"
 ALTER SEQUENCE "public"."objects_id_seq" OWNER TO "postgres";
 
 
-ALTER SEQUENCE "public"."objects_id_seq" OWNED BY "public"."objects"."id";
+ALTER SEQUENCE "public"."objects_id_seq" OWNED BY "public"."objects"."object_id";
 
 
 
@@ -2725,7 +2725,7 @@ CREATE SEQUENCE IF NOT EXISTS "public"."catalog_matches_id_seq"
 
 ALTER SEQUENCE "public"."catalog_matches_id_seq" OWNER TO "postgres";
 
-ALTER SEQUENCE "public"."catalog_matches_id_seq" OWNED BY "public"."catalog_matches"."id";
+ALTER SEQUENCE "public"."catalog_matches_id_seq" OWNED BY "public"."catalog_matches"."match_id";
 
 
 
@@ -2887,7 +2887,7 @@ ALTER TABLE ONLY "public"."map_layers" ALTER COLUMN "id" SET DEFAULT "nextval"('
 
 
 
-ALTER TABLE ONLY "public"."mosaics" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."mosaics_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."mosaics" ALTER COLUMN "mosaic_id" SET DEFAULT "nextval"('"public"."mosaics_id_seq"'::"regclass");
 
 
 
@@ -2916,19 +2916,19 @@ ALTER TABLE ONLY "public"."inspection_access_requests" ALTER COLUMN "id" SET DEF
 
 
 
-ALTER TABLE ONLY "public"."shutters" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."shutters_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."shutters" ALTER COLUMN "shutter_id" SET DEFAULT "nextval"('"public"."shutters_id_seq"'::"regclass");
 
 
 
-ALTER TABLE ONLY "public"."spectra" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."spectra_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."spectra" ALTER COLUMN "spectrum_id" SET DEFAULT "nextval"('"public"."spectra_id_seq"'::"regclass");
 
 
 
-ALTER TABLE ONLY "public"."targets" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."targets_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."targets" ALTER COLUMN "target_id" SET DEFAULT "nextval"('"public"."targets_id_seq"'::"regclass");
 
 
 
-ALTER TABLE ONLY "public"."objects" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."objects_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."objects" ALTER COLUMN "object_id" SET DEFAULT "nextval"('"public"."objects_id_seq"'::"regclass");
 
 
 
@@ -2938,7 +2938,7 @@ ALTER TABLE ONLY "public"."object_lists" ALTER COLUMN "id" SET DEFAULT "nextval"
 
 ALTER TABLE ONLY "public"."object_list_members" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."object_list_members_id_seq"'::"regclass");
 
-ALTER TABLE ONLY "public"."catalog_matches" ALTER COLUMN "id" SET DEFAULT "nextval"('"public"."catalog_matches_id_seq"'::"regclass");
+ALTER TABLE ONLY "public"."catalog_matches" ALTER COLUMN "match_id" SET DEFAULT "nextval"('"public"."catalog_matches_id_seq"'::"regclass");
 
 
 
@@ -3035,7 +3035,7 @@ ALTER TABLE ONLY "public"."fitsgl_datasets"
 
 
 ALTER TABLE ONLY "public"."mosaics"
-    ADD CONSTRAINT "mosaics_pkey" PRIMARY KEY ("id");
+    ADD CONSTRAINT "mosaics_pkey" PRIMARY KEY ("mosaic_id");
 
 
 
@@ -3092,7 +3092,7 @@ ALTER TABLE ONLY "public"."storage_objects"
 
 
 ALTER TABLE ONLY "public"."observations"
-    ADD CONSTRAINT "observations_pkey" PRIMARY KEY ("name");
+    ADD CONSTRAINT "observations_pkey" PRIMARY KEY ("observation");
 
 
 
@@ -3122,7 +3122,7 @@ ALTER TABLE ONLY "public"."inspection_access_requests"
 
 
 ALTER TABLE ONLY "public"."programs"
-    ADD CONSTRAINT "programs_pkey1" PRIMARY KEY ("slug");
+    ADD CONSTRAINT "programs_pkey1" PRIMARY KEY ("program_slug");
 
 
 
@@ -3137,7 +3137,7 @@ ALTER TABLE ONLY "public"."refresh_tokens"
 
 
 ALTER TABLE ONLY "public"."shutters"
-    ADD CONSTRAINT "shutters_pkey" PRIMARY KEY ("id");
+    ADD CONSTRAINT "shutters_pkey" PRIMARY KEY ("shutter_id");
 
 
 
@@ -3147,14 +3147,14 @@ ALTER TABLE ONLY "public"."deployments"
 
 
 ALTER TABLE ONLY "public"."spectra"
-    ADD CONSTRAINT "spectra_pkey" PRIMARY KEY ("id");
+    ADD CONSTRAINT "spectra_pkey" PRIMARY KEY ("spectrum_id");
 
 ALTER TABLE ONLY "public"."line_fits"
     ADD CONSTRAINT "line_fits_pkey" PRIMARY KEY ("spectrum_id");
 
 -- Line fits follow their spectrum: a removed / re-keyed spectrum drops its fit.
 ALTER TABLE ONLY "public"."line_fits"
-    ADD CONSTRAINT "line_fits_spectrum_id_fkey" FOREIGN KEY ("spectrum_id") REFERENCES "public"."spectra"("id") ON DELETE CASCADE;
+    ADD CONSTRAINT "line_fits_spectrum_id_fkey" FOREIGN KEY ("spectrum_id") REFERENCES "public"."spectra"("spectrum_id") ON DELETE CASCADE;
 
 ALTER TABLE ONLY "public"."lines"
     ADD CONSTRAINT "lines_pkey" PRIMARY KEY ("spectrum_id", "line");
@@ -3166,7 +3166,7 @@ ALTER TABLE ONLY "public"."lines"
 -- B2 (#218) cross-table FKs, placed after the referenced PKs (spectra_pkey above,
 -- deployments_pkey earlier) so the declarative build order resolves them.
 -- (spectrum_exposures no longer FKs to spectra — the review loop P4 revive re-keyed
--- it to observations.name so intermediates-only deploys, which precede stage-3
+-- it to observations.observation so intermediates-only deploys, which precede stage-3
 -- combine, can populate it before any spectrum row exists.)
 -- deploy_events -> deployments.id, SET NULL: audit rows outlive the deployment
 -- they reference (don't cascade-delete history), matching storage_objects.deployment_id.
@@ -3176,7 +3176,7 @@ ALTER TABLE ONLY "public"."deploy_events"
 
 
 ALTER TABLE ONLY "public"."targets"
-    ADD CONSTRAINT "targets_pkey" PRIMARY KEY ("id");
+    ADD CONSTRAINT "targets_pkey" PRIMARY KEY ("target_id");
 
 
 
@@ -3186,7 +3186,7 @@ ALTER TABLE ONLY "public"."targets"
 
 
 ALTER TABLE ONLY "public"."objects"
-    ADD CONSTRAINT "objects_pkey" PRIMARY KEY ("id");
+    ADD CONSTRAINT "objects_pkey" PRIMARY KEY ("object_id");
 
 
 
@@ -3225,7 +3225,7 @@ ALTER TABLE ONLY "public"."object_list_shares"
 
 
 ALTER TABLE ONLY "public"."catalog_matches"
-    ADD CONSTRAINT "catalog_matches_pkey" PRIMARY KEY ("id");
+    ADD CONSTRAINT "catalog_matches_pkey" PRIMARY KEY ("match_id");
 
 
 ALTER TABLE ONLY "public"."catalog_matches"
@@ -3237,7 +3237,7 @@ ALTER TABLE ONLY "public"."photometry"
 
 
 ALTER TABLE ONLY "public"."photometry"
-    ADD CONSTRAINT "photometry_match_id_fkey" FOREIGN KEY ("match_id") REFERENCES "public"."catalog_matches"("id") ON DELETE CASCADE;
+    ADD CONSTRAINT "photometry_match_id_fkey" FOREIGN KEY ("match_id") REFERENCES "public"."catalog_matches"("match_id") ON DELETE CASCADE;
 
 
 
@@ -3299,11 +3299,11 @@ ALTER TABLE ONLY "public"."code_redemptions"
 
 
 ALTER TABLE ONLY "public"."comments"
-    ADD CONSTRAINT "comments_target_id_fkey" FOREIGN KEY ("target_id") REFERENCES "public"."targets"("id") ON DELETE CASCADE;
+    ADD CONSTRAINT "comments_target_id_fkey" FOREIGN KEY ("target_id") REFERENCES "public"."targets"("target_id") ON DELETE CASCADE;
 
 
 ALTER TABLE ONLY "public"."comments"
-    ADD CONSTRAINT "comments_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "comments_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE SET NULL;
 
 
 ALTER TABLE ONLY "public"."comments"
@@ -3317,7 +3317,7 @@ ALTER TABLE ONLY "public"."device_codes"
 
 
 ALTER TABLE ONLY "public"."deployments"
-    ADD CONSTRAINT "deployments_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name");
+    ADD CONSTRAINT "deployments_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("observation");
 
 
 
@@ -3331,7 +3331,7 @@ ALTER TABLE ONLY "public"."deployments"
 -- so an FK would over-constrain and force tight insert ordering — an index gives
 -- the joinability without those hazards.
 ALTER TABLE ONLY "public"."storage_objects"
-    ADD CONSTRAINT "storage_objects_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name");
+    ADD CONSTRAINT "storage_objects_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("observation");
 
 ALTER TABLE ONLY "public"."storage_objects"
     ADD CONSTRAINT "storage_objects_deployment_id_fkey" FOREIGN KEY ("deployment_id") REFERENCES "public"."deployments"("id") ON DELETE SET NULL;
@@ -3347,32 +3347,32 @@ ALTER TABLE ONLY "public"."download_log"
 
 
 ALTER TABLE ONLY "public"."pointings"
-    ADD CONSTRAINT "pointings_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name") ON DELETE CASCADE;
+    ADD CONSTRAINT "pointings_observation_fkey" FOREIGN KEY ("observation") REFERENCES "public"."observations"("observation") ON DELETE CASCADE;
 
 
 
 ALTER TABLE ONLY "public"."shutters"
-    ADD CONSTRAINT "fk_shutters_observation" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name");
+    ADD CONSTRAINT "fk_shutters_observation" FOREIGN KEY ("observation") REFERENCES "public"."observations"("observation");
 
 
 
 ALTER TABLE ONLY "public"."targets"
-    ADD CONSTRAINT "fk_targets_observation" FOREIGN KEY ("observation") REFERENCES "public"."observations"("name");
+    ADD CONSTRAINT "fk_targets_observation" FOREIGN KEY ("observation") REFERENCES "public"."observations"("observation");
 
 
 
 ALTER TABLE ONLY "public"."targets"
-    ADD CONSTRAINT "fk_targets_program" FOREIGN KEY ("program_slug") REFERENCES "public"."programs"("slug");
+    ADD CONSTRAINT "fk_targets_program" FOREIGN KEY ("program_slug") REFERENCES "public"."programs"("program_slug");
 
 
 
 ALTER TABLE ONLY "public"."targets"
-    ADD CONSTRAINT "fk_targets_object" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id");
+    ADD CONSTRAINT "fk_targets_object" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id");
 
 
 
 ALTER TABLE ONLY "public"."user_program_access"
-    ADD CONSTRAINT "fk_upa_program" FOREIGN KEY ("program_slug") REFERENCES "public"."programs"("slug");
+    ADD CONSTRAINT "fk_upa_program" FOREIGN KEY ("program_slug") REFERENCES "public"."programs"("program_slug");
 
 
 
@@ -3387,7 +3387,7 @@ ALTER TABLE ONLY "public"."object_list_members"
 
 
 ALTER TABLE ONLY "public"."object_list_members"
-    ADD CONSTRAINT "object_list_members_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "object_list_members_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE SET NULL;
 
 
 
@@ -3396,13 +3396,13 @@ ALTER TABLE ONLY "public"."object_list_members"
 
 
 ALTER TABLE ONLY "public"."catalog_matches"
-    ADD CONSTRAINT "catalog_matches_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "catalog_matches_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE SET NULL;
 
 ALTER TABLE ONLY "public"."photometry"
-    ADD CONSTRAINT "photometry_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "photometry_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE SET NULL;
 
 ALTER TABLE ONLY "public"."lines"
-    ADD CONSTRAINT "lines_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "lines_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE SET NULL;
 
 
 
@@ -3435,17 +3435,17 @@ ALTER TABLE ONLY "public"."object_list_shares"
 -- (delete-then-reinsert of a reprocessed spectrum, object rebuild) doesn't
 -- wipe the audit trail.  Paired with the relaxed <= 1 subject-check above.
 ALTER TABLE ONLY "public"."flag_audit_log"
-    ADD CONSTRAINT "flag_audit_log_target_id_fkey" FOREIGN KEY ("target_id") REFERENCES "public"."targets"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "flag_audit_log_target_id_fkey" FOREIGN KEY ("target_id") REFERENCES "public"."targets"("target_id") ON DELETE SET NULL;
 
 
 
 ALTER TABLE ONLY "public"."flag_audit_log"
-    ADD CONSTRAINT "flag_audit_log_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "flag_audit_log_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE SET NULL;
 
 
 
 ALTER TABLE ONLY "public"."flag_audit_log"
-    ADD CONSTRAINT "flag_audit_log_spectrum_id_fkey" FOREIGN KEY ("spectrum_id") REFERENCES "public"."spectra"("id") ON DELETE SET NULL;
+    ADD CONSTRAINT "flag_audit_log_spectrum_id_fkey" FOREIGN KEY ("spectrum_id") REFERENCES "public"."spectra"("spectrum_id") ON DELETE SET NULL;
 
 
 
@@ -3455,7 +3455,7 @@ ALTER TABLE ONLY "public"."flag_audit_log"
 
 
 ALTER TABLE ONLY "public"."observations"
-    ADD CONSTRAINT "observations_program_slug_fkey" FOREIGN KEY ("program_slug") REFERENCES "public"."programs"("slug");
+    ADD CONSTRAINT "observations_program_slug_fkey" FOREIGN KEY ("program_slug") REFERENCES "public"."programs"("program_slug");
 
 
 
@@ -4094,7 +4094,7 @@ GRANT SELECT ON TABLE "public"."mosaics" TO "campfire_reader";
 -- max_snr, max_exposure_time, search_text, redshift_auto_spectrum_id;
 -- evidence_programs on the twin). reader.objects / reader.dr_objects carry
 -- them scoped; the policies of the child tables need only the id columns here.
-GRANT SELECT ("id", "object_name", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."objects" TO "campfire_reader";
+GRANT SELECT ("object_id", "object_name", "field", "ra", "dec", "created_at", "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_photometry", "updated_at", "redshift_auto", "redshift_inspected", "redshift_quality", "inspected_used_auto", "redshift", "last_inspected_at", "last_inspected_by", "last_data_change_at", "reviewed_spectrum_ids", "needs_review", "version", "is_active", "has_published_spectrum", "is_public") ON TABLE "public"."objects" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."targets" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."spectra" TO "campfire_reader";
 GRANT SELECT ON TABLE "public"."line_fits" TO "campfire_reader";

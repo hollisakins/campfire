@@ -29,12 +29,12 @@ AS $$
 BEGIN
     IF OLD.redshift_quality IS DISTINCT FROM NEW.redshift_quality THEN
         INSERT INTO flag_audit_log (object_id, user_id, field_name, old_value, new_value)
-        VALUES (NEW.id, auth.uid(), 'redshift_quality', OLD.redshift_quality, NEW.redshift_quality);
+        VALUES (NEW.object_id, auth.uid(), 'redshift_quality', OLD.redshift_quality, NEW.redshift_quality);
     END IF;
     IF OLD.redshift_inspected IS DISTINCT FROM NEW.redshift_inspected THEN
         INSERT INTO flag_audit_log (object_id, user_id, field_name, old_value, new_value)
         VALUES (
-            NEW.id, auth.uid(), 'redshift_inspected',
+            NEW.object_id, auth.uid(), 'redshift_inspected',
             (OLD.redshift_inspected * 1000000)::integer,
             (NEW.redshift_inspected * 1000000)::integer
         );
@@ -78,7 +78,7 @@ AS $$
 BEGIN
     IF OLD.dq_flags IS DISTINCT FROM NEW.dq_flags THEN
         INSERT INTO flag_audit_log (spectrum_id, user_id, field_name, old_value, new_value)
-        VALUES (NEW.id, auth.uid(), 'dq_flags', OLD.dq_flags, NEW.dq_flags);
+        VALUES (NEW.spectrum_id, auth.uid(), 'dq_flags', OLD.dq_flags, NEW.dq_flags);
     END IF;
     RETURN NEW;
 END;
@@ -275,7 +275,7 @@ BEGIN
   NEW.object_id := (SELECT t.object_id
                       FROM public.spectra s
                       JOIN public.targets t ON t.target_name = s.target_name
-                     WHERE s.id = NEW.spectrum_id
+                     WHERE s.spectrum_id = NEW.spectrum_id
                      FOR SHARE OF s, t);
   RETURN NEW;
 END;
@@ -288,7 +288,7 @@ AS $$
 BEGIN
   NEW.object_id := (SELECT m.object_id
                       FROM public.catalog_matches m
-                     WHERE m.id = NEW.match_id
+                     WHERE m.match_id = NEW.match_id
                      FOR SHARE);
   RETURN NEW;
 END;
@@ -447,7 +447,7 @@ BEGIN
     SELECT s.program_slug, s.observation
       INTO NEW.program_slug, NEW.observation
       FROM spectra s
-     WHERE s.id = NEW.spectrum_id
+     WHERE s.spectrum_id = NEW.spectrum_id
        FOR SHARE;  -- see the concurrency note above
     -- No parent spectrum: both land NULL and the NOT NULL constraints reject
     -- the row (as does the spectrum_id FK).
@@ -465,7 +465,7 @@ BEGIN
     UPDATE line_fits f
        SET program_slug = NEW.program_slug,
            observation  = NEW.observation
-     WHERE f.spectrum_id = NEW.id
+     WHERE f.spectrum_id = NEW.spectrum_id
        AND (f.program_slug IS DISTINCT FROM NEW.program_slug
             OR f.observation IS DISTINCT FROM NEW.observation);
     RETURN NULL;
@@ -511,8 +511,8 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-    DELETE FROM pointings WHERE observation = NEW.name;
-    INSERT INTO pointings SELECT * FROM pointings_from_jsonb(NEW.name, NEW.pointings);
+    DELETE FROM pointings WHERE observation = NEW.observation;
+    INSERT INTO pointings SELECT * FROM pointings_from_jsonb(NEW.observation, NEW.pointings);
     RETURN NULL;
 END;
 $$;
@@ -618,7 +618,7 @@ BEGIN
     END IF;
 
     -- Bump objects.updated_at so incremental sync picks up tag changes
-    UPDATE objects SET updated_at = NOW() WHERE id = v_object_id;
+    UPDATE objects SET updated_at = NOW() WHERE object_id = v_object_id;
 
     IF TG_OP = 'INSERT' THEN
         RETURN NEW;
@@ -664,7 +664,7 @@ BEGIN
     INSERT INTO list_audit_log (list_id, object_id, user_id, action, ra, dec)
     VALUES (NEW.list_id, NEW.object_id, v_user_id, 'add', NEW.ra, NEW.dec);
 
-    UPDATE objects SET updated_at = NOW() WHERE id = NEW.object_id;
+    UPDATE objects SET updated_at = NOW() WHERE object_id = NEW.object_id;
 
     RETURN NULL;
 END;
@@ -748,10 +748,10 @@ BEGIN
     IF NEW.last_inspected_at IS NOT NULL
        AND NEW.last_inspected_at IS DISTINCT FROM OLD.last_inspected_at THEN
         NEW.reviewed_spectrum_ids := COALESCE((
-            SELECT array_agg(s.id ORDER BY s.id)
+            SELECT array_agg(s.spectrum_id ORDER BY s.spectrum_id)
             FROM targets t
             JOIN spectra s ON s.target_name = t.target_name
-            WHERE t.object_id = NEW.id
+            WHERE t.object_id = NEW.object_id
               AND s.deploy_status = 'published'
               -- only what the signing-off user could see: the function runs
               -- as its owner, so the member read is not narrowed by RLS. A
@@ -773,7 +773,7 @@ CREATE TRIGGER stamp_reviewed_spectra_trigger
 -- touched objects to recompute_needs_review(). Postgres does not allow a
 -- column list (UPDATE OF ...) on a trigger with transition tables, so each
 -- UPDATE trigger fires on every statement and the function itself narrows to
--- the rows whose relevant columns changed (old vs new joined on id); a
+-- the rows whose relevant columns changed (old vs new joined on the row's key); a
 -- statement that touched none of them costs one small join and no recompute.
 -- One function per table reads the transition tables its events declare (a
 -- transition table the firing event did not declare must not be referenced,
@@ -806,7 +806,7 @@ BEGIN
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT t.object_id
             FROM old_rows o
-            JOIN new_rows n ON n.id = o.id
+            JOIN new_rows n ON n.spectrum_id = o.spectrum_id
             JOIN targets t ON t.target_name IN (o.target_name, n.target_name)
             WHERE t.object_id IS NOT NULL
               AND (o.deploy_status IS DISTINCT FROM n.deploy_status
@@ -850,7 +850,7 @@ BEGIN
         v_ids := COALESCE(ARRAY(
             SELECT DISTINCT x.object_id
             FROM old_rows o
-            JOIN new_rows n ON n.id = o.id
+            JOIN new_rows n ON n.target_id = o.target_id
             CROSS JOIN LATERAL (VALUES (o.object_id), (n.object_id)) AS x(object_id)
             WHERE o.object_id IS DISTINCT FROM n.object_id
               AND x.object_id IS NOT NULL), '{}'::integer[]);
@@ -882,9 +882,9 @@ BEGIN
     -- stamp_reviewed_spectra turns into a fresh reviewed set — in the list so
     -- "mark as reviewed" recomputes too), the reviewed set, activity.
     PERFORM public.recompute_needs_review(COALESCE(ARRAY(
-        SELECT n.id
+        SELECT n.object_id
         FROM old_rows o
-        JOIN new_rows n ON n.id = o.id
+        JOIN new_rows n ON n.object_id = o.object_id
         WHERE o.redshift_quality IS DISTINCT FROM n.redshift_quality
            OR o.last_inspected_at IS DISTINCT FROM n.last_inspected_at
            OR o.reviewed_spectrum_ids IS DISTINCT FROM n.reviewed_spectrum_ids
@@ -1173,12 +1173,12 @@ $$;
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.objects;
 CREATE TRIGGER journal_sync_deletions_trigger
   AFTER DELETE ON public.objects REFERENCING OLD TABLE AS old_rows
-  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('objects', 'id');
+  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('objects', 'object_id');
 
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.spectra;
 CREATE TRIGGER journal_sync_deletions_trigger
   AFTER DELETE ON public.spectra REFERENCING OLD TABLE AS old_rows
-  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('spectra', 'id');
+  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('spectra', 'spectrum_id');
 
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.storage_objects;
 CREATE TRIGGER journal_sync_deletions_trigger
@@ -1188,7 +1188,7 @@ CREATE TRIGGER journal_sync_deletions_trigger
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.catalog_matches;
 CREATE TRIGGER journal_sync_deletions_trigger
   AFTER DELETE ON public.catalog_matches REFERENCING OLD TABLE AS old_rows
-  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('photometry', 'id');
+  FOR EACH STATEMENT EXECUTE FUNCTION public.journal_sync_deletions('photometry', 'match_id');
 
 DROP TRIGGER IF EXISTS journal_sync_deletions_trigger ON public.line_fits;
 CREATE TRIGGER journal_sync_deletions_trigger
@@ -1353,7 +1353,7 @@ BEGIN
   NEW.is_public := COALESCE(
     (SELECT bool_or(l.is_public)
        FROM (SELECT p.is_public FROM programs p
-              WHERE p.slug = ANY(NEW.programs) FOR SHARE) l),
+              WHERE p.program_slug = ANY(NEW.programs) FOR SHARE) l),
     false);
   RETURN NEW;
 END;
@@ -1366,7 +1366,7 @@ SET search_path = public
 AS $$
 BEGIN
   NEW.is_public := COALESCE(
-    (SELECT p.is_public FROM programs p WHERE p.slug = NEW.program_slug FOR SHARE),
+    (SELECT p.is_public FROM programs p WHERE p.program_slug = NEW.program_slug FOR SHARE),
     false);
   RETURN NEW;
 END;
@@ -1392,14 +1392,14 @@ BEGIN
   -- Only the rows whose value changes are written, so the per-row triggers
   -- on these tables (updated_at bumps, needs_review) see nothing else move.
   UPDATE targets t SET is_public = NEW.is_public
-   WHERE t.program_slug = NEW.slug AND t.is_public IS DISTINCT FROM NEW.is_public;
+   WHERE t.program_slug = NEW.program_slug AND t.is_public IS DISTINCT FROM NEW.is_public;
   UPDATE spectra s SET is_public = NEW.is_public
-   WHERE s.program_slug = NEW.slug AND s.is_public IS DISTINCT FROM NEW.is_public;
+   WHERE s.program_slug = NEW.program_slug AND s.is_public IS DISTINCT FROM NEW.is_public;
   UPDATE objects o SET is_public = v.pub
-    FROM (SELECT o2.id,
-                 EXISTS (SELECT 1 FROM programs p WHERE p.is_public AND p.slug = ANY(o2.programs)) AS pub
-            FROM objects o2 WHERE NEW.slug = ANY(o2.programs)) v
-   WHERE v.id = o.id AND o.is_public IS DISTINCT FROM v.pub;
+    FROM (SELECT o2.object_id,
+                 EXISTS (SELECT 1 FROM programs p WHERE p.is_public AND p.program_slug = ANY(o2.programs)) AS pub
+            FROM objects o2 WHERE NEW.program_slug = ANY(o2.programs)) v
+   WHERE v.object_id = o.object_id AND o.is_public IS DISTINCT FROM v.pub;
   RETURN NULL;
 END;
 $$;
@@ -1477,8 +1477,8 @@ BEGIN
               NEW.object_version, NEW.z_quality, NEW.z_used)
        FROM spectra s
        JOIN targets t ON t.target_name = s.target_name
-       JOIN objects o ON o.id = t.object_id
-      WHERE s.id = NEW.spectrum_id
+       JOIN objects o ON o.object_id = t.object_id
+      WHERE s.spectrum_id = NEW.spectrum_id
       FOR SHARE OF s, t, o),
     false);
   RETURN NEW;
@@ -1501,18 +1501,18 @@ BEGIN
   -- serialize with an in-flight inspection of any of these objects (see the
   -- concurrency note above); the LEFT JOIN below cannot carry the lock itself
   PERFORM 1 FROM objects o
-    WHERE o.id IN (SELECT t.object_id FROM spectra s JOIN targets t ON t.target_name = s.target_name
-                    WHERE s.id = ANY(p_spectrum_ids))
+    WHERE o.object_id IN (SELECT t.object_id FROM spectra s JOIN targets t ON t.target_name = s.target_name
+                    WHERE s.spectrum_id = ANY(p_spectrum_ids))
     FOR SHARE;
   UPDATE line_fits f SET stale_redshift = v.stale
     FROM (SELECT f2.spectrum_id,
-                 COALESCE(o.id IS NOT NULL AND public.line_fit_stale_redshift(
+                 COALESCE(o.object_id IS NOT NULL AND public.line_fit_stale_redshift(
                    o.version, o.redshift_quality, (o.redshift)::double precision,
                    f2.object_version, f2.z_quality, f2.z_used), false) AS stale
             FROM line_fits f2
-            JOIN spectra s ON s.id = f2.spectrum_id
+            JOIN spectra s ON s.spectrum_id = f2.spectrum_id
             LEFT JOIN targets t ON t.target_name = s.target_name
-            LEFT JOIN objects o ON o.id = t.object_id
+            LEFT JOIN objects o ON o.object_id = t.object_id
            WHERE f2.spectrum_id = ANY(p_spectrum_ids)) v
    WHERE v.spectrum_id = f.spectrum_id
      AND f.stale_redshift IS DISTINCT FROM v.stale;
@@ -1532,17 +1532,17 @@ BEGIN
   CREATE TEMP TABLE IF NOT EXISTS _moved_targets (target_name text) ON COMMIT DROP;
   TRUNCATE _moved_targets;
   INSERT INTO _moved_targets
-    SELECT n.target_name FROM new_rows n JOIN old_rows o ON o.id = n.id
+    SELECT n.target_name FROM new_rows n JOIN old_rows o ON o.target_id = n.target_id
      WHERE o.object_id IS DISTINCT FROM n.object_id;
   IF NOT EXISTS (SELECT 1 FROM _moved_targets) THEN RETURN NULL; END IF;
   UPDATE lines l SET object_id = t.object_id
     FROM spectra s
     JOIN _moved_targets m ON m.target_name = s.target_name
     JOIN targets t ON t.target_name = s.target_name
-   WHERE l.spectrum_id = s.id
+   WHERE l.spectrum_id = s.spectrum_id
      AND l.object_id IS DISTINCT FROM t.object_id;
   PERFORM public.recompute_line_fit_stale(ARRAY(
-    SELECT s.id FROM spectra s JOIN _moved_targets m ON m.target_name = s.target_name));
+    SELECT s.spectrum_id FROM spectra s JOIN _moved_targets m ON m.target_name = s.target_name));
   RETURN NULL;
 END;
 $$;
@@ -1558,17 +1558,17 @@ BEGIN
   -- copied link holds FOR SHARE on the row it reads), so a concurrent regroup
   -- of the destination waits for this move or this move waits for it.
   PERFORM 1 FROM targets t
-    WHERE t.target_name IN (SELECT n.target_name FROM new_rows n JOIN old_rows o ON o.id = n.id
+    WHERE t.target_name IN (SELECT n.target_name FROM new_rows n JOIN old_rows o ON o.spectrum_id = n.spectrum_id
                            WHERE o.target_name IS DISTINCT FROM n.target_name)
     FOR SHARE;
   UPDATE lines l SET object_id = t.object_id
     FROM new_rows n
-    JOIN old_rows o ON o.id = n.id AND o.target_name IS DISTINCT FROM n.target_name
+    JOIN old_rows o ON o.spectrum_id = n.spectrum_id AND o.target_name IS DISTINCT FROM n.target_name
     JOIN targets t ON t.target_name = n.target_name
-   WHERE l.spectrum_id = n.id
+   WHERE l.spectrum_id = n.spectrum_id
      AND l.object_id IS DISTINCT FROM t.object_id;
   PERFORM public.recompute_line_fit_stale(ARRAY(
-    SELECT n.id FROM new_rows n JOIN old_rows o ON o.id = n.id
+    SELECT n.spectrum_id FROM new_rows n JOIN old_rows o ON o.spectrum_id = n.spectrum_id
      WHERE o.target_name IS DISTINCT FROM n.target_name));
   RETURN NULL;
 END;
@@ -1584,13 +1584,13 @@ BEGIN
   -- quality or version changed (redshift is generated from the inspected /
   -- auto values and the quality)
   PERFORM public.recompute_line_fit_stale(ARRAY(
-    SELECT s.id
+    SELECT s.spectrum_id
       FROM new_rows n
-      JOIN old_rows o ON o.id = n.id
+      JOIN old_rows o ON o.object_id = n.object_id
        AND (o.version IS DISTINCT FROM n.version
             OR o.redshift_quality IS DISTINCT FROM n.redshift_quality
             OR o.redshift IS DISTINCT FROM n.redshift)
-      JOIN targets t ON t.object_id = n.id
+      JOIN targets t ON t.object_id = n.object_id
       JOIN spectra s ON s.target_name = t.target_name));
   RETURN NULL;
 END;
@@ -1603,7 +1603,7 @@ SET search_path = public
 AS $$
 BEGIN
   UPDATE photometry b SET object_id = NEW.object_id
-   WHERE b.match_id = NEW.id
+   WHERE b.match_id = NEW.match_id
      AND b.object_id IS DISTINCT FROM NEW.object_id;
   RETURN NULL;
 END;

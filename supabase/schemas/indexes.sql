@@ -78,7 +78,7 @@ CREATE INDEX IF NOT EXISTS idx_objects_redshift_quality
 -- Needs-review badge filter (p_needs_review, P3): the flagged set is tiny
 -- (~50 of 42k), so a partial index answers the filter without a scan.
 CREATE INDEX IF NOT EXISTS idx_objects_needs_review
-    ON public.objects USING btree (id) WHERE needs_review;
+    ON public.objects USING btree (object_id) WHERE needs_review;
 
 CREATE INDEX IF NOT EXISTS idx_objects_redshift
     ON public.objects USING btree (redshift);
@@ -341,11 +341,11 @@ CREATE INDEX IF NOT EXISTS idx_shutters_field_object_id
     ON public.shutters USING btree (field, target_name);
 
 CREATE INDEX IF NOT EXISTS idx_shutters_ra_dec
-    ON public.shutters USING btree (center_ra, center_dec);
+    ON public.shutters USING btree (ra, dec);
 
--- Keyset walk of a field's shutters by id (get_field_shutters, perf T1-6 / #502).
+-- Keyset walk of a field's shutters by shutter_id (get_field_shutters, perf T1-6 / #502).
 CREATE INDEX IF NOT EXISTS idx_shutters_field_id
-    ON public.shutters USING btree (field, id);
+    ON public.shutters USING btree (field, shutter_id);
 
 
 
@@ -709,7 +709,7 @@ CREATE INDEX IF NOT EXISTS idx_user_program_access_user_slug
 -- =============================================================================
 
 CREATE INDEX IF NOT EXISTS idx_programs_is_public_slug
-    ON public.programs USING btree (is_public, slug) WHERE (is_public = true);
+    ON public.programs USING btree (is_public, program_slug) WHERE (is_public = true);
 
 
 -- =============================================================================
@@ -790,7 +790,7 @@ CREATE INDEX IF NOT EXISTS idx_dr_objects_tag_coords
 CREATE INDEX IF NOT EXISTS idx_dr_objects_tag_redshift
     ON public.dr_objects USING btree (tag, redshift);
 CREATE INDEX IF NOT EXISTS idx_dr_objects_tag_needs_review
-    ON public.dr_objects USING btree (tag, id) WHERE needs_review;
+    ON public.dr_objects USING btree (tag, object_id) WHERE needs_review;
 CREATE INDEX IF NOT EXISTS idx_dr_objects_programs
     ON public.dr_objects USING gin (programs);
 CREATE INDEX IF NOT EXISTS idx_dr_objects_evidence_programs

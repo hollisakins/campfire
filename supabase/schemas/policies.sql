@@ -111,10 +111,10 @@ CREATE POLICY "accessible_programs_select"
   ON programs FOR SELECT TO authenticated
   USING (
     CASE WHEN (SELECT public.is_link_account()) THEN
-      slug = ANY((SELECT public.accessible_program_slugs())::text[])
+      program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
     ELSE
       is_public = true
-      OR slug IN (SELECT program_slug FROM user_program_access WHERE user_id = (SELECT auth.uid()))
+      OR programs.program_slug IN (SELECT upa.program_slug FROM user_program_access upa WHERE upa.user_id = (SELECT auth.uid()))
     END
   );
 
@@ -157,17 +157,17 @@ CREATE POLICY "accessible_fields_select"
   ON fields FOR SELECT TO authenticated
   USING (
     CASE WHEN (SELECT public.is_link_account()) THEN
-      name = (SELECT public.link_field())
+      field = (SELECT public.link_field())
       AND EXISTS (
         SELECT 1 FROM mosaics ni
-        WHERE ni.field = fields.name
+        WHERE ni.field = fields.field
           AND (ni.deploy_status = 'published'
                OR (ni.deploy_status = 'draft' AND (SELECT public.link_sees_drafts())))
       )
     ELSE
       EXISTS (
         SELECT 1 FROM mosaics ni
-        WHERE ni.field = fields.name AND ni.deploy_status = 'published'
+        WHERE ni.field = fields.field AND ni.deploy_status = 'published'
       )
       OR (SELECT public.is_admin())
     END
@@ -201,7 +201,7 @@ CREATE POLICY "accessible_observations_select"
   USING (
     program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
     AND ((SELECT NOT public.is_link_account())
-         OR name = (SELECT public.link_observation()))
+         OR observation = (SELECT public.link_observation()))
   );
 
 -- Admins can insert observations (deploy CLI).
@@ -230,7 +230,7 @@ ALTER TABLE pointings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "select_pointings_by_observation" ON pointings;
 CREATE POLICY "select_pointings_by_observation"
   ON pointings FOR SELECT TO authenticated
-  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.name = pointings.observation));
+  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.observation = pointings.observation));
 
 
 -- =============================================================================
@@ -391,7 +391,7 @@ ALTER TABLE catalog_matches ENABLE ROW LEVEL SECURITY;
 -- inherited, matching how this policy already re-derives the program check.
 --
 -- Perf T2-A (#504): correlated on the object PRIMARY KEY rather than
--- `object_id IN (SELECT o.id ...)`. Under PostgREST's generic plans the IN form
+-- `object_id IN (SELECT o.object_id ...)`. Under PostgREST's generic plans the IN form
 -- hashed every accessible object (~1 100 buffers, 21 ms) to answer a one-row
 -- read; the PK probe costs ~4 buffers per photometry row. This is the shape
 -- the audit's crossover analysis (~2 400 rows) endorses for a table that is
@@ -403,7 +403,7 @@ CREATE POLICY "select_catalog_matches_by_access"
   USING (
     object_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM objects o
-      WHERE o.id = catalog_matches.object_id
+      WHERE o.object_id = catalog_matches.object_id
         AND o.programs && (SELECT public.accessible_program_slugs())
         -- B1 (#217): no photometry for objects with no published spectrum.
         AND (o.has_published_spectrum OR (SELECT public.is_admin())
@@ -460,7 +460,7 @@ CREATE POLICY "select_photometry_by_parent"
   USING (
     EXISTS (
       SELECT 1 FROM public.catalog_matches p
-      WHERE p.id = photometry.match_id
+      WHERE p.match_id = photometry.match_id
     )
   );
 
@@ -569,7 +569,7 @@ CREATE POLICY "select_list_members"
     AND (
       (object_id IS NULL AND list_id IN (SELECT public.member_editable_list_ids()))
       OR object_id IN (
-        SELECT o.id FROM objects o
+        SELECT o.object_id FROM objects o
         WHERE o.programs && (SELECT public.accessible_program_slugs())
           -- B1 (#217): list members matched to an unpublished-only object are
           -- hidden from non-admins (the object itself is invisible).
@@ -810,7 +810,7 @@ ALTER TABLE comments ENABLE ROW LEVEL SECURITY;
 -- would still expose that discussion, so deny outright rather than narrow.
 --
 -- Perf T2-A (#504): both branches are correlated on the parent PRIMARY KEY
--- (targets.id / objects.id) instead of `IN (SELECT ... FROM targets/objects)`.
+-- (targets.target_id / objects.object_id) instead of `IN (SELECT ... FROM targets/objects)`.
 -- The IN form was prod's single most expensive statement: under PostgREST's
 -- generic plans it hashed every accessible target (~35 k rows, ~9.7 k buffers,
 -- 230 ms mean over 166 k calls = 37 % of all DB time) to answer a read that
@@ -829,7 +829,7 @@ CREATE POLICY "select_comments_by_access"
       -- Target-level comments
       (target_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM targets t
-        WHERE t.id = comments.target_id
+        WHERE t.target_id = comments.target_id
           AND t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
           AND (t.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
       ))
@@ -837,7 +837,7 @@ CREATE POLICY "select_comments_by_access"
       -- Object-level comments
       (target_id IS NULL AND object_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM objects o
-        WHERE o.id = comments.object_id
+        WHERE o.object_id = comments.object_id
           AND o.programs && (SELECT public.accessible_program_slugs())
           AND (o.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
           AND (o.is_active OR (SELECT public.is_admin()))
@@ -854,14 +854,14 @@ CREATE POLICY "insert_comments_by_access"
       -- Target-level comments
       (target_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM targets t
-        WHERE t.id = comments.target_id
+        WHERE t.target_id = comments.target_id
           AND t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
       ))
       OR
       -- Object-level comments
       (target_id IS NULL AND object_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM objects o
-        WHERE o.id = comments.object_id
+        WHERE o.object_id = comments.object_id
           AND o.programs && (SELECT public.accessible_program_slugs())
       ))
     )
@@ -889,18 +889,18 @@ CREATE POLICY "select_audit_by_access"
     (SELECT NOT public.is_link_account())
     AND (
       (target_id IS NOT NULL AND target_id IN (
-        SELECT t.id FROM targets t
+        SELECT t.target_id FROM targets t
         WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
           AND (t.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
       ))
       OR (object_id IS NOT NULL AND object_id IN (
-        SELECT o.id FROM objects o
+        SELECT o.object_id FROM objects o
         WHERE o.programs && (SELECT public.accessible_program_slugs())
           AND (o.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
           AND (o.is_active OR (SELECT public.is_admin()))
       ))
       OR (spectrum_id IS NOT NULL AND spectrum_id IN (
-        SELECT s.id FROM spectra s
+        SELECT s.spectrum_id FROM spectra s
         JOIN targets t ON t.target_name = s.target_name
         WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
           AND (s.deploy_status = 'published' OR (SELECT public.is_admin()))  -- B1 (#217)
@@ -917,18 +917,18 @@ CREATE POLICY "insert_audit_by_access"
   ON flag_audit_log FOR INSERT TO authenticated
   WITH CHECK (
     (target_id IS NOT NULL AND target_id IN (
-      SELECT t.id FROM targets t
+      SELECT t.target_id FROM targets t
       WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
         AND (t.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
     ))
     OR (object_id IS NOT NULL AND object_id IN (
-      SELECT o.id FROM objects o
+      SELECT o.object_id FROM objects o
       WHERE o.programs && (SELECT public.accessible_program_slugs())
         AND (o.has_published_spectrum OR (SELECT public.is_admin()))  -- B1 (#217)
         AND (o.is_active OR (SELECT public.is_admin()))
     ))
     OR (spectrum_id IS NOT NULL AND spectrum_id IN (
-      SELECT s.id FROM spectra s
+      SELECT s.spectrum_id FROM spectra s
       JOIN targets t ON t.target_name = s.target_name
       WHERE t.program_slug = ANY((SELECT public.accessible_program_slugs())::text[])
         AND (s.deploy_status = 'published' OR (SELECT public.is_admin()))  -- B1 (#217)
@@ -1049,7 +1049,7 @@ CREATE POLICY "select_line_fits_by_spectrum"
   USING (
     EXISTS (
       SELECT 1 FROM public.spectra s
-      WHERE s.id = line_fits.spectrum_id
+      WHERE s.spectrum_id = line_fits.spectrum_id
     )
   );
 
@@ -1086,7 +1086,7 @@ CREATE POLICY "select_lines_by_spectrum"
   USING (
     EXISTS (
       SELECT 1 FROM public.spectra s
-      WHERE s.id = lines.spectrum_id
+      WHERE s.spectrum_id = lines.spectrum_id
     )
   );
 
@@ -1286,7 +1286,7 @@ CREATE POLICY "select_storage_objects_by_access"
       OR
       (storage_objects.spectrum_name IS NULL AND storage_objects.deployment_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM deployments d
-         LEFT JOIN observations o ON o.name = d.observation
+         LEFT JOIN observations o ON o.observation = d.observation
          WHERE d.id = storage_objects.deployment_id
            AND (d.status = 'published'
                 OR (d.status = 'draft' AND (SELECT public.link_sees_drafts())))
@@ -1932,7 +1932,7 @@ CREATE POLICY "select_dr_fields"
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
     AND (EXISTS (
            SELECT 1 FROM public.dr_mosaics ni
-           WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'
+           WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published'
          )
          OR (SELECT public.is_admin()))
   );
@@ -2005,11 +2005,11 @@ CREATE POLICY "reader_select_programs"
 
 CREATE POLICY "reader_select_observations"
   ON observations FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.programs p WHERE p.slug = observations.program_slug AND p.is_public));
+  USING (EXISTS (SELECT 1 FROM public.programs p WHERE p.program_slug = observations.program_slug AND p.is_public));
 
 CREATE POLICY "reader_select_pointings"
   ON pointings FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.name = pointings.observation));
+  USING (EXISTS (SELECT 1 FROM public.observations o WHERE o.observation = pointings.observation));
 
 CREATE POLICY "reader_select_mosaics"
   ON mosaics FOR SELECT TO campfire_reader
@@ -2017,7 +2017,7 @@ CREATE POLICY "reader_select_mosaics"
 
 CREATE POLICY "reader_select_fields"
   ON fields FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.mosaics ni WHERE ni.field = fields.name AND ni.deploy_status = 'published'));
+  USING (EXISTS (SELECT 1 FROM public.mosaics ni WHERE ni.field = fields.field AND ni.deploy_status = 'published'));
 
 CREATE POLICY "reader_select_objects"
   ON objects FOR SELECT TO campfire_reader
@@ -2033,19 +2033,19 @@ CREATE POLICY "reader_select_spectra"
 
 CREATE POLICY "reader_select_line_fits"
   ON line_fits FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.id = line_fits.spectrum_id));
+  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.spectrum_id = line_fits.spectrum_id));
 
 CREATE POLICY "reader_select_lines"
   ON lines FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.id = lines.spectrum_id));
+  USING (EXISTS (SELECT 1 FROM public.spectra s WHERE s.spectrum_id = lines.spectrum_id));
 
 CREATE POLICY "reader_select_catalog_matches"
   ON catalog_matches FOR SELECT TO campfire_reader
-  USING (object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.objects o WHERE o.id = catalog_matches.object_id));
+  USING (object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.objects o WHERE o.object_id = catalog_matches.object_id));
 
 CREATE POLICY "reader_select_photometry"
   ON photometry FOR SELECT TO campfire_reader
-  USING (EXISTS (SELECT 1 FROM public.catalog_matches p WHERE p.id = photometry.match_id));
+  USING (EXISTS (SELECT 1 FROM public.catalog_matches p WHERE p.match_id = photometry.match_id));
 
 -- Releases. The reader and anon (a signed-out visitor of /releases) read the
 -- same rows of a published or retired release: its row, its docs, its mosaic
@@ -2079,5 +2079,5 @@ CREATE POLICY "reader_select_dr_fields"
   ON dr_fields FOR SELECT TO campfire_reader, anon
   USING (EXISTS (SELECT 1 FROM public.dr_releases r WHERE r.tag = dr_fields.tag AND r.state IN ('published', 'retired'))
          AND EXISTS (SELECT 1 FROM public.dr_mosaics ni
-                     WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.name AND ni.deploy_status = 'published'));
+                     WHERE ni.tag = dr_fields.tag AND ni.field = dr_fields.field AND ni.deploy_status = 'published'));
 

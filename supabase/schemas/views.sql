@@ -36,8 +36,8 @@ SELECT 1 AS id,
     ARRAY(
         SELECT b.band
         FROM public.photometry b
-        JOIN public.catalog_matches p ON p.id = b.match_id
-        JOIN public.objects o ON o.id = p.object_id
+        JOIN public.catalog_matches p ON p.match_id = b.match_id
+        JOIN public.objects o ON o.object_id = p.object_id
         WHERE o.has_published_spectrum AND o.is_active
         GROUP BY b.band
         ORDER BY min(b.wav) NULLS LAST, b.band
@@ -58,7 +58,7 @@ DROP MATERIALIZED VIEW IF EXISTS public.mv_programs_overview;
 
 CREATE MATERIALIZED VIEW public.mv_programs_overview AS
 SELECT
-    p.slug,
+    p.program_slug,
     p.program_name,
     p.pi_name,
     p.description,
@@ -86,27 +86,27 @@ LEFT JOIN (
     -- No-op in B1 (nothing is unpublished yet); guards B2 draft data.
     LEFT JOIN spectra s ON s.target_name = t.target_name AND s.deploy_status = 'published'
     GROUP BY t.program_slug
-) stats ON p.slug = stats.program_slug
+) stats ON p.program_slug = stats.program_slug
 LEFT JOIN (
     SELECT program_slug,
         ARRAY_AGG(DISTINCT jwst_program_id ORDER BY jwst_program_id) AS jwst_pids,
         COUNT(*)::bigint AS n_observations
     FROM observations
     GROUP BY program_slug
-) pids ON p.slug = pids.program_slug
+) pids ON p.program_slug = pids.program_slug
 LEFT JOIN (
     SELECT o.program_slug,
         MAX(d.reduced_at) AS last_reduced_at
     FROM observations o
-    JOIN deployments d ON d.observation = o.name
+    JOIN deployments d ON d.observation = o.observation
     WHERE d.source_ids_filter IS NULL
     GROUP BY o.program_slug
-) last_red ON p.slug = last_red.program_slug
+) last_red ON p.program_slug = last_red.program_slug
 -- Retired programs (renamed or removed) are not listed.
 WHERE p.retired_at IS NULL
 WITH DATA;
 
-CREATE UNIQUE INDEX mv_programs_overview_slug ON public.mv_programs_overview (slug);
+CREATE UNIQUE INDEX mv_programs_overview_slug ON public.mv_programs_overview (program_slug);
 
 GRANT SELECT ON public.mv_programs_overview TO authenticated;
 
@@ -129,7 +129,7 @@ CREATE MATERIALIZED VIEW public.mv_observations_overview AS
 WITH stats AS (
     SELECT t.observation, t.program_slug,
         COUNT(DISTINCT t.target_name) AS target_count,
-        COUNT(s.id) AS spectrum_count,
+        COUNT(s.spectrum_id) AS spectrum_count,
         COALESCE(SUM(s.file_size), 0)::bigint AS total_size_bytes,
         ARRAY_AGG(DISTINCT s.grating ORDER BY s.grating)
             FILTER (WHERE s.grating IS NOT NULL) AS gratings
@@ -142,7 +142,7 @@ WITH stats AS (
     GROUP BY t.observation, t.program_slug
 )
 SELECT
-    o.name AS observation,
+    o.observation,
     o.program_slug,
     p.program_name,
     o.field,
@@ -165,8 +165,8 @@ SELECT
     COALESCE(patches.n_patches, 0)::integer AS n_patches_since_full,
     patches.last_patch_at
 FROM public.observations o
-JOIN public.programs p ON p.slug = o.program_slug
-LEFT JOIN stats s ON s.observation = o.name AND s.program_slug = o.program_slug
+JOIN public.programs p ON p.program_slug = o.program_slug
+LEFT JOIN stats s ON s.observation = o.observation AND s.program_slug = o.program_slug
 -- Provenance from the most recent PUBLISHED full deployment (source_ids_filter
 -- IS NULL). Published-only like the rest of the snapshot: a draft re-reduction
 -- must not surface its version stamps here before it is published.
@@ -177,7 +177,7 @@ LEFT JOIN LATERAL (
            up.full_name AS deployed_by_full_name
     FROM public.deployments d
     LEFT JOIN public.user_profiles up ON up.user_id = d.deployed_by
-    WHERE d.observation = o.name AND d.source_ids_filter IS NULL
+    WHERE d.observation = o.observation AND d.source_ids_filter IS NULL
       AND d.status = 'published'
     ORDER BY d.deployed_at DESC
     LIMIT 1
@@ -186,7 +186,7 @@ LEFT JOIN LATERAL (
 LEFT JOIN LATERAL (
     SELECT COUNT(*)::integer AS n_patches, MAX(d.deployed_at) AS last_patch_at
     FROM public.deployments d
-    WHERE d.observation = o.name
+    WHERE d.observation = o.observation
       AND d.source_ids_filter IS NOT NULL
       AND d.status = 'published'
       AND (full_dep.deployed_at IS NULL OR d.deployed_at > full_dep.deployed_at)
@@ -221,14 +221,14 @@ DROP VIEW IF EXISTS public.target_flag_summary;
 CREATE VIEW public.spectrum_flag_summary
 WITH (security_invoker = true) AS
 SELECT
-    s.id,
+    s.spectrum_id,
     s.target_name,
     s.grating,
     array_agg(DISTINCT fd.label) FILTER (WHERE fd.category = 'dq_flags' AND (s.dq_flags & fd.value) > 0) AS dq_flags_labels
 FROM public.spectra s
 CROSS JOIN public.flag_definitions fd
 WHERE (s.deploy_status = 'published' OR public.is_admin())
-GROUP BY s.id, s.target_name, s.grating;
+GROUP BY s.spectrum_id, s.target_name, s.grating;
 
 REVOKE ALL ON TABLE public.spectrum_flag_summary FROM anon;
 GRANT ALL ON TABLE public.spectrum_flag_summary TO authenticated;
@@ -308,7 +308,7 @@ SELECT f.spectrum_id,
        -- one definition of "the inspected redshift moved since the fit"
        -- (line_fit_stale_redshift, functions.sql), shared with the catalog
        -- filter helpers so a filtered list and this ledger cannot disagree
-       (o.id IS NOT NULL AND public.line_fit_stale_redshift(
+       (o.object_id IS NOT NULL AND public.line_fit_stale_redshift(
           o.version, o.redshift_quality, (o.redshift)::double precision,
           f.object_version, f.z_quality, f.z_used)) AS stale_redshift,
        -- likewise one definition of "the spectrum changed since the fit"
@@ -318,11 +318,11 @@ SELECT f.spectrum_id,
           s.file_hash, s.science_hash,
           f.spectrum_hash, f.spectrum_science_hash) AS stale_spectrum
 FROM public.line_fits f
-JOIN public.spectra s ON s.id = f.spectrum_id
+JOIN public.spectra s ON s.spectrum_id = f.spectrum_id
 LEFT JOIN public.targets t ON t.target_name = s.target_name
-LEFT JOIN public.objects o ON o.id = t.object_id
+LEFT JOIN public.objects o ON o.object_id = t.object_id
 -- soft-deleted objects are hidden everywhere else; keep the ledger consistent
-WHERE (o.id IS NULL OR o.is_active = true);
+WHERE (o.object_id IS NULL OR o.is_active = true);
 
 REVOKE ALL ON TABLE public.line_fits_status FROM anon;
 GRANT ALL ON TABLE public.line_fits_status TO authenticated;
@@ -350,9 +350,9 @@ GRANT ALL ON TABLE public.line_fits_status TO service_role;
 
 CREATE OR REPLACE VIEW "reader"."objects" WITH (security_barrier = true) AS
 WITH pub AS (
-  SELECT COALESCE(array_agg(p.slug), '{}'::text[]) AS slugs FROM public.programs p WHERE p.is_public
+  SELECT COALESCE(array_agg(p.program_slug), '{}'::text[]) AS slugs FROM public.programs p WHERE p.is_public
 )
-SELECT o.id, o.object_name, o.field, o.ra, o.dec, o.created_at,
+SELECT o.object_id, o.object_name, o.field, o.ra, o.dec, o.created_at,
        CASE WHEN a.use_stored THEN o.n_targets ELSE a.n_targets END AS n_targets,
        CASE WHEN a.use_stored THEN o.n_spectra ELSE a.n_spectra END AS n_spectra,
        CASE WHEN a.use_stored THEN o.programs ELSE a.programs END AS programs,
@@ -369,7 +369,7 @@ SELECT o.id, o.object_name, o.field, o.ra, o.dec, o.created_at,
        -- the spectrum's id only when the reader can read that spectrum
        CASE WHEN a.use_stored
               OR EXISTS (SELECT 1 FROM public.spectra s JOIN public.targets t ON t.target_name = s.target_name
-                         WHERE s.id = o.redshift_auto_spectrum_id AND s.is_public AND s.deploy_status = 'published'
+                         WHERE s.spectrum_id = o.redshift_auto_spectrum_id AND s.is_public AND s.deploy_status = 'published'
                            AND t.is_public AND t.has_published_spectrum)
             THEN o.redshift_auto_spectrum_id END AS redshift_auto_spectrum_id
 FROM public.objects o
@@ -378,7 +378,7 @@ CROSS JOIN LATERAL (
   WITH m AS (
     SELECT t.target_name, t.program_slug, t.observation
     FROM public.targets t
-    WHERE t.object_id = o.id AND t.is_public AND t.has_published_spectrum
+    WHERE t.object_id = o.object_id AND t.is_public AND t.has_published_spectrum
   ), sp AS (
     SELECT s.grating, s.signal_to_noise, s.exposure_time
     FROM public.spectra s
@@ -386,9 +386,9 @@ CROSS JOIN LATERAL (
   )
   SELECT (o.programs <@ pub.slugs
           AND NOT EXISTS (SELECT 1 FROM public.targets t
-                          WHERE t.object_id = o.id AND (NOT t.is_public OR NOT t.has_published_spectrum))
+                          WHERE t.object_id = o.object_id AND (NOT t.is_public OR NOT t.has_published_spectrum))
           AND NOT EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name
-                          WHERE t.object_id = o.id
+                          WHERE t.object_id = o.object_id
                             AND (NOT s.is_public OR s.deploy_status <> 'published'))) AS use_stored,
          COALESCE((SELECT array_agg(DISTINCT m.program_slug ORDER BY m.program_slug) FROM m), '{}')::text[] AS programs,
          COALESCE((SELECT array_agg(DISTINCT sp.grating ORDER BY sp.grating) FROM sp WHERE sp.grating IS NOT NULL), '{}')::text[] AS gratings,
