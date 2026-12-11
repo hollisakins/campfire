@@ -2,8 +2,9 @@
 
 One DOI per data release; proprietary programs are described, not cited. The
 sentence a reader puts in a paper is built from the release record (the files
-route's answer, kept as ``release.json`` in a pulled release), the programs the
-reader holds in it, and the roster the release routes answer per caller in
+route's answer with the bundle's own record, authors included, kept as
+``release.json`` in a pulled release, so a pulled release cites offline), the
+programs the reader holds in it, and the roster the release routes answer per caller in
 ``programs`` (``dr_program_roster``: ``{slug: {is_public, spectra,
 cfpipe_versions, crds_contexts}}`` for the programs public at the freeze, the
 set the DOI record holds, plus the reader's own proprietary ones; never stored
@@ -40,9 +41,12 @@ _MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'Augu
 
 
 def reader_programs(release: dict) -> list[str]:
-    """The programs whose files the reader holds: the ``spectra`` stream's
-    scopes of the files route's answer (``release.json`` in a pulled tree).
-    The ``public`` file stands for every program the roster marks public."""
+    """The programs the reader holds: in a pulled release, the programs of its
+    tables (``held_programs`` of its ``release.json``); else the ``spectra``
+    stream's scopes of the files route's answer, where the ``public`` file
+    stands for every program the roster marks public."""
+    if release.get('held_programs') is not None:
+        return sorted(release['held_programs'])
     files = release.get('files') or []
     scopes = {f.get('scope') for f in files if f.get('stream') == 'spectra' and f.get('scope')}
     if PUBLIC_SCOPE in scopes:

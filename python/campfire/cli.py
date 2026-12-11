@@ -69,6 +69,17 @@ def _require_auth(base_url: str) -> APISession:
         sys.exit(1)
 
 
+def _reader_session(base_url: str) -> APISession:
+    """The session that reads data releases: the caller's when this machine
+    holds a login (a release that is not public yet needs it), else a
+    signed-out one (a published release is listed, pulled and cited with no
+    account where the release pages are public)."""
+    from .dr_store import SignedOutSession, has_credentials
+    if has_credentials(base_url):
+        return APISession(base_url=base_url)
+    return SignedOutSession(base_url=base_url)
+
+
 def _open_store():
     """Open the LocalStore, creating it if needed.
 
@@ -1066,7 +1077,7 @@ def _sync_before_pull(api, store) -> None:
 
 def _list_spectroscopy(store, *, tag: Optional[str] = None) -> None:
     summary = store.get_observation_summary()
-    head = (f"Release {tag}: {len(summary)} observation(s) you may read" if tag
+    head = (f"Release {tag}: {len(summary)} observation(s)" if tag
             else f"Available observations ({len(summary)} total):")
     lines = ["", head]
     if len(summary) > 30:
@@ -1385,15 +1396,16 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
 
 
 def _pull_release(tag, sel, workers, yes, dry_run, base_url):
-    """`campfire pull <modality> --dr TAG` (P5-2): the release's export files into its own
-    store (campfire.dr_store.load_release), then the archived bytes of the
-    selection through the release-aware presign into dr/TAG/products/,
-    verified against the release manifest and recorded on the release store,
-    so an interrupted pull resumes at file granularity. The live tree and the
-    live mirror are never touched."""
+    """`campfire pull <modality> --dr TAG` (P5-2): the release's bundle into its own
+    store (campfire.dr_store.load_release), then the bytes of the selection
+    from the addresses the release lists (its public pool, served signed
+    out) into dr/TAG/products/, verified against the release's file list and
+    recorded on the release store, so an interrupted pull resumes at file
+    granularity. Needs no login for a published release. The live tree and
+    the live mirror are never touched."""
     from .config import resolve_data_dir
-    from .dr_store import load_release, open_store, release_dir
-    from .exceptions import DRLoadError
+    from .dr_store import ReleaseFiles, load_release, open_store, release_dir
+    from .exceptions import CampfireError, DRLoadError
     from .sync import download_objects, format_size
     from .api.session import create_download_session
 
@@ -1406,8 +1418,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
 
     base_url = base_url or resolve_base_url()
     try:
-        api_session = APISession(base_url=base_url)
-        api = APIClient(api_session)
+        api_session = _reader_session(base_url)
     except AuthenticationError as e:
         click.echo(f"✗ {e}")
         sys.exit(1)
@@ -1416,7 +1427,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
     click.echo(f"Loading release {tag}...")
     try:
         report = load_release(api_session, tag, data_dir=data_dir, log=click.echo)
-    except (DRLoadError, RuntimeError) as e:
+    except (CampfireError, RuntimeError, requests.RequestException) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
     from .dr_store import read_release_json
@@ -1426,19 +1437,23 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
         sys.exit(1)
     if report.rebuilt:
         counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
-        click.echo(f"  store built from {len(report.fetched) + len(report.kept)} file(s): {counts}")
+        click.echo(f"  store built from the release bundle: {counts}")
     else:
-        click.echo(f"  store up to date ({len(report.kept)} file(s) verified)")
+        click.echo("  store up to date (bundle verified)")
 
     root = release_dir(data_dir, tag)
     products = root / "products"
-    store = open_store(root)
+    try:
+        store = open_store(root)
+    except DRLoadError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
     try:
         if not sel.scoped:
             (_list_spectroscopy if sel.modality is SPECTROSCOPY else _list_imaging)(store, tag=tag)
             return
         target_obs, target_fields = _resolve_scope(
-            sel, store, store.get_synced_observations(), where=f"release {tag} (or not in your programs)")
+            sel, store, store.get_synced_observations(), where=f"release {tag}")
         product_types = sel.product_types
         _check_narrowers(sel, store, target_obs, target_fields)
 
@@ -1472,8 +1487,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
             return
 
         click.echo()
-        api_session._ensure_valid_token()
-        stats = download_objects(api, target_obs, product_types, store, products,
+        stats = download_objects(ReleaseFiles(store), target_obs, product_types, store, products,
                                  max_workers=workers, download_session=create_download_session(workers),
                                  gratings=grating_list, fields=target_fields, filters=filter_list,
                                  tiles=tile_list, dr=tag)
@@ -1481,7 +1495,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
         if stats.get("failed"):
             click.echo(f"  Files failed: {stats['failed']} (run the same pull again)")
         if stats.get("unauthorized"):
-            click.echo(f"  Files skipped: {stats['unauthorized']} (not archived by the release, or not yours)")
+            click.echo(f"  Files skipped: {stats['unauthorized']} (the release lists no address for them)")
     finally:
         store.close()
 
@@ -1522,7 +1536,7 @@ def _pull_provenance(file, yes, dry_run, base_url):
         load_release(api_session, tag, data_dir=data_dir, log=click.echo)
 
     def _show(result):
-        names = [p.get("spectrum_id") or p.get("storage_key") or "?" for p in result["files"]]
+        names = [p.get("spectrum_name") or p.get("storage_key") or "?" for p in result["files"]]
         width = min(max((len(n) for n in names), default=1), 50)
         for name, p in zip(names, result["files"]):
             if p["source"] is None:
@@ -1556,7 +1570,7 @@ def _pull_provenance(file, yes, dry_run, base_url):
         api_session._ensure_valid_token()
         result = pull(doc, data_dir, api=api, release_loader=_loader, log=click.echo)
         s = result["summary"]
-        for name, p in zip([p.get("spectrum_id") or p.get("storage_key") or "?" for p in result["files"]],
+        for name, p in zip([p.get("spectrum_name") or p.get("storage_key") or "?" for p in result["files"]],
                            result["files"]):
             if p["status"] in ("refused", "failed"):
                 click.echo(f"  {name}: {p['status']}" + (f": {p['error']}" if p.get("error") else ""))
@@ -1723,32 +1737,36 @@ def cite(tag, programs, observations, as_json, base_url):
 
     from .cite import cite_sentence, reader_programs, versions_from_store
     from .config import resolve_data_dir
-    from .dr_store import open_store, read_release_json, release_dir
-    from .exceptions import CampfireError
+    from .dr_store import bundle_path, open_store, read_release_json, release_dir
+    from .exceptions import CampfireError, DRLoadError
 
     try:
         root = release_dir(resolve_data_dir(), tag)
-    except ValueError as e:
+    except (ValueError, DRLoadError) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(2)
     release = read_release_json(root)
     if release is None:
         try:
-            api = APIClient(APISession(base_url=base_url or resolve_base_url()))
+            api = APIClient(_reader_session(base_url or resolve_base_url()))
             release = api.release_files(tag)
-        except CampfireError as e:
+        except (CampfireError, requests.RequestException) as e:
             click.echo(f"✗ release {tag} is not on this machine and the server did not answer: {e}", err=True)
             sys.exit(1)
     chosen = set(programs)
     sentence = None
-    if (root / "meta" / "campfire.db").exists():
-        store = open_store(root)
+    if (root / "meta" / "campfire.db").exists() or bundle_path(root, tag).exists():
+        try:
+            store = open_store(root)
+        except DRLoadError as e:
+            click.echo(f"✗ {e}", err=True)
+            sys.exit(1)
         try:
             for obs in observations:
                 progs = {s["program_slug"] for s in store.query_spectra(observations=[obs], limit=None)
                          if s.get("program_slug")}
                 if not progs:
-                    click.echo(f"✗ Observation '{obs}' is not in release {tag} (or not in your programs).", err=True)
+                    click.echo(f"✗ Observation '{obs}' is not in release {tag}.", err=True)
                     sys.exit(1)
                 chosen |= progs
             selection = sorted(chosen) if chosen else None
@@ -2167,12 +2185,19 @@ def dr_list(as_json, base_url):
     past its freeze for admins. Pull one with `campfire pull spec --dr TAG`."""
     import json as _json
 
+    from .dr_store import SignedOutSession
+
     try:
-        api = APIClient(APISession(base_url=base_url or resolve_base_url()))
+        session = _reader_session(base_url or resolve_base_url())
     except AuthenticationError as e:
         click.echo(f"✗ {e}")
         sys.exit(1)
-    releases = api.list_releases()
+    try:
+        releases = APIClient(session).list_releases()
+    except AuthenticationError as e:
+        click.echo("✗ This server lists its releases to signed-in accounts only (campfire login)."
+                   if isinstance(session, SignedOutSession) else f"✗ {e}")
+        sys.exit(1)
     if as_json:
         click.echo(_json.dumps(releases, indent=2, default=str))
         return

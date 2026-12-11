@@ -17,6 +17,20 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- Data releases are read without an account. `campfire pull spec --dr TAG`
+  now downloads the release's bundle (its tables, data model and checksums,
+  verified file by file) instead of per-table export files, and fetches the
+  release's files from their public addresses, so a published release is
+  pulled, opened and cited on a machine with no login (`campfire login` is
+  still used when this machine has credentials). A pulled release keeps the
+  tables and columns of its own data model: `Campfire(dr=TAG)` opens it after
+  a client upgrade with no network, rebuilding its local store from the kept
+  bundle, and a release of a data model the client does not read is refused
+  with both versions named. A pulled release now cites with its authors,
+  offline. A release reads as its public tables: programs that were
+  proprietary at the freeze are not in a pulled release. A release pulled with
+  an earlier client needs one `campfire pull spec --dr TAG` to be read.
+
 - The client now knows which version of the catalog's tables it was written
   for. `campfire sync` compares it with the one the server serves and stops,
   before touching the local catalog, when they differ, saying whether to

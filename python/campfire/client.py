@@ -166,27 +166,25 @@ class Campfire:
             self._open_local_catalog(data_dir)
 
     def _open_release(self, data_dir: Optional[Union[str, Path]]) -> None:
-        """Open the release store under ``<data_dir>/dr/<tag>/`` or fail closed."""
+        """Open the release store under ``<data_dir>/dr/<tag>/`` or fail closed.
+        A store built by another client is rebuilt from the kept bundle first,
+        offline (``dr_store.open_store``)."""
         from .config import resolve_data_dir
-        from .db.store import LocalStore, SchemaMismatchError
-        from .dr_store import read_release_json, release_dir
+        from .dr_store import bundle_path, open_store, read_release_json, release_dir
+        from .exceptions import DRLoadError
 
         resolved = Path(data_dir).expanduser() if data_dir else resolve_data_dir()
         root = release_dir(resolved, self._dr)
         db_path = root / "meta" / "campfire.db"
-        if not db_path.exists():
+        if not db_path.exists() and not bundle_path(root, self._dr).exists():
             raise DRModeError(
                 f"release {self._dr} is not on this machine ({db_path} is missing); "
                 f"run `campfire pull spec --dr {self._dr}` first."
             )
         try:
-            self._local = LocalStore(db_path)
-        except SchemaMismatchError as exc:
-            raise DRModeError(
-                f"the local store of release {self._dr} has schema v{exc.found_version}, this "
-                f"client expects v{exc.expected_version}; run `campfire pull spec --dr {self._dr}` "
-                f"to rebuild it from the kept export files."
-            ) from exc
+            self._local = open_store(root)
+        except DRLoadError as exc:
+            raise DRModeError(str(exc)) from exc
         self._products_dir = root / "products"
         self._meta_dir = root / "meta"
         self._release = read_release_json(root) or {"tag": self._dr}

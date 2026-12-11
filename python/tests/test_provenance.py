@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 
 import pytest
 from click.testing import CliRunner
@@ -50,19 +49,20 @@ def mirror(tmp_path, monkeypatch):
                              H_AAA, 3, f.stat().st_mtime)
     store.close()
     # a pulled release holding t1's science under a stamped copy
-    dr = tmp_path / 'dr' / 'DR-t' / 'meta'
-    dr.mkdir(parents=True)
-    conn = sqlite3.connect(str(dr / 'campfire.db'))
-    conn.executescript("""
-        CREATE TABLE release_manifest (storage_key TEXT PRIMARY KEY, component TEXT, program_slug TEXT, field TEXT,
-          product_type TEXT, spectrum_id TEXT, backend TEXT, bucket TEXT, content_hash TEXT, science_hash TEXT,
-          size_bytes INTEGER, archive_key TEXT, byte_state TEXT, stamped_hash TEXT);
-        INSERT INTO release_manifest (storage_key, product_type, spectrum_id, content_hash, science_hash, archive_key, byte_state, stamped_hash)
-        VALUES ('spectra/obs_a/obs_a_prism_t1_spec.fits', 'nirspec_spec', 'obs_a_prism_t1', 'sha256:old', 'sha256:sciA', 'archive/x', 'stamped', 'sha256:stampedA');
-    """)
-    conn.commit()
-    conn.close()
+    rel = _release_store(tmp_path / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
+    rel._conn.execute(
+        "INSERT INTO release_manifest (storage_key, product_type, spectrum_name, content_hash, science_hash, "
+        "archive_key, byte_state, stamped_hash) VALUES ('spectra/obs_a/obs_a_prism_t1_spec.fits', 'nirspec_spec', "
+        "'obs_a_prism_t1', 'sha256:old', 'sha256:sciA', 'archive/x', 'stamped', 'sha256:stampedA')")
+    rel.commit()
+    rel.close()
     return tmp_path
+
+
+def _release_store(path):
+    """An empty release store (the store's own tables, the release's none)."""
+    from campfire.dr_store import ReleaseStore
+    return ReleaseStore(path, _tables=[])
 
 
 def test_build_records_the_objects_now_and_the_bytes_on_disk(mirror):
@@ -466,7 +466,8 @@ def test_pull_loads_the_release_catalog_on_every_run_and_records_present_files(m
     # given a row for the key) records the present file
     def loader(tag):
         loaded.append(tag)
-        store = LocalStore(mirror / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
+        from campfire.dr_store import open_store
+        store = open_store(mirror / 'dr' / 'DR-t')
         store.upsert_storage_objects([{'storage_key': KEY2, 'content_hash': H_STAMP, 'size_bytes': 7,
                                        'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs_a',
                                        'spectrum_name': 'obs_a_prism_t2'}])
@@ -476,7 +477,8 @@ def test_pull_loads_the_release_catalog_on_every_run_and_records_present_files(m
     res = pull(doc, mirror, api=api, release_loader=loader, fetch=_fake_fetch)
     assert loaded == ['DR-t'] and res['files'][1]['status'] == 'present' and 'catalog' not in res['files'][1]
     assert res['summary']['catalog_not_loaded'] == 0
-    store = LocalStore(mirror / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
+    from campfire.dr_store import open_store
+    store = open_store(mirror / 'dr' / 'DR-t')
     row = store._conn.execute("SELECT local_path, local_file_hash FROM storage_objects WHERE storage_key = ?",
                               (KEY2,)).fetchone()
     store.close()

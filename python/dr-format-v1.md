@@ -1,8 +1,9 @@
 # Data-release export format, version 1
 
 The on-disk shape of a CAMPFIRE data release (DR), as written by `campfire dr
-export` (on the admin's machine, `python/campfire/dr_export.py`) and read by
-`campfire pull --dr` and `Campfire(dr=...)`. `dr_releases.dr_format_version`
+export` (on the admin's machine, `python/campfire/dr_export.py`), from which the
+release's bundle is built; `campfire pull --dr` and `Campfire(dr=...)` read the
+bundle (see Local store). `dr_releases.dr_format_version`
 records which version a release was exported with; a reader refuses versions it
 does not know.
 
@@ -90,7 +91,7 @@ Within a file rows are ordered by the stream's cursor (`objects`:
 
 ## What a reader downloads: ECSV and FITS tables
 
-The export files above are the format the client and the API read. A reader
+The export files above are the format the API reads. A reader
 downloading a table gets it as ECSV instead (`campfire/dr_ecsv.py`), built
 once with the release; the release page redirects to that file. The bundle
 holds each table a second time as a FITS binary table (`campfire/dr_fits.py`):
@@ -317,51 +318,52 @@ flag is false while any file is pending.
 `$CAMPFIRE_ROOT/dr/<tag>/`:
 
 ```
-release.json                       the files route's answer + loaded_at, schema_version, the files
-README.md                          the citation sentence and the facts behind it (rewritten on every load)
-exports/<stream>/<scope>.jsonl.gz  the export files as fetched (scope named by the key rule above)
-meta/campfire.db                   a LocalStore (the live mirror's DDL) + release_manifest
-products/<relpath>                 the bytes, placed by the layout contract from the live storage_key
+release.json                    the files route's answer and the bundle's release.json (authors, DOI, data
+                                model), the bundle kept (sha256), held_programs, loaded_at, store_layout
+README.md                       the citation sentence and the facts behind it (rewritten on every load)
+bundle/campfire-<tag>.tar.gz    the release bundle as fetched
+meta/campfire.db                the release store, built from the kept bundle
+products/<relpath>              the bytes, placed by the layout contract from the storage key
 ```
 
-A file already on disk that verifies (sha256 + size from the files route) is kept;
-one that does not is fetched again. The store is derived from the kept files and
-nothing else: it is rebuilt from them whenever the set of files changes (a program
-granted or lost) or the client's `SCHEMA_VERSION` moved, with the
-`storage_objects.local_*` columns (what is on disk) carried across. The live
-mirror's purge, tombstone and schema-mismatch-delete logic never touch a release
-store. A release of a format version the client does not know is refused before
-anything is written.
+A release is its public tables, and the bundle carries them. The reader asks
+`/api/v1/dr/<tag>/files` for the release's record and `/api/dr/bundle?tag=<tag>`
+for the bundle (a redirect to the archive), signed out where the release pages
+are public, with the caller's credentials when this machine holds some. The
+bundle's key names the first 16 hex digits of its sha256: a kept bundle that
+matches is not fetched again, a fetched one is checked against it, and every
+member is checked against `SHA256SUMS`. A release of an export format or a data
+model the client does not read is refused before anything is written, naming
+the release's data model and the client's.
 
-Merging a stream's files into one table:
-
-- **objects**: one row per `object_id`; `programs` / `evidence_programs` /
-  `reviewed_spectrum_ids` unioned, `redshift_auto_spectrum_id` the non-null copy; the
-  six scoped aggregates plus `member_target_ids` recomputed over the `spectra` rows
-  held (the reader holds every published spectrum of its programs, so the result
-  describes exactly its view of the release).
-- **spectra**, **line_fits**: one row per `spectrum_id`; a fit takes the `field` of its
-  spectrum.
-- **catalog_matches**: one row per `match_id`, `programs` dropped.
-- **manifest**: kept whole in `release_manifest` (archive key, byte state, stamped
-  hash, for the byte pull), and mirrored into `storage_objects` so the live-shaped
-  code (`get_spectrum`, `find_local_path`) resolves a spectrum's file: there
-  `content_hash` is the hash of the bytes a reader of the release gets, the
-  `stamped_hash` of a stamped member, the live `content_hash` otherwise.
+The store is derived from the kept bundle and nothing else. Its tables are the
+bundle's `tables/*.ecsv` with the columns and types of the bundle's
+`docs/data-model.json` (the release's data model, never today's), plus, on the
+six tables the client's queries read, the live mirror's own columns, filled
+from the release's tables (an object's target names, a fit's field, a match's
+object name, a band's wavelength). The `files` table becomes `storage_objects`
+(the byte pull's plan; `content_hash` is the sha256 of the bytes a reader
+downloads, none for a gzipped file, which lands decompressed) and
+`release_manifest` (address, stamp state, frozen and stamped hashes; read by the
+byte pull, `campfire identify` and `campfire provenance check`). A store built
+with another layout (another client) is rebuilt from the kept bundle when it is
+opened, with no network, the `storage_objects.local_*` columns (what is on disk)
+carried across. The live mirror's purge, tombstone and schema-mismatch logic
+never touch a release store.
 
 `Campfire(dr=tag)` reads this store and nothing else (design §4.7: it fails
 closed, `DRModeError`, on every live branch).
 
 The bytes (`campfire pull --dr <tag> --obs ... | --program ... | --field ... | --all`,
 P5-2) go through the same download engine as a live pull, planned from the
-release store's `storage_objects`, presigned with `?dr=<tag>` (the storage
-presign route answers with the release's archived copies, members the release
-does not hold archived omitted), verified against the hash the store carries
-(the stamped bytes' hash for a stamped member) and recorded on the release
-store, so an interrupted pull resumes at file granularity. The live tree and
-the live mirror are never touched. `GET /api/v1/dr` lists the releases a caller
-may read (`campfire dr list`); `POST /api/v1/identify` answers what the archive
-knows about a file's bytes (`campfire identify`, `identify_files`).
+release store's `storage_objects`, fetched from the addresses the release's file
+list gives (its public pool, served signed out; no presign, no account),
+verified against the hash the store carries and recorded on the release store,
+so an interrupted pull resumes at file granularity. A file the list gives no
+address is skipped and reported. The live tree and the live mirror are never
+touched. `GET /api/v1/dr` lists the releases a caller may read (`campfire dr
+list`); `POST /api/v1/identify` answers what the archive knows about a file's
+bytes (`campfire identify`, `identify_files`).
 
 
 ## Citation and provenance files (P5-3)
@@ -373,21 +375,22 @@ public at the freeze (the set the DOI record holds) plus the caller's own, from
 per call and never stored on the release row, which every account and the public
 reader role read whole. `campfire cite TAG` /
 `Campfire(dr=TAG).cite()` (`campfire/cite.py`) build the sentence of design §4.5
-from the release record, the programs the reader holds (the `spectra` stream's
-scopes of the files route's answer) and that roster: public programs are cited
+from the release record, the programs the reader holds (those of the pulled release's tables,
+`held_programs`; else the `spectra` stream's scopes of the files route's
+answer) and that roster: public programs are cited
 through the DOI, the others described with the pipeline versions they were
 reduced with (exact from the pulled store's `spectra`, else the roster's union).
 A live client answers "generate a provenance file".
 
 A provenance file (`campfire provenance`, `campfire/provenance.py`, format
-`campfire-provenance/1`) is JSON:
+`campfire-provenance/2`) is JSON:
 
 ```
 format, created_at, client_version, base_url, channel ("live"), latest_dr, last_synced_at,
 selection: {lists, observations, programs, objects},
-objects: [{object_id, version, redshift, redshift_auto, redshift_inspected, redshift_quality,
+objects: [{object_name, version, redshift, redshift_auto, redshift_inspected, redshift_quality,
            field, programs, last_inspected_at, last_data_change_at}],
-files:   [{storage_key, spectrum_id, object_id, observation, program_slug, field, grating,
+files:   [{storage_key, spectrum_name, object_name, observation, program_slug, field, grating,
            cfpipe_version, crds_context, reduced_at, server_hash, science_hash, size_bytes,
            local_path, sha256, local_science_hash, in_releases}],
 summary: {objects, files, files_on_disk}
@@ -396,7 +399,8 @@ summary: {objects, files, files_on_disk}
 `sha256` is the hash of the bytes on the author's disk at writing time (null when
 the file is not there), `server_hash` the registry's; `in_releases` the pulled
 releases on that machine holding those bytes or that science. Nothing is sent
-anywhere. `campfire provenance check FILE [--dr TAG] [--offline]` re-hashes the
+anywhere. Version 2 renamed `spectrum_id` / `object_id` (they held names) to
+`spectrum_name` / `object_name`; a version-1 file is read under the new keys. `campfire provenance check FILE [--dr TAG] [--offline]` re-hashes the
 files (`ok` / `modified` / `missing` / `not-recorded`), asks `identify` about the
 recorded bytes (the archive's sentence per file), compares the science hashes
 against a pulled release's `release_manifest`, and reports objects whose version

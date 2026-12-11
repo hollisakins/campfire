@@ -14,7 +14,6 @@ release hold the same science.
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional
@@ -158,22 +157,22 @@ def load(path: Path) -> dict:
 
 
 def _release_rows(data_dir: Path, tag: str) -> dict[str, dict]:
-    from .dr_store import release_dir
+    from .dr_store import bundle_path, open_store, release_dir
+    from .exceptions import DRLoadError
 
-    db = release_dir(data_dir, tag) / 'meta' / 'campfire.db'
-    if not db.exists():
+    root = release_dir(data_dir, tag)
+    if not (root / 'meta' / 'campfire.db').exists() and not bundle_path(root, tag).exists():
         raise ProvenanceError(f"release {tag} is not on this machine; run `campfire pull spec --dr {tag}` first")
-    conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
-    conn.row_factory = sqlite3.Row
     try:
-        # spectrum_id held the name in a release store written before the rename
-        have = {r[1] for r in conn.execute("PRAGMA table_info(release_manifest)")}
-        name = 'spectrum_name' if 'spectrum_name' in have else 'spectrum_id'
-        return {r['spectrum_name']: dict(r) for r in conn.execute(
-            f"SELECT {name} AS spectrum_name, science_hash, content_hash, stamped_hash FROM release_manifest "
-            f"WHERE product_type = 'nirspec_spec' AND {name} IS NOT NULL")}
+        store = open_store(root)      # a store of another client is rebuilt from the kept bundle
+    except DRLoadError as e:
+        raise ProvenanceError(str(e)) from e
+    try:
+        return {r['spectrum_name']: dict(r) for r in store._conn.execute(
+            "SELECT spectrum_name, science_hash, content_hash, stamped_hash FROM release_manifest "
+            "WHERE product_type = 'nirspec_spec' AND spectrum_name IS NOT NULL")}
     finally:
-        conn.close()
+        store.close()
 
 
 def check(doc: dict, data_dir: Path, *, store=None, api=None, dr: Optional[str] = None) -> dict:
@@ -455,15 +454,16 @@ def _record(data_dir: Path, p: dict, result: dict) -> None:
     """Record the download on the store the file belongs to, when that store
     exists and knows the key (the live mirror, or the release store)."""
     from .db.store import LocalStore, SchemaMismatchError
-    from .dr_store import release_dir
+    from .dr_store import open_store, release_dir
+    from .exceptions import DRLoadError
 
     db = (data_dir / 'meta' / 'campfire.db' if p['source'] == 'live'
           else release_dir(data_dir, p['tag']) / 'meta' / 'campfire.db')
     if not db.exists():
         return
     try:
-        store = LocalStore(db)
-    except SchemaMismatchError:
+        store = LocalStore(db) if p['source'] == 'live' else open_store(db.parent.parent)
+    except (SchemaMismatchError, DRLoadError):
         return
     try:
         store.mark_object_synced(result['storage_key'], result['local_path'], result['local_file_hash'],
