@@ -990,6 +990,23 @@
       "compressed_suffixes": []
     },
     {
+      "name": "romanwfi_align",
+      "instrument": "romanwfi",
+      "tree": "reference",
+      "lifecycle": "user-state",
+      "bucket": null,
+      "scope_keys": [
+        "field"
+      ],
+      "subdir": "romanwfi/{field}/align",
+      "filename": null,
+      "suffix": null,
+      "legacy_prefix": null,
+      "mirrored": true,
+      "scheme_invariant": false,
+      "compressed_suffixes": []
+    },
+    {
       "name": "nircam_flat",
       "instrument": "nircam",
       "tree": "reference",

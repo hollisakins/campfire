@@ -286,7 +286,7 @@ up to an arcsecond is found, corrected and reported. An exposure that cannot
 be fitted keeps its Level 2 WCS, with a warning at align and at every combine.
 `method = "tie"` ties the exposures of a filter to each other instead. The
 maps are written to
-`reference/nircam/<field>/astrom_cats/tie/<field>_<filter>_tie_maps.ecsv`
+`reference/romanwfi/<field>/align/<field>_<filter>_maps.ecsv`
 (one row per exposure, with its star count, scatter and how far the Level 2
 WCS was from the catalog), never to the exposures, and the combine applies
 them. `combine` is NIRCam's
