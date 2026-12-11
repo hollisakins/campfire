@@ -335,6 +335,35 @@ def test_a_job_gets_its_maps_without_writing_the_table(env):
     assert os.stat(align.maps_path(field, 'f087')).st_mtime_ns == stamp
 
 
+def test_a_table_in_the_old_place_is_moved_unchanged(env, tmp_path):
+    """An earlier version kept the map table in the field's NIRCam catalog
+    directory: the first use moves it, so the field stays aligned."""
+    field, ra, dec, refcat, cfg = env
+    exp = _exposure(field, 'r0034201001001001001_0001_wfi01',
+                    *_displace(ra, dec, shift=(6.0, 2.0), noise=2.0))
+    table = align.align_filter(field, cfg, 'f087', refcat)
+    new = align.maps_path(field, 'f087')
+    assert new == os.path.join(str(tmp_path), 'root', 'reference', 'romanwfi',
+                               field.name, 'align',
+                               f'{field.name}_f087_maps.ecsv')
+    old_dir = os.path.join(field.refcat_dir, 'tie')
+    os.makedirs(old_dir)
+    old = os.path.join(old_dir, f'{field.name}_f087_tie_maps.ecsv')
+    units = os.path.join(old_dir, f'{field.name}_f087_tie_units.ecsv')
+    os.replace(new, old)
+    open(units, 'w').write('units')
+    field = _field(tmp_path)                       # a run later
+    assert set(field.tie_maps('f087')) == {os.path.basename(exp)}
+    assert not os.path.exists(old) and not os.path.exists(units)
+    assert open(new[:-len('_maps.ecsv')] + '_tie_units.ecsv').read() == 'units'
+    assert list(align.read_table(field, 'f087')['dx']) == list(table['dx'])
+    # a NIRCam tie's own files in that directory are left alone
+    nircam = os.path.join(old_dir, f'{field.name}_f150w_tie_units.ecsv')
+    open(nircam, 'w').close()
+    align.maps_path(field, 'f150w')
+    assert os.path.exists(nircam)
+
+
 def test_detections_of_a_replaced_level2_file_are_not_used(env):
     """The archive reprocessed a file and the download replaced it: the
     kept detections are the old file's, so the exposure counts as not

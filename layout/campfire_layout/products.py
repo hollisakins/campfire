@@ -511,6 +511,14 @@ _register(ProductSpec(
     lifecycle=LC.USER_STATE, scope_keys=("field",),
     subdir=lambda s: f"romanwfi/{s.field}/masks", legacy_prefix=None,
 ))
+# The WCS corrections a Roman field's align gives its exposures, one map table
+# per filter (``<field>_<filter>_maps.ecsv``; the tie method adds its unit and
+# detector tables). Kept with the field: the canonical exposures are shared.
+_register(ProductSpec(
+    name="romanwfi_align", instrument=RW, tree="reference", bucket=None,
+    lifecycle=LC.USER_STATE, scope_keys=("field",),
+    subdir=lambda s: f"romanwfi/{s.field}/align", legacy_prefix=None,
+))
 
 # --- shared calibration references (detector/filter-scoped, deduped by hash) -----
 

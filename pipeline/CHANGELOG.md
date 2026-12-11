@@ -99,6 +99,12 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **A Roman field's map tables are kept in `reference/romanwfi/<field>/align/`**
+  (`<field>_<filter>_maps.ecsv`; new layout kind `romanwfi_align`), not in
+  the field's NIRCam catalog directory under `tie/` with a `_tie_maps` name.
+  The catalog itself stays shared. A table in the old place is moved on first
+  use, unchanged, so an aligned field is not fitted again and its cells stay
+  current.
 - **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
   lists the field's sky cells with coverage and their blocks from the Level
   2 index alone (`roman/plan.py`), and with `--out` writes two job lists:

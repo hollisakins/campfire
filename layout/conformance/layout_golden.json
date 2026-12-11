@@ -702,6 +702,18 @@
       "tree_class": "user-state"
     },
     {
+      "product_type": "romanwfi_align",
+      "scope": {
+        "field": "hlwas"
+      },
+      "filename": "hlwas_f158_maps.ecsv",
+      "relpath": "reference/romanwfi/hlwas/align/hlwas_f158_maps.ecsv",
+      "key_legacy": null,
+      "key_canonical": null,
+      "bucket": null,
+      "tree_class": "user-state"
+    },
+    {
       "product_type": "raw_romanwfi",
       "scope": {
         "pid": "342",
