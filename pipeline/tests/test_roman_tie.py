@@ -235,6 +235,17 @@ def test_include_unaligned_keeps_the_maps_when_align_is_enabled_globally(env):
     assert flags.read_map(work, second)['dx'] == pytest.approx(3.5)
 
 
+def test_a_tie_with_nothing_to_tie_removes_the_previous_maps(env, monkeypatch):
+    from campfire_pipeline.nircam import orchestrate as nircam_orch
+    _tie(env)
+    assert env.field.tie_maps('f087')
+    monkeypatch.setattr(nircam_orch, '_read_tie_exposures',
+                        lambda paths, snr_min, n: [])
+    _tie(env)
+    assert env.field.tie_maps('f087') == {}
+    assert env.field.prepare_flags('f087', exclude_not_aligned=True) == []
+
+
 def test_an_exposure_with_no_source_above_snr_min_is_left_out(env, monkeypatch):
     from campfire_pipeline.nircam import orchestrate as nircam_orch
     real = nircam_orch._read_tie_exposures

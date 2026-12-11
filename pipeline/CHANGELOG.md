@@ -38,7 +38,7 @@ published to PyPI when that PR merges.
   canonical exposures and previews, which are no longer meant for publishing
   (layout: `scratch=True`, regenerable), and the outlier step's temporary
   files. `process` makes again whatever was purged. A combine flag file now
-  records a digest of its exposure (pixels, WCS, masks), so an exposure
+  records a digest of its exposure (pixels, noise arrays, WCS, masks), so an exposure
   rewritten with the same content (made again after a purge, or re-saved)
   keeps its outlier and bad-pixel flags and its mosaics are not rebuilt; any
   real change still resets them. In the combine, manifests hash each input once per run instead of

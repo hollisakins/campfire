@@ -95,6 +95,12 @@ def tie_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
             f"and the combine (run `cfpipe romanwfi process --field "
             f"{field.name}`)")
     if not pairs:
+        # a previous tie's maps would still admit these exposures, aligned
+        # on solutions this tie could not repeat
+        out = maps_path(field, filtname)
+        if os.path.exists(out):
+            os.remove(out)
+            log(f"tie[{filtname}]: the previous tie's maps are removed")
         return None
     refcat_hash = _nircam._refcat_hash(refcat_path)
     fingerprint = _fingerprint([p for p, _ in pairs], refcat_hash, tie_cfg)

@@ -14,8 +14,8 @@ small file per exposure, ``<flags_dir>/<rootname>_flags.fits``:
   again (``orchestrate._stale_flags``);
 * ``CANSIZE`` / ``CANMTNS``: the size and modification time of the canonical
   exposure the flags were derived from, and ``CANID`` a digest of what the
-  flags depend on (``_content_id``: the SCI and DQ pixels, the WCS, the
-  user and spike masks). A flag file whose canonical exposure has since been
+  flags depend on (``_content_id``: the SCI and DQ pixels, the noise
+  arrays, the WCS, the user and spike masks). A flag file whose canonical exposure has since been
   rewritten is stale and is reset, so the steps re-derive their flags, unless
   the digest still matches: an exposure made again unchanged (a Roman
   exposure on a purged scratch) keeps its flags and its ``FLAGID``, so no
@@ -73,11 +73,16 @@ def _canon_id(exposure_path):
     return int(st.st_size), str(st.st_mtime_ns)
 
 
+_CONTENT_EXTS = ('ERR', 'VAR_POISSON', 'VAR_RNOISE', 'VAR_FLAT', 'GWCS',
+                 'CFMASK', 'CFSPIKE')
+
+
 def _content_id(exposure_path):
     """Digest of what an exposure's combine flags depend on: the SCI and DQ
     pixels (``manifest.compute_file_hash``, memoized, so the mosaic manifests
-    reuse the read), the WCS (header cards and a GWCS extension), and the
-    user and spike masks the combine takes from the exposure."""
+    reuse the read), the noise arrays the outlier test weighs by (ERR and the
+    variances), the WCS (header cards and a GWCS extension), and the user and
+    spike masks the combine takes from the exposure."""
     import hashlib
     from campfire_pipeline.imaging.manifest import (
         compute_file_hash, compute_wcs_hash)
@@ -86,7 +91,7 @@ def _content_id(exposure_path):
     h.update(str(compute_wcs_hash(exposure_path)).encode())
     with fits.open(exposure_path, memmap=False,
                    do_not_scale_image_data=True) as hdul:
-        for name in ('GWCS', 'CFMASK', 'CFSPIKE'):
+        for name in _CONTENT_EXTS:
             if name in hdul:
                 h.update(name.encode())
                 hdu = hdul[name]

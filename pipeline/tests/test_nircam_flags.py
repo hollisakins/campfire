@@ -272,3 +272,18 @@ def test_bad_pixel_step_clears_the_cached_outlier_stamp(tmp_path, monkeypatch):
     config = {'nircam': {'bad_pixel': {'enabled': True}}}
     orchestrate._run_bad_pixel(f, config, 'f444w', 1, False, status)
     assert status.has(canon, 'CFP_BPIX') and not status.has(canon, 'CFP_OUT')
+
+
+def test_a_changed_noise_model_resets_the_flags(tmp_path):
+    f = _make_field(tmp_path)
+    canon = os.path.join(f.filter_dir('f444w'), f'{_ROOT}.fits')
+    _write_canonical(canon)
+    with fits.open(canon, mode='update') as hdul:
+        hdul.append(fits.ImageHDU(np.ones((4, 4), np.float32), name='VAR_RNOISE'))
+    work_dir = f.filter_dir('f444w', work=True)
+    f.prepare_flags('f444w')
+    flags.write_plane(work_dir, canon, 'OUT', np.zeros((4, 4), np.uint32), 'x')
+    with fits.open(canon, mode='update') as hdul:      # variance rescaled only
+        hdul['VAR_RNOISE'].data = hdul['VAR_RNOISE'].data * 1.7
+    f.prepare_flags('f444w')
+    assert not flags.has_step(work_dir, canon, 'CFP_OUT')
