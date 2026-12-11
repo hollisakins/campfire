@@ -36,6 +36,26 @@ published to PyPI when that PR merges.
   `MJD-BEG` / `MJD-AVG` / `MJD-END` in their SCI header (and so in the split
   `_sci.fits`), as NIRCam's do; an exposure whose Level 2 file has no
   `mid_time` takes its mid-time halfway between start and end.
+- **Roman sky cells are drizzled in blocks** (`imaging/blocks.py`): up to
+  `[romanwfi.resample].block_cells` x `block_cells` cells (default 4) as one
+  array, cut into the cells. A detector falls on four to nine cells and was
+  read and mapped once for each; now once per block. On 32 NEP F158 cells,
+  4 x 4 blocks took 168 s against 435 s cell by cell (40 detector reads
+  against 143; peak memory 16 GiB against 5). Cells and blocks are windows
+  of one pixel grid per projection region, so a cell is the same whatever
+  block made it: bit-identical at `pixfrac = 1` (all 32 cells, block sizes 1
+  to 6), to float rounding below it. Two things changed in the pixels to
+  get there. The drizzle library clips an input that is partly on the
+  output array along straight lines between its corners, and distortion
+  bows a WFI detector's edges by up to 4.5 pixels, so a sliver along the
+  edges was lost, a different one on each array: **the outer 6 pixels of
+  every detector now get no weight in a sky cell** (0.6% of its area). And a
+  block reaches 16 pixels beyond its cells, so a cell's outer pixels no
+  longer lack weight. Tiles of a field, for every instrument, are drizzled
+  as before and still lose both. Sky cells no longer carry a context image
+  (`CON`): a cell's `INPUTS` table lists the exposures that put weight on
+  it, and its manifest every exposure within 16 pixels of it.
+  Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
 - **Roman process and combine read and write far less** (for TACC, where the
