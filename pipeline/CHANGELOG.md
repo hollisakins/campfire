@@ -36,6 +36,14 @@ published to PyPI when that PR merges.
   flux. With CRDS parameters the frames match the archive's.
 
 ### Algorithm
+- **MIRI alignment detects sources on pixels flagged SATURATED**
+  (`imaging/align/detect.py`); it masks only DO_NOT_USE, as for Roman. A
+  ramp that saturates partway keeps a rate fitted from the groups before.
+  The four F2100W exposures of Abell 2744 program 6761 (150 groups in one
+  integration, sky saturated by about group 45) were 99% SATURATED, gave no
+  detections and were left out of the mosaic as NOT_ALIGNED; they now give
+  15-17 sources each. Other MIRI exposures, about 1% SATURATED, keep the
+  same detections in the cases checked.
 - **MIRI super-background: pools, masks and templates** (`miri/superbg.py`,
   `miri/steps/superbg.py`, `miri/visitmask.py`). Depth below is the scatter of
   0.3" apertures on blank sky, ours over the reference's.

@@ -60,14 +60,24 @@ DETECT_DQ_BITS = _DO_NOT_USE | _SATURATED | _NO_LIN_CORR
 # DO_NOT_USE takes over brighter than G ~ 14, where centroids fail. Masking
 # SATURATED as for JWST throws away most stars brighter than G ~ 18.
 ROMAN_DETECT_DQ_BITS = _DO_NOT_USE
+# MIRI: the same holds for a ramp that saturates partway, and on the sky, not
+# only on stars: a long F2100W ramp (A2744 program 6761: 150 groups, sky
+# saturated by about group 45) leaves 99% of the imager SATURATED with valid
+# rates. Masking SATURATED there detects nothing; with DO_NOT_USE alone each
+# exposure gives as many sources as the ones that are not saturated.
+MIRI_DETECT_DQ_BITS = _DO_NOT_USE
 
 
 def detect_dq_bits(header):
     """The DQ bits detection masks on the canonical file whose primary header
     is *header*: ``ROMAN_DETECT_DQ_BITS`` for a Roman file (``CFINSTR``),
-    else ``DETECT_DQ_BITS``."""
-    roman = str(header.get('CFINSTR', '')).strip().lower() == 'romanwfi'
-    return ROMAN_DETECT_DQ_BITS if roman else DETECT_DQ_BITS
+    ``MIRI_DETECT_DQ_BITS`` for a MIRI one (``INSTRUME``), else
+    ``DETECT_DQ_BITS``."""
+    if str(header.get('CFINSTR', '')).strip().lower() == 'romanwfi':
+        return ROMAN_DETECT_DQ_BITS
+    if str(header.get('INSTRUME', '')).strip().upper() == 'MIRI':
+        return MIRI_DETECT_DQ_BITS
+    return DETECT_DQ_BITS
 
 _FLOAT_COLUMNS = ('x', 'y', 'flux', 'fluxerr', 'mag', 'snr')
 
