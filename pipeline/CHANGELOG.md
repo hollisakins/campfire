@@ -27,7 +27,102 @@ published to PyPI when that PR merges.
 
 ## Unreleased
 
+### Calibration
+- **MIRI `detector1` runs with the CRDS parameters at every filter**
+  (`[miri.detector1] shower_filters = []`, was F560W, F770W, F1000W). The
+  stronger cosmic-ray shower settings flagged jumps on 99% of pixels (35%
+  with CRDS), made mosaics no deeper on SMILES and up to 23% shallower in some
+  Abell 2744 visits at F1000W, and took 22% of one COSMOS-3D source's F1000W
+  flux. With CRDS parameters the frames match the archive's.
+
 ### Algorithm
+- **MIRI alignment detects sources on pixels flagged SATURATED**
+  (`imaging/align/detect.py`); it masks only DO_NOT_USE, as for Roman. A
+  ramp that saturates partway keeps a rate fitted from the groups before.
+  The four F2100W exposures of Abell 2744 program 6761 (150 groups in one
+  integration, sky saturated by about group 45) were 99% SATURATED, gave no
+  detections and were left out of the mosaic as NOT_ALIGNED; they now give
+  15-17 sources each. Other MIRI exposures, about 1% SATURATED, keep the
+  same detections in the cases checked.
+- **MIRI super-background: pools, masks and templates** (`miri/superbg.py`,
+  `miri/steps/superbg.py`, `miri/visitmask.py`). Depth below is the scatter of
+  0.3" apertures on blank sky, ours over the reference's.
+  - `pool = "auto"` (default; `"time"` keeps the nearest-in-time pools)
+    searches per visit for a pool of whole visits, runs the best candidates
+    and the time pool through the template, the flags and the `bkg` step, and
+    scores each by aperture scatter in the visit's mosaic. A candidate
+    replaces the time pool only if it is more than `auto_margin = 0.02` better
+    at `auto_confidence = 0.975` over bootstrap draws, and never if it leaves
+    uncovered any part of the visit the time pool covers (aperture scatter
+    cannot see a hole). Abell 2744: 0.4-0.7% deeper at F770W, F1000W, F1280W
+    and F1800W, a few visits ~10% deeper, no filter shallower.
+  - Masks: each pass also detects sources in the mosaic of each visit
+    (`visit_masks = true`, dilation `[miri.superbg.visit_mask]`); on Abell
+    2744 F770W faint injected sources were caught 67-100% of the time against
+    ~20% and kept 93-98% of their flux against 78-88%, mosaic 6% deeper. The
+    template's masks take half the `bkg` step's dilation
+    (`[miri.superbg.mask]`): 0.5-5% deeper on SMILES and Abell 2744, source
+    fluxes within 0.05% to F1800W (0.5% at F2100W/F2550W). A field can add a
+    sky mask (`mask_file` in `[<field>.miri.superbg]`).
+  - Template holes (pixels masked in every donor) are flagged `DO_NOT_USE`
+    and filled by the mosaic (`hole_fill = 0`); `hole_fill > 0` interpolates
+    them, which spread warm pixels into negative blobs (Abell 2744 F560W: 5%
+    noisier). Inside a visit's holes, warm pixels (above 4x every neighbor on
+    the stack) are flagged: in program 7078 F560W ~200 of them outnumbered the
+    real sources and left six of eight exposures unaligned.
+  - `donor_match = 16`: before the donors are combined, each pool member's
+    smooth deviation from the pool median (16 px block-median mesh) is
+    removed, so a pixel with only some of the pool as donors gets the
+    template the whole pool would give. Noise at masked fake-source sites
+    4-5% lower, same recovered flux, mosaics 0.2-1.1% deeper; it removed
+    disks of light around sources in small-dither visits.
+  - `fill_pool = 16`: where every other exposure of a visit masks a pixel
+    (a small-dither visit around a bright source), its template there is the
+    median of all other visits' exposures, offset to the rest of its template.
+    The few frames of the pool's other visit had left haloes (Abell 2744
+    F1000W visit 4530001001: light 2.5-3" from its brightest star 0.023
+    MJy/sr, now 0.009). Depth unchanged or up to 0.5% deeper over nine
+    filters; fluxes and under-mask recovery unchanged.
+  - F2100W/F2550W add their visit's fine structure only where the exposure
+    has at least `min_pool` donors: from a few siblings it made Abell 2744's
+    mosaics 1.5x (F2550W) and 1.12x (F2100W) noisier.
+  - The superbg config hash now covers the whole `[miri.bkg]` section (it
+    covered `[miri.bkg.mask]`), since the pool search scores through the
+    `bkg` step: changing any `bkg` setting remakes the templates.
+  - `[miri.superbg.by_filter.<filter>]` replaces any key for one filter, and
+    `max_days = 0` means no limit. Per-pixel medians over a stack take one
+    sort (0.3 s instead of ~20 s for 48 full frames).
+- **MIRI `bkg`: windowed rows and columns, and inverse-variance weights.**
+  After the full-length row and column medians, the levels left along each
+  row and column in 256 px windows are removed (`[miri.bkg.striping]
+  row_window`, `column_window`; `readout.windowed_term`), each scaled by
+  n / (n + `window_shrink` = 64) for its n unmasked pixels so it fades to 0
+  under a mask; this removes detector-aligned spikes and striping that drifts
+  along the row. A source the mask misses loses a share of its flux to it:
+  on Abell 2744 F1000W, injected sources at unmasked sites kept 0.98x their
+  flux (S/N 0.98x; 0.93x with 128 px windows), masked sources and bright
+  fluxes are unchanged. The variance rescaled to the measured sky scatter is
+  written into `VAR_RNOISE`, as NIRCam's step does, so the drizzle's `ivm`
+  weights are inverse variances: with read noise alone the sky ran 12-35x
+  sqrt(`VAR_RNOISE`) by visit, visits were mis-weighted and the mosaic
+  background lifted one visit's sky by 0.2 sigma; mosaics 1-6% deeper at
+  F770W and F1000W.
+- **MIRI `edge` flags no rows by default** (`rows = 0`, was 16): after
+  `superbg` only the top 4-12 rows at F1500W-F2550W keep structure, and 16
+  rows made every mosaic 0.5-1.4% shallower and left seams between SMILES
+  pointings. `lyot_rows` / `lyot_columns` flag the Lyot field's margin alone,
+  for a field whose top Lyot rows a donor visit spoils (Abell 2744 F1500W:
+  16 rows removed a glow at 0.0-0.4% of depth).
+- **MIRI mosaic background masks take NIRCam's dilation at its angular
+  scale** (`[miri.resample] tier_dilate_size = [17, 13, 11, 9]`, half the
+  pixel count at 60 mas), removing more diffuse light around bright galaxies
+  and stars.
+- **Checks.** SMILES against DR1, scatter of 0.33" apertures, before
+  `donor_match`, `fill_pool` and the windowed terms: 0.99-1.015 of DR1's from
+  F560W to F1800W, 0.90-0.93 at F2100W and F2550W. Abell 2744 against the
+  UNCOVER v0.1 mosaics (`lyot_rows = 16` for that field), before the windowed
+  terms: 1.08-1.14 from F560W to F1800W, 1.47-1.53 at F2100W and F2550W; the
+  256 px windows were measured at F1000W only.
 - **Roman mosaics on a field's own tiles default to 60 mas** (was 55), so
   each pixel is 2 x 2 NIRCam 30 mas pixels; set
   `[<field>.romanwfi.resample].pixel_scale` to change it. Sky cells stay at
@@ -99,6 +194,11 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **MAST search drops MRS detector files filed under MIRI imaging.** With
+  `--backend search` (and `--target`), imaging taken alongside MRS listed the
+  two spectrograph detectors' files of each exposure under the imaging filter
+  (programs 4530 and 7078 on Abell 2744: 105 files, 36 GB). The default
+  backend was not affected.
 - **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
   lists the field's sky cells with coverage and their blocks from the Level
   2 index alone (`roman/plan.py`), and with `--out` writes two job lists:

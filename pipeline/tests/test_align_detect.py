@@ -271,3 +271,28 @@ def test_roman_detection_keeps_saturated_pixels():
     roman = fits.Header({'CFINSTR': 'romanwfi'})
     assert detect_dq_bits(roman) == ROMAN_DETECT_DQ_BITS == 1
     assert detect_dq_bits(fits.Header()) == DETECT_DQ_BITS
+
+
+def test_miri_detection_keeps_saturated_pixels(tmp_path):
+    """A MIRI ramp that saturates on the sky partway still has a valid rate:
+    an exposure flagged SATURATED almost everywhere must still give sources."""
+    from astropy.io import fits
+    from campfire_pipeline.imaging.align.detect import (
+        DETECT_DQ_BITS, MIRI_DETECT_DQ_BITS, detect_dq_bits)
+    assert detect_dq_bits(fits.Header({'INSTRUME': 'MIRI'})) == MIRI_DETECT_DQ_BITS == 1
+    assert detect_dq_bits(fits.Header({'INSTRUME': 'NIRCAM'})) == DETECT_DQ_BITS
+    shape = (200, 200)
+    rng = np.random.default_rng(3)
+    sci = rng.normal(0.0, 1.0, shape)
+    yy, xx = np.mgrid[:shape[0], :shape[1]]
+    for x0, y0 in ((50, 60), (140, 120), (90, 160)):
+        sci += 60.0 * np.exp(-((xx - x0) ** 2 + (yy - y0) ** 2) / (2 * 2.0 ** 2))
+    dq = np.full(shape, 2, 'uint32')            # SATURATED everywhere
+    for instrume, expect in (('MIRI', 3), ('NIRCAM', 0)):
+        path = tmp_path / f'{instrume}.fits'
+        fits.HDUList([fits.PrimaryHDU(header=fits.Header({'INSTRUME': instrume})),
+                      fits.ImageHDU(sci.astype('float32'), name='SCI'),
+                      fits.ImageHDU(np.ones(shape, 'float32'), name='ERR'),
+                      fits.ImageHDU(dq, name='DQ')]).writeto(path)
+        from campfire_pipeline.imaging.align.detect import detect_in_exposure
+        assert len(detect_in_exposure(str(path), fwhm=4.0)) == expect, instrume

@@ -119,3 +119,29 @@ class TestPurge:
         assert removed == 1
         assert sorted(p.name for p in tmp_path.iterdir()) == [
             "NRS_FIXEDSLIT_uncal.fits", "NRS_MSASPEC_uncal.fits"]
+
+
+class TestMiriDetectors:
+    """Imaging taken alongside MRS shares its fileset with the MRS detectors,
+    whose products carry no exp_type (programs 4530 and 7078 on Abell 2744:
+    the Search API listed two spectrograph files per imager exposure)."""
+
+    PRODUCTS = [
+        {"filename": "jw07078001001_04101_00001_mirimage_uncal.fits"},
+        {"filename": "jw07078001001_04101_00001_mirifushort_uncal.fits"},
+        {"filename": "jw07078001001_04101_00001_mirifulong_uncal.fits"},
+    ]
+
+    def test_imaging_drops_the_mrs_detectors(self):
+        uncal, _ = filter_products(self.PRODUCTS, "MIRI", exp_type="MIR_IMAGE")
+        assert [f["filename"] for f in uncal] == [
+            "jw07078001001_04101_00001_mirimage_uncal.fits"]
+
+    def test_mrs_drops_the_imager(self):
+        uncal, _ = filter_products(self.PRODUCTS, "MIRI", exp_type="MIR_MRS")
+        assert len(uncal) == 2 and all("mirifu" in f["filename"] for f in uncal)
+
+    def test_a_stated_exp_type_still_decides(self):
+        products = [dict(p, exp_type="MIR_IMAGE") for p in self.PRODUCTS[:1]]
+        uncal, _ = filter_products(products, "MIRI", exp_type="MIR_IMAGE")
+        assert len(uncal) == 1

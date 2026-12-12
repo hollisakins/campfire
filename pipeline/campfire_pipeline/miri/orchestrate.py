@@ -329,10 +329,12 @@ def _run_superbg(field, config, filtname, n_processes, overwrite, status,
             f"only)")
     from campfire_pipeline.miri.steps.superbg import run_superbg
     cfg = get_step_config('superbg', config, field)
-    mask_cfg = dict(get_step_config('bkg', config, field).get('mask', {}))
+    bkg_cfg = get_step_config('bkg', config, field)
+    # superbg's masks: [miri.bkg.mask] with the keys of [miri.superbg.mask]
+    mask_cfg = dict(bkg_cfg.get('mask', {}), **(cfg.get('mask') or {}))
     written = run_superbg(exposures, field, filtname, cfg, mask_cfg,
                           n_processes=n_processes, auxiliary=auxiliary,
-                          hold=hold)
+                          bkg_config=bkg_cfg, hold=hold)
     status.mark_all(written, 'CFP_SBKG')
 
 

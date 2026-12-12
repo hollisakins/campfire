@@ -546,13 +546,15 @@
 # MIRI imaging
 [miri.detector1]
     # Detector1Pipeline runs with the parameters CRDS delivers, as the
-    # published reductions do. Cosmic-ray showers are corrected at the short
-    # wavelengths only, where they stand out of a low background; SMILES
-    # applies the correction from F560W to F1500W. With the current CRDS
-    # defaults a threshold of 1.2 and a wider ellipse removed about half of
-    # the shower signal on SMILES F560W, the same as the jwst 1.12 code SMILES
-    # used; F1280W and F1500W already get showers from CRDS.
-    shower_filters = ["f560w", "f770w", "f1000w"]
+    # published reductions do. CRDS already corrects cosmic-ray showers from
+    # F560W to F1500W (extend_snr_threshold 3, ellipse ratio 1.1).
+    #
+    # Filters listed here take [miri.detector1.shower_jump] instead. None by
+    # default: with the more aggressive settings below at F560W and F1000W,
+    # final mosaics were no deeper on SMILES (0.99-1.00 of the CRDS depth in
+    # 0.33" apertures) and up to 23% shallower in some Abell 2744 visits at
+    # F1000W (0.94 over the mosaic); at F770W they flagged 99% of the pixels.
+    shower_filters = []
 
     [miri.detector1.shower_jump]
         find_showers = true
@@ -568,11 +570,26 @@
 
 [miri.edge]
     # Rows flagged at the top and bottom of the imager and Lyot fields, and
-    # columns at their left and right. The outermost rows carry a detector
-    # residual the super-background does not fully remove; on SMILES it was
-    # confined to about 25 rows at F2100W and F2550W.
-    rows = 16
+    # columns at their left and right (0: none; the step still flags what is
+    # outside those fields). After the super-background, structure along a
+    # row is left only in the top 4-12 rows at F1500W-F2550W (2-4x
+    # mid-detector at F2100W/F2550W); those rows still add more coverage than
+    # noise. Against 16 rows, 0 made every filter's mosaic deeper by 0.5-1.4%
+    # on SMILES and Abell 2744 (25 rows: 0.8% shallower at F2100W/F2550W), and
+    # removed the noisier seams between SMILES pointings that the SMILES DR1
+    # mosaics, which keep those rows, did not have.
+    rows = 0
     columns = 0
+    # The same for the Lyot field alone (the larger of the two applies
+    # there). On Abell 2744 F1500W the top Lyot rows of visit 6123005001,
+    # the only other visit in 6743001001's pool, run up to 0.75 MJy/sr below
+    # its middle; under the masks along that edge it was 6743's only donor,
+    # and left a glow along the field's top. 16 removed it, at 0.0-0.4% of
+    # depth across the nine Abell 2744 filters; elsewhere the top Lyot rows
+    # end within 0.1 sigma of the middle. Set per field
+    # ([<field>.miri.edge]).
+    lyot_rows = 0
+    lyot_columns = 0
 
 [miri.superbg]
     # Median of the field's own exposures per filter, sources masked, the
@@ -585,7 +602,7 @@
     # imager beside the notch can differ ten times more (F1800W); months
     # apart the whole pattern differs 10-30 times more, at any level.
     #
-    # Furthest a donor may be from the visit, in days.
+    # Furthest a donor may be from the visit, in days (0: no limit).
     max_days = 5.0
     # Largest difference in background level between a donor and the visit,
     # as a fraction of the visit's level (0: no limit, the default). Within
@@ -599,23 +616,124 @@
     # nearest min_pool anyway and is reported: it needs exposures taken
     # closer in time.
     min_pool = 12
+    # "time": the pools above. "auto": after the last mask pass a fast search
+    # adds (and drops) whole visits while that flattens the visit's own
+    # exposures by more than auto_tol (relative), up to auto_max_pool
+    # exposures, and goes on adding until the pool is as large as the time
+    # pool. Where it stopped, each pool of that extension and the time pool
+    # are then run through the template and the bkg step, and scored by the
+    # scatter of 0.33" apertures in the visit's mosaic; the best replaces the
+    # time pool only if it is more than auto_margin (relative) better, at
+    # auto_confidence over bootstrap draws of the apertures: the best of
+    # several noisy scores is biased low, and a visit of few apertures is
+    # not measured well enough to switch. The templates are the step's own
+    # (with the two-scale term where it applies). The bkg runs use the
+    # step's workers (-p) and add minutes per filter. The time limits above
+    # still serve the mask passes and that reference. See
+    # superbg.select_pools.
+    #
+    # A candidate that leaves more of the visit's mosaic uncovered than the
+    # time pool (by more than one aperture) is not used: aperture scatter
+    # cannot see a hole, and on Abell 2744 F560W the best-scoring pool of
+    # visit 4530001001 left 3% of it without coverage. Default "auto": with
+    # that rule, against "time", Abell 2744 mosaics were 0.4-0.7% deeper at
+    # F770W, F1000W, F1280W and F1800W, a few visits 10% deeper, and no
+    # filter shallower.
+    pool = "auto"
+    auto_tol = 0.001
+    auto_max_pool = 96
+    auto_margin = 0.02
+    auto_confidence = 0.975
     # Fewer exposures than this in a filter: no template at all.
     min_exposures = 4
     # Rounds of template -> subtract -> re-detect sources before the final
-    # templates. Masks are [miri.bkg.mask].
+    # templates. Masks are [miri.bkg.mask], with the keys of
+    # [miri.superbg.mask] replaced. A median over many donors already rejects
+    # a source few of them share; the mask is for the ones many share (the
+    # same pointing) and bright wings, and every masked pixel is a donor
+    # lost: half the bkg step's dilation (below) made mosaics 0.5-5% deeper
+    # on Abell 2744 and SMILES with source fluxes unchanged (within 0.05% to
+    # F1800W, 0.5% at F2100W/F2550W); no mask at all left the sources' own
+    # light in the template from F1800W on (+11% in flux at F2550W).
     mask_iterations = 2
+    # Each round also detects sources in the mosaic of each visit (about twice
+    # as deep as one exposure) and adds them to the per-exposure masks, which
+    # still catch what only one exposure shows.
+    visit_masks = true
+    # A field can add a mask of its own, a FITS image with a celestial WCS,
+    # nonzero where masked (a segmentation map or SRCMASK of deeper imaging),
+    # in reference/miri/<field>/masks/ or given as an absolute path:
+    #     [<field>.miri.superbg]
+    #         mask_file = "<name>.fits"
+    # Each exposure is masked wherever it falls on a masked pixel of the file,
+    # in every pass, on top of the masks found in the data.
     # Filters whose template adds the fine structure of the exposure's own
     # visit (scales below two_scale_highpass pixels). At F2100W and F2550W
     # the pattern changes between visits hours apart: on SMILES an all-visits
     # template leaves 1.7-2.4x the ideal pixel noise there. From F1280W to
-    # F1800W the term cost 11-14% in depth for no gain in flatness.
+    # F1800W the term cost 11-14% in depth for no gain in flatness. It is
+    # added only to exposures with at least min_pool donors: built from a
+    # few siblings over a few-donor template it adds their noise (Abell
+    # 2744 F2550W, 3 donors: mosaic 1.5x noisier with it; F2100W, 11: 1.12x).
     two_scale_filters = ["f2100w", "f2550w"]
     two_scale_highpass = 25
+    # Holes of the template: pixels masked in every donor, or (with
+    # hole_fill on) whose donors would add more than hole_noise times the
+    # exposure's own pixel noise. hole_fill > 0 interpolates them from the
+    # pixels around them at that scale in pixels; 0 (the default) leaves them
+    # without a template and flagged DO_NOT_USE, and the mosaic fills them
+    # from other exposures. The interpolation is a weighted mean, so a warm
+    # pixel beside a hole spreads into it: on Abell 2744 F560W it left
+    # negative blobs and made the mosaic 5% noisier than 0, which lost under
+    # 0.1% of the mosaic's coverage. (It was meant for small dithers such as
+    # program 7078's, where half the imager had no donor near in time.)
+    hole_fill = 0
+    hole_noise = 1.0
+    # Mesh cell (pixels) on which each pool member's smooth deviation from
+    # the pool's median is removed before the donors are combined
+    # (superbg.matched_stack; 0: off), in the final templates and the pool
+    # choice, not the mask passes. With 16: noise at masked fake-source
+    # sites 4-5% lower with the same recovered flux, mosaics 0.2-1.1%
+    # deeper.
+    donor_match = 16
+    # Where every other exposure of a visit masks a pixel, take the template
+    # there from all the other visits' exposures, offset to the rest of the
+    # template on a mesh of this many pixels (superbg.fill_from_all; 0:
+    # off), in the final templates. A small-dither visit masks the same area
+    # around a bright source in every exposure, and the few frames of its
+    # pool's other visit, the only donors there, left disks of light around
+    # those sources: on Abell 2744 F1000W (visit 4530001001, pool 6761's 4
+    # short exposures) the light 2.5-3" from its brightest star went from
+    # 0.023 to 0.009 MJy/sr, what its raw frames hold against other visits'
+    # background. Depth unchanged or up to 0.5% deeper on all nine Abell 2744
+    # filters; fluxes and under-mask recovery unchanged.
+    fill_pool = 16
     # Pixels this far out of a pool's stack are flagged in every exposure
     # of the visit.
     # Of pixels above 5 sigma on SMILES, 70-93% repeat between halves of the
     # data; at the 3 sigma SMILES used, 46-78%.
     warm_nsigma = 5.0
+
+    # A table [miri.superbg.by_filter.<filter>] replaces any key above for one
+    # filter. None is set by default: no limit on time (max_days = 0) left
+    # the deep visits of Abell 2744 F770W (program 5578) 50-90% noisier in
+    # 0.3" apertures, their pool filled with shallower exposures of other
+    # programs, and changed no other visit measurably; on SMILES (F770W,
+    # F1800W) no max_days or max_pool changed the depth by more than 2%.
+
+    # Keys of [miri.bkg.mask] replaced for the template's masks: half its
+    # dilation (see mask_iterations).
+    [miri.superbg.mask]
+        tier_dilate_size = [16, 12, 10, 9]
+
+    # Keys of the masks above replaced for the visit-mosaic detections only,
+    # whose dilation is 0.6x the per-exposure one. Measured with the bkg
+    # step's full dilation on Abell 2744 F770W: 0.6x masked 36% of the good
+    # pixels instead of 49%, with the same depth and the same share of faint
+    # injected sources caught (67% and 100% at 0.4 and 0.8 x an exposure's
+    # pixel noise); 0.4x and 0.25x lost depth and flux.
+    [miri.superbg.visit_mask]
+        tier_dilate_size = [10, 7, 6, 5]
 
 [miri.bkg]
     # The chain NIRCam's bkg step runs (imaging/bkg_chain.py), with a level
@@ -652,6 +770,23 @@
         # 0.8-0.9x the white-noise expectation on SMILES; a 15-row smoothing
         # left visible striping.
         row_smooth = 1
+        # Pixels (0: off): the levels left along each row (column) after the
+        # terms above, in windows of this many columns (rows), half a window
+        # apart, in the imager and Lyot fields separately (readout.windowed_term).
+        # It removes row/column spikes and striping that drifts along the row.
+        # A source the mask misses raises the median of its lines, so the term
+        # takes a share of its flux: on Abell 2744 F1000W, injected sources
+        # at unmasked sites came back at 0.98x the flux of no windows with
+        # 256 (S/N 0.98x; blank-sky noise 1% lower), 0.93x with 128 (S/N
+        # 0.94x, though blank sky reads 3.5% lower). Masked sources and the
+        # fluxes of bright ones are unchanged.
+        row_window = 256
+        column_window = 256
+        # Each window's level is scaled by n / (n + window_shrink), n its
+        # unmasked pixels in the line, so it fades to 0 where a mask covers
+        # the window instead of resting on the few pixels left (a hard cutoff
+        # left streaks beside bright sources, worst in the red filters).
+        window_shrink = 64
         remask_each_iter = true
 
     [miri.bkg.bkg2d]
@@ -787,7 +922,8 @@
     tier_kernel_size = [25, 15, 5, 2]
     tier_npixels = [15, 10, 3, 1]
     tier_nsigma = [1.5, 1.5, 1.5, 1.5]
-    tier_dilate_size = [33, 25, 21, 19]
+    # NIRCam's dilation at its angular scale: half its pixels at 60 mas.
+    tier_dilate_size = [17, 13, 11, 9]
     bg_box_size = 10
     bg_filter_size = 5
     bg_exclude_percentile = 90

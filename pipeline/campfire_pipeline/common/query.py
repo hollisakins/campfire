@@ -50,6 +50,24 @@ DEFAULT_EXP_TYPES = {
     "MIRI": ("MIR_IMAGE",),
 }
 
+# MIRI detectors that only ever take spectrograph (MRS) exposures. An imager
+# exposure taken alongside MRS shares its fileset with them, and
+# /list_products gives those files no exp_type of their own, so the product
+# filter tells them apart by the detector in the filename.
+MIRI_MRS_DETECTORS = ("mirifushort", "mirifulong")
+
+
+def _miri_detector_mismatch(filename, requested):
+    """True when a MIRI uncal's detector cannot hold a ``requested`` type."""
+    detector = filename.rsplit("_uncal.fits", 1)[0].rsplit("_", 1)[-1].lower()
+    wants_mrs = [("MRS" in e) for e in requested]
+    if detector in MIRI_MRS_DETECTORS:
+        return not any(wants_mrs)
+    if detector == "mirimage":
+        return all(wants_mrs)
+    return False
+
+
 # Imaging instruments: raw files are partitioned ``<inst>/{PID}/{filter}/``,
 # ``--filters`` applies, and each PID directory carries a ``manifest.ecsv``.
 IMAGING_INSTRUMENTS = ("NIRCAM", "MIRI")
@@ -621,7 +639,9 @@ def filter_products(products, instrument="NIRSPEC", exp_type=None):
     own ``exp_type`` is set and isn't one of them are dropped. JWST visits
     can bundle imaging + WFSS exposures into the same MAST fileset, so the
     search-level fileset condition isn't enough — each product's exp_type
-    has to be checked individually.
+    has to be checked individually. A MIRI product with no ``exp_type`` is
+    judged by its detector: the MRS detectors of an exposure taken alongside
+    imaging are not imaging.
 
     Returns (uncal_files, aux_files) where each is a list of
     dicts with 'filename', 'uri', and 'size' keys.
@@ -635,6 +655,10 @@ def filter_products(products, instrument="NIRSPEC", exp_type=None):
         if requested:
             p_exp = (p.get("exp_type") or "").upper()
             if p_exp and p_exp not in requested:
+                dropped_by_exp_type += 1
+                continue
+            if (not p_exp and instrument == "MIRI"
+                    and _miri_detector_mismatch(p["filename"], requested)):
                 dropped_by_exp_type += 1
                 continue
         uncal_files.append(p)
