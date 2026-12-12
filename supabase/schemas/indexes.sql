@@ -61,7 +61,8 @@ CREATE INDEX IF NOT EXISTS idx_objects_programs
 CREATE INDEX IF NOT EXISTS idx_objects_gratings
     ON public.objects USING gin (gratings);
 
--- Observation filter pre-filter (objects_matching_observation_filter, #491).
+-- The stored observations array (#491). The object lists filter the viewer's
+-- observations (objects_scoped) and no longer use it as a pre-filter.
 CREATE INDEX IF NOT EXISTS idx_objects_observations
     ON public.objects USING gin (observations);
 
@@ -92,6 +93,12 @@ CREATE INDEX IF NOT EXISTS idx_objects_is_active
 -- predicate.
 CREATE INDEX IF NOT EXISTS idx_objects_updated_at
     ON public.objects USING btree (updated_at);
+
+-- Objects of more than one program (~4% of the catalog): the only ones a
+-- viewer can read in part, so object_aggregate_exceptions finds a viewer's
+-- partly readable objects here instead of scanning the catalog.
+CREATE INDEX IF NOT EXISTS idx_objects_multi_program
+    ON public.objects USING btree (object_id) WHERE (cardinality(programs) > 1);
 
 -- =============================================================================
 -- catalog_matches

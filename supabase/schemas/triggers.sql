@@ -900,6 +900,162 @@ CREATE TRIGGER recompute_needs_review_objects_update
   FOR EACH STATEMENT EXECUTE FUNCTION public.recompute_needs_review_from_objects();
 
 
+-- ---------------------------------------------------------------------------
+-- Per-program object aggregates (object_program_aggregates)
+-- ---------------------------------------------------------------------------
+-- Statement-level AFTER triggers, the needs-review pattern above: each hands
+-- the objects a statement touched to refresh_object_program_aggregates (a
+-- member changed) or refresh_object_aggregate_mismatches (only the stored
+-- columns changed), narrowing UPDATEs to the rows whose relevant columns
+-- moved. The refreshes write only their own tables, so nothing re-fires.
+DROP FUNCTION IF EXISTS public.refresh_object_program_aggregates_from_targets CASCADE;
+
+CREATE OR REPLACE FUNCTION public.refresh_object_program_aggregates_from_targets() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_ids integer[] := '{}';
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        v_ids := ARRAY(SELECT DISTINCT n.object_id FROM new_rows n WHERE n.object_id IS NOT NULL);
+    ELSIF TG_OP = 'DELETE' THEN
+        v_ids := ARRAY(SELECT DISTINCT o.object_id FROM old_rows o WHERE o.object_id IS NOT NULL);
+    ELSE
+        -- what a target contributes: its object, program, observation, name
+        -- (the spectra key) and whether it counts as published. The rows
+        -- whose old and new versions differ in those, both versions (so the
+        -- losing and the receiving object), as a set difference: hashed,
+        -- where joining the two transition tables (no statistics) is planned
+        -- as a nested loop that grows with the square of the statement.
+        v_ids := ARRAY(
+            SELECT DISTINCT x.object_id
+            FROM ((SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM new_rows
+                   EXCEPT
+                   SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM old_rows)
+                  UNION ALL
+                  (SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM old_rows
+                   EXCEPT
+                   SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM new_rows)) AS x
+            WHERE x.object_id IS NOT NULL);
+    END IF;
+    PERFORM public.refresh_object_program_aggregates(v_ids);
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_targets_insert ON public.targets;
+CREATE TRIGGER refresh_object_program_aggregates_targets_insert
+  AFTER INSERT ON public.targets REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_targets();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_targets_update ON public.targets;
+CREATE TRIGGER refresh_object_program_aggregates_targets_update
+  AFTER UPDATE ON public.targets
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_targets();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_targets_delete ON public.targets;
+CREATE TRIGGER refresh_object_program_aggregates_targets_delete
+  AFTER DELETE ON public.targets REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_targets();
+
+DROP FUNCTION IF EXISTS public.refresh_object_program_aggregates_from_spectra CASCADE;
+
+CREATE OR REPLACE FUNCTION public.refresh_object_program_aggregates_from_spectra() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_ids integer[] := '{}';
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        v_ids := ARRAY(
+            SELECT DISTINCT t.object_id FROM new_rows n
+            JOIN targets t ON t.target_name = n.target_name
+            WHERE t.object_id IS NOT NULL);
+    ELSIF TG_OP = 'DELETE' THEN
+        v_ids := ARRAY(
+            SELECT DISTINCT t.object_id FROM old_rows o
+            JOIN targets t ON t.target_name = o.target_name
+            WHERE t.object_id IS NOT NULL);
+    ELSE
+        -- what a spectrum contributes: its target, publication state,
+        -- grating, S/N and exposure time; both versions of a changed row, as
+        -- a set difference (see the targets trigger above)
+        v_ids := ARRAY(
+            SELECT DISTINCT t.object_id
+            FROM ((SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows
+                   EXCEPT
+                   SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM old_rows)
+                  UNION ALL
+                  (SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM old_rows
+                   EXCEPT
+                   SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows)) AS x
+            JOIN targets t ON t.target_name = x.target_name
+            WHERE t.object_id IS NOT NULL);
+    END IF;
+    PERFORM public.refresh_object_program_aggregates(v_ids);
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_spectra_insert ON public.spectra;
+CREATE TRIGGER refresh_object_program_aggregates_spectra_insert
+  AFTER INSERT ON public.spectra REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_spectra();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_spectra_update ON public.spectra;
+CREATE TRIGGER refresh_object_program_aggregates_spectra_update
+  AFTER UPDATE ON public.spectra
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_spectra();
+
+DROP TRIGGER IF EXISTS refresh_object_program_aggregates_spectra_delete ON public.spectra;
+CREATE TRIGGER refresh_object_program_aggregates_spectra_delete
+  AFTER DELETE ON public.spectra REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_program_aggregates_from_spectra();
+
+-- The stored side of the fast path: an INSERT, or an UPDATE of a stored
+-- aggregate column (or object_name, which leads search_text), re-decides the
+-- object's mismatch rows. A deleted object's rows go with it (ON DELETE
+-- CASCADE).
+DROP FUNCTION IF EXISTS public.refresh_object_aggregate_mismatches_from_objects CASCADE;
+
+CREATE OR REPLACE FUNCTION public.refresh_object_aggregate_mismatches_from_objects() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM public.refresh_object_aggregate_mismatches(ARRAY(SELECT n.object_id FROM new_rows n));
+    ELSE
+        -- the rows whose new version differs in those columns, as a set
+        -- difference (see the targets trigger above)
+        PERFORM public.refresh_object_aggregate_mismatches(ARRAY(
+            SELECT x.object_id
+            FROM (SELECT object_id, programs, gratings, observations, n_targets, n_spectra,
+                         max_snr, max_exposure_time, search_text, object_name FROM new_rows
+                  EXCEPT
+                  SELECT object_id, programs, gratings, observations, n_targets, n_spectra,
+                         max_snr, max_exposure_time, search_text, object_name FROM old_rows) AS x));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS refresh_object_aggregate_mismatches_objects_insert ON public.objects;
+CREATE TRIGGER refresh_object_aggregate_mismatches_objects_insert
+  AFTER INSERT ON public.objects REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_aggregate_mismatches_from_objects();
+
+DROP TRIGGER IF EXISTS refresh_object_aggregate_mismatches_objects_update ON public.objects;
+CREATE TRIGGER refresh_object_aggregate_mismatches_objects_update
+  AFTER UPDATE ON public.objects
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_object_aggregate_mismatches_from_objects();
+
+
 -- Per-spectrum DQ flag changes
 DROP TRIGGER IF EXISTS track_spectrum_dq_changes ON public.spectra;
 CREATE TRIGGER track_spectrum_dq_changes
@@ -1222,6 +1378,9 @@ REVOKE ALL ON FUNCTION public.sync_photometry_object() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_shutter_publication() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_spectra_target_scope() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sync_line_object() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.refresh_object_program_aggregates_from_targets() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.refresh_object_program_aggregates_from_spectra() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.refresh_object_aggregate_mismatches_from_objects() FROM PUBLIC, anon, authenticated;
 -- GoTrue inserts auth.users as supabase_auth_admin; the trigger fires without an
 -- EXECUTE check, but keep the grant explicit so the intent is readable.
 GRANT EXECUTE ON FUNCTION public.handle_new_user() TO supabase_auth_admin;

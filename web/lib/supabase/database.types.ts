@@ -818,6 +818,26 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"object_aggregate_mismatches": {
+                  Row: {
+                    "include_unpublished": boolean,"object_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "include_unpublished": boolean,"object_id": number
+                  }
+                  Update: {
+                    "include_unpublished"?: boolean,"object_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "object_aggregate_mismatches_object_id_fkey"
+      columns: ["object_id"]
+isOneToOne: false
+      referencedRelation: "objects"
+      referencedColumns: ["object_id"]
+    }
+                  ]
                 },"object_list_members": {
                   Row: {
                     "added_at": string | null,"added_by": string | null,"dec": number,"id": number,"list_id": number,"notes": string | null,"object_id": number | null,"ra": number
@@ -877,6 +897,26 @@ isOneToOne: false
                   }
                   Relationships: [
                     
+                  ]
+                },"object_program_aggregates": {
+                  Row: {
+                    "gratings": (string)[],"include_unpublished": boolean,"max_exposure_time": number | null,"max_snr": number | null,"n_spectra": number,"n_targets": number,"object_id": number,"observation": string,"program_slug": string,"target_names": (string)[]
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "gratings": (string)[],"include_unpublished": boolean,"max_exposure_time"?: number | null,"max_snr"?: number | null,"n_spectra": number,"n_targets": number,"object_id": number,"observation": string,"program_slug": string,"target_names": (string)[]
+                  }
+                  Update: {
+                    "gratings"?: (string)[],"include_unpublished"?: boolean,"max_exposure_time"?: number | null,"max_snr"?: number | null,"n_spectra"?: number,"n_targets"?: number,"object_id"?: number,"observation"?: string,"program_slug"?: string,"target_names"?: (string)[]
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "object_program_aggregates_object_id_fkey"
+      columns: ["object_id"]
+isOneToOne: false
+      referencedRelation: "objects"
+      referencedColumns: ["object_id"]
+    }
                   ]
                 },"objects": {
                   Row: {
@@ -2001,6 +2041,11 @@ isOneToOne: false
 "nirspec_review_apply":
 { Args: { "p_changes": Json,"p_observation": string }; Returns: Json
                            },
+"object_aggregate_exceptions":
+{ Args: { "p_include_unpublished"?: boolean,"p_program_slugs": (string)[] }; Returns: {
+              "gratings": (string)[],"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"object_id": number,"observations": (string)[],"programs": (string)[],"search_text": string
+            }[]
+                           },
 "object_band_columns":
 { Args: { "p_bands": Json,"p_include_unpublished"?: boolean,"p_program_slugs": (string)[] }; Returns: {
               "band_columns": Json,"object_id": number
@@ -2024,10 +2069,23 @@ isOneToOne: false
               "object_id": number,"snr": number
             }[]
                            },
+"object_program_combination":
+{ Args: { "p_include_unpublished": boolean,"p_object_ids": (number)[],"p_program_slugs": (string)[] }; Returns: {
+              "gratings": (string)[],"include_unpublished": boolean,"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"object_id": number,"observations": (string)[],"programs": (string)[],"target_names": (string)[]
+            }[]
+                           },
 "object_scoped_aggregates":
 { Args: { "p_include_unpublished"?: boolean,"p_object_id": number,"p_program_slugs": (string)[] }; Returns: {
               "gratings": (string)[],"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"observations": (string)[],"programs": (string)[]
             }[]
+                           },
+"object_scoped_aggregates_from_members":
+{ Args: { "p_include_unpublished"?: boolean,"p_object_id": number,"p_program_slugs": (string)[] }; Returns: {
+              "gratings": (string)[],"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"observations": (string)[],"programs": (string)[]
+            }[]
+                           },
+"object_search_text":
+{ Args: { "p_object_name": string,"p_observations": (string)[],"p_programs": (string)[],"p_target_names": (string)[] }; Returns: string
                            },
 "objects_matching_band_filter":
 { Args: { "p_band": string,"p_include_unpublished"?: boolean,"p_mag_max": number,"p_mag_min": number,"p_program_slugs": (string)[],"p_snr_max": number,"p_snr_min": number }; Returns: number[]
@@ -2040,6 +2098,11 @@ isOneToOne: false
                            },
 "objects_matching_observation_filter":
 { Args: { "p_include_unpublished"?: boolean,"p_observations": (string)[],"p_program_slugs": (string)[] }; Returns: number[]
+                           },
+"objects_scoped":
+{ Args: { "p_include_unpublished"?: boolean,"p_program_slugs": (string)[] }; Returns: {
+              "aggregates_scoped": boolean,"created_at": string,"dec": number,"field": string,"gratings": (string)[],"has_photometry": boolean,"has_published_spectrum": boolean,"inspected_used_auto": boolean,"is_active": boolean,"is_public": boolean,"last_data_change_at": string,"last_inspected_at": string,"last_inspected_by": string,"last_inspected_by_uuid": string,"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"needs_review": boolean,"object_id": number,"object_name": string,"observations": (string)[],"photo_z": number,"photo_z_err_hi": number,"photo_z_err_lo": number,"programs": (string)[],"ra": number,"redshift": number,"redshift_auto": number,"redshift_auto_spectrum_id": number,"redshift_inspected": number,"redshift_quality": number,"reviewed_spectrum_ids": (number)[],"search_text": string,"updated_at": string,"version": number
+            }[]
                            },
 "pointings_from_jsonb":
 { Args: { "p_observation": string,"p_pointings": Json }; Returns: {
@@ -2097,6 +2160,12 @@ isOneToOne: false
                            },
 "refresh_filter_options":
 { Args: Record<PropertyKey, never>; Returns: undefined
+                           },
+"refresh_object_aggregate_mismatches":
+{ Args: { "p_object_ids": (number)[] }; Returns: undefined
+                           },
+"refresh_object_program_aggregates":
+{ Args: { "p_object_ids": (number)[] }; Returns: undefined
                            },
 "refresh_observations_overview":
 { Args: Record<PropertyKey, never>; Returns: undefined

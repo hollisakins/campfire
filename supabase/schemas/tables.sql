@@ -568,6 +568,58 @@ COMMENT ON COLUMN "public"."objects"."version" IS 'Phase A: optimistic-locking c
 COMMENT ON COLUMN "public"."objects"."is_active" IS 'Phase A: false = soft-deleted (orphaned by reconciliation). Hidden from list/map/queue/CSV; reachable via direct URL with banner; admin endpoint reactivates.';
 
 
+-- What each (program, observation) contributes to an object's aggregate
+-- columns, in each publication mode: include_unpublished = false counts only
+-- what a viewer of published data sees (targets with a published spectrum,
+-- their published spectra), true counts every member, any status. A target
+-- belongs to one program and one observation, so an object's values for any
+-- set of readable programs are an exact combination of these rows: counts
+-- add, maxima take the max, gratings / target names / observations union.
+-- Keyed by observation as well as program so a share link (one observation
+-- of one program) reads only its observation's rows.
+--
+-- Internal: written only by refresh_object_program_aggregates (triggers on
+-- targets, spectra and objects), never by a client; not in the data model,
+-- the sync mirror or a release. Nothing in it depends on a program being
+-- public, so a program made public needs no rewrite. Readers:
+-- object_scoped_aggregates, object_aggregate_exceptions, objects_scoped
+-- (functions.sql). Guard: check_object_program_aggregates.sql.
+CREATE TABLE IF NOT EXISTS "public"."object_program_aggregates" (
+    "object_id" integer NOT NULL,
+    "include_unpublished" boolean NOT NULL,
+    "program_slug" "text" NOT NULL,
+    "observation" "text" NOT NULL,
+    "n_targets" integer NOT NULL,
+    "n_spectra" integer NOT NULL,
+    "max_snr" double precision,
+    "max_exposure_time" double precision,
+    "gratings" "text"[] NOT NULL,
+    -- for the scoped search text (object_name + target names + programs + observations)
+    "target_names" "text"[] NOT NULL
+);
+
+ALTER TABLE "public"."object_program_aggregates" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."object_program_aggregates" IS 'Per (object, program, observation, publication mode) contribution to the object''s aggregate columns; combined per viewer by object_scoped_aggregates / object_aggregate_exceptions. Trigger-maintained (refresh_object_program_aggregates), internal.';
+
+
+-- The objects whose stored aggregate columns (programs, gratings,
+-- observations, n_targets, n_spectra, max_snr, max_exposure_time,
+-- search_text) are NOT what combining every row of object_program_aggregates
+-- in that mode gives: an object with an unpublished member (published mode),
+-- or one whose stored columns lag its members. For every other object a
+-- viewer who reads all its programs sees exactly the stored columns, which is
+-- the fast path of every list. Kept by refresh_object_aggregate_mismatches.
+CREATE TABLE IF NOT EXISTS "public"."object_aggregate_mismatches" (
+    "object_id" integer NOT NULL,
+    "include_unpublished" boolean NOT NULL
+);
+
+ALTER TABLE "public"."object_aggregate_mismatches" OWNER TO "postgres";
+
+COMMENT ON TABLE "public"."object_aggregate_mismatches" IS 'Objects whose stored aggregate columns differ from the combination of all their object_program_aggregates rows in a publication mode (those objects are always recomputed). Trigger-maintained (refresh_object_aggregate_mismatches), internal.';
+
+
 
 CREATE TABLE IF NOT EXISTS "public"."catalog_matches" (
     "match_id" integer NOT NULL,
@@ -3186,6 +3238,20 @@ ALTER TABLE ONLY "public"."objects"
 
 
 
+ALTER TABLE ONLY "public"."object_program_aggregates"
+    ADD CONSTRAINT "object_program_aggregates_pkey" PRIMARY KEY ("object_id", "include_unpublished", "program_slug", "observation");
+
+ALTER TABLE ONLY "public"."object_program_aggregates"
+    ADD CONSTRAINT "object_program_aggregates_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE CASCADE;
+
+ALTER TABLE ONLY "public"."object_aggregate_mismatches"
+    ADD CONSTRAINT "object_aggregate_mismatches_pkey" PRIMARY KEY ("object_id", "include_unpublished");
+
+ALTER TABLE ONLY "public"."object_aggregate_mismatches"
+    ADD CONSTRAINT "object_aggregate_mismatches_object_id_fkey" FOREIGN KEY ("object_id") REFERENCES "public"."objects"("object_id") ON DELETE CASCADE;
+
+
+
 ALTER TABLE ONLY "public"."object_lists"
     ADD CONSTRAINT "object_lists_pkey" PRIMARY KEY ("id");
 
@@ -3892,6 +3958,20 @@ GRANT ALL ON TABLE "public"."dr_deposit_series" TO "service_role";
 REVOKE ALL ON TABLE "public"."deploy_scope_state" FROM "anon";
 GRANT ALL ON TABLE "public"."deploy_scope_state" TO "authenticated";
 GRANT ALL ON TABLE "public"."deploy_scope_state" TO "service_role";
+
+
+-- Internal aggregate tables: read under RLS by the catalog functions running
+-- as the caller, written only by their SECURITY DEFINER refresh functions.
+REVOKE ALL ON TABLE "public"."object_program_aggregates" FROM "anon";
+REVOKE ALL ON TABLE "public"."object_program_aggregates" FROM "authenticated";
+REVOKE ALL ON TABLE "public"."object_program_aggregates" FROM "service_role";
+GRANT SELECT ON TABLE "public"."object_program_aggregates" TO "authenticated";
+GRANT SELECT ON TABLE "public"."object_program_aggregates" TO "service_role";
+REVOKE ALL ON TABLE "public"."object_aggregate_mismatches" FROM "anon";
+REVOKE ALL ON TABLE "public"."object_aggregate_mismatches" FROM "authenticated";
+REVOKE ALL ON TABLE "public"."object_aggregate_mismatches" FROM "service_role";
+GRANT SELECT ON TABLE "public"."object_aggregate_mismatches" TO "authenticated";
+GRANT SELECT ON TABLE "public"."object_aggregate_mismatches" TO "service_role";
 
 
 -- storage_objects is an admin/internal registry (RLS admin-only); not granted to anon.

@@ -6,10 +6,12 @@
 -- access. Filtering on it alone made a PRISM-only row (as displayed) match an
 -- M-grating filter through an unpublished or proprietary sibling spectrum,
 -- and inversely excluded such rows from a "none of M" filter. This asserts
--- the canonical helper objects_matching_grating_filter() and the catalog RPCs
--- get_filtered_objects_paginated() / get_filtered_object_ids() scope the
--- filter to spectra the viewer can actually see. get_adjacent_objects() and
--- get_csv_export_objects() reuse the same helper + pre-filter pattern.
+-- the spectra-side helper objects_matching_grating_filter() and the catalog
+-- RPCs get_filtered_objects_paginated() / get_filtered_object_ids() scope the
+-- filter to spectra the viewer can actually see, and (section 5) that the
+-- lists, which filter the viewer's gratings from objects_scoped, select
+-- exactly the helper's set in every mode. get_adjacent_objects() and
+-- get_csv_export_objects() filter the same objects_scoped column.
 --
 -- Run locally:
 --   eval "$(supabase status -o env | grep '^DB_URL=')"
@@ -191,11 +193,10 @@ BEGIN
 
   -- 4) Same guarantees under real RLS, as a normal authenticated viewer ------
   -- The RPCs are SECURITY INVOKER, and the spectra SELECT policy hides
-  -- draft/revoked rows from non-admins outright — so the fast-path probe in
-  -- object_scoped_aggregates that looks for unpublished siblings cannot see
-  -- them here; only its visible-count-vs-stored-n_spectra probe can. This
-  -- section is what catches an RLS-blind fast path (run as owner above, RLS
-  -- is bypassed and the unpublished-probe alone would suffice).
+  -- draft/revoked rows from non-admins outright, so the fast path must not
+  -- depend on seeing them: it is decided by object_aggregate_mismatches,
+  -- written by the owner's triggers. This section catches an RLS-blind fast
+  -- path (run as owner above, RLS is bypassed).
   -- zzz_gf_pub is public, so it is accessible with no JWT claims set.
   PERFORM set_config('role', 'authenticated', true);
 
@@ -236,7 +237,39 @@ BEGIN
 
   PERFORM set_config('role', 'none', true);
 
-  RAISE NOTICE 'OK: grating filter scoping holds (helper + paginated + object_ids RPCs, owner + authenticated).';
+  -- 5) The lists select exactly the helper's set, every mode and scope -------
+  DECLARE
+    v_scope   TEXT[];
+    v_unpub   BOOLEAN;
+    v_mode    TEXT;
+    v_sel     TEXT[];
+    v_list    TEXT[];
+    v_helper  TEXT[];
+  BEGIN
+    FOREACH v_scope SLICE 1 IN ARRAY ARRAY[ARRAY['zzz_gf_pub', 'zzz_gf_pub'], ARRAY['zzz_gf_pub', 'zzz_gf_prop']] LOOP
+      FOREACH v_sel SLICE 1 IN ARRAY ARRAY[ARRAY['G395M', 'G395M'], ARRAY['PRISM', 'G395M']] LOOP
+        FOREACH v_mode IN ARRAY ARRAY['any', 'all', 'none'] LOOP
+          FOREACH v_unpub IN ARRAY ARRAY[false, true] LOOP
+            SELECT COALESCE(array_agg(f.object_name ORDER BY f.object_name), '{}') INTO v_list
+              FROM public.get_filtered_object_ids(p_program_slugs => v_scope, p_fields => ARRAY['zzz_gf_field'],
+                                                  p_gratings => v_sel, p_gratings_mode => v_mode,
+                                                  p_include_unpublished => v_unpub) f;
+            SELECT COALESCE(array_agg(o.object_name ORDER BY o.object_name), '{}') INTO v_helper
+              FROM objects o
+             WHERE o.field = 'zzz_gf_field'
+               AND (v_mode = 'none') <> (o.object_id IN (
+                     SELECT public.objects_matching_grating_filter(v_sel, CASE WHEN v_mode = 'all' THEN 'all' ELSE 'any' END, v_scope, v_unpub)));
+            IF v_list IS DISTINCT FROM v_helper THEN
+              RAISE EXCEPTION 'list vs helper (scope %, gratings %, mode %, unpublished %): % vs %',
+                v_scope, v_sel, v_mode, v_unpub, v_list, v_helper;
+            END IF;
+          END LOOP;
+        END LOOP;
+      END LOOP;
+    END LOOP;
+  END;
+
+  RAISE NOTICE 'OK: grating filter scoping holds (helper + paginated + object_ids RPCs, owner + authenticated; the lists select the helper''s set).';
 END $$;
 
 ROLLBACK;

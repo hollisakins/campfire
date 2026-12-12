@@ -380,6 +380,43 @@ CREATE POLICY "admin_objects_delete"
 
 
 -- =============================================================================
+-- object_program_aggregates / object_aggregate_mismatches (internal)
+-- =============================================================================
+-- No write policy: only the SECURITY DEFINER refresh functions write them.
+
+ALTER TABLE object_program_aggregates ENABLE ROW LEVEL SECURITY;
+
+-- A program's contribution is read like the program's targets: the program
+-- must be accessible, a share link reads its one observation, and the
+-- all-status rows (drafts and revoked spectra counted) are admin-only, as
+-- the targets and spectra a non-admin cannot see. No is_public column: the
+-- rule reads accessible_program_slugs(), so making a program public changes
+-- no row.
+DROP POLICY IF EXISTS "select_object_program_aggregates_by_access" ON object_program_aggregates;
+CREATE POLICY "select_object_program_aggregates_by_access"
+  ON object_program_aggregates FOR SELECT TO authenticated
+  USING (
+    -- containment, not = ANY: a program test the planner keeps out of the
+    -- index condition, so a key lookup is one descent on (object_id, mode)
+    -- rather than one per accessible program
+    ARRAY[program_slug] <@ (SELECT public.accessible_program_slugs())::text[]
+    AND (NOT include_unpublished OR (SELECT public.is_admin()))
+    AND ((SELECT NOT public.is_link_account())
+         OR observation = (SELECT public.link_observation()))
+  );
+
+ALTER TABLE object_aggregate_mismatches ENABLE ROW LEVEL SECURITY;
+
+-- A row names an object id and a mode, nothing of its members; every read
+-- joins it to the objects row under that table's policy. A per-row test here
+-- (EXISTS on objects) was planned as a scan of the whole catalog per list call.
+DROP POLICY IF EXISTS "select_object_aggregate_mismatches_by_access" ON object_aggregate_mismatches;
+CREATE POLICY "select_object_aggregate_mismatches_by_access"
+  ON object_aggregate_mismatches FOR SELECT TO authenticated
+  USING (true);
+
+
+-- =============================================================================
 -- catalog_matches
 -- =============================================================================
 

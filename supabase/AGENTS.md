@@ -114,10 +114,11 @@ identifiers (`dr_snapshot_scoped_columns`) are scoped to the spectra the
 reader can read: authenticated cannot select them from `snap_<tag>.objects`
 (column privileges, set at the seal), `snapshot_query` returns them through
 `dr_snapshot_scope_objects` (the snapshot's copy of
-`object_scoped_aggregates`, made from the live body at the seal), and they are
+`object_scoped_aggregates`, made at the seal from the live
+`object_scoped_aggregates_from_members`), and they are
 neither filterable nor sortable, except `max_snr` and `max_exposure_time`
-(`dr_snapshot_stored_columns`), which filter and sort on the stored value as
-in the live browser, through SECURITY DEFINER helpers that return only the
+(`dr_snapshot_stored_columns`), which filter and sort on the stored value
+(the live catalog uses the reader's own values, below), through SECURITY DEFINER helpers that return only the
 matching objects or their rank (offset paging, no cursor), never the value;
 readers of every program of the object and admins get the stored row. Never re-scope them in TypeScript or Python. A
 release's file list follows the same rule
@@ -197,6 +198,16 @@ program is public or the viewer holds access to it. When adding or changing tabl
   `photometry.object_id`, `line_fits.stale_redshift`. A client-supplied value is
   recomputed away. `lines` / `photometry` rows are written only through
   `line_fits_upsert` / `catalog_matches_upsert`, which replace a parent's rows wholesale.
+  `object_program_aggregates` and `object_aggregate_mismatches` are written
+  only by `refresh_object_program_aggregates` (statement triggers on targets,
+  spectra and objects).
+- **An object's aggregate columns are read as the reader's.** `programs`,
+  `gratings`, `observations`, `n_targets`, `n_spectra`, `max_snr`,
+  `max_exposure_time` and `search_text` on `objects` cover every member. A
+  live catalog read that sorts, filters, searches, pages or shows them goes
+  through `objects_scoped` (lists) or `object_scoped_aggregates` (one row),
+  never the stored columns; the tree compiles `max_snr` /
+  `max_exposure_time` the same way. Guard: `check_object_program_aggregates.sql`.
 - **A new program-gated catalog table** gets the same shape as `spectra`: a
   trigger-maintained `is_public` column and a read policy of the form
   `(NOT is_link_account() AND is_public) OR <scope array>`. Then extend
