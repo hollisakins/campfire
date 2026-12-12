@@ -617,6 +617,23 @@ CREATE TABLE IF NOT EXISTS "public"."object_aggregate_mismatches" (
 
 ALTER TABLE "public"."object_aggregate_mismatches" OWNER TO "postgres";
 
+-- One object's aggregate values as a viewer reads them: the row type of
+-- object_aggregate_exceptions, so a list RPC computes a viewer's exceptions
+-- once per call (an array of these) and every statement of the call reuses it.
+CREATE TYPE "public"."object_scoped_values" AS (
+    "object_id" integer,
+    "programs" "text"[],
+    "gratings" "text"[],
+    "observations" "text"[],
+    "n_targets" integer,
+    "n_spectra" integer,
+    "max_snr" double precision,
+    "max_exposure_time" double precision,
+    "search_text" "text"
+);
+
+ALTER TYPE "public"."object_scoped_values" OWNER TO "postgres";
+
 COMMENT ON TABLE "public"."object_aggregate_mismatches" IS 'Objects whose stored aggregate columns differ from the combination of all their object_program_aggregates rows in a publication mode (those objects are always recomputed). Trigger-maintained (refresh_object_aggregate_mismatches), internal.';
 
 

@@ -205,7 +205,7 @@ program is public or the viewer holds access to it. When adding or changing tabl
   `gratings`, `observations`, `n_targets`, `n_spectra`, `max_snr`,
   `max_exposure_time` and `search_text` on `objects` cover every member. A
   live catalog read that sorts, filters, searches, pages or shows them goes
-  through `objects_scoped` (lists) or `object_scoped_aggregates` (one row),
+  through `objects_scoped` / `objects_scoped_with` (lists) or `object_scoped_aggregates` (one row),
   never the stored columns; the tree compiles `max_snr` /
   `max_exposure_time` the same way. Guard: `check_object_program_aggregates.sql`.
 - **A new program-gated catalog table** gets the same shape as `spectra`: a

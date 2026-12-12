@@ -1122,15 +1122,82 @@ $$;
 GRANT EXECUTE ON FUNCTION public.objects_scoped(TEXT[], BOOLEAN) TO authenticated, service_role;
 
 
+-- objects_scoped with the exceptions given: the list RPCs compute a viewer's
+-- exceptions once per call (object_aggregate_exceptions into an array) and
+-- read it in each of their statements; NULL reads the stored columns as
+-- they are, for a statement that filters and sorts on no aggregate column
+-- (its page shows the viewer's values per row, object_scoped_aggregates).
+CREATE OR REPLACE FUNCTION public.objects_scoped_with(
+  p_program_slugs TEXT[],
+  p_include_unpublished BOOLEAN,
+  p_exceptions public.object_scoped_values[],
+  -- the exceptions' ids, passed as a value of their own so the test below is
+  -- a hashed comparison with a constant in the caller's plan
+  p_exception_ids INTEGER[]
+)
+RETURNS TABLE(
+  object_id integer, object_name text, field text, ra double precision, "dec" double precision,
+  created_at timestamp with time zone, n_targets integer, n_spectra integer, programs text[],
+  gratings text[], max_snr double precision, max_exposure_time double precision,
+  updated_at timestamp with time zone, observations text[], has_photometry boolean,
+  photo_z double precision, photo_z_err_hi double precision, photo_z_err_lo double precision,
+  redshift_auto double precision, redshift_inspected numeric(10,6), redshift_quality integer,
+  redshift numeric(10,6), last_inspected_at timestamp with time zone, last_inspected_by_uuid uuid,
+  last_data_change_at timestamp with time zone, version integer, is_active boolean,
+  inspected_used_auto boolean, search_text text, has_published_spectrum boolean,
+  reviewed_spectrum_ids integer[], needs_review boolean, is_public boolean,
+  last_inspected_by text, redshift_auto_spectrum_id integer,
+  aggregates_scoped boolean
+)
+LANGUAGE sql STABLE
+AS $$
+  -- Two arms, not a left join with a CASE per column: every row but the few
+  -- exceptions carries its stored columns untouched, and only the
+  -- exceptions are joined to their values.
+  SELECT o.object_id, o.object_name, o.field, o.ra, o.dec,
+         o.created_at, o.n_targets, o.n_spectra, o.programs,
+         o.gratings, o.max_snr, o.max_exposure_time,
+         o.updated_at, o.observations,
+         o.has_photometry, o.photo_z, o.photo_z_err_hi, o.photo_z_err_lo,
+         o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.redshift,
+         o.last_inspected_at, o.last_inspected_by_uuid, o.last_data_change_at, o.version,
+         o.is_active, o.inspected_used_auto, o.search_text,
+         o.has_published_spectrum, o.reviewed_spectrum_ids, o.needs_review, o.is_public,
+         o.last_inspected_by, o.redshift_auto_spectrum_id,
+         false
+  FROM public.objects o
+  WHERE o.programs && p_program_slugs
+    AND NOT (o.object_id = ANY (COALESCE(p_exception_ids, '{}'::integer[])))
+  UNION ALL
+  SELECT o.object_id, o.object_name, o.field, o.ra, o.dec,
+         o.created_at, x.n_targets, x.n_spectra, x.programs,
+         x.gratings, x.max_snr, x.max_exposure_time,
+         o.updated_at, x.observations,
+         o.has_photometry, o.photo_z, o.photo_z_err_hi, o.photo_z_err_lo,
+         o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.redshift,
+         o.last_inspected_at, o.last_inspected_by_uuid, o.last_data_change_at, o.version,
+         o.is_active, o.inspected_used_auto, x.search_text,
+         o.has_published_spectrum, o.reviewed_spectrum_ids, o.needs_review, o.is_public,
+         o.last_inspected_by, o.redshift_auto_spectrum_id,
+         true
+  FROM unnest(p_exceptions) x
+  JOIN public.objects o ON o.object_id = x.object_id
+  WHERE o.programs && p_program_slugs
+$$;
+
+GRANT EXECUTE ON FUNCTION public.objects_scoped_with(TEXT[], BOOLEAN, public.object_scoped_values[], INTEGER[]) TO authenticated, service_role;
+
+
 -- =============================================================================
 -- objects_matching_grating_filter
 -- =============================================================================
 -- Viewer-scoped grating filtering for the object-level catalog RPCs
--- (issue #488). The object lists no longer call it: they filter the
--- viewer's gratings from objects_scoped, which give the same set from the
--- per-program rows. It stays as the spectra-side statement of that set,
--- which check_grating_filter_scoping.sql holds the lists to; the call-site
--- notes below describe the lists before that change.
+-- (issue #488). The object lists decide on the viewer's gratings
+-- (objects_scoped_with) and use this set, plus the viewer's exceptions, only
+-- as the candidate ids that test runs on (an id test can use the primary key
+-- under RLS; the GIN index on objects.gratings cannot, && not being
+-- leakproof). check_grating_filter_scoping.sql holds the lists to this set;
+-- the call-site notes below describe the lists before that change.
 --
 -- The stored objects.gratings array is computed at deploy time across ALL
 -- member spectra — blind to publication status and spanning programs the
@@ -1816,9 +1883,8 @@ REVOKE ALL ON FUNCTION public.measurement_sort_key(TEXT, JSONB, JSONB) FROM PUBL
 -- =============================================================================
 -- Viewer-scoped observation filtering for the object-level catalog RPCs
 -- (issue #491 — same root cause as #488, on the observations axis). Like
--- objects_matching_grating_filter, no longer called by the object lists
--- (they filter objects_scoped's observations); kept as the targets-side
--- statement of the set check_observation_filter_scoping.sql holds them to.
+-- objects_matching_grating_filter, the object lists use it only for their
+-- candidate ids and decide on the viewer's observations (objects_scoped_with).
 --
 -- The stored objects.observations array is computed at deploy time across ALL
 -- member targets — blind to publication status and spanning programs the
@@ -4260,6 +4326,13 @@ DECLARE
   v_coord_search_active BOOLEAN;
   v_comment_search_active BOOLEAN;
   v_grating_filter_active BOOLEAN;
+  v_scoped_filter BOOLEAN;
+  v_scoped_sort BOOLEAN;
+  v_exceptions public.object_scoped_values[];
+  v_exception_ids INTEGER[];
+  v_grating_candidates INTEGER[];
+  v_program_candidates INTEGER[];
+  v_observation_candidates INTEGER[];
   v_gratings_mode TEXT;
   v_observation_filter_active BOOLEAN;
   v_list_filter_active BOOLEAN;
@@ -4356,16 +4429,56 @@ BEGIN
   -- selection as no filter (the pre-#491 predicate's explicit behavior).
   v_observation_filter_active := (p_observations IS NOT NULL AND COALESCE(array_length(p_observations, 1), 0) > 0);
 
+  -- The viewer's exceptions (object_aggregate_exceptions), computed once
+  -- for every statement of the call and only when a filter or the sort
+  -- reads an aggregate column; otherwise the statements read the stored
+  -- columns and the page shows the viewer's values per row.
+  v_scoped_filter := v_grating_filter_active OR v_observation_filter_active
+    OR COALESCE(array_length(p_filter_programs, 1), 0) > 0
+    OR p_max_snr_min IS NOT NULL OR p_max_snr_max IS NOT NULL
+    OR p_max_exposure_time_min IS NOT NULL OR p_max_exposure_time_max IS NOT NULL
+    OR p_search IS NOT NULL;
+  v_scoped_sort := p_sort_column IN ('n_targets', 'n_spectra', 'max_snr', 'max_exposure_time');
+  IF v_scoped_filter OR v_scoped_sort THEN
+    v_exceptions := ARRAY(SELECT ROW(e.*)::public.object_scoped_values
+                          FROM public.object_aggregate_exceptions(p_program_slugs, p_include_unpublished) e);
+    v_exception_ids := ARRAY(SELECT (e).object_id FROM unnest(v_exceptions) e);
+  END IF;
+  -- Candidates for the monotone filters: every object outside the
+  -- exceptions whose values can match is in the spectra / targets-side set
+  -- (a superset of the viewer's, members of p_program_slugs); exceptions are
+  -- always candidates. The exact test on the viewer's values
+  -- (objects_scoped_with) runs on these only.
+  IF v_grating_filter_active AND v_gratings_mode <> 'none' THEN
+    v_grating_candidates := ARRAY(SELECT public.objects_matching_grating_filter(p_gratings, v_gratings_mode, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF v_observation_filter_active THEN
+    v_observation_candidates := ARRAY(SELECT public.objects_matching_observation_filter(p_observations, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF COALESCE(array_length(p_filter_programs, 1), 0) > 0 THEN
+    v_program_candidates := ARRAY(SELECT DISTINCT t.object_id FROM public.targets t
+                                  WHERE t.program_slug = ANY(v_filtered_program_slugs) AND t.object_id IS NOT NULL);
+  END IF;
+
   -- Step 1: count — a second full pass over the filter, so only when the
   -- caller doesn't already know the total for this filter set (#501).
   IF p_include_count THEN
     SELECT COUNT(*) INTO v_total_count
-    FROM public.objects_scoped(p_program_slugs, p_include_unpublished) o
+    FROM public.objects_scoped_with(p_program_slugs, p_include_unpublished,
+                                CASE WHEN v_scoped_filter THEN v_exceptions END, CASE WHEN v_scoped_filter THEN v_exception_ids END) o
     WHERE
       -- Access control is objects_scoped's (programs && p_program_slugs); a
       -- program filter tests the viewer's programs
       (p_filter_programs IS NULL OR array_length(p_filter_programs, 1) IS NULL
            OR o.programs && v_filtered_program_slugs)
+      -- candidate ids for the monotone filters (an id test, which RLS lets use
+      -- the primary key; the array tests on objects cannot use their GIN
+      -- indexes under RLS, && not being leakproof). aggregates_scoped is a
+      -- constant per arm of objects_scoped_with, so the exceptions' arm drops
+      -- the test and the stored arm keeps only the id test.
+      AND (NOT v_grating_filter_active OR v_gratings_mode = 'none' OR (o.aggregates_scoped OR o.object_id = ANY(v_grating_candidates)))
+      AND (NOT v_observation_filter_active OR (o.aggregates_scoped OR o.object_id = ANY(v_observation_candidates)))
+      AND (COALESCE(array_length(p_filter_programs, 1), 0) = 0 OR (o.aggregates_scoped OR o.object_id = ANY(v_program_candidates)))
       AND o.is_active = true
       -- B1: hide objects with no published spectrum (fail-closed).
       AND (p_include_unpublished OR o.has_published_spectrum)
@@ -4393,10 +4506,8 @@ BEGIN
       AND (p_line IS NULL OR p_measurements_display_only OR o.object_id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR p_measurements_display_only OR o.object_id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.object_id = ANY(p_object_ids))
-      -- the viewer's search blob; the trigram index answers every row that
-      -- carries the stored one (objects_scoped.aggregates_scoped)
-      AND (p_search IS NULL OR ((o.aggregates_scoped OR o.object_id IN (SELECT __o.object_id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
-                                AND o.search_text ILIKE '%' || p_search || '%'))
+      -- the viewer's search blob (the trigram pre-filter is above)
+      AND (p_search IS NULL OR o.search_text ILIKE '%' || p_search || '%')
       AND (
         p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -4525,7 +4636,7 @@ BEGIN
           )))
         ELSE NULL
       END AS distance
-    FROM public.objects_scoped(p_program_slugs, p_include_unpublished) o
+    FROM public.objects_scoped_with(p_program_slugs, p_include_unpublished, v_exceptions, v_exception_ids) o
     -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
     LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = o.object_id
     -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
@@ -4535,6 +4646,14 @@ BEGIN
     WHERE
       (p_filter_programs IS NULL OR array_length(p_filter_programs, 1) IS NULL
            OR o.programs && v_filtered_program_slugs)
+      -- candidate ids for the monotone filters (an id test, which RLS lets use
+      -- the primary key; the array tests on objects cannot use their GIN
+      -- indexes under RLS, && not being leakproof). aggregates_scoped is a
+      -- constant per arm of objects_scoped_with, so the exceptions' arm drops
+      -- the test and the stored arm keeps only the id test.
+      AND (NOT v_grating_filter_active OR v_gratings_mode = 'none' OR (o.aggregates_scoped OR o.object_id = ANY(v_grating_candidates)))
+      AND (NOT v_observation_filter_active OR (o.aggregates_scoped OR o.object_id = ANY(v_observation_candidates)))
+      AND (COALESCE(array_length(p_filter_programs, 1), 0) = 0 OR (o.aggregates_scoped OR o.object_id = ANY(v_program_candidates)))
       AND o.is_active = true
       AND (p_include_unpublished OR o.has_published_spectrum)
       AND (p_fields IS NULL OR array_length(p_fields, 1) IS NULL OR o.field = ANY(p_fields))
@@ -4561,10 +4680,8 @@ BEGIN
       AND (p_line IS NULL OR p_measurements_display_only OR o.object_id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR p_measurements_display_only OR o.object_id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.object_id = ANY(p_object_ids))
-      -- the viewer's search blob; the trigram index answers every row that
-      -- carries the stored one (objects_scoped.aggregates_scoped)
-      AND (p_search IS NULL OR ((o.aggregates_scoped OR o.object_id IN (SELECT __o.object_id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
-                                AND o.search_text ILIKE '%' || p_search || '%'))
+      -- the viewer's search blob (the trigram pre-filter is above)
+      AND (p_search IS NULL OR o.search_text ILIKE '%' || p_search || '%')
       AND (
         p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -4715,16 +4832,18 @@ BEGIN
         'field', fo.field,
         'ra', fo.ra,
         'dec', fo.dec,
-        -- The viewer's aggregates (objects_scoped), the values the filters,
-        -- sort and cursor above used. Deliberately NOT narrowed by
-        -- p_filter_programs: a program filter selects which objects appear,
-        -- but each row still shows the object's full accessible programs.
-        'n_targets', fo.n_targets,
-        'n_spectra', fo.n_spectra,
-        'programs', fo.programs,
-        'gratings', fo.gratings,
-        'max_snr', fo.max_snr,
-        'max_exposure_time', fo.max_exposure_time,
+        -- The viewer's aggregates, per page row (object_scoped_aggregates):
+        -- the values the filters, sort and cursor above used when they read
+        -- one (objects_scoped), and right for a page that did not.
+        -- Deliberately NOT narrowed by p_filter_programs: a program filter
+        -- selects which objects appear, but each row still shows the
+        -- object's full accessible programs.
+        'n_targets', sa.n_targets,
+        'n_spectra', sa.n_spectra,
+        'programs', sa.programs,
+        'gratings', sa.gratings,
+        'max_snr', sa.max_snr,
+        'max_exposure_time', sa.max_exposure_time,
         'line_snr', fo.line_snr,
         'band_mag', fo.band_mag,
         'band_snr', fo.band_snr,
@@ -4793,6 +4912,7 @@ BEGIN
         )
       ) AS obj_json
     FROM filtered_objects fo
+    LEFT JOIN LATERAL public.object_scoped_aggregates(fo.object_id, p_program_slugs, p_include_unpublished) sa ON true
     -- Drop the has_more overflow row before the per-row aggregates run.
     WHERE fo.rn <= p_page_size
   )
@@ -5088,6 +5208,27 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.catalog_query_scope_sql(text, text, text, jsonb) FROM PUBLIC, anon;
 
+-- The exception set (object_aggregate_exceptions) of a tree's scope, as
+-- the call the compiled text makes: the explicit scope, else the caller's
+-- accessible programs (RLS path, published only). One function so the
+-- executors (catalog_match_ids, catalog_query_objects) can find the call in
+-- the compiled text and point it at one computation per statement.
+CREATE OR REPLACE FUNCTION public.catalog_query_exceptions_sql(p_scope jsonb)
+RETURNS text
+LANGUAGE plpgsql IMMUTABLE
+AS $$
+BEGIN
+  IF p_scope IS NULL THEN
+    RETURN 'public.object_aggregate_exceptions((SELECT public.accessible_program_slugs()), false)';
+  END IF;
+  RETURN format('public.object_aggregate_exceptions(%s, %s)',
+                public.catalog_query_array_literal(COALESCE(p_scope -> 'slugs', '[]'::jsonb)
+                  || CASE WHEN jsonb_array_length(COALESCE(p_scope -> 'slugs', '[]'::jsonb)) = 0 THEN '[""]'::jsonb ELSE '[]'::jsonb END, 'text'),
+                CASE WHEN COALESCE((p_scope ->> 'unpub')::boolean, false) THEN 'true' ELSE 'false' END);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.catalog_query_exceptions_sql(jsonb) FROM PUBLIC, anon;
+
 -- One node, evaluated against table p_table under alias p_alias. p_catalog is
 -- 'live' or 'rel:<schema>' (which table names the {T:...} tokens render
 -- to; a release schema also brings its own whitelist and correlations); p_depth
@@ -5119,6 +5260,7 @@ DECLARE
   v_ra text; v_dec text; v_r text;
   v_inner text;
   v_src text;
+  v_pre text;
 BEGIN
   IF p_depth > 6 THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'catalog_query: tree nested deeper than 6 levels';
@@ -5238,13 +5380,24 @@ BEGIN
   IF p_catalog = 'live' AND p_table = 'objects' AND p_alias <> '__agg'
      AND v_col IN ('max_snr', 'max_exposure_time') THEN
     v_inner := public.catalog_query_node_sql(p_node, p_table, '__agg', p_catalog, p_depth, p_idx, p_scope);
-    v_src := CASE WHEN p_scope IS NULL
-      THEN 'public.object_aggregate_exceptions((SELECT public.accessible_program_slugs()), false)'
-      ELSE format('public.object_aggregate_exceptions(%s, %s)',
-                  public.catalog_query_array_literal(COALESCE(p_scope -> 'slugs', '[]'::jsonb)
-                    || CASE WHEN jsonb_array_length(COALESCE(p_scope -> 'slugs', '[]'::jsonb)) = 0 THEN '[""]'::jsonb ELSE '[]'::jsonb END, 'text'),
-                  CASE WHEN COALESCE((p_scope ->> 'unpub')::boolean, false) THEN 'true' ELSE 'false' END)
-    END;
+    -- catalog_query_objects joins the exceptions to the root as x: the root's
+    -- value is then a column of the row, no per-row subquery
+    IF p_alias = 'r' AND COALESCE((p_scope ->> 'exceptions_joined')::boolean, false) THEN
+      -- a lower bound is also a pre-filter on the stored column, which
+      -- bounds the viewer's value from above for every object but the
+      -- exceptions ($17, their ids): it narrows the scan before the join
+      v_pre := CASE
+        WHEN v_op IN ('gt', 'gte') THEN format('r.%I %s %s', v_col, CASE v_op WHEN 'gt' THEN '>' ELSE '>=' END,
+                                               public.catalog_query_literal(v_val, v_type))
+        WHEN v_op = 'not_null' THEN format('r.%I IS NOT NULL', v_col)
+        WHEN v_op = 'between' AND jsonb_typeof(v_val) = 'array' AND jsonb_typeof(v_val -> 0) NOT IN ('null')
+          THEN format('r.%I >= %s', v_col, public.catalog_query_literal(v_val -> 0, v_type))
+      END;
+      RETURN CASE WHEN v_pre IS NULL THEN '' ELSE format('(%s OR r.object_id = ANY($17)) AND ', v_pre) END
+             || format('(CASE WHEN x.object_id IS NULL THEN %s ELSE %s END)',
+                       replace(v_inner, '__agg.', 'r.'), replace(v_inner, '__agg.', 'x.'));
+    END IF;
+    v_src := public.catalog_query_exceptions_sql(p_scope);
     RETURN format('((%1$s AND %2$I.object_id NOT IN (SELECT __agg.object_id FROM %3$s __agg)) OR %2$I.object_id IN (SELECT __agg.object_id FROM %3$s __agg WHERE %4$s))',
                   replace(v_inner, '__agg.', format('%I.', p_alias)), p_alias, v_src, v_inner);
   END IF;
@@ -5337,9 +5490,19 @@ CREATE OR REPLACE FUNCTION public.catalog_tree_sql(
 RETURNS text
 LANGUAGE plpgsql STABLE
 AS $$
-DECLARE
-  v_scope jsonb := CASE WHEN p_program_slugs IS NULL THEN NULL
-                        ELSE jsonb_build_object('slugs', to_jsonb(p_program_slugs), 'unpub', COALESCE(p_include_unpublished, false), 'viewer', p_viewer_id) END;
+BEGIN
+  RETURN public.catalog_tree_sql_scoped(p_tree, p_root,
+    CASE WHEN p_program_slugs IS NULL THEN NULL
+         ELSE jsonb_build_object('slugs', to_jsonb(p_program_slugs), 'unpub', COALESCE(p_include_unpublished, false), 'viewer', p_viewer_id) END);
+END;
+$$;
+
+-- catalog_tree_sql with the scope as the compiler takes it; catalog_query_objects
+-- adds exceptions_joined (its root row carries the viewer's exceptions as x).
+CREATE OR REPLACE FUNCTION public.catalog_tree_sql_scoped(p_tree jsonb, p_root text, v_scope jsonb)
+RETURNS text
+LANGUAGE plpgsql STABLE
+AS $$
 BEGIN
   IF p_root NOT IN ('objects', 'spectra', 'targets') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('catalog_query: root must be objects, spectra or targets, not %s', p_root);
@@ -5371,6 +5534,8 @@ $$;
 COMMENT ON FUNCTION public.catalog_tree_sql(jsonb, text, text[], boolean, uuid) IS 'Compiles a predicate tree (Catalog Read Model phase 3) to the SQL WHERE text it runs as, over the root table aliased r; every identifier from the whitelist, every value quoted. With p_program_slugs the caller''s explicit access scope is appended to every table the tree touches (the bearer routes, whose client RLS does not gate); without it RLS alone decides. Raises 22023 (invalid_parameter_value) on anything the whitelist does not allow.';
 REVOKE ALL ON FUNCTION public.catalog_tree_sql(jsonb, text, text[], boolean, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.catalog_tree_sql(jsonb, text, text[], boolean, uuid) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.catalog_tree_sql_scoped(jsonb, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.catalog_tree_sql_scoped(jsonb, text, jsonb) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.catalog_query_whitelist() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.catalog_query_whitelist() TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.catalog_query_correlations() FROM PUBLIC, anon;
@@ -5395,11 +5560,21 @@ DECLARE
   v_pred text;
   v_ids integer[];
   v_key text;
+  v_exc text;
 BEGIN
   v_pred := public.catalog_tree_sql(p_tree, p_root, p_program_slugs, p_include_unpublished, p_viewer_id);
   v_from := 'public.' || p_root;
   v_key := CASE p_root WHEN 'objects' THEN 'object_id' WHEN 'spectra' THEN 'spectrum_id' WHEN 'targets' THEN 'target_id' END;
-  EXECUTE format('SELECT COALESCE(array_agg(r.%I), ''{}''::integer[]) FROM %s r WHERE %s', v_key, v_from, v_pred) INTO v_ids;
+  -- the tree's exception set (its max_snr / max_exposure_time predicates),
+  -- computed once for the statement however many predicates name it
+  v_exc := public.catalog_query_exceptions_sql(CASE WHEN p_program_slugs IS NULL THEN NULL
+             ELSE jsonb_build_object('slugs', to_jsonb(p_program_slugs), 'unpub', COALESCE(p_include_unpublished, false), 'viewer', p_viewer_id) END);
+  IF position(v_exc IN v_pred) > 0 THEN
+    EXECUTE format('WITH __exceptions AS MATERIALIZED (SELECT * FROM %s) SELECT COALESCE(array_agg(r.%I), ''{}''::integer[]) FROM %s r WHERE %s',
+                   v_exc, v_key, v_from, replace(v_pred, v_exc, '__exceptions')) INTO v_ids;
+  ELSE
+    EXECUTE format('SELECT COALESCE(array_agg(r.%I), ''{}''::integer[]) FROM %s r WHERE %s', v_key, v_from, v_pred) INTO v_ids;
+  END IF;
   RETURN v_ids;
 EXCEPTION
   -- a literal the compiler accepted but Postgres cannot evaluate (a number
@@ -5501,6 +5676,10 @@ DECLARE
   v_keys_num double precision[];
   v_targets jsonb;
   v_last_object text;
+  v_exc text;
+  v_need_x boolean;
+  v_exceptions public.object_scoped_values[];
+  v_exception_ids integer[];
 BEGIN
   IF p_sort_column = 'distance' AND NOT v_coord THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'catalog_query: sorting by distance needs p_coord_ra / p_coord_dec (the reference position)';
@@ -5564,7 +5743,12 @@ BEGIN
     RETURN;
   END IF;
 
-  v_pred := public.catalog_tree_sql(p_tree, 'objects', p_program_slugs, p_include_unpublished, p_viewer_id);
+  -- compiled with the exceptions joined to the root (x below), so a
+  -- max_snr / max_exposure_time predicate reads the row's own value
+  v_pred := public.catalog_tree_sql_scoped(p_tree, 'objects',
+              CASE WHEN p_program_slugs IS NULL THEN NULL
+                   ELSE jsonb_build_object('slugs', to_jsonb(p_program_slugs), 'unpub', COALESCE(p_include_unpublished, false),
+                                           'viewer', p_viewer_id, 'exceptions_joined', true) END);
   -- the table itself, with the viewer's exceptions (object_aggregate_exceptions)
   -- joined for the aggregate sort keys and the search blob, so the sort and
   -- the cursor's value are the viewer's own, as in
@@ -5588,22 +5772,34 @@ BEGIN
   END;
   v_offset := CASE WHEN v_keyset THEN 0 ELSE (v_page - 1) * v_size END;
 
+  -- The exceptions, once per statement, and only when the sort, the search
+  -- or the tree (a max_snr / max_exposure_time predicate) reads them: the
+  -- compiled calls of the tree are pointed at the same CTE.
+  v_exc := public.catalog_query_exceptions_sql(
+             jsonb_build_object('slugs', to_jsonb(p_program_slugs), 'unpub', COALESCE(p_include_unpublished, false), 'viewer', p_viewer_id));
+  v_need_x := v_sort IN ('n_targets', 'n_spectra', 'max_snr', 'max_exposure_time')
+              OR p_search IS NOT NULL OR position(v_exc IN v_pred) > 0
+              OR position('x.object_id IS NULL' IN v_pred) > 0;
+  v_pred := replace(v_pred, v_exc, '__exceptions');
+  IF v_need_x THEN
+    v_exceptions := ARRAY(SELECT ROW(e.*)::public.object_scoped_values
+                          FROM public.object_aggregate_exceptions(p_program_slugs, COALESCE(p_include_unpublished, false)) e);
+  END IF;
+  v_exception_ids := COALESCE(ARRAY(SELECT (e).object_id FROM unnest(v_exceptions) e), '{}');
+
   EXECUTE format($q$
-    WITH x AS MATERIALIZED (
-      SELECT * FROM public.object_aggregate_exceptions($1, $2)
+    WITH __exceptions AS MATERIALIZED (
+      SELECT * FROM unnest($16::public.object_scoped_values[]) WHERE %s
     ),
     sel AS %s (
       SELECT r.object_id, r.object_name, %s AS sort_text, %s AS sort_num
       FROM %s r
-      LEFT JOIN x ON x.object_id = r.object_id
+      LEFT JOIN __exceptions x ON x.object_id = r.object_id
       WHERE r.programs && $1
         AND r.is_active = true
         AND ($2 OR r.has_published_spectrum)
-        -- the viewer's search blob; the trigram index answers the rows that
-        -- carry the stored one
-        AND ($3 IS NULL OR CASE WHEN x.object_id IS NULL
-               THEN r.object_id IN (SELECT __o.object_id FROM public.objects __o WHERE __o.search_text ILIKE '%%' || $3 || '%%')
-               ELSE x.search_text ILIKE '%%' || $3 || '%%' END)
+        -- the viewer's search blob
+        AND ($3 IS NULL OR CASE WHEN x.object_id IS NULL THEN r.search_text ELSE x.search_text END ILIKE '%%' || $3 || '%%')
         AND (NOT $4 OR r.object_id IN (
           SELECT c.object_id FROM public.comments c
           WHERE c.object_id IS NOT NULL AND c.is_deleted = false
@@ -5626,6 +5822,7 @@ BEGIN
     SELECT (SELECT array_agg(pg.object_id) FROM pg), (SELECT array_agg(pg.sort_text) FROM pg), (SELECT array_agg(pg.sort_num) FROM pg),
            %s
   $q$,
+    CASE WHEN v_need_x THEN 'true' ELSE 'false' END,
     CASE WHEN p_include_count THEN 'MATERIALIZED' ELSE 'NOT MATERIALIZED' END,
     CASE WHEN v_sort_is_text THEN v_key ELSE 'NULL::text' END,
     CASE WHEN v_sort_is_text THEN 'NULL::double precision' ELSE v_key END,
@@ -5644,7 +5841,8 @@ BEGIN
   INTO v_page_ids, v_keys_text, v_keys_num, v_count
   USING p_program_slugs, COALESCE(p_include_unpublished, false), p_search, v_comment, p_comment_search,
         p_coord_ra, p_coord_dec, p_comment_search_scope, p_comment_user_id,
-        v_keyset, p_after_sort_text, p_after_sort_num, p_after_tiebreak, v_size, v_offset;
+        v_keyset, p_after_sort_text, p_after_sort_num, p_after_tiebreak, v_size, v_offset,
+        v_exceptions, v_exception_ids;
 
   -- the page's rows, by key (the row shape of get_filtered_objects_paginated)
   SELECT
@@ -6178,6 +6376,13 @@ DECLARE
   v_coord_search_active BOOLEAN;
   v_comment_search_active BOOLEAN;
   v_grating_filter_active BOOLEAN;
+  v_scoped_filter BOOLEAN;
+  v_scoped_sort BOOLEAN;
+  v_exceptions public.object_scoped_values[];
+  v_exception_ids INTEGER[];
+  v_grating_candidates INTEGER[];
+  v_program_candidates INTEGER[];
+  v_observation_candidates INTEGER[];
   v_gratings_mode TEXT;
   v_observation_filter_active BOOLEAN;
   v_list_filter_active BOOLEAN;
@@ -6255,9 +6460,40 @@ BEGIN
   -- selection as no filter (the pre-#491 predicate's explicit behavior).
   v_observation_filter_active := (p_observations IS NOT NULL AND COALESCE(array_length(p_observations, 1), 0) > 0);
 
+  -- The viewer's exceptions (object_aggregate_exceptions), computed once
+  -- for every statement of the call and only when a filter or the sort
+  -- reads an aggregate column; otherwise the statements read the stored
+  -- columns and the page shows the viewer's values per row.
+  v_scoped_filter := v_grating_filter_active OR v_observation_filter_active
+    OR COALESCE(array_length(p_filter_programs, 1), 0) > 0
+    OR p_max_snr_min IS NOT NULL OR p_max_snr_max IS NOT NULL
+    OR p_max_exposure_time_min IS NOT NULL OR p_max_exposure_time_max IS NOT NULL
+    OR p_search IS NOT NULL;
+  v_scoped_sort := p_sort_column IN ('n_targets', 'n_spectra', 'max_snr', 'max_exposure_time');
+  IF v_scoped_filter OR v_scoped_sort THEN
+    v_exceptions := ARRAY(SELECT ROW(e.*)::public.object_scoped_values
+                          FROM public.object_aggregate_exceptions(p_program_slugs, p_include_unpublished) e);
+    v_exception_ids := ARRAY(SELECT (e).object_id FROM unnest(v_exceptions) e);
+  END IF;
+  -- Candidates for the monotone filters: every object outside the
+  -- exceptions whose values can match is in the spectra / targets-side set
+  -- (a superset of the viewer's, members of p_program_slugs); exceptions are
+  -- always candidates. The exact test on the viewer's values
+  -- (objects_scoped_with) runs on these only.
+  IF v_grating_filter_active AND v_gratings_mode <> 'none' THEN
+    v_grating_candidates := ARRAY(SELECT public.objects_matching_grating_filter(p_gratings, v_gratings_mode, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF v_observation_filter_active THEN
+    v_observation_candidates := ARRAY(SELECT public.objects_matching_observation_filter(p_observations, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF COALESCE(array_length(p_filter_programs, 1), 0) > 0 THEN
+    v_program_candidates := ARRAY(SELECT DISTINCT t.object_id FROM public.targets t
+                                  WHERE t.program_slug = ANY(v_filtered_program_slugs) AND t.object_id IS NOT NULL);
+  END IF;
+
   RETURN QUERY
   SELECT o.object_name
-  FROM public.objects_scoped(p_program_slugs, p_include_unpublished) o
+  FROM public.objects_scoped_with(p_program_slugs, p_include_unpublished, v_exceptions, v_exception_ids) o
   -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
   LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = o.object_id
   -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
@@ -6267,6 +6503,14 @@ BEGIN
   WHERE
     (p_filter_programs IS NULL OR array_length(p_filter_programs, 1) IS NULL
            OR o.programs && v_filtered_program_slugs)
+      -- candidate ids for the monotone filters (an id test, which RLS lets use
+      -- the primary key; the array tests on objects cannot use their GIN
+      -- indexes under RLS, && not being leakproof). aggregates_scoped is a
+      -- constant per arm of objects_scoped_with, so the exceptions' arm drops
+      -- the test and the stored arm keeps only the id test.
+      AND (NOT v_grating_filter_active OR v_gratings_mode = 'none' OR (o.aggregates_scoped OR o.object_id = ANY(v_grating_candidates)))
+      AND (NOT v_observation_filter_active OR (o.aggregates_scoped OR o.object_id = ANY(v_observation_candidates)))
+      AND (COALESCE(array_length(p_filter_programs, 1), 0) = 0 OR (o.aggregates_scoped OR o.object_id = ANY(v_program_candidates)))
     AND o.is_active = true
     AND (p_include_unpublished OR o.has_published_spectrum)
     AND (p_fields IS NULL OR array_length(p_fields, 1) IS NULL OR o.field = ANY(p_fields))
@@ -6293,10 +6537,8 @@ BEGIN
     AND (p_line IS NULL OR o.object_id = ANY(v_line_object_ids))
     AND (p_band IS NULL OR o.object_id = ANY(v_band_object_ids))
     AND (p_object_ids IS NULL OR o.object_id = ANY(p_object_ids))
-    -- the viewer's search blob; the trigram index answers every row that
-    -- carries the stored one (objects_scoped.aggregates_scoped)
-    AND (p_search IS NULL OR ((o.aggregates_scoped OR o.object_id IN (SELECT __o.object_id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
-                              AND o.search_text ILIKE '%' || p_search || '%'))
+    -- the viewer's search blob (the trigram pre-filter is above)
+    AND (p_search IS NULL OR o.search_text ILIKE '%' || p_search || '%')
     AND (
       p_inspected_only IS NULL
       OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
@@ -6522,6 +6764,13 @@ DECLARE
   v_coord_search_active BOOLEAN;
   v_comment_search_active BOOLEAN;
   v_grating_filter_active BOOLEAN;
+  v_scoped_filter BOOLEAN;
+  v_scoped_sort BOOLEAN;
+  v_exceptions public.object_scoped_values[];
+  v_exception_ids INTEGER[];
+  v_grating_candidates INTEGER[];
+  v_program_candidates INTEGER[];
+  v_observation_candidates INTEGER[];
   v_gratings_mode TEXT;
   v_observation_filter_active BOOLEAN;
   v_list_filter_active BOOLEAN;
@@ -6594,6 +6843,37 @@ BEGIN
   -- selection as no filter (the pre-#491 predicate's explicit behavior).
   v_observation_filter_active := (p_observations IS NOT NULL AND COALESCE(array_length(p_observations, 1), 0) > 0);
 
+  -- The viewer's exceptions (object_aggregate_exceptions), computed once
+  -- for every statement of the call and only when a filter or the sort
+  -- reads an aggregate column; otherwise the statements read the stored
+  -- columns and the page shows the viewer's values per row.
+  v_scoped_filter := v_grating_filter_active OR v_observation_filter_active
+    OR COALESCE(array_length(p_filter_programs, 1), 0) > 0
+    OR p_max_snr_min IS NOT NULL OR p_max_snr_max IS NOT NULL
+    OR p_max_exposure_time_min IS NOT NULL OR p_max_exposure_time_max IS NOT NULL
+    OR p_search IS NOT NULL;
+  v_scoped_sort := p_sort_column IN ('n_targets', 'n_spectra', 'max_snr', 'max_exposure_time');
+  IF v_scoped_filter OR v_scoped_sort THEN
+    v_exceptions := ARRAY(SELECT ROW(e.*)::public.object_scoped_values
+                          FROM public.object_aggregate_exceptions(p_program_slugs, p_include_unpublished) e);
+    v_exception_ids := ARRAY(SELECT (e).object_id FROM unnest(v_exceptions) e);
+  END IF;
+  -- Candidates for the monotone filters: every object outside the
+  -- exceptions whose values can match is in the spectra / targets-side set
+  -- (a superset of the viewer's, members of p_program_slugs); exceptions are
+  -- always candidates. The exact test on the viewer's values
+  -- (objects_scoped_with) runs on these only.
+  IF v_grating_filter_active AND v_gratings_mode <> 'none' THEN
+    v_grating_candidates := ARRAY(SELECT public.objects_matching_grating_filter(p_gratings, v_gratings_mode, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF v_observation_filter_active THEN
+    v_observation_candidates := ARRAY(SELECT public.objects_matching_observation_filter(p_observations, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF COALESCE(array_length(p_filter_programs, 1), 0) > 0 THEN
+    v_program_candidates := ARRAY(SELECT DISTINCT t.object_id FROM public.targets t
+                                  WHERE t.program_slug = ANY(v_filtered_program_slugs) AND t.object_id IS NOT NULL);
+  END IF;
+
   RETURN QUERY
   WITH filtered AS (
     -- Narrow projection on purpose: this is what gets sorted.
@@ -6626,7 +6906,7 @@ BEGIN
           WHEN p_sort_column LIKE 'band_snr:%' THEN (bc.band_columns -> split_part(p_sort_column, ':', 2) ->> 'snr')::double precision
         END
       END AS sort_num
-    FROM public.objects_scoped(p_program_slugs, p_include_unpublished) o
+    FROM public.objects_scoped_with(p_program_slugs, p_include_unpublished, v_exceptions, v_exception_ids) o
     -- band values (Mag / Band S/N columns + sort keys): one caller-scoped scan per statement, hash-joined; NULLs when no band filter is active
     LEFT JOIN public.object_band_values(p_band, p_band_mag_min, p_band_mag_max, p_band_snr_min, p_band_snr_max, p_program_slugs, p_include_unpublished) bv ON bv.object_id = o.object_id
     -- line values ('Line S/N' column + line_snr sort key): one caller-scoped scan per statement, hash-joined; NULLs when no line filter is active (#619)
@@ -6636,6 +6916,14 @@ BEGIN
     WHERE
       (p_filter_programs IS NULL OR array_length(p_filter_programs, 1) IS NULL
            OR o.programs && v_filtered_program_slugs)
+      -- candidate ids for the monotone filters (an id test, which RLS lets use
+      -- the primary key; the array tests on objects cannot use their GIN
+      -- indexes under RLS, && not being leakproof). aggregates_scoped is a
+      -- constant per arm of objects_scoped_with, so the exceptions' arm drops
+      -- the test and the stored arm keeps only the id test.
+      AND (NOT v_grating_filter_active OR v_gratings_mode = 'none' OR (o.aggregates_scoped OR o.object_id = ANY(v_grating_candidates)))
+      AND (NOT v_observation_filter_active OR (o.aggregates_scoped OR o.object_id = ANY(v_observation_candidates)))
+      AND (COALESCE(array_length(p_filter_programs, 1), 0) = 0 OR (o.aggregates_scoped OR o.object_id = ANY(v_program_candidates)))
       AND o.is_active = true
       AND (p_include_unpublished OR o.has_published_spectrum)
       AND (p_fields IS NULL OR array_length(p_fields, 1) IS NULL OR o.field = ANY(p_fields))
@@ -6662,10 +6950,8 @@ BEGIN
       AND (p_line IS NULL OR o.object_id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR o.object_id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.object_id = ANY(p_object_ids))
-      -- the viewer's search blob; the trigram index answers every row that
-      -- carries the stored one (objects_scoped.aggregates_scoped)
-      AND (p_search IS NULL OR ((o.aggregates_scoped OR o.object_id IN (SELECT __o.object_id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
-                                AND o.search_text ILIKE '%' || p_search || '%'))
+      -- the viewer's search blob (the trigram pre-filter is above)
+      AND (p_search IS NULL OR o.search_text ILIKE '%' || p_search || '%')
       AND (p_inspected_only IS NULL
         OR (p_inspected_only = TRUE AND o.redshift_quality > 0)
         OR (p_inspected_only = FALSE AND o.redshift_quality = 0))
@@ -7182,6 +7468,12 @@ DECLARE
   v_coord_search_active BOOLEAN;
   v_comment_search_active BOOLEAN;
   v_grating_filter_active BOOLEAN;
+  v_scoped_filter BOOLEAN;
+  v_scoped_sort BOOLEAN;
+  v_exceptions public.object_scoped_values[];
+  v_exception_ids INTEGER[];
+  v_grating_candidates INTEGER[];
+  v_program_candidates INTEGER[];
   v_gratings_mode TEXT;
   v_list_filter_active BOOLEAN;
   v_list_ids_mode TEXT;
@@ -7228,6 +7520,34 @@ BEGIN
 
 
 
+
+  -- The viewer's exceptions (object_aggregate_exceptions), computed once
+  -- for every statement of the call and only when a filter or the sort
+  -- reads an aggregate column; otherwise the statements read the stored
+  -- columns and the page shows the viewer's values per row.
+  v_scoped_filter := v_grating_filter_active OR false
+    OR COALESCE(array_length(p_filter_programs, 1), 0) > 0
+    OR p_max_snr_min IS NOT NULL OR p_max_snr_max IS NOT NULL
+    OR p_max_exposure_time_min IS NOT NULL OR p_max_exposure_time_max IS NOT NULL
+    OR p_search IS NOT NULL;
+  v_scoped_sort := false;
+  IF v_scoped_filter OR v_scoped_sort THEN
+    v_exceptions := ARRAY(SELECT ROW(e.*)::public.object_scoped_values
+                          FROM public.object_aggregate_exceptions(p_program_slugs, p_include_unpublished) e);
+    v_exception_ids := ARRAY(SELECT (e).object_id FROM unnest(v_exceptions) e);
+  END IF;
+  -- Candidates for the monotone filters: every object outside the
+  -- exceptions whose values can match is in the spectra / targets-side set
+  -- (a superset of the viewer's, members of p_program_slugs); exceptions are
+  -- always candidates. The exact test on the viewer's values
+  -- (objects_scoped_with) runs on these only.
+  IF v_grating_filter_active AND v_gratings_mode <> 'none' THEN
+    v_grating_candidates := ARRAY(SELECT public.objects_matching_grating_filter(p_gratings, v_gratings_mode, p_program_slugs, p_include_unpublished));
+  END IF;
+  IF COALESCE(array_length(p_filter_programs, 1), 0) > 0 THEN
+    v_program_candidates := ARRAY(SELECT DISTINCT t.object_id FROM public.targets t
+                                  WHERE t.program_slug = ANY(v_filtered_program_slugs) AND t.object_id IS NOT NULL);
+  END IF;
   RETURN QUERY
   -- Issue #490: page-first evaluation. The previous shape ran the per-row
   -- laterals (object_scoped_aggregates, photometry) for every row that passed
@@ -7247,10 +7567,16 @@ BEGIN
         2 * DEGREES(ASIN(SQRT(POWER(SIN(RADIANS(o.dec - p_coord_dec) / 2), 2) + COS(RADIANS(p_coord_dec)) * COS(RADIANS(o.dec)) * POWER(SIN(RADIANS(o.ra - p_coord_ra) / 2), 2))))
       ELSE NULL END AS distance,
       o.has_photometry, o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi
-    FROM public.objects_scoped(p_program_slugs, p_include_unpublished) o
+    FROM public.objects_scoped_with(p_program_slugs, p_include_unpublished, v_exceptions, v_exception_ids) o
     WHERE (p_filter_programs IS NULL OR array_length(p_filter_programs, 1) IS NULL
            OR o.programs && v_filtered_program_slugs)
-      AND (p_after_object_name IS NULL OR o.object_name > p_after_object_name)
+      -- candidate ids for the monotone filters (an id test, which RLS lets use
+      -- the primary key; the array tests on objects cannot use their GIN
+      -- indexes under RLS, && not being leakproof). aggregates_scoped is a
+      -- constant per arm of objects_scoped_with, so the exceptions' arm drops
+      -- the test and the stored arm keeps only the id test.
+      AND (NOT v_grating_filter_active OR v_gratings_mode = 'none' OR (o.aggregates_scoped OR o.object_id = ANY(v_grating_candidates)))
+      AND (COALESCE(array_length(p_filter_programs, 1), 0) = 0 OR (o.aggregates_scoped OR o.object_id = ANY(v_program_candidates)))
       AND o.is_active = true
       AND (p_include_unpublished OR o.has_published_spectrum)
       AND (p_fields IS NULL OR array_length(p_fields, 1) IS NULL OR o.field = ANY(p_fields))
@@ -7272,10 +7598,8 @@ BEGIN
       AND (p_line IS NULL OR o.object_id = ANY(v_line_object_ids))
       AND (p_band IS NULL OR o.object_id = ANY(v_band_object_ids))
       AND (p_object_ids IS NULL OR o.object_id = ANY(p_object_ids))
-      -- the viewer's search blob; the trigram index answers every row that
-      -- carries the stored one (objects_scoped.aggregates_scoped)
-      AND (p_search IS NULL OR ((o.aggregates_scoped OR o.object_id IN (SELECT __o.object_id FROM public.objects __o WHERE __o.search_text ILIKE '%' || p_search || '%'))
-                                AND o.search_text ILIKE '%' || p_search || '%'))
+      -- the viewer's search blob (the trigram pre-filter is above)
+      AND (p_search IS NULL OR o.search_text ILIKE '%' || p_search || '%')
       AND (p_inspected_only IS NULL OR (p_inspected_only = TRUE AND o.redshift_quality > 0) OR (p_inspected_only = FALSE AND o.redshift_quality = 0))
       AND (p_needs_review IS NULL
         -- P3: the maintained badge flag (docs/design-needs-review.md), indexed
@@ -18798,6 +19122,7 @@ REVOKE ALL ON FUNCTION public.object_search_text(p_object_name text, p_target_na
 REVOKE ALL ON FUNCTION public.object_program_combination(p_object_ids integer[], p_program_slugs text[], p_include_unpublished boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.object_aggregate_exceptions(p_program_slugs text[], p_include_unpublished boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.objects_scoped(p_program_slugs text[], p_include_unpublished boolean) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.objects_scoped_with(p_program_slugs text[], p_include_unpublished boolean, p_exceptions public.object_scoped_values[], p_exception_ids integer[]) FROM PUBLIC, anon;
 -- the writers: the triggers (as their owner) and the service role (a repair) only
 REVOKE ALL ON FUNCTION public.refresh_object_program_aggregates(p_object_ids integer[]) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.refresh_object_aggregate_mismatches(p_object_ids integer[]) FROM PUBLIC, anon, authenticated;

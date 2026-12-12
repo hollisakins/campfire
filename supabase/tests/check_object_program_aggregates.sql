@@ -449,12 +449,16 @@ BEGIN
            LEFT JOIN LATERAL public.object_scoped_aggregates(o.object_id, ARRAY['zzz_opa_pub'], false) a ON true
            WHERE o.field = 'zzz_opa_field'
            UNION ALL SELECT v.object_id, v.programs, v.gratings, v.observations, v.n_targets, v.n_spectra, v.max_snr, v.max_exposure_time
-           FROM public.objects_scoped(ARRAY['zzz_opa_pub'], false) v WHERE v.field = 'zzz_opa_field'$q$ LOOP
-    IF plan ~ 'Function Scan on (object_scoped_aggregates|objects_scoped|object_aggregate_exceptions|object_program_combination)' THEN
+           FROM public.objects_scoped(ARRAY['zzz_opa_pub'], false) v WHERE v.field = 'zzz_opa_field'
+           UNION ALL SELECT w.object_id, w.programs, w.gratings, w.observations, w.n_targets, w.n_spectra, w.max_snr, w.max_exposure_time
+           -- (the list RPCs pass plpgsql values; a subquery argument would not inline)
+           FROM public.objects_scoped_with(ARRAY['zzz_opa_pub'], false, '{}'::public.object_scoped_values[], ARRAY[0]) w
+           WHERE w.field = 'zzz_opa_field'$q$ LOOP
+    IF plan ~ 'Function Scan on (object_scoped_aggregates|objects_scoped|objects_scoped_with|object_aggregate_exceptions|object_program_combination)' THEN
       RAISE EXCEPTION 'OPA 5: an aggregate helper is not inlined: %', plan;
     END IF;
   END LOOP;
-  RAISE NOTICE 'OK 5: object_scoped_aggregates / objects_scoped inline';
+  RAISE NOTICE 'OK 5: object_scoped_aggregates / objects_scoped / objects_scoped_with inline';
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -516,6 +520,14 @@ BEGIN
            JOIN objects o ON o.object_id = i ORDER BY 1) <> '{}'::text[] THEN
     RAISE EXCEPTION 'OPA 6 public: tree exposure > 2500 matched a hidden member';
   END IF;
+  -- the same through the list wrapper, which compiles them against its joined exceptions
+  SELECT * INTO r FROM public.catalog_query_objects('{"and": [{"col": "field", "op": "eq", "v": "zzz_opa_field"}, {"col": "max_snr", "op": "gte", "v": 15}]}', slugs);
+  IF pg_temp.opa_names(r.targets) <> ARRAY['OPA-M2'] OR r.total_count <> 1 THEN RAISE EXCEPTION 'OPA 6 public: wrapper S/N >= 15 %', pg_temp.opa_names(r.targets); END IF;
+  SELECT * INTO r FROM public.catalog_query_objects('{"and": [{"col": "field", "op": "eq", "v": "zzz_opa_field"}, {"col": "max_snr", "op": "between", "v": [4, 10]}]}', slugs,
+    p_sort_column := 'max_snr', p_sort_direction := 'desc');
+  IF pg_temp.opa_names(r.targets) <> ARRAY['OPA-M1', 'OPA-M3'] THEN RAISE EXCEPTION 'OPA 6 public: wrapper S/N in [4, 10] %', pg_temp.opa_names(r.targets); END IF;
+  SELECT * INTO r FROM public.catalog_query_objects('{"and": [{"col": "field", "op": "eq", "v": "zzz_opa_field"}, {"col": "max_exposure_time", "op": "lt", "v": 1500}]}', slugs);
+  IF pg_temp.opa_names(r.targets) <> ARRAY['OPA-M1', 'OPA-M3', 'OPA-M5'] THEN RAISE EXCEPTION 'OPA 6 public: wrapper exposure < 1500 %', pg_temp.opa_names(r.targets); END IF;
   SELECT * INTO r FROM public.get_filtered_objects_paginated(slugs, p_fields := ARRAY['zzz_opa_field'], p_max_snr_min := 15);
   IF pg_temp.opa_names(r.targets) <> ARRAY['OPA-M2'] OR r.total_count <> 1 THEN RAISE EXCEPTION 'OPA 6 public: legacy S/N >= 15 %', pg_temp.opa_names(r.targets); END IF;
   IF ARRAY(SELECT * FROM public.get_filtered_object_ids(slugs, p_fields := ARRAY['zzz_opa_field'], p_max_snr_max := 10)) <> ARRAY['OPA-M1', 'OPA-M3'] THEN

@@ -1446,6 +1446,9 @@ isOneToOne: false
 "catalog_query_correlations":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"catalog_query_exceptions_sql":
+{ Args: { "p_scope": Json }; Returns: string
+                           },
 "catalog_query_literal":
 { Args: { "p_type": string,"p_v": Json }; Returns: string
                            },
@@ -1470,6 +1473,9 @@ isOneToOne: false
                            },
 "catalog_tree_sql":
 { Args: { "p_include_unpublished"?: boolean,"p_program_slugs"?: (string)[],"p_root"?: string,"p_tree": Json,"p_viewer_id"?: string }; Returns: string
+                           },
+"catalog_tree_sql_scoped":
+{ Args: { "p_root": string,"p_tree": Json,"v_scope": Json }; Returns: string
                            },
 "check_device_code_status":
 { Args: { "p_device_code": string }; Returns: {
@@ -2104,6 +2110,11 @@ isOneToOne: false
               "aggregates_scoped": boolean,"created_at": string,"dec": number,"field": string,"gratings": (string)[],"has_photometry": boolean,"has_published_spectrum": boolean,"inspected_used_auto": boolean,"is_active": boolean,"is_public": boolean,"last_data_change_at": string,"last_inspected_at": string,"last_inspected_by": string,"last_inspected_by_uuid": string,"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"needs_review": boolean,"object_id": number,"object_name": string,"observations": (string)[],"photo_z": number,"photo_z_err_hi": number,"photo_z_err_lo": number,"programs": (string)[],"ra": number,"redshift": number,"redshift_auto": number,"redshift_auto_spectrum_id": number,"redshift_inspected": number,"redshift_quality": number,"reviewed_spectrum_ids": (number)[],"search_text": string,"updated_at": string,"version": number
             }[]
                            },
+"objects_scoped_with":
+{ Args: { "p_exception_ids": (number)[],"p_exceptions": (Database["public"]['CompositeTypes']["object_scoped_values"])[],"p_include_unpublished": boolean,"p_program_slugs": (string)[] }; Returns: {
+              "aggregates_scoped": boolean,"created_at": string,"dec": number,"field": string,"gratings": (string)[],"has_photometry": boolean,"has_published_spectrum": boolean,"inspected_used_auto": boolean,"is_active": boolean,"is_public": boolean,"last_data_change_at": string,"last_inspected_at": string,"last_inspected_by": string,"last_inspected_by_uuid": string,"max_exposure_time": number,"max_snr": number,"n_spectra": number,"n_targets": number,"needs_review": boolean,"object_id": number,"object_name": string,"observations": (string)[],"photo_z": number,"photo_z_err_hi": number,"photo_z_err_lo": number,"programs": (string)[],"ra": number,"redshift": number,"redshift_auto": number,"redshift_auto_spectrum_id": number,"redshift_inspected": number,"redshift_quality": number,"reviewed_spectrum_ids": (number)[],"search_text": string,"updated_at": string,"version": number
+            }[]
+                           },
 "pointings_from_jsonb":
 { Args: { "p_observation": string,"p_pointings": Json }; Returns: {
               "date_obs_end": string | null,
@@ -2292,7 +2303,9 @@ isOneToOne: false
             [_ in never]: never
           }
           CompositeTypes: {
-            [_ in never]: never
+            "object_scoped_values": {
+                        "object_id": number | null,"programs": (string)[] | null,"gratings": (string)[] | null,"observations": (string)[] | null,"n_targets": number | null,"n_spectra": number | null,"max_snr": number | null,"max_exposure_time": number | null,"search_text": string | null
+                      }
           }
         }
 }
