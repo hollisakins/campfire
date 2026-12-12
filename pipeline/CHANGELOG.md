@@ -105,6 +105,13 @@ published to PyPI when that PR merges.
   The catalog itself stays shared. A table in the old place is moved on first
   use, unchanged, so an aligned field is not fitted again and its cells stay
   current.
+- **The Roman Level 2 index is built in parallel from `status` and
+  `plan`** (`-p`), reports how far it is, and is saved every 500 files, so
+  a scan that is stopped keeps what it read. Each writer saves through a
+  temporary file of its own, so jobs that start together do not write into
+  each other's. It was one process, silent,
+  and saved only at the end (5,598 new files on a network file system took
+  more than six minutes).
 - **A Roman region field can be run as many jobs.** `cfpipe romanwfi plan`
   lists the field's sky cells with coverage and their blocks from the Level
   2 index alone (`roman/plan.py`), and with `--out` writes two job lists:
