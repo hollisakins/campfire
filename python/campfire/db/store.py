@@ -119,10 +119,7 @@ NOT_SYNCED: Dict[str, Dict[str, str]] = {
         "ra": "not on /sync/photometry",
         "dec": "not on /sync/photometry",
     },
-    "photometry": {
-        "snr": "not in the bands map /sync/photometry carries (flux and flux_err only)",
-        "mag": "not in the bands map /sync/photometry carries (flux and flux_err only)",
-    },
+    "photometry": {},
 }
 
 #: The mirror's own columns beside the model's, ``(name, model type)``: what

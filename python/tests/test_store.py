@@ -633,6 +633,14 @@ class TestPhotometry:
         assert [(r["match_id"], r["object_id"], r["band"]) for r in rows] == [(7, 1, "f115w"), (7, 1, "f444w")]
         assert rows[0]["wav_min"] == 1.0 and rows[1]["flux"] == 2.0
 
+    def test_snr_and_mag_from_the_wire_kept(self, store, sample_objects):
+        # bands_jsonb_of carries snr and mag; the mirror must not drop them
+        store.upsert_objects(sample_objects)
+        bands = {"f444w": dict(self.BANDS["f444w"], snr=20.0, mag=23.1)}
+        store.upsert_photometry([_match(7, "CAMPFIRE-J0001+0001", bands)])
+        row = dict(store._conn.execute("SELECT * FROM photometry").fetchone())
+        assert row["snr"] == 20.0 and row["mag"] == 23.1
+
     def test_object_id_from_the_wire_kept(self, store, sample_objects):
         store.upsert_objects(sample_objects)
         store.upsert_photometry([_match(7, "CAMPFIRE-J0001+0001", self.BANDS, object_id=2)])
