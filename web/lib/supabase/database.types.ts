@@ -1657,6 +1657,9 @@ isOneToOne: false
 "dr_retired_product_types":
 { Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
+"dr_schema_from_sql":
+{ Args: { "p_schema": string,"p_stored": string,"p_table": string }; Returns: string
+                           },
 "dr_schema_neighbors":
 { Args: { "p_direction": string,"p_name": string,"p_name_col": string,"p_schema": string,"p_sort": string,"p_table": string,"p_tree": Json }; Returns: Json
                            },
@@ -1684,6 +1687,9 @@ isOneToOne: false
 "dr_snapshot_dump_set":
 { Args: { "p_dump": Json,"p_tag": string }; Returns: Json
                            },
+"dr_snapshot_objects_rule":
+{ Args: { "p_schema": string }; Returns: string
+                           },
 "dr_snapshot_prepare":
 { Args: { "p_tag": string }; Returns: string
                            },
@@ -1707,6 +1713,17 @@ isOneToOne: false
                            },
 "dr_snapshot_seal_internal":
 { Args: { "p_tag": string }; Returns: Json
+                           },
+"dr_snapshot_stored_columns":
+{ Args: Record<PropertyKey, never>; Returns: (string)[]
+                           },
+"dr_snapshot_stored_match":
+{ Args: { "p_node": Json,"p_schema": string }; Returns: (number)[]
+                           },
+"dr_snapshot_stored_rank":
+{ Args: { "p_col": string,"p_schema": string }; Returns: {
+              "k": number,"object_id": number
+            }[]
                            },
 "dr_visible_tags":
 { Args: Record<PropertyKey, never>; Returns: (string)[]

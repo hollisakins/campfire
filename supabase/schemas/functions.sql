@@ -4806,6 +4806,17 @@ BEGIN
   v_val := p_node -> 'v';
   v_lhs := format('%I.%I', p_alias, v_col);
 
+  -- a snapshot's stored-value column (dr_snapshot_stored_columns), which the
+  -- caller cannot read: the objects whose stored value satisfies the
+  -- predicate. A row matches the one exactly when it matches the other (the
+  -- tree negates no predicate). dr_snapshot_stored_match compiles the
+  -- predicate itself under the alias stored_o.
+  IF p_catalog LIKE 'rel:snap\_%' AND p_table = 'objects' AND p_alias <> 'stored_o'
+     AND v_col = ANY (public.dr_snapshot_stored_columns()) THEN
+    RETURN format('%I.object_id = ANY (%L::integer[])', p_alias,
+                  public.dr_snapshot_stored_match(substr(p_catalog, 5), p_node)::text);
+  END IF;
+
   IF v_op = 'is_null' THEN RETURN v_lhs || ' IS NULL'; END IF;
   IF v_op = 'not_null' THEN RETURN v_lhs || ' IS NOT NULL'; END IF;
 
@@ -17235,7 +17246,10 @@ AS $$
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
     WHERE ns.nspname = p_schema AND p_schema ~ '^(rel|snap)_[a-z0-9_]+$' AND c.relkind = 'r'
       -- a snapshot's scoped columns are neither filterable nor sortable (they
-      -- would match on programs the reader cannot see): not in the whitelist
+      -- would match on programs the reader cannot see): not in the whitelist,
+      -- except those the live whitelist names (below), the stored-value
+      -- columns (dr_snapshot_stored_columns), filtered and sorted on the
+      -- stored value as the live browser does
       AND NOT (p_schema LIKE 'snap\_%' AND c.relname = 'objects' AND a.attname = ANY (public.dr_snapshot_scoped_columns()))
       -- a release schema's description of its own tables is read in SQL, not queried as a table
       AND NOT (p_schema LIKE 'rel\_%' AND c.relname IN ('model_tables', 'model_columns'))
@@ -17372,6 +17386,10 @@ GRANT EXECUTE ON FUNCTION public.dr_query_schema_listed(text) TO authenticated, 
 -- The related table joins as an exists node does (release_query_correlations).
 -- Returns {expr, column}: column is the table's own column, or NULL for a
 -- related value (which a keyset cursor cannot continue: offset paging only).
+-- A snapshot's objects sorted by a stored-value column
+-- (dr_snapshot_stored_columns) sort by its rank, r.__stored_k, which the
+-- caller's FROM joins (dr_schema_from_sql); {stored: column} says so, and
+-- column is NULL: offset paging only, so no cursor carries a value.
 CREATE OR REPLACE FUNCTION public.dr_schema_sort_sql(p_schema text, p_table text, p_sort text)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE
@@ -17386,11 +17404,18 @@ BEGIN
     IF wl -> p_table ->> p_sort IS NULL OR wl -> p_table ->> p_sort NOT IN ('num', 'int', 'text', 'bool', 'bits', 'ts') THEN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, p_sort);
     END IF;
+    IF p_schema LIKE 'snap\_%' AND p_table = 'objects' AND p_sort = ANY (public.dr_snapshot_stored_columns()) THEN
+      RETURN jsonb_build_object('expr', 'r.__stored_k', 'column', NULL, 'stored', p_sort);
+    END IF;
     RETURN jsonb_build_object('expr', format('r.%I', p_sort), 'column', p_sort);
   END IF;
   m := regexp_match(p_sort, '^(max|min):([a-z_]+)\.([a-z0-9_]+)(?:/([a-z0-9_]+))?(?::([a-z0-9_]+)=(.{1,100}))?$');
   IF m IS NULL THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: not a sort: %s', left(p_sort, 80));
+  END IF;
+  IF p_schema LIKE 'snap\_%' AND m[2] = 'objects'
+     AND (m[3] = ANY (public.dr_snapshot_scoped_columns()) OR m[4] = ANY (public.dr_snapshot_scoped_columns())) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s cannot be sorted by %s', p_table, p_sort);
   END IF;
   IF wl -> m[2] ->> m[3] IS NULL OR wl -> m[2] ->> m[3] NOT IN ('num', 'int') THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: %s.%s is not a number to sort by', m[2], m[3]);
@@ -17528,18 +17553,12 @@ BEGIN
   END IF;
 
   -- a snapshot's objects: the columns the caller may select (the scoped ones
-  -- come back through dr_snapshot_scope_objects, for the page only)
-  v_from := format('%I.%I', p_schema, p_table);
-  IF p_schema LIKE 'snap\_%' AND p_table = 'objects' THEN
-    v_from := format('(SELECT %s FROM %I.objects)',
-                     (SELECT string_agg(format('%I', a.attname), ', ' ORDER BY a.attnum) FROM pg_attribute a
-                       WHERE a.attrelid = format('%I.objects', p_schema)::regclass AND a.attnum > 0 AND NOT a.attisdropped
-                         AND NOT (a.attname = ANY (public.dr_snapshot_scoped_columns()))),
-                     p_schema);
-  END IF;
+  -- come back through dr_snapshot_scope_objects, for the page only), and the
+  -- rank a stored-value sort orders by (never returned)
+  v_from := public.dr_schema_from_sql(p_schema, p_table, v_plan ->> 'stored');
   EXECUTE format(
     'SELECT COALESCE(jsonb_agg(q.j ORDER BY q.n), ''[]''::jsonb) FROM ('
-    '  SELECT to_jsonb(r) AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$s r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s OFFSET %7$s) q',
+    '  SELECT to_jsonb(r) - ''__stored_k'' AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$s r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s OFFSET %7$s) q',
     v_from, NULL, v_order, v_where, v_page, p_limit + 1, v_offset) INTO v_rows;
   IF p_schema LIKE 'snap\_%' AND p_table = 'objects' THEN
     v_rows := public.dr_snapshot_scope_objects(p_schema, v_rows);
@@ -17613,6 +17632,136 @@ $$;
 
 REVOKE ALL ON FUNCTION public.dr_snapshot_scoped_columns() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_snapshot_scoped_columns() TO authenticated, service_role;
+
+-- The scoped columns a snapshot's objects are filtered and sorted by on the
+-- stored value, as the live browser filters and sorts objects
+-- (get_filtered_objects_paginated, catalog_query_whitelist): the row still
+-- shows the scoped value. The caller never reads the stored value: a filter
+-- on one compiles to the set of matching objects (dr_snapshot_stored_match),
+-- a sort orders by its rank (dr_snapshot_stored_rank) and pages by offset,
+-- with no cursor.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_stored_columns()
+RETURNS text[]
+LANGUAGE sql IMMUTABLE
+AS $$
+  SELECT ARRAY['max_snr', 'max_exposure_time'];
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_stored_columns() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_stored_columns() TO authenticated, service_role;
+
+-- The row rule of a snapshot's objects for a signed-in caller, as SQL over
+-- the table (unaliased): the snapshot's own policies, read from the catalog,
+-- so the two functions below, which read past them, select exactly the rows
+-- the caller's own query would. 'false' when there is none.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_objects_rule(p_schema text)
+RETURNS text
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT format('(%s) AND (%s)',
+                COALESCE((SELECT string_agg(format('(%s)', p.qual), ' OR ') FROM pg_policies p
+                           WHERE p.schemaname = p_schema AND p.tablename = 'objects' AND p.permissive = 'PERMISSIVE'
+                             AND p.cmd IN ('SELECT', 'ALL') AND p.roles && ARRAY['authenticated', 'public']::name[]
+                             AND p.qual IS NOT NULL), 'false'),
+                COALESCE((SELECT string_agg(format('(%s)', p.qual), ' AND ') FROM pg_policies p
+                           WHERE p.schemaname = p_schema AND p.tablename = 'objects' AND p.permissive = 'RESTRICTIVE'
+                             AND p.cmd IN ('SELECT', 'ALL') AND p.roles && ARRAY['authenticated', 'public']::name[]
+                             AND p.qual IS NOT NULL), 'true'));
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_objects_rule(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_objects_rule(text) TO service_role;
+
+-- The rank of each object the caller reads in a snapshot by the stored value
+-- of a stored-value column (1 the smallest, equal values one rank; NULL for
+-- no value): what a sort by it orders by. Only the order, which the sorted
+-- list shows anyway; never the value. SECURITY DEFINER to read the stored
+-- column; the rows are those of the caller's row rule.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_stored_rank(p_schema text, p_col text)
+RETURNS TABLE(object_id integer, k bigint)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF p_schema IS NULL OR p_schema !~ '^snap_[a-z0-9_]+$' OR NOT public.dr_query_schema_listed(p_schema) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: not a snapshot schema';
+  END IF;
+  IF p_col IS NULL OR NOT (p_col = ANY (public.dr_snapshot_stored_columns())) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: objects cannot be sorted by %s', COALESCE(p_col, '(null)'));
+  END IF;
+  RETURN QUERY EXECUTE format(
+    'SELECT objects.object_id, CASE WHEN objects.%1$I IS NOT NULL THEN dense_rank() OVER (ORDER BY objects.%1$I) END'
+    '  FROM %2$I.objects objects WHERE %3$s',
+    p_col, p_schema, public.dr_snapshot_objects_rule(p_schema));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_stored_rank(text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_stored_rank(text, text) TO authenticated, service_role;
+
+-- The objects the caller reads in a snapshot whose stored value of a
+-- stored-value column satisfies one predicate node ({"col", "op", "v"}, as
+-- the tree takes it): what a filter on it selects. Only which objects, which
+-- the filtered list shows anyway; never the value. SECURITY DEFINER to read
+-- the stored column; the rows are those of the caller's row rule.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_stored_match(p_schema text, p_node jsonb)
+RETURNS integer[]
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_col text := p_node ->> 'col';
+  v_out integer[];
+BEGIN
+  IF p_schema IS NULL OR p_schema !~ '^snap_[a-z0-9_]+$' OR NOT public.dr_query_schema_listed(p_schema) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: not a snapshot schema';
+  END IF;
+  IF v_col LIKE 'objects.%' THEN v_col := substr(v_col, 9); END IF;
+  IF v_col IS NULL OR NOT (v_col = ANY (public.dr_snapshot_stored_columns())) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = format('release_query: objects cannot be filtered by %s', COALESCE(v_col, '(null)'));
+  END IF;
+  -- (alias stored_o: catalog_query_node_sql compiles the predicate itself
+  -- there, instead of calling back here)
+  EXECUTE format('SELECT COALESCE(array_agg(stored_o.object_id ORDER BY stored_o.object_id), ''{}''::integer[])'
+                 '  FROM %I.objects stored_o WHERE (%s) AND %s',
+                 p_schema, public.dr_snapshot_objects_rule(p_schema),
+                 public.catalog_query_node_sql(jsonb_build_object('col', v_col, 'op', p_node -> 'op', 'v', p_node -> 'v'),
+                                               'objects', 'stored_o', 'rel:' || p_schema, 0, 1, NULL))
+    INTO v_out;
+  RETURN v_out;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_stored_match(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_stored_match(text, jsonb) TO authenticated, service_role;
+
+-- The FROM of dr_schema_query / dr_schema_neighbors over one table (alias it
+-- r): the table, or for a snapshot's objects the columns the caller may
+-- select, plus __stored_k, the rank of a stored-value sort, when p_stored
+-- names one.
+CREATE OR REPLACE FUNCTION public.dr_schema_from_sql(p_schema text, p_table text, p_stored text)
+RETURNS text
+LANGUAGE plpgsql STABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF p_schema NOT LIKE 'snap\_%' OR p_table <> 'objects' THEN
+    RETURN format('%I.%I', p_schema, p_table);
+  END IF;
+  RETURN format('(SELECT %s%s FROM %I.objects o%s)',
+                (SELECT string_agg(format('o.%I', a.attname), ', ' ORDER BY a.attnum) FROM pg_attribute a
+                  WHERE a.attrelid = format('%I.objects', p_schema)::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                    AND NOT (a.attname = ANY (public.dr_snapshot_scoped_columns()))),
+                CASE WHEN p_stored IS NULL THEN '' ELSE ', x.k AS __stored_k' END,
+                p_schema,
+                CASE WHEN p_stored IS NULL THEN ''
+                     ELSE format(' LEFT JOIN public.dr_snapshot_stored_rank(%L, %L) x ON x.object_id = o.object_id', p_schema, p_stored) END);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_schema_from_sql(text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_schema_from_sql(text, text, text) TO authenticated, service_role;
 
 -- A page of a snapshot's objects rows (dr_schema_query's, read as the caller
 -- without the scoped columns) with those columns as the caller may see them.
@@ -17797,6 +17946,7 @@ DECLARE
   cols jsonb;
   v_key text[];
   v_sort text;
+  v_plan jsonb;
   v_where text := 'true';
   v_order text;
   v_out jsonb;
@@ -17830,13 +17980,14 @@ BEGIN
     v_where := public.catalog_query_node_sql(CASE WHEN p_tree ? 'and' OR p_tree ? 'or' THEN p_tree - 'v' ELSE p_tree END,
                                              p_table, 'r', 'rel:' || p_schema, 0, 1, NULL);
   END IF;
-  v_order := format('%s %s NULLS LAST, %s', public.dr_schema_sort_sql(p_schema, p_table, v_sort) ->> 'expr', CASE WHEN lower(COALESCE(p_direction, 'asc')) = 'desc' THEN 'DESC' ELSE 'ASC' END,
+  v_plan := public.dr_schema_sort_sql(p_schema, p_table, v_sort);
+  v_order := format('%s %s NULLS LAST, %s', v_plan ->> 'expr', CASE WHEN lower(COALESCE(p_direction, 'asc')) = 'desc' THEN 'DESC' ELSE 'ASC' END,
                     (SELECT string_agg(format('r.%I', k), ', ' ORDER BY ord) FROM unnest(v_key) WITH ORDINALITY AS k(k, ord)));
   EXECUTE format(
     'SELECT jsonb_build_object(''prev'', q.prev, ''next'', q.next, ''index'', q.n, ''total'', q.total) FROM ('
-    '  SELECT r.%3$I AS name, lag(r.%3$I) OVER w AS prev, lead(r.%3$I) OVER w AS next, row_number() OVER w AS n, count(*) OVER () AS total'
-    '  FROM %1$I.%2$I r WHERE (%4$s) WINDOW w AS (ORDER BY %5$s)) q WHERE q.name = %6$L LIMIT 1',
-    p_schema, p_table, p_name_col, v_where, v_order, p_name) INTO v_out;
+    '  SELECT r.%2$I AS name, lag(r.%2$I) OVER w AS prev, lead(r.%2$I) OVER w AS next, row_number() OVER w AS n, count(*) OVER () AS total'
+    '  FROM %1$s r WHERE (%3$s) WINDOW w AS (ORDER BY %4$s)) q WHERE q.name = %5$L LIMIT 1',
+    public.dr_schema_from_sql(p_schema, p_table, v_plan ->> 'stored'), p_name_col, v_where, v_order, p_name) INTO v_out;
   RETURN v_out;
 EXCEPTION
   WHEN data_exception THEN

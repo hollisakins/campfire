@@ -25,7 +25,9 @@
 --      and the lists are refused; never a signed-out role;
 --   4d. an object's lists, counts and identifiers are scoped to the spectra
 --      the reader can read; readers of every program and admins get the
---      stored row; the stored columns are not selectable, filterable or
+--      stored row; the stored columns are not selectable; S/N and exposure
+--      filter and sort on the stored value (offset paging, no cursor) while
+--      the row shows the scoped one, the others are not filterable or
 --      sortable;
 --   4c. visibility is the freeze's: a program proprietary at the freeze and
 --      made public since stays its members' (the rows, snapshot_query,
@@ -214,14 +216,14 @@ BEGIN
     FROM dr_targets tt WHERE tt.tag = 'DR-seed' AND tt.program_slug = priv[2] ORDER BY tt.target_id LIMIT 1;
   INSERT INTO dr_spectra SELECT (jsonb_populate_record(NULL::dr_spectra, to_jsonb(x) || jsonb_build_object(
       'spectrum_id', b_spec, 'spectrum_name', 'zzz_mix_' || priv[2] || '_s', 'target_name', 'zzz_mix_' || priv[2] || '_t',
-      'signal_to_noise', 999.0, 'exposure_time', 99999.0, 'grating', 'G395H', 'deploy_status', 'published', 'is_public', false))).*
+      'signal_to_noise', 9999.0, 'exposure_time', 99999.0, 'grating', 'G395H', 'deploy_status', 'published', 'is_public', false))).*
     FROM dr_spectra x WHERE x.tag = 'DR-seed' AND x.program_slug = priv[2] ORDER BY x.spectrum_id LIMIT 1;
   UPDATE dr_objects o SET
     programs = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.programs || priv[2]) p),
     evidence_programs = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.evidence_programs || priv[2]) p),
     observations = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.observations || (SELECT tt.observation FROM dr_targets tt WHERE tt.tag = 'DR-seed' AND tt.target_id = 999901)) p),
     gratings = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.gratings || 'G395H'::text) p),
-    n_targets = o.n_targets + 1, n_spectra = o.n_spectra + 1, max_snr = 999.0, max_exposure_time = 99999.0,
+    n_targets = o.n_targets + 1, n_spectra = o.n_spectra + 1, max_snr = 9999.0, max_exposure_time = 99999.0,
     redshift_auto_spectrum_id = b_spec, reviewed_spectrum_ids = ARRAY[pub_spec, b_spec],
     search_text = o.search_text || ' zzz_mix_' || priv[2] || '_t ' || priv[2]
   WHERE o.tag = 'DR-seed' AND o.object_id = abp_id;
@@ -430,7 +432,7 @@ BEGIN
      OR ma_row -> 'redshift_auto_spectrum_id' <> 'null'::jsonb
      OR ma_row -> 'reviewed_spectrum_ids' <> jsonb_build_array(pub_spec)
      OR ma_row -> 'search_text' <> 'null'::jsonb
-     OR (ma_row ->> 'max_snr')::float8 >= 999 THEN
+     OR (ma_row ->> 'max_snr')::float8 >= 9999 THEN
     RAISE EXCEPTION 'a member of A only does not read the object''s aggregates scoped to A and the public program: %', ma_row;
   END IF;
   FOREACH t IN ARRAY ARRAY['redshift', 'redshift_inspected', 'redshift_quality', 'inspected_used_auto', 'last_inspected_at',
@@ -449,10 +451,57 @@ BEGIN
      OR pg_temp.zzz_as('authenticated', ma, format('SELECT object_name FROM snap_dr_seed.objects WHERE object_id = %s', abp_id)) IS NULL THEN
     RAISE EXCEPTION 'SELECT * on a snapshot''s objects is allowed, or its other columns are not';
   END IF;
-  -- nor filterable or sortable through snapshot_query
+  -- S/N and exposure sort and filter on the stored value, as in the live
+  -- browser: the A+B+public object (stored 9999 / 99999, the largest) comes
+  -- first for the member of A, whose row still shows the scoped value; the
+  -- whole order is the stored one; no cursor and no rank come back
+  got := pg_temp.zzz_as('authenticated', ma, $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'max_snr', 'desc', 1000)::text$q$);
+  IF got LIKE 'ERR:%' OR (got::jsonb -> 'rows' -> 0 ->> 'object_id')::int <> abp_id
+     OR got::jsonb -> 'rows' -> 0 IS DISTINCT FROM ma_row
+     OR got::jsonb -> 'next' <> 'null'::jsonb OR got LIKE '%__stored_k%' THEN
+    RAISE EXCEPTION 'a snapshot''s objects do not sort by the stored S/N with the scoped row and no cursor: %', left(got, 400);
+  END IF;
+  IF (SELECT array_agg((r ->> 'object_id')::int ORDER BY ord) FROM jsonb_array_elements(got::jsonb -> 'rows') WITH ORDINALITY AS x(r, ord))
+     IS DISTINCT FROM (SELECT array_agg(o.object_id ORDER BY o.max_snr DESC NULLS LAST, o.object_id) FROM snap_dr_seed.objects o
+                       WHERE o.object_id IN (SELECT (r ->> 'object_id')::int FROM jsonb_array_elements(got::jsonb -> 'rows') r)) THEN
+    RAISE EXCEPTION 'the snapshot''s S/N order is not the stored one';
+  END IF;
+  got := pg_temp.zzz_as('authenticated', ma, $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'max_exposure_time', 'asc', 1000)::text$q$);
+  IF got LIKE 'ERR:%' OR (SELECT array_agg((r ->> 'object_id')::int ORDER BY ord) FROM jsonb_array_elements(got::jsonb -> 'rows') WITH ORDINALITY AS x(r, ord))
+     IS DISTINCT FROM (SELECT array_agg(o.object_id ORDER BY o.max_exposure_time ASC NULLS LAST, o.object_id) FROM snap_dr_seed.objects o
+                       WHERE o.object_id IN (SELECT (r ->> 'object_id')::int FROM jsonb_array_elements(got::jsonb -> 'rows') r)) THEN
+    RAISE EXCEPTION 'the snapshot''s exposure order is not the stored one: %', left(got, 400);
+  END IF;
+  -- the range filters select on the stored value (at the root and under an
+  -- exists), and the row still shows the scoped one
+  got := pg_temp.zzz_as('authenticated', ma, $q$SELECT snapshot_query('DR-seed', 'objects', '{"and": [{"col": "max_snr", "op": "gte", "v": 9998}, {"col": "max_exposure_time", "op": "between", "v": [99998, null]}]}', NULL, 'asc', 50, NULL, true)::text$q$);
+  IF got LIKE 'ERR:%' OR (got::jsonb ->> 'total')::int <> 1 OR got::jsonb -> 'rows' -> 0 IS DISTINCT FROM ma_row THEN
+    RAISE EXCEPTION 'a snapshot''s S/N and exposure filters do not select on the stored value: %', left(got, 400);
+  END IF;
+  got := pg_temp.zzz_as('authenticated', ma, $q$SELECT snapshot_query('DR-seed', 'targets', '{"exists": "objects", "where": [{"col": "max_snr", "op": "gte", "v": 9998}]}', NULL, 'asc', 50)::text$q$);
+  IF got LIKE 'ERR:%' OR jsonb_array_length(got::jsonb -> 'rows') = 0
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(got::jsonb -> 'rows') r WHERE (r ->> 'object_id')::int <> abp_id) THEN
+    RAISE EXCEPTION 'a snapshot''s S/N filter under an exists does not select on the stored value: %', left(got, 400);
+  END IF;
+  got := pg_temp.zzz_as('authenticated', ma, format($q$SELECT snapshot_neighbors('DR-seed', 'objects', NULL, 'max_snr', 'desc', 'object_name', %L)::text$q$, ma_row ->> 'object_name'));
+  IF got LIKE 'ERR:%' OR (got::jsonb ->> 'index')::int <> 1 THEN
+    RAISE EXCEPTION 'snapshot_neighbors does not follow the stored S/N order: %', got;
+  END IF;
+  -- the helpers answer only for the caller's rows (a rank or an object, never a value)
+  IF pg_temp.zzz_as('authenticated', ma, $q$SELECT count(*)::text FROM public.dr_snapshot_stored_rank('snap_dr_seed', 'max_snr')$q$)
+       <> pg_temp.zzz_as('authenticated', ma, $q$SELECT (snapshot_query('DR-seed', 'objects', NULL, NULL, 'asc', 1, NULL, true) ->> 'total')$q$)
+     OR pg_temp.zzz_as('authenticated', ma, $q$SELECT cardinality(public.dr_snapshot_stored_match('snap_dr_seed', '{"col": "max_snr", "op": "not_null"}'))::text$q$)
+       <> pg_temp.zzz_as('authenticated', ma, $q$SELECT (snapshot_query('DR-seed', 'objects', '{"col": "max_snr", "op": "not_null"}', NULL, 'asc', 1, NULL, true) ->> 'total')$q$)
+     OR pg_temp.zzz_as('authenticated', ma, $q$SELECT public.dr_snapshot_objects_rule('snap_dr_seed')$q$) NOT LIKE 'ERR:%permission denied%' THEN
+    RAISE EXCEPTION 'the stored-value helpers answer past the caller''s rows';
+  END IF;
+  -- the other scoped columns: neither filterable nor sortable, nor a cursor
+  -- over a stored-value sort, nor a related sort over them
   FOREACH got IN ARRAY ARRAY[
-    $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'max_snr')::text$q$,
-    $q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "max_snr", "op": "gt", "v": 1}')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'max_snr', 'desc', 2, '{"s": 1, "k": [1]}')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'n_targets')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "gratings", "op": "has", "v": "G395H"}')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'targets', NULL, 'max:objects.max_snr')::text$q$,
     $q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "redshift_auto_spectrum_id", "op": "eq", "v": 1}')::text$q$]
   LOOP
     IF pg_temp.zzz_as('authenticated', ma, got) NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'a snapshot''s scoped column is filterable or sortable: %', got; END IF;

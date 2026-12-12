@@ -193,13 +193,16 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
     expect((await odd.list({ ...list, viewMode: 'objects' })).spectra[0]).toMatchObject({ n_spectra: 7, gratings: ['G140M'] });
   });
 
-  it('does not sort by an aggregate the database scopes per viewer', async () => {
+  it('sorts by S/N and exposure as the live browser does, and by no other scoped aggregate', async () => {
     const asked: (string | null | undefined)[] = [];
     const reader = fakeReader('snapshot', tables);
     const query = reader.query.bind(reader);
     reader.query = (table, opts) => { asked.push(opts?.sort); return query(table, opts); };
-    await workspace1(reader).list({ ...list, viewMode: 'objects', sortColumn: 'max_snr' });
-    expect(asked[0]).toBe('object_name');
+    for (const sortColumn of ['max_snr', 'max_exposure_time', 'n_spectra', 'n_targets'] as const) {
+      asked.length = 0;
+      await workspace1(reader).list({ ...list, viewMode: 'objects', sortColumn });
+      expect(asked[0]).toBe(sortColumn.startsWith('max_') ? sortColumn : 'object_name');
+    }
   });
 
   it('names files by the archived copy, and only a copy that exists', async () => {

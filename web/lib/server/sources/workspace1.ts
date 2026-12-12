@@ -24,12 +24,13 @@ import { lineFitsOf, nearest } from './spectroscopy1';
  * spectra come back, and the database scopes an object's counts, programs,
  * observations, gratings, S/N and exposure to the spectra the viewer can read
  * (dr_snapshot_scope_objects): they are shown as the rows carry them, never
- * recomputed here. They are not sortable in a snapshot (the database refuses
- * them). Files are the release's archived copies, named by the snapshot's
- * manifest.
+ * recomputed here. As in the live browser, S/N and exposure filter and sort
+ * on the stored values (the database does it without returning them), and
+ * the other aggregates do not sort. Files are the release's archived copies,
+ * named by the snapshot's manifest.
  */
 
-const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'photo_z']);
+const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'max_snr', 'max_exposure_time', 'photo_z']);
 const SPECTRUM_SORT = new Set(['spectrum_name', 'target_name', 'program_slug', 'observation', 'signal_to_noise', 'exposure_time', 'grating', 'redshift_auto']);
 
 const SIBLINGS: [SidecarKind, string][] = [

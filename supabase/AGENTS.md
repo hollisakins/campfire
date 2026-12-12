@@ -115,8 +115,11 @@ reader can read: authenticated cannot select them from `snap_<tag>.objects`
 (column privileges, set at the seal), `snapshot_query` returns them through
 `dr_snapshot_scope_objects` (the snapshot's copy of
 `object_scoped_aggregates`, made from the live body at the seal), and they are
-neither filterable nor sortable; readers of every program of the object and
-admins get the stored row. Never re-scope them in TypeScript or Python. A
+neither filterable nor sortable, except `max_snr` and `max_exposure_time`
+(`dr_snapshot_stored_columns`), which filter and sort on the stored value as
+in the live browser, through SECURITY DEFINER helpers that return only the
+matching objects or their rank (offset paging, no cursor), never the value;
+readers of every program of the object and admins get the stored row. Never re-scope them in TypeScript or Python. A
 release's file list follows the same rule
 (`select_dr_manifest` through `dr_readable_release_programs`), and the
 bearer file routes read it as the caller (`callerClient`), never with the
@@ -146,8 +149,9 @@ A snapshot is read through `snapshot_query` / `snapshot_neighbors` /
 `dr_schema_neighbors`, shared by both entry points) run SECURITY INVOKER,
 so the snapshot's row rules apply to the caller. Never make them SECURITY
 DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
-cut to its columns, so the deploy-time aggregates on `objects` are neither
-filterable nor sortable there either. Guard: `check_dr_snapshot.sql` (4b).
+cut to its columns, so the deploy-time aggregates on `objects` other than
+`max_snr` / `max_exposure_time` are neither filterable nor sortable there
+either. Guard: `check_dr_snapshot.sql` (4b, 4d).
 
 ## Publishing a release
 
