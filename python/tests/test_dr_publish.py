@@ -177,6 +177,7 @@ def _remove_env(monkeypatch, client):
     monkeypatch.setattr(rm, '_count_spectra', lambda sb, names: 3)
     monkeypatch.setattr(rm, '_count_shutters', lambda sb, o: 0)
     monkeypatch.setattr(rm, '_count_comments', lambda sb, ids: 0)
+    monkeypatch.setattr(rm, '_fetch_inspected', lambda sb, o: [])
     monkeypatch.setattr(rm, '_count_live_objects', lambda sb, o: 0)
     monkeypatch.setattr(rm, '_delete_live_objects', lambda sb, cfg, o, check=lambda step: None: 0)
     def fake_delete(sb, obs, ids, check=lambda step: None):
@@ -375,6 +376,27 @@ def test_remove_reports_an_indeterminate_claim(monkeypatch):
         [True, True], claim={'claimed': True, 'conflict': False, 'error': 'timeout'}))
     with pytest.raises(rm.RemovalLeaseLost, match='final lease claim could not be confirmed'):
         rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert deleted
+
+
+def test_remove_inspection_refusal_raises(monkeypatch):
+    # Codex on #602: the inspected-spectra refusal is a refusal too
+    rm, deleted = _remove_env(monkeypatch, _client(dr_observation_references=[], heartbeat_deploy_scope=True,
+                                                   claim_deploy_scope={'claimed': True, 'conflict': False}))
+    monkeypatch.setattr(rm, '_fetch_inspected',
+                        lambda sb, o: [{'spectrum_name': 'obs1_prism_clear_1',
+                                        'why': 'reviewed at the last inspection'}])
+    with pytest.raises(rm.RemovalRefused, match='inspected spectra'):
+        rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert not deleted
+
+
+def test_remove_inspection_refusal_yields_to_force(monkeypatch):
+    rm, deleted = _remove_env(monkeypatch, _client(dr_observation_references=[], heartbeat_deploy_scope=True,
+                                                   claim_deploy_scope={'claimed': True, 'conflict': False}))
+    monkeypatch.setattr(rm, '_fetch_inspected',
+                        lambda sb, o: [{'spectrum_name': 'obs1_prism_clear_1', 'why': 'dq_flags=0x4'}])
+    rm.remove_observation('obs1', {}, force=True, supabase_only=True, auto_approve=True, skip_rebuild=True)
     assert deleted
 
 

@@ -15,9 +15,9 @@ gone, and the next run deletes them again (a missing key is a success) and
 drops the rows. Archive rows (``root = 'archive'``) are never touched; a
 data release that still needs the live bytes refuses the removal up front.
 
-Targets carry no inspection data (it lives on the objects, which the
-reconcile keeps), so there is nothing per target to refuse on; ``force`` is
-accepted and has no effect.
+Refuses to run if any spectrum of the observation was inspected (it is in its
+object's ``reviewed_spectrum_ids``, the set stamped at the object's last
+inspection, or it carries ``dq_flags``) unless ``force=True``.
 
 Comments and ``flag_audit_log`` rows attached to affected targets are
 removed via the existing ``ON DELETE CASCADE`` foreign-key constraints.
@@ -122,6 +122,30 @@ def _fetch_live_objects(sb: Client, obs_name: str) -> list[dict]:
             break
         offset += PAGE_SIZE
     return rows
+
+
+def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
+    """The observation's inspected spectra: ``[{spectrum_name, why}]``. A spectrum is
+    inspected when its object's last inspection covered it
+    (objects.reviewed_spectrum_ids) or it carries DQ flags."""
+    targets = (sb.table('targets').select('target_name, object_id')
+               .eq('observation', obs_name).execute().data) or []
+    object_of = {t['target_name']: t['object_id'] for t in targets}
+    spectra = (sb.table('spectra').select('spectrum_id, spectrum_name, target_name, dq_flags')
+               .eq('observation', obs_name).execute().data) or []
+    object_ids = sorted({o for o in object_of.values() if o is not None})
+    reviewed: dict[int, set[int]] = {}
+    for i in range(0, len(object_ids), BATCH_SIZE):
+        for o in (sb.table('objects').select('object_id, reviewed_spectrum_ids')
+                  .in_('object_id', object_ids[i:i + BATCH_SIZE]).execute().data) or []:
+            reviewed[o['object_id']] = set(o.get('reviewed_spectrum_ids') or [])
+    out = []
+    for s in spectra:
+        if s['spectrum_id'] in reviewed.get(object_of.get(s['target_name']), set()):
+            out.append({'spectrum_name': s['spectrum_name'], 'why': 'reviewed at the last inspection'})
+        elif s.get('dq_flags'):
+            out.append({'spectrum_name': s['spectrum_name'], 'why': f"dq_flags=0x{s['dq_flags']:x}"})
+    return out
 
 
 def _count_live_objects(sb: Client, obs_name: str) -> int:
@@ -439,6 +463,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     n_shutters = _count_shutters(sb, obs_name)
     n_comments = _count_comments(sb, target_ids)
     n_objects = 0 if supabase_only else _count_live_objects(sb, obs_name)
+    inspected = _fetch_inspected(sb, obs_name)
 
     print(f"\n{'='*60}")
     print(f"Remove observation: {obs_name}")
@@ -449,6 +474,7 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     print(f"  Spectra:           {n_spectra}")
     print(f"  Shutters:          {n_shutters}")
     print(f"  Comments:          {n_comments}")
+    print(f"  Inspected spectra: {len(inspected)}")
     if not supabase_only:
         print(f"  Stored files:      {n_objects}")
     if obs.get('latest_deployment_id') is None:
@@ -456,6 +482,16 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
     else:
         print(f"  Latest deployment: id={obs['latest_deployment_id']} "
               f"(will be cleared; deployments history preserved)")
+
+    if inspected and not force:
+        print(f"\n  REFUSED: {len(inspected)} spectrum/spectra were inspected.")
+        for row in inspected[:5]:
+            print(f"    {row['spectrum_name']}: {row['why']}")
+        if len(inspected) > 5:
+            print(f"    ... and {len(inspected) - 5} more")
+        print("  Pass --force to proceed anyway.")
+        # a refusal, not a success: the CLI exits non-zero (Codex on #602)
+        raise RemovalRefused(f"{obs_name}: {len(inspected)} inspected spectra (--force overrides)")
 
     if not targets and not n_shutters and not n_objects:
         # No rows left, but an earlier removal may have stopped after its rows

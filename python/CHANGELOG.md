@@ -44,9 +44,9 @@ pip install campfire-jwst==X.Y.Z
   needs a database that has them. `campfire deploy slits` is gone (the slit
   table no longer exists). `campfire deploy objects split --move` takes
   target names, and `--object` / `--into` take an object's name or its
-  integer key. `campfire deploy remove` no longer refuses on target
-  inspection data, which targets have not carried since inspection moved to
-  objects; `--force` is still accepted. `campfire deploy zfit` updates only
+  integer key. `campfire deploy remove` refuses when spectra of the
+  observation were inspected (reviewed at the last inspection or
+  DQ-flagged) unless `--force`. `campfire deploy zfit` updates only
   the spectra's fit values and no longer rewrites the targets.
 
 - **Breaking: the client follows the catalog's renamed keys.** `<thing>_id`

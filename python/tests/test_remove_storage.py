@@ -106,3 +106,28 @@ def test_lease_lost_stops_before_the_next_batch(monkeypatch):
     with pytest.raises(RuntimeError, match='lease lost'):
         rm._delete_live_objects(sb, {}, 'obs1', check=check)
     assert len(log) == 1 and len(sb.rpcs) == 1
+
+
+def test_fetch_inspected_counts_reviewed_and_dq_flagged_spectra():
+    """A spectrum is inspected when its object's last inspection covered it
+    (objects.reviewed_spectrum_ids) or it carries DQ flags; a spectrum of an
+    inspected object that the inspection did not cover is not."""
+    from tests.fakes import FakePostgrest
+    client = FakePostgrest(tables={
+        'targets': [{'target_id': 1, 'target_name': 'obs_1', 'object_id': 5, 'observation': 'obs'},
+                    {'target_id': 2, 'target_name': 'obs_2', 'object_id': 6, 'observation': 'obs'}],
+        'spectra': [
+            {'spectrum_id': 11, 'spectrum_name': 'obs_prism_clear_1', 'target_name': 'obs_1',
+             'dq_flags': 0, 'observation': 'obs'},
+            {'spectrum_id': 12, 'spectrum_name': 'obs_g395m_f290lp_1', 'target_name': 'obs_1',
+             'dq_flags': 0, 'observation': 'obs'},
+            {'spectrum_id': 13, 'spectrum_name': 'obs_prism_clear_2', 'target_name': 'obs_2',
+             'dq_flags': 4, 'observation': 'obs'},
+        ],
+        'objects': [{'object_id': 5, 'object_name': 'J1', 'reviewed_spectrum_ids': [11],
+                     'redshift_quality': 4},
+                    {'object_id': 6, 'object_name': 'J2', 'reviewed_spectrum_ids': None}],
+    })
+    got = {r['spectrum_name']: r['why'] for r in rm._fetch_inspected(client, 'obs')}
+    assert got == {'obs_prism_clear_1': 'reviewed at the last inspection',
+                   'obs_prism_clear_2': 'dq_flags=0x4'}

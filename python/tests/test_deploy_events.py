@@ -124,6 +124,7 @@ def test_remove_observation_emits_delete_event(monkeypatch):
     monkeypatch.setattr(rm, "_count_spectra", lambda sb, names: 3)
     monkeypatch.setattr(rm, "_count_shutters", lambda sb, o: 0)
     monkeypatch.setattr(rm, "_count_comments", lambda sb, ids: 0)
+    monkeypatch.setattr(rm, "_fetch_inspected", lambda sb, o: [])
     monkeypatch.setattr(rm, "_delete_db_rows", lambda *a, **k: None)
     monkeypatch.setattr(rm, "refresh_filter_options", lambda sb: None)
     monkeypatch.setattr(rm, "refresh_programs_overview", lambda sb: None)

@@ -1068,7 +1068,7 @@ def pointings(ctx, config_path, obs, dry_run, local):
 @deploy_group.command()
 @shared_options
 @click.option('--force', is_flag=True,
-              help='Accepted; targets carry no inspection data to refuse on.')
+              help='Proceed even if spectra of the observation were inspected.')
 @click.option('--supabase-only', is_flag=True,
               help='Skip R2 deletion, only clean up Supabase.')
 @click.option('--auto-approve', is_flag=True,
@@ -1084,6 +1084,9 @@ def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
     the matching R2 prefixes (spectra/, rgb/, sed/), then reconciles the
     objects table for the affected field (preserving inspection state).
     Preserves the observations row and deployments history.
+
+    Refuses if any spectrum was inspected (reviewed at the last inspection or
+    DQ-flagged) unless --force.
     """
     from campfire.deploy.remove import RemovalLeaseLost, RemovalRefused, remove_observation
 
