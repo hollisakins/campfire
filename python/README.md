@@ -127,6 +127,7 @@ campfire dr list                                  # the releases you may read
 campfire pull spec --dr DR2026.1                  # the release's catalog into dr/DR2026.1/, then a listing
 campfire pull spec --dr DR2026.1 --obs ember_uds_p4  # its frozen spectra for a selection (--program / --field / --all)
 campfire pull im --dr DR2026.1 --field cosmos     # its frozen mosaics
+campfire pull spec --dr DR2026.1 --public-only    # the release alone, without your proprietary programs
 campfire identify spectra/*.fits                  # what each file is: "in DR2026.1, still current", ...
 campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for the release as you read it
 ```
@@ -135,7 +136,11 @@ A release pull never touches the live tree or the live mirror: the catalog
 goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
 against its checksums) and the bytes, from the addresses the release's file list
 gives, to `dr/<tag>/products/`, verified against that list and resumable at file
-granularity. A published release needs no login. `campfire identify` hashes a file (whole-file
+granularity. A published release needs no login. Signed in, the pull also
+gives the programs you are a member of that were proprietary at the freeze, read
+from the release's snapshot as the portal shows it to you; they are named on
+their own line and kept beside the bundle (`dr/<tag>/proprietary/`), not part of
+the public release. `campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
 up in every store on this machine and then on the server under your program
 scope, and answers in one line per file; `--offline` skips the server.
@@ -423,7 +428,10 @@ copy when there is one). `campfire.dr_store.load_release(session, tag)` is the
 loader `pull --dr` runs: it keeps the bundle, verifies it against the server's
 hash and its `SHA256SUMS`, and builds the store from it. A store built by
 another client version is rebuilt from the kept bundle when it is opened, with
-no network.
+no network. With a proprietary part on this machine (`campfire.dr_member`) the
+client reads both, each row saying which part it is from (`release_part`:
+`public` or `proprietary`), and `cite()` names those programs on a line of their
+own; `Campfire(dr="DR2026.1", public_only=True)` opens the release alone.
 
 ### Plotting
 

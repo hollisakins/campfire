@@ -74,6 +74,11 @@ _TAG_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$')
 _LAYOUT_META = 'release_store_layout'
 _COLUMNS_META = 'release_columns'
 #: Tables of the store that are not the release's.
+#: The column that tells the two parts of a store apart (a store holding a member's part).
+PART_COLUMN = 'release_part'
+PUBLIC, PROPRIETARY = 'public', 'proprietary'
+#: The store of the release with the member's proprietary part (``meta/campfire.db`` is the release alone).
+FULL_DB = 'campfire-proprietary.db'
 _OWN_TABLES = {'_meta', 'storage_objects', 'object_lists', 'object_list_memberships', 'sync_log', 'release_manifest'}
 
 _RELEASE_MANIFEST_SQL = """
@@ -357,13 +362,14 @@ class ReleaseStore(LocalStore):
                                 (_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in cols.items()}))])
         self._conn.commit()
 
-    def _write(self, table: str, records) -> int:
+    def _write(self, table: str, records, *, replace: bool = True) -> int:
         """``LocalStore._write`` with the column names quoted: a release's
-        tables are named by its data model, a wide table's columns by its bands."""
+        tables are named by its data model, a wide table's columns by its bands.
+        With ``replace=False`` a row whose key is already there is left alone."""
         from .db.store import _FILL
         cols = self._cols[table]
         fill = _FILL.get(table, {})
-        sql = (f'INSERT OR REPLACE INTO "{table}" (' + ', '.join(f'"{n}"' for n, _ in cols) + ') '
+        sql = (f'INSERT OR {"REPLACE" if replace else "IGNORE"} INTO "{table}" (' + ', '.join(f'"{n}"' for n, _ in cols) + ') '
                f"VALUES ({','.join('?' * len(cols))})")
         values = []
         for rec in records:
@@ -437,7 +443,8 @@ class ReleaseStore(LocalStore):
             for c in ('wav', 'wav_min', 'wav_max'):
                 x(f"""UPDATE photometry SET {c} = (
                           SELECT b.{c} FROM photometry_bands b JOIN catalog_matches m ON m.catalog_name = b.catalog_name
-                           WHERE m.match_id = photometry.match_id AND b.band = photometry.band)""")
+                           WHERE m.match_id = photometry.match_id AND b.band = photometry.band)
+                       WHERE {c} IS NULL""")
         if self._has('files', 'path'):
             self._load_files(record)
 
@@ -488,6 +495,37 @@ class ReleaseStore(LocalStore):
                 science_hash, size_bytes, archive_key, byte_state, stamped_hash, url)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", manifest)
 
+    def add_part(self, rows: dict[str, list[dict]], record: dict, fetched: dict) -> dict:
+        """Add a member's proprietary part (``dr_member.part_rows``) to the
+        store: each table that receives rows gains a ``release_part`` column,
+        ``public`` on the release's rows and ``proprietary`` on the part's. An
+        object the release also holds takes the part's row (its aggregates
+        cover the member's spectra, as the snapshot browser shows it); a row of
+        any other table the release already holds is kept as the release's.
+        Returns ``{table: rows added}``."""
+        counts = {}
+        for table, recs in rows.items():
+            if table not in self._cols:
+                continue
+            if PART_COLUMN not in self._types[table]:
+                self._conn.execute(f'ALTER TABLE "{table}" ADD COLUMN "{PART_COLUMN}" TEXT DEFAULT \'public\'')
+                self._cols[table] = list(self._cols[table]) + [(PART_COLUMN, 'string')]
+                self._types[table] = dict(self._cols[table])
+            before = self._conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
+            self._write(table, [{**r, PART_COLUMN: PROPRIETARY} for r in recs], replace=(table == 'objects'))
+            after = self._conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
+            counts[table] = (len(recs) if table == 'objects' else after - before)
+        self._derive(record)
+        self.set_meta(_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in self._cols.items()}))
+        self.set_meta('release_part_fetched_at', fetched.get('fetched_at') or '')
+        self.set_meta('release_part_programs', json.dumps(fetched.get('programs') or []))
+        self.commit()
+        return counts
+
+    def part_programs(self) -> list[str]:
+        """The proprietary programs this store holds beside the release (none for the release alone)."""
+        return json.loads(self.get_meta('release_part_programs') or '[]')
+
     def file_urls(self, keys) -> dict[str, str]:
         """``{storage_key: address}`` of the files among *keys* the release
         serves (its public pool, readable signed out)."""
@@ -509,15 +547,24 @@ class ReleaseStore(LocalStore):
 
 
 class ReleaseFiles:
-    """What the download engine asks for urls (``presign_keys``), answered
-    from the release's own addresses: a published release's files are served
-    signed out, so its bytes need no presign and no account."""
+    """What the download engine asks for urls (``presign_keys``): a file of the
+    public release from the release's own address (its public pool, served
+    signed out: no presign and no account); with *api* (a signed-in client),
+    any other file of the store, such as a file of the member's proprietary
+    part, through the release-aware presign (``?dr=<tag>``), which answers
+    only the release's archived copies the caller may read."""
 
-    def __init__(self, store: ReleaseStore):
+    def __init__(self, store: ReleaseStore, api=None):
         self._store = store
+        self._api = api
 
     def presign_keys(self, keys, dr: Optional[str] = None) -> dict[str, str]:
-        return self._store.file_urls(keys)
+        keys = list(keys)
+        urls = self._store.file_urls(keys)
+        rest = [k for k in keys if k not in urls]
+        if rest and self._api is not None and dr:
+            urls.update(self._api.presign_keys(rest, dr=dr))
+        return urls
 
 
 def _carry_local_state(db_path: Path) -> list[dict]:
@@ -539,17 +586,27 @@ def _carry_local_state(db_path: Path) -> list[dict]:
         return []
 
 
-def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str) -> dict:
-    """Build the store fresh beside the old one from *members* and swap it in,
-    carrying ``local_*``; a failed build leaves the previous store. Returns
-    the row counts."""
-    db_path = root / 'meta' / 'campfire.db'
-    local_state = _carry_local_state(db_path)
+def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str, *,
+             part: Optional[tuple[dict, dict]] = None) -> dict:
+    """Build a store fresh beside the old one and swap it in, carrying
+    ``local_*``; a failed build leaves the previous store. Without *part*, the
+    release's store (``meta/campfire.db``) from the bundle's *members*; with
+    *part* (``(fetched.json, {table: rows})`` of ``dr_member.read_part``), the
+    store of the release with that proprietary part (``meta/{FULL_DB}``).
+    Returns the row counts (the part's under ``proprietary``)."""
+    db_path = root / 'meta' / ('campfire.db' if part is None else FULL_DB)
+    # what is on disk: the two stores share the products/ tree
+    local_state = _carry_local_state(root / 'meta' / 'campfire.db') + _carry_local_state(root / 'meta' / FULL_DB)
     (root / 'meta').mkdir(parents=True, exist_ok=True)
     tmpdir = Path(tempfile.mkdtemp(prefix='campfire-db-', dir=root / 'meta'))
     try:
         fresh, counts = ReleaseStore.build(tmpdir / 'campfire.db', members, tag=tag, bundle_sha256=bundle_sha256)
         try:
+            if part is not None:
+                from .dr_member import part_rows
+                fetched, tables = part
+                counts = {**counts, 'proprietary': fresh.add_part(part_rows(tables), json.loads(members['release.json']),
+                                                                  fetched)}
             for r in local_state:
                 fresh.mark_object_synced(r['storage_key'], r['local_path'], r.get('local_file_hash'),
                                          r.get('local_file_size'), r.get('local_file_mtime'))
@@ -564,28 +621,68 @@ def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str
     return counts
 
 
-def open_store(root: Path) -> ReleaseStore:
-    """The release store under *root*. One built by another client (another
-    layout) is rebuilt first from the kept bundle, with no network; a release
-    whose data model this client does not read is refused (``DRLoadError``)."""
-    root = Path(root)
-    tag = root.name
-    db_path = root / 'meta' / 'campfire.db'
-    rec = read_release_json(root) or {}
-    if rec.get('data_model'):
-        check_data_model(rec['data_model'], tag, rec.get('install'))
-    if db_path.exists():
-        try:
-            return ReleaseStore(db_path)
-        except ReleaseStoreOutdated:
-            pass
+def _kept_bundle(root: Path, tag: str, rec: dict) -> tuple[dict, str]:
     sha = (rec.get('bundle') or {}).get('sha256')
     if not sha and not bundle_path(root, tag).exists():
         raise DRLoadError(f"the store of release {tag} was built by an older client from files this client no "
                           f"longer reads; run `campfire pull spec --dr {tag}` once to rebuild it")
     members = read_kept_bundle(root, tag, sha)
-    _rebuild(root, tag, members, sha or 'sha256:' + _sha256_hex(bundle_path(root, tag).read_bytes()))
+    return members, sha or 'sha256:' + _sha256_hex(bundle_path(root, tag).read_bytes())
+
+
+def _current(db_path: Path, bundle_sha: Optional[str], fetched_at: Optional[str]) -> Optional[ReleaseStore]:
+    """The store at *db_path* when it is of this layout and built from that
+    bundle (and that part), else None."""
+    if not db_path.exists():
+        return None
+    try:
+        store = ReleaseStore(db_path)
+    except ReleaseStoreOutdated:
+        return None
+    if ((bundle_sha and store.get_meta('release_bundle') != bundle_sha)
+            or (fetched_at is not None and store.get_meta('release_part_fetched_at') != fetched_at)):
+        store.close()
+        return None
+    return store
+
+
+def open_store(root: Path, *, public_only: bool = False) -> ReleaseStore:
+    """The store of the release under *root*: with the member's proprietary
+    part when this machine holds one (``dr_member``), the release alone with
+    *public_only* or when it holds none. A store built by another client
+    (another layout), or from another bundle or part, is rebuilt first from
+    the kept files, with no network; a release whose data model this client
+    does not read is refused (``DRLoadError``)."""
+    from .dr_member import has_part, read_fetched, read_part
+    root = Path(root)
+    tag = root.name
+    rec = read_release_json(root) or {}
+    if rec.get('data_model'):
+        check_data_model(rec['data_model'], tag, rec.get('install'))
+    bundle_sha = (rec.get('bundle') or {}).get('sha256')
+    if not public_only and has_part(root):
+        fetched = read_fetched(root) or {}
+        store = _current(root / 'meta' / FULL_DB, bundle_sha, fetched.get('fetched_at') or '')
+        if store is not None:
+            return store
+        members, sha = _kept_bundle(root, tag, rec)
+        _rebuild(root, tag, members, sha, part=read_part(root))
+        return ReleaseStore(root / 'meta' / FULL_DB)
+    db_path = root / 'meta' / 'campfire.db'
+    store = _current(db_path, None, None)
+    if store is not None:
+        return store
+    members, sha = _kept_bundle(root, tag, rec)
+    _rebuild(root, tag, members, sha)
     return ReleaseStore(db_path)
+
+
+def sync_local_state(src: ReleaseStore, dst: ReleaseStore) -> None:
+    """Record on *dst* the files *src* knows are on disk (the two stores of a
+    release share its products/ tree)."""
+    for r in src._conn.execute("SELECT storage_key, local_path, local_file_hash, local_file_size, local_file_mtime "
+                               "FROM storage_objects WHERE local_path IS NOT NULL").fetchall():
+        dst.mark_object_synced(r[0], r[1], r[2], r[3], r[4])
 
 
 # ---------------------------------------------------------------------------
@@ -599,10 +696,12 @@ class ReleaseLoadReport:
     kept: list = field(default_factory=list)      # already on disk and verified
     rebuilt: bool = False
     counts: dict = field(default_factory=dict)
+    #: the member's proprietary part fetched by this load: ``{programs, counts, fetched_at}``, or None
+    part: Optional[dict] = None
 
     def as_dict(self) -> dict:
         return {'tag': self.tag, 'fetched': self.fetched, 'kept': self.kept,
-                'rebuilt': self.rebuilt, 'counts': self.counts}
+                'rebuilt': self.rebuilt, 'counts': self.counts, 'part': self.part}
 
 
 #: What the local ``release.json`` keeps of the files route's answer.
@@ -617,12 +716,16 @@ _BUNDLE_KEYS = ('name', 'data_model', 'install', 'license', 'license_url', 'scop
 
 def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
                  fetch: Optional[Callable[[str, Path], None]] = None,
-                 log: Optional[Callable[[str], None]] = None) -> ReleaseLoadReport:
+                 log: Optional[Callable[[str], None]] = None, proprietary: bool = True) -> ReleaseLoadReport:
     """Fetch (or verify) the bundle of *tag* and build the release store from
     it. *session* is signed out or the caller's (``SignedOutSession`` /
     ``APISession``). Idempotent: a kept bundle that is still the served one is
     not fetched again, and the store is rebuilt only when the bundle changed
-    or the store is of another layout. Returns what was done."""
+    or the store is of another layout. With a signed-in *session* (and
+    *proprietary*), the caller's proprietary part of the release is fetched
+    again too (``dr_member.fetch_part``) and the store holding both is built;
+    signed out, or with ``proprietary=False``, a part kept from an earlier
+    pull is left as it is. Returns what was done."""
     from .config import resolve_data_dir
     from .dr import fetch_files
 
@@ -735,4 +838,15 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
                 log(f"  (README not written: {e})")
     finally:
         s.close()
+
+    if proprietary and not isinstance(session, SignedOutSession):
+        from .dr_member import fetch_part, read_part
+        fetched = fetch_part(session, tag, root, meta['held_programs'], frozen_at=meta.get('frozen_at'), log=log)
+        if fetched is None:
+            for suffix in ('', '-wal', '-shm'):
+                (root / 'meta' / (FULL_DB + suffix)).unlink(missing_ok=True)
+        else:
+            counts = _rebuild(root, tag, members, bundle_sha256, part=read_part(root))
+            report.part = {'programs': fetched['programs'], 'counts': counts.get('proprietary') or {},
+                           'fetched_at': fetched['fetched_at']}
     return report

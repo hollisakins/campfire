@@ -369,6 +369,36 @@ list`); `POST /api/v1/identify` answers what the archive knows about a file's
 bytes (`campfire identify`, `identify_files`).
 
 
+## The proprietary part of a pulled release
+
+A signed-in pull (`campfire.dr_member`) also fetches the programs the caller is
+a member of that were proprietary at the freeze: the release's snapshot as that
+account reads it, through `GET /api/v1/dr/<tag>/snapshot` (`snapshot_summary`)
+and `/snapshot/<table>` (keyset pages of `snapshot_query`), both run as the
+caller under the snapshot's row rules, the rows the snapshot browser shows. The
+programs are the summary's minus the release's public programs; then the rows
+of `programs`, `observations`, `spectra`, `targets` and `manifest` of those
+programs, the `objects` of those targets, the `line_fits` / `lines` of those
+spectra, the `catalog_matches` / `photometry` of those objects and the
+`shutters` of those targets. They are kept as fetched:
+
+```
+proprietary/<table>.jsonl.gz    the snapshot's rows, one file per table
+proprietary/fetched.json        fetched_at, programs, rows and sha256 per file, the snapshot's totals
+meta/campfire-proprietary.db    the release's store with these rows added
+```
+
+The rows are mapped onto the release's tables as the builder maps the frozen
+rows (joins as in `dr_export_rows`, columns read where `campfire.model` reads
+them, the file list through `dr_bundle.file_rows`); every table that takes rows
+gets `release_part` (`public` / `proprietary`). An object the release holds
+takes the snapshot's row, a row of any other table the release holds stays the
+release's. Not given to a member: `objects.filters`, `objects.redshift_source`,
+and `photometry_bands`, `photometry_wide`, `photometry_pz`. These rows have no
+public checksum: `fetched.json` records what was received, and a rebuild checks
+the kept files against it. A pull signed out, or with `--public-only`, leaves a
+kept part as it is.
+
 ## Citation and provenance files (P5-3)
 
 `GET /api/v1/dr` and `/dr/<tag>/files` answer a per-program roster as `programs`:

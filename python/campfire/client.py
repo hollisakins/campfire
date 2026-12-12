@@ -120,6 +120,13 @@ class Campfire:
         ``download``, cutouts) raises :class:`~campfire.DRModeError` instead
         of silently falling back. Tables carry ``meta["channel"] == "dr"`` and
         ``meta["release"]``; ``query_lines`` drops stale fits by default.
+        When this machine pulled the release signed in as a member of
+        programs that were proprietary at the freeze, those programs are read
+        too, beside the release; every row then says which part it is from
+        (``release_part``: ``public`` or ``proprietary``).
+    public_only : bool, optional
+        With ``dr``: read the release alone (its public data), even when the
+        proprietary part of a member is on this machine.
 
     Examples
     --------
@@ -132,6 +139,7 @@ class Campfire:
     DEFAULT_BASE_URL = "https://campfire-jwst.org/api/v1"
     # class defaults so a client built without __init__ (tests) is a live one
     _dr: Optional[str] = None
+    _public_only: bool = False
     _release: Optional[dict] = None
 
     def __init__(
@@ -140,8 +148,10 @@ class Campfire:
         data_dir: Optional[Union[str, Path]] = None,
         auto_refresh: bool = True,
         dr: Optional[str] = None,
+        public_only: bool = False,
     ):
         self._dr: Optional[str] = dr or None
+        self._public_only = bool(public_only)
         self._release: Optional[dict] = None
         if self._dr:
             # a release is read offline: no session, no credentials, no live route
@@ -182,7 +192,7 @@ class Campfire:
                 f"run `campfire pull spec --dr {self._dr}` first."
             )
         try:
-            self._local = open_store(root)
+            self._local = open_store(root, public_only=self._public_only)
         except DRLoadError as exc:
             raise DRModeError(str(exc)) from exc
         self._products_dir = root / "products"
@@ -308,8 +318,12 @@ class Campfire:
 
         if not self._dr:
             return LIVE_SENTENCE
+        from .cite import with_part
         release = self._release or {"tag": self._dr}
         store = self._local
+        if store is not None and hasattr(store, "part_programs") and store.part_programs():
+            # the proprietary rows are named on their own line, never cited through the DOI
+            release = with_part(release, store)
         versions_of = (lambda progs: versions_from_store(store, progs)) if store is not None else None
         return cite_sentence(release, programs, versions_of=versions_of)
 

@@ -53,6 +53,7 @@ class FakeServer:
         self.authors = authors
         self.calls = []
         self.fetches = []
+        self.snapshot = None              # {table: rows this caller reads}: the snapshot routes
         self.set_bundle(members if members is not None else golden_members())
 
     def set_bundle(self, members):
@@ -100,10 +101,35 @@ class FakeServer:
 
         if path == f'/dr/{server.tag}/files':
             return R(200, server.files_answer())
+        if path.startswith(f'/dr/{server.tag}/snapshot') and server.snapshot is not None:
+            return R(200, server.snapshot_answer(path[len(f'/dr/{server.tag}/snapshot'):], kw.get('params') or {}))
         if path == f'https://campfire.example/api/dr/bundle?tag={server.tag}' and server.bundle is not None:
             assert allow_redirects is False and server.old_server
             return R(302, location=server.location)
         return R(404)
+
+    def snapshot_answer(self, rest: str, params: dict):
+        """The snapshot routes over ``self.snapshot``: the summary, or a page
+        of a table filtered by an ``in`` / ``overlaps`` tree, keyset by position."""
+        import json as _json
+        snap = self.snapshot
+        if not rest:
+            slugs = sorted({s['program_slug'] for s in snap.get('spectra', [])})
+            return {'tag': self.tag, 'programs': [{'slug': p} for p in slugs],
+                    'totals': {'n_spectra': len(snap.get('spectra', [])), 'n_objects': len(snap.get('objects', []))}}
+        table = rest.lstrip('/')
+        rows = list(snap.get(table, []))
+        tree = _json.loads(params['q']) if params.get('q') else None
+        if tree:
+            want = set(tree['v'])
+            if tree['op'] == 'in':
+                rows = [r for r in rows if r.get(tree['col']) in want]
+            else:
+                rows = [r for r in rows if want & set(r.get(tree['col']) or [])]
+        start = _json.loads(params['after'])['i'] if params.get('after') else 0
+        limit = int(params.get('limit') or 1000)
+        page = rows[start:start + limit]
+        return {'rows': page, 'next': {'i': start + limit} if start + limit < len(rows) else None}
 
     # the download
     def fetch(self, url, dest: Path):

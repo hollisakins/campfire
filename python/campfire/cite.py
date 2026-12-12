@@ -139,6 +139,26 @@ def versions_from_store(store, programs: Iterable[str]) -> dict:
             'crds_contexts': sorted({r[1] for r in rows if r[1]})}
 
 
+def with_part(release: dict, store) -> dict:
+    """*release* as read with a member's proprietary part (``dr_member``): its
+    programs held beside the release's, and in the roster as not public, each
+    named by the store's ``programs`` table, so :func:`cite_sentence` names
+    them on their own line and never cites them through the DOI."""
+    progs = list(store.part_programs())
+    names: dict[str, str] = {}
+    if progs:
+        marks = ','.join('?' * len(progs))
+        try:
+            names = {r[0]: r[1] for r in store._conn.execute(
+                f"SELECT program_slug, program_name FROM programs WHERE program_slug IN ({marks})", progs)}
+        except Exception:  # noqa: BLE001 - a store without the table: the slugs stand
+            names = {}
+    r = roster(release)
+    for p in progs:
+        r[p] = {**(r.get(p) or {}), 'is_public': False, 'name': names.get(p) or p}
+    return {**release, 'programs': r, 'held_programs': sorted(set(reader_programs(release)) | set(progs))}
+
+
 def cite_name(release: dict) -> str:
     """What a release is called in a citation, after "CAMPFIRE": a release has
     one scope and is named by it and its version (``NIRSpec data release
