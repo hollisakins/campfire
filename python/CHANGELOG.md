@@ -17,6 +17,19 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- Members get their proprietary programs with a data release.
+  `campfire pull spec --dr TAG`, signed in, also fetches the programs you are
+  a member of that were proprietary when the release was frozen (the rows the
+  portal shows you with "Include proprietary data"; a release keeps the
+  visibility of its freeze, so such a program stays its members' there even
+  after it is made public; an account without such a program gets the
+  release alone), names them on their own
+  line, and keeps them beside the release; `--public-only` pulls the release
+  alone. `Campfire(dr=TAG)` reads both, with a `release_part` column
+  (`public` or `proprietary`) on every row, `Campfire(dr=TAG,
+  public_only=True)` the release alone, and `cite()` names the proprietary
+  programs on a line of their own.
+
 - Data releases are read without an account. `campfire pull spec --dr TAG`
   now downloads the release's bundle (its tables, data model and checksums,
   verified file by file) instead of per-table export files, and fetches the

@@ -6,6 +6,7 @@ import { generateDownloadUrl } from '@/lib/r2';
 import { isKnownKey } from '@/lib/layout';
 import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
 import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-files';
+import { callerClient } from '@/lib/server/caller-client';
 
 // Long enough that one multi-GB mosaic on a slow link finishes before the
 // signature it started under lapses (the store checks the signature when the
@@ -77,14 +78,13 @@ export async function GET(request: NextRequest) {
 
   try {
     // `dr=<tag>` (P6c-2): the release's archived copy of the key, authorized
-    // through the manifest under the caller's program scope. A link account
+    // through the manifest read as the caller (select_dr_manifest: the
+    // visibility of the release's freeze, membership today). A link account
     // (download token) never browses a release.
     const release = await assertBearerReleaseAccess(request, principal);
     if (release.response) return release.response;
     if (release.tag) {
-      const members = await resolveReleaseMembersAs(createServiceClient(), release.tag, [key], {
-        accessible: principal.access.accessibleSlugs, isAdmin: principal.access.isAdmin,
-      });
+      const members = await resolveReleaseMembersAs(await callerClient(principal.userId), release.tag, [key]);
       const urls = await releaseDownloadUrls(members, URL_TTL_SECONDS);
       const archived = urls.get(key);
       if (!archived) {

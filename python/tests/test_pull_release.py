@@ -100,7 +100,9 @@ def test_pull_dr_fetches_the_bytes_from_the_release_s_own_addresses(tmp_path, mo
         return {'storage_key': obj['storage_key'], 'local_path': 'x', 'local_file_hash': obj['content_hash'],
                 'local_file_size': 1, 'local_file_mtime': 1.0}
 
+    # signed out: this session is the reader's without an account
     with patch('campfire.cli._reader_session', return_value=server), \
+            patch('campfire.dr_store.SignedOutSession', FakeServer), \
             patch('campfire.dr_store._default_fetch', side_effect=server.fetch), \
             patch('campfire.sync._download_and_verify_key', side_effect=fake_download):
         res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG, '--obs', 'ceers2', '--yes'])

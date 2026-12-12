@@ -137,6 +137,20 @@ campfire pull spec
 
 ---
 
+## Data releases
+
+```bash
+campfire dr list                                    # the published releases
+campfire pull spec --dr nirspec-v1.0                # a release into dr/nirspec-v1.0/; lists its observations
+campfire pull spec --dr nirspec-v1.0 --obs c3po_p1  # and its files for a selection
+campfire pull spec --dr nirspec-v1.0 --public-only  # the release alone
+campfire cite nirspec-v1.0
+```
+
+A release is its public data and needs no account. Signed in, the pull also gives the programs you are a member of that were proprietary when the release was frozen (even if they are public now), listed on their own line; an account without such a program gets the release alone; `--public-only` leaves them out.
+
+---
+
 ## Tags
 
 ### `campfire tag`

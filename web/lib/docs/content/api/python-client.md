@@ -52,6 +52,17 @@ print(cf.last_synced)    # ISO timestamp of last sync
 
 Pass `remote=True` to any query to force the API path, useful for verifying that local data is current.
 
+### A data release
+
+```python
+cf = Campfire(dr="nirspec-v1.0")                      # pulled with `campfire pull spec --dr nirspec-v1.0`
+cf.query_spectra()                                    # column release_part: "public" or "proprietary"
+Campfire(dr="nirspec-v1.0", public_only=True)         # the release alone
+cf.cite()
+```
+
+A release is read from its local copy only. If it was pulled signed in, it also holds your proprietary programs frozen with it; each row says which part it is from, and `cite()` names those programs on a separate line.
+
 ---
 
 ## Sync and download

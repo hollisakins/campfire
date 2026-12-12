@@ -1897,7 +1897,9 @@ CREATE POLICY "select_dr_filter_options"
 -- predicate plus "no link accounts" and "the tag is visible" (published to
 -- everyone, every state to admins; dr_visible_tags).
 
--- Program-scoped rows (NIRSpec finals and sidecars) by program_slug;
+-- Program-scoped rows (NIRSpec finals and sidecars) by program_slug, with the
+-- programs public at the release's freeze (dr_readable_release_programs: a
+-- program proprietary then stays its members' under that tag);
 -- field-level rows (mosaics; program_slug IS NULL) are visible to every
 -- authenticated account, as published field deployments are live.
 DROP POLICY IF EXISTS "select_dr_manifest" ON dr_manifest;
@@ -1906,8 +1908,9 @@ CREATE POLICY "select_dr_manifest"
   USING (
     (SELECT NOT public.is_link_account())
     AND tag = ANY((SELECT public.dr_visible_tags())::text[])
+    -- a program row by the visibility of the release's freeze, membership today
     AND (program_slug IS NULL
-         OR program_slug = ANY((SELECT public.accessible_program_slugs())::text[]))
+         OR (tag, program_slug) IN (SELECT r.tag, r.program_slug FROM public.dr_readable_release_programs() r))
   );
 
 -- mosaics: authenticated_select_mosaics (no link accounts here, so the

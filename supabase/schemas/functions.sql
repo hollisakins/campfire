@@ -187,20 +187,27 @@ $$;
 GRANT EXECUTE ON FUNCTION public.link_allows_download() TO authenticated;
 
 
-CREATE OR REPLACE FUNCTION public.accessible_program_slugs()
+-- The programs the caller may read when the public programs are p_public: the
+-- one implementation of program-grained read access. The live catalog calls it
+-- with today's public programs (accessible_program_slugs); a release's
+-- snapshot with the programs public at its freeze (dr_snapshot_seal_internal),
+-- so a program proprietary then stays its members' there, whatever the live
+-- flag says later. Membership and the admin grant are read at the request.
+CREATE OR REPLACE FUNCTION public.readable_program_slugs(p_public text[])
 RETURNS text[]
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   -- Share links (docs/design-public-mirror.md §5.1): a link account gets ONLY
   -- the program of its scoped observation. No user_program_access union (it has
-  -- no grants), no is_public union, no admin union.
+  -- no grants), no public union, no admin union.
   --
-  -- Dropping is_public is the load-bearing part. Without it, handing someone a
-  -- share link would hand them every public program in the archive -- and
-  -- because ~20 policies route through this function, that one omission would
-  -- leak through all of them at once. A field-scoped link gets '{}': NIRCam is
-  -- not program-gated at all, so its narrowing lives on the field axis instead.
+  -- Dropping the public programs is the load-bearing part. Without it, handing
+  -- someone a share link would hand them every public program in the archive --
+  -- and because ~20 policies route through this function, that one omission
+  -- would leak through all of them at once. A field-scoped link gets '{}':
+  -- NIRCam is not program-gated at all, so its narrowing lives on the field
+  -- axis instead.
   SELECT CASE WHEN public.is_link_account() THEN
     COALESCE(
       (SELECT array_agg(DISTINCT o.program_slug)
@@ -216,15 +223,13 @@ AS $$
          FROM user_program_access
          WHERE user_id = auth.uid()
          UNION
-         SELECT program_slug
-         FROM programs
-         WHERE is_public = true
+         SELECT unnest(COALESCE(p_public, '{}'::text[]))
          UNION
          -- Admins (the operators) inherit access to every program. This is the
          -- single point where admin access is granted to all program-gated data:
-         -- every RLS SELECT policy routes through accessible_program_slugs(), so
-         -- this lets admins read back rows they deploy for private programs
-         -- (otherwise an upsert's RETURNING fails the SELECT policy -> 42501).
+         -- every RLS SELECT policy routes through this function, so this lets
+         -- admins read back rows they deploy for private programs (otherwise an
+         -- upsert's RETURNING fails the SELECT policy -> 42501).
          SELECT program_slug
          FROM programs
          WHERE public.is_admin()
@@ -232,6 +237,19 @@ AS $$
       '{}'::text[]
     )
   END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.readable_program_slugs(text[]) TO authenticated;
+
+-- The programs the caller may read in the live catalog: its own, today's
+-- public ones, every one for an admin, the scoped one for a share link.
+CREATE OR REPLACE FUNCTION public.accessible_program_slugs()
+RETURNS text[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT public.readable_program_slugs(
+    COALESCE((SELECT array_agg(program_slug) FROM programs WHERE is_public = true), '{}'::text[]));
 $$;
 
 GRANT EXECUTE ON FUNCTION public.accessible_program_slugs() TO authenticated;
@@ -12075,6 +12093,29 @@ REVOKE ALL ON FUNCTION public.dr_visible_tags() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_visible_tags() TO authenticated, service_role;
 
 
+-- The programs the caller may read under each release tag it may see: one row
+-- per (tag, program), readable_program_slugs over the programs public at that
+-- release's freeze (dr_public_programs). A file listed under a release tag
+-- follows the visibility of its freeze, like the release's snapshot: a program
+-- proprietary then stays its members' there (membership and admins read at the
+-- request), even once the live program is public; one public then stays
+-- public there. Uncorrelated, so a policy reads it once per query
+-- (select_dr_manifest). SECURITY DEFINER to read the frozen spectra
+-- (admin-only) through dr_public_programs.
+CREATE OR REPLACE FUNCTION public.dr_readable_release_programs()
+RETURNS TABLE(tag text, program_slug text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT t.tag, s.slug
+  FROM unnest(public.dr_visible_tags()) AS t(tag)
+  CROSS JOIN LATERAL unnest(public.readable_program_slugs(public.dr_public_programs(t.tag))) AS s(slug);
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_readable_release_programs() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_readable_release_programs() TO authenticated, service_role;
+
+
 -- Admin-or-service guard shared by the dr_* entry points. The freeze job
 -- itself also accepts the cron runner (session_user postgres), see below.
 CREATE OR REPLACE FUNCTION public.dr_require_admin()
@@ -16674,15 +16715,20 @@ GRANT EXECUTE ON FUNCTION public.dr_index_drop(text, text) TO authenticated, ser
 
 -- ---------------------------------------------------------------------------
 -- The snapshot of a release: snap_<tag>, the whole frozen catalog (public and
--- proprietary programs) as it stood at the freeze, for signed-in members.
+-- proprietary programs) as it stood at the freeze, for the accounts that can
+-- read proprietary data in it (dr_snapshot_readable: admins and members of a
+-- program proprietary at the freeze; nobody else reads any of it).
 -- Unlike the release schema it is copied from the frozen rows (dr_*), which
 -- hold what no public file does, and it carries row-level rules: each table's
 -- policy is the live table's read rule, so a member sees in a snapshot what
--- the live site showed them. The data is frozen; access is decided when it is
--- asked for (accessible_program_slugs() reads today's memberships and today's
--- public programs, never the frozen is_public): a member added later sees
--- their program, a removed one does not, and a program whose embargo ended
--- is readable by every account. Tables keep the live names and the columns
+-- the live site showed them. The data is frozen, and so is which programs
+-- were public: a program public at the freeze is every account's, one
+-- proprietary then stays its members' (readable_program_slugs with the
+-- programs public at the freeze), even after its embargo ends in the live
+-- archive, so an account without membership reads the same snapshot every
+-- time; a program made public later reaches everyone through the next
+-- release. Membership is decided when the rows are asked for: a member added
+-- later sees their program, a removed one does not. Tables keep the live names and the columns
 -- of the day, without `tag`. Sealed like a release schema (write triggers,
 -- campfire_release_owner), SELECT to authenticated and service_role only:
 -- never anon, never campfire_reader. Once the frozen rows are gone a snapshot
@@ -16755,15 +16801,33 @@ DECLARE
   v_col text;
   n bigint;
   v_counts jsonb := '{}'::jsonb;
-  -- "not a share-link account" and "a program the caller may read today"
-  c_member constant text := '(SELECT NOT public.is_link_account())';
-  c_slugs constant text := '(SELECT public.accessible_program_slugs())';
+  v_public text[];
+  -- "not a share-link account" and "a program the caller may read"
+  c_member text;
+  c_slugs text;
   c_admin constant text := '(SELECT public.is_admin())';
 BEGIN
   SELECT * INTO i FROM dr_index_schemas WHERE tag = p_tag AND kind = 'snapshot' FOR UPDATE;
   IF NOT FOUND OR i.state <> 'loading' THEN
     RAISE EXCEPTION 'release % has no snapshot being loaded', p_tag;
   END IF;
+  -- A snapshot keeps the visibility of its freeze: the programs public then
+  -- (dr_public_programs' rule, every frozen spectrum of the program public,
+  -- read from the snapshot's own frozen spectra so a snapshot restored from
+  -- its dump seals the same) are every account's; a program proprietary then
+  -- stays its members' (and admins'), even once the live program is public.
+  -- Someone without membership reads the same snapshot every time; a program
+  -- made public later reaches everyone through the next release. Membership
+  -- is read at the request. The list is written into the policies.
+  EXECUTE format('SELECT COALESCE(array_agg(program_slug ORDER BY program_slug), ''{}''::text[])
+                    FROM (SELECT program_slug FROM %I.spectra GROUP BY program_slug HAVING bool_and(is_public)) t',
+                 i.schema_name) INTO v_public;
+  c_slugs := format('(SELECT public.readable_program_slugs(%L::text[]))', v_public);
+  -- a snapshot is for the accounts that can read proprietary data in it
+  -- (dr_snapshot_readable: admins, members of a program proprietary at the
+  -- freeze); every table's rule starts with it, so nothing of a snapshot,
+  -- shutters included, is read by anyone else
+  c_member := format('((SELECT NOT public.is_link_account()) AND (SELECT public.dr_snapshot_readable(%L)))', p_tag);
   IF (SELECT array_agg(x->>'name' ORDER BY x->>'name') FROM jsonb_array_elements(i.tables) x)
      IS DISTINCT FROM ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations',
                             'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
@@ -16801,7 +16865,7 @@ BEGIN
 
   -- row-level rules: each table's policy is the live table's read rule
   -- (policies.sql: select_spectra_by_access and its siblings), with parents
-  -- looked up inside this schema
+  -- looked up inside this schema and the programs public at the freeze
   FOR src IN
     SELECT * FROM (VALUES
       ('spectra',   format('%s AND program_slug = ANY(%s::text[]) AND (deploy_status = ''published'' OR %s)', c_member, c_slugs, c_admin)),
@@ -16814,10 +16878,10 @@ BEGIN
       -- another program's.
       ('objects',   format('%s AND evidence_programs && %s AND (has_published_spectrum OR %s)', c_member, c_slugs, c_admin)),
       ('manifest',  format('%s AND (program_slug IS NULL OR program_slug = ANY(%s::text[]))', c_member, c_slugs)),
-      ('line_fits', format('EXISTS (SELECT 1 FROM %I.spectra s WHERE s.spectrum_id = line_fits.spectrum_id)', i.schema_name)),
-      ('lines',     format('EXISTS (SELECT 1 FROM %I.spectra s WHERE s.spectrum_id = lines.spectrum_id)', i.schema_name)),
+      ('line_fits', format('%s AND EXISTS (SELECT 1 FROM %I.spectra s WHERE s.spectrum_id = line_fits.spectrum_id)', c_member, i.schema_name)),
+      ('lines',     format('%s AND EXISTS (SELECT 1 FROM %I.spectra s WHERE s.spectrum_id = lines.spectrum_id)', c_member, i.schema_name)),
       ('catalog_matches', format('%s AND object_id IS NOT NULL AND EXISTS (SELECT 1 FROM %I.objects o WHERE o.object_id = catalog_matches.object_id)', c_member, i.schema_name)),
-      ('photometry', format('EXISTS (SELECT 1 FROM %I.catalog_matches p WHERE p.match_id = photometry.match_id)', i.schema_name)),
+      ('photometry', format('%s AND EXISTS (SELECT 1 FROM %I.catalog_matches p WHERE p.match_id = photometry.match_id)', c_member, i.schema_name)),
       ('programs',  format('%s AND program_slug = ANY(%s::text[])', c_member, c_slugs)),
       ('observations', format('%s AND program_slug = ANY(%s::text[])', c_member, c_slugs)),
       -- the live rule: no program gate of its own (every signed-in account
@@ -16908,7 +16972,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_snapshot_build(text) IS 'Build the snapshot schema of a spectroscopy release (snap_<tag>): the frozen catalog of every program, copied from the frozen rows, sealed, with each table''s row-level rule the live table''s (program membership as of the request). SELECT to authenticated and service_role only. Dropped with dr_index_drop(tag, ''snapshot''). Admin only.';
+COMMENT ON FUNCTION public.dr_snapshot_build(text) IS 'Build the snapshot schema of a spectroscopy release (snap_<tag>): the frozen catalog of every program, copied from the frozen rows, sealed, with each table''s row-level rule the live table''s over the programs public at the freeze (membership as of the request). SELECT to authenticated and service_role only. Dropped with dr_index_drop(tag, ''snapshot''). Admin only.';
 
 REVOKE ALL ON FUNCTION public.dr_snapshot_build(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_snapshot_build(text) TO authenticated, service_role;
@@ -17492,7 +17556,53 @@ REVOKE ALL ON FUNCTION public.release_query(text, text, jsonb, text, text, integ
 GRANT EXECUTE ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO anon, authenticated, service_role;
 
 
--- The sealed snapshot schema of a published (or retired) release, or NULL.
+-- Whether the caller may read the snapshot of p_tag at all: the one gate of a
+-- snapshot. A snapshot is for the accounts that can read proprietary data in
+-- it: an admin, or an account that reads (readable_program_slugs over the
+-- programs public at the freeze, membership today) at least one program that
+-- was proprietary at the freeze. Every other account, a signed-in one with
+-- public programs only included, reads nothing of it (the public data is the
+-- release itself); a share-link account never does. Both sets are read from
+-- the snapshot's own frozen spectra (dr_public_programs' rule), so a snapshot
+-- restored from its dump answers the same. Every policy written at the seal
+-- calls it (once per query), dr_snapshot_schema calls it (so snapshot_query,
+-- snapshot_summary and snapshot_neighbors answer NULL, as for no snapshot),
+-- and the portal asks it whether to offer the snapshot (public.releases'
+-- has_snapshot only says one is sealed: that view is read signed out and by
+-- the public SQL role, which hold no EXECUTE on this). SECURITY DEFINER to
+-- read the registry and the snapshot's spectra past their own row rules.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_readable(p_tag text)
+RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_schema text;
+  v_public text[];
+  v_proprietary text[];
+BEGIN
+  SELECT i.schema_name INTO v_schema
+  FROM dr_index_schemas i WHERE i.tag = p_tag AND i.kind = 'snapshot' AND i.state = 'sealed';
+  IF v_schema IS NULL OR public.is_link_account() THEN
+    RETURN false;
+  END IF;
+  IF public.is_admin() THEN
+    RETURN true;
+  END IF;
+  EXECUTE format('SELECT COALESCE(array_agg(program_slug) FILTER (WHERE pub), ''{}''::text[]),
+                         COALESCE(array_agg(program_slug) FILTER (WHERE NOT pub), ''{}''::text[])
+                    FROM (SELECT program_slug, bool_and(is_public) AS pub FROM %I.spectra GROUP BY program_slug) t',
+                 v_schema) INTO v_public, v_proprietary;
+  RETURN public.readable_program_slugs(v_public) && v_proprietary;
+END;
+$$;
+
+-- authenticated runs it in the snapshot policies and from the portal
+REVOKE ALL ON FUNCTION public.dr_snapshot_readable(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_readable(text) TO authenticated, service_role;
+
+-- The sealed snapshot schema of a published (or retired) release, or NULL;
+-- NULL too for a caller the snapshot is not for (dr_snapshot_readable).
 -- SECURITY DEFINER only to read the registry; the name is not a secret
 -- (snap_<tag>), and the schema's own row rules decide what a caller reads.
 CREATE OR REPLACE FUNCTION public.dr_snapshot_schema(p_tag text)
@@ -17503,7 +17613,8 @@ AS $$
   SELECT i.schema_name
   FROM dr_index_schemas i
   JOIN dr_releases r ON r.tag = i.tag
-  WHERE i.tag = p_tag AND i.kind = 'snapshot' AND i.state = 'sealed' AND r.state IN ('published', 'retired');
+  WHERE i.tag = p_tag AND i.kind = 'snapshot' AND i.state = 'sealed' AND r.state IN ('published', 'retired')
+    AND public.dr_snapshot_readable(p_tag);
 $$;
 
 REVOKE ALL ON FUNCTION public.dr_snapshot_schema(text) FROM PUBLIC, anon;
@@ -17513,7 +17624,8 @@ GRANT EXECUTE ON FUNCTION public.dr_snapshot_schema(text) TO authenticated, serv
 -- snapshot_query: release_query over the release's snapshot (the whole
 -- frozen catalog, in the live catalog's tables and columns). SECURITY
 -- INVOKER: the snapshot's row rules apply, so each account reads the
--- programs it may read today. Signed-in accounts only.
+-- programs public at the freeze and those it is a member of today.
+-- Signed-in accounts only.
 CREATE OR REPLACE FUNCTION public.snapshot_query(
   p_tag text, p_table text, p_tree jsonb DEFAULT NULL,
   p_sort text DEFAULT NULL, p_direction text DEFAULT 'asc',
@@ -17533,7 +17645,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) IS 'release_query over a release''s snapshot: the whole frozen catalog, proprietary programs included, in the live catalog''s tables and columns. Runs as the caller, so each account reads the programs it may read today. NULL when the release has no snapshot.';
+COMMENT ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) IS 'release_query over a release''s snapshot: the whole frozen catalog, proprietary programs included, in the live catalog''s tables and columns. Runs as the caller, so each account reads the programs public at the freeze and those it is a member of. NULL for an account the snapshot is not for (dr_snapshot_readable: not an admin nor a member of a program proprietary at the freeze), and when the release has no snapshot.';
 
 REVOKE ALL ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.snapshot_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO authenticated, service_role;
@@ -17933,6 +18045,7 @@ GRANT EXECUTE ON FUNCTION public.dr_set_changes(text, jsonb) TO authenticated, s
 -- Generated 2026-10-11 from the catalog; add a line here for every new function.
 -- ===========================================================================
 REVOKE ALL ON FUNCTION public.accessible_program_slugs() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.readable_program_slugs(p_public text[]) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.apply_object_reconciliation(p_field text, p_inserts jsonb, p_revivals jsonb, p_updates jsonb, p_orphan_ids integer[], p_updated_at timestamp with time zone) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.authorize_device_code(p_user_code text, p_user_id uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.bulk_set_target_object_fks(p_pairs jsonb, p_updated_at timestamp with time zone) FROM PUBLIC, anon;

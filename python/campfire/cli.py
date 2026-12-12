@@ -929,12 +929,14 @@ def _merged_transfer(ctx, **local):
 @click.option("--dr", "dr_tag", default=None, metavar="TAG",
               help="From a data release: its catalog into dr/TAG/meta, its frozen spectra "
                    "into dr/TAG/products (never the live tree)")
+@click.option("--public-only", "public_only", is_flag=True,
+              help="With --dr: the public release alone, without your proprietary programs")
 @click.option("--no-annotations", "no_annotations", is_flag=True,
               help="Skip regenerating review annotations and inspected redshifts")
 @_transfer_options
 @click.pass_context
 def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_all, instruments,
-                      products, grating_filter, dr_tag, no_annotations, workers, yes, dry_run,
+                      products, grating_filter, dr_tag, public_only, no_annotations, workers, yes, dry_run,
                       base_url):
     """Spectra and their exposures, by observation, program or field.
 
@@ -963,8 +965,11 @@ def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_al
         fields=normalize_names(field_filter), all=download_all,
         gratings=normalize_names(grating_filter))
     sel.products = resolve_products(SPECTROSCOPY, sel.instruments, products, verb="pull")
+    if public_only and not dr_tag:
+        click.echo("✗ --public-only goes with --dr TAG.", err=True)
+        sys.exit(2)
     if dr_tag:
-        _pull_release(dr_tag, sel, t["workers"], t["yes"], t["dry_run"], t["base_url"])
+        _pull_release(dr_tag, sel, t["workers"], t["yes"], t["dry_run"], t["base_url"], public_only=public_only)
         return
     _pull_live(sel, **t)
 
@@ -1395,16 +1400,20 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
     _maybe_pull_annotations(target_obs, target_fields, no_annotations)
 
 
-def _pull_release(tag, sel, workers, yes, dry_run, base_url):
+def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
     """`campfire pull <modality> --dr TAG` (P5-2): the release's bundle into its own
     store (campfire.dr_store.load_release), then the bytes of the selection
     from the addresses the release lists (its public pool, served signed
     out) into dr/TAG/products/, verified against the release's file list and
     recorded on the release store, so an interrupted pull resumes at file
-    granularity. Needs no login for a published release. The live tree and
-    the live mirror are never touched."""
+    granularity. Needs no login for a published release. Signed in, a
+    member's proprietary programs frozen with the release come too
+    (campfire.dr_member), named on their own line, their files through the
+    release-aware presign; not with --public-only. The live tree and the live
+    mirror are never touched."""
     from .config import resolve_data_dir
-    from .dr_store import ReleaseFiles, load_release, open_store, release_dir
+    from .dr_store import (ReleaseFiles, SignedOutSession, load_release, open_store, release_dir,
+                           sync_local_state)
     from .exceptions import CampfireError, DRLoadError
     from .sync import download_objects, format_size
     from .api.session import create_download_session
@@ -1426,7 +1435,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
     data_dir = resolve_data_dir()
     click.echo(f"Loading release {tag}...")
     try:
-        report = load_release(api_session, tag, data_dir=data_dir, log=click.echo)
+        report = load_release(api_session, tag, data_dir=data_dir, log=click.echo, proprietary=not public_only)
     except (CampfireError, RuntimeError, requests.RequestException) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
@@ -1440,11 +1449,17 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
         click.echo(f"  store built from the release bundle: {counts}")
     else:
         click.echo("  store up to date (bundle verified)")
+    part = report.part
+    if part:
+        c = part.get("counts") or {}
+        click.echo(f"  proprietary programs you can read: {', '.join(part['programs'])} "
+                   f"({c.get('objects', 0)} objects, {c.get('spectra', 0)} spectra), not part of the public release")
 
     root = release_dir(data_dir, tag)
     products = root / "products"
     try:
-        store = open_store(root)
+        # the store this pull refreshed: the release with the member's part, or the release alone
+        store = open_store(root, public_only=not part)
     except DRLoadError as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
@@ -1487,15 +1502,24 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
             return
 
         click.echo()
-        stats = download_objects(ReleaseFiles(store), target_obs, product_types, store, products,
+        signed_in = not isinstance(api_session, SignedOutSession)
+        stats = download_objects(ReleaseFiles(store, api=APIClient(api_session) if signed_in else None),
+                                 target_obs, product_types, store, products,
                                  max_workers=workers, download_session=create_download_session(workers),
                                  gratings=grating_list, fields=target_fields, filters=filter_list,
                                  tiles=tile_list, dr=tag)
+        if part:
+            # the release's own store learns of the files too (they share products/)
+            public = open_store(root, public_only=True)
+            try:
+                sync_local_state(store, public)
+            finally:
+                public.close()
         click.echo(f"\n✓ Release {tag}: {stats.get('downloaded', 0)} file(s) fetched into {products}")
         if stats.get("failed"):
             click.echo(f"  Files failed: {stats['failed']} (run the same pull again)")
         if stats.get("unauthorized"):
-            click.echo(f"  Files skipped: {stats['unauthorized']} (the release lists no address for them)")
+            click.echo(f"  Files skipped: {stats['unauthorized']} (the release serves no copy of them to you)")
     finally:
         store.close()
 
@@ -1770,6 +1794,10 @@ def cite(tag, programs, observations, as_json, base_url):
                     sys.exit(1)
                 chosen |= progs
             selection = sorted(chosen) if chosen else None
+            if store.part_programs():
+                # a member's proprietary programs: named on their own line, never cited through the DOI
+                from .cite import with_part
+                release = with_part(release, store)
             sentence = cite_sentence(release, selection, versions_of=lambda progs: versions_from_store(store, progs))
         finally:
             store.close()

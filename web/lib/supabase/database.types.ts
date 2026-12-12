@@ -1623,6 +1623,11 @@ isOneToOne: false
 "dr_query_schema_listed":
 { Args: { "p_schema": string }; Returns: boolean
                            },
+"dr_readable_release_programs":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "program_slug": string,"tag": string
+            }[]
+                           },
 "dr_readiness":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
@@ -1681,6 +1686,9 @@ isOneToOne: false
                            },
 "dr_snapshot_prepare":
 { Args: { "p_tag": string }; Returns: string
+                           },
+"dr_snapshot_readable":
+{ Args: { "p_tag": string }; Returns: boolean
                            },
 "dr_snapshot_restore_begin":
 { Args: { "p_source"?: Json,"p_tables": Json,"p_tag": string }; Returns: string
@@ -2037,6 +2045,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"readable_program_slugs":
+{ Args: { "p_public": (string)[] }; Returns: (string)[]
+                           },
 "recompute_has_published_spectrum":
 { Args: { "p_field"?: string,"p_target_names"?: (string)[] }; Returns: Json
                            },
