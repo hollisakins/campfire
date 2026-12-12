@@ -147,7 +147,7 @@ campfire pull spec --dr nirspec-v1.0 --public-only  # the release alone
 campfire cite nirspec-v1.0
 ```
 
-A release is its public data and needs no account. Signed in, the pull also gives the programs you are a member of that were proprietary when the release was frozen (even if they are public now), listed on their own line; `--public-only` leaves them out.
+A release is its public data and needs no account. Signed in, the pull also gives the programs you are a member of that were proprietary when the release was frozen (even if they are public now), listed on their own line; an account without such a program gets the release alone; `--public-only` leaves them out.
 
 ---
 

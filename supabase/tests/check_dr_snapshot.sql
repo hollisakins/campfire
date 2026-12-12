@@ -12,9 +12,12 @@
 --      public SQL reader;
 --   3. each account reads in the snapshot exactly the frozen rows the live
 --      tables' read rules give it (restated here, counted as the owner of
---      the frozen tables, which are admin-only): admin and a member
---      everything, an account without the proprietary programs the public
---      rows, a share link nothing;
+--      the frozen tables, which are admin-only), and only when the snapshot
+--      is for it: admin and a member everything, an account without the
+--      proprietary programs NOTHING (no table, shutters included; the
+--      three entry points answer as for no snapshot; dr_snapshot_readable,
+--      what the portal asks before it offers the snapshot, false),
+--      a share link nothing;
 --   4. membership is decided at the request: a member added later sees their
 --      program, a removed one loses it;
 --   4b. snapshot_query / snapshot_summary (the portal's entry points) answer
@@ -22,9 +25,10 @@
 --      and the lists are refused; never a signed-out role;
 --   4c. visibility is the freeze's: a program proprietary at the freeze and
 --      made public since stays its members' (the rows, snapshot_query,
---      snapshot_summary, a mixed object's spectra), a member added since reads
---      it, and a program public at the freeze and made proprietary since stays
---      every account's;
+--      snapshot_summary, a mixed object), the snapshot stays closed to an
+--      account without it, a member added since reads it, and a program
+--      public at the freeze and made proprietary since stays readable by
+--      every account the snapshot is for;
 --   5. the dump reads every row out (admin only), and a restore from it gives
 --      the same rows under the same rules; a bad dump header is refused;
 --   6. a sealed snapshot is not rebuilt in place; drop removes it;
@@ -73,8 +77,7 @@ END $$;
 -- "not a share link", "the programs I may read" (with the programs public
 -- at the freeze, dr_public_programs, never today's) and "an admin". The frozen
 -- spectroscopy tables are admin-only, so no account's own read of them can
--- be the reference; the file list still has its reader policy and is read
--- as the account.
+-- be the reference.
 CREATE FUNCTION pg_temp.zzz_counts(p_uid uuid, p_snapshot boolean) RETURNS text
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -93,6 +96,12 @@ BEGIN
   v_slugs := ARRAY(SELECT jsonb_array_elements_text(
     pg_temp.zzz_as('authenticated', p_uid, format('SELECT to_jsonb(public.readable_program_slugs(%L::text[]))::text',
                                                   public.dr_public_programs('DR-seed')))::jsonb));
+  -- a snapshot is only for an admin or a reader of a program proprietary at
+  -- the freeze: for anyone else (a share link included) the reference is
+  -- nothing at all, as for "a share link"
+  v_link := v_link OR NOT (v_admin OR v_slugs && ARRAY(
+    SELECT DISTINCT s.program_slug FROM public.dr_spectra s WHERE s.tag = 'DR-seed'
+    EXCEPT SELECT unnest(public.dr_public_programs('DR-seed'))));
   c_spec := format('(NOT %L::boolean AND s.program_slug = ANY(%L::text[]) AND (s.deploy_status = ''published'' OR %L::boolean))', v_link, v_slugs, v_admin);
   c_obj := format('(NOT %L::boolean AND o.evidence_programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
   c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.object_id = m.object_id AND %s))', v_link, c_obj);
@@ -113,9 +122,10 @@ BEGIN
     EXECUTE q INTO n;      -- as the owner of the frozen tables
     out := out || ' ' || t || '=' || n;
   END LOOP;
-  -- the file list has its own reader policy, by the same rule (the programs
-  -- public at the release's freeze): read as the account
-  RETURN out || ' manifest=' || pg_temp.zzz_as('authenticated', p_uid, $q$SELECT count(*)::text FROM public.dr_manifest WHERE tag = 'DR-seed'$q$);
+  -- the file list by the same rule (dr_manifest's own policy is not limited to
+  -- the accounts a snapshot is for)
+  EXECUTE format('SELECT count(*) FROM public.dr_manifest m WHERE m.tag = ''DR-seed'' AND NOT %L::boolean AND (m.program_slug IS NULL OR m.program_slug = ANY(%L::text[]))', v_link, v_slugs) INTO n;
+  RETURN out || ' manifest=' || n;
 END $$;
 
 -- every table's rows as one hash
@@ -273,7 +283,26 @@ BEGIN
   IF pg_temp.zzz_as('authenticated', lnk, 'SELECT (SELECT count(*) FROM snap_dr_seed.objects) + (SELECT count(*) FROM snap_dr_seed.spectra) + (SELECT count(*) FROM snap_dr_seed.manifest) + (SELECT count(*) FROM snap_dr_seed.programs) + (SELECT count(*) FROM snap_dr_seed.observations)') <> '0' THEN
     RAISE EXCEPTION 'a share-link account reads the snapshot';
   END IF;
-  RAISE NOTICE 'OK 3: admin, member, non-member and share link read what the live rules show them (programs %)', priv;
+  -- an account with public programs only reads nothing of the snapshot (the
+  -- owner's rule: a snapshot is for the readers of its proprietary data)
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters', 'manifest'] LOOP
+    IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.%I', t)) <> '0' THEN
+      RAISE EXCEPTION 'an account without a proprietary program of the freeze reads snapshot table %', t;
+    END IF;
+    IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.%I', t)) = '0' AND t <> 'line_fits' THEN
+      RAISE EXCEPTION 'a member reads nothing of snapshot table %', t;
+    END IF;
+  END LOOP;
+  -- what the portal asks before it offers the snapshot (public.releases'
+  -- has_snapshot only says one is sealed)
+  IF pg_temp.zzz_as('authenticated', vwr, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'false'
+     OR pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'true'
+     OR pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'true'
+     OR pg_temp.zzz_as('authenticated', lnk, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'false'
+     OR pg_temp.zzz_as('anon', NULL, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) NOT LIKE 'ERR:%permission denied%' THEN
+    RAISE EXCEPTION 'dr_snapshot_readable does not say whom the snapshot is for';
+  END IF;
+  RAISE NOTICE 'OK 3: admin and member read what the live rules show them, an account without the proprietary programs and a share link nothing (programs %)', priv;
 
   -- 4. access is decided at the request
   INSERT INTO user_program_access (user_id, program_slug) VALUES (vwr, priv[1]);
@@ -292,20 +321,26 @@ BEGIN
   UPDATE dr_releases SET state = 'published', published_at = COALESCE(published_at, now()) WHERE tag = 'DR-seed';
   IF pg_temp.zzz_as('authenticated', usr, $q$SELECT snapshot_query('DR-seed', 'spectra', NULL, NULL, 'asc', 1, NULL, true) ->> 'total'$q$)
        <> pg_temp.zzz_as('authenticated', usr, 'SELECT count(*)::text FROM snap_dr_seed.spectra')
-     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT snapshot_query('DR-seed', 'spectra', NULL, NULL, 'asc', 1, NULL, true) ->> 'total'$q$)
-       <> pg_temp.zzz_as('authenticated', vwr, 'SELECT count(*)::text FROM snap_dr_seed.spectra') THEN
-    RAISE EXCEPTION 'snapshot_query does not count what the caller reads';
+     -- the snapshot is not for viewer@: answered as for no snapshot
+     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT coalesce(snapshot_query('DR-seed', 'spectra', NULL, NULL, 'asc', 1, NULL, true)::text, 'null')$q$) <> 'null'
+     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT coalesce(snapshot_summary('DR-seed')::text, 'null')$q$) <> 'null'
+     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT coalesce(snapshot_neighbors('DR-seed', 'spectra', NULL, NULL, 'asc', 'spectrum_name', %L)::text, 'null')$q$,
+          (SELECT spectrum_name FROM snap_dr_seed.spectra ORDER BY spectrum_name LIMIT 1))) <> 'null'
+     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT coalesce(dr_snapshot_schema('DR-seed'), 'null')$q$) <> 'null'
+     OR pg_temp.zzz_as('authenticated', usr, format($q$SELECT coalesce(snapshot_neighbors('DR-seed', 'spectra', NULL, NULL, 'asc', 'spectrum_name', %L)::text, 'null')$q$,
+          (SELECT spectrum_name FROM snap_dr_seed.spectra ORDER BY spectrum_name LIMIT 1))) IN ('null', 'ERR') THEN
+    RAISE EXCEPTION 'snapshot_query does not count what the caller reads, or the entry points answer an account the snapshot is not for';
   END IF;
   got := format('{"exists": "spectra", "where": [{"col": "program_slug", "op": "in", "v": %s}]}', to_jsonb(priv));
   IF pg_temp.zzz_as('authenticated', usr, format($q$SELECT snapshot_query('DR-seed', 'objects', %L, 'redshift', 'desc', 5, NULL, true, 1) ->> 'total'$q$, got))::int < 1
-     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT snapshot_query('DR-seed', 'objects', %L, 'redshift', 'desc', 5, NULL, true) ->> 'total'$q$, got)) <> '0'
+     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT coalesce(snapshot_query('DR-seed', 'objects', %L, 'redshift', 'desc', 5, NULL, true)::text, 'null')$q$, got)) <> 'null'
      OR pg_temp.zzz_as('authenticated', lnk, $q$SELECT snapshot_query('DR-seed', 'objects', NULL, NULL, 'asc', 5, NULL, true) ->> 'total'$q$) <> '0' THEN
     RAISE EXCEPTION 'snapshot_query shows a proprietary program to an account without it, or hides it from a member';
   END IF;
   IF pg_temp.zzz_as('authenticated', vwr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = ANY (%L)$q$, priv)) <> '0'
      OR pg_temp.zzz_as('authenticated', usr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = ANY (%L)$q$, priv)) <> array_length(priv, 1)::text
-     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT snapshot_summary('DR-seed') -> 'totals' ->> 'n_spectra'$q$)
-       <> pg_temp.zzz_as('authenticated', vwr, 'SELECT count(*)::text FROM snap_dr_seed.spectra') THEN
+     OR pg_temp.zzz_as('authenticated', usr, $q$SELECT snapshot_summary('DR-seed') -> 'totals' ->> 'n_spectra'$q$)
+       <> pg_temp.zzz_as('authenticated', usr, 'SELECT count(*)::text FROM snap_dr_seed.spectra') THEN
     RAISE EXCEPTION 'snapshot_summary does not summarize what the caller reads';
   END IF;
   -- the deploy-time aggregates on objects are not filterable or sortable (they cover every program), and lists are not frozen
@@ -330,8 +365,9 @@ BEGIN
   -- 4c. visibility is the freeze's. The embargo of a program proprietary at
   -- the freeze ends in the live archive: in the snapshot it stays its
   -- members' (rows, snapshot_query, snapshot_summary, the objects of it
-  -- alone), a member added since reads it; and a program public at the
-  -- freeze made proprietary since stays every account's.
+  -- alone), and an account without it still reads nothing of the snapshot;
+  -- a member added since reads it; and a program public at the freeze made
+  -- proprietary since stays readable there by everyone the snapshot is for.
   pub_frozen := (public.dr_public_programs('DR-seed'))[1];
   SELECT o.object_id INTO mixed_id FROM snap_dr_seed.objects o
   WHERE o.evidence_programs && priv AND NOT o.evidence_programs <@ priv ORDER BY o.object_id LIMIT 1;
@@ -348,17 +384,28 @@ BEGIN
      OR pg_temp.zzz_as('anon', NULL, 'SELECT count(*)::text FROM snap_dr_seed.spectra') NOT LIKE 'ERR:%' THEN
     RAISE EXCEPTION 'a program proprietary at the freeze and public since is read in the snapshot by a non-member, or hidden from its member';
   END IF;
-  -- a mixed object: read through its public program as before, never through the proprietary one
-  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', mixed_id)) <> before
-     OR before <> '1'
+  -- and the snapshot is still not for the non-member: nothing of any table, no switch
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters', 'manifest'] LOOP
+    IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.%I', t)) <> '0' THEN
+      RAISE EXCEPTION 'with the embargo ended, an account without a proprietary program of the freeze reads snapshot table %', t;
+    END IF;
+  END LOOP;
+  IF pg_temp.zzz_as('authenticated', vwr, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'false' THEN
+    RAISE EXCEPTION 'with the embargo ended, the snapshot is offered to an account without a proprietary program of the freeze';
+  END IF;
+  -- a mixed object: not read by the non-member at all (the snapshot is not
+  -- for them; before the owner's rule it was read through its public program)
+  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', mixed_id)) <> '0'
+     OR before <> '0'
+     OR pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', mixed_id)) <> '1'
      OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra s JOIN snap_dr_seed.targets t ON t.target_name = s.target_name WHERE t.object_id = %s AND s.program_slug = ANY (%L)', mixed_id, priv)) <> '0'
      OR pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.spectra s JOIN snap_dr_seed.targets t ON t.target_name = s.target_name WHERE t.object_id = %s AND s.program_slug = ANY (%L)', mixed_id, priv)) = '0' THEN
-    RAISE EXCEPTION 'a mixed object''s proprietary spectra are read by a non-member, or the object is not read through its public program';
+    RAISE EXCEPTION 'a mixed object is read by a non-member, or not by its member';
   END IF;
   -- the portal's entry points
-  IF pg_temp.zzz_as('authenticated', vwr, format($q$SELECT snapshot_query('DR-seed', 'spectra', '{"col": "program_slug", "op": "in", "v": %s}', NULL, 'asc', 1, NULL, true) ->> 'total'$q$, to_jsonb(priv))) <> '0'
-     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT snapshot_query('DR-seed', 'objects', '{"exists": "spectra", "where": [{"col": "program_slug", "op": "in", "v": %s}]}', NULL, 'asc', 1, NULL, true) ->> 'total'$q$, to_jsonb(priv))) <> '0'
-     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = ANY (%L)$q$, priv)) <> '0'
+  IF pg_temp.zzz_as('authenticated', vwr, format($q$SELECT coalesce(snapshot_query('DR-seed', 'spectra', '{"col": "program_slug", "op": "in", "v": %s}', NULL, 'asc', 1, NULL, true)::text, 'null')$q$, to_jsonb(priv))) <> 'null'
+     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT coalesce(snapshot_query('DR-seed', 'objects', '{"exists": "spectra", "where": [{"col": "program_slug", "op": "in", "v": %s}]}', NULL, 'asc', 1, NULL, true)::text, 'null')$q$, to_jsonb(priv))) <> 'null'
+     OR pg_temp.zzz_as('authenticated', vwr, $q$SELECT coalesce(snapshot_summary('DR-seed')::text, 'null')$q$) <> 'null'
      OR pg_temp.zzz_as('authenticated', usr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = ANY (%L)$q$, priv)) <> array_length(priv, 1)::text
      OR pg_temp.zzz_as('authenticated', usr, format($q$SELECT snapshot_query('DR-seed', 'spectra', '{"col": "program_slug", "op": "in", "v": %s}', NULL, 'asc', 1, NULL, true) ->> 'total'$q$, to_jsonb(priv))) <> n_priv::text THEN
     RAISE EXCEPTION 'snapshot_query or snapshot_summary show a program proprietary at the freeze to a non-member once it is public, or hide it from its member';
@@ -376,16 +423,22 @@ BEGIN
   END IF;
   DELETE FROM user_program_access WHERE user_id = vwr AND program_slug = priv[1];
   UPDATE programs SET is_public = false WHERE program_slug = ANY (priv);
-  -- the other way: public at the freeze, proprietary since: still every account's here
+  -- the other way: public at the freeze, proprietary since: still readable
+  -- there by everyone the snapshot is for (user@ holds no membership of it),
+  -- and still nothing for an account the snapshot is not for
   UPDATE programs SET is_public = false WHERE program_slug = pub_frozen;
-  IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', pub_frozen))
+  IF EXISTS (SELECT 1 FROM user_program_access WHERE user_id = usr AND program_slug = pub_frozen) THEN
+    DELETE FROM user_program_access WHERE user_id = usr AND program_slug = pub_frozen;
+  END IF;
+  IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', pub_frozen))
        <> (SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = pub_frozen)
      OR (SELECT count(*) FROM snap_dr_seed.spectra WHERE program_slug = pub_frozen) = 0
-     OR pg_temp.zzz_as('authenticated', vwr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = %L$q$, pub_frozen)) <> '1' THEN
-    RAISE EXCEPTION 'a program public at the freeze and proprietary since is hidden from a non-member in the snapshot';
+     OR pg_temp.zzz_as('authenticated', usr, format($q$SELECT count(*)::text FROM jsonb_array_elements(snapshot_summary('DR-seed') -> 'programs') p WHERE p ->> 'slug' = %L$q$, pub_frozen)) <> '1'
+     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.spectra WHERE program_slug = %L', pub_frozen)) <> '0' THEN
+    RAISE EXCEPTION 'a program public at the freeze and proprietary since is hidden in the snapshot from an account it is for, or shown to one it is not for';
   END IF;
   UPDATE programs SET is_public = true WHERE program_slug = pub_frozen;
-  RAISE NOTICE 'OK 4c: a snapshot keeps its freeze''s visibility in both directions, membership stays live (programs %, mixed object %)', priv, mixed_id;
+  RAISE NOTICE 'OK 4c: a snapshot keeps its freeze''s visibility in both directions and stays closed to accounts without its proprietary programs; membership stays live (programs %, mixed object %)', priv, mixed_id;
 
   -- 5. dump and restore
   got := pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_describe('DR-seed')::text$q$);

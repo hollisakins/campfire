@@ -1687,6 +1687,9 @@ isOneToOne: false
 "dr_snapshot_prepare":
 { Args: { "p_tag": string }; Returns: string
                            },
+"dr_snapshot_readable":
+{ Args: { "p_tag": string }; Returns: boolean
+                           },
 "dr_snapshot_restore_begin":
 { Args: { "p_source"?: Json,"p_tables": Json,"p_tag": string }; Returns: string
                            },

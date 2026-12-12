@@ -376,9 +376,10 @@ a member of that were proprietary at the freeze: the release's snapshot as that
 account reads it, through `GET /api/v1/dr/<tag>/snapshot` (`snapshot_summary`)
 and `/snapshot/<table>` (keyset pages of `snapshot_query`), both run as the
 caller under the snapshot's row rules, the rows the snapshot browser shows. A
-snapshot keeps the visibility of its freeze: a program proprietary then is read
-by its members only, even once it is public in the live archive (membership is
-today's). The programs are the summary's minus the release's public programs; then the rows
+snapshot is only for an admin or a member of a program proprietary at its
+freeze; to anyone else the routes answer 404, as for no snapshot. It keeps the
+visibility of its freeze: a program proprietary then is read by its members
+only, even once it is public in the live archive (membership is today's). The programs are the summary's minus the release's public programs; then the rows
 of `programs`, `observations`, `spectra`, `targets` and `manifest` of those
 programs, the `objects` of those targets, the `line_fits` / `lines` of those
 spectra, the `catalog_matches` / `photometry` of those objects and the

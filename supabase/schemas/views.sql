@@ -354,7 +354,7 @@ LEFT JOIN public.dr_index_schemas i ON i.tag = r.tag AND i.kind = 'release' AND 
 WHERE r.state IN ('published', 'retired');
 
 ALTER VIEW "public"."releases" OWNER TO "postgres";
-COMMENT ON VIEW "public"."releases" IS 'Public registry of CAMPFIRE data releases: tag, collection (spectroscopy, imaging), field, version, state (published, retired), DOI (this version''s; concept_doi is the DOI of every version of its collection; doi_rehearsal marks a test DOI that does not resolve), and for a spectroscopy release the data model and the schema that holds its tables (SELECT * FROM <schema_name>.objects); has_snapshot says whether signed-in members can also browse the frozen catalog of every program.';
+COMMENT ON VIEW "public"."releases" IS 'Public registry of CAMPFIRE data releases: tag, collection (spectroscopy, imaging), field, version, state (published, retired), DOI (this version''s; concept_doi is the DOI of every version of its collection; doi_rehearsal marks a test DOI that does not resolve), and for a spectroscopy release the data model and the schema that holds its tables (SELECT * FROM <schema_name>.objects); has_snapshot says whether the release has a sealed snapshot (the frozen catalog of every program, read only by admins and members of a program proprietary at the freeze: dr_snapshot_readable says whether the caller may).';
 
 REVOKE ALL ON TABLE "public"."releases" FROM "anon", "authenticated";
 GRANT SELECT ON TABLE "public"."releases" TO "anon", "authenticated", "service_role", "campfire_reader";

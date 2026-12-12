@@ -15,8 +15,10 @@ rules decide what comes back.
 
 What is fetched (:func:`fetch_part`): the programs of the snapshot this account
 reads that are not among the release's public programs (``P``: the programs
-proprietary at the freeze it is a member of; an account with no such
-membership gets none, and its pull is the release alone), then their rows:
+proprietary at the freeze it is a member of). A snapshot is only for an
+account with such a membership (or an admin): for anyone else the routes
+answer 404, as for no snapshot, and the pull is the release alone. Then
+their rows:
 
     programs, observations, spectra, targets, manifest   program_slug in P
     objects                                              of those targets

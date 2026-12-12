@@ -22,7 +22,8 @@ pip install campfire-jwst==X.Y.Z
   a member of that were proprietary when the release was frozen (the rows the
   portal shows you with "Include proprietary data"; a release keeps the
   visibility of its freeze, so such a program stays its members' there even
-  after it is made public), names them on their own
+  after it is made public; an account without such a program gets the
+  release alone), names them on their own
   line, and keeps them beside the release; `--public-only` pulls the release
   alone. `Campfire(dr=TAG)` reads both, with a `release_part` column
   (`public` or `proprietary`) on every row, `Campfire(dr=TAG,
