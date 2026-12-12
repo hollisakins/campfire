@@ -23,6 +23,10 @@
 --   4b. snapshot_query / snapshot_summary (the portal's entry points) answer
 --      as the caller: the same rows; the deploy-time aggregates on objects
 --      and the lists are refused; never a signed-out role;
+--   4d. an object's lists, counts and identifiers are scoped to the spectra
+--      the reader can read; readers of every program and admins get the
+--      stored row; the stored columns are not selectable, filterable or
+--      sortable;
 --   4c. visibility is the freeze's: a program proprietary at the freeze and
 --      made public since stays its members' (the rows, snapshot_query,
 --      snapshot_summary, a mixed object), the snapshot stays closed to an
@@ -150,6 +154,8 @@ DECLARE
   lnk uuid := (SELECT user_id FROM user_profiles WHERE is_link_account ORDER BY user_id LIMIT 1);
   priv text[]; got text; t text; n int; n_priv int; before text; describe jsonb; d jsonb; pg int;
   lone_id integer; pub_slug text; pub_frozen text; mixed_id integer;
+  abp_id integer; b_spec integer; pub_spec integer; ma uuid := '00000000-0000-0000-0000-00000000dd01';
+  ma_row jsonb; usr_row jsonb; adm_row jsonb; stored jsonb;
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   -- the proprietary programs frozen in DR-seed that user@ holds and viewer@ does not
@@ -190,6 +196,40 @@ BEGIN
   -- 2. build (after the live records changed: the snapshot is the freeze's);
   -- the seed ships DR-seed's snapshot, so this guard drops it and builds its own
   PERFORM dr_index_drop('DR-seed', 'snapshot');
+  -- an object of A (priv[1]), B (priv[2]) and a public program: a frozen
+  -- object of A and a public program gains a frozen spectrum of B, and its
+  -- stored aggregates and identifiers cover all three (as the deploy-time
+  -- builder stores them); its automatic redshift names the B spectrum, its
+  -- signed-off set a B and a public spectrum
+  SELECT o.object_id INTO abp_id FROM dr_objects o
+  WHERE o.tag = 'DR-seed' AND priv[1] = ANY (o.evidence_programs) AND NOT priv[2] = ANY (o.evidence_programs)
+    AND EXISTS (SELECT 1 FROM unnest(o.evidence_programs) e WHERE NOT e = ANY (priv))
+  ORDER BY o.object_id LIMIT 1;
+  SELECT s.spectrum_id INTO pub_spec FROM dr_spectra s JOIN dr_targets t ON t.tag = s.tag AND t.target_name = s.target_name
+  WHERE s.tag = 'DR-seed' AND t.object_id = abp_id AND NOT s.program_slug = ANY (priv) ORDER BY s.spectrum_id LIMIT 1;
+  IF abp_id IS NULL OR pub_spec IS NULL THEN RAISE EXCEPTION 'the seed should freeze an object of a proprietary and a public program'; END IF;
+  b_spec := 999901;
+  INSERT INTO dr_targets SELECT (jsonb_populate_record(NULL::dr_targets, to_jsonb(tt) || jsonb_build_object(
+      'target_id', 999901, 'target_name', 'zzz_mix_' || priv[2] || '_t', 'object_id', abp_id))).*
+    FROM dr_targets tt WHERE tt.tag = 'DR-seed' AND tt.program_slug = priv[2] ORDER BY tt.target_id LIMIT 1;
+  INSERT INTO dr_spectra SELECT (jsonb_populate_record(NULL::dr_spectra, to_jsonb(x) || jsonb_build_object(
+      'spectrum_id', b_spec, 'spectrum_name', 'zzz_mix_' || priv[2] || '_s', 'target_name', 'zzz_mix_' || priv[2] || '_t',
+      'signal_to_noise', 999.0, 'exposure_time', 99999.0, 'grating', 'G395H', 'deploy_status', 'published', 'is_public', false))).*
+    FROM dr_spectra x WHERE x.tag = 'DR-seed' AND x.program_slug = priv[2] ORDER BY x.spectrum_id LIMIT 1;
+  UPDATE dr_objects o SET
+    programs = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.programs || priv[2]) p),
+    evidence_programs = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.evidence_programs || priv[2]) p),
+    observations = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.observations || (SELECT tt.observation FROM dr_targets tt WHERE tt.tag = 'DR-seed' AND tt.target_id = 999901)) p),
+    gratings = (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(o.gratings || 'G395H'::text) p),
+    n_targets = o.n_targets + 1, n_spectra = o.n_spectra + 1, max_snr = 999.0, max_exposure_time = 99999.0,
+    redshift_auto_spectrum_id = b_spec, reviewed_spectrum_ids = ARRAY[pub_spec, b_spec],
+    search_text = o.search_text || ' zzz_mix_' || priv[2] || '_t ' || priv[2]
+  WHERE o.tag = 'DR-seed' AND o.object_id = abp_id;
+  -- a member of A only
+  INSERT INTO auth.users (id, email) VALUES (ma, 'zzz-snap-a-only@test.invalid');
+  INSERT INTO user_profiles (user_id, username, full_name, is_admin, is_link_account, can_comment, can_inspect)
+  VALUES (ma, 'zzz-snap-a-only', 'ZZZ A only', false, false, true, false);
+  INSERT INTO user_program_access (user_id, program_slug) VALUES (ma, priv[1]);
   UPDATE public.programs SET description = 'zzz edited after the freeze';
   UPDATE public.observations SET pointings = '[{"zzz": true}]'::jsonb;
   DELETE FROM public.shutters;
@@ -361,6 +401,63 @@ BEGIN
     RAISE EXCEPTION 'the snapshot entry points are open to a signed-out role, or answer for a release without a snapshot';
   END IF;
   RAISE NOTICE 'OK 4b: snapshot_query and snapshot_summary answer as the caller; aggregates and lists are refused; signed-in accounts only';
+
+  -- 4d. an object's lists, counts and identifiers are scoped to the spectra
+  -- the reader can read: for the A+B+public object, a member of A only gets
+  -- them over A and the public program (no B name anywhere in the row, the
+  -- B spectrum masked); a member of both, and an admin, get the stored row;
+  -- the inspection values and redshift_auto are the same for all three. No
+  -- reader selects the stored columns from the table.
+  stored := (SELECT to_jsonb(o) FROM snap_dr_seed.objects o WHERE o.object_id = abp_id);
+  got := format($q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "object_id", "op": "eq", "v": %s}') -> 'rows' -> 0$q$, abp_id);
+  ma_row := pg_temp.zzz_as('authenticated', ma, got)::jsonb;
+  usr_row := pg_temp.zzz_as('authenticated', usr, got)::jsonb;
+  adm_row := pg_temp.zzz_as('authenticated', adm, got)::jsonb;
+  IF usr_row IS DISTINCT FROM stored OR adm_row IS DISTINCT FROM stored THEN
+    RAISE EXCEPTION 'a reader of every program of the object, or an admin, does not get the stored row: % / %', usr_row, adm_row;
+  END IF;
+  IF ma_row::text LIKE '%' || priv[2] || '%' OR ma_row::text LIKE '%999901%' OR ma_row::text LIKE '%99999%' THEN
+    RAISE EXCEPTION 'a member of A only reads B in the object''s row: %', ma_row;
+  END IF;
+  IF NOT ((SELECT array_agg(p ORDER BY p) FROM jsonb_array_elements_text(ma_row -> 'programs') p)
+            = (SELECT array_agg(p ORDER BY p) FROM jsonb_array_elements_text(stored -> 'programs') p WHERE p <> priv[2]))
+     OR NOT ((SELECT array_agg(p ORDER BY p) FROM jsonb_array_elements_text(ma_row -> 'evidence_programs') p)
+            = (SELECT array_agg(p ORDER BY p) FROM jsonb_array_elements_text(stored -> 'evidence_programs') p WHERE p <> priv[2]))
+     OR (ma_row ->> 'n_spectra')::int <> (stored ->> 'n_spectra')::int - 1
+     OR (ma_row ->> 'n_targets')::int <> (stored ->> 'n_targets')::int - 1
+     OR (ma_row ->> 'n_spectra')::text <> pg_temp.zzz_as('authenticated', ma, format(
+          'SELECT count(*)::text FROM snap_dr_seed.spectra s JOIN snap_dr_seed.targets x ON x.target_name = s.target_name WHERE x.object_id = %s', abp_id))
+     OR ma_row -> 'redshift_auto_spectrum_id' <> 'null'::jsonb
+     OR ma_row -> 'reviewed_spectrum_ids' <> jsonb_build_array(pub_spec)
+     OR ma_row -> 'search_text' <> 'null'::jsonb
+     OR (ma_row ->> 'max_snr')::float8 >= 999 THEN
+    RAISE EXCEPTION 'a member of A only does not read the object''s aggregates scoped to A and the public program: %', ma_row;
+  END IF;
+  FOREACH t IN ARRAY ARRAY['redshift', 'redshift_inspected', 'redshift_quality', 'inspected_used_auto', 'last_inspected_at',
+                           'last_inspected_by', 'last_inspected_by_uuid', 'redshift_auto'] LOOP
+    IF ma_row -> t IS DISTINCT FROM stored -> t OR usr_row -> t IS DISTINCT FROM stored -> t OR adm_row -> t IS DISTINCT FROM stored -> t THEN
+      RAISE EXCEPTION 'the stored % is not what every reader reads', t;
+    END IF;
+  END LOOP;
+  -- the table itself: the stored columns are not selectable
+  FOREACH t IN ARRAY public.dr_snapshot_scoped_columns() LOOP
+    IF pg_temp.zzz_as('authenticated', usr, format('SELECT count(%I)::text FROM snap_dr_seed.objects', t)) NOT LIKE 'ERR:%permission denied%' THEN
+      RAISE EXCEPTION 'objects.% is selectable from the snapshot table', t;
+    END IF;
+  END LOOP;
+  IF pg_temp.zzz_as('authenticated', ma, 'SELECT count(*)::text FROM (SELECT * FROM snap_dr_seed.objects) x') NOT LIKE 'ERR:%permission denied%'
+     OR pg_temp.zzz_as('authenticated', ma, format('SELECT object_name FROM snap_dr_seed.objects WHERE object_id = %s', abp_id)) IS NULL THEN
+    RAISE EXCEPTION 'SELECT * on a snapshot''s objects is allowed, or its other columns are not';
+  END IF;
+  -- nor filterable or sortable through snapshot_query
+  FOREACH got IN ARRAY ARRAY[
+    $q$SELECT snapshot_query('DR-seed', 'objects', NULL, 'max_snr')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "max_snr", "op": "gt", "v": 1}')::text$q$,
+    $q$SELECT snapshot_query('DR-seed', 'objects', '{"col": "redshift_auto_spectrum_id", "op": "eq", "v": 1}')::text$q$]
+  LOOP
+    IF pg_temp.zzz_as('authenticated', ma, got) NOT LIKE 'ERR:%' THEN RAISE EXCEPTION 'a snapshot''s scoped column is filterable or sortable: %', got; END IF;
+  END LOOP;
+  RAISE NOTICE 'OK 4d: a snapshot object''s lists, counts and identifiers are scoped to the spectra the reader can read (object %)', abp_id;
 
   -- 4c. visibility is the freeze's. The embargo of a program proprietary at
   -- the freeze ends in the live archive: in the snapshot it stays its

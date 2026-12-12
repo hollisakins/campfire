@@ -109,7 +109,15 @@ seal starts with it, `dr_snapshot_schema` (so `snapshot_query`,
 `snapshot_summary`, `snapshot_neighbors`) answers NULL without it, and the
 portal asks it before offering the snapshot (`public.releases.has_snapshot`
 only says one is sealed). Never decide it in TypeScript or Python, and never
-add a snapshot policy without it. A release's file list follows the same rule
+add a snapshot policy without it. A snapshot object's lists, counts and
+identifiers (`dr_snapshot_scoped_columns`) are scoped to the spectra the
+reader can read: authenticated cannot select them from `snap_<tag>.objects`
+(column privileges, set at the seal), `snapshot_query` returns them through
+`dr_snapshot_scope_objects` (the snapshot's copy of
+`object_scoped_aggregates`, made from the live body at the seal), and they are
+neither filterable nor sortable; readers of every program of the object and
+admins get the stored row. Never re-scope them in TypeScript or Python. A
+release's file list follows the same rule
 (`select_dr_manifest` through `dr_readable_release_programs`), and the
 bearer file routes read it as the caller (`callerClient`), never with the
 caller's live program set. Never make a snapshot rule or a release-file rule

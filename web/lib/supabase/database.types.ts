@@ -1699,6 +1699,12 @@ isOneToOne: false
 "dr_snapshot_schema":
 { Args: { "p_tag": string }; Returns: string
                            },
+"dr_snapshot_scope_objects":
+{ Args: { "p_rows": Json,"p_schema": string }; Returns: Json
+                           },
+"dr_snapshot_scoped_columns":
+{ Args: Record<PropertyKey, never>; Returns: (string)[]
+                           },
 "dr_snapshot_seal_internal":
 { Args: { "p_tag": string }; Returns: Json
                            },

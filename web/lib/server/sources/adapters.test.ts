@@ -165,10 +165,11 @@ describe('a spectroscopy/1 release (the golden release)', () => {
 
 describe('a snapshot (workspace/1), read by an account without one of its programs', () => {
   // Object 1 has a public target and a proprietary one. The row rules have
-  // already removed the proprietary target and spectrum for this viewer; the
-  // object row still carries the aggregates of both.
+  // already removed the proprietary target and spectrum for this viewer, and
+  // the database has scoped the object row's aggregates to what the viewer
+  // reads (dr_snapshot_scope_objects): the adapter shows them as they come.
   const tables = {
-    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 2, n_spectra: 3, programs: ['open', 'secret'], gratings: ['G395M', 'PRISM'], max_snr: 90, has_photometry: false, version: 2 }],
+    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, max_exposure_time: 1000, has_photometry: false, version: 2 }],
     targets: [{ target_id: 10, target_name: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, max_snr: 12, max_exposure_time: 1000 }],
     spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
     programs: [{ program_slug: 'open', program_name: 'Open Survey' }],
@@ -181,12 +182,24 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
   };
   const make = () => workspace1(fakeReader('snapshot', tables));
 
-  it('recomputes an object\'s counts, programs and gratings from the members the viewer can read', async () => {
+  it('shows an object\'s counts, programs and gratings as the database scoped them, recomputing nothing', async () => {
     const r = await make().list({ ...list, viewMode: 'objects' });
     expect(r.spectra[0]).toMatchObject({ target_name: 'J1', n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12 });
     const payload = await make().object('J1');
     expect(payload!.object).toMatchObject({ n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, redshift: 3.1 });
     expect(payload!.object.member_targets.map((m) => m.program_name)).toEqual(['Open Survey']);
+    // the row is the authority: a value the members would not give is shown as it is
+    const odd = workspace1(fakeReader('snapshot', { ...tables, objects: [{ ...tables.objects[0], n_spectra: 7, gratings: ['G140M'] }] }));
+    expect((await odd.list({ ...list, viewMode: 'objects' })).spectra[0]).toMatchObject({ n_spectra: 7, gratings: ['G140M'] });
+  });
+
+  it('does not sort by an aggregate the database scopes per viewer', async () => {
+    const asked: (string | null | undefined)[] = [];
+    const reader = fakeReader('snapshot', tables);
+    const query = reader.query.bind(reader);
+    reader.query = (table, opts) => { asked.push(opts?.sort); return query(table, opts); };
+    await workspace1(reader).list({ ...list, viewMode: 'objects', sortColumn: 'max_snr' });
+    expect(asked[0]).toBe('object_name');
   });
 
   it('names files by the archived copy, and only a copy that exists', async () => {

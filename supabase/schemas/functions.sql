@@ -16802,6 +16802,7 @@ DECLARE
   n bigint;
   v_counts jsonb := '{}'::jsonb;
   v_public text[];
+  v_body text;
   -- "not a share-link account" and "a program the caller may read"
   c_member text;
   c_slugs text;
@@ -16900,6 +16901,31 @@ BEGIN
   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC, anon, authenticated, service_role', i.schema_name);
   EXECUTE format('GRANT USAGE ON SCHEMA %I TO authenticated, service_role', i.schema_name);
   EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO authenticated, service_role', i.schema_name);
+  -- An object's lists, counts and identifiers cover every program of the
+  -- freeze: a reader of some of its programs gets them scoped to the spectra
+  -- they can read (dr_snapshot_scope_objects, through snapshot_query), never
+  -- the stored values. So authenticated may select every column of objects
+  -- but these; the scoped values are computed by the snapshot's own copy of
+  -- the live catalog's object_scoped_aggregates (the same body, pointed at
+  -- this schema's tables).
+  EXECUTE format('REVOKE SELECT ON %I.objects FROM authenticated', i.schema_name);
+  EXECUTE format('GRANT SELECT (%s) ON %I.objects TO authenticated',
+                 (SELECT string_agg(format('%I', a.attname), ', ' ORDER BY a.attnum) FROM pg_attribute a
+                   WHERE a.attrelid = format('%I.objects', i.schema_name)::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                     AND NOT (a.attname = ANY (public.dr_snapshot_scoped_columns()))),
+                 i.schema_name);
+  v_body := (SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'public.object_scoped_aggregates(integer, text[], boolean)'::regprocedure);
+  IF v_body NOT LIKE '%public.objects o%' OR v_body NOT LIKE '%public.targets t%' OR v_body NOT LIKE '%public.spectra s%' THEN
+    RAISE EXCEPTION 'object_scoped_aggregates no longer reads public.objects / targets / spectra: the snapshot''s copy cannot be made';
+  END IF;
+  v_body := replace(replace(replace(v_body, 'public.objects ', format('%I.objects ', i.schema_name)),
+                            'public.targets ', format('%I.targets ', i.schema_name)),
+                    'public.spectra ', format('%I.spectra ', i.schema_name));
+  EXECUTE format($f$CREATE OR REPLACE FUNCTION %I.object_scoped_aggregates(p_object_id integer, p_program_slugs text[], p_include_unpublished boolean DEFAULT false)
+    RETURNS TABLE(programs text[], gratings text[], observations text[], n_targets integer, n_spectra integer,
+                  max_snr double precision, max_exposure_time double precision)
+    LANGUAGE sql STABLE ROWS 1 AS %L$f$, i.schema_name, v_body);
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.object_scoped_aggregates(integer, text[], boolean) FROM PUBLIC', i.schema_name);
   EXECUTE format('ALTER SCHEMA %I OWNER TO campfire_release_owner', i.schema_name);
   FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
     EXECUTE format('ALTER TABLE %I.%I OWNER TO campfire_release_owner', i.schema_name, t->>'name');
@@ -17208,6 +17234,9 @@ AS $$
     JOIN pg_namespace ns ON ns.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
     WHERE ns.nspname = p_schema AND p_schema ~ '^(rel|snap)_[a-z0-9_]+$' AND c.relkind = 'r'
+      -- a snapshot's scoped columns are neither filterable nor sortable (they
+      -- would match on programs the reader cannot see): not in the whitelist
+      AND NOT (p_schema LIKE 'snap\_%' AND c.relname = 'objects' AND a.attname = ANY (public.dr_snapshot_scoped_columns()))
       -- a release schema's description of its own tables is read in SQL, not queried as a table
       AND NOT (p_schema LIKE 'rel\_%' AND c.relname IN ('model_tables', 'model_columns'))
       -- only a schema the registry lists as readable: any signed-in account
@@ -17426,6 +17455,7 @@ DECLARE
   v_total bigint;
   v_more boolean;
   v_offset integer := COALESCE(p_offset, 0);
+  v_from text;
   i integer;
 BEGIN
   IF p_schema IS NULL OR p_schema !~ '^(rel|snap)_[a-z0-9_]+$' OR NOT public.dr_query_schema_listed(p_schema) THEN
@@ -17497,10 +17527,23 @@ BEGIN
     END IF;
   END IF;
 
+  -- a snapshot's objects: the columns the caller may select (the scoped ones
+  -- come back through dr_snapshot_scope_objects, for the page only)
+  v_from := format('%I.%I', p_schema, p_table);
+  IF p_schema LIKE 'snap\_%' AND p_table = 'objects' THEN
+    v_from := format('(SELECT %s FROM %I.objects)',
+                     (SELECT string_agg(format('%I', a.attname), ', ' ORDER BY a.attnum) FROM pg_attribute a
+                       WHERE a.attrelid = format('%I.objects', p_schema)::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                         AND NOT (a.attname = ANY (public.dr_snapshot_scoped_columns()))),
+                     p_schema);
+  END IF;
   EXECUTE format(
     'SELECT COALESCE(jsonb_agg(q.j ORDER BY q.n), ''[]''::jsonb) FROM ('
-    '  SELECT to_jsonb(r) AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$I.%2$I r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s OFFSET %7$s) q',
-    p_schema, p_table, v_order, v_where, v_page, p_limit + 1, v_offset) INTO v_rows;
+    '  SELECT to_jsonb(r) AS j, row_number() OVER (ORDER BY %3$s) AS n FROM %1$s r WHERE (%4$s) AND %5$s ORDER BY %3$s LIMIT %6$s OFFSET %7$s) q',
+    v_from, NULL, v_order, v_where, v_page, p_limit + 1, v_offset) INTO v_rows;
+  IF p_schema LIKE 'snap\_%' AND p_table = 'objects' THEN
+    v_rows := public.dr_snapshot_scope_objects(p_schema, v_rows);
+  END IF;
   v_more := jsonb_array_length(v_rows) > p_limit;
   IF v_more THEN v_rows := v_rows - p_limit; END IF;
   v_last := v_rows -> (jsonb_array_length(v_rows) - 1);
@@ -17555,6 +17598,91 @@ COMMENT ON FUNCTION public.release_query(text, text, jsonb, text, text, integer,
 REVOKE ALL ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer) TO anon, authenticated, service_role;
 
+
+-- The columns of a snapshot's objects that cover every program of the freeze
+-- (the deploy-time aggregates, the spectrum identifiers, the search text): no
+-- reader selects them from the table (column privileges, set at the seal);
+-- snapshot_query returns them through dr_snapshot_scope_objects.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_scoped_columns()
+RETURNS text[]
+LANGUAGE sql IMMUTABLE
+AS $$
+  SELECT ARRAY['programs', 'evidence_programs', 'observations', 'gratings', 'n_targets', 'n_spectra',
+               'max_snr', 'max_exposure_time', 'redshift_auto_spectrum_id', 'reviewed_spectrum_ids', 'search_text'];
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_scoped_columns() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_scoped_columns() TO authenticated, service_role;
+
+-- A page of a snapshot's objects rows (dr_schema_query's, read as the caller
+-- without the scoped columns) with those columns as the caller may see them.
+-- An admin, or a reader of every program of the object (its programs and the
+-- programs of its frozen spectra within readable_program_slugs over the
+-- programs public at the freeze), gets the stored values: exactly the stored
+-- row. Anyone else gets them scoped to the spectra and targets they can read,
+-- as the live portal scopes them: programs, observations, gratings,
+-- n_targets, n_spectra, max_snr and max_exposure_time from the snapshot's
+-- copy of object_scoped_aggregates (published spectra of the readable
+-- programs), evidence_programs cut to the readable programs, the automatic
+-- redshift's spectrum only when they can read it, the signed-off set cut to
+-- the spectra they can read, and no search text. The inspection values and
+-- redshift_auto are the collaboration's and stay as stored. Runs once per
+-- page (one statement), never per object scanned. SECURITY DEFINER to read
+-- the stored columns; it reads nothing the caller's rows do not name.
+CREATE OR REPLACE FUNCTION public.dr_snapshot_scope_objects(p_schema text, p_rows jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_public text[];
+  v_slugs text[];
+  v_out jsonb;
+BEGIN
+  IF p_rows IS NULL OR jsonb_array_length(p_rows) = 0 THEN RETURN p_rows; END IF;
+  IF p_schema !~ '^snap_[a-z0-9_]+$' OR NOT public.dr_query_schema_listed(p_schema) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'release_query: not a snapshot schema';
+  END IF;
+  EXECUTE format('SELECT COALESCE(array_agg(program_slug), ''{}''::text[])
+                    FROM (SELECT program_slug FROM %I.spectra GROUP BY program_slug HAVING bool_and(is_public)) t', p_schema)
+    INTO v_public;
+  v_slugs := public.readable_program_slugs(v_public);
+  EXECUTE format($q$
+    SELECT COALESCE(jsonb_agg(
+             r.j || CASE WHEN full_read THEN
+                      jsonb_build_object('programs', o.programs, 'evidence_programs', o.evidence_programs,
+                        'observations', o.observations, 'gratings', o.gratings, 'n_targets', o.n_targets,
+                        'n_spectra', o.n_spectra, 'max_snr', o.max_snr, 'max_exposure_time', o.max_exposure_time,
+                        'redshift_auto_spectrum_id', o.redshift_auto_spectrum_id,
+                        'reviewed_spectrum_ids', o.reviewed_spectrum_ids, 'search_text', o.search_text)
+                    ELSE
+                      jsonb_build_object('programs', a.programs,
+                        'evidence_programs', ARRAY(SELECT p FROM unnest(o.evidence_programs) p WHERE p = ANY ($1)),
+                        'observations', a.observations, 'gratings', a.gratings, 'n_targets', a.n_targets,
+                        'n_spectra', a.n_spectra, 'max_snr', a.max_snr, 'max_exposure_time', a.max_exposure_time,
+                        'redshift_auto_spectrum_id', CASE WHEN EXISTS (
+                            SELECT 1 FROM %1$I.spectra s WHERE s.spectrum_id = o.redshift_auto_spectrum_id
+                              AND s.program_slug = ANY ($1) AND s.deploy_status = 'published')
+                          THEN o.redshift_auto_spectrum_id END,
+                        'reviewed_spectrum_ids', CASE WHEN o.reviewed_spectrum_ids IS NOT NULL THEN ARRAY(
+                            SELECT v FROM unnest(o.reviewed_spectrum_ids) v
+                             WHERE EXISTS (SELECT 1 FROM %1$I.spectra s WHERE s.spectrum_id = v
+                                             AND s.program_slug = ANY ($1) AND s.deploy_status = 'published')
+                             ORDER BY v) END,
+                        'search_text', NULL)
+                    END
+             ORDER BY r.n), '[]'::jsonb)
+      FROM jsonb_array_elements($2) WITH ORDINALITY AS r(j, n)
+      JOIN %1$I.objects o ON o.object_id = (r.j ->> 'object_id')::integer
+      CROSS JOIN LATERAL (SELECT (public.is_admin() OR (o.programs <@ $1 AND o.evidence_programs <@ $1)) AS full_read) f
+      LEFT JOIN LATERAL %1$I.object_scoped_aggregates(o.object_id, $1, false) a ON NOT f.full_read
+    $q$, p_schema) INTO v_out USING v_slugs, p_rows;
+  RETURN v_out;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_snapshot_scope_objects(text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_snapshot_scope_objects(text, jsonb) TO authenticated, service_role;
 
 -- Whether the caller may read the snapshot of p_tag at all: the one gate of a
 -- snapshot. A snapshot is for the accounts that can read proprietary data in

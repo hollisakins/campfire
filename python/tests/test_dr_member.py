@@ -266,3 +266,31 @@ def test_fetch_part_writes_nothing_when_there_is_no_snapshot(tmp_path):
     meta, tables = read_part(tmp_path)
     assert meta == rec and [s['spectrum_name'] for s in tables['spectra']] == [SPEC, 'ember_p1_prism_clear_2']
     assert read_release_json(tmp_path) is None
+
+
+def test_a_mixed_object_takes_the_snapshot_s_scoped_aggregates(tmp_path):
+    """The server scopes a mixed object's lists and counts to what the member
+    reads (the release's public spectra and their own proprietary ones,
+    dr_snapshot_scope_objects); the store keeps that row as it comes, with
+    nothing of a program the member cannot read."""
+    server = member_server()
+    shared = next(o for o in server.snapshot['objects'] if o['object_id'] == 48)
+    # what the database answers a member of EMBER for an object that also has a
+    # spectrum of a program they do not hold (OTHER): scoped, OTHER nowhere
+    shared.update(programs=['ceers', 'ember'], evidence_programs=['ceers', 'ember'], gratings=['G395M', 'PRISM'],
+                  observations=['ceers2', 'ember_p1'], n_targets=2, n_spectra=2, max_snr=9.0,
+                  max_exposure_time=6564.999, redshift_auto_spectrum_id=None, reviewed_spectrum_ids=[24791],
+                  search_text=None)
+    pull(tmp_path, server)
+    store = open_store(release_dir(tmp_path, TAG))
+    try:
+        o = store.get_object(SHARED)
+    finally:
+        store.close()
+    assert o['release_part'] == 'proprietary'
+    assert o['programs'] == ['ceers', 'ember'] and o['gratings'] == ['G395M', 'PRISM']
+    assert o['observations'] == ['ceers2', 'ember_p1'] and o['n_spectra'] == 2 and o['n_targets'] == 2
+    assert o['max_snr'] == 9.0 and o['redshift_auto_spectrum_id'] is None and o['reviewed_spectrum_ids'] == [24791]
+    assert 'other' not in json.dumps(o, default=str).lower()
+    # its spectra: the public one and the member's, as the counts say
+    assert sorted(s['spectrum_name'] for s in o['spectra']) == ['ceers2_prism_clear_80041', SPEC]

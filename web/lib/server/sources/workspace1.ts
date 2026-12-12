@@ -21,13 +21,15 @@ import { lineFitsOf, nearest } from './spectroscopy1';
  * The adapter for a release's snapshot (data model `workspace/1`): the live
  * catalog's tables as they were at the freeze, every program included, read
  * as the signed-in viewer. The snapshot's row rules decide which targets and
- * spectra come back, so an object's counts, programs and gratings are
- * recomputed here from the member rows the viewer can read, as the live
- * object page does (the stored aggregates cover every program). Files are
- * the release's archived copies, named by the snapshot's manifest.
+ * spectra come back, and the database scopes an object's counts, programs,
+ * observations, gratings, S/N and exposure to the spectra the viewer can read
+ * (dr_snapshot_scope_objects): they are shown as the rows carry them, never
+ * recomputed here. They are not sortable in a snapshot (the database refuses
+ * them). Files are the release's archived copies, named by the snapshot's
+ * manifest.
  */
 
-const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'max_snr', 'max_exposure_time', 'photo_z']);
+const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'photo_z']);
 const SPECTRUM_SORT = new Set(['spectrum_name', 'target_name', 'program_slug', 'observation', 'signal_to_noise', 'exposure_time', 'grating', 'redshift_auto']);
 
 const SIBLINGS: [SidecarKind, string][] = [
@@ -56,20 +58,15 @@ function spectrumOf(s: Row): Spectrum {
   };
 }
 
-function max(values: (number | null)[]): number | null {
-  const v = values.filter((x): x is number => x !== null);
-  return v.length ? Math.max(...v) : null;
-}
-
-/** What the viewer can read of an object's members. */
-function scoped(targets: Row[], spectra: Row[]) {
+/** An object's aggregates as the database returns them (scoped to the viewer). */
+function aggregatesOf(o: Row) {
   return {
-    n_targets: targets.length,
-    n_spectra: spectra.length,
-    programs: [...new Set(targets.map((t) => String(t.program_slug)))].sort(),
-    gratings: [...new Set(spectra.map((s) => String(s.grating)))].sort(),
-    max_snr: max(spectra.map((s) => num(s.signal_to_noise))),
-    max_exposure_time: max(spectra.map((s) => num(s.exposure_time))),
+    n_targets: Number(o.n_targets ?? 0),
+    n_spectra: Number(o.n_spectra ?? 0),
+    programs: strings(o.programs),
+    gratings: strings(o.gratings),
+    max_snr: num(o.max_snr),
+    max_exposure_time: num(o.max_exposure_time),
   };
 }
 
@@ -145,7 +142,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       const members = await membersOf(rows.map((o) => Number(o.object_id)));
       spectra = rows.map((o) => {
         const m = members.get(Number(o.object_id)) ?? { targets: [], spectra: [] };
-        const agg = scoped(m.targets, m.spectra);
+        const agg = aggregatesOf(o);
         return {
           target_id: Number(o.object_id),
           target_name: str(o.object_name) ?? '',
@@ -346,7 +343,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
       field: str(o.field) ?? '',
       ra: Number(o.ra),
       dec: Number(o.dec),
-      ...scoped(targets, spectra),
+      ...aggregatesOf(o),
       redshift: num(o.redshift),
       redshift_quality: Number(o.redshift_quality ?? 0),
       redshift_inspected: num(o.redshift_inspected),
@@ -527,12 +524,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
         ra: Number(o.ra), dec: Number(o.dec), redshift: num(o.redshift), redshift_quality: Number(o.redshift_quality ?? 0),
         gratings: strings(o.gratings), n_spectra: Number(o.n_spectra ?? 0), distance: 0,
       })), ra, dec, limit, exclude);
-      const members = await membersOf(close.map((o) => o.object_id));
-      return close.map((o) => {
-        const m = members.get(o.object_id) ?? { targets: [], spectra: [] };
-        const agg = scoped(m.targets, m.spectra);
-        return { ...o, gratings: agg.gratings, n_spectra: agg.n_spectra };
-      });
+      return close;
     },
   };
 }
