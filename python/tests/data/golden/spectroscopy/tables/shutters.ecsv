@@ -2,7 +2,7 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"shutter_id","datatype":"int64","description":"Numeric identifier: the key of this table. Only valid within this release."}
+# - {"name":"shutter_id","datatype":"int64","description":"Numeric identifier: the key of this table. Only valid within this catalog."}
 # - {"name":"target_name","datatype":"string","description":"Target the aperture was placed for (spectra.target_name)."}
 # - {"name":"observation","datatype":"string","description":"Observation of the target (observations.observation)."}
 # - {"name":"field","datatype":"string","description":"Field of the observation."}

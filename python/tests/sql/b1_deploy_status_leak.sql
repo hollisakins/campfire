@@ -28,33 +28,33 @@ CREATE TEMP TABLE _vobj (oid int, st text);
 INSERT INTO _vobj VALUES (1, 'draft'), (2, 'revoked');
 
 CREATE TEMP TABLE _vtgt AS
-  SELECT t.id, t.target_id, v.st
+  SELECT t.target_id, t.target_name, v.st
   FROM public.targets t JOIN _vobj v ON t.object_id = v.oid;
 
 CREATE TEMP TABLE _vspec AS
-  SELECT s.id, s.spectrum_id, vt.st
-  FROM public.spectra s JOIN _vtgt vt ON s.target_id = vt.target_id;
+  SELECT s.spectrum_id, s.spectrum_name, vt.st
+  FROM public.spectra s JOIN _vtgt vt ON s.target_name = vt.target_name;
 
-CREATE TEMP TABLE _vobjid AS
-  SELECT object_id FROM public.objects WHERE id IN (SELECT oid FROM _vobj);
+CREATE TEMP TABLE _vobjname AS
+  SELECT object_name FROM public.objects WHERE object_id IN (SELECT oid FROM _vobj);
 
 DO $$ BEGIN
   IF (SELECT count(*) FROM _vspec) = 0 THEN
     RAISE EXCEPTION 'FIXTURE EMPTY: victim objects have no member spectra — seed shape changed';
   END IF;
-  IF (SELECT count(*) FROM public.objects WHERE id = 3 AND has_published_spectrum) = 0 THEN
+  IF (SELECT count(*) FROM public.objects WHERE object_id = 3 AND has_published_spectrum) = 0 THEN
     RAISE EXCEPTION 'FIXTURE: control object 3 is not a published object — seed shape changed';
   END IF;
 END $$;
 
 -- Simulate B2 state: victims become unpublished.
-UPDATE public.spectra s SET deploy_status = vs.st FROM _vspec vs WHERE s.id = vs.id;
-UPDATE public.objects SET has_published_spectrum = false WHERE id IN (SELECT oid FROM _vobj);
-UPDATE public.targets SET has_published_spectrum = false WHERE id IN (SELECT id FROM _vtgt);
+UPDATE public.spectra s SET deploy_status = vs.st FROM _vspec vs WHERE s.spectrum_id = vs.spectrum_id;
+UPDATE public.objects SET has_published_spectrum = false WHERE object_id IN (SELECT oid FROM _vobj);
+UPDATE public.targets SET has_published_spectrum = false WHERE target_id IN (SELECT target_id FROM _vtgt);
 
 -- The non-superuser roles need to read the victim-id scratch tables (these hold
 -- only ids and are not RLS-protected); the base-table reads below stay RLS-gated.
-GRANT SELECT ON _vobj, _vtgt, _vspec, _vobjid TO authenticated, service_role;
+GRANT SELECT ON _vobj, _vtgt, _vspec, _vobjname TO authenticated, service_role;
 
 -- =========================================================================
 -- 1. RLS as NON-ADMIN (user@, public-program access) -> zero leak
@@ -66,17 +66,17 @@ SELECT set_config('request.jwt.claims',
 DO $$
 DECLARE n int;
 BEGIN
-  SELECT count(*) INTO n FROM public.spectra WHERE id IN (SELECT id FROM _vspec);
+  SELECT count(*) INTO n FROM public.spectra WHERE spectrum_id IN (SELECT spectrum_id FROM _vspec);
   IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: non-admin sees % draft/revoked spectra (expected 0)', n; END IF;
 
-  SELECT count(*) INTO n FROM public.objects WHERE id IN (SELECT oid FROM _vobj);
+  SELECT count(*) INTO n FROM public.objects WHERE object_id IN (SELECT oid FROM _vobj);
   IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: non-admin sees % unpublished objects (expected 0)', n; END IF;
 
-  SELECT count(*) INTO n FROM public.targets WHERE id IN (SELECT id FROM _vtgt);
+  SELECT count(*) INTO n FROM public.targets WHERE target_id IN (SELECT target_id FROM _vtgt);
   IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: non-admin sees % unpublished targets (expected 0)', n; END IF;
 
   -- Regression guard: a published object in the SAME program stays visible.
-  SELECT count(*) INTO n FROM public.objects WHERE id = 3;
+  SELECT count(*) INTO n FROM public.objects WHERE object_id = 3;
   IF n <> 1 THEN RAISE EXCEPTION 'REGRESSION: non-admin cannot see published control object (got %, expected 1)', n; END IF;
 END $$;
 
@@ -90,10 +90,10 @@ DO $$
 DECLARE n int; v int;
 BEGIN
   SELECT count(*) INTO v FROM _vspec;
-  SELECT count(*) INTO n FROM public.spectra WHERE id IN (SELECT id FROM _vspec);
+  SELECT count(*) INTO n FROM public.spectra WHERE spectrum_id IN (SELECT spectrum_id FROM _vspec);
   IF n <> v THEN RAISE EXCEPTION 'ADMIN BLOCKED: admin sees %/% unpublished spectra', n, v; END IF;
 
-  SELECT count(*) INTO n FROM public.objects WHERE id IN (SELECT oid FROM _vobj);
+  SELECT count(*) INTO n FROM public.objects WHERE object_id IN (SELECT oid FROM _vobj);
   IF n <> 2 THEN RAISE EXCEPTION 'ADMIN BLOCKED: admin sees %/2 unpublished objects', n; END IF;
 END $$;
 
@@ -109,14 +109,14 @@ DECLARE leaked int; shown int;
 BEGIN
   SELECT count(*) INTO leaked
     FROM public.get_filtered_object_ids(ARRAY['castellano3073']::text[], p_include_unpublished := false) g
-    WHERE g.object_id IN (SELECT object_id FROM _vobjid);
+    WHERE g.object_name IN (SELECT object_name FROM _vobjname);
   IF leaked <> 0 THEN
     RAISE EXCEPTION 'RPC LEAK: get_filtered_object_ids(p_include_unpublished=false) returns % unpublished objects (expected 0)', leaked;
   END IF;
 
   SELECT count(*) INTO shown
     FROM public.get_filtered_object_ids(ARRAY['castellano3073']::text[], p_include_unpublished := true) g
-    WHERE g.object_id IN (SELECT object_id FROM _vobjid);
+    WHERE g.object_name IN (SELECT object_name FROM _vobjname);
   IF shown <> 2 THEN
     RAISE EXCEPTION 'RPC SWITCH BROKEN: get_filtered_object_ids(p_include_unpublished=true) returns %/2 unpublished objects', shown;
   END IF;

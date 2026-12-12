@@ -25,9 +25,9 @@ STARTED_AT = "2026-09-25T05:00:00.000000+00:00"
 
 def _obj(i, **kw):
     row = {
-        "id": i, "object_id": f"CAMPFIRE-J{i:04d}", "field": "uds", "ra": 34.0 + i, "dec": -5.0,
+        "object_id": i, "object_name": f"CAMPFIRE-J{i:04d}", "field": "uds", "ra": 34.0 + i, "dec": -5.0,
         "redshift": 1.0, "n_targets": 1, "n_spectra": 1, "programs": ["pub"],
-        "gratings": ["PRISM"], "member_target_ids": [f"t{i}"], "is_active": True,
+        "gratings": ["PRISM"], "member_target_names": [f"t{i}"], "is_active": True,
         "has_photometry": False, "lists": [], "updated_at": "2026-09-01T00:00:00Z",
     }
     row.update(kw)
@@ -36,8 +36,8 @@ def _obj(i, **kw):
 
 def _spec(i, **kw):
     row = {
-        "id": 100 + i, "spectrum_id": f"obs_prism_clear_{i}", "target_id": f"t{i}",
-        "object_id": f"CAMPFIRE-J{i:04d}", "grating": "PRISM",
+        "spectrum_id": 100 + i, "spectrum_name": f"obs_prism_clear_{i}", "target_name": f"t{i}",
+        "object_name": f"CAMPFIRE-J{i:04d}", "grating": "PRISM",
         "fits_path": f"obs/obs_PRISM_CLEAR_{i}_spec.fits", "file_hash": f"sha256:{i:064d}",
         "program_slug": "pub", "observation": "obs", "field": "uds",
         "updated_at": "2026-09-01T00:00:00Z",
@@ -52,13 +52,14 @@ def _storage(i):
         "backend": "osn", "bucket": "data", "content_hash": f"sha256:{i:064d}", "size_bytes": 10,
         "content_type": "application/fits", "product_type": "nirspec_spec", "instrument": "nirspec",
         "status": "active", "observation": "obs", "field": "uds",
-        "spectrum_id": f"obs_prism_clear_{i}", "updated_at": "2026-09-01T00:00:00Z",
+        "spectrum_name": f"obs_prism_clear_{i}", "updated_at": "2026-09-01T00:00:00Z",
     }
 
 
 def _phot(i):
-    return {"id": 500 + i, "object_id": f"CAMPFIRE-J{i:04d}", "field": "uds",
-            "photometry": {"bands": {}}, "updated_at": "2026-09-01T00:00:00Z"}
+    return {"match_id": 500 + i, "object_name": f"CAMPFIRE-J{i:04d}", "field": "uds",
+            "photometry": {"flux_unit": "uJy", "bands": {"f444w": {"flux": 1.0, "flux_err": 0.1}}},
+            "updated_at": "2026-09-01T00:00:00Z"}
 
 
 def _gz(rows):
@@ -81,7 +82,7 @@ SNAPSHOT_ROWS = {
 def _snapshot_info(rows=SNAPSHOT_ROWS, **overrides):
     blobs = {s: _gz(r) for s, r in rows.items()}
     info = {
-        "available": True, "snapshot_id": 7, "started_at": STARTED_AT, "format_version": 1,
+        "available": True, "snapshot_id": 7, "started_at": STARTED_AT, "format_version": 2,
         "files": [
             {"stream": s, "url": f"https://osn.example/sync-snapshots/7/{s}.jsonl.gz",
              "sha256": "sha256:" + hashlib.sha256(b).hexdigest(), "size": len(b), "rows": len(rows[s])}
@@ -184,8 +185,12 @@ def _serve(monkeypatch, blobs):
                         lambda *_a, **_k: FakeDownloads(blobs))
 
 
+_KEY = {"objects": "object_id", "spectra": "spectrum_id", "catalog_matches": "match_id",
+        "photometry": "match_id", "storage_objects": "id"}
+
+
 def _ids(store, table):
-    return sorted(r[0] for r in store._conn.execute(f"SELECT id FROM {table}"))
+    return sorted(r[0] for r in store._conn.execute(f"SELECT {_KEY[table]} FROM {table}"))
 
 
 def test_bootstrap_loads_snapshot_extras_and_catches_up(tmp_path, store, monkeypatch):
@@ -217,10 +222,14 @@ def test_bootstrap_loads_snapshot_extras_and_catches_up(tmp_path, store, monkeyp
     assert _ids(store, "objects") == [1, 2, 3]
     assert _ids(store, "spectra") == [101, 103]
     assert _ids(store, "catalog_matches") == []            # journal deletion applied
+    assert _ids(store, "photometry") == []                 # with the match's bands
+    # the snapshot rows carry the object's name only: the mirror resolved the key
+    assert {r[0]: r[1] for r in store._conn.execute("SELECT spectrum_id, object_id FROM spectra")} == {
+        101: 1, 103: 3}
     assert api.deletion_requests == [STARTED_AT]
     assert len(_ids(store, "storage_objects")) == 2
 
-    by_id = {r["id"]: r for r in store._conn.execute("SELECT id, n_targets, redshift FROM objects")}
+    by_id = {r["object_id"]: r for r in store._conn.execute("SELECT object_id, n_targets, redshift FROM objects")}
     assert by_id[2]["n_targets"] == 5          # extras overrode the snapshot row
     assert by_id[1]["redshift"] == 3.0          # catch-up applied on top
 
@@ -247,7 +256,8 @@ def _bad_hash(info):
     pytest.param(lambda info: FakeAPI(info_error=requests.ConnectionError("down")), id="endpoint-error"),
     pytest.param(lambda info: FakeAPI(info_error=APIError("500 from /sync/snapshot")), id="endpoint-500"),
     pytest.param(lambda info: FakeAPI(info=info, fail={"extras"}), id="extras-walk-fails"),
-    pytest.param(lambda info: FakeAPI(info={**info, "format_version": 2}), id="unknown-format"),
+    pytest.param(lambda info: FakeAPI(info={**info, "format_version": 1}), id="pre-rename-format"),
+    pytest.param(lambda info: FakeAPI(info={**info, "format_version": 3}), id="unknown-format"),
     pytest.param(lambda info: FakeAPI(info=_bad_hash(info)), id="hash-mismatch"),
     pytest.param(lambda info: FakeAPI(info={**info, "files": info["files"][:3]}), id="missing-stream"),
 ])

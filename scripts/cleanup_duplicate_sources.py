@@ -8,8 +8,8 @@ in campfire_pipeline.nirspec.metafile: within each slitlet, source IDs
 with positions < 0.1" apart are the same source.  The higher ID is
 dropped; the lower is kept.
 
-Before deletion the script transfers any inspection data (redshift
-quality, flags) from the target being deleted to the kept target.
+Targets carry no inspection data (it lives on the objects, which the
+reconcile keeps), so nothing is transferred before deletion.
 
 Uses the same Supabase client as the deploy CLI, so credentials are
 resolved identically (env vars or $CAMPFIRE_ROOT/config/deploy.toml).
@@ -145,32 +145,25 @@ def discover_all_duplicates(products_dir, obs_filter=None):
 # Database queries (Supabase client)
 # ---------------------------------------------------------------------------
 
-INSPECTION_FIELDS = (
-    'target_id, redshift_quality, redshift_inspected, '
-    'spectral_features, object_flags, dq_flags, '
-    'last_inspected_at, last_inspected_by'
-)
-
-
-def fetch_target_inspection(sb: Client, target_ids: list[str]) -> dict:
-    """Fetch inspection fields for a list of target_ids."""
-    if not target_ids:
+def fetch_targets(sb: Client, target_names: list[str]) -> dict:
+    """The deployed targets among *target_names*, keyed by target name."""
+    if not target_names:
         return {}
 
     result = {}
-    for i in range(0, len(target_ids), BATCH_SIZE):
-        batch = target_ids[i:i + BATCH_SIZE]
+    for i in range(0, len(target_names), BATCH_SIZE):
+        batch = target_names[i:i + BATCH_SIZE]
         resp = (sb.table('targets')
-                .select(INSPECTION_FIELDS)
-                .in_('target_id', batch)
+                .select('target_id, target_name')
+                .in_('target_name', batch)
                 .execute())
         for row in resp.data:
-            result[row['target_id']] = row
+            result[row['target_name']] = row
     return result
 
 
-def count_rows(sb: Client, table: str, column: str, values: list[str]) -> int:
-    """Count rows in a table matching column IN values."""
+def count_rows(sb: Client, table: str, key: str, column: str, values: list[str]) -> int:
+    """Count rows in a table (its key column *key*) matching column IN values."""
     if not values:
         return 0
 
@@ -178,82 +171,11 @@ def count_rows(sb: Client, table: str, column: str, values: list[str]) -> int:
     for i in range(0, len(values), BATCH_SIZE):
         batch = values[i:i + BATCH_SIZE]
         resp = (sb.table(table)
-                .select('id', count='exact')
+                .select(key, count='exact')
                 .in_(column, batch)
                 .execute())
         total += resp.count
     return total
-
-
-# ---------------------------------------------------------------------------
-# Inspection data transfer
-# ---------------------------------------------------------------------------
-
-def plan_transfers(sb: Client, pair_map: dict) -> tuple[list, list]:
-    """Determine what inspection data needs transferring.
-
-    pair_map: dict of dropped_target_id -> kept_target_id
-
-    Returns:
-        transfers: list of (kept_target_id, update_dict) to apply
-        conflicts: list of (kept, dropped, reason) requiring manual review
-    """
-    all_ids = list(pair_map.keys()) + list(pair_map.values())
-    info = fetch_target_inspection(sb, all_ids)
-
-    transfers = []
-    conflicts = []
-
-    for dropped_tid, kept_tid in pair_map.items():
-        d = info.get(dropped_tid)
-        k = info.get(kept_tid)
-        if not d or not k:
-            continue
-
-        d_quality = d['redshift_quality'] or 0
-        k_quality = k['redshift_quality'] or 0
-        d_inspected = d['last_inspected_at'] is not None
-
-        if not d_inspected:
-            continue  # nothing to transfer
-
-        update = {}
-
-        # Redshift quality: keep the higher quality
-        if d_quality > k_quality:
-            update['redshift_quality'] = d_quality
-            update['redshift_inspected'] = d['redshift_inspected']
-            update['last_inspected_at'] = d['last_inspected_at']
-            update['last_inspected_by'] = d['last_inspected_by']
-        elif d_quality == k_quality and d_quality > 0:
-            # Same quality — check for conflicting redshifts
-            dz = d['redshift_inspected']
-            kz = k['redshift_inspected']
-            if dz is not None and kz is not None and dz != kz:
-                if abs(float(dz) - float(kz)) > 0.01:
-                    conflicts.append((
-                        kept_tid, dropped_tid,
-                        f'Both quality={d_quality} but z_kept={kz}, z_dropped={dz}'
-                    ))
-
-        # Bitmask flags: OR together
-        for flag_col in ('spectral_features', 'object_flags', 'dq_flags'):
-            d_val = d[flag_col] or 0
-            k_val = k[flag_col] or 0
-            merged = d_val | k_val
-            if merged != k_val:
-                update[flag_col] = merged
-
-        if update:
-            transfers.append((kept_tid, update))
-
-    return transfers, conflicts
-
-
-def apply_transfers(sb: Client, transfers: list) -> None:
-    """Apply inspection data transfers to kept targets."""
-    for kept_tid, update in transfers:
-        sb.table('targets').update(update).eq('target_id', kept_tid).execute()
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +214,7 @@ def cleanup_local_files(products_dir, duplicates, dry_run=False):
         if os.path.exists(summary_path):
             t = Table.read(summary_path)
             dropped_tids = {f'{obs_name}_{sid}' for sid in dropped_sids}
+            # the pipeline's summary calls the target name object_id
             mask = np.array([str(row) not in dropped_tids for row in t['object_id']])
             n_before = len(t)
             t = t[mask]
@@ -310,24 +233,24 @@ def cleanup_local_files(products_dir, duplicates, dry_run=False):
 # Deletion
 # ---------------------------------------------------------------------------
 
-def delete_targets(sb: Client, target_ids: list[str]) -> None:
+def delete_targets(sb: Client, target_names: list[str]) -> None:
     """Delete spectra, shutters, then targets in batches."""
-    target_list = sorted(target_ids)
+    target_list = sorted(target_names)
 
     # Delete spectra first (no CASCADE on this FK)
     for i in range(0, len(target_list), BATCH_SIZE):
         batch = target_list[i:i + BATCH_SIZE]
-        sb.table('spectra').delete().in_('target_id', batch).execute()
+        sb.table('spectra').delete().in_('target_name', batch).execute()
 
-    # Delete shutters (object_id column = target_id, no CASCADE)
+    # Delete shutters (shutters.target_name, no CASCADE)
     for i in range(0, len(target_list), BATCH_SIZE):
         batch = target_list[i:i + BATCH_SIZE]
-        sb.table('shutters').delete().in_('object_id', batch).execute()
+        sb.table('shutters').delete().in_('target_name', batch).execute()
 
     # Delete targets (CASCADE handles comments, flag_audit_log)
     for i in range(0, len(target_list), BATCH_SIZE):
         batch = target_list[i:i + BATCH_SIZE]
-        sb.table('targets').delete().in_('target_id', batch).execute()
+        sb.table('targets').delete().in_('target_name', batch).execute()
 
 
 # ---------------------------------------------------------------------------
@@ -344,13 +267,13 @@ def verify(sb: Client) -> bool:
     print()
     print("  -- Orphaned spectra (expect 0):")
     print("  SELECT COUNT(*) FROM spectra s")
-    print("    LEFT JOIN targets t ON s.target_id = t.target_id")
+    print("    LEFT JOIN targets t ON s.target_name = t.target_name")
     print("    WHERE t.target_id IS NULL;")
     print()
     print("  -- Remaining duplicate (object, observation) pairs (expect 0):")
-    print("  SELECT o.id, t.observation, count(*)")
-    print("    FROM objects o JOIN targets t ON t.object_id = o.id")
-    print("    GROUP BY o.id, t.observation HAVING count(*) > 1;")
+    print("  SELECT o.object_id, t.observation, count(*)")
+    print("    FROM objects o JOIN targets t ON t.object_id = o.object_id")
+    print("    GROUP BY o.object_id, t.observation HAVING count(*) > 1;")
     return True
 
 
@@ -410,7 +333,7 @@ def main():
         print("No duplicates found.")
         return
 
-    # Build pair map: dropped_target_id -> kept_target_id
+    # Build pair map: dropped target name -> kept target name
     pair_map = {}  # dropped -> kept
     all_pairs = []
     for obs_name, pairs in sorted(duplicates.items()):
@@ -438,8 +361,8 @@ def main():
     dropped_tids = list(pair_map.keys())
     kept_tids = list(pair_map.values())
 
-    dropped_info = fetch_target_inspection(sb, dropped_tids)
-    kept_info = fetch_target_inspection(sb, kept_tids)
+    dropped_info = fetch_targets(sb, dropped_tids)
+    kept_info = fetch_targets(sb, kept_tids)
 
     n_dropped_in_db = len(dropped_info)
     n_kept_in_db = len(kept_info)
@@ -461,34 +384,12 @@ def main():
         return
 
     # Count spectra and shutters that will be deleted
-    spectra_count = count_rows(sb, 'spectra', 'target_id', list(actionable.keys()))
-    shutters_count = count_rows(sb, 'shutters', 'object_id', list(actionable.keys()))
+    spectra_count = count_rows(sb, 'spectra', 'spectrum_id', 'target_name', list(actionable.keys()))
+    shutters_count = count_rows(sb, 'shutters', 'shutter_id', 'target_name', list(actionable.keys()))
     print(f"  Spectra to delete:    {spectra_count}")
     print(f"  Shutters to delete:   {shutters_count}")
 
-    # ---- Step 4: Plan inspection data transfers ----
-    print(f"\nAuditing inspection data...")
-    transfers, conflicts = plan_transfers(sb, actionable)
-
-    n_inspected_dropped = sum(
-        1 for d in actionable
-        if (dropped_info[d].get('last_inspected_at') is not None)
-    )
-    print(f"  Dropped targets with inspection data: {n_inspected_dropped}")
-    print(f"  Transfers needed:     {len(transfers)}")
-    print(f"  Conflicts (manual):   {len(conflicts)}")
-
-    if conflicts:
-        print("\n  CONFLICTS requiring manual review:")
-        for kept, dropped, reason in conflicts:
-            print(f"    {kept} <- {dropped}: {reason}")
-
-    if transfers:
-        print(f"\n  Planned transfers:")
-        for kept_tid, update in transfers:
-            print(f"    {kept_tid}: {update}")
-
-    # ---- Step 5: Execute ----
+    # ---- Step 4: Execute ----
     if args.dry_run:
         # Show what local files would be cleaned up
         print(f"\nLocal file cleanup preview:")
@@ -499,20 +400,11 @@ def main():
         print(f"\nDry run complete. No changes made.")
         return
 
-    if conflicts:
-        print(f"\n{len(conflicts)} conflict(s) detected. Resolve manually before proceeding.")
-        sys.exit(1)
-
     response = input(f"\nProceed with deleting {len(actionable)} targets, "
                      f"{spectra_count} spectra, and {shutters_count} shutters? [y/N] ")
     if response.lower() != 'y':
         print("Aborted.")
         return
-
-    # Transfer inspection data
-    if transfers:
-        print(f"\nTransferring inspection data ({len(transfers)} updates)...")
-        apply_transfers(sb, transfers)
 
     # Delete from database
     print(f"Deleting {spectra_count} spectra, {shutters_count} shutters, "

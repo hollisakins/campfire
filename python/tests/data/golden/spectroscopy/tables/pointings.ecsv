@@ -3,7 +3,7 @@
 # delimiter: ','
 # datatype:
 # - {"name":"observation","datatype":"string","description":"Observation the pointing belongs to (observations.observation)."}
-# - {"name":"pointing_id","datatype":"int64","description":"Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release."}
+# - {"name":"pointing_id","datatype":"int64","description":"Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this catalog."}
 # - {"name":"msa_metadata_id","datatype":"int64","description":"MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several)."}
 # - {"name":"msa_metadata_file","datatype":"string","description":"Name of the MSA metadata file of the mask (MSAMETFL)."}
 # - {"name":"visit_ids","datatype":"string","description":"JWST visit identifiers of the pointing. Empty for a pointing recorded by its mask alone."}

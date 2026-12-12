@@ -22,13 +22,13 @@ SELECT 'DR-seed', x.stream, x.partition,
     SELECT 'spectra' AS stream, program_slug AS partition, count(*)::int AS n
       FROM public.dr_spectra WHERE tag = 'DR-seed' GROUP BY program_slug
     UNION ALL
-    SELECT 'objects', program_slug, count(DISTINCT target_id)::int
+    SELECT 'objects', program_slug, count(DISTINCT target_name)::int
       FROM public.dr_spectra WHERE tag = 'DR-seed' GROUP BY program_slug
     UNION ALL
     SELECT 'manifest', program_slug, (4 * count(*))::int
       FROM public.dr_spectra WHERE tag = 'DR-seed' GROUP BY program_slug
     UNION ALL
-    SELECT 'photometry', c, 12
+    SELECT 'catalog_matches', c, 12
       FROM public.dr_releases r, jsonb_array_elements_text(r.components) AS c
      WHERE r.tag = 'DR-seed' AND c LIKE 'photometry/%'
   ) x
@@ -112,7 +112,7 @@ $md$,
 FROM (
   SELECT sum(p.n_obs) AS n_observations,
          (SELECT string_agg(q.i::text, ', ' ORDER BY q.i) FROM (SELECT DISTINCT o.jwst_program_id AS i
-            FROM observations o WHERE o.name IN (
+            FROM observations o WHERE o.observation IN (
               SELECT s.observation FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.program_slug IN (
                 SELECT x.program_slug FROM dr_spectra x WHERE x.tag = 'DR-seed'
                 GROUP BY x.program_slug HAVING bool_and(x.is_public)))) q) AS pids,
@@ -122,9 +122,9 @@ FROM (
     SELECT s.program_slug AS slug, COALESCE(pr.program_name, s.program_slug) AS name, count(*) AS n,
            count(DISTINCT s.observation) AS n_obs,
            (SELECT string_agg(DISTINCT o.jwst_program_id::text, ', ') FROM observations o
-             WHERE o.name = ANY (array_agg(DISTINCT s.observation))) AS pids,
+             WHERE o.observation = ANY (array_agg(DISTINCT s.observation))) AS pids,
            row_number() OVER (ORDER BY count(*) DESC, s.program_slug) AS rank
-    FROM dr_spectra s LEFT JOIN programs pr ON pr.slug = s.program_slug
+    FROM dr_spectra s LEFT JOIN programs pr ON pr.program_slug = s.program_slug
     WHERE s.tag = 'DR-seed'
     GROUP BY s.program_slug, pr.program_name
     HAVING bool_and(s.is_public)

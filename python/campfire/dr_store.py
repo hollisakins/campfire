@@ -2,43 +2,50 @@
 
 A release the reader pulled lives under ``$CAMPFIRE_ROOT/dr/<tag>/``::
 
-    release.json                      the files route's answer + loaded_at
-    exports/<stream>/<scope>.jsonl.gz the export files, kept as fetched
-    meta/campfire.db                  a LocalStore over the same DDL as the
-                                      live mirror, built from the kept files
+    release.json                      what the release is (the files route's answer and the
+                                      bundle's release.json), the bundle kept, loaded_at
+    README.md                         the citation sentence and the facts behind it
+    bundle/campfire-<tag>.tar.gz      the release bundle as fetched (``dr_bundle.py``)
+    meta/campfire.db                  the release store, built from the kept bundle
     products/<relpath>                the bytes (``campfire pull spec --dr``)
 
-:func:`load_release` fetches the files the caller may read from
-``GET /api/v1/dr/<tag>/files`` (python/dr-format-v1.md), verifies each against
-the sha256 / size / row count the route gave, keeps it, and loads the set into
-the store. The store is derived from the kept files and nothing else: it is
-rebuilt from them whenever the file set changes, the client's schema moved
-(``SchemaMismatchError``) or the loader learned to derive more from the files
-(``LOADER_VERSION``), and the live mirror's purge, tombstone and
-schema-mismatch-delete logic never touch it. The one piece of state that is
-not derived, which products are on disk (``storage_objects.local_*``), is
-carried across a rebuild.
+A release is its public tables, and the bundle carries them: every table as
+ECSV, the data model they follow (``docs/data-model.json``), the release's
+record (``release.json``) and the sha256 of every file (``SHA256SUMS``). It is
+served signed out where the release pages are public, so a published release
+is pulled, verified and opened with no account.
 
-Merging (python/dr-format-v1.md): a stream's files are one table. An object that
-belongs to several of the reader's programs appears in each program's
-``objects`` file with the aggregates scoped to that program; the loader keeps
-one row per id, unions ``programs`` / ``evidence_programs`` /
-``reviewed_spectrum_ids``, takes the non-null ``z_source_spectrum_id``, and
-recomputes ``n_targets`` / ``n_spectra`` / ``gratings`` / ``observations`` /
-``max_snr`` / ``max_exposure_time`` / ``member_target_ids`` from the spectra
-rows it holds (every published spectrum of the reader's programs is in the
-``spectra`` files, so the recomputed aggregates describe exactly what the
-reader holds). ``photometry`` rows are deduplicated by id and keyed by the
-object's name, as the live stream keys them. ``manifest`` rows become the
-store's ``storage_objects`` (what ``get_spectrum`` / ``find_local_path`` join
-on; ``content_hash`` is the hash of the bytes a reader of the release gets,
-the stamped archive copy when there is one) and are kept whole in the
-release-only ``release_manifest`` table (archive key, byte state, stamped
-hash), which the byte pull reads.
+:func:`load_release` asks the files route for the release's record (a
+signed-out request where the pages are public, the caller's credentials
+otherwise), which names the bundle with its address and full sha256 to
+whoever it answers (an admin, for a release not yet published). A server
+from before that answer is asked the bundle route, whose redirect's key
+names the first 16 hex digits of the sha256. A kept bundle that matches is
+not fetched again, a fetched one is checked against the hash, and every
+member is then checked against ``SHA256SUMS``.
+
+The store (:class:`ReleaseStore`) is derived from the kept bundle and nothing
+else. Its tables are the release's own: the tables and columns of the
+release's data model as the bundle states it, never today's ``model.json``,
+so a release keeps the columns of its day. The client's queries
+(``Campfire(dr=tag)``) are the live mirror's (``LocalStore``), so the six
+tables they read also carry the mirror's own columns (``MIRROR_ONLY``), filled
+from the release's tables where they can be: an object's target names from
+its spectra, a fit's field from its spectrum, a match's object name, a band's
+wavelength from ``photometry_bands``. The ``files`` table becomes the
+``storage_objects`` the byte pull plans from (its ``content_hash`` is the
+sha256 of the bytes a reader downloads) and ``release_manifest`` (each file's
+address, stamp state and hashes), which the byte pull, ``campfire identify``
+and ``campfire provenance check`` read.
+
+A store records the layout it was built with (:data:`STORE_LAYOUT`). One built
+by another client is rebuilt from the kept bundle when it is opened, offline;
+the one piece of state that is not derived, which products are on disk
+(``storage_objects.local_*``), is carried across. A release of a data model
+this client does not read is refused with both names.
 """
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import os
@@ -48,40 +55,45 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Optional
+from typing import Callable, Optional
 
+from .api.session import APISession
+from .db.store import (_HAND_SCHEMA_SQL, _INDEXES, MIRROR_ONLY, MODEL_TABLES, LocalStore, SchemaMismatchError,
+                       table_columns)
+from . import model as _model
 from .exceptions import DRLoadError
 
 DR_DIRNAME = 'dr'
 FORMAT_VERSIONS = (1,)
-# Bump when the loader derives something new from the kept files (a store
-# built by an older loader is rebuilt from them, like on a SCHEMA_VERSION
-# bump): 2 = storage_objects.filter / observation / field off the key.
-LOADER_VERSION = 2
-STREAMS = ('objects', 'spectra', 'line_fits', 'photometry', 'manifest')
-_KEY_SAFE = re.compile(r'^[A-Za-z0-9._-]+$')
+#: The layout of the release store this client builds. A store of another
+#: layout is rebuilt from the kept bundle when it is opened: 1 = the tables of
+#: the bundle under the release's data model (stores built from the per-stream
+#: export files before it have no layout and no kept bundle).
+STORE_LAYOUT = 1
 _TAG_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$')
+_LAYOUT_META = 'release_store_layout'
+_COLUMNS_META = 'release_columns'
+#: Tables of the store that are not the release's.
+_OWN_TABLES = {'_meta', 'storage_objects', 'object_lists', 'object_list_memberships', 'sync_log', 'release_manifest'}
 
-# release_manifest: the manifest rows as exported, beside the storage_objects
-# mirror the live-shaped code reads. Created in the release store only.
 _RELEASE_MANIFEST_SQL = """
 CREATE TABLE IF NOT EXISTS release_manifest (
     storage_key TEXT PRIMARY KEY,
+    path TEXT,
     component TEXT,
     program_slug TEXT,
     field TEXT,
     product_type TEXT,
-    spectrum_id TEXT,
-    backend TEXT,
-    bucket TEXT,
+    spectrum_name TEXT,
     content_hash TEXT,
     science_hash TEXT,
     size_bytes INTEGER,
     archive_key TEXT,
     byte_state TEXT,
-    stamped_hash TEXT
+    stamped_hash TEXT,
+    url TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_rm_spectrum_id ON release_manifest(spectrum_id);
+CREATE INDEX IF NOT EXISTS idx_rm_spectrum_name ON release_manifest(spectrum_name);
 CREATE INDEX IF NOT EXISTS idx_rm_product_type ON release_manifest(product_type);
 """
 
@@ -93,60 +105,17 @@ def release_dir(data_dir: Path, tag: str) -> Path:
     return Path(data_dir) / DR_DIRNAME / tag
 
 
-def export_filename(scope: str) -> str:
-    """The local file name of a scope, as the server keys it
-    (``dr_export_key``): key-safe names as they are, any other name sanitised
-    to the key alphabet and suffixed with the first 8 hex of its md5, so two
-    names that sanitise alike stay distinct."""
-    if _KEY_SAFE.match(scope) and scope not in ('.', '..'):
-        safe = scope
-    else:
-        safe = re.sub(r'[^A-Za-z0-9._-]', '_', scope) + '-' + hashlib.md5(scope.encode('utf-8')).hexdigest()[:8]
-    return safe + '.jsonl.gz'
+def bundle_path(root: Path, tag: str) -> Path:
+    """Where the release's bundle is kept: ``<root>/bundle/campfire-<tag>.tar.gz``."""
+    return Path(root) / 'bundle' / f'campfire-{tag}.tar.gz'
 
 
-def _sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(8 << 20), b''):
-            h.update(chunk)
-    return 'sha256:' + h.hexdigest()
-
-
-def _default_fetch(url: str, dest: Path) -> None:
-    """Stream a presigned url to *dest* (a plain GET: the url carries its auth)."""
-    import requests
-    with requests.get(url, stream=True, timeout=120) as r:
-        r.raise_for_status()
-        with open(dest, 'wb') as f:
-            for chunk in r.iter_content(chunk_size=1 << 20):
-                f.write(chunk)
-
-
-def read_rows(path: Path) -> Iterable[dict]:
-    """The rows of one export file, in file order."""
-    with gzip.open(path, 'rt', encoding='utf-8') as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                yield json.loads(line)
-
-
-@dataclass
-class ReleaseLoadReport:
-    tag: str
-    fetched: list = field(default_factory=list)   # (stream, scope)
-    kept: list = field(default_factory=list)      # already on disk and verified
-    rebuilt: bool = False
-    counts: dict = field(default_factory=dict)
-
-    def as_dict(self) -> dict:
-        return {'tag': self.tag, 'fetched': self.fetched, 'kept': self.kept,
-                'rebuilt': self.rebuilt, 'counts': self.counts}
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def read_release_json(root: Path) -> Optional[dict]:
-    p = root / 'release.json'
+    p = Path(root) / 'release.json'
     if not p.exists():
         return None
     with open(p, encoding='utf-8') as f:
@@ -154,133 +123,149 @@ def read_release_json(root: Path) -> Optional[dict]:
 
 
 # ---------------------------------------------------------------------------
-# fetching the files
+# sessions: a published release is read signed out
 # ---------------------------------------------------------------------------
 
-PUBLIC_SCOPE = 'public'
+class SignedOutSession(APISession):
+    """An ``APISession`` with no credentials: what reads a published release
+    on a machine with no login (the release routes answer such a request
+    where the release pages are public)."""
+
+    def _load_credentials(self) -> None:
+        self._token_manager = None
+        self._auth_type = None
+        self._auth_token = None
+
+    def _update_auth_header(self) -> None:
+        self._session.headers.pop('Authorization', None)
 
 
-def _prefer_public(files: list[dict]) -> list[dict]:
-    """The files to fetch: a table's ``public`` file (the programs public at
-    the freeze, built once) instead of those programs' own files. The server
-    flags each program file the public one covers (``covered_by_public``);
-    those are dropped for a table whose public file is listed, so a reader of
-    public data fetches one file per table and merges nothing. Files of
-    proprietary programs, never covered, are kept and merged in as before."""
-    has_public = {f.get('stream') for f in files if f.get('scope') == PUBLIC_SCOPE}
-    return [f for f in files if not (f.get('covered_by_public') and f.get('stream') in has_public)]
+def has_credentials(base_url: str) -> bool:
+    """Whether this machine holds a login for *base_url*."""
+    from .auth.tokens import TokenManager
+    return TokenManager(base_url).has_credentials()
 
 
-def _file_entry(root: Path, f: dict) -> dict:
-    stream, scope = f.get('stream'), f.get('scope')
-    if stream not in STREAMS:
-        raise DRLoadError(f"unknown export stream {stream!r} (expected one of {', '.join(STREAMS)})")
-    if not isinstance(scope, str) or not scope:
-        raise DRLoadError(f"file of stream {stream} has no scope")
-    rel = Path('exports') / stream / export_filename(scope)
-    dest = (root / rel).resolve()
-    if not str(dest).startswith(str((root / 'exports').resolve()) + os.sep):
-        raise DRLoadError(f"refusing to write outside the release tree for scope {scope!r}")
-    return {'stream': stream, 'scope': scope, 'sha256': f.get('sha256'), 'size': f.get('size'),
-            'rows': f.get('rows'), 'path': str(rel), 'url': f.get('url')}
-
-
-def _verify(path: Path, entry: dict) -> None:
-    size = os.path.getsize(path)
-    if entry.get('size') is not None and size != int(entry['size']):
-        raise DRLoadError(f"{entry['stream']}/{entry['scope']}: size {size} != {entry['size']} the files route gave")
-    sha = _sha256_of(path)
-    if entry.get('sha256') and sha != entry['sha256']:
-        raise DRLoadError(f"{entry['stream']}/{entry['scope']}: sha256 {sha} != {entry['sha256']} the files route gave")
-
-
-def _fetch_files(root: Path, entries: list[dict], fetch: Callable[[str, Path], None],
-                 report: ReleaseLoadReport, log) -> None:
-    for e in entries:
-        dest = root / e['path']
-        if dest.exists():
-            try:
-                _verify(dest, e)
-            except DRLoadError:
-                dest.unlink()
-            else:
-                report.kept.append((e['stream'], e['scope']))
-                continue
-        if not e.get('url'):
-            raise DRLoadError(f"{e['stream']}/{e['scope']}: no url to fetch it from")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(dest.name + '.part')
-        try:
-            fetch(e['url'], tmp)
-            _verify(tmp, e)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
-        os.replace(tmp, dest)
-        report.fetched.append((e['stream'], e['scope']))
-        if log:
-            log(f"  fetched {e['stream']}/{e['scope']} ({e.get('rows')} rows)")
+def site_url(base_url: str) -> str:
+    """The site a ``.../api/v1`` base url belongs to."""
+    base = base_url.rstrip('/')
+    return base[:-len('/api/v1')] if base.endswith('/api/v1') else base
 
 
 # ---------------------------------------------------------------------------
-# merging the rows into the store
+# data models
 # ---------------------------------------------------------------------------
 
-def _union(*lists) -> list:
-    seen, out = set(), []
-    for lst in lists:
-        for v in lst or []:
-            if v not in seen:
-                seen.add(v)
-                out.append(v)
-    return out
+def check_data_model(data_model: Optional[str], tag: str, install: Optional[str] = None) -> str:
+    """*data_model* (``spectroscopy/1``) when this client reads it, else a
+    :class:`DRLoadError` naming the release's model and the client's."""
+    known = _model.models()
+    name, _, version = str(data_model or '').partition('/')
+    if name in known and version.isdigit() and int(version) == known[name]:
+        return f'{name}/{known[name]}'
+    reads = ', '.join(f'{m}/{v}' for m, v in sorted(known.items()))
+    hint = f" ({install})" if install else " (update campfire-jwst)"
+    raise DRLoadError(f"release {tag} is data model {data_model or 'unknown'}; this client reads {reads}{hint}")
 
 
-def _merge_object(acc: Optional[dict], row: dict) -> dict:
-    if acc is None:
-        acc = dict(row)
-        acc['programs'] = list(row.get('programs') or [])
-        acc['evidence_programs'] = list(row.get('evidence_programs') or [])
-        acc['reviewed_spectrum_ids'] = (list(row['reviewed_spectrum_ids'])
-                                        if row.get('reviewed_spectrum_ids') is not None else None)
-        return acc
-    acc['programs'] = _union(acc['programs'], row.get('programs'))
-    acc['evidence_programs'] = _union(acc['evidence_programs'], row.get('evidence_programs'))
-    if row.get('reviewed_spectrum_ids') is not None:
-        acc['reviewed_spectrum_ids'] = _union(acc.get('reviewed_spectrum_ids'), row['reviewed_spectrum_ids'])
-    if acc.get('z_source_spectrum_id') is None and row.get('z_source_spectrum_id') is not None:
-        acc['z_source_spectrum_id'] = row['z_source_spectrum_id']
-    # the per-file aggregates are replaced by the recomputation below; keep
-    # the larger as the fallback for an object with no spectra row loaded
-    for k in ('n_targets', 'n_spectra', 'max_snr', 'max_exposure_time'):
-        a, b = acc.get(k), row.get(k)
-        if a is None or (b is not None and b > a):
-            acc[k] = b
-    for k in ('gratings', 'observations'):
-        acc[k] = _union(acc.get(k), row.get(k))
-    return acc
+# ---------------------------------------------------------------------------
+# the bundle
+# ---------------------------------------------------------------------------
+
+def bundle_members(data: bytes, tag: str) -> dict[str, bytes]:
+    """The files of a bundle archive, each checked against its ``SHA256SUMS``
+    (every member listed, every listed file present), its ``release.json``
+    naming *tag*."""
+    from .dr_index import read_bundle
+    try:
+        members = read_bundle(data)
+    except Exception as e:  # noqa: BLE001 - a damaged archive
+        raise DRLoadError(f"the bundle of release {tag} is not a readable archive: {e}") from e
+    sums = members.get('SHA256SUMS')
+    if sums is None:
+        raise DRLoadError(f"the bundle of release {tag} has no SHA256SUMS")
+    listed: dict[str, str] = {}
+    for line in sums.decode('utf-8').splitlines():
+        if line.strip():
+            digest, _, path = line.partition('  ')
+            listed[path] = digest.strip()
+    for path, data_ in members.items():
+        if path == 'SHA256SUMS':
+            continue
+        if path not in listed:
+            raise DRLoadError(f"the bundle of release {tag}: {path} is not in SHA256SUMS")
+        if _sha256_hex(data_) != listed[path]:
+            raise DRLoadError(f"the bundle of release {tag}: {path} does not match SHA256SUMS")
+    missing = sorted(set(listed) - set(members))
+    if missing:
+        raise DRLoadError(f"the bundle of release {tag} lacks {', '.join(missing[:5])}")
+    try:
+        record = json.loads(members['release.json'])
+        json.loads(members['docs/data-model.json'])
+    except (KeyError, ValueError) as e:
+        raise DRLoadError(f"the bundle of release {tag} has no readable {e}") from e
+    if record.get('tag') != tag:
+        raise DRLoadError(f"the bundle fetched for release {tag} is the bundle of {record.get('tag')!r}")
+    return members
 
 
-def _aggregate_from_spectra(obj: dict, spectra: list[dict]) -> None:
-    if not spectra:
-        return
-    obj['n_spectra'] = len(spectra)
-    targets = _union([s.get('target_id') for s in spectra if s.get('target_id')])
-    obj['n_targets'] = len(targets)
-    obj['member_target_ids'] = sorted(targets)
-    obj['gratings'] = sorted(_union([s.get('grating') for s in spectra if s.get('grating')]))
-    obj['observations'] = sorted(_union([s.get('observation') for s in spectra if s.get('observation')]))
-    snr = [s['signal_to_noise'] for s in spectra if s.get('signal_to_noise') is not None]
-    exp = [s['exposure_time'] for s in spectra if s.get('exposure_time') is not None]
-    obj['max_snr'] = max(snr) if snr else obj.get('max_snr')
-    obj['max_exposure_time'] = max(exp) if exp else obj.get('max_exposure_time')
+def read_kept_bundle(root: Path, tag: str, sha256: Optional[str] = None) -> dict[str, bytes]:
+    """The members of the bundle kept under *root*, checked (against *sha256*,
+    ``sha256:<hex>``, when given, and against its own ``SHA256SUMS``)."""
+    path = bundle_path(root, tag)
+    if not path.exists():
+        raise DRLoadError(f"release {tag} has no bundle on this machine; run `campfire pull spec --dr {tag}`")
+    data = path.read_bytes()
+    if sha256 and 'sha256:' + _sha256_hex(data) != sha256:
+        raise DRLoadError(f"the kept bundle of release {tag} is not the one it was loaded from; "
+                          f"run `campfire pull spec --dr {tag}`")
+    return bundle_members(data, tag)
+
+
+def _bundle_location(session, tag: str) -> str:
+    """Where the bundle of *tag* is served (the bundle route's redirect)."""
+    resp = session.get(f"{site_url(session.base_url)}/api/dr/bundle?tag={tag}", timeout=60,
+                       allow_redirects=False)
+    if resp.status_code == 404:
+        raise DRLoadError(f"release {tag} has no bundle you may read (not published, or its bundle is not built)")
+    if resp.status_code not in (301, 302, 303, 307, 308) or not resp.headers.get('Location'):
+        resp.raise_for_status()
+        raise DRLoadError(f"the bundle route answered {resp.status_code} for release {tag}, not a redirect")
+    return resp.headers['Location']
+
+
+def _bundle_sha16(location: str, tag: str) -> str:
+    """The sha256 prefix the bundle's key names (``dr/<tag>/bundle/<sha16>/campfire-<tag>.tar.gz``)."""
+    from urllib.parse import unquote, urlparse
+    m = re.search(rf'/dr/{re.escape(tag)}/bundle/([0-9a-f]{{16}})/campfire-{re.escape(tag)}\.tar\.gz$',
+                  unquote(urlparse(location).path))
+    if not m:
+        raise DRLoadError(f"the bundle of release {tag} is served from an address that names no hash: {location}")
+    return m.group(1)
+
+
+def _default_fetch(url: str, dest: Path) -> None:
+    """Stream a presigned url to *dest* (a plain GET: the url carries its auth)."""
+    import requests
+    with requests.get(url, stream=True, timeout=300) as r:
+        r.raise_for_status()
+        with open(dest, 'wb') as f:
+            for chunk in r.iter_content(chunk_size=1 << 20):
+                f.write(chunk)
+
+
+# ---------------------------------------------------------------------------
+# the store
+# ---------------------------------------------------------------------------
+
+class ReleaseStoreOutdated(SchemaMismatchError):
+    """The release store was built by another client (another layout)."""
 
 
 def _key_scope(storage_key: str) -> dict:
     """What the layout reads off a key: the NIRCam filter (so ``pull --dr
-    --filters`` narrows mosaics as a live pull does; the manifest carries no
-    filter column), plus observation / field as a fallback. Empty for a key
-    the layout does not know."""
+    --filters`` narrows mosaics as a live pull does), observation and field.
+    Empty for a key the layout does not know."""
     try:
         from campfire_layout import parse_key
         pk = parse_key(storage_key)
@@ -291,105 +276,253 @@ def _key_scope(storage_key: str) -> dict:
             'field': getattr(sc, 'field', None)}
 
 
-def _instrument_of(product_type: Optional[str]) -> Optional[str]:
-    if not product_type:
-        return None
-    if product_type.startswith('nirspec') or product_type.startswith('spectrum'):
-        return 'nirspec'
-    from .modality import IMAGING
-    for inst in IMAGING.instruments:
-        if product_type.startswith(inst):
-            return inst
-    return None
+def storage_key_of(path: str) -> str:
+    """The storage key of a file of the release from its path in the release
+    (the file list writes a key under ``data/products/`` without that prefix)."""
+    key = 'data/products/' + path
+    try:
+        from campfire_layout import parse_key
+        parse_key(key)
+    except Exception:  # noqa: BLE001 - not a products key: the path is the key
+        return path
+    return key
 
 
-def _load_into_store(store, root: Path, entries: list[dict], counts: dict) -> None:
-    """Read every kept file and write the merged tables (one transaction per table)."""
-    by_stream: dict[str, list[dict]] = {s: [] for s in STREAMS}
-    for e in entries:
-        by_stream[e['stream']].append(e)
+def _compressed(key: str) -> bool:
+    try:
+        from campfire_layout import is_compressed_key
+        return bool(is_compressed_key(key))
+    except Exception:  # noqa: BLE001
+        return False
 
-    # spectra first: the objects' aggregates and the manifest's observation come from them
-    spectra: dict[str, dict] = {}
-    for e in by_stream['spectra']:
-        for r in read_rows(root / e['path']):
-            spectra[r['spectrum_id']] = r
-    spectra_rows = list(spectra.values())
-    counts['spectra'] = store.upsert_spectra(spectra_rows)
-    by_object_db_id: dict[int, list[dict]] = {}
-    for r in spectra_rows:
-        if r.get('object_db_id') is not None:
-            by_object_db_id.setdefault(r['object_db_id'], []).append(r)
-    obs_of_spectrum = {k: v.get('observation') for k, v in spectra.items()}
-    field_of_spectrum = {k: v.get('field') for k, v in spectra.items()}
 
-    objects: dict[int, dict] = {}
-    for e in by_stream['objects']:
-        for r in read_rows(root / e['path']):
-            objects[r['id']] = _merge_object(objects.get(r['id']), r)
-    for oid, obj in objects.items():
-        _aggregate_from_spectra(obj, by_object_db_id.get(oid, []))
-        if 'member_target_ids' not in obj:
-            obj['member_target_ids'] = []
-    counts['objects'] = store.upsert_objects(list(objects.values()))
-    name_of_object = {oid: o.get('object_id') for oid, o in objects.items()}
+class ReleaseStore(LocalStore):
+    """The store of one pulled release: a ``LocalStore`` (so the client's
+    queries run on it unchanged) whose tables are defined by the release's
+    data model, built from the kept bundle (:meth:`build`). Opening a store of
+    another layout raises :class:`ReleaseStoreOutdated` (``open_store``
+    rebuilds it)."""
 
-    fits: dict = {}
-    for e in by_stream['line_fits']:
-        for r in read_rows(root / e['path']):
-            r = dict(r)
-            r.setdefault('field', field_of_spectrum.get(r.get('spectrum_name')))
-            fits[r['spectrum_id']] = r
-    counts['line_fits'] = store.upsert_line_fits(list(fits.values()))
+    def __init__(self, db_path: Path, *, _tables: Optional[list] = None):
+        self._building = _tables
+        super().__init__(Path(db_path))
 
-    phot: dict = {}
-    for e in by_stream['photometry']:
-        for r in read_rows(root / e['path']):
-            r = dict(r)
-            # the export keys the row by objects.id; the store (as the live
-            # stream) by the object's name
-            oid = r.get('object_id')
-            r['object_id'] = name_of_object.get(oid, oid if isinstance(oid, str) else None)
-            r.pop('programs', None)
-            phot[r['id']] = r
-    counts['photometry'] = store.upsert_photometry(list(phot.values()))
+    def _init_schema(self) -> None:
+        has_meta = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='_meta'").fetchone() is not None
+        if self._building is not None:
+            if has_meta:
+                self._conn.close()
+                raise DRLoadError(f"{self.db_path} exists: a release store is built into a new file")
+            self._create(self._building)
+        else:
+            layout = self.get_meta(_LAYOUT_META) if has_meta else None
+            if layout != str(STORE_LAYOUT):
+                self._conn.close()
+                raise ReleaseStoreOutdated(self.db_path, f"release store layout {layout}",
+                                           f"release store layout {STORE_LAYOUT}")
+            self._cols = {t: [tuple(c) for c in cols]
+                          for t, cols in json.loads(self.get_meta(_COLUMNS_META) or '{}').items()}
+        self._types = {t: dict(cols) for t, cols in self._cols.items()}
 
-    store._conn.executescript(_RELEASE_MANIFEST_SQL)
-    store._conn.execute("DELETE FROM release_manifest")
-    manifest: dict[str, dict] = {}
-    for e in by_stream['manifest']:
-        for r in read_rows(root / e['path']):
-            manifest[r['storage_key']] = r
-    storage_rows = []
-    for key, m in manifest.items():
-        store._conn.execute(
+    def _create(self, tables: list) -> None:
+        """The tables of the store: the release's (with the mirror's own
+        columns on the six the queries read), the six it lacks as the mirror
+        has them, and the store's own."""
+        self._conn.executescript(_HAND_SCHEMA_SQL + _RELEASE_MANIFEST_SQL)
+        cols: dict[str, list] = {}
+        keys: dict[str, list] = {}
+        for t in tables:
+            if t['name'] in _OWN_TABLES:
+                raise DRLoadError(f"the release has a table named {t['name']}, which the store keeps for itself")
+            c = [(x['name'], x['type']) for x in t['columns']]
+            have = {n for n, _ in c}
+            c += [(n, ty) for n, ty in MIRROR_ONLY.get(t['name'], []) if n not in have]
+            cols[t['name']], keys[t['name']] = c, list(t.get('key') or [])
+        for name in MODEL_TABLES:
+            if name not in cols:
+                cols[name], keys[name] = table_columns(name), _model.key(name)
+        for name, c in cols.items():
+            decl = [f'"{n}" {_model.sqlite_type(ty)}' for n, ty in c]
+            if keys[name]:
+                decl.append('PRIMARY KEY (' + ', '.join(f'"{k}"' for k in keys[name]) + ')')
+            self._conn.execute(f'CREATE TABLE "{name}" (' + ', '.join(decl) + ')')
+            present = {n for n, _ in c}
+            for col in _INDEXES.get(name, []):
+                if col in present:
+                    self._conn.execute(f'CREATE INDEX "idx_{name}_{col}" ON "{name}"("{col}")')
+        self._cols = cols
+        self._conn.executemany("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)",
+                               [(_LAYOUT_META, str(STORE_LAYOUT)),
+                                (_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in cols.items()}))])
+        self._conn.commit()
+
+    def _write(self, table: str, records) -> int:
+        """``LocalStore._write`` with the column names quoted: a release's
+        tables are named by its data model, a wide table's columns by its bands."""
+        from .db.store import _FILL
+        cols = self._cols[table]
+        fill = _FILL.get(table, {})
+        sql = (f'INSERT OR REPLACE INTO "{table}" (' + ', '.join(f'"{n}"' for n, _ in cols) + ') '
+               f"VALUES ({','.join('?' * len(cols))})")
+        values = []
+        for rec in records:
+            row = []
+            for name, type_ in cols:
+                v = rec.get(name)
+                if v is None and name in fill:
+                    v = fill[name]
+                row.append(_model.sqlite_value(type_, v))
+            values.append(row)
+        self._conn.executemany(sql, values)
+        return len(values)
+
+    def _has(self, table: str, *columns: str) -> bool:
+        return table in self._types and all(c in self._types[table] for c in columns)
+
+    @classmethod
+    def build(cls, db_path: Path, members: dict[str, bytes], *, tag: str, bundle_sha256: str) -> tuple['ReleaseStore', dict]:
+        """A new store at *db_path* from a verified bundle's *members*:
+        ``(store, {table: rows})``."""
+        from .dr_index import IndexBuildError, index_tables
+        record = json.loads(members['release.json'])
+        try:
+            data_model, tables = index_tables(members)
+        except IndexBuildError as e:
+            raise DRLoadError(f"the bundle of release {tag}: {e}") from e
+        check_data_model(data_model, tag, record.get('install'))
+        store = cls(db_path, _tables=tables)
+        try:
+            counts = {}
+            for t in tables:
+                floats = [c['name'] for c in t['columns'] if c['type'] == 'float64']
+                rows = t['records']
+                for r in rows:
+                    for c in floats:      # the index loader spells a non-finite float as text
+                        if isinstance(r.get(c), str):
+                            r[c] = float(r[c])
+                counts[t['name']] = store._write(t['name'], rows)
+            store._derive(record)
+            store.set_meta('release_tag', tag)
+            store.set_meta('release_bundle', bundle_sha256)
+            store.set_meta('release_data_model', data_model)
+            store.set_meta('release_loaded_at', datetime.now(timezone.utc).isoformat())
+            store.commit()
+        except BaseException:
+            store.close()
+            raise
+        return store, counts
+
+    def _derive(self, record: dict) -> None:
+        """The mirror's own columns the queries read, from the release's
+        tables, then the file tables (``storage_objects``, ``release_manifest``)."""
+        x = self._conn.execute
+        if self._has('objects', 'member_target_names') and self._has('spectra', 'target_name', 'object_id'):
+            x("""UPDATE objects SET member_target_names = (
+                     SELECT json_group_array(target_name) FROM (
+                         SELECT DISTINCT s.target_name FROM spectra s
+                          WHERE s.object_id = objects.object_id AND s.target_name IS NOT NULL
+                          ORDER BY s.target_name))""")
+        if self._has('line_fits', 'field', 'current_object_name') and self._has('spectra', 'field', 'object_name'):
+            x("""UPDATE line_fits SET
+                     field = (SELECT s.field FROM spectra s WHERE s.spectrum_id = line_fits.spectrum_id),
+                     current_object_name = (SELECT s.object_name FROM spectra s
+                                             WHERE s.spectrum_id = line_fits.spectrum_id)""")
+        if self._has('catalog_matches', 'object_name', 'object_id') and self._has('objects', 'object_name'):
+            x("""UPDATE catalog_matches SET object_name =
+                     (SELECT o.object_name FROM objects o WHERE o.object_id = catalog_matches.object_id)""")
+        if (self._has('photometry', 'wav', 'wav_min', 'wav_max', 'band', 'match_id')
+                and self._has('photometry_bands', 'catalog_name', 'band', 'wav', 'wav_min', 'wav_max')
+                and self._has('catalog_matches', 'catalog_name')):
+            for c in ('wav', 'wav_min', 'wav_max'):
+                x(f"""UPDATE photometry SET {c} = (
+                          SELECT b.{c} FROM photometry_bands b JOIN catalog_matches m ON m.catalog_name = b.catalog_name
+                           WHERE m.match_id = photometry.match_id AND b.band = photometry.band)""")
+        if self._has('files', 'path'):
+            self._load_files(record)
+
+    def _load_files(self, record: dict) -> None:
+        """``storage_objects`` and ``release_manifest`` from the ``files`` table.
+        A file downloads as the bytes its ``sha256`` names (a stamped copy's
+        when stamped); a gzipped file (a mosaic) lands decompressed, so the
+        store carries the frozen hash of the decompressed file
+        (``decompressed_sha256``), which the download engine checks after
+        decompressing."""
+        base = str(((record.get('files') or {}).get('download_base')) or '').rstrip('/')
+        spectra = {}
+        if self._has('spectra', 'spectrum_name', 'observation', 'field', 'file_hash'):
+            spectra = {r['spectrum_name']: dict(r) for r in self._conn.execute(
+                "SELECT spectrum_name, observation, field, file_hash FROM spectra")}
+        storage, manifest = [], []
+        for f in self._conn.execute('SELECT * FROM files'):
+            f = dict(f)
+            key = storage_key_of(f['path'])
+            sha = f"sha256:{f['sha256']}" if f.get('sha256') else None
+            stamped = bool(f.get('stamped'))
+            s = spectra.get(f.get('spectrum_name')) or {}
+            ks = _key_scope(key)
+            url = f.get('url') or None
+            if _compressed(key):
+                # it lands decompressed: verified against the frozen hash of the decompressed file
+                sha = f"sha256:{f['decompressed_sha256']}" if f.get('decompressed_sha256') else None
+            storage.append({
+                'storage_key': key, 'content_hash': sha,
+                'size_bytes': f.get('size_bytes'), 'product_type': f.get('product_type'),
+                'instrument': f.get('instrument'), 'status': 'active',
+                'observation': s.get('observation') or ks.get('observation'),
+                'field': f.get('field') or s.get('field') or ks.get('field'),
+                'filter': ks.get('filter'), 'spectrum_name': f.get('spectrum_name'),
+            })
+            manifest.append((
+                key, f['path'], f.get('component'), f.get('program_slug'), f.get('field'), f.get('product_type'),
+                f.get('spectrum_name'),
+                (s.get('file_hash') if stamped else sha),
+                f.get('science_hash') or None, f.get('size_bytes'),
+                url[len(base) + 1:] if url and base and url.startswith(base + '/') else None,
+                'stamped' if stamped else ('copied' if url else None),
+                sha if stamped else None, url))
+        self.upsert_storage_objects(storage)
+        self._conn.executemany(
             """INSERT OR REPLACE INTO release_manifest
-               (storage_key, component, program_slug, field, product_type, spectrum_id, backend, bucket,
-                content_hash, science_hash, size_bytes, archive_key, byte_state, stamped_hash)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (key, m.get('component'), m.get('program_slug'), m.get('field'), m.get('product_type'),
-             m.get('spectrum_id'), m.get('backend'), m.get('bucket'), m.get('content_hash'),
-             m.get('science_hash'), m.get('size_bytes'), m.get('archive_key'), m.get('byte_state'),
-             m.get('stamped_hash')))
-        stamped = m.get('byte_state') == 'stamped' and m.get('stamped_hash')
-        ks = _key_scope(key)
-        storage_rows.append({
-            'storage_key': key, 'backend': m.get('backend'), 'bucket': m.get('bucket'),
-            'content_hash': m.get('stamped_hash') if stamped else m.get('content_hash'),
-            'size_bytes': m.get('size_bytes'), 'product_type': m.get('product_type'),
-            'instrument': _instrument_of(m.get('product_type')), 'status': 'active',
-            'observation': obs_of_spectrum.get(m.get('spectrum_id')) or ks.get('observation'),
-            'field': m.get('field') or field_of_spectrum.get(m.get('spectrum_id')) or ks.get('field'),
-            'filter': ks.get('filter'),
-            'spectrum_id': m.get('spectrum_id'),
-        })
-    counts['manifest'] = store.upsert_storage_objects(storage_rows)
-    store.commit()
+               (storage_key, path, component, program_slug, field, product_type, spectrum_name, content_hash,
+                science_hash, size_bytes, archive_key, byte_state, stamped_hash, url)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", manifest)
+
+    def file_urls(self, keys) -> dict[str, str]:
+        """``{storage_key: address}`` of the files among *keys* the release
+        serves (its public pool, readable signed out)."""
+        out: dict[str, str] = {}
+        keys = list(keys)
+        for chunk in self._chunks(keys):
+            for r in self._conn.execute(
+                    f"SELECT storage_key, url FROM release_manifest WHERE storage_key IN ({','.join('?' * len(chunk))}) "
+                    "AND url IS NOT NULL", chunk):
+                out[r[0]] = r[1]
+        return out
+
+    def held_programs(self) -> list[str]:
+        """The programs whose spectra the release holds."""
+        if not self._has('spectra', 'program_slug'):
+            return []
+        return [r[0] for r in self._conn.execute(
+            "SELECT DISTINCT program_slug FROM spectra WHERE program_slug IS NOT NULL ORDER BY program_slug")]
+
+
+class ReleaseFiles:
+    """What the download engine asks for urls (``presign_keys``), answered
+    from the release's own addresses: a published release's files are served
+    signed out, so its bytes need no presign and no account."""
+
+    def __init__(self, store: ReleaseStore):
+        self._store = store
+
+    def presign_keys(self, keys, dr: Optional[str] = None) -> dict[str, str]:
+        return self._store.file_urls(keys)
 
 
 def _carry_local_state(db_path: Path) -> list[dict]:
     """The ``storage_objects.local_*`` rows of an existing store (what is on
-    disk), read without the schema check so a store of an older client still
+    disk), read without any layout check so a store of another client still
     yields them."""
     import sqlite3
     if not db_path.exists():
@@ -406,108 +539,200 @@ def _carry_local_state(db_path: Path) -> list[dict]:
         return []
 
 
-def _file_set_signature(entries: list[dict]) -> str:
-    parts = sorted(f"{e['stream']}/{e['scope']}/{e.get('sha256')}" for e in entries)
-    return hashlib.sha256('\n'.join(parts).encode('utf-8')).hexdigest()
+def _rebuild(root: Path, tag: str, members: dict[str, bytes], bundle_sha256: str) -> dict:
+    """Build the store fresh beside the old one from *members* and swap it in,
+    carrying ``local_*``; a failed build leaves the previous store. Returns
+    the row counts."""
+    db_path = root / 'meta' / 'campfire.db'
+    local_state = _carry_local_state(db_path)
+    (root / 'meta').mkdir(parents=True, exist_ok=True)
+    tmpdir = Path(tempfile.mkdtemp(prefix='campfire-db-', dir=root / 'meta'))
+    try:
+        fresh, counts = ReleaseStore.build(tmpdir / 'campfire.db', members, tag=tag, bundle_sha256=bundle_sha256)
+        try:
+            for r in local_state:
+                fresh.mark_object_synced(r['storage_key'], r['local_path'], r.get('local_file_hash'),
+                                         r.get('local_file_size'), r.get('local_file_mtime'))
+            fresh._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            fresh.close()
+        for suffix in ('', '-wal', '-shm'):
+            (db_path.parent / (db_path.name + suffix)).unlink(missing_ok=True)
+        os.replace(tmpdir / 'campfire.db', db_path)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return counts
 
 
-def open_store(root: Path):
-    """The release's LocalStore (the caller checks the tree exists)."""
-    from .db.store import LocalStore
-    return LocalStore(root / 'meta' / 'campfire.db')
+def open_store(root: Path) -> ReleaseStore:
+    """The release store under *root*. One built by another client (another
+    layout) is rebuilt first from the kept bundle, with no network; a release
+    whose data model this client does not read is refused (``DRLoadError``)."""
+    root = Path(root)
+    tag = root.name
+    db_path = root / 'meta' / 'campfire.db'
+    rec = read_release_json(root) or {}
+    if rec.get('data_model'):
+        check_data_model(rec['data_model'], tag, rec.get('install'))
+    if db_path.exists():
+        try:
+            return ReleaseStore(db_path)
+        except ReleaseStoreOutdated:
+            pass
+    sha = (rec.get('bundle') or {}).get('sha256')
+    if not sha and not bundle_path(root, tag).exists():
+        raise DRLoadError(f"the store of release {tag} was built by an older client from files this client no "
+                          f"longer reads; run `campfire pull spec --dr {tag}` once to rebuild it")
+    members = read_kept_bundle(root, tag, sha)
+    _rebuild(root, tag, members, sha or 'sha256:' + _sha256_hex(bundle_path(root, tag).read_bytes()))
+    return ReleaseStore(db_path)
+
+
+# ---------------------------------------------------------------------------
+# loading
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ReleaseLoadReport:
+    tag: str
+    fetched: list = field(default_factory=list)   # what was downloaded ('bundle')
+    kept: list = field(default_factory=list)      # already on disk and verified
+    rebuilt: bool = False
+    counts: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {'tag': self.tag, 'fetched': self.fetched, 'kept': self.kept,
+                'rebuilt': self.rebuilt, 'counts': self.counts}
+
+
+#: What the local ``release.json`` keeps of the files route's answer.
+_RECORD_KEYS = ('tag', 'scope', 'field', 'version_label', 'state', 'format_version', 'components', 'counts',
+                'frozen_at', 'published_at', 'doi', 'concept_doi', 'doi_rehearsal', 'authors', 'notes',
+                'known_issues', 'complete', 'programs')
+#: What it takes from the bundle's own ``release.json`` (the files route's
+#: answer wins where both say something: authors stay editable after publication).
+_BUNDLE_KEYS = ('name', 'data_model', 'install', 'license', 'license_url', 'scope', 'field', 'frozen_at',
+                'published_at', 'doi', 'doi_rehearsal', 'authors')
 
 
 def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
                  fetch: Optional[Callable[[str, Path], None]] = None,
                  log: Optional[Callable[[str], None]] = None) -> ReleaseLoadReport:
-    """Fetch (or verify) the export files of *tag* this caller may read and
-    build the release store from them. Idempotent: a file already on disk
-    that verifies is kept, and the store is rebuilt only when the file set or
-    the client's schema changed. Returns what was done."""
+    """Fetch (or verify) the bundle of *tag* and build the release store from
+    it. *session* is signed out or the caller's (``SignedOutSession`` /
+    ``APISession``). Idempotent: a kept bundle that is still the served one is
+    not fetched again, and the store is rebuilt only when the bundle changed
+    or the store is of another layout. Returns what was done."""
     from .config import resolve_data_dir
-    from .db.store import SCHEMA_VERSION, LocalStore, SchemaMismatchError
     from .dr import fetch_files
 
     data_dir = Path(data_dir) if data_dir else resolve_data_dir()
     root = release_dir(data_dir, tag)
-    info = fetch_files(session, tag)
+    import requests
+    try:
+        info = fetch_files(session, tag)
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 401:
+            raise DRLoadError(f"release {tag}: this server answers its releases to signed-in accounts only "
+                              f"(campfire login)" if isinstance(session, SignedOutSession)
+                              else f"release {tag}: the server refused your login (campfire login)") from e
+        raise
+    except RuntimeError as e:
+        raise DRLoadError(str(e)) from e
     fmt = info.get('format_version')
     if fmt not in FORMAT_VERSIONS:
         raise DRLoadError(f"release {tag} is export format version {fmt!r}; this client reads "
                           f"{', '.join(str(v) for v in FORMAT_VERSIONS)} (update campfire)")
-    entries = [_file_entry(root, f) for f in _prefer_public(info.get('files') or [])]
-    if not entries:
-        raise DRLoadError(f"release {tag} has no export file you may read"
-                          + ('' if info.get('complete', True) else ' (its export is not complete yet)'))
+    recorded = info.get('bundle')
+    if 'bundle' in info and not recorded:
+        raise DRLoadError(f"release {tag} has no bundle yet (it is not built)")
+    if isinstance(recorded, dict) and recorded.get('url') and str(recorded.get('sha256') or '').startswith('sha256:'):
+        # the files route names the bundle with its full sha256
+        location, want = recorded['url'], str(recorded['sha256'])[len('sha256:'):]
+
+        def matches(data: bytes) -> bool:
+            return _sha256_hex(data) == want
+    else:
+        # a server from before: the bundle route's redirect, whose key names the first 16 hex digits
+        location = _bundle_location(session, tag)
+        want = _bundle_sha16(location, tag)
+
+        def matches(data: bytes) -> bool:
+            return _sha256_hex(data).startswith(want)
 
     report = ReleaseLoadReport(tag=tag)
-    root.mkdir(parents=True, exist_ok=True)
-    (root / 'products').mkdir(exist_ok=True)
-    _fetch_files(root, entries, fetch or _default_fetch, report, log)
+    kept = bundle_path(root, tag)
+    data = kept.read_bytes() if kept.exists() else None
+    if data is not None and matches(data):
+        report.kept.append('bundle')
+        tmp = None
+    else:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        tmp = kept.with_name(kept.name + '.part')
+        try:
+            (fetch or _default_fetch)(location, tmp)
+            data = tmp.read_bytes()
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        if not matches(data):
+            raise DRLoadError(f"the bundle of release {tag} does not match the hash the server gives for it")
+        members = bundle_members(data, tag)
+        record = json.loads(members['release.json'])
+        data_model = check_data_model(record.get('data_model'), tag, record.get('install'))
+    except BaseException:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+        raise
+    if tmp is not None:
+        os.replace(tmp, kept)
+        report.fetched.append('bundle')
+        if log:
+            log(f"  fetched the bundle ({len(data)} bytes)")
+    bundle_sha256 = 'sha256:' + _sha256_hex(data)
+    (root / 'products').mkdir(parents=True, exist_ok=True)
 
-    signature = _file_set_signature(entries)
     db_path = root / 'meta' / 'campfire.db'
     store = None
     if db_path.exists():
         try:
-            store = LocalStore(db_path)
-        except SchemaMismatchError:
+            store = ReleaseStore(db_path)
+        except ReleaseStoreOutdated:
             store = None
         else:
-            if (store.get_meta('release_files') != signature or store.get_meta('release_tag') != tag
-                    or store.get_meta('release_loader') != str(LOADER_VERSION)):
+            if store.get_meta('release_bundle') != bundle_sha256 or store.get_meta('release_tag') != tag:
                 store.close()
                 store = None
     if store is None:
-        local_state = _carry_local_state(db_path)
-        # the store is derived from the kept files: build it fresh beside the
-        # old one and swap, so a failed load leaves the previous store usable
-        (root / 'meta').mkdir(exist_ok=True)
-        tmpdir = Path(tempfile.mkdtemp(prefix='campfire-db-', dir=root / 'meta'))
-        try:
-            fresh = LocalStore(tmpdir / 'campfire.db')
-            counts: dict = {}
-            _load_into_store(fresh, root, entries, counts)
-            for r in local_state:
-                fresh.mark_object_synced(r['storage_key'], r['local_path'], r.get('local_file_hash'),
-                                         r.get('local_file_size'), r.get('local_file_mtime'))
-            fresh.set_meta('release_tag', tag)
-            fresh.set_meta('release_files', signature)
-            fresh.set_meta('release_loader', str(LOADER_VERSION))
-            fresh.set_meta('release_loaded_at', datetime.now(timezone.utc).isoformat())
-            fresh.close()
-            for suffix in ('', '-wal', '-shm'):
-                (db_path.parent / (db_path.name + suffix)).unlink(missing_ok=True)
-            os.replace(tmpdir / 'campfire.db', db_path)
-        finally:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+        report.counts = _rebuild(root, tag, members, bundle_sha256)
         report.rebuilt = True
-        report.counts = counts
     else:
         store.close()
         report.counts = dict((read_release_json(root) or {}).get('counts_loaded') or {})
 
-    meta = {k: info.get(k) for k in ('tag', 'scope', 'field', 'version_label', 'state', 'format_version',
-                                     'components', 'counts', 'frozen_at', 'published_at', 'doi', 'notes',
-                                     'known_issues', 'complete', 'programs')}
+    meta = {k: record.get(k) for k in _BUNDLE_KEYS}
+    meta.update({k: info.get(k) for k in _RECORD_KEYS if info.get(k) is not None or k not in meta})
+    meta['tag'] = tag
+    meta['data_model'] = data_model
+    meta['bundle'] = {'sha256': bundle_sha256, 'size_bytes': len(data), 'path': str(kept.relative_to(root))}
     meta['loaded_at'] = datetime.now(timezone.utc).isoformat()
-    meta['schema_version'] = SCHEMA_VERSION
+    meta['store_layout'] = STORE_LAYOUT
     meta['counts_loaded'] = report.counts
-    meta['files'] = [{k: e[k] for k in ('stream', 'scope', 'sha256', 'size', 'rows', 'path')} for e in entries]
-    tmp = root / 'release.json.part'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(meta, f, indent=2, sort_keys=True)
-    os.replace(tmp, root / 'release.json')
+    s = ReleaseStore(db_path)
     try:
-        # the citation sentence at the top of the tree (design §4.6); a
-        # courtesy, never a reason to fail a load
-        from .cite import versions_from_store, write_readme
-        s = open_store(root)
+        meta['held_programs'] = s.held_programs()
+        tmp = root / 'release.json.part'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(meta, f, indent=2, sort_keys=True)
+        os.replace(tmp, root / 'release.json')
         try:
+            # the citation sentence at the top of the tree; a courtesy, never a reason to fail a load
+            from .cite import versions_from_store, write_readme
             write_readme(root, meta, versions_of=lambda progs: versions_from_store(s, progs))
-        finally:
-            s.close()
-    except Exception as e:  # noqa: BLE001
-        if log:
-            log(f"  (README not written: {e})")
+        except Exception as e:  # noqa: BLE001
+            if log:
+                log(f"  (README not written: {e})")
+    finally:
+        s.close()
     return report

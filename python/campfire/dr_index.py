@@ -5,7 +5,10 @@ its own, ``rel_<tag>``: its tables as plain rows, with the columns of its day.
 This module fills that schema from the release bundle (``dr_bundle.py``) and
 from nothing else: the tables are the bundle's ``tables/*.ecsv``, the columns
 are the ones each file's header declares, and the keys and list columns come
-from the bundle's ``docs/data-model.json``. Nothing is read from live or
+from the bundle's ``docs/data-model.json``, which also fills the schema's own
+``model_tables`` and ``model_columns`` (the columns of ``catalog.model_tables``
+and ``catalog.model_columns``: the data model of the release's day, readable
+beside its tables). Nothing is read from live or
 frozen rows, so the schema can be dropped and rebuilt from the files at any
 time (``campfire dr index TAG --rebuild``), and a release loads the same
 whatever today's data model looks like.
@@ -15,9 +18,15 @@ The database side is three functions (``supabase/schemas/functions.sql``):
 inserts a batch of rows, ``dr_index_seal`` checks the counts, adds keys and
 indexes, makes the tables read-only and grants them to the reading roles.
 
+Types are the data model's as the bundle states them (``int64``, ``float64``,
+``bool``, ``string``, ``timestamp``, ``list`` / ``list<string>``,
+``list<int64>``, ``list<float64>``); a column the declaration does not list
+(a band's column of a wide table) takes its ECSV datatype.
+
 Values: a missing value is an empty field in the ECSV and NULL in the table;
-a list column is the comma-separated string of the ECSV, split into a text
-array; a non-finite float (``nan``, ``inf``) stays one.
+a list column is the comma-separated string of the ECSV, split into an array
+of its element type; a timestamp is its ISO 8601 text; a non-finite float
+(``nan``, ``inf``) stays one.
 
 An imaging release has no schema: it is a few hundred rows and its pages read
 the release's files.
@@ -32,7 +41,10 @@ import tarfile
 
 KIND = 'release'
 BATCH_ROWS = 2000
-_TYPES = {'int64', 'float64', 'bool', 'string'}
+#: The column types a release's files may declare. Fixed here, not read from
+#: today's model: an old release loads with the types of its day.
+_SCALARS = {'int64', 'float64', 'bool', 'string', 'timestamp'}
+_LISTS = {'list': 'string', 'list<string>': 'string', 'list<int64>': 'int64', 'list<float64>': 'float64'}
 
 
 class IndexBuildError(ValueError):
@@ -78,6 +90,12 @@ def _value(cell: str, kind: str):
     """One ECSV cell as the JSON value ``dr_index_load`` takes."""
     if cell == '':
         return None
+    if kind in _LISTS:
+        return [_scalar(x, _LISTS[kind]) for x in cell.split(',')]
+    return _scalar(cell, kind)
+
+
+def _scalar(cell: str, kind: str):
     if kind == 'int64':
         return int(cell)
     if kind == 'float64':
@@ -89,8 +107,6 @@ def _value(cell: str, kind: str):
         if cell not in ('True', 'False'):
             raise IndexBuildError(f"not a boolean: {cell!r}")
         return cell == 'True'
-    if kind == 'list':
-        return cell.split(',')
     return cell
 
 
@@ -109,7 +125,9 @@ def index_tables(members: dict[str, bytes]) -> tuple[str, list[dict]]:
     takes them, each table also carrying its ``records`` (rows as JSON
     objects). Tables come in the data model's order; a table the model lists
     whose file the bundle lacks is left out, a file the model does not list
-    is refused."""
+    is refused. Each table also carries what the schema's ``model_tables`` and
+    ``model_columns`` say of it (``data_models``, ``surfaces``,
+    ``model_columns``), from the same document."""
     try:
         model = json.loads(members['docs/data-model.json'])
         record = json.loads(members['release.json'])
@@ -126,12 +144,12 @@ def index_tables(members: dict[str, bytes]) -> tuple[str, list[dict]]:
             continue
         raw = members[files[name]]
         columns, rows = parse_ecsv(raw.decode('utf-8'))
-        lists = {c['name'] for c in decl.get('columns', []) if c.get('type') == 'list'}
+        declared = {c['name']: c.get('type') for c in decl.get('columns', [])}
         cols = []
         for c in columns:
-            kind = 'list' if c['name'] in lists else c.get('datatype')
-            if kind != 'list' and kind not in _TYPES:
-                raise IndexBuildError(f"{name}.{c['name']}: unknown datatype {kind!r}")
+            kind = declared.get(c['name']) or c.get('datatype')
+            if kind not in _SCALARS and kind not in _LISTS:
+                raise IndexBuildError(f"{name}.{c['name']}: unknown type {kind!r}")
             cols.append({'name': c['name'], 'type': kind, 'unit': c.get('unit'), 'description': c.get('description')})
         names, kinds = [c['name'] for c in cols], [c['type'] for c in cols]
         try:
@@ -140,10 +158,26 @@ def index_tables(members: dict[str, bytes]) -> tuple[str, list[dict]]:
             raise IndexBuildError(f"{name}: {e}") from e
         tables.append({'name': name, 'description': decl.get('description'), 'key': decl.get('key') or [],
                        'rows': len(records), 'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest(),
-                       'columns': cols, 'records': records})
+                       'columns': cols, **_model_rows(decl, data_model), 'records': records})
     if not tables:
         raise IndexBuildError("the bundle has no tables")
     return data_model, tables
+
+
+def _model_rows(decl: dict, data_model: str) -> dict:
+    """What ``model_tables`` and ``model_columns`` of the schema say of a table:
+    ``{data_models, surfaces, model_columns}``, from its declaration in the
+    bundle's data-model document. A wide table's per-band columns are one
+    template row each (``<band>_<field>``), as in ``catalog.model_columns``.
+    A document of an older release that lacks a field gives the release's
+    data model and the release surface."""
+    surfaces = list(decl.get('surfaces') or ['release'])
+    cols = [*(decl.get('columns') or []),
+            *({**f, 'name': f"<band>_{f['name']}"} for f in (decl.get('wide') or {}).get('fields') or [])]
+    return {'data_models': list(decl.get('data_models') or [data_model]), 'surfaces': surfaces,
+            'model_columns': [{'name': c['name'], 'type': c.get('type'), 'unit': c.get('unit'),
+                               'description': c.get('description'), 'surfaces': list(c.get('surfaces') or surfaces),
+                               'value_labels': c.get('values'), 'bit_labels': c.get('bits')} for c in cols]}
 
 
 def fetch_bundle(client, s3, bucket: str, tag: str) -> tuple[dict, bytes]:

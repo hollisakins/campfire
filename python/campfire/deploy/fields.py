@@ -106,7 +106,7 @@ def field_config_row(field: str, section: dict) -> dict:
                    for m in [_PID_RE.search(g)] if m})
     tiles, epochs = declared_tiles_and_epochs(section)
     return {
-        "name": field,
+        "field": field,
         "display_name": section.get("display_name"),  # None -> RPC derives upper()
         "filters": _as_list(section.get("filters")),
         "tiles": sorted(tiles),
@@ -158,7 +158,7 @@ def read_layout_coverage(products_dir, field: str) -> dict | None:
 
 
 def upsert_field(client, row: dict) -> None:
-    """Upsert one `fields` row (on conflict = name). Only the keys present in
+    """Upsert one `fields` row (on conflict = field). Only the keys present in
     ``row`` are written, so a config-only sync leaves the deploy-owned columns
     (coverage_area_*, latest_deployment_id) untouched on existing rows.
 
@@ -179,13 +179,13 @@ def upsert_field(client, row: dict) -> None:
         else:
             row["config_hash"] = config_hash(row["config"])
             row["config_updated_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat()
-    client.table("fields").upsert(row, on_conflict="name").execute()
+    client.table("fields").upsert(row, on_conflict="field").execute()
     if "config_hash" in row:
         # The hash just written IS the operator's new sync base — without it,
         # their own deploy reads as "someone else pushed" on the next
         # `config push` (see config_sync.record_synced).
         from .config_sync import record_synced
-        record_synced("fields", {row["name"]: row["config_hash"]})
+        record_synced("fields", {row["field"]: row["config_hash"]})
 
 
 def instrument_coverage_payload(coverage: dict | None,

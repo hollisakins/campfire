@@ -37,7 +37,7 @@ from typing import Callable, Optional
 
 from .transient import retry_transient
 
-EXPORT_STREAMS = ('objects', 'spectra', 'line_fits', 'photometry', 'manifest')
+EXPORT_STREAMS = ('objects', 'spectra', 'line_fits', 'catalog_matches', 'manifest')
 PAGE = 2000
 
 

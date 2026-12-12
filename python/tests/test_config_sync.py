@@ -42,7 +42,7 @@ def test_find_unjsonable_reports_paths():
 def test_program_config_row_normalizes_and_is_lossless():
     section = {"program_name": "CAPERS", "pi_name": "", "cycle": 3}
     row = cs.program_config_row("capers", section)
-    assert row["slug"] == "capers"
+    assert row["program_slug"] == "capers"
     assert row["program_name"] == "CAPERS"
     assert row["pi_name"] is None            # '' never propagates (pre-#303 wart)
     assert row["description"] is None
@@ -122,7 +122,7 @@ def test_push_kind_skips_in_sync_sections(tmp_path, monkeypatch):
     sections = cs.load_sections("programs")
     same_hash = cs.config_hash(sections["capers"])
     client = FakePostgrest(tables={"programs": [
-        {"slug": "capers", "config_hash": same_hash}]})
+        {"program_slug": "capers", "config_hash": same_hash}]})
     n, pushed = cs.push_kind(client, "programs", sections, ["capers"])
     assert n == 0                       # nothing written…
     assert pushed == {"capers": same_hash}   # …but the base is still recorded
@@ -133,7 +133,7 @@ def test_push_kind_divergence_guard_refuses_then_force_wins(tmp_path, monkeypatc
     _write_toml(tmp_path, monkeypatch, "programs", _PROGRAMS_TOML)
     sections = cs.load_sections("programs")
     client = FakePostgrest(tables={"programs": [
-        {"slug": "capers", "config_hash": "sha256:someone-elses-push"}]})
+        {"program_slug": "capers", "config_hash": "sha256:someone-elses-push"}]})
     base = {"capers": "sha256:what-i-synced-last"}   # cloud moved since
     n, pushed = cs.push_kind(client, "programs", sections, ["capers"], base=base)
     assert n == 0 and pushed == {} and client.upserts == []
@@ -146,7 +146,7 @@ def test_push_kind_skips_retired_rows(tmp_path, monkeypatch):
     _write_toml(tmp_path, monkeypatch, "programs", _PROGRAMS_TOML)
     sections = cs.load_sections("programs")
     client = FakePostgrest(tables={"programs": [
-        {"slug": "capers", "retired_at": "2026-08-01T00:00:00Z"}]})
+        {"program_slug": "capers", "retired_at": "2026-08-01T00:00:00Z"}]})
     n, _ = cs.push_kind(client, "programs", sections, ["capers"])
     assert n == 0 and client.upserts == []
 
@@ -234,7 +234,7 @@ def test_upsert_programs_survives_bare_toml_date(capsys):
     }}
     upsert_programs(client, ["capers"], programs_config)
     (table, on_conflict, row), = client.upserts
-    assert table == "programs" and on_conflict == "slug"
+    assert table == "programs" and on_conflict == "program_slug"
     assert row["program_name"] == "CAPERS"
     assert "config" not in row and "config_hash" not in row
     assert "bare TOML" in capsys.readouterr().out
@@ -277,7 +277,7 @@ def test_upsert_observation_records_sync_base(tmp_path, monkeypatch):
         gratings = ["prism"]
     """)
     client2 = FakePostgrest(tables={"observations": [
-        {"name": "capers-egs-p1", "config_hash": cs.config_hash(section)}]})
+        {"observation": "capers-egs-p1", "config_hash": cs.config_hash(section)}]})
     n, pushed = cs.push_kind(client2, "observations",
                              cs.load_sections("observations"),
                              base=cs.load_state()["base"]["observations"])
@@ -302,7 +302,7 @@ def test_upsert_field_records_sync_base(tmp_path, monkeypatch):
     monkeypatch.setenv("CAMPFIRE_ROOT", str(tmp_path))
     section = {"filters": ["f444w"], "files": ["jw01727*"]}
     client = FakePostgrest()
-    upsert_field(client, {"name": "cosmos", "config": section})
+    upsert_field(client, {"field": "cosmos", "config": section})
     assert (cs.load_state()["base"]["fields"]["cosmos"]
             == cs.config_hash(section))
 
@@ -324,7 +324,7 @@ def test_program_typed_row_writes_visibility_only_when_stated():
 def test_upsert_programs_omitted_visibility_leaves_cloud_alone():
     from campfire.deploy.supabase import upsert_programs
 
-    client = FakePostgrest(tables={"programs": [{"slug": "capers", "is_public": True}]})
+    client = FakePostgrest(tables={"programs": [{"program_slug": "capers", "is_public": True}]})
     upsert_programs(client, ["capers"], {"capers": {"slug": "capers", "program_name": "CAPERS"}})
     (row,) = client.upserted_rows("programs")
     assert "is_public" not in row
@@ -334,7 +334,7 @@ def test_upsert_programs_refuses_public_to_private_flip(monkeypatch):
     from campfire.deploy.supabase import ProgramVisibilityError, upsert_programs
 
     monkeypatch.delenv("CAMPFIRE_ALLOW_PROGRAM_PRIVATE_FLIP", raising=False)
-    client = FakePostgrest(tables={"programs": [{"slug": "capers", "is_public": True}]})
+    client = FakePostgrest(tables={"programs": [{"program_slug": "capers", "is_public": True}]})
     cfg = {"capers": {"slug": "capers", "program_name": "CAPERS", "is_public": False}}
     with pytest.raises(ProgramVisibilityError, match="Refusing to make program 'capers' private"):
         upsert_programs(client, ["capers"], cfg)
@@ -345,14 +345,14 @@ def test_upsert_programs_private_flip_allowed_when_forced(monkeypatch, capsys):
     from campfire.deploy.supabase import upsert_programs
 
     cfg = {"capers": {"slug": "capers", "program_name": "CAPERS", "is_public": False}}
-    client = FakePostgrest(tables={"programs": [{"slug": "capers", "is_public": True}]})
+    client = FakePostgrest(tables={"programs": [{"program_slug": "capers", "is_public": True}]})
     upsert_programs(client, ["capers"], cfg, force_visibility=True)
     (row,) = client.upserted_rows("programs")
     assert row["is_public"] is False
     assert any(r.name == "log_deploy_event" for r in client.rpcs)
     assert "PRIVATE" in capsys.readouterr().out
 
-    client = FakePostgrest(tables={"programs": [{"slug": "capers", "is_public": True}]})
+    client = FakePostgrest(tables={"programs": [{"program_slug": "capers", "is_public": True}]})
     monkeypatch.setenv("CAMPFIRE_ALLOW_PROGRAM_PRIVATE_FLIP", "1")
     upsert_programs(client, ["capers"], cfg)
     assert client.upserted_rows("programs")[0]["is_public"] is False
@@ -369,7 +369,7 @@ def test_upsert_programs_private_stays_private_and_new_rows_pass(monkeypatch):
     assert client.upserted_rows("programs")[0]["is_public"] is False
     # Existing private row: the key is left out of the write, so a publish
     # landing between the check and the upsert can never be undone by it.
-    client = FakePostgrest(tables={"programs": [{"slug": "capers", "is_public": False}]})
+    client = FakePostgrest(tables={"programs": [{"program_slug": "capers", "is_public": False}]})
     upsert_programs(client, ["capers"], cfg)
     assert "is_public" not in client.upserted_rows("programs")[0]
     assert not any(r.name == "log_deploy_event" for r in client.rpcs)

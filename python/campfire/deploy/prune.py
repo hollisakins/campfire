@@ -48,7 +48,7 @@ MIN_PRUNE_ALLOWED = 5
 PAGE = 1000
 BATCH = 200
 
-#: Registry products named per spectrum: ``<spectrum_id><suffix>``.
+#: Registry products named per spectrum: ``<spectrum_name><suffix>``.
 SPECTRUM_PRODUCTS = ('nirspec_spec', 'spectrum_json', 'spectrum_1d_json', 'zfit',
                      'nirspec_lines', 'nirspec_lines_json')
 #: Registry products named per (exposure, source): ``<root>_<nod>_<nrsN>_<source>.fits``.
@@ -58,11 +58,11 @@ _EXPOSURE_STEM = re.compile(r'^jw\d+_\d+_\d+_nrs[12]_(\d+)$')
 
 @dataclass
 class PrunePlan:
-    targets: list[dict] = field(default_factory=list)   # targets rows: id, target_id
-    spectra: list[dict] = field(default_factory=list)   # spectra rows: id, target_id, grating, filter
+    targets: list[dict] = field(default_factory=list)   # targets rows: target_id, target_name
+    spectra: list[dict] = field(default_factory=list)   # spectra rows: spectrum_id, target_name, grating, filter
     files: list[dict] = field(default_factory=list)     # registry rows: storage_key, backend, bucket
     grid_ids: list[int] = field(default_factory=list)   # spectrum_exposures rows
-    kept: list[str] = field(default_factory=list)       # target/spectrum ids kept for user state
+    kept: list[str] = field(default_factory=list)       # target/spectrum names kept for user state
     refused: str = ''                                   # why nothing is pruned, if refused
 
     @property
@@ -70,9 +70,9 @@ class PrunePlan:
         return not (self.targets or self.spectra or self.files or self.grid_ids)
 
 
-def _source_of(target_id: str, obs_name: str) -> str | None:
+def _source_of(target_name: str, obs_name: str) -> str | None:
     prefix = f'{obs_name}_'
-    return target_id[len(prefix):] if target_id.startswith(prefix) else None
+    return target_name[len(prefix):] if target_name.startswith(prefix) else None
 
 
 def _paged(query_fn) -> list[dict]:
@@ -96,8 +96,8 @@ def _in_batches(sb, table: str, columns: str, col: str, values, **eq) -> list[di
     return out
 
 
-def spectrum_id_of(fits_path: str) -> str:
-    """``spectra.spectrum_id`` (a GENERATED column) for a record's ``fits_path``."""
+def spectrum_name_of(fits_path: str) -> str:
+    """``spectra.spectrum_name`` (a GENERATED column) for a record's ``fits_path``."""
     name = str(fits_path).rsplit('/', 1)[-1]
     return re.sub(r'_spec\.fits$', '', name, flags=re.IGNORECASE)
 
@@ -107,38 +107,39 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     from campfire.deploy.summary import spectrum_key
 
     plan = PrunePlan()
-    new_targets = {str(t['object_id']) for t in targets}
+    new_targets = {str(t['target_name']) for t in targets}
     new_keys = {spectrum_key(s) for s in spectra}
-    new_spectrum_ids = {spectrum_id_of(s['fits_path']) for s in spectra if s.get('fits_path')}
+    new_spectrum_names = {spectrum_name_of(s['fits_path']) for s in spectra if s.get('fits_path')}
 
-    live = _paged(lambda lo, hi: sb.table('targets').select('id, target_id')
-                  .eq('observation', obs_name).order('id').range(lo, hi))
+    live = _paged(lambda lo, hi: sb.table('targets').select('target_id, target_name')
+                  .eq('observation', obs_name).order('target_id').range(lo, hi))
     if not live:
         return plan
-    by_tid = {r['target_id']: r for r in live}
-    stale_t = {tid for tid in by_tid if tid not in new_targets}
+    by_name = {r['target_name']: r for r in live}
+    stale_t = {name for name in by_name if name not in new_targets}
 
-    rows = _in_batches(sb, 'spectra', 'id, target_id, grating, filter, spectrum_id, dq_flags',
-                       'target_id', by_tid)
-    stale_s = [r for r in rows if r['target_id'] in stale_t or spectrum_key(r) not in new_keys]
+    rows = _in_batches(sb, 'spectra', 'spectrum_id, target_name, grating, filter, spectrum_name, dq_flags',
+                       'target_name', by_name)
+    stale_s = [r for r in rows if r['target_name'] in stale_t or spectrum_key(r) not in new_keys]
 
-    # user state: what makes a row someone's work rather than a pipeline product
-    t_ids = [by_tid[t]['id'] for t in stale_t]
-    s_ids = [r['id'] for r in stale_s]
+    # user state: what makes a row someone's work rather than a pipeline product.
+    # comments / flag_audit_log hold the integer keys (target_id, spectrum_id).
+    t_ids = [by_name[t]['target_id'] for t in stale_t]
+    s_ids = [r['spectrum_id'] for r in stale_s]
     commented = {r['target_id'] for r in _in_batches(sb, 'comments', 'target_id', 'target_id', t_ids,
                                                      is_deleted=False)}
     t_flagged = {r['target_id'] for r in _in_batches(sb, 'flag_audit_log', 'target_id', 'target_id', t_ids)}
     s_flagged = {r['spectrum_id'] for r in _in_batches(sb, 'flag_audit_log', 'spectrum_id', 'spectrum_id', s_ids)}
-    keep_t = {t for t in stale_t if by_tid[t]['id'] in commented | t_flagged}
-    keep_s = {r['id'] for r in stale_s if (r.get('dq_flags') or 0) or r['id'] in s_flagged}
+    keep_t = {t for t in stale_t if by_name[t]['target_id'] in commented | t_flagged}
+    keep_s = {r['spectrum_id'] for r in stale_s if (r.get('dq_flags') or 0) or r['spectrum_id'] in s_flagged}
     # a kept spectrum keeps its target; a kept target keeps all its spectra
-    keep_t |= {r['target_id'] for r in stale_s if r['id'] in keep_s and r['target_id'] in stale_t}
-    keep_s |= {r['id'] for r in stale_s if r['target_id'] in keep_t}
-    plan.kept = sorted(keep_t) + sorted(r['spectrum_id'] for r in stale_s
-                                        if r['id'] in keep_s and r['target_id'] not in keep_t)
+    keep_t |= {r['target_name'] for r in stale_s if r['spectrum_id'] in keep_s and r['target_name'] in stale_t}
+    keep_s |= {r['spectrum_id'] for r in stale_s if r['target_name'] in keep_t}
+    plan.kept = sorted(keep_t) + sorted(r['spectrum_name'] for r in stale_s
+                                        if r['spectrum_id'] in keep_s and r['target_name'] not in keep_t)
 
-    plan.targets = [by_tid[t] for t in sorted(stale_t - keep_t)]
-    plan.spectra = [r for r in stale_s if r['id'] not in keep_s]
+    plan.targets = [by_name[t] for t in sorted(stale_t - keep_t)]
+    plan.spectra = [r for r in stale_s if r['spectrum_id'] not in keep_s]
 
     limit = max(MIN_PRUNE_ALLOWED, int(MAX_PRUNE_FRACTION * len(live)))
     if len(plan.targets) > limit:
@@ -151,9 +152,10 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
     # Files and grid rows: whatever is registered outside the summary, minus what is kept.
     keep_sources = {_source_of(t, obs_name) for t in keep_t} | {
         _source_of(t, obs_name) for t in new_targets}
-    pruned_ids = {r['id'] for r in plan.spectra}
-    keep_spec_ids = new_spectrum_ids | {r['spectrum_id'] for r in rows if r['id'] not in pruned_ids}
-    prune_sources = {_source_of(t['target_id'], obs_name) for t in plan.targets} - {None}
+    pruned_ids = {r['spectrum_id'] for r in plan.spectra}
+    keep_spec_names = new_spectrum_names | {r['spectrum_name'] for r in rows
+                                            if r['spectrum_id'] not in pruned_ids}
+    prune_sources = {_source_of(t['target_name'], obs_name) for t in plan.targets} - {None}
     types = SPECTRUM_PRODUCTS + EXPOSURE_PRODUCTS
     registered = _paged(lambda lo, hi: sb.table('storage_objects')
                         .select('id, storage_key, backend, bucket, product_type, content_hash')
@@ -169,7 +171,7 @@ def plan_prune(sb, obs_name: str, targets: list[dict], spectra: list[dict]) -> P
             m = _EXPOSURE_STEM.match(stem)
             if m and m.group(1) not in keep_sources:
                 plan.files.append(r)
-        elif stem.startswith(f'{obs_name}_') and stem not in keep_spec_ids:
+        elif stem.startswith(f'{obs_name}_') and stem not in keep_spec_names:
             plan.files.append(r)
 
     if prune_sources:
@@ -208,20 +210,20 @@ def apply_prune(sb, config: dict, obs_name: str, plan: PrunePlan, *, delete_file
     counts = {'targets': 0, 'spectra': 0, 'files': 0, 'grid': 0, 'files_held': 0}
     if plan.refused or plan.empty:
         return counts
-    ids = [r['id'] for r in plan.spectra]
+    ids = [r['spectrum_id'] for r in plan.spectra]
     for i in range(0, len(ids), BATCH):
         check('prune spectra')
-        sb.table('spectra').delete().in_('id', ids[i:i + BATCH]).execute()
+        sb.table('spectra').delete().in_('spectrum_id', ids[i:i + BATCH]).execute()
     counts['spectra'] = len(ids)
     for i in range(0, len(plan.grid_ids), BATCH):
         check('prune grid rows')
         sb.table('spectrum_exposures').delete().in_('id', plan.grid_ids[i:i + BATCH]).execute()
     counts['grid'] = len(plan.grid_ids)
-    tids = [r['target_id'] for r in plan.targets]
-    for i in range(0, len(tids), BATCH):
+    target_ids = [r['target_id'] for r in plan.targets]
+    for i in range(0, len(target_ids), BATCH):
         check('prune targets')
-        sb.table('targets').delete().in_('target_id', tids[i:i + BATCH]).execute()
-    counts['targets'] = len(tids)
+        sb.table('targets').delete().in_('target_id', target_ids[i:i + BATCH]).execute()
+    counts['targets'] = len(target_ids)
     if plan.files and delete_files:
         free, counts['files_held'] = releasable_files(sb, plan.files)
         if free:

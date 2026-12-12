@@ -2,77 +2,70 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"match_id","datatype":"int64","description":"Match number: the key of this table."}
+# - {"name":"match_id","datatype":"int64","description":"Match number (catalog_matches.match_id)."}
 # - {"name":"object_id","datatype":"int64","description":"Numeric identifier of the matched object (objects.object_id)."}
-# - {"name":"programs","datatype":"string","description":"CAMPFIRE programs with a spectrum of the object in the release."}
-# - {"name":"field","datatype":"string","description":"Field of the catalog."}
-# - {"name":"catalog_name","datatype":"string","description":"Name and version of the photometric catalog."}
-# - {"name":"catalog_id","datatype":"string","description":"Source identifier in that catalog."}
-# - {"name":"ra","unit":"deg","datatype":"float64","description":"Right ascension of the catalog source (ICRS)."}
-# - {"name":"dec","unit":"deg","datatype":"float64","description":"Declination of the catalog source (ICRS)."}
-# - {"name":"match_distance_arcsec","unit":"arcsec","datatype":"float64","description":"Separation between the object and the catalog source."}
-# - {"name":"photo_z","datatype":"float64","description":"Photometric redshift from the catalog."}
-# - {"name":"photo_z_err_lo","datatype":"float64","description":"Lower uncertainty of photo_z."}
-# - {"name":"photo_z_err_hi","datatype":"float64","description":"Upper uncertainty of photo_z."}
-# - {"name":"has_pz","datatype":"bool","description":"Whether the catalog provides a redshift probability distribution for the source."}
-# - {"name":"flux_unit","datatype":"string","description":"Unit of the <band>_flux and <band>_flux_err columns of this row."}
-# - {"name":"f090w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f090w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f115w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f115w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f125w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f125w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f140m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f140m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f140w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f140w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f150w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f150w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f160w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f160w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f162m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f162m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f182m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f182m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f200w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f200w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f210m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f210m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f250m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f250m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f277w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f277w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f300m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f300m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f335m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f335m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f356w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f356w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f360m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f360m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f410m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f410m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f430m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f430m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f435w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f435w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f444w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f444w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f460m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f460m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f480m_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f480m_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f606w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f606w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f775w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f775w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f814w_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f814w_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
-# - {"name":"f850lp_flux","datatype":"float64","description":"Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."}
-# - {"name":"f850lp_flux_err","datatype":"float64","description":"Uncertainty of the band's flux."}
+# - {"name":"band","datatype":"string","description":"Band, as the catalog names it (photometry_bands.band)."}
+# - {"name":"flux","unit":"uJy","datatype":"float64","description":"Flux density in the band. Empty where the catalog has no measurement."}
+# - {"name":"flux_err","unit":"uJy","datatype":"float64","description":"Uncertainty of flux."}
+# - {"name":"snr","datatype":"float64","description":"flux / flux_err; empty when flux_err is missing or not positive."}
+# - {"name":"mag","unit":"mag(AB)","datatype":"float64","description":"AB magnitude, 23.9 - 2.5 log10(flux / uJy); empty for a flux that is not positive."}
 # meta: {"release":"nirspec-v0.1","table":"photometry","data_model":"spectroscopy/1"}
 # schema: astropy-2.0
-match_id,object_id,programs,field,catalog_name,catalog_id,ra,dec,match_distance_arcsec,photo_z,photo_z_err_lo,photo_z_err_hi,has_pz,flux_unit,f090w_flux,f090w_flux_err,f115w_flux,f115w_flux_err,f125w_flux,f125w_flux_err,f140m_flux,f140m_flux_err,f140w_flux,f140w_flux_err,f150w_flux,f150w_flux_err,f160w_flux,f160w_flux_err,f162m_flux,f162m_flux_err,f182m_flux,f182m_flux_err,f200w_flux,f200w_flux_err,f210m_flux,f210m_flux_err,f250m_flux,f250m_flux_err,f277w_flux,f277w_flux_err,f300m_flux,f300m_flux_err,f335m_flux,f335m_flux_err,f356w_flux,f356w_flux_err,f360m_flux,f360m_flux_err,f410m_flux,f410m_flux_err,f430m_flux,f430m_flux_err,f435w_flux,f435w_flux_err,f444w_flux,f444w_flux_err,f460m_flux,f460m_flux_err,f480m_flux,f480m_flux_err,f606w_flux,f606w_flux_err,f775w_flux,f775w_flux_err,f814w_flux,f814w_flux_err,f850lp_flux,f850lp_flux_err
-48680,4,castellano3073,a2744,UNICORN A2744 v0.91,10271,3.4991594,-30.3486842,0.0232,,,,False,uJy,0.043975,0.00204,0.059899,0.002183,,,,,,,0.068305,0.00286,,,,,0,1000000000,0.062264,0.001507,0,1000000000,0,1000000000,0.065686,0.00147,0,1000000000,0,1000000000,0.062927,0.001313,,,0,1000000000,0,1000000000,0,1000000000,0.054616,0.000978,0,1000000000,0,1000000000,0.023734,0.003997,,,0.029735,0.005205,,
-131857,48,ceers,egs,UNICORN EGS v0.98,137787,214.732525,52.75809,0.019,9.65999984741211,9.52000045776367,9.9399995803833,True,uJy,-0.000308,0.003207,-0.001057,0.002802,-0.00397,0.006978,0.02773,0.004775,0.017659,0.007935,0.039367,0.003239,0.033935,0.009337,0.028983,0.004289,0.033705,0.003633,0.036092,0.002896,0.035363,0.004213,0.034031,0.005061,0.029509,0.002045,0.035315,0.003835,0.026465,0.003212,0.025855,0.002309,0.028742,0.003693,0.028839,0.005015,0.034519,0.005992,,,0.021774,0.003608,0.022838,0.007358,0.019583,0.007672,0.006314,0.006015,,,0.002773,0.009272,,
-136818,74,go_1871,goods-n,UNICORN GOODS-N v0.95,17066,189.1957074,62.282424,0.042,7.07999992370605,7.05999994277954,7.32000017166138,True,uJy,0.012138,0.014323,0.053219,0.006565,,,,,,,,,,,0.0521,0.001479,0.054011,0.005964,0.051108,0.00115,0.045789,0.006891,,,0.063956,0.000964,,,,,0.063075,0.007459,,,,,,,-0.003238,0.004937,0.103591,0.003598,,,,,-0.002167,0.004768,0.007655,0.00445,-0.001464,0.003571,0.018024,0.01312
+match_id,object_id,band,flux,flux_err,snr,mag
+48680,4,f435w,0,1000000000,0,
+48680,4,f606w,0.023734,0.003997,5.937953465098825,27.961572654927352
+48680,4,f814w,0.029735,0.005205,5.712776176753121,27.716830142911757
+48680,4,f090w,0.043975,0.00204,21.556372549019606,27.29198537967625
+48680,4,f115w,0.059899,0.002183,27.4388456252863,26.956451069991125
+48680,4,f150w,0.068305,0.00286,23.882867132867133,26.81386876082067
+48680,4,f182m,0,1000000000,0,
+48680,4,f200w,0.062264,0.001507,41.31652289316523,26.914407456398212
+48680,4,f210m,0,1000000000,0,
+48680,4,f250m,0,1000000000,0,
+48680,4,f277w,0.065686,0.00147,44.684353741496594,26.856317960067244
+48680,4,f300m,0,1000000000,0,
+48680,4,f335m,0,1000000000,0,
+48680,4,f356w,0.062927,0.001313,47.92612338156893,26.902907431099354
+48680,4,f410m,0,1000000000,0,
+48680,4,f430m,0,1000000000,0,
+48680,4,f444w,0.054616,0.000978,55.84458077709612,27.056700275390945
+48680,4,f460m,0,1000000000,0,
+48680,4,f480m,0,1000000000,0,
+131857,48,f606w,0.006314,0.006015,1.0497090606816293,29.399238556109502
+131857,48,f814w,0.002773,0.009272,0.2990724762726488,30.292625326055344
+131857,48,f090w,-0.000308,0.003207,-0.09603991269098845,
+131857,48,f115w,-0.001057,0.002802,-0.3772305496074233,
+131857,48,f125w,-0.00397,0.006978,-0.5689309257666952,
+131857,48,f140w,0.017659,0.007935,2.225456836798992,28.28258473360314
+131857,48,f140m,0.02773,0.004775,5.807329842931938,27.792625326055344
+131857,48,f150w,0.039367,0.003239,12.154059895029329,27.412169199441
+131857,48,f160w,0.033935,0.009337,3.634465031594731,27.573380366181286
+131857,48,f162m,0.028983,0.004289,6.757519235252972,27.744641657927005
+131857,48,f182m,0.033705,0.003633,9.277456647398843,27.58076417131297
+131857,48,f200w,0.036092,0.002896,12.462707182320441,27.506472628260944
+131857,48,f210m,0.035363,0.004213,8.393781153572277,27.528627247426577
+131857,48,f250m,0.034031,0.005061,6.724165184746097,27.570313222463167
+131857,48,f277w,0.029509,0.002045,14.429828850855746,27.725113769018694
+131857,48,f300m,0.035315,0.003835,9.208604954367667,27.530101973532034
+131857,48,f335m,0.026465,0.003212,8.239414694894146,27.843320254181783
+131857,48,f356w,0.025855,0.002309,11.197488090082286,27.868638644729778
+131857,48,f360m,0.028742,0.003693,7.782832385594368,27.753707537377924
+131857,48,f410m,0.028839,0.005015,5.750548354935194,27.750049507420655
+131857,48,f430m,0.034519,0.005992,5.760847797062751,27.55485448522901
+131857,48,f444w,0.021774,0.003608,6.0349223946784925,28.055154453539497
+131857,48,f460m,0.022838,0.007358,3.103832563196521,28.003354828451123
+131857,48,f480m,0.019583,0.007672,2.5525286757038583,28.170301940213257
+136818,74,f435w,-0.003238,0.004937,-0.6558638849503746,
+136818,74,f606w,-0.002167,0.004768,-0.4544882550335571,
+136818,74,f775w,0.007655,0.00445,1.7202247191011237,29.190137012414297
+136818,74,f814w,-0.001464,0.003571,-0.40996919630355644,
+136818,74,f850lp,0.018024,0.01312,1.373780487804878,28.260372053210563
+136818,74,f090w,0.012138,0.014323,0.8474481603016127,28.689632167113878
+136818,74,f115w,0.053219,0.006565,8.106473724295506,27.084833225559006
+136818,74,f162m,0.0521,0.001479,35.226504394861394,27.10790569175119
+136818,74,f182m,0.054011,0.005964,9.056170355466131,27.068794454479786
+136818,74,f200w,0.051108,0.00115,44.44173913043478,27.128777784696563
+136818,74,f210m,0.045789,0.006891,6.644754026991729,27.248097102647463
+136818,74,f277w,0.063956,0.000964,66.34439834024896,26.885296765388716
+136818,74,f356w,0.063075,0.007459,8.456227376323904,26.90035685202597
+136818,74,f444w,0.103591,0.003598,28.791272929405224,26.36169493628691

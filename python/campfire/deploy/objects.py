@@ -75,8 +75,8 @@ def generate_iau_name(ra_deg: float, dec_deg: float) -> str:
 def fetch_field_targets(client: Client, field: str) -> list[dict]:
     """Fetch all targets for a field, with pagination."""
     fields = (
-        'id, target_id, ra, dec, field, program_slug, observation, '
-        'redshift, redshift_quality, max_snr, max_exposure_time, '
+        'target_id, target_name, ra, dec, field, program_slug, observation, '
+        'max_snr, max_exposure_time, '
         'object_id'  # Phase C: needed for reconcile's membership matching
     )
     all_targets = []
@@ -88,7 +88,7 @@ def fetch_field_targets(client: Client, field: str) -> list[dict]:
             client.table('targets')
             .select(fields)
             .eq('field', field)
-            .order('id')
+            .order('target_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -102,36 +102,37 @@ def fetch_field_targets(client: Client, field: str) -> list[dict]:
 
 def fetch_spectra_metadata(
     client: Client,
-    target_ids: list[str],
+    target_names: list[str],
 ) -> dict[str, list[dict]]:
     """Fetch grating, S/N, exposure_time for spectra belonging to the given targets.
 
-    Queries spectra directly by target_id in batches to avoid both
+    Queries spectra directly by target name in batches to avoid both
     PostgREST FK embedding timeouts and URI-length limits.
 
-    ``target_ids`` must be the text ``targets.target_id`` values, since
-    ``spectra.target_id`` is a TEXT FK to that column (not to ``targets.id``).
+    ``target_names`` are ``targets.target_name`` values, since
+    ``spectra.target_name`` is a TEXT FK to that column (not to
+    ``targets.target_id``). The result is keyed by target name.
     """
-    select = 'target_id, grating, signal_to_noise, exposure_time'
+    select = 'target_name, grating, signal_to_noise, exposure_time'
     result: dict[str, list[dict]] = defaultdict(list)
     batch_size = 200
     page_size = 1000
 
-    for i in range(0, len(target_ids), batch_size):
-        batch = target_ids[i : i + batch_size]
+    for i in range(0, len(target_names), batch_size):
+        batch = target_names[i : i + batch_size]
         offset = 0
         while True:
             resp = (
                 client.table('spectra')
                 .select(select)
-                .in_('target_id', batch)
-                .order('id')
+                .in_('target_name', batch)
+                .order('spectrum_id')
                 .range(offset, offset + page_size - 1)
                 .execute()
             )
             rows = resp.data or []
             for row in rows:
-                result[row['target_id']].append(row)
+                result[row['target_name']].append(row)
             if len(rows) < page_size:
                 break
             offset += page_size
@@ -199,7 +200,7 @@ def build_objects(
         dec_centroid = float(np.mean([m['dec'] for m in members]))
 
         # IAU name
-        object_id = generate_iau_name(ra_centroid, dec_centroid)
+        object_name = generate_iau_name(ra_centroid, dec_centroid)
 
         # Field (uniform within a rebuild)
         field = members[0]['field']
@@ -208,7 +209,7 @@ def build_objects(
         all_gratings = set()
         total_spectra = 0
         for m in members:
-            spec_rows = spectra_map.get(m['target_id'], [])
+            spec_rows = spectra_map.get(m['target_name'], [])
             total_spectra += len(spec_rows)
             for s in spec_rows:
                 all_gratings.add(s['grating'])
@@ -216,18 +217,18 @@ def build_objects(
         all_snr = [
             s['signal_to_noise']
             for m in members
-            for s in spectra_map.get(m['target_id'], [])
+            for s in spectra_map.get(m['target_name'], [])
             if s.get('signal_to_noise') is not None
         ]
         all_exp = [
             s['exposure_time']
             for m in members
-            for s in spectra_map.get(m['target_id'], [])
+            for s in spectra_map.get(m['target_name'], [])
             if s.get('exposure_time') is not None
         ]
 
         obj = {
-            'object_id': object_id,
+            'object_name': object_name,
             'field': field,
             'ra': ra_centroid,
             'dec': dec_centroid,
@@ -238,19 +239,19 @@ def build_objects(
             'observations': sorted(set(m['observation'] for m in members)),
             'max_snr': max(all_snr) if all_snr else None,
             'max_exposure_time': max(all_exp) if all_exp else None,
-            '_member_db_ids': [m['id'] for m in members],
+            '_member_target_ids': [m['target_id'] for m in members],
         }
         objects.append(obj)
 
-    # Handle object_id collisions (rare: two groups with same centroid name)
+    # Handle object_name collisions (rare: two groups with same centroid name)
     seen: dict[str, int] = {}
     for obj in objects:
-        oid = obj['object_id']
-        if oid in seen:
-            seen[oid] += 1
-            obj['object_id'] = f"{oid}_{seen[oid]}"
+        name = obj['object_name']
+        if name in seen:
+            seen[name] += 1
+            obj['object_name'] = f"{name}_{seen[name]}"
         else:
-            seen[oid] = 0
+            seen[name] = 0
 
     return objects
 
@@ -271,50 +272,50 @@ def _clear_field_objects(client: Client, field: str) -> None:
     while True:
         resp = (
             client.table('targets')
-            .select('id')
+            .select('target_id')
             .eq('field', field)
             .not_.is_('object_id', 'null')
-            .order('id')
+            .order('target_id')
             .limit(BATCH_SIZE)
             .execute()
         )
         if not resp.data:
             break
-        ids = [row['id'] for row in resp.data]
+        ids = [row['target_id'] for row in resp.data]
         client.table('targets').update(
             {'object_id': None},
-        ).in_('id', ids).execute()
+        ).in_('target_id', ids).execute()
 
     # 2. Batch-delete objects (ON DELETE SET NULL cascades to
     #    object_list_members, so large deletes can also time out)
     while True:
         resp = (
             client.table('objects')
-            .select('id')
+            .select('object_id')
             .eq('field', field)
-            .order('id')
+            .order('object_id')
             .limit(BATCH_SIZE)
             .execute()
         )
         if not resp.data:
             break
-        ids = [row['id'] for row in resp.data]
-        client.table('objects').delete().in_('id', ids).execute()
+        ids = [row['object_id'] for row in resp.data]
+        client.table('objects').delete().in_('object_id', ids).execute()
 
 
 def _insert_objects(
     client: Client,
     objects: list[dict],
 ) -> dict[str, int]:
-    """Batch-insert objects, return mapping of object_id -> db id."""
-    object_id_to_db_id: dict[str, int] = {}
+    """Batch-insert objects, return mapping of object_name -> object_id."""
+    object_name_to_id: dict[str, int] = {}
     now = datetime.now(timezone.utc).isoformat()
 
     for i in range(0, len(objects), BATCH_SIZE):
         batch = objects[i:i + BATCH_SIZE]
         records = [
             {
-                'object_id': obj['object_id'],
+                'object_name': obj['object_name'],
                 'field': obj['field'],
                 'ra': obj['ra'],
                 'dec': obj['dec'],
@@ -331,27 +332,27 @@ def _insert_objects(
         ]
         resp = client.table('objects').insert(records).execute()
         for row in resp.data:
-            object_id_to_db_id[row['object_id']] = row['id']
+            object_name_to_id[row['object_name']] = row['object_id']
 
-    return object_id_to_db_id
+    return object_name_to_id
 
 
 def _set_target_fks(
     client: Client,
     objects: list[dict],
-    object_id_to_db_id: dict[str, int],
+    object_name_to_id: dict[str, int],
 ) -> int:
     """Set object_id FK on targets via a server-side RPC for bulk efficiency.
 
-    Sends all (target_db_id, object_db_id) pairs to a Postgres function
+    Sends all (target_id, object_id) key pairs to a Postgres function
     that performs the UPDATE in a single transaction, avoiding per-object
     HTTP round-trips.
     """
     pairs = []
     for obj in objects:
-        db_id = object_id_to_db_id[obj['object_id']]
-        for tid in obj['_member_db_ids']:
-            pairs.append({'target_id': tid, 'object_id': db_id})
+        object_id = object_name_to_id[obj['object_name']]
+        for tid in obj['_member_target_ids']:
+            pairs.append({'target_id': tid, 'object_id': object_id})
 
     if not pairs:
         return 0
@@ -420,14 +421,14 @@ def _save_comment_coords(client: Client, field: str) -> list[dict]:
     # 1. Fetch objects in this field
     resp = (
         client.table('objects')
-        .select('id, ra, dec')
+        .select('object_id, ra, dec')
         .eq('field', field)
         .execute()
     )
     if not resp.data:
         return []
 
-    obj_coords = {row['id']: (row['ra'], row['dec']) for row in resp.data}
+    obj_coords = {row['object_id']: (row['ra'], row['dec']) for row in resp.data}
     obj_ids = list(obj_coords.keys())
 
     # 2. Fetch object-level comments on those objects
@@ -460,7 +461,7 @@ def _relink_comments(
     client: Client,
     orphan_coords: list[dict],
     objects: list[dict],
-    object_id_to_db_id: dict[str, int],
+    object_name_to_id: dict[str, int],
 ) -> dict:
     """Re-link orphaned object-level comments to new objects by position.
 
@@ -484,7 +485,7 @@ def _relink_comments(
     # Build arrays of new object positions
     new_ra = np.array([o['ra'] for o in objects])
     new_dec = np.array([o['dec'] for o in objects])
-    new_db_ids = [object_id_to_db_id[o['object_id']] for o in objects]
+    new_db_ids = [object_name_to_id[o['object_name']] for o in objects]
     tolerance_deg = 0.3 / 3600.0
 
     # Match each comment to nearest new object
@@ -552,7 +553,7 @@ def print_rebuild_summary(objects: list[dict], targets: list[dict]) -> None:
         print(f"\n  Multi-target objects:")
         for obj in sorted(multi, key=lambda o: -o['n_targets']):
             programs = ', '.join(obj['programs'])
-            print(f"    {obj['object_id']}: {obj['n_targets']} targets ({programs})")
+            print(f"    {obj['object_name']}: {obj['n_targets']} targets ({programs})")
 
     print()
 
@@ -593,8 +594,8 @@ def rebuild_field_objects(
         return 0, 0
 
     print(f"  Fetching spectra metadata...")
-    target_text_ids = [t['target_id'] for t in targets]
-    spectra_map = fetch_spectra_metadata(client, target_text_ids)
+    target_names = [t['target_name'] for t in targets]
+    spectra_map = fetch_spectra_metadata(client, target_names)
     n_spectra = sum(len(v) for v in spectra_map.values())
     print(f"    {n_spectra} spectra for {len(spectra_map)} targets")
 
@@ -620,18 +621,18 @@ def rebuild_field_objects(
     _clear_field_objects(client, field)
 
     print(f"  Inserting {len(objects)} objects...")
-    object_id_to_db_id = _insert_objects(client, objects)
+    object_name_to_id = _insert_objects(client, objects)
 
     print(f"  Setting target FK references...")
-    n_fks = _set_target_fks(client, objects, object_id_to_db_id)
+    n_fks = _set_target_fks(client, objects, object_name_to_id)
     print(f"    Updated {n_fks} targets")
 
-    # Targets are now relinked, so search_text resolves member target_ids /
+    # Targets are now relinked, so search_text resolves member target names /
     # programs / observations. The reconcile path does this in-RPC (step 6 of
     # apply_object_reconciliation); the rebuild escape hatch calls it explicitly.
     print(f"  Refreshing object search_text...")
     client.rpc('recompute_object_search_text', {
-        'p_object_ids': list(object_id_to_db_id.values()),
+        'p_object_ids': list(object_name_to_id.values()),
     }).execute()
 
     print(f"  Re-linking list member FKs...")
@@ -649,7 +650,7 @@ def rebuild_field_objects(
     if orphan_coords:
         print(f"  Re-linking object comments...")
         comment_result = _relink_comments(
-            client, orphan_coords, objects, object_id_to_db_id,
+            client, orphan_coords, objects, object_name_to_id,
         )
         if comment_result['relinked']:
             print(f"    Re-linked {comment_result['relinked']} object comments")

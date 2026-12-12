@@ -226,8 +226,8 @@ file = "{lazy}"
 """)
     client = _photometry_client([])
     monkeypatch.setattr(mod, '_fetch_field_objects', lambda *_: [
-        {'id': 1, 'object_id': 'gn_1', 'ra': 214.9, 'dec': 52.9},
-        {'id': 2, 'object_id': 'gn_2', 'ra': 214.8, 'dec': 52.8}])
+        {'object_id': 1, 'object_name': 'gn_1', 'ra': 214.9, 'dec': 52.9},
+        {'object_id': 2, 'object_name': 'gn_2', 'ra': 214.8, 'dec': 52.8}])
     upserted = []
     monkeypatch.setattr(mod, '_upsert_photometry', lambda _c, recs: upserted.extend(recs))
     monkeypatch.setattr(mod, 'upload_files_parallel',
@@ -511,10 +511,10 @@ def _photometry_client(rows):
 
 def test_supersede_deletes_only_other_catalogs_in_field():
     rows = (
-        [{'id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'} for i in range(1, 1201)]
-        + [{'id': 5000 + i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.98'} for i in range(3)]
-        + [{'id': 9000, 'field': 'egs', 'catalog_name': 'other'}]
-        + [{'id': 9500, 'field': 'goods-s', 'catalog_name': 'UNICORN GOODS-S v0.91'}]
+        [{'match_id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'} for i in range(1, 1201)]
+        + [{'match_id': 5000 + i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.98'} for i in range(3)]
+        + [{'match_id': 9000, 'field': 'egs', 'catalog_name': 'other'}]
+        + [{'match_id': 9500, 'field': 'goods-s', 'catalog_name': 'UNICORN GOODS-S v0.91'}]
     )
     client = _photometry_client(rows)
     deleted = _supersede_other_catalogs(client, 'egs', 'UNICORN EGS v0.98')
@@ -527,8 +527,8 @@ def test_supersede_deletes_only_other_catalogs_in_field():
 
 def test_supersede_dry_run_counts_without_deleting():
     rows = (
-        [{'id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'} for i in range(1, 11)]
-        + [{'id': 50, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.98'}]
+        [{'match_id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'} for i in range(1, 11)]
+        + [{'match_id': 50, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.98'}]
     )
     client = _photometry_client(rows)
     assert _supersede_other_catalogs(client, 'egs', 'UNICORN EGS v0.98', dry_run=True) == {
@@ -562,11 +562,11 @@ id_column = "ID"
 [egs.bands]
 f444w = {{ flux = "{flux_col}", err = "FLUXERR_F444W" }}
 """)
-    old_rows = [{'id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'}
+    old_rows = [{'match_id': i, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.9'}
                 for i in range(1, n_old + 1)]
     client = _photometry_client(old_rows)
     monkeypatch.setattr(mod, '_fetch_field_objects', lambda *_: [
-        {'id': 1, 'object_id': 'egs_1', 'ra': 214.9, 'dec': 52.9}])
+        {'object_id': 1, 'object_name': 'egs_1', 'ra': 214.9, 'dec': 52.9}])
     monkeypatch.setattr(mod, '_upsert_photometry', lambda *_: 0)
     return mod, client, cfg
 

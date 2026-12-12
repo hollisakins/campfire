@@ -69,13 +69,25 @@ def _require_auth(base_url: str) -> APISession:
         sys.exit(1)
 
 
+def _reader_session(base_url: str) -> APISession:
+    """The session that reads data releases: the caller's when this machine
+    holds a login (a release that is not public yet needs it), else a
+    signed-out one (a published release is listed, pulled and cited with no
+    account where the release pages are public)."""
+    from .dr_store import SignedOutSession, has_credentials
+    if has_credentials(base_url):
+        return APISession(base_url=base_url)
+    return SignedOutSession(base_url=base_url)
+
+
 def _open_store():
     """Open the LocalStore, creating it if needed.
 
-    If the on-disk schema is outdated, prompts the user to delete and
-    recreate the database.
+    If the on-disk schema is outdated, prompts the user to rebuild the
+    database: the catalog is synced again in full, the record of downloaded
+    and pushed files is kept (``rebuild_store``).
     """
-    from .db.store import LocalStore, SchemaMismatchError
+    from .db.store import LocalStore, SchemaMismatchError, rebuild_store
     from .config import ensure_data_dir, meta_dir
 
     ensure_data_dir()
@@ -84,13 +96,10 @@ def _open_store():
         return LocalStore(db_path)
     except SchemaMismatchError as e:
         click.echo(f"⚠  {e}")
-        click.echo("   The database must be recreated to match the current client version.")
-        if click.confirm("   Delete and rebuild on next sync?", default=True):
-            db_path.unlink(missing_ok=True)
-            # Also remove WAL/SHM files left by SQLite
-            db_path.with_suffix(".db-wal").unlink(missing_ok=True)
-            db_path.with_suffix(".db-shm").unlink(missing_ok=True)
-            click.echo("   Deleted. Creating fresh database…")
+        click.echo("   The database must be rebuilt to match the current client version.")
+        if click.confirm("   Rebuild it (the next sync is a full one)?", default=True):
+            carried = rebuild_store(db_path)
+            click.echo(f"   Rebuilt ({carried} downloaded or pushed file record(s) kept).")
             return LocalStore(db_path)
         else:
             click.echo("   Aborting.")
@@ -1068,7 +1077,7 @@ def _sync_before_pull(api, store) -> None:
 
 def _list_spectroscopy(store, *, tag: Optional[str] = None) -> None:
     summary = store.get_observation_summary()
-    head = (f"Release {tag}: {len(summary)} observation(s) you may read" if tag
+    head = (f"Release {tag}: {len(summary)} observation(s)" if tag
             else f"Available observations ({len(summary)} total):")
     lines = ["", head]
     if len(summary) > 30:
@@ -1387,15 +1396,16 @@ def _pull_live(sel, *, stale=False, no_annotations=False, workers=4, yes=False, 
 
 
 def _pull_release(tag, sel, workers, yes, dry_run, base_url):
-    """`campfire pull <modality> --dr TAG` (P5-2): the release's export files into its own
-    store (campfire.dr_store.load_release), then the archived bytes of the
-    selection through the release-aware presign into dr/TAG/products/,
-    verified against the release manifest and recorded on the release store,
-    so an interrupted pull resumes at file granularity. The live tree and the
-    live mirror are never touched."""
+    """`campfire pull <modality> --dr TAG` (P5-2): the release's bundle into its own
+    store (campfire.dr_store.load_release), then the bytes of the selection
+    from the addresses the release lists (its public pool, served signed
+    out) into dr/TAG/products/, verified against the release's file list and
+    recorded on the release store, so an interrupted pull resumes at file
+    granularity. Needs no login for a published release. The live tree and
+    the live mirror are never touched."""
     from .config import resolve_data_dir
-    from .dr_store import load_release, open_store, release_dir
-    from .exceptions import DRLoadError
+    from .dr_store import ReleaseFiles, load_release, open_store, release_dir
+    from .exceptions import CampfireError, DRLoadError
     from .sync import download_objects, format_size
     from .api.session import create_download_session
 
@@ -1408,8 +1418,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
 
     base_url = base_url or resolve_base_url()
     try:
-        api_session = APISession(base_url=base_url)
-        api = APIClient(api_session)
+        api_session = _reader_session(base_url)
     except AuthenticationError as e:
         click.echo(f"✗ {e}")
         sys.exit(1)
@@ -1418,7 +1427,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
     click.echo(f"Loading release {tag}...")
     try:
         report = load_release(api_session, tag, data_dir=data_dir, log=click.echo)
-    except (DRLoadError, RuntimeError) as e:
+    except (CampfireError, RuntimeError, requests.RequestException) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
     from .dr_store import read_release_json
@@ -1428,19 +1437,23 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
         sys.exit(1)
     if report.rebuilt:
         counts = ", ".join(f"{v} {k}" for k, v in report.counts.items())
-        click.echo(f"  store built from {len(report.fetched) + len(report.kept)} file(s): {counts}")
+        click.echo(f"  store built from the release bundle: {counts}")
     else:
-        click.echo(f"  store up to date ({len(report.kept)} file(s) verified)")
+        click.echo("  store up to date (bundle verified)")
 
     root = release_dir(data_dir, tag)
     products = root / "products"
-    store = open_store(root)
+    try:
+        store = open_store(root)
+    except DRLoadError as e:
+        click.echo(f"✗ {e}", err=True)
+        sys.exit(1)
     try:
         if not sel.scoped:
             (_list_spectroscopy if sel.modality is SPECTROSCOPY else _list_imaging)(store, tag=tag)
             return
         target_obs, target_fields = _resolve_scope(
-            sel, store, store.get_synced_observations(), where=f"release {tag} (or not in your programs)")
+            sel, store, store.get_synced_observations(), where=f"release {tag}")
         product_types = sel.product_types
         _check_narrowers(sel, store, target_obs, target_fields)
 
@@ -1474,8 +1487,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
             return
 
         click.echo()
-        api_session._ensure_valid_token()
-        stats = download_objects(api, target_obs, product_types, store, products,
+        stats = download_objects(ReleaseFiles(store), target_obs, product_types, store, products,
                                  max_workers=workers, download_session=create_download_session(workers),
                                  gratings=grating_list, fields=target_fields, filters=filter_list,
                                  tiles=tile_list, dr=tag)
@@ -1483,7 +1495,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url):
         if stats.get("failed"):
             click.echo(f"  Files failed: {stats['failed']} (run the same pull again)")
         if stats.get("unauthorized"):
-            click.echo(f"  Files skipped: {stats['unauthorized']} (not archived by the release, or not yours)")
+            click.echo(f"  Files skipped: {stats['unauthorized']} (the release lists no address for them)")
     finally:
         store.close()
 
@@ -1524,7 +1536,7 @@ def _pull_provenance(file, yes, dry_run, base_url):
         load_release(api_session, tag, data_dir=data_dir, log=click.echo)
 
     def _show(result):
-        names = [p.get("spectrum_id") or p.get("storage_key") or "?" for p in result["files"]]
+        names = [p.get("spectrum_name") or p.get("storage_key") or "?" for p in result["files"]]
         width = min(max((len(n) for n in names), default=1), 50)
         for name, p in zip(names, result["files"]):
             if p["source"] is None:
@@ -1558,7 +1570,7 @@ def _pull_provenance(file, yes, dry_run, base_url):
         api_session._ensure_valid_token()
         result = pull(doc, data_dir, api=api, release_loader=_loader, log=click.echo)
         s = result["summary"]
-        for name, p in zip([p.get("spectrum_id") or p.get("storage_key") or "?" for p in result["files"]],
+        for name, p in zip([p.get("spectrum_name") or p.get("storage_key") or "?" for p in result["files"]],
                            result["files"]):
             if p["status"] in ("refused", "failed"):
                 click.echo(f"  {name}: {p['status']}" + (f": {p['error']}" if p.get("error") else ""))
@@ -1622,27 +1634,27 @@ def tag_group():
     """Add objects to, or remove them from, your own tags."""
 
 
-def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base_url) -> None:
+def _tag_edit(action: str, slug: str, object_names, from_file, as_json: bool, base_url) -> None:
     import json as _json
     import warnings
 
     from .client import Campfire
     from .exceptions import CampfireError
 
-    ids = list(object_ids)
+    names = list(object_names)
     if from_file is not None:
         for line in from_file:
             line = line.split("#", 1)[0].strip()
             if line:
-                ids.append(line)
-    if not ids:
-        click.echo("✗ No object ids: give them as arguments or with --from-file.", err=True)
+                names.append(line)
+    if not names:
+        click.echo("✗ No object names: give them as arguments or with --from-file.", err=True)
         sys.exit(2)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # "no local catalog" is not news here
             cf = Campfire(base_url=base_url)
-        result = cf.tag_objects(slug, ids) if action == "add" else cf.untag_objects(slug, ids)
+        result = cf.tag_objects(slug, names) if action == "add" else cf.untag_objects(slug, names)
     except CampfireError as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(1)
@@ -1663,8 +1675,8 @@ def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base
         if unchanged:
             line += f" ({len(unchanged)} did not carry it)"
     click.echo(line)
-    def shown(ids) -> str:
-        return ", ".join(ids[:10]) + (", ..." if len(ids) > 10 else "")
+    def shown(names) -> str:
+        return ", ".join(names[:10]) + (", ..." if len(names) > 10 else "")
 
     conflict = result.get("conflict") or []
     if conflict:
@@ -1677,30 +1689,30 @@ def _tag_edit(action: str, slug: str, object_ids, from_file, as_json: bool, base
 def _tag_edit_options(f):
     f = click.option("--base-url", default=None, help="API base URL")(f)
     f = click.option("--json", "as_json", is_flag=True,
-                     help="Machine-readable: the ids changed, unchanged, in conflict and not found")(f)
+                     help="Machine-readable: the names changed, unchanged, in conflict and not found")(f)
     f = click.option("--from-file", type=click.File("r"), default=None, metavar="FILE",
-                     help="Read object ids from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
-    f = click.argument("object_ids", nargs=-1)(f)
+                     help="Read object names from FILE, one per line ('-' for stdin; '#' starts a comment)")(f)
+    f = click.argument("object_names", nargs=-1)(f)
     f = click.argument("slug")(f)
     return f
 
 
 @tag_group.command(name="add")
 @_tag_edit_options
-def tag_add(slug, object_ids, from_file, as_json, base_url):
-    """Tag OBJECT_IDS with your tag SLUG.
+def tag_add(slug, object_names, from_file, as_json, base_url):
+    """Tag OBJECT_NAMES with your tag SLUG.
 
     Only tags you created can be edited from here; shared and community tags
     are edited in the portal. Tagging an object twice is harmless.
     """
-    _tag_edit("add", slug, object_ids, from_file, as_json, base_url)
+    _tag_edit("add", slug, object_names, from_file, as_json, base_url)
 
 
 @tag_group.command(name="remove")
 @_tag_edit_options
-def tag_remove(slug, object_ids, from_file, as_json, base_url):
-    """Remove your tag SLUG from OBJECT_IDS."""
-    _tag_edit("remove", slug, object_ids, from_file, as_json, base_url)
+def tag_remove(slug, object_names, from_file, as_json, base_url):
+    """Remove your tag SLUG from OBJECT_NAMES."""
+    _tag_edit("remove", slug, object_names, from_file, as_json, base_url)
 
 
 @cli.command(name="cite")
@@ -1725,32 +1737,36 @@ def cite(tag, programs, observations, as_json, base_url):
 
     from .cite import cite_sentence, reader_programs, versions_from_store
     from .config import resolve_data_dir
-    from .dr_store import open_store, read_release_json, release_dir
-    from .exceptions import CampfireError
+    from .dr_store import bundle_path, open_store, read_release_json, release_dir
+    from .exceptions import CampfireError, DRLoadError
 
     try:
         root = release_dir(resolve_data_dir(), tag)
-    except ValueError as e:
+    except (ValueError, DRLoadError) as e:
         click.echo(f"✗ {e}", err=True)
         sys.exit(2)
     release = read_release_json(root)
     if release is None:
         try:
-            api = APIClient(APISession(base_url=base_url or resolve_base_url()))
+            api = APIClient(_reader_session(base_url or resolve_base_url()))
             release = api.release_files(tag)
-        except CampfireError as e:
+        except (CampfireError, requests.RequestException) as e:
             click.echo(f"✗ release {tag} is not on this machine and the server did not answer: {e}", err=True)
             sys.exit(1)
     chosen = set(programs)
     sentence = None
-    if (root / "meta" / "campfire.db").exists():
-        store = open_store(root)
+    if (root / "meta" / "campfire.db").exists() or bundle_path(root, tag).exists():
+        try:
+            store = open_store(root)
+        except DRLoadError as e:
+            click.echo(f"✗ {e}", err=True)
+            sys.exit(1)
         try:
             for obs in observations:
                 progs = {s["program_slug"] for s in store.query_spectra(observations=[obs], limit=None)
                          if s.get("program_slug")}
                 if not progs:
-                    click.echo(f"✗ Observation '{obs}' is not in release {tag} (or not in your programs).", err=True)
+                    click.echo(f"✗ Observation '{obs}' is not in release {tag}.", err=True)
                     sys.exit(1)
                 chosen |= progs
             selection = sorted(chosen) if chosen else None
@@ -1867,7 +1883,7 @@ def provenance_check(file, dr_tag, offline, as_json, base_url):
     if as_json:
         click.echo(_json.dumps(result, indent=2, default=str))
     else:
-        names = [r.get("spectrum_id") or r.get("storage_key") or "?" for r in result["files"]]
+        names = [r.get("spectrum_name") or r.get("storage_key") or "?" for r in result["files"]]
         width = min(max((len(n) for n in names), default=1), 50)
         for name, r in zip(names, result["files"]):
             line = f"{name:<{width}}  local: {r['local']:<12} archive: {r['archive']}"
@@ -1876,7 +1892,7 @@ def provenance_check(file, dr_tag, offline, as_json, base_url):
             click.echo(line)
         for o in result["objects"]:
             if o["state"] != "unchanged":
-                click.echo(f"  object {o['object_id']}: {o['state']}")
+                click.echo(f"  object {o['object_name']}: {o['state']}")
         s = result["summary"]
         click.echo(f"\n{s['files']} file(s): {s['ok']} unchanged on disk, {s['modified']} modified, "
                    f"{s['missing']} not on disk; {len(result['objects']) - s['objects_changed']} object(s) "
@@ -2169,12 +2185,19 @@ def dr_list(as_json, base_url):
     past its freeze for admins. Pull one with `campfire pull spec --dr TAG`."""
     import json as _json
 
+    from .dr_store import SignedOutSession
+
     try:
-        api = APIClient(APISession(base_url=base_url or resolve_base_url()))
+        session = _reader_session(base_url or resolve_base_url())
     except AuthenticationError as e:
         click.echo(f"✗ {e}")
         sys.exit(1)
-    releases = api.list_releases()
+    try:
+        releases = APIClient(session).list_releases()
+    except AuthenticationError as e:
+        click.echo("✗ This server lists its releases to signed-in accounts only (campfire login)."
+                   if isinstance(session, SignedOutSession) else f"✗ {e}")
+        sys.exit(1)
     if as_json:
         click.echo(_json.dumps(releases, indent=2, default=str))
         return

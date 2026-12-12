@@ -20,9 +20,11 @@ import { publicPoolKey } from './bulk';
 import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
 
 /**
- * The adapter for data model `spectroscopy/1` (python/campfire/dr_tables.json):
- * objects, spectra, line_fits, lines, photometry (one row per match, a
- * `<band>_flux` column per band) and files. A release has no targets table;
+ * The adapter for data model `spectroscopy/1` (the release tables of
+ * model/model.json): objects, spectra, line_fits, lines, the cross-matches
+ * (catalog_matches; their bands long in photometry and wide in
+ * photometry_wide, one row per match with a `<band>_flux` column per band, in
+ * uJy) and files. The page's photometry reads the wide table. A release has no targets table;
  * a target here is the spectra that share a `target_name`. A spectrum's
  * identity on the page (`fits_path`) is the path of its FITS within the
  * release, and every file is served from its public address in `files.url`.
@@ -178,8 +180,8 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     if (wanted && /^[A-Za-z0-9_.+-]{1,60}$/.test(wanted.key)) {
       const band = wanted.key.toLowerCase();
       if (wanted.kind === 'line_snr') sort = `max:lines.snr:line=${wanted.key}`;
-      else if (wanted.kind === 'band_mag') { sort = `max:photometry.${band}_flux`; flip = true; }
-      else sort = `max:photometry.${band}_flux/${band}_flux_err`;
+      else if (wanted.kind === 'band_mag') { sort = `max:photometry_wide.${band}_flux`; flip = true; }
+      else sort = `max:photometry_wide.${band}_flux/${band}_flux_err`;
     }
     return { table: root, tree, sort, flip, filters, root };
   }
@@ -285,7 +287,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         wanted.lines.length
           ? rowsIn(reader, 'lines', 'spectrum_id', [...spectrumObject.keys()], [{ col: 'line', op: 'in', v: wanted.lines }])
           : Promise.resolve([] as Row[]),
-        wanted.bands.length ? rowsIn(reader, 'photometry', 'object_id', objectIds) : Promise.resolve([] as Row[]),
+        wanted.bands.length ? rowsIn(reader, 'photometry_wide', 'object_id', objectIds) : Promise.resolve([] as Row[]),
       ]);
       const groupKey = (l: Row) => (objectsView ? spectrumObject.get(Number(l.spectrum_id)) : Number(l.spectrum_id));
       const linesByRow = new Map<number, Row[]>();
@@ -295,10 +297,10 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       }
       const bandsByObject = new Map<number, Map<string, { mag: number | null; snr: number | null }>>();
       for (const m of [...matches].sort((a, b) => Number(a.match_id) - Number(b.match_id))) {
-        const unit = str(m.flux_unit) ?? 'uJy';
+        // a release's fluxes are uJy
         bandsByObject.set(Number(m.object_id), new Map(wanted.bands.map((b) => {
           const flux = num(m[`${b.toLowerCase()}_flux`]);
-          return [b, unit === 'uJy' ? magnitudeOf(flux, num(m[`${b.toLowerCase()}_flux_err`])) : { mag: null, snr: null }];
+          return [b, magnitudeOf(flux, num(m[`${b.toLowerCase()}_flux_err`]))];
         })));
       }
       spectra = spectra.map((row, i) => ({
@@ -331,7 +333,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       reader.all('spectra', { col: 'object_id', op: 'eq', v: Number(o.object_id) }),
       reader.summary(),
       o.has_photometry === true
-        ? reader.query('photometry', { tree: { col: 'object_id', op: 'eq', v: Number(o.object_id) }, sort: 'match_id', direction: 'desc', limit: 1 })
+        ? reader.query('photometry_wide', { tree: { col: 'object_id', op: 'eq', v: Number(o.object_id) }, sort: 'match_id', direction: 'desc', limit: 1 })
         : Promise.resolve({ rows: [] as Row[], total: null }),
     ]);
     const byName = await spectrumFiles(spectra.map((s) => String(s.spectrum_name)));
@@ -495,7 +497,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       }
       const r = rows[0];
       if (!r) return null;
-      // the lists hold numbers, written as text
+      // the lists hold numbers (as text in a release from before typed lists)
       const numbers = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : undefined);
       return {
         label: str(r.catalog_name) ?? 'Photometric redshift',
@@ -598,7 +600,7 @@ export function lineFitsOf(fits: Row[], lines: Row[], targetCol: string): Object
   }));
 }
 
-/** One wide photometry row as the SED's payload. */
+/** One photometry_wide row (fluxes in uJy) as the SED's payload. */
 function photometryOf(row: Row | undefined, bandRows: Row[] = []): ObjectPhotometry | null {
   if (!row) return null;
   const where = new Map(bandRows.map((b) => [String(b.band), b]));
@@ -620,7 +622,7 @@ function photometryOf(row: Row | undefined, bandRows: Row[] = []): ObjectPhotome
     catalog_name: str(row.catalog_name) ?? '',
     catalog_id: str(row.catalog_id) ?? '',
     match_distance_arcsec: Number(row.match_distance_arcsec ?? 0),
-    photometry: { flux_unit: str(row.flux_unit) ?? 'uJy', bands },
+    photometry: { flux_unit: 'uJy', bands },
     photo_z: num(row.photo_z),
     photo_z_err_lo: num(row.photo_z_err_lo),
     photo_z_err_hi: num(row.photo_z_err_hi),

@@ -569,8 +569,8 @@ def unreleased_instruments(client, field: str) -> list[dict]:
     while True:
         lo = start
         got = retry_transient(
-            lambda: (client.table('mosaics').select('id,instrument,deploy_status')
-                     .eq('field', field).order('id').range(lo, lo + page - 1).execute()),
+            lambda: (client.table('mosaics').select('mosaic_id,instrument,deploy_status')
+                     .eq('field', field).order('mosaic_id').range(lo, lo + page - 1).execute()),
             what='the mosaics of the field').data or []
         rows.extend(got)
         if len(got) < page:
@@ -617,8 +617,8 @@ def mosaics_without_manifest(client, s3, bucket: str, field: str, *, page: int =
                 return out
             start += page
 
-    mosaics = paged(lambda: (client.table('mosaics').select('id,instrument,tile,filter,pixel_scale,epoch')
-                             .eq('field', field).eq('deploy_status', 'published').eq('extension', 'sci').order('id')))
+    mosaics = paged(lambda: (client.table('mosaics').select('mosaic_id,instrument,tile,filter,pixel_scale,epoch')
+                             .eq('field', field).eq('deploy_status', 'published').eq('extension', 'sci').order('mosaic_id')))
     manifests = paged(lambda: (client.table('storage_objects')
                                .select('id,storage_key,product_type,backend,bucket,deployment_id')
                                .eq('field', field).eq('root', 'live').eq('status', 'active')
@@ -698,7 +698,7 @@ def frozen_field_config(client, tag: str, field: str):
     """The field's frozen ``fields.config`` (its fields.toml section: tile
     definitions and all) under *tag*, or None."""
     rows = (client.table('dr_fields').select('config')
-            .eq('tag', tag).eq('name', field).limit(1).execute().data or [])
+            .eq('tag', tag).eq('field', field).limit(1).execute().data or [])
     return rows[0].get('config') if rows else None
 
 
@@ -974,7 +974,7 @@ def format_diff(diff: dict, *, samples: int = 5) -> str:
             continue
         lines.append(f"  {_n(counts[kind]):>8}  {label}")
         for item in (diff.get('samples') or {}).get(kind, [])[:samples]:
-            ident = item.get('spectrum_id') or f"{item.get('name')} (#{item.get('object_id')})"
+            ident = item.get('spectrum_name') or f"{item.get('name')} (#{item.get('object_id')})"
             extra = ''
             if 'frozen' in item or 'live' in item:
                 extra = f": {item.get('frozen')} → {item.get('live')}"

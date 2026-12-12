@@ -34,9 +34,9 @@
     {
       "file": "tables/files.ecsv",
       "fits": "tables/files.fits",
-      "fits_sha256": "sha256:eacad16ae36be7616d8501ea5509d61105c872ff8f268371d6b312ace4928891",
+      "fits_sha256": "sha256:ee87f3d2ff3776ed45c5761c5697866293aebe87b223658ef91c5e1584293d7f",
       "rows": 19,
-      "sha256": "sha256:51a68eae8ff27f61abf20293269c057b12c68e2cef5d5f96250976d77d433ad4"
+      "sha256": "sha256:ff6c04692d5a5284b95983a7fcb9d17057470bb1bef3f7d2ab11060f977e5bd2"
     },
     {
       "file": "tables/mosaics.ecsv",
@@ -51,6 +51,13 @@
       "fits_sha256": "sha256:d00230c5ab11d5501d43870ed836cf09f2efda2a4da70b8d1a8313e7f6753cde",
       "rows": 17,
       "sha256": "sha256:7ee4b9d4e4a41306d7cf801e31d2a484a237515f9b0952c4df7002461ded855c"
+    },
+    {
+      "file": "tables/fields.ecsv",
+      "fits": "tables/fields.fits",
+      "fits_sha256": "sha256:50e7b4c4c2fd6830f93f0380168f2f4d63e1b6bf261ad9c8d67e8dc69ff000ec",
+      "rows": 1,
+      "sha256": "sha256:7686abd6ea0e78a2d277cd6295a0a91109516030fdf5687a22aa47a844493df2"
     }
   ],
   "tag": "a2744-v0.1",

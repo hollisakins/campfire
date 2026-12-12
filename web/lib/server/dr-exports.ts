@@ -23,7 +23,7 @@ import { parseImagingComponent } from '@/lib/imaging-instruments';
 /** Bump when the row shapes or the file layout change; recorded on dr_releases. */
 export const DR_FORMAT_VERSION = 1;
 
-export const DR_EXPORT_STREAMS = ['objects', 'spectra', 'line_fits', 'photometry', 'manifest'] as const;
+export const DR_EXPORT_STREAMS = ['objects', 'spectra', 'line_fits', 'catalog_matches', 'manifest'] as const;
 export type DrExportStream = (typeof DR_EXPORT_STREAMS)[number];
 
 export interface DrExportLedgerRow {
@@ -78,7 +78,7 @@ export interface DrReleaseRow {
 }
 
 const RELEASE_COLUMNS =
-  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors, concept_doi, doi_rehearsal';
+  'tag, state, components, dr_format_version, counts, frozen_at, published_at, withdrawn_at, retired_at, doi, notes, known_issues, scope, field, version_label, authors, concept_doi, doi_rehearsal, bundle';
 
 /** A field-level component name: an imaging component, one instrument of one
  *  field (`<instrument>/<field>`), or photometry/<field>/<catalog>. */

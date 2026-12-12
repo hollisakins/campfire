@@ -6,7 +6,9 @@
 -- operator tables the sampler cannot cover are filled here so /admin renders
 -- populated locally: the NIRCam exposure-review queue, deploy events, deploy
 -- leases, an inspection access request, a sync snapshot and a fresh burst of
--- inspection activity for the 7-day counters.
+-- inspection activity for the 7-day counters. Further down, states the
+-- portal shows that the sample lacks: an object that needs review, a map
+-- layer, a pending invite and the snapshot of the NIRSpec release.
 --
 -- Everything derives from the rows seed.sql inserted (listed in
 -- supabase/config.toml [db.seed] sql_paths after it), so a seed regeneration
@@ -360,4 +362,62 @@ BEGIN
     ('nirspec-v0.9', (now() - interval '40 days')::date, 'Redshifts of three objects in the UDS field were swapped.'),
     (latest, (now() AT TIME ZONE 'UTC')::date, 'Tile B3 of F150W has a satellite trail near its southern edge.'),
     (latest, (now() AT TIME ZONE 'UTC')::date, 'The F770W weight maps are a factor of two too high; the science images are unaffected.');
+END $$;
+
+-- --- An object that needs review: signed off before its newest spectrum was published (the triggers derive the badge) ---
+-- A proprietary one (user@ sees it, viewer@ does not): a public one would make every NIRSpec freeze refuse.
+DO $$
+DECLARE
+  obj integer;
+  seen integer[];
+BEGIN
+  SELECT o.object_id, (array_agg(s.spectrum_id ORDER BY s.spectrum_id))[1:count(*) - 1] INTO obj, seen
+    FROM public.objects o
+    JOIN public.targets t ON t.object_id = o.object_id
+    JOIN public.spectra s ON s.target_name = t.target_name AND s.deploy_status = 'published'
+   WHERE o.is_active AND o.last_inspected_at IS NOT NULL AND o.redshift_quality BETWEEN 1 AND 3
+     AND NOT EXISTS (SELECT 1 FROM public.programs p WHERE p.program_slug = ANY (o.programs) AND p.is_public)
+   GROUP BY o.object_id HAVING count(*) >= 2
+   ORDER BY o.object_id LIMIT 1;
+  UPDATE public.objects SET reviewed_spectrum_ids = seen WHERE object_id = obj;
+  IF NOT COALESCE((SELECT needs_review FROM public.objects WHERE object_id = obj), false) THEN
+    RAISE EXCEPTION 'seed: no object could be put in the needs-review state';
+  END IF;
+END $$;
+
+-- --- A map layer for the imaging release's field (tiles from `scripts/dr_rehearsal/rehearse.py serve`) ---
+INSERT INTO public.map_layers (field, filter, tile_base_url, min_zoom, max_zoom, tile_size, ra_min, ra_max, dec_min, dec_max,
+                               wcs_params, image_width, image_height, is_default)
+SELECT f.field, 'rgb', 'http://localhost:8792/tiles/' || f.field, 0, 6, 256,
+       f.ra - 0.2, f.ra + 0.2, f.dec - 0.2, f.dec + 0.2,
+       jsonb_build_object('crpix1', 24000, 'crpix2', 24000, 'crval1', f.ra, 'crval2', f.dec,
+                          'cd1_1', -8.3333e-6 / cos(radians(f.dec)), 'cd2_2', 8.3333e-6, 'naxis1', 48000, 'naxis2', 48000),
+       48000, 48000, true
+  FROM (SELECT t.field, avg(t.ra) AS ra, avg(t.dec) AS dec
+          FROM public.targets t
+         WHERE t.field = (SELECT r.field FROM public.dr_releases r WHERE r.scope = 'imaging' ORDER BY r.tag LIMIT 1)
+         GROUP BY t.field) f;
+
+-- --- A pending invite: invitee@campfire.dev (password123), no profile or grants until /welcome is completed ---
+INSERT INTO auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at,
+                        confirmation_token, recovery_token, email_change_token_new, email_change, raw_user_meta_data)
+VALUES ('66666666-6666-6666-6666-666666666666', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+        'invitee@campfire.dev', extensions.crypt('password123', extensions.gen_salt('bf')), now(), now(), now(),
+        '', '', '', '', '{}'::jsonb);
+INSERT INTO auth.identities (id, user_id, identity_data, provider, provider_id, last_sign_in_at, created_at, updated_at)
+VALUES (gen_random_uuid(), '66666666-6666-6666-6666-666666666666',
+        jsonb_build_object('sub', '66666666-6666-6666-6666-666666666666', 'email', 'invitee@campfire.dev'),
+        'email', '66666666-6666-6666-6666-666666666666', now(), now(), now());
+INSERT INTO public.pending_invites (email, full_name, program_slugs, can_comment, can_inspect, invited_by, created_at)
+SELECT 'invitee@campfire.dev', 'Invited User',
+       ARRAY[(SELECT program_slug FROM public.programs WHERE NOT is_public ORDER BY program_slug LIMIT 1),
+             (SELECT program_slug FROM public.programs WHERE is_public ORDER BY program_slug LIMIT 1)],
+       true, false, '11111111-1111-1111-1111-111111111111', now() - interval '1 day';
+
+-- --- The NIRSpec release's snapshot (snap_<tag>), built by the real dr_snapshot_build ---
+DO $$
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role": "service_role"}', true);
+  PERFORM public.dr_snapshot_build(r.tag) FROM public.dr_releases r WHERE r.scope = 'nirspec' AND r.state = 'published';
+  PERFORM set_config('request.jwt.claims', '', true);
 END $$;

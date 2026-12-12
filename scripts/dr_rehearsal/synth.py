@@ -102,6 +102,14 @@ def _sidecar(stem: str, kind: str) -> bytes:
     return _json(body)
 
 
+def spectrum_sidecar(key: str) -> bytes:
+    """The sidecar file at *key* (`..._spec.json`, `_spec_1d.json`, `_zfit.json` or `_lines.json`)."""
+    found = re.search(r'_(spec_1d|spec|zfit|lines)\.json$', key)
+    if not found:
+        raise ValueError(f'not a spectrum sidecar: {key}')
+    return _sidecar(key[:found.start()], found.group(1))
+
+
 def member_bytes(key: str, product: str, salt: str = '') -> tuple[bytes, bytes]:
     """(bytes as stored, bytes as hashed) of the file for *key*. They differ
     only for a gzipped mosaic, whose frozen hash is of the uncompressed image.

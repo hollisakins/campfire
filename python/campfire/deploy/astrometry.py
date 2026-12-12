@@ -3,13 +3,13 @@ Astrometric correction for MSA shutter positions.
 
 Cross-matches the MSA planning catalog against a photometric reference catalog
 to derive a 2D polynomial correction field, then applies it to shutter
-center_ra / center_dec values.  This aligns the shutter overlay with the
+ra / dec values.  This aligns the shutter overlay with the
 imaging astrometry used by the web map tiles.
 
 The reference catalog path is read from imaging.toml (per-field
 ``reference_catalog`` key).
 
-The workflow mirrors scripts/plot_slits.py:
+The workflow:
   1. Load MSA catalog  (products/{obs}/{obs}_msacat.csv)
   2. Load per-field photometric reference catalog (from imaging.toml)
   3. Cross-match within 0.3"
@@ -113,7 +113,7 @@ def _fit_correction(msa_coords, ref_coords):
 
 def correct_shutter_positions(shutters_data, obs_dir, obs_name, field, imaging_config):
     """
-    Apply astrometric corrections to shutter ``center_ra`` / ``center_dec``.
+    Apply astrometric corrections to shutter ``ra`` / ``dec``.
 
     Reads the ``reference_catalog`` path for *field* from *imaging_config*
     (the parsed imaging.toml dict).
@@ -141,8 +141,8 @@ def correct_shutter_positions(shutters_data, obs_dir, obs_name, field, imaging_c
 
     # Filter MSA catalog to within 1.5' of observed shutter positions
     # (avoids fitting to distant, unrelated MSA sources)
-    shutter_ras = [r['center_ra'] for r in shutters_data]
-    shutter_decs = [r['center_dec'] for r in shutters_data]
+    shutter_ras = [r['ra'] for r in shutters_data]
+    shutter_decs = [r['dec'] for r in shutters_data]
     obs_coords = SkyCoord(shutter_ras, shutter_decs, unit='deg')
     idx, d2d, _ = msa_coords.match_to_catalog_sky(obs_coords)
     msa_coords = msa_coords[d2d < 1.5 * u.arcmin]
@@ -161,14 +161,14 @@ def correct_shutter_positions(shutters_data, obs_dir, obs_name, field, imaging_c
     # Apply correction to every shutter record
     n_clipped = 0
     for rec in shutters_data:
-        dra = ra_corr(rec['center_ra'], rec['center_dec']) / 3600   # arcsec → deg
-        ddec = dec_corr(rec['center_ra'], rec['center_dec']) / 3600
-        # Clip extreme outliers (same 0.29" threshold as plot_slits.py)
+        dra = ra_corr(rec['ra'], rec['dec']) / 3600   # arcsec → deg
+        ddec = dec_corr(rec['ra'], rec['dec']) / 3600
+        # Clip extreme outliers (0.29")
         if abs(dra) > 8e-5 or abs(ddec) > 8e-5:
             n_clipped += 1
             continue
-        rec['center_ra'] += dra
-        rec['center_dec'] += ddec
+        rec['ra'] += dra
+        rec['dec'] += ddec
 
     n_corrected = len(shutters_data) - n_clipped
     return n_corrected, n_matches

@@ -36,15 +36,15 @@ FITS = f"/tmp/lfr_{SUFFIX}.fits"
 def fixtures():
     r = run_sql(
         f"""
-        INSERT INTO programs (slug, program_name, is_public) VALUES ('{PROGRAM}', 'Stale race', true);
-        INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES ('{OBS}', '{PROGRAM}', 9987, 'zzz_lfr_field');
-        INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum, redshift_inspected, redshift_quality)
+        INSERT INTO programs (program_slug, program_name, is_public) VALUES ('{PROGRAM}', 'Stale race', true);
+        INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES ('{OBS}', '{PROGRAM}', 9987, 'zzz_lfr_field');
+        INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum, redshift_inspected, redshift_quality)
           VALUES ('{OBJECT}', 'zzz_lfr_field', 155.0, 2.0, '{{{PROGRAM}}}', '{{{OBS}}}', true, 5.0, 3),
                  ('{OBJECT2}', 'zzz_lfr_field', 155.01, 2.0, '{{{PROGRAM}}}', '{{{OBS}}}', true, 2.0, 3);
-        INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id)
-          VALUES ('{TARGET}', 'zzz_lfr_field', 155.0, 2.0, '{PROGRAM}', '{OBS}', (SELECT id FROM objects WHERE object_id = '{OBJECT}')),
-                 ('{TARGET2}', 'zzz_lfr_field', 155.0, 2.001, '{PROGRAM}', '{OBS}', (SELECT id FROM objects WHERE object_id = '{OBJECT}'));
-        INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status)
+        INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id)
+          VALUES ('{TARGET}', 'zzz_lfr_field', 155.0, 2.0, '{PROGRAM}', '{OBS}', (SELECT object_id FROM objects WHERE object_name = '{OBJECT}')),
+                 ('{TARGET2}', 'zzz_lfr_field', 155.0, 2.001, '{PROGRAM}', '{OBS}', (SELECT object_id FROM objects WHERE object_name = '{OBJECT}'));
+        INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status)
           VALUES ('{TARGET}', 'PRISM', '{FITS}', 10.0, 1000.0, 'published');
         """
     )
@@ -54,12 +54,12 @@ def fixtures():
     finally:
         run_sql(
             f"""
-            DELETE FROM line_fits WHERE target_id IN ('{TARGET}', '{TARGET2}');
+            DELETE FROM line_fits WHERE spectrum_id IN (SELECT spectrum_id FROM spectra WHERE fits_path = '{FITS}');
             DELETE FROM spectra WHERE fits_path = '{FITS}';
-            DELETE FROM targets WHERE target_id IN ('{TARGET}', '{TARGET2}');
-            DELETE FROM objects WHERE object_id IN ('{OBJECT}', '{OBJECT2}');
-            DELETE FROM observations WHERE name = '{OBS}';
-            DELETE FROM programs WHERE slug = '{PROGRAM}';
+            DELETE FROM targets WHERE target_name IN ('{TARGET}', '{TARGET2}');
+            DELETE FROM objects WHERE object_name IN ('{OBJECT}', '{OBJECT2}');
+            DELETE FROM observations WHERE observation = '{OBS}';
+            DELETE FROM programs WHERE program_slug = '{PROGRAM}';
             """
         )
 
@@ -69,16 +69,16 @@ def _insert_fit_sql() -> str:
     # written as the deploy writes it: the writer RPC, fit row + lines rows
     return (
         "SELECT public.line_fits_upsert(jsonb_build_array(jsonb_build_object("
-        f"'spectrum_id', s.id, 'target_id', '{TARGET}', 'grating', 'PRISM', 'program_slug', '{PROGRAM}', 'observation', '{OBS}', "
-        f"'z_used', 5.0, 'z_source', 'inspected', 'z_quality', 3, 'object_id', '{OBJECT}', 'object_version', o.version, "
+        f"'spectrum_id', s.spectrum_id, 'grating', 'PRISM', 'program_slug', '{PROGRAM}', 'observation', '{OBS}', "
+        f"'z_used', 5.0, 'z_source', 'inspected', 'z_quality', 3, 'fit_object_name', '{OBJECT}', 'object_version', o.version, "
         "'n_lines', 1, 'n_detected', 1, 'fit_version', 'test', "
         "'lines', jsonb_build_object('CIII1908', jsonb_build_object('component','doublet','wave_rest',1907.7,'flux',1e-18,'flux_err',1e-19,'snr',10.0))))) "
-        f"FROM spectra s, objects o WHERE s.fits_path = '{FITS}' AND o.object_id = '{OBJECT}';"
+        f"FROM spectra s, objects o WHERE s.fits_path = '{FITS}' AND o.object_name = '{OBJECT}';"
     )
 
 
 def _flag() -> str:
-    return _scalar(f"\\t on\nSELECT f.stale_redshift FROM line_fits f WHERE f.target_id = '{TARGET}';")
+    return _scalar(f"\\t on\nSELECT f.stale_redshift FROM line_fits f JOIN spectra s ON s.spectrum_id = f.spectrum_id WHERE s.fits_path = '{FITS}';")
 
 
 @requires_local_db
@@ -89,7 +89,7 @@ def test_fit_insert_then_inspection_serializes(fixtures):
     try:
         a.send_and_wait("BEGIN;", "A_BEGUN")
         a.send_and_wait(_insert_fit_sql(), "A_INSERTED")
-        b.send(f"UPDATE objects SET redshift_inspected = 5.1 WHERE object_id = '{OBJECT}';")
+        b.send(f"UPDATE objects SET redshift_inspected = 5.1 WHERE object_name = '{OBJECT}';")
         b.send("\\echo B_DONE")
         _wait_until_blocked("race_b")
         a.send_and_wait("COMMIT;", "A_COMMITTED")
@@ -106,7 +106,7 @@ def test_inspection_then_fit_insert_serializes(fixtures):
     a, b = Session("a"), Session("b")
     try:
         b.send_and_wait("BEGIN;", "B_BEGUN")
-        b.send_and_wait(f"UPDATE objects SET redshift_inspected = 5.1 WHERE object_id = '{OBJECT}';", "B_UPDATED")
+        b.send_and_wait(f"UPDATE objects SET redshift_inspected = 5.1 WHERE object_name = '{OBJECT}';", "B_UPDATED")
         a.send("BEGIN;")
         a.send(_insert_fit_sql())
         a.send("\\echo A_INSERTED")
@@ -122,8 +122,8 @@ def test_inspection_then_fit_insert_serializes(fixtures):
 def _line_object() -> str:
     return _scalar(
         "\\t on\n"
-        f"SELECT o.object_id FROM lines l JOIN spectra s ON s.id = l.spectrum_id "
-        f"JOIN objects o ON o.id = l.object_id WHERE s.fits_path = '{FITS}' LIMIT 1;"
+        f"SELECT o.object_name FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id "
+        f"JOIN objects o ON o.object_id = l.object_id WHERE s.fits_path = '{FITS}' LIMIT 1;"
     )
 
 
@@ -136,7 +136,7 @@ def test_fit_insert_then_target_regroup_serializes(fixtures):
     try:
         a.send_and_wait("BEGIN;", "A_BEGUN")
         a.send_and_wait(_insert_fit_sql(), "A_INSERTED")
-        b.send(f"UPDATE targets SET object_id = (SELECT id FROM objects WHERE object_id = '{OBJECT2}') WHERE target_id = '{TARGET}';")
+        b.send(f"UPDATE targets SET object_id = (SELECT object_id FROM objects WHERE object_name = '{OBJECT2}') WHERE target_name = '{TARGET}';")
         b.send("\\echo B_DONE")
         _wait_until_blocked("race_b")
         a.send_and_wait("COMMIT;", "A_COMMITTED")
@@ -153,7 +153,7 @@ def test_target_regroup_then_fit_insert_serializes(fixtures):
     a, b = Session("a"), Session("b")
     try:
         b.send_and_wait("BEGIN;", "B_BEGUN")
-        b.send_and_wait(f"UPDATE targets SET object_id = (SELECT id FROM objects WHERE object_id = '{OBJECT2}') WHERE target_id = '{TARGET}';", "B_UPDATED")
+        b.send_and_wait(f"UPDATE targets SET object_id = (SELECT object_id FROM objects WHERE object_name = '{OBJECT2}') WHERE target_name = '{TARGET}';", "B_UPDATED")
         a.send("BEGIN;")
         a.send(_insert_fit_sql())
         a.send("\\echo A_INSERTED")
@@ -177,8 +177,8 @@ def test_spectrum_move_then_destination_regroup_serializes(fixtures):
     a, b = Session("a"), Session("b")
     try:
         a.send_and_wait("BEGIN;", "A_BEGUN")
-        a.send_and_wait(f"UPDATE spectra SET target_id = '{TARGET2}' WHERE fits_path = '{FITS}';", "A_MOVED")
-        b.send(f"UPDATE targets SET object_id = (SELECT id FROM objects WHERE object_id = '{OBJECT2}') WHERE target_id = '{TARGET2}';")
+        a.send_and_wait(f"UPDATE spectra SET target_name = '{TARGET2}' WHERE fits_path = '{FITS}';", "A_MOVED")
+        b.send(f"UPDATE targets SET object_id = (SELECT object_id FROM objects WHERE object_name = '{OBJECT2}') WHERE target_name = '{TARGET2}';")
         b.send("\\echo B_DONE")
         _wait_until_blocked("race_b")
         a.send_and_wait("COMMIT;", "A_COMMITTED")

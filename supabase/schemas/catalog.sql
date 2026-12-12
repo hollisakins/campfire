@@ -791,6 +791,7 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('files', 'component', 10, 'string', NULL, 'Part of the release the file belongs to (nirspec, or <instrument>/<field> for an imaging instrument''s files of the field).', false, ARRAY['release'], NULL, NULL),
              ('files', 'science_hash', 11, 'string', NULL, 'sha256 of the science content, for spectrum and line-fit FITS files (spectra.science_hash).', false, ARRAY['release'], NULL, NULL),
              ('files', 'stamped', 12, 'bool', NULL, 'True when the file''s FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card.', false, ARRAY['release'], NULL, NULL),
+             ('files', 'decompressed_sha256', 13, 'string', NULL, 'sha256 (hex) of the file once decompressed, for a file stored gzipped (a mosaic): the hash fixed when the release was frozen, against which the decompressed file is verified. Empty for a file that is not stored gzipped.', false, ARRAY['release'], NULL, NULL),
              ('mosaics', 'instrument', 1, 'string', NULL, 'Instrument of the mosaic (nircam, miri, ...).', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('mosaics', 'telescope', 2, 'string', NULL, 'Telescope the instrument is on (JWST, HST).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('mosaics', 'field', 3, 'string', NULL, 'Field of the mosaic.', true, ARRAY['catalog', 'release'], NULL, NULL),

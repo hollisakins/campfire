@@ -83,11 +83,11 @@ The full flag list lives in the [CLI Reference](/docs/api/cli#downloading-files)
 
 Three things to internalise:
 
-1. **`query_objects` vs `query_spectra`.** An *object* is one sky position (with inspection state — redshift, redshift_quality, tags). A *spectrum* is one extraction at that position (with `spectrum_id`, `grating`, per-spectrum DQ flags). One object usually has multiple spectra across gratings and programs.
+1. **`query_objects` vs `query_spectra`.** An *object* is one sky position (with inspection state — redshift, redshift_quality, tags). A *spectrum* is one extraction at that position (with `spectrum_name`, `grating`, per-spectrum DQ flags). One object usually has multiple spectra across gratings and programs.
 
-2. **`Object` is a typed dataclass with everything attached.** `cf.get_object(object_id)` returns an `Object` whose `.spectra` is a numpy-style filterable `SpectrumCollection`, and whose `.photometry` is a `Photometry` instance (or `None`).
+2. **`Object` is a typed dataclass with everything attached.** `cf.get_object(object_name)` returns an `Object` whose `.spectra` is a numpy-style filterable `SpectrumCollection`, and whose `.photometry` is a `Photometry` instance (or `None`).
 
-3. **`SpectrumData` is the actual numpy arrays.** `spec.open()` (or `cf.open_spectrum(spectrum_id)`) reads the FITS file from disk if downloaded, otherwise fetches it from the API and caches it locally.
+3. **`SpectrumData` is the actual numpy arrays.** `spec.open()` (or `cf.open_spectrum(spectrum_name)`) reads the FITS file from disk if downloaded, otherwise fetches it from the API and caches it locally.
 
 ---
 
@@ -102,13 +102,13 @@ high_z = cf.query_objects(
     inspected_only=True,
 )
 print(f"Found {len(high_z)} high-z galaxies")
-high_z['object_id', 'field', 'redshift', 'redshift_quality', 'max_snr'][:5]
+high_z['object_name', 'field', 'redshift', 'redshift_quality', 'max_snr'][:5]
 ```
 
 ```
 Found 2366 high-z galaxies
 
-     object_id      field  redshift redshift_quality     max_snr
+    object_name     field  redshift redshift_quality     max_snr
 ------------------- ----- --------- ---------------- ----------------
 J001348.33-301914.6 a2744 10.206251                4  7.7858099937439
 J001348.47-301935.7 a2744  7.425598                4 33.1221122741699
@@ -151,7 +151,7 @@ print(obj.spectra)
 
 ```
 SpectrumCollection (12 spectra)
-spectrum_id                        grating      SNR  exp_time  local
+spectrum_name                      grating      SNR  exp_time  local
 --------------------------------------------------------------------
 c3po_p2_g140m_f100lp_46403         G140M       11.3     47268      Y
 c3po_p2_g395m_f290lp_46403         G395M      184.6     36764      Y
@@ -213,7 +213,7 @@ The client transparently uses local data when available and falls back to the AP
 |---|---|---|
 | `cf.query_objects()` / `query_spectra()` | SQLite — unlimited, instant | API — capped at 1000, paginated |
 | `cf.iter_objects()` / `iter_spectra()` | SQLite | API auto-pagination |
-| `cf.get_object(id)` / `cf.get_spectrum(id)` | SQLite | API search fallback |
+| `cf.get_object(name)` / `cf.get_spectrum(name)` | SQLite | API search fallback |
 | `cf.open_spectrum(id)` | reads local FITS | downloads + caches FITS |
 
 `cf.is_local` tells you which mode you're in; `cf.last_synced` shows the timestamp. Pass `remote=True` to any query to force the API path even when synced data is available — useful for verifying that your local copy is current.

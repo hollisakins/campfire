@@ -13,7 +13,6 @@ Usage (as subcommand of campfire):
     campfire deploy json  --obs ember_uds_p4 --source-ids 12345
     campfire deploy zfit  --obs ember_uds_p4 --force-overwrite
     campfire deploy thumbnails --obs ember_uds_p4
-    campfire deploy slits --obs ember_uds_p4
     campfire deploy remove --obs ember_uds_p4 --dry-run
 
     campfire deploy objects                    # reconcile (default)
@@ -75,7 +74,6 @@ from campfire.deploy.deploy import (
     deploy_observation,
     deploy_pointings,
     deploy_shutters,
-    deploy_slits,
     deploy_thumbnails,
     deploy_zfit,
 )
@@ -866,16 +864,6 @@ def thumbnails(ctx, config_path, obs, dry_run, local, source_ids):
         )
 
 
-@deploy_group.command()
-@shared_options
-@click.pass_context
-def slits(ctx, config_path, obs, dry_run, local):
-    """Deploy slit geometry data to Supabase (legacy)."""
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    for obs_name in obs:
-        deploy_slits(obs_name, config, dry_run=dry_run)
-
-
 def _lifecycle_transition(ctx, config_path, obs, dry_run, local, *, to_status, verb,
                           field=None, instruments=()):
     """Shared body for the publish/revoke subcommands (epic #210, B2 / #261).
@@ -1080,7 +1068,7 @@ def pointings(ctx, config_path, obs, dry_run, local):
 @deploy_group.command()
 @shared_options
 @click.option('--force', is_flag=True,
-              help='Proceed even if targets have user inspection data.')
+              help='Proceed even if spectra of the observation were inspected.')
 @click.option('--supabase-only', is_flag=True,
               help='Skip R2 deletion, only clean up Supabase.')
 @click.option('--auto-approve', is_flag=True,
@@ -1092,12 +1080,13 @@ def remove(ctx, config_path, obs, dry_run, local, force, supabase_only,
            auto_approve, skip_rebuild):
     """Un-deploy observation data from Supabase + R2.
 
-    Wipes targets, spectra, shutters, slit_regions for the observation and
+    Wipes targets, spectra and shutters for the observation and
     the matching R2 prefixes (spectra/, rgb/, sed/), then reconciles the
     objects table for the affected field (preserving inspection state).
     Preserves the observations row and deployments history.
 
-    Refuses if any target has user inspection data unless --force.
+    Refuses if any spectrum was inspected (reviewed at the last inspection or
+    DQ-flagged) unless --force.
     """
     from campfire.deploy.remove import RemovalLeaseLost, RemovalRefused, remove_observation
 
@@ -1250,16 +1239,16 @@ def objects_reconcile(ctx, config_path, field, all_fields, dry_run, radius, yes,
 @click.option('--config', 'config_path', default=None,
               help='Path to deploy config TOML.')
 @click.option('--object', 'object_ref', required=True, type=str,
-              help='Object to split (IAU object_id or integer DB id).')
-@click.option('--move', 'move_target_ids', multiple=True, type=str,
+              help='Object to split (IAU object_name or integer object_id).')
+@click.option('--move', 'move_target_names', multiple=True, type=str,
               cls=_VariadicOption, required=True,
-              help='Target ID(s) to move to a new object (repeat or space-separate).')
+              help='Target name(s) to move to a new object (repeat or space-separate).')
 @click.option('--dry-run', is_flag=True, help='Show plan without making changes.')
 @click.option('--yes', is_flag=True, help='Skip interactive confirmation.')
 @click.option('--local', is_flag=True,
               help='Use local Supabase (127.0.0.1:54321).')
 @click.pass_context
-def objects_split(ctx, config_path, object_ref, move_target_ids, dry_run, yes, local):
+def objects_split(ctx, config_path, object_ref, move_target_names, dry_run, yes, local):
     """Manually split an object by moving a subset of its targets to a new row.
 
     The original object keeps its DB id, inspection state, comments, and list
@@ -1278,14 +1267,14 @@ def objects_split(ctx, config_path, object_ref, move_target_ids, dry_run, yes, l
     sb = get_supabase_client(config)
     field = resolve_object_ref(sb, object_ref)['field']
     _confirm_then_lease(config, field, dry_run, yes, split_object,
-                        sb, object_ref, list(move_target_ids))
+                        sb, object_ref, list(move_target_names))
 
 
 @objects.command('merge')
 @click.option('--config', 'config_path', default=None,
               help='Path to deploy config TOML.')
 @click.option('--into', 'survivor_ref', required=True, type=str,
-              help='Survivor object (IAU object_id or integer DB id).')
+              help='Survivor object (IAU object_name or integer object_id).')
 @click.option('--from', 'source_refs', multiple=True, type=str,
               cls=_VariadicOption, required=True,
               help='Source object(s) to fold in (repeat or space-separate).')

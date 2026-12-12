@@ -1,22 +1,48 @@
 """SQLite-based local store for CAMPFIRE metadata and sync state.
 
-The database stores object- and spectrum-level metadata (populated during sync)
-and tracks which FITS files have been downloaded locally. Targets were dropped
-in Phase E; objects are first-class citizens, and spectra join to objects via
-a denormalized ``object_id`` column.
+The database (``$CAMPFIRE_ROOT/meta/campfire.db``) mirrors the catalog streams
+of ``/api/v1/sync/*`` and records which files are on this machine and which
+this machine pushed (``storage_objects``).
+
+Six tables are the catalog model's (``campfire.model``, catalog surface):
+``objects``, ``spectra``, ``line_fits``, ``lines``, ``catalog_matches`` and
+``photometry``. Their columns are the model's, in the model's order and with
+its types (:data:`MIRROR_ONLY` adds the mirror's own bookkeeping, and
+:data:`NOT_SYNCED` leaves out the model columns no sync stream carries). List
+columns hold JSON text (``model.sqlite_value`` / ``model.sqlite_read``). The
+wire rows stay nested: a line-fit row carries its lines as ``{line: record}``,
+a cross-match its bands as ``photometry.bands``; the upserts flatten them into
+``lines`` and long ``photometry`` with ``model.shape`` / ``model.project`` and
+replace a fit's lines, or a match's bands, as a set.
+
+Every row carries its keys as the catalog does: ``<thing>_id`` is the integer
+key and ``<thing>_name`` the text name. ``object_id`` on spectra, lines,
+cross-matches and photometry is read from the wire row when it carries one,
+else resolved here through ``objects.object_name``
+(:meth:`LocalStore.resolve_object_ids`). ``storage_objects`` and the tag
+tables are hand-written and keyed on names (``spectrum_name``,
+``object_name``).
+
+A database of another schema version (or another catalog model version) is
+not opened (:class:`SchemaMismatchError`). :func:`rebuild_store` rebuilds it,
+carrying across what only this machine knows (``storage_objects``' ``local_*``
+and ``pushed_*`` bookkeeping); the sync cursors start over, so the next sync is
+a full one.
 """
 
 import math
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from campfire import model as _model
 from campfire.modality import client_product_types
 
 
-# Schema version — bump when tables change. Existing DBs at a lower version
-# will raise SchemaMismatchError and must be deleted + re-synced.
+# Schema version — bump when tables change. A database at another version is
+# rebuilt by `rebuild_store` (storage bookkeeping carried, the catalog re-synced).
 #   v6 (epic #210): storage_objects is now the single download/availability
 #   layer. The spectra table holds science metadata only; file keys, hashes, and
 #   local-download bookkeeping moved to the storage_objects mirror.
@@ -26,7 +52,15 @@ from campfire.modality import client_product_types
 #   science-only NIRCam identity, and the pushed_* columns carry the PUSH-side
 #   bookkeeping (`campfire push` / deploy dedup) — the mirror now serves both
 #   transfer directions.
-SCHEMA_VERSION = 13  # 13: spectra.filter (#683); 12: line_fits / catalog_matches table names (Catalog Read Model phase 2c); 11: objects.needs_review (P3); 10: spectra.science_hash (P0b); 9: line_fits
+SCHEMA_VERSION = 14  # 14: the six catalog tables from campfire.model (<thing>_id integer keys, <thing>_name names; lines and long photometry tables; lists as JSON); 13: spectra.filter (#683); 12: line_fits / catalog_matches table names; 11: objects.needs_review; 10: spectra.science_hash; 9: line_fits
+
+#: ``_meta`` key holding the catalog model version the six model tables were built from.
+MODEL_VERSION_META = "mirror_model_version"
+
+
+def _model_version() -> str:
+    major, minor = _model.catalog_version()
+    return f"{major}.{minor}"
 
 
 # Product-type classes the client download engine understands. Finals are the
@@ -52,175 +86,184 @@ DOWNLOADABLE_PRODUCT_TYPES = FINAL_PRODUCT_TYPES + INTERMEDIATE_PRODUCT_TYPES
 STORAGE_SYNC_CURSOR_META = "storage_sync_cursor"
 
 
-# Columns exposed on `objects` from `/sync/objects`.
-OBJECT_COLUMNS = [
-    "id", "object_id", "field", "ra", "dec",
-    "n_targets", "n_spectra",
-    "programs", "gratings", "observations",
-    "member_target_ids",
-    "max_snr", "max_exposure_time",
-    "redshift", "redshift_auto", "redshift_inspected", "redshift_quality",
-    "last_inspected_at", "last_inspected_by",
-    "last_data_change_at", "staleness_reason", "needs_review", "version", "is_active",
-    "has_photometry", "photo_z", "photo_z_err_lo", "photo_z_err_hi",
-    "created_at", "updated_at",
-]
+# ---------------------------------------------------------------------------
+# The six catalog-model tables
+# ---------------------------------------------------------------------------
 
+#: The mirrored model tables, in the order they are created.
+MODEL_TABLES = ("objects", "spectra", "line_fits", "lines", "catalog_matches", "photometry")
+
+#: Model columns that no sync stream carries, left out of the mirror table
+#: (with the reason). The streams are the RPCs behind /api/v1/sync/*:
+#: get_objects_for_sync, get_spectra_for_sync, get_line_fits_for_sync (lines
+#: through lines_jsonb_of) and get_photometry_for_sync (bands through
+#: bands_jsonb_of).
+NOT_SYNCED: Dict[str, Dict[str, str]] = {
+    "objects": {
+        "observations": "not on /sync/objects; a query by observation goes through the spectra",
+        "filters": "not on /sync/objects",
+        "redshift_source": "not on /sync/objects",
+        "redshift_auto_spectrum_id": "not on /sync/objects",
+        "reviewed_spectrum_ids": "not on /sync/objects",
+    },
+    "spectra": {
+        "chi2_min": "not on /sync/spectra",
+        "confidence": "not on /sync/spectra",
+    },
+    "line_fits": {
+        "spectrum_science_hash": "not on /sync/lines (stale_spectrum is computed from it on the server)",
+    },
+    "lines": {},
+    "catalog_matches": {
+        "programs": "not on /sync/photometry (the object's programs are on objects)",
+        "ra": "not on /sync/photometry",
+        "dec": "not on /sync/photometry",
+    },
+    "photometry": {},
+}
+
+#: The mirror's own columns beside the model's, ``(name, model type)``: what
+#: the sync rows carry and the client reads that is not a model column, and
+#: the sync bookkeeping (``_synced_at``, the purge boundary of a full sync).
+MIRROR_ONLY: Dict[str, List[Tuple[str, str]]] = {
+    "objects": [
+        ("member_target_names", "list<string>"),  # search; the tag of a member target
+        ("last_data_change_at", "timestamp"),
+        ("needs_review", "bool"),                 # the server's badge flag (`staleness=True`)
+        ("version", "int64"),                     # provenance files record it
+        ("is_active", "bool"),
+        ("created_at", "timestamp"),
+        ("updated_at", "timestamp"),              # the objects stream's cursor
+        ("_synced_at", "timestamp"),
+    ],
+    "spectra": [
+        ("created_at", "timestamp"),
+        ("updated_at", "timestamp"),              # the spectra stream's cursor
+        ("_synced_at", "timestamp"),
+    ],
+    "line_fits": [
+        ("field", "string"),                      # lines.csv / query_lines carry it
+        ("current_object_name", "string"),        # the spectrum's object now (lines.object_id)
+        ("object_version", "int64"),
+        ("created_at", "timestamp"),
+        ("updated_at", "timestamp"),              # the line-fit stream's cursor
+        ("_synced_at", "timestamp"),
+    ],
+    "lines": [],
+    "catalog_matches": [
+        ("object_name", "string"),                # the wire's object key (object_id is resolved from it)
+        ("created_at", "timestamp"),
+        ("updated_at", "timestamp"),              # the photometry stream's cursor
+        ("_synced_at", "timestamp"),
+    ],
+    "photometry": [
+        ("wav", "float64"),                       # Photometry.wavelength, the band order
+        ("wav_min", "float64"),
+        ("wav_max", "float64"),
+    ],
+}
+
+#: Values a missing (or null) wire value takes, as the upserts always did.
+_FILL: Dict[str, dict] = {
+    "objects": {"is_active": True, "needs_review": False, "has_photometry": False,
+                "n_targets": 0, "n_spectra": 0, "redshift_quality": 0},
+    "spectra": {"dq_flags": 0},
+    "line_fits": {"stale_redshift": False, "stale_spectrum": False},
+    "catalog_matches": {"has_pz": False},
+}
+
+#: Text names that are unique in their table beside the integer key.
+_UNIQUE_NAME = {"objects": "object_name", "spectra": "spectrum_name"}
+
+#: Secondary indexes of the model tables.
+_INDEXES = {
+    "objects": ["field", "redshift", "redshift_quality", "is_active"],
+    "spectra": ["target_name", "object_id", "object_name", "observation", "grating", "filter",
+                "crds_context", "cfpipe_version"],
+    "line_fits": ["target_name", "observation", "fit_object_name"],
+    "lines": ["object_id"],
+    "catalog_matches": ["object_id", "object_name"],
+    "photometry": ["object_id"],
+}
+
+
+def table_columns(table: str) -> List[Tuple[str, str]]:
+    """The columns of mirror table *table*, ``(name, model type)``: the model's
+    catalog columns in order (less :data:`NOT_SYNCED`), then :data:`MIRROR_ONLY`."""
+    skip = NOT_SYNCED[table]
+    cols = [(c.name, c.type) for c in _model.columns(table, _model.CATALOG) if c.name not in skip]
+    return cols + list(MIRROR_ONLY[table])
+
+
+def _model_table_ddl(table: str) -> str:
+    key = _model.key(table)
+    lines = []
+    for name, type_ in table_columns(table):
+        decl = f"    {name} {_model.sqlite_type(type_)}"
+        if key == [name] and type_ == "int64":
+            decl += " PRIMARY KEY"
+        elif _UNIQUE_NAME.get(table) == name:
+            decl += " UNIQUE NOT NULL"
+        lines.append(decl)
+    if len(key) > 1:
+        lines.append(f"    PRIMARY KEY ({', '.join(key)})")
+    sql = f"CREATE TABLE IF NOT EXISTS {table} (\n" + ",\n".join(lines) + "\n);\n"
+    for col in _INDEXES.get(table, []):
+        sql += f"CREATE INDEX IF NOT EXISTS idx_{table}_{col} ON {table}({col});\n"
+    return sql
+
+
+# Export column sets (meta/*.csv and the query_lines table).
 OBJECT_EXPORT_COLUMNS = [
-    "object_id", "field", "ra", "dec",
+    "object_id", "object_name", "field", "ra", "dec",
     "redshift", "redshift_auto", "redshift_inspected", "redshift_quality",
     "n_targets", "n_spectra",
-    "programs", "gratings", "observations", "member_target_ids",
+    "programs", "gratings", "member_target_names",
     "max_snr", "max_exposure_time",
     "has_photometry", "photo_z", "photo_z_err_lo", "photo_z_err_hi",
     "last_inspected_at", "last_inspected_by",
-    "last_data_change_at", "staleness_reason", "needs_review",
+    "last_data_change_at", "needs_review",
 ]
 
-# Columns exposed on `spectra` — flat per-spectrum rows. The provenance block
-# (cfpipe_version, crds_context, jwst_version, date_obs, reduced_at) is carried
-# verbatim from the FITS primary header through the catalog so a flux value can
-# be traced to its exact pipeline version + CRDS context without opening FITS.
-SPECTRA_COLUMNS = [
-    "id", "spectrum_id", "target_id", "object_id", "grating", "filter", "fits_path",
-    "file_hash", "science_hash", "file_size", "signal_to_noise", "exposure_time",
-    "cfpipe_version", "crds_context", "jwst_version", "date_obs", "reduced_at",
-    "redshift_auto", "dq_flags",
-    "program_slug", "observation", "field",
-    "local_path", "local_file_hash", "local_file_mtime", "local_file_size",
-    "synced_at", "created_at", "updated_at",
-]
-
+# The provenance block (cfpipe_version, crds_context, jwst_version, date_obs,
+# reduced_at) is carried verbatim from the FITS primary header through the
+# catalog so a flux value can be traced to its exact pipeline version + CRDS
+# context without opening FITS.
 SPECTRA_EXPORT_COLUMNS = [
-    "spectrum_id", "target_id", "object_id", "grating", "filter", "fits_path",
+    "spectrum_id", "spectrum_name", "target_name", "object_id", "object_name",
+    "grating", "filter", "fits_path",
     "file_hash", "science_hash", "file_size", "signal_to_noise", "exposure_time",
     "cfpipe_version", "crds_context", "jwst_version", "date_obs", "reduced_at",
     "redshift_auto", "dq_flags",
     "program_slug", "observation", "field", "local_path",
 ]
 
-# Columns of the line_fits table (mirrors /sync/lines). The per-line values
-# arrive as the `lines` map the stream rebuilds from the server's lines rows
-# (Catalog Read Model phase 2c) and stay a JSON column here; export pivots them
-# into f_/e_/ew_/snr_ columns per line (see db/export.py).
-LINE_FIT_COLUMNS = [
-    "spectrum_id", "spectrum_name", "target_id", "grating", "program_slug",
-    "observation", "field", "current_object_id",
-    "z_used", "z_source", "z_quality", "object_id", "object_version",
-    "z_fit", "z_fit_err", "dv", "dv_err", "sigma_v", "sigma_v_err", "kin_source",
-    "n_lines", "n_detected", "n_broad", "chi2", "dof", "lines",
-    "fit_version", "cfpipe_version", "f_lsf", "spectrum_hash", "fitted_at",
-    "stale_redshift", "stale_spectrum", "created_at", "updated_at",
-]
-
 LINE_FIT_EXPORT_COLUMNS = [
-    "spectrum_name", "target_id", "object_id", "grating", "observation", "program_slug", "field",
+    "spectrum_name", "target_name", "fit_object_name", "grating", "observation", "program_slug", "field",
     "z_used", "z_source", "z_quality", "z_fit", "z_fit_err", "dv", "dv_err",
     "sigma_v", "sigma_v_err", "kin_source", "n_lines", "n_detected", "n_broad",
     "chi2", "dof", "fit_version", "cfpipe_version", "stale_redshift", "stale_spectrum",
     "fitted_at",
 ]
 
-# Columns for the catalog_matches table (mirrors /sync/photometry; the
-# `photometry` map is rebuilt server-side from the photometry rows since 2c).
-PHOTOMETRY_COLUMNS = [
-    "id", "object_id", "field", "catalog_name", "catalog_id",
-    "match_distance_arcsec", "photometry",
-    "photo_z", "photo_z_err_lo", "photo_z_err_hi", "has_pz",
-    "created_at", "updated_at",
-]
-
 PHOTOMETRY_EXPORT_COLUMNS = [
-    "object_id", "field", "catalog_name", "catalog_id",
+    "object_id", "object_name", "field", "catalog_name", "catalog_id",
     "match_distance_arcsec",
     "photo_z", "photo_z_err_lo", "photo_z_err_hi",
 ]
 
+#: The fields of one line in a fit's ``{line: record}`` map (``query_line_fits``).
+_LINE_RECORD_SKIP = {"spectrum_id", "spectrum_name", "fit_object_name", "object_id", "line"}
 
-_SCHEMA_SQL = """
+#: The fields of one band in a match's ``bands`` (``get_photometry_for_object``).
+_BAND_SKIP = {"match_id", "object_id"}
+
+
+_HAND_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS _meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
-
-CREATE TABLE IF NOT EXISTS objects (
-    id INTEGER PRIMARY KEY,
-    object_id TEXT UNIQUE NOT NULL,
-    field TEXT,
-    ra REAL,
-    dec REAL,
-    n_targets INTEGER DEFAULT 0,
-    n_spectra INTEGER DEFAULT 0,
-    programs TEXT,
-    gratings TEXT,
-    observations TEXT,
-    member_target_ids TEXT,
-    max_snr REAL,
-    max_exposure_time REAL,
-    redshift REAL,
-    redshift_auto REAL,
-    redshift_inspected REAL,
-    redshift_quality INTEGER DEFAULT 0,
-    last_inspected_at TEXT,
-    last_inspected_by TEXT,
-    last_data_change_at TEXT,
-    staleness_reason TEXT,
-    needs_review INTEGER DEFAULT 0,
-    version INTEGER,
-    is_active INTEGER DEFAULT 1,
-    has_photometry INTEGER DEFAULT 0,
-    photo_z REAL,
-    photo_z_err_lo REAL,
-    photo_z_err_hi REAL,
-    created_at TEXT,
-    updated_at TEXT,
-    _synced_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_objects_object_id ON objects(object_id);
-CREATE INDEX IF NOT EXISTS idx_objects_field ON objects(field);
-CREATE INDEX IF NOT EXISTS idx_objects_redshift ON objects(redshift);
-CREATE INDEX IF NOT EXISTS idx_objects_redshift_quality ON objects(redshift_quality);
-CREATE INDEX IF NOT EXISTS idx_objects_is_active ON objects(is_active);
-
--- spectra: science metadata only. File keys, hashes, sizes, and local-download
--- bookkeeping live in storage_objects (the single download/availability layer),
--- joined on spectrum_id. query_spectra/get_spectrum surface fits_path/local_path/
--- file_hash via that join for backward compatibility.
-CREATE TABLE IF NOT EXISTS spectra (
-    id INTEGER PRIMARY KEY,
-    spectrum_id TEXT UNIQUE NOT NULL,
-    target_id TEXT,
-    object_id TEXT,
-    grating TEXT NOT NULL,
-    filter TEXT,
-    science_hash TEXT,
-    signal_to_noise REAL,
-    exposure_time REAL,
-    cfpipe_version TEXT,
-    crds_context TEXT,
-    jwst_version TEXT,
-    date_obs TEXT,
-    reduced_at TEXT,
-    redshift_auto REAL,
-    dq_flags INTEGER DEFAULT 0,
-    program_slug TEXT,
-    observation TEXT,
-    field TEXT,
-    created_at TEXT,
-    updated_at TEXT,
-    _synced_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_spectra_spectrum_id ON spectra(spectrum_id);
-CREATE INDEX IF NOT EXISTS idx_spectra_target_id ON spectra(target_id);
-CREATE INDEX IF NOT EXISTS idx_spectra_object_id ON spectra(object_id);
-CREATE INDEX IF NOT EXISTS idx_spectra_observation ON spectra(observation);
-CREATE INDEX IF NOT EXISTS idx_spectra_grating ON spectra(grating);
-CREATE INDEX IF NOT EXISTS idx_spectra_filter ON spectra(filter);
-CREATE INDEX IF NOT EXISTS idx_spectra_dq_flags ON spectra(dq_flags) WHERE dq_flags != 0;
-CREATE INDEX IF NOT EXISTS idx_spectra_crds_context ON spectra(crds_context);
-CREATE INDEX IF NOT EXISTS idx_spectra_cfpipe_version ON spectra(cfpipe_version);
 
 -- storage_objects: local mirror of the server registry (epic #210). The single
 -- local↔cloud availability layer for every product type and BOTH transfer
@@ -231,7 +274,8 @@ CREATE INDEX IF NOT EXISTS idx_spectra_cfpipe_version ON spectra(cfpipe_version)
 -- (push side: pushed_identity is the content identity — sci_dq for NIRCam
 -- exposures, whole-file otherwise — at last successful push, pushed_mtime/size
 -- the file stat at that moment, giving the rsync-style skip-without-rehashing
--- fast path). Both families are preserved across metadata refreshes.
+-- fast path). Both families are preserved across metadata refreshes, and
+-- across a rebuild of the database (rebuild_store).
 CREATE TABLE IF NOT EXISTS storage_objects (
     storage_key TEXT PRIMARY KEY,
     id INTEGER,
@@ -247,7 +291,7 @@ CREATE TABLE IF NOT EXISTS storage_objects (
     observation TEXT,
     field TEXT,
     filter TEXT,
-    spectrum_id TEXT,
+    spectrum_name TEXT,
     exposure_ref TEXT,
     deployment_id INTEGER,
     cfpipe_version TEXT,
@@ -267,70 +311,9 @@ CREATE TABLE IF NOT EXISTS storage_objects (
 
 CREATE INDEX IF NOT EXISTS idx_so_observation ON storage_objects(observation);
 CREATE INDEX IF NOT EXISTS idx_so_product_type ON storage_objects(product_type);
-CREATE INDEX IF NOT EXISTS idx_so_spectrum_id ON storage_objects(spectrum_id);
+CREATE INDEX IF NOT EXISTS idx_so_spectrum_name ON storage_objects(spectrum_name);
 CREATE INDEX IF NOT EXISTS idx_so_obs_product ON storage_objects(observation, product_type);
 CREATE INDEX IF NOT EXISTS idx_so_field_filter ON storage_objects(field, filter);
-
-CREATE TABLE IF NOT EXISTS catalog_matches (
-    id INTEGER PRIMARY KEY,
-    object_id TEXT,
-    field TEXT,
-    catalog_name TEXT,
-    catalog_id TEXT,
-    match_distance_arcsec REAL,
-    photometry TEXT,
-    photo_z REAL,
-    photo_z_err_lo REAL,
-    photo_z_err_hi REAL,
-    has_pz INTEGER DEFAULT 0,
-    created_at TEXT,
-    updated_at TEXT,
-    _synced_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_cm_object_id ON catalog_matches(object_id);
-
-CREATE TABLE IF NOT EXISTS line_fits (
-    spectrum_id INTEGER PRIMARY KEY,
-    spectrum_name TEXT,
-    target_id TEXT,
-    grating TEXT,
-    program_slug TEXT,
-    observation TEXT,
-    field TEXT,
-    current_object_id TEXT,
-    z_used REAL,
-    z_source TEXT,
-    z_quality INTEGER DEFAULT 0,
-    object_id TEXT,
-    object_version INTEGER,
-    z_fit REAL,
-    z_fit_err REAL,
-    dv REAL,
-    dv_err REAL,
-    sigma_v REAL,
-    sigma_v_err REAL,
-    kin_source TEXT,
-    n_lines INTEGER DEFAULT 0,
-    n_detected INTEGER DEFAULT 0,
-    n_broad INTEGER DEFAULT 0,
-    chi2 REAL,
-    dof INTEGER,
-    lines TEXT,
-    fit_version TEXT,
-    cfpipe_version TEXT,
-    f_lsf REAL,
-    spectrum_hash TEXT,
-    fitted_at TEXT,
-    stale_redshift INTEGER DEFAULT 0,
-    stale_spectrum INTEGER DEFAULT 0,
-    created_at TEXT,
-    updated_at TEXT,
-    _synced_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_lf_target_id ON line_fits(target_id);
-CREATE INDEX IF NOT EXISTS idx_lf_observation ON line_fits(observation);
 
 CREATE TABLE IF NOT EXISTS object_lists (
     id INTEGER PRIMARY KEY,
@@ -345,9 +328,9 @@ CREATE TABLE IF NOT EXISTS object_lists (
 );
 
 CREATE TABLE IF NOT EXISTS object_list_memberships (
-    object_id TEXT NOT NULL,
+    object_name TEXT NOT NULL,
     list_slug TEXT NOT NULL,
-    PRIMARY KEY (object_id, list_slug)
+    PRIMARY KEY (object_name, list_slug)
 );
 
 CREATE INDEX IF NOT EXISTS idx_olm_list_slug ON object_list_memberships(list_slug);
@@ -365,10 +348,24 @@ CREATE TABLE IF NOT EXISTS sync_log (
 """
 
 
-class SchemaMismatchError(Exception):
-    """Raised when the on-disk schema version doesn't match the code."""
+def schema_sql() -> str:
+    """The DDL of the whole mirror."""
+    return _HAND_SCHEMA_SQL + "\n".join(_model_table_ddl(t) for t in MODEL_TABLES)
 
-    def __init__(self, db_path: Path, found_version: int, expected_version: int):
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _in(values) -> str:
+    return ",".join("?" * len(values))
+
+
+class SchemaMismatchError(Exception):
+    """Raised when the on-disk schema version (or the catalog model version the
+    tables were built from) doesn't match the code."""
+
+    def __init__(self, db_path: Path, found_version, expected_version):
         self.db_path = db_path
         self.found_version = found_version
         self.expected_version = expected_version
@@ -376,6 +373,69 @@ class SchemaMismatchError(Exception):
             f"Local database schema version {found_version} does not match "
             f"expected version {expected_version}."
         )
+
+
+def _carried_storage_rows(db_path: Path) -> List[dict]:
+    """The ``storage_objects`` rows of an existing database that carry this
+    machine's own state (``local_*`` or ``pushed_*``), whatever its schema
+    version: read without the version check, a version-13 ``spectrum_id``
+    (the spectrum's name there) taken as ``spectrum_name``."""
+    if not db_path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(storage_objects)")}
+            marks = [f"{c} IS NOT NULL" for c in ("local_path", "pushed_identity") if c in cols]
+            if not marks:
+                return []
+            rows = [dict(r) for r in conn.execute(
+                f"SELECT * FROM storage_objects WHERE {' OR '.join(marks)}")]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    for r in rows:
+        if "spectrum_name" not in r and "spectrum_id" in r:
+            r["spectrum_name"] = r.pop("spectrum_id")
+    return rows
+
+
+def rebuild_store(db_path: Path) -> int:
+    """Rebuild the mirror at *db_path* at this client's schema.
+
+    The catalog tables start empty and every sync cursor with them (``_meta``
+    is not carried), so the next sync is a full one. What only this machine
+    knows is carried across: the ``storage_objects`` rows holding ``local_*``
+    (files on disk) or ``pushed_*`` (files this machine pushed) bookkeeping,
+    whole, so they keep their state when the full sync's storage walk returns
+    their key again, and are purged by it like any row when it does not. The
+    new database is built beside the old one and swapped in. Returns the
+    number of rows carried."""
+    db_path = Path(db_path)
+    carried = _carried_storage_rows(db_path)
+    tmp = db_path.with_name(db_path.name + ".rebuild")
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(tmp) + suffix).unlink(missing_ok=True)
+    fresh = LocalStore(tmp)
+    try:
+        cols = [r[1] for r in fresh._conn.execute("PRAGMA table_info(storage_objects)")]
+        for r in carried:
+            names = [c for c in cols if c in r]
+            fresh._conn.execute(
+                f"INSERT OR REPLACE INTO storage_objects ({', '.join(names)}) VALUES ({_in(names)})",
+                [r[c] for c in names],
+            )
+        fresh._conn.commit()
+        fresh._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        fresh.close()
+    for suffix in ("-wal", "-shm"):
+        Path(str(db_path) + suffix).unlink(missing_ok=True)
+        Path(str(tmp) + suffix).unlink(missing_ok=True)
+    os.replace(tmp, db_path)
+    return len(carried)
 
 
 class LocalStore:
@@ -395,7 +455,20 @@ class LocalStore:
         self._conn.create_function("RADIANS", 1, math.radians)
         self._conn.create_function("POWER", 2, math.pow)
 
+        self._cols = {t: table_columns(t) for t in MODEL_TABLES}
+        self._types = {t: dict(cols) for t, cols in self._cols.items()}
+
         self._init_schema()
+
+    @classmethod
+    def open_or_rebuild(cls, db_path: Path) -> "LocalStore":
+        """The mirror at *db_path*; one of another schema is rebuilt first
+        (:func:`rebuild_store`)."""
+        try:
+            return cls(db_path)
+        except SchemaMismatchError:
+            rebuild_store(db_path)
+            return cls(db_path)
 
     def _init_schema(self) -> None:
         has_meta = self._conn.execute(
@@ -403,10 +476,10 @@ class LocalStore:
         ).fetchone() is not None
 
         if not has_meta:
-            self._conn.executescript(_SCHEMA_SQL)
-            self._conn.execute(
-                "INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
+            self._conn.executescript(schema_sql())
+            self._conn.executemany(
+                "INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)",
+                [("schema_version", str(SCHEMA_VERSION)), (MODEL_VERSION_META, _model_version())],
             )
             self._conn.commit()
         else:
@@ -414,6 +487,11 @@ class LocalStore:
             if version != SCHEMA_VERSION:
                 self._conn.close()
                 raise SchemaMismatchError(self.db_path, version, SCHEMA_VERSION)
+            built = self.get_meta(MODEL_VERSION_META)
+            if built != _model_version():
+                self._conn.close()
+                raise SchemaMismatchError(self.db_path, f"{version} (catalog model {built})",
+                                          f"{SCHEMA_VERSION} (catalog model {_model_version()})")
 
     def _get_schema_version(self) -> int:
         try:
@@ -439,92 +517,108 @@ class LocalStore:
         self._conn.commit()
 
     # -------------------------------------------------------------------------
+    # Model tables: writing and reading rows
+    # -------------------------------------------------------------------------
+    def _write(self, table: str, records: Iterable[dict]) -> int:
+        """INSERT OR REPLACE *records* (dicts keyed by column) into *table*,
+        each value stored as its column's type stores it."""
+        cols = self._cols[table]
+        fill = _FILL.get(table, {})
+        sql = (f"INSERT OR REPLACE INTO {table} ({', '.join(n for n, _ in cols)}) "
+               f"VALUES ({_in(cols)})")
+        values = []
+        for rec in records:
+            row = []
+            for name, type_ in cols:
+                v = rec.get(name)
+                if v is None and name in fill:
+                    v = fill[name]
+                row.append(_model.sqlite_value(type_, v))
+            values.append(row)
+        self._conn.executemany(sql, values)
+        return len(values)
+
+    def _read(self, table: str, row) -> dict:
+        """A row of *table* (or a query over it) as a dict: list columns parsed,
+        bool columns as bool, ``_synced_at`` dropped."""
+        rec = dict(row)
+        rec.pop("_synced_at", None)
+        types = self._types[table]
+        for k, v in rec.items():
+            t = types.get(k)
+            if t is not None:
+                rec[k] = _model.sqlite_read(t, v)
+        return rec
+
+    @staticmethod
+    def _records(table: str, wire_rows: List[dict], extra: Optional[Dict[str, object]] = None) -> List[dict]:
+        """Wire rows as rows of *table*: the model columns (``model.shape`` then
+        ``model.project``), plus the mirror-only columns read off the shaped
+        rows, plus *extra* on every row."""
+        shaped = _model.shape(table, wire_rows)
+        projected = _model.project(table, shaped)
+        mirror = [n for n, _ in MIRROR_ONLY[table]]
+        out = []
+        for s, p in zip(shaped, projected):
+            rec = dict(p)
+            for n in mirror:
+                rec[n] = s.get(n)
+            if extra:
+                rec.update(extra)
+            out.append(rec)
+        return out
+
+    def resolve_object_ids(self) -> None:
+        """Fill ``object_id`` where a row has none from the object's name: on
+        spectra (``object_name``), cross-matches (``object_name``), lines (their
+        fit's ``current_object_name``, the spectrum's object now) and long
+        photometry (their match's). A wire row that carries ``object_id`` keeps
+        it. Rows whose object is not mirrored stay empty."""
+        self._conn.executescript("""
+            UPDATE spectra SET object_id =
+                (SELECT o.object_id FROM objects o WHERE o.object_name = spectra.object_name)
+             WHERE object_id IS NULL AND object_name IS NOT NULL;
+            UPDATE catalog_matches SET object_id =
+                (SELECT o.object_id FROM objects o WHERE o.object_name = catalog_matches.object_name)
+             WHERE object_id IS NULL AND object_name IS NOT NULL;
+            UPDATE lines SET object_id =
+                (SELECT o.object_id FROM line_fits f JOIN objects o ON o.object_name = f.current_object_name
+                  WHERE f.spectrum_id = lines.spectrum_id)
+             WHERE object_id IS NULL;
+            UPDATE photometry SET object_id =
+                (SELECT m.object_id FROM catalog_matches m WHERE m.match_id = photometry.match_id)
+             WHERE object_id IS NULL;
+        """)
+
+    # -------------------------------------------------------------------------
     # Objects
     # -------------------------------------------------------------------------
     def upsert_objects(self, objects_data: List[dict]) -> int:
         """Insert or update objects from the /sync/objects endpoint.
 
-        Serializes list fields (programs, gratings, observations,
-        member_target_ids) as semicolon-separated strings.
+        INSERT OR REPLACE: reconciliation on the server can rewrite either side
+        of the (object_id, object_name) pair without touching the other (a
+        sub-arcsec ra/dec shift renames the object but keeps its key), so a
+        single ON CONFLICT clause can't catch the crossed case. There are no
+        local-only columns on objects, so wholesale replacement is safe. The
+        row's ``lists`` become its tag memberships.
         """
-        now = datetime.now(timezone.utc).isoformat()
-        count = 0
-
-        for obj in objects_data:
-            programs = ";".join(obj.get("programs") or [])
-            gratings = ";".join(obj.get("gratings") or [])
-            observations = ";".join(obj.get("observations") or [])
-            member_ids = ";".join(str(m) for m in (obj.get("member_target_ids") or []))
-
-            # INSERT OR REPLACE: reconciliation on the server can rewrite
-            # either side of the (id, object_id) pair without touching the
-            # other (e.g. a sub-arcsec ra/dec shift bumps the IAU name but
-            # keeps the row id), so a single ON CONFLICT clause can't catch
-            # the crossed case. There are no local-only columns on objects,
-            # so wholesale replacement is safe.
+        now = _now()
+        rows = list(objects_data)
+        count = self._write("objects", self._records("objects", rows, {"_synced_at": now}))
+        for obj in rows:
+            name = obj.get("object_name")
+            if not name:
+                continue
             self._conn.execute(
-                """
-                INSERT OR REPLACE INTO objects
-                    (id, object_id, field, ra, dec,
-                     n_targets, n_spectra, programs, gratings, observations,
-                     member_target_ids, max_snr, max_exposure_time,
-                     redshift, redshift_auto, redshift_inspected, redshift_quality,
-                     last_inspected_at, last_inspected_by,
-                     last_data_change_at, staleness_reason, needs_review, version, is_active,
-                     has_photometry, photo_z, photo_z_err_lo, photo_z_err_hi,
-                     created_at, updated_at, _synced_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    obj.get("id"),
-                    obj.get("object_id"),
-                    obj.get("field"),
-                    obj.get("ra"),
-                    obj.get("dec"),
-                    obj.get("n_targets", 0),
-                    obj.get("n_spectra", 0),
-                    programs,
-                    gratings,
-                    observations,
-                    member_ids,
-                    obj.get("max_snr"),
-                    obj.get("max_exposure_time"),
-                    obj.get("redshift"),
-                    obj.get("redshift_auto"),
-                    obj.get("redshift_inspected"),
-                    obj.get("redshift_quality", 0),
-                    obj.get("last_inspected_at"),
-                    obj.get("last_inspected_by"),
-                    obj.get("last_data_change_at"),
-                    obj.get("staleness_reason"),
-                    1 if obj.get("needs_review") else 0,
-                    obj.get("version"),
-                    1 if obj.get("is_active", True) else 0,
-                    1 if obj.get("has_photometry") else 0,
-                    obj.get("photo_z"),
-                    obj.get("photo_z_err_lo"),
-                    obj.get("photo_z_err_hi"),
-                    obj.get("created_at"),
-                    obj.get("updated_at"),
-                    now,
-                ),
-            )
-
-            obj_lists = obj.get("lists") or []
-            obj_id_str = obj.get("object_id")
-            if obj_id_str:
-                self._conn.execute(
-                    "DELETE FROM object_list_memberships WHERE object_id = ?",
-                    (obj_id_str,),
+                "DELETE FROM object_list_memberships WHERE object_name = ?", (name,))
+            lists = obj.get("lists") or []
+            if lists:
+                self._conn.executemany(
+                    "INSERT OR IGNORE INTO object_list_memberships (object_name, list_slug) VALUES (?, ?)",
+                    [(name, slug) for slug in lists],
                 )
-                if obj_lists:
-                    self._conn.executemany(
-                        "INSERT OR IGNORE INTO object_list_memberships (object_id, list_slug) VALUES (?, ?)",
-                        [(obj_id_str, slug) for slug in obj_lists],
-                    )
-            count += 1
-
+        self.resolve_object_ids()
         self._conn.commit()
         return count
 
@@ -544,7 +638,7 @@ class LocalStore:
         has_photometry: Optional[bool] = None,
         search: Optional[str] = None,
         cone_search: Optional[Tuple[float, float, float]] = None,
-        sort: str = "object_id",
+        sort: str = "object_name",
         sort_dir: str = "asc",
         limit: Optional[int] = None,
         offset: int = 0,
@@ -555,38 +649,30 @@ class LocalStore:
         params: list = []
 
         if fields:
-            placeholders = ",".join("?" * len(fields))
-            where.append(f"o.field IN ({placeholders})")
+            where.append(f"o.field IN ({_in(fields)})")
             params.extend(fields)
 
         if programs:
-            prog_clauses = []
-            for prog in programs:
-                prog_clauses.append("(';' || o.programs || ';') LIKE ?")
-                params.append(f"%;{prog};%")
-            where.append(f"({' OR '.join(prog_clauses)})")
+            where.append(f"EXISTS (SELECT 1 FROM json_each(o.programs) WHERE value IN ({_in(programs)}))")
+            params.extend(programs)
 
         if gratings:
-            grat_clauses = []
-            for g in gratings:
-                grat_clauses.append("(';' || o.gratings || ';') LIKE ?")
-                params.append(f"%;{g};%")
-            where.append(f"({' OR '.join(grat_clauses)})")
+            where.append(f"EXISTS (SELECT 1 FROM json_each(o.gratings) WHERE value IN ({_in(gratings)}))")
+            params.extend(gratings)
 
         if observations:
-            obs_clauses = []
-            for obs in observations:
-                obs_clauses.append("(';' || o.observations || ';') LIKE ?")
-                params.append(f"%;{obs};%")
-            where.append(f"({' OR '.join(obs_clauses)})")
+            where.append(
+                "EXISTS (SELECT 1 FROM spectra s WHERE s.object_id = o.object_id "
+                f"AND s.observation IN ({_in(observations)}))"
+            )
+            params.extend(observations)
 
         if redshift_range:
             where.append("o.redshift >= ? AND o.redshift <= ?")
             params.extend(redshift_range)
 
         if redshift_quality:
-            placeholders = ",".join("?" * len(redshift_quality))
-            where.append(f"o.redshift_quality IN ({placeholders})")
+            where.append(f"o.redshift_quality IN ({_in(redshift_quality)})")
             params.extend(redshift_quality)
 
         if max_snr_range:
@@ -608,14 +694,15 @@ class LocalStore:
             where.append("o.has_photometry = 0")
 
         if search:
-            where.append("(o.object_id LIKE ? OR (';' || o.member_target_ids || ';') LIKE ?)")
+            where.append("(o.object_name LIKE ? OR EXISTS "
+                         "(SELECT 1 FROM json_each(o.member_target_names) WHERE value LIKE ?))")
             params.append(f"%{search}%")
             params.append(f"%{search}%")
 
         if tags:
-            placeholders = ",".join("?" * len(tags))
             where.append(
-                f"o.object_id IN (SELECT object_id FROM object_list_memberships WHERE list_slug IN ({placeholders}))"
+                "o.object_name IN (SELECT object_name FROM object_list_memberships "
+                f"WHERE list_slug IN ({_in(tags)}))"
             )
             params.extend(tags)
 
@@ -661,17 +748,17 @@ class LocalStore:
         where_sql = " AND ".join(where) if where else "1=1"
 
         allowed_sorts = {
-            "object_id", "field", "ra", "dec", "redshift", "redshift_quality",
+            "object_name", "object_id", "field", "ra", "dec", "redshift", "redshift_quality",
             "n_targets", "n_spectra", "max_snr", "max_exposure_time",
             "photo_z", "updated_at",
         }
         if sort not in allowed_sorts:
-            sort = "object_id"
+            sort = "object_name"
         if sort_dir not in ("asc", "desc"):
             sort_dir = "asc"
 
         order_clause = f"o.{sort} {sort_dir}"
-        if order_by_distance and sort == "object_id":
+        if order_by_distance and sort == "object_name":
             order_clause = "distance ASC"
 
         if cone_search:
@@ -703,20 +790,16 @@ class LocalStore:
         cone_radius_deg = cone_search[2] / 3600.0 if cone_search else None
         results = []
         for row in rows:
-            obj = dict(row)
-            obj.pop("_synced_at", None)
+            obj = self._read("objects", row)
 
             if not cone_search:
                 obj.pop("distance", None)
             elif obj.get("distance") is not None and obj["distance"] > cone_radius_deg:
                 continue
 
-            for col in ("programs", "gratings", "observations", "member_target_ids"):
-                val = obj.get(col)
-                obj[col] = val.split(";") if val else []
-
-            obj["is_active"] = bool(obj.get("is_active"))
-            obj["has_photometry"] = bool(obj.get("has_photometry"))
+            for col in ("programs", "gratings", "member_target_names"):
+                if obj.get(col) is None:
+                    obj[col] = []
 
             results.append(obj)
 
@@ -725,58 +808,63 @@ class LocalStore:
     def count_objects(self, **filters) -> int:
         return len(self.query_objects(**filters))
 
-    def get_object(self, object_id: str) -> Optional[dict]:
-        """Single object with embedded spectra (list of spectrum dicts) and tags."""
+    def get_object(self, object_name: str) -> Optional[dict]:
+        """Single object by name, with embedded spectra (list of spectrum dicts) and tags."""
         row = self._conn.execute(
-            "SELECT * FROM objects WHERE object_id = ?", (object_id,)
+            "SELECT * FROM objects WHERE object_name = ?", (object_name,)
         ).fetchone()
         if not row:
             return None
-        obj = dict(row)
-        obj.pop("_synced_at", None)
-
-        for col in ("programs", "gratings", "observations", "member_target_ids"):
-            val = obj.get(col)
-            obj[col] = val.split(";") if val else []
-
-        obj["is_active"] = bool(obj.get("is_active"))
-        obj["has_photometry"] = bool(obj.get("has_photometry"))
+        obj = self._read("objects", row)
+        for col in ("programs", "gratings", "member_target_names"):
+            if obj.get(col) is None:
+                obj[col] = []
 
         spec_rows = self._conn.execute(
-            "SELECT * FROM spectra WHERE object_id = ? ORDER BY spectrum_id", (object_id,)
+            "SELECT * FROM spectra WHERE object_id = ? ORDER BY spectrum_name", (obj["object_id"],)
         ).fetchall()
-        obj["spectra"] = [dict(s) for s in spec_rows]
+        obj["spectra"] = [self._read("spectra", s) for s in spec_rows]
 
         tag_rows = self._conn.execute(
-            "SELECT list_slug FROM object_list_memberships WHERE object_id = ? ORDER BY list_slug",
-            (object_id,),
+            "SELECT list_slug FROM object_list_memberships WHERE object_name = ? ORDER BY list_slug",
+            (object_name,),
         ).fetchall()
         obj["tags"] = [r["list_slug"] for r in tag_rows]
 
         return obj
 
-    def get_photometry_for_object(self, object_id: str) -> Optional[dict]:
-        """Return the (first) photometry record for an object, with photometry JSON deserialised."""
-        import json as _json
+    def _bands(self, match_ids: List[int]) -> Dict[int, List[dict]]:
+        """``{match_id: [band rows in wavelength order]}`` from long photometry."""
+        out: Dict[int, List[dict]] = {}
+        for chunk in self._chunks(match_ids):
+            rows = self._conn.execute(
+                f"SELECT * FROM photometry WHERE match_id IN ({_in(chunk)}) "
+                "ORDER BY match_id, wav IS NULL, wav, band",
+                chunk,
+            ).fetchall()
+            for r in rows:
+                rec = self._read("photometry", r)
+                mid = rec["match_id"]
+                out.setdefault(mid, []).append({k: v for k, v in rec.items() if k not in _BAND_SKIP})
+        return out
 
+    def get_photometry_for_object(self, object_name: str) -> Optional[dict]:
+        """The (first) cross-match of an object, with its ``bands`` (the long
+        photometry rows: band, flux, flux_err, wav, ..., in wavelength order)."""
         row = self._conn.execute(
             # Newest deploy wins when an object has rows from two catalog
             # releases (same choice as the web loader and
             # sync_photometry_to_objects). Rows deleted server-side are only
             # purged by `campfire sync --full`.
-            "SELECT * FROM catalog_matches WHERE object_id = ? "
+            "SELECT * FROM catalog_matches WHERE object_name = ? "
+            "OR object_id = (SELECT object_id FROM objects WHERE object_name = ?) "
             "ORDER BY updated_at DESC, catalog_name DESC LIMIT 1",
-            (object_id,),
+            (object_name, object_name),
         ).fetchone()
         if not row:
             return None
-        rec = dict(row)
-        phot = rec.get("photometry")
-        if isinstance(phot, str):
-            try:
-                rec["photometry"] = _json.loads(phot)
-            except (ValueError, TypeError):
-                rec["photometry"] = None
+        rec = self._read("catalog_matches", row)
+        rec["bands"] = self._bands([rec["match_id"]]).get(rec["match_id"], [])
         return rec
 
     def get_max_objects_updated_at(self) -> Optional[str]:
@@ -800,75 +888,27 @@ class LocalStore:
     def upsert_spectra(self, spectra_data: List[dict]) -> int:
         """Insert or update spectra (science metadata) from /sync/spectra.
 
-        File keys, whole-file hashes, and local-download state live in
-        storage_objects (synced separately); any fits_path/file_hash in the
-        payload is ignored. ``science_hash`` (P0b) is science metadata and is
-        persisted here.
+        File keys, hashes, and local-download state live in storage_objects
+        (synced separately); ``fits_path`` in the payload is not stored. A
+        spectrum renamed or re-keyed on the server replaces its old row
+        (INSERT OR REPLACE on either unique column; spectra have no local-only
+        columns).
         """
-        now = datetime.now(timezone.utc).isoformat()
-        count = 0
-
-        for spec in spectra_data:
-            self._conn.execute(
-                """
-                INSERT INTO spectra
-                    (id, spectrum_id, target_id, object_id, grating, filter, science_hash,
-                     signal_to_noise, exposure_time,
-                     cfpipe_version, crds_context, jwst_version, date_obs, reduced_at,
-                     redshift_auto, dq_flags,
-                     program_slug, observation, field,
-                     created_at, updated_at, _synced_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(spectrum_id) DO UPDATE SET
-                    target_id=excluded.target_id,
-                    object_id=excluded.object_id,
-                    grating=excluded.grating,
-                    filter=excluded.filter,
-                    science_hash=excluded.science_hash,
-                    signal_to_noise=excluded.signal_to_noise,
-                    exposure_time=excluded.exposure_time,
-                    cfpipe_version=excluded.cfpipe_version,
-                    crds_context=excluded.crds_context,
-                    jwst_version=excluded.jwst_version,
-                    date_obs=excluded.date_obs,
-                    reduced_at=excluded.reduced_at,
-                    redshift_auto=excluded.redshift_auto,
-                    dq_flags=excluded.dq_flags,
-                    program_slug=excluded.program_slug,
-                    observation=excluded.observation,
-                    field=excluded.field,
-                    updated_at=excluded.updated_at,
-                    _synced_at=excluded._synced_at
-                """,
-                (
-                    spec.get("id"),
-                    spec.get("spectrum_id"),
-                    spec.get("target_id"),
-                    spec.get("object_id"),
-                    spec.get("grating"),
-                    spec.get("filter"),
-                    spec.get("science_hash"),
-                    spec.get("signal_to_noise"),
-                    spec.get("exposure_time"),
-                    spec.get("cfpipe_version"),
-                    spec.get("crds_context"),
-                    spec.get("jwst_version"),
-                    spec.get("date_obs"),
-                    spec.get("reduced_at"),
-                    spec.get("redshift_auto"),
-                    spec.get("dq_flags", 0),
-                    spec.get("program_slug"),
-                    spec.get("observation"),
-                    spec.get("field"),
-                    spec.get("created_at"),
-                    spec.get("updated_at"),
-                    now,
-                ),
-            )
-            count += 1
-
+        count = self._write("spectra", self._records("spectra", list(spectra_data), {"_synced_at": _now()}))
+        self.resolve_object_ids()
         self._conn.commit()
         return count
+
+    def _spectra_select(self) -> str:
+        """The spectra columns of a query, the file columns taken from the
+        storage registry row (``so``) as they always were."""
+        cols = [f"s.{n}" for n, _ in self._cols["spectra"]
+                if n not in ("file_hash", "file_size", "_synced_at")]
+        return ", ".join(cols) + """,
+                   so.storage_key AS fits_path,
+                   so.content_hash AS file_hash,
+                   so.size_bytes AS file_size,
+                   so.local_path AS local_path"""
 
     def query_spectra(
         self,
@@ -889,7 +929,7 @@ class LocalStore:
         has_photometry: Optional[bool] = None,
         search: Optional[str] = None,
         cone_search: Optional[Tuple[float, float, float]] = None,
-        sort: str = "spectrum_id",
+        sort: str = "spectrum_name",
         sort_dir: str = "asc",
         limit: Optional[int] = None,
         offset: int = 0,
@@ -911,28 +951,23 @@ class LocalStore:
         params: list = []
 
         if fields:
-            placeholders = ",".join("?" * len(fields))
-            where.append(f"s.field IN ({placeholders})")
+            where.append(f"s.field IN ({_in(fields)})")
             params.extend(fields)
 
         if programs:
-            placeholders = ",".join("?" * len(programs))
-            where.append(f"s.program_slug IN ({placeholders})")
+            where.append(f"s.program_slug IN ({_in(programs)})")
             params.extend(programs)
 
         if gratings:
-            placeholders = ",".join("?" * len(gratings))
-            where.append(f"s.grating IN ({placeholders})")
+            where.append(f"s.grating IN ({_in(gratings)})")
             params.extend(gratings)
 
         if filters:
-            placeholders = ",".join("?" * len(filters))
-            where.append(f"s.filter IN ({placeholders})")
+            where.append(f"s.filter IN ({_in(filters)})")
             params.extend(filters)
 
         if observations:
-            placeholders = ",".join("?" * len(observations))
-            where.append(f"s.observation IN ({placeholders})")
+            where.append(f"s.observation IN ({_in(observations)})")
             params.extend(observations)
 
         if redshift_range:
@@ -940,8 +975,7 @@ class LocalStore:
             params.extend(redshift_range)
 
         if redshift_quality:
-            placeholders = ",".join("?" * len(redshift_quality))
-            where.append(f"o.redshift_quality IN ({placeholders})")
+            where.append(f"o.redshift_quality IN ({_in(redshift_quality)})")
             params.extend(redshift_quality)
 
         if max_snr_range:
@@ -949,13 +983,11 @@ class LocalStore:
             params.extend(max_snr_range)
 
         if crds_context:
-            placeholders = ",".join("?" * len(crds_context))
-            where.append(f"s.crds_context IN ({placeholders})")
+            where.append(f"s.crds_context IN ({_in(crds_context)})")
             params.extend(crds_context)
 
         if cfpipe_version:
-            placeholders = ",".join("?" * len(cfpipe_version))
-            where.append(f"s.cfpipe_version IN ({placeholders})")
+            where.append(f"s.cfpipe_version IN ({_in(cfpipe_version)})")
             params.extend(cfpipe_version)
 
         if reduced_after:
@@ -973,14 +1005,14 @@ class LocalStore:
             where.append("o.has_photometry = 0")
 
         if search:
-            where.append("(s.spectrum_id LIKE ? OR s.target_id LIKE ?)")
+            where.append("(s.spectrum_name LIKE ? OR s.target_name LIKE ?)")
             params.append(f"%{search}%")
             params.append(f"%{search}%")
 
         if tags:
-            placeholders = ",".join("?" * len(tags))
             where.append(
-                f"s.object_id IN (SELECT object_id FROM object_list_memberships WHERE list_slug IN ({placeholders}))"
+                "s.object_name IN (SELECT object_name FROM object_list_memberships "
+                f"WHERE list_slug IN ({_in(tags)}))"
             )
             params.extend(tags)
 
@@ -1019,8 +1051,10 @@ class LocalStore:
         where_sql = " AND ".join(where) if where else "1=1"
 
         allowed_sorts = {
+            "spectrum_name": "s.spectrum_name",
             "spectrum_id": "s.spectrum_id",
-            "target_id": "s.target_id",
+            "target_name": "s.target_name",
+            "object_name": "s.object_name",
             "object_id": "s.object_id",
             "grating": "s.grating",
             "filter": "s.filter",
@@ -1034,11 +1068,11 @@ class LocalStore:
             "ra": "o.ra",
             "dec": "o.dec",
         }
-        sort_col = allowed_sorts.get(sort, "s.spectrum_id")
+        sort_col = allowed_sorts.get(sort, "s.spectrum_name")
         if sort_dir not in ("asc", "desc"):
             sort_dir = "asc"
         order_clause = f"{sort_col} {sort_dir}"
-        if order_by_distance and sort == "spectrum_id":
+        if order_by_distance and sort == "spectrum_name":
             order_clause = "distance ASC"
 
         if cone_search:
@@ -1052,24 +1086,20 @@ class LocalStore:
         else:
             distance_expr = "NULL AS distance"
 
-        # File info (key, hash, size, local availability) lives in storage_objects
-        # now; surface it on read via the spectrum's active nirspec_spec row so
+        # File info (key, hash, size, local availability) lives in storage_objects;
+        # surface it on read via the spectrum's active nirspec_spec row so
         # callers (export, open_spectrum) keep seeing fits_path/local_path/file_hash.
         sql = f"""
-            SELECT s.*,
+            SELECT {self._spectra_select()},
                    o.redshift AS redshift,
                    o.redshift_quality AS redshift_quality,
                    o.ra AS ra,
                    o.dec AS dec,
-                   so.storage_key AS fits_path,
-                   so.content_hash AS file_hash,
-                   so.size_bytes AS file_size,
-                   so.local_path AS local_path,
                    {distance_expr}
             FROM spectra s
             LEFT JOIN objects o ON o.object_id = s.object_id
             LEFT JOIN storage_objects so
-                   ON so.spectrum_id = s.spectrum_id
+                   ON so.spectrum_name = s.spectrum_name
                   AND so.product_type = 'nirspec_spec'
                   AND so.status = 'active'
             WHERE {where_sql}
@@ -1087,8 +1117,7 @@ class LocalStore:
         cone_radius_deg = cone_search[2] / 3600.0 if cone_search else None
         results = []
         for row in rows:
-            rec = dict(row)
-            rec.pop("_synced_at", None)
+            rec = self._read("spectra", row)
             if not cone_search:
                 rec.pop("distance", None)
             elif rec.get("distance") is not None and rec["distance"] > cone_radius_deg:
@@ -1100,29 +1129,23 @@ class LocalStore:
     def count_spectra(self, **filters) -> int:
         return len(self.query_spectra(**filters))
 
-    def get_spectrum(self, spectrum_id: str) -> Optional[dict]:
-        """Single spectrum lookup by spectrum_id (with file info joined in)."""
+    def get_spectrum(self, spectrum_name: str) -> Optional[dict]:
+        """Single spectrum lookup by name (with file info joined in)."""
         row = self._conn.execute(
-            """
-            SELECT s.*,
-                   so.storage_key AS fits_path,
-                   so.content_hash AS file_hash,
-                   so.size_bytes AS file_size,
-                   so.local_path AS local_path
+            f"""
+            SELECT {self._spectra_select()}
             FROM spectra s
             LEFT JOIN storage_objects so
-                   ON so.spectrum_id = s.spectrum_id
+                   ON so.spectrum_name = s.spectrum_name
                   AND so.product_type = 'nirspec_spec'
                   AND so.status = 'active'
-            WHERE s.spectrum_id = ?
+            WHERE s.spectrum_name = ?
             """,
-            (spectrum_id,),
+            (spectrum_name,),
         ).fetchone()
         if not row:
             return None
-        rec = dict(row)
-        rec.pop("_synced_at", None)
-        return rec
+        return self._read("spectra", row)
 
     def get_max_spectra_updated_at(self) -> Optional[str]:
         row = self._conn.execute(
@@ -1181,7 +1204,7 @@ class LocalStore:
                 COUNT(CASE WHEN so.local_path IS NOT NULL THEN 1 END) AS downloaded_count
             FROM spectra s
             LEFT JOIN storage_objects so
-                   ON so.spectrum_id = s.spectrum_id
+                   ON so.spectrum_name = s.spectrum_name
                   AND so.product_type = 'nirspec_spec'
                   AND so.status = 'active'
             GROUP BY s.observation, s.program_slug, s.field
@@ -1216,7 +1239,7 @@ class LocalStore:
                 INSERT INTO storage_objects
                     (storage_key, id, backend, bucket, content_hash, sci_dq_hash,
                      size_bytes, content_type, product_type, instrument, status,
-                     observation, field, filter, spectrum_id, exposure_ref,
+                     observation, field, filter, spectrum_name, exposure_ref,
                      deployment_id, cfpipe_version, created_at, updated_at, _synced_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(storage_key) DO UPDATE SET
@@ -1233,7 +1256,7 @@ class LocalStore:
                     observation=excluded.observation,
                     field=excluded.field,
                     filter=excluded.filter,
-                    spectrum_id=excluded.spectrum_id,
+                    spectrum_name=excluded.spectrum_name,
                     exposure_ref=excluded.exposure_ref,
                     deployment_id=excluded.deployment_id,
                     cfpipe_version=excluded.cfpipe_version,
@@ -1256,7 +1279,7 @@ class LocalStore:
                     r.get("observation"),
                     r.get("field"),
                     r.get("filter"),
-                    r.get("spectrum_id"),
+                    r.get("spectrum_name"),
                     r.get("exposure_ref"),
                     r.get("deployment_id"),
                     r.get("cfpipe_version"),
@@ -1435,23 +1458,27 @@ class LocalStore:
     def delete_objects_by_ids(self, ids) -> int:
         """Drop objects the server tombstoned (soft-deleted / un-published).
 
-        Keyed on the server's integer id (the local PK). The object's list
-        memberships and its photometry go with it: the photometry stream
-        carries no tombstones of its own (its rows follow the object), and an
-        incremental sync never purges, so nothing else would remove them.
-        Ids not present locally are ignored.
+        Keyed on the server's integer ``object_id`` (the local PK). The
+        object's list memberships and its photometry (cross-matches and their
+        bands) go with it: the photometry stream carries no tombstones of its
+        own (its rows follow the object), and an incremental sync never
+        purges, so nothing else would remove them. Ids not present locally
+        are ignored.
         """
         n = 0
         for chunk in self._chunks(ids):
-            ph = ",".join("?" * len(chunk))
-            for child in ("object_list_memberships", "catalog_matches"):
-                self._conn.execute(
-                    f"""DELETE FROM {child}
-                        WHERE object_id IN (SELECT object_id FROM objects WHERE id IN ({ph}))""",
-                    chunk,
-                )
+            ph = _in(chunk)
+            names = f"SELECT object_name FROM objects WHERE object_id IN ({ph})"
+            self._conn.execute(
+                f"DELETE FROM object_list_memberships WHERE object_name IN ({names})", chunk)
+            matches = (f"SELECT match_id FROM catalog_matches "
+                       f"WHERE object_id IN ({ph}) OR object_name IN ({names})")
+            self._conn.execute(f"DELETE FROM photometry WHERE match_id IN ({matches})", chunk + chunk)
+            self._conn.execute(
+                f"DELETE FROM catalog_matches WHERE object_id IN ({ph}) OR object_name IN ({names})",
+                chunk + chunk)
             n += self._conn.execute(
-                f"DELETE FROM objects WHERE id IN ({ph})", chunk,
+                f"DELETE FROM objects WHERE object_id IN ({ph})", chunk,
             ).rowcount
         self._conn.commit()
         return n
@@ -1459,42 +1486,45 @@ class LocalStore:
     def delete_spectra_by_ids(self, ids) -> int:
         """Drop spectra the server tombstoned (revoked, or under a deleted object).
 
-        Their emission-line fits go with them (the line-fit stream carries no
-        tombstones of its own; its rows follow the spectrum, and an
-        incremental sync never purges).
+        Keyed on the integer ``spectrum_id``. Their emission-line fits and
+        lines go with them (the line-fit stream carries no tombstones of its
+        own; its rows follow the spectrum, and an incremental sync never
+        purges).
         """
         n = 0
         for chunk in self._chunks(ids):
-            ph = ",".join("?" * len(chunk))
-            self._conn.execute(
-                f"DELETE FROM line_fits WHERE spectrum_id IN ({ph})", chunk,
-            )
+            ph = _in(chunk)
+            self._conn.execute(f"DELETE FROM lines WHERE spectrum_id IN ({ph})", chunk)
+            self._conn.execute(f"DELETE FROM line_fits WHERE spectrum_id IN ({ph})", chunk)
             n += self._conn.execute(
-                f"DELETE FROM spectra WHERE id IN ({ph})", chunk,
+                f"DELETE FROM spectra WHERE spectrum_id IN ({ph})", chunk,
             ).rowcount
         self._conn.commit()
         return n
 
     def delete_photometry_by_ids(self, ids) -> int:
         """Drop photometry cross-match rows the server hard-deleted (e.g. a
-        catalog superseded by ``deploy photometry --supersede``). Keyed on the
-        row id, so the rows that replaced them are left alone.
+        catalog superseded by ``deploy photometry --supersede``), with their
+        bands. Keyed on ``match_id``, so the rows that replaced them are left
+        alone.
         """
         n = 0
         for chunk in self._chunks(ids):
-            ph = ",".join("?" * len(chunk))
+            ph = _in(chunk)
+            self._conn.execute(f"DELETE FROM photometry WHERE match_id IN ({ph})", chunk)
             n += self._conn.execute(
-                f"DELETE FROM catalog_matches WHERE id IN ({ph})", chunk,
+                f"DELETE FROM catalog_matches WHERE match_id IN ({ph})", chunk,
             ).rowcount
         self._conn.commit()
         return n
 
     def delete_line_fits_by_spectrum_ids(self, spectrum_ids) -> int:
-        """Drop emission-line fits the server hard-deleted (keyed on the
-        spectrum's integer id, the line-fit table's PK)."""
+        """Drop emission-line fits the server hard-deleted, with their lines
+        (keyed on the spectrum's integer id, the line-fit table's PK)."""
         n = 0
         for chunk in self._chunks(spectrum_ids):
-            ph = ",".join("?" * len(chunk))
+            ph = _in(chunk)
+            self._conn.execute(f"DELETE FROM lines WHERE spectrum_id IN ({ph})", chunk)
             n += self._conn.execute(
                 f"DELETE FROM line_fits WHERE spectrum_id IN ({ph})", chunk,
             ).rowcount
@@ -1573,9 +1603,9 @@ class LocalStore:
 
         join = ""
         if gratings:
-            join = "LEFT JOIN spectra sp ON sp.spectrum_id = so.spectrum_id"
+            join = "LEFT JOIN spectra sp ON sp.spectrum_name = so.spectrum_name"
             ph = ",".join("?" * len(gratings))
-            where.append(f"(so.spectrum_id IS NULL OR UPPER(sp.grating) IN ({ph}))")
+            where.append(f"(so.spectrum_name IS NULL OR UPPER(sp.grating) IN ({ph}))")
             params.extend(g.upper() for g in gratings)
 
         where.append(
@@ -1587,7 +1617,7 @@ class LocalStore:
         rows = self._conn.execute(
             f"""
             SELECT so.storage_key, so.content_hash, so.size_bytes, so.product_type,
-                   so.observation, so.field, so.filter, so.spectrum_id, so.exposure_ref,
+                   so.observation, so.field, so.filter, so.spectrum_name, so.exposure_ref,
                    so.local_file_hash
             FROM storage_objects so
             {join}
@@ -1636,7 +1666,7 @@ class LocalStore:
         """Locally materialized objects whose server hash differs from local."""
         rows = self._conn.execute(
             """
-            SELECT storage_key, observation, field, product_type, spectrum_id,
+            SELECT storage_key, observation, field, product_type, spectrum_name,
                    local_path, content_hash AS server_hash, local_file_hash
             FROM storage_objects
             WHERE local_path IS NOT NULL
@@ -1982,13 +2012,13 @@ class LocalStore:
         )
         self._conn.commit()
 
-    def find_local_path(self, spectrum_id: str) -> Optional[str]:
+    def find_local_path(self, spectrum_name: str) -> Optional[str]:
         """Return the relative local_path for a spectrum's final FITS if downloaded."""
         row = self._conn.execute(
             """SELECT local_path FROM storage_objects
-               WHERE spectrum_id = ? AND product_type = 'nirspec_spec'
+               WHERE spectrum_name = ? AND product_type = 'nirspec_spec'
                  AND status = 'active' AND local_path IS NOT NULL""",
-            (spectrum_id,),
+            (spectrum_name,),
         ).fetchone()
         return row["local_path"] if row else None
 
@@ -2034,27 +2064,27 @@ class LocalStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def apply_tag_edit(self, slug: str, action: str, object_ids: Iterable[str],
+    def apply_tag_edit(self, slug: str, action: str, object_names: Iterable[str],
                        n_changed: int = 0) -> None:
         """Mirror a tag edit the server just accepted (``cf.tag_objects`` /
         ``cf.untag_objects``), so a local query by tag sees it before the next
-        sync. *object_ids* are the ids the server found (changed or not);
+        sync. *object_names* are the names the server found (changed or not);
         *n_changed* moves the tag's ``member_count``. Only objects in the
         mirror get a row. The next sync rewrites these objects' memberships
         from the server either way (the edit bumps their ``updated_at``).
         """
-        ids = list(object_ids)
+        names = list(object_names)
         if action == "add":
             self._conn.executemany(
-                "INSERT OR IGNORE INTO object_list_memberships (object_id, list_slug) "
-                "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM objects WHERE object_id = ?)",
-                [(oid, slug, oid) for oid in ids],
+                "INSERT OR IGNORE INTO object_list_memberships (object_name, list_slug) "
+                "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM objects WHERE object_name = ?)",
+                [(name, slug, name) for name in names],
             )
             delta = n_changed
         elif action == "remove":
             self._conn.executemany(
-                "DELETE FROM object_list_memberships WHERE object_id = ? AND list_slug = ?",
-                [(oid, slug) for oid in ids],
+                "DELETE FROM object_list_memberships WHERE object_name = ? AND list_slug = ?",
+                [(name, slug) for name in names],
             )
             delta = -n_changed
         else:
@@ -2068,60 +2098,22 @@ class LocalStore:
         self._conn.commit()
 
     # -------------------------------------------------------------------------
-    # Photometry
+    # Photometry (/sync/photometry): catalog_matches + long photometry
     # -------------------------------------------------------------------------
     def upsert_photometry(self, records: List[dict]) -> int:
-        import json as _json
-
-        now = datetime.now(timezone.utc).isoformat()
-        count = 0
-
-        for rec in records:
-            phot = rec.get("photometry")
-            if isinstance(phot, dict):
-                phot = _json.dumps(phot)
-
-            self._conn.execute(
-                """
-                INSERT INTO catalog_matches
-                    (id, object_id, field, catalog_name, catalog_id,
-                     match_distance_arcsec, photometry,
-                     photo_z, photo_z_err_lo, photo_z_err_hi, has_pz,
-                     created_at, updated_at, _synced_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    object_id=excluded.object_id,
-                    field=excluded.field,
-                    catalog_name=excluded.catalog_name,
-                    catalog_id=excluded.catalog_id,
-                    match_distance_arcsec=excluded.match_distance_arcsec,
-                    photometry=excluded.photometry,
-                    photo_z=excluded.photo_z,
-                    photo_z_err_lo=excluded.photo_z_err_lo,
-                    photo_z_err_hi=excluded.photo_z_err_hi,
-                    has_pz=excluded.has_pz,
-                    updated_at=excluded.updated_at,
-                    _synced_at=excluded._synced_at
-                """,
-                (
-                    rec.get("id"),
-                    rec.get("object_id"),
-                    rec.get("field"),
-                    rec.get("catalog_name"),
-                    rec.get("catalog_id"),
-                    rec.get("match_distance_arcsec"),
-                    phot,
-                    rec.get("photo_z"),
-                    rec.get("photo_z_err_lo"),
-                    rec.get("photo_z_err_hi"),
-                    1 if rec.get("has_pz") else 0,
-                    rec.get("created_at"),
-                    rec.get("updated_at"),
-                    now,
-                ),
-            )
-            count += 1
-
+        """Insert or update cross-matches from /sync/photometry. Each wire row
+        carries its bands nested (``photometry.bands``); they become the
+        match's long ``photometry`` rows, replaced as a set so a band the
+        server no longer has goes too. ``flux_unit`` stays on the wire
+        (fluxes are uJy)."""
+        rows = list(records)
+        count = self._write("catalog_matches",
+                            self._records("catalog_matches", rows, {"_synced_at": _now()}))
+        ids = [r.get("match_id") for r in rows if r.get("match_id") is not None]
+        for chunk in self._chunks(ids):
+            self._conn.execute(f"DELETE FROM photometry WHERE match_id IN ({_in(chunk)})", chunk)
+        self._write("photometry", self._records("photometry", rows))
+        self.resolve_object_ids()
         self._conn.commit()
         return count
 
@@ -2137,57 +2129,43 @@ class LocalStore:
             (sync_timestamp,),
         )
         purged = cursor.rowcount
+        self._conn.execute(
+            "DELETE FROM photometry WHERE match_id NOT IN (SELECT match_id FROM catalog_matches)")
         self._conn.commit()
         return purged
 
     def query_photometry(self) -> List[dict]:
-        import json as _json
-
+        """Every cross-match, each with its ``bands`` (long rows in wavelength order)."""
         rows = self._conn.execute(
-            "SELECT * FROM catalog_matches ORDER BY object_id, catalog_name"
+            "SELECT * FROM catalog_matches ORDER BY object_name, catalog_name"
         ).fetchall()
-
-        results = []
-        for row in rows:
-            rec = dict(row)
-            phot = rec.get("photometry")
-            if isinstance(phot, str):
-                try:
-                    rec["photometry"] = _json.loads(phot)
-                except (ValueError, TypeError):
-                    rec["photometry"] = None
-            results.append(rec)
-
+        results = [self._read("catalog_matches", r) for r in rows]
+        bands = self._bands([r["match_id"] for r in results])
+        for rec in results:
+            rec["bands"] = bands.get(rec["match_id"], [])
         return results
 
     # -------------------------------------------------------------------------
-    # Emission-line fits (/sync/lines)
+    # Emission-line fits (/sync/lines): line_fits + lines
     # -------------------------------------------------------------------------
     def upsert_line_fits(self, records: List[dict]) -> int:
-        import json as _json
-
-        now = datetime.now(timezone.utc).isoformat()
-        cols = [c for c in LINE_FIT_COLUMNS]
-        placeholders = ", ".join("?" for _ in cols) + ", ?"
-        updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c != "spectrum_id")
-        sql = (
-            f"INSERT INTO line_fits ({', '.join(cols)}, _synced_at) "
-            f"VALUES ({placeholders}) "
-            f"ON CONFLICT(spectrum_id) DO UPDATE SET {updates}, _synced_at=excluded._synced_at"
-        )
-        count = 0
-        for rec in records:
-            values = []
-            for c in cols:
-                v = rec.get(c)
-                if c == "lines" and isinstance(v, dict):
-                    v = _json.dumps(v)
-                elif c in ("stale_redshift", "stale_spectrum"):
-                    v = 1 if v else 0
-                values.append(v)
-            values.append(now)
-            self._conn.execute(sql, values)
-            count += 1
+        """Insert or update line fits from /sync/lines. Each wire row carries
+        its lines nested (``{line: record}``); they become the fit's ``lines``
+        rows, replaced as a set so a line a re-fit dropped goes too.
+        ``lines.object_id`` is the line's own, else the fit row's, else
+        resolved from the spectrum's object (``current_object_name``)."""
+        rows = list(records)
+        count = self._write("line_fits", self._records("line_fits", rows, {"_synced_at": _now()}))
+        ids = [r.get("spectrum_id") for r in rows if r.get("spectrum_id") is not None]
+        for chunk in self._chunks(ids):
+            self._conn.execute(f"DELETE FROM lines WHERE spectrum_id IN ({_in(chunk)})", chunk)
+        fit_object = {r.get("spectrum_id"): r.get("object_id") for r in rows}
+        line_rows = self._records("lines", rows)
+        for rec in line_rows:
+            if rec.get("object_id") is None:
+                rec["object_id"] = fit_object.get(rec.get("spectrum_id"))
+        self._write("lines", line_rows)
+        self.resolve_object_ids()
         self._conn.commit()
         return count
 
@@ -2203,6 +2181,8 @@ class LocalStore:
             (sync_timestamp,),
         )
         purged = cursor.rowcount
+        self._conn.execute(
+            "DELETE FROM lines WHERE spectrum_id NOT IN (SELECT spectrum_id FROM line_fits)")
         self._conn.commit()
         return purged
 
@@ -2211,30 +2191,31 @@ class LocalStore:
         observations: Optional[List[str]] = None,
         gratings: Optional[List[str]] = None,
         programs: Optional[List[str]] = None,
-        target_ids: Optional[List[str]] = None,
-        object_ids: Optional[List[str]] = None,
+        target_names: Optional[List[str]] = None,
+        object_names: Optional[List[str]] = None,
         min_quality: Optional[int] = None,
         exclude_stale: bool = False,
     ) -> List[dict]:
-        """Line-fit rows (``lines`` deserialised), ordered by spectrum_name."""
-        import json as _json
-
+        """Line-fit rows ordered by spectrum_name, each with its ``lines`` as
+        the ``{line: record}`` map (rebuilt from the lines table).
+        ``object_names`` are the objects the fitted redshift came from
+        (``fit_object_name``)."""
         where, params = [], []
         if observations:
-            where.append(f"observation IN ({', '.join('?' for _ in observations)})")
+            where.append(f"observation IN ({_in(observations)})")
             params += list(observations)
         if gratings:
-            where.append(f"grating IN ({', '.join('?' for _ in gratings)})")
+            where.append(f"grating IN ({_in(gratings)})")
             params += [g.upper() for g in gratings]
         if programs:
-            where.append(f"program_slug IN ({', '.join('?' for _ in programs)})")
+            where.append(f"program_slug IN ({_in(programs)})")
             params += list(programs)
-        if target_ids:
-            where.append(f"target_id IN ({', '.join('?' for _ in target_ids)})")
-            params += list(target_ids)
-        if object_ids:
-            where.append(f"object_id IN ({', '.join('?' for _ in object_ids)})")
-            params += list(object_ids)
+        if target_names:
+            where.append(f"target_name IN ({_in(target_names)})")
+            params += list(target_names)
+        if object_names:
+            where.append(f"fit_object_name IN ({_in(object_names)})")
+            params += list(object_names)
         if min_quality is not None:
             where.append("z_quality >= ?")
             params.append(int(min_quality))
@@ -2244,19 +2225,17 @@ class LocalStore:
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY spectrum_name"
-        rows = self._conn.execute(sql, params).fetchall()
-        results = []
-        for row in rows:
-            rec = dict(row)
-            lines = rec.get("lines")
-            if isinstance(lines, str):
-                try:
-                    rec["lines"] = _json.loads(lines)
-                except (ValueError, TypeError):
-                    rec["lines"] = {}
-            rec["stale_redshift"] = bool(rec.get("stale_redshift"))
-            rec["stale_spectrum"] = bool(rec.get("stale_spectrum"))
-            results.append(rec)
+        results = [self._read("line_fits", r) for r in self._conn.execute(sql, params).fetchall()]
+        lines: Dict[int, dict] = {}
+        for chunk in self._chunks([r["spectrum_id"] for r in results]):
+            for row in self._conn.execute(
+                    f"SELECT * FROM lines WHERE spectrum_id IN ({_in(chunk)}) "
+                    "ORDER BY spectrum_id, wave_rest IS NULL, wave_rest, line", chunk).fetchall():
+                rec = self._read("lines", row)
+                lines.setdefault(rec["spectrum_id"], {})[rec["line"]] = {
+                    k: v for k, v in rec.items() if k not in _LINE_RECORD_SKIP}
+        for rec in results:
+            rec["lines"] = lines.get(rec["spectrum_id"], {})
         return results
 
     # -------------------------------------------------------------------------

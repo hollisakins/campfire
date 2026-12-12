@@ -132,10 +132,10 @@ campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for th
 ```
 
 A release pull never touches the live tree or the live mirror: the catalog
-goes to `dr/<tag>/meta/campfire.db` (built from the release's export files,
-verified against the server's hashes) and the bytes, the archived copies the
-release names, to `dr/<tag>/products/`, verified against the release manifest
-and resumable at file granularity. `campfire identify` hashes a file (whole-file
+goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
+against its checksums) and the bytes, from the addresses the release's file list
+gives, to `dr/<tag>/products/`, verified against that list and resumable at file
+granularity. A published release needs no login. `campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
 up in every store on this machine and then on the server under your program
 scope, and answers in one line per file; `--offline` skips the server.
@@ -276,19 +276,19 @@ spectra = cf.query_spectra(gratings=['PRISM'])
 lrds = cf.query_objects(tags=['lrd', 'blagn'])
 
 # Tag objects with one of your own tags (created in the portal)
-cf.tag_objects('yourname/high-z', objects)      # a table, a list of ids, or one id
+cf.tag_objects('yourname/high-z', objects)      # a table, a list of names, or one name
 cf.untag_objects('yourname/high-z', ['CAMPFIRE-J095850.12+021234.5'])
 
 # Download FITS files
 cf.download(observations=['ember_uds_p4'], gratings=['PRISM'])
 
-# Open a spectrum by spectrum_id (local FITS if downloaded, API fallback otherwise)
+# Open a spectrum by its name (local FITS if downloaded, API fallback otherwise)
 spec = cf.open_spectrum('ember_uds_p4_prism_clear_123456')
 print(spec.wavelength.shape, spec.fnu.shape)
 
 # Iterate over all matching objects (cursor pagination — flat cost per page)
 for obj in cf.iter_objects(tags=['lrd']):
-    print(obj['object_id'], obj['redshift'])
+    print(obj['object_name'], obj['redshift'])
 
 # Or page by hand: the table's meta carries the next cursor
 page = cf.query_objects(fields=['cosmos'], limit=500, remote=True)
@@ -321,7 +321,7 @@ obj.photometry.to_table()       # astropy Table
 ### Spectra view
 
 `query_spectra` is the flat per-spectrum query. Each row has
-`spectrum_id`, `target_id`, `object_id`, `grating`, `fits_path`,
+`spectrum_id`, `spectrum_name`, `target_name`, `object_id`, `object_name`, `grating`, `fits_path`,
 `dq_flags`, and `redshift_auto`. Inspection filters
 (`redshift_range`, `redshift_quality`, `inspected_only`) join through
 the parent object.
@@ -337,7 +337,7 @@ good = cf.query_spectra(
 )
 
 # Open one
-spec = cf.open_spectrum(good[0]['spectrum_id'])
+spec = cf.open_spectrum(good[0]['spectrum_name'])
 ```
 
 ### Flag Filtering
@@ -410,20 +410,20 @@ predicate tree `q=`, `sync()`, `download()`, cutouts) raises `DRModeError`.
 from campfire import Campfire
 dr = Campfire(dr="DR2026.1")
 dr.release["doi"], dr.release["frozen_at"]
-dr.cite()                                    # "CAMPFIRE DR2026.1 (doi:...), plus program ember reduced with ..."
+dr.cite()                                    # the release's citation: authors, date, name, DOI
 t = dr.query_objects(redshift_range=(5, 7))
 t.meta["channel"], t.meta["release"]        # "dr", "DR2026.1" (a live table says "live")
 dr.query_lines()                             # stale fits dropped by default on a release
 dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never the API
 ```
 
-Objects in several of your programs are merged into one row with the aggregates
-(`n_spectra`, `gratings`, …) recomputed over the spectra the release holds for
-you; `file_hash` is the hash of the file the release hands out (the stamped
-archive copy when there is one). `campfire.dr_store.load_release(session, tag)`
-is the loader `pull --dr` runs: it keeps the export files, verifies them against
-the server's hashes, and rebuilds the store from them when the file set or the
-client's schema changed.
+A release holds its public tables, with the columns of its own data model;
+`file_hash` is the hash of the file the release hands out (the stamped archive
+copy when there is one). `campfire.dr_store.load_release(session, tag)` is the
+loader `pull --dr` runs: it keeps the bundle, verifies it against the server's
+hash and its `SHA256SUMS`, and builds the store from it. A store built by
+another client version is rebuilt from the kept bundle when it is opened, with
+no network.
 
 ### Plotting
 
@@ -450,14 +450,14 @@ fig.savefig('cutout.pdf')  # vector shutter overlay in PDF
 Control which shutters are shown:
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, shutters='target', ax=ax)  # target only
-cf.plot_cutout('obj_id', fov=3.2, shutters=False, ax=ax)     # no shutters
+cf.plot_cutout('obj_name', fov=3.2, shutters='target', ax=ax)  # target only
+cf.plot_cutout('obj_name', fov=3.2, shutters=False, ax=ax)     # no shutters
 ```
 
 Customize shutter style — use `"box"` (default) or `"corners"` (JADES-style L-shaped marks):
 
 ```python
-cf.plot_cutout('obj_id', fov=3.2, ax=ax, shutter_style={
+cf.plot_cutout('obj_name', fov=3.2, ax=ax, shutter_style={
     "target": {"marker": "corners", "edgecolor": "cyan"},
     "other": {"marker": "corners", "edgecolor": "white", "linewidth": 0.5},
 })
@@ -468,9 +468,9 @@ For full control, fetch data separately and use `plot_cutout` directly:
 ```python
 from campfire.imaging import plot_cutout
 
-path = cf.get_cutout('obj_id', fov=3.2)       # cached PNG
-data = cf.get_shutters('obj_id', fov=3.2)     # cached JSON
-plot_cutout(path, shutters=data, object_id='obj_id', fov=3.2, ax=ax)
+path = cf.get_cutout('obj_name', fov=3.2)       # cached PNG
+data = cf.get_shutters('obj_name', fov=3.2)     # cached JSON
+plot_cutout(path, shutters=data, target_names=cf.get_object('obj_name').spectra.target_name, fov=3.2, ax=ax)
 ```
 
 ### Calibration & stacking
@@ -490,12 +490,12 @@ result.plot()                  # diagnostic plot
 
 # Stack already-loaded SpectrumData
 stacked = stack_spectra([s.open() for s in prism], method='weighted_mean',
-                        object_id=obj.object_id)
+                        object_name=obj.object_name)
 
 # Combined: per-spectrum calibrate → resample → stack
 combined = calibrate_and_stack(prism, photometry=obj.photometry,
                                method='chebyshev', stacking_method='weighted_mean',
-                               object_id=obj.object_id)
+                               object_name=obj.object_name)
 combined.plot()
 ```
 
@@ -514,7 +514,7 @@ Campfire.query_spectra() → one row per spectrum (fits_path, dq_flags)
 Campfire.iter_objects()  → cursor-paginated stream of matching objects
 Campfire.iter_spectra()  → cursor-paginated stream of matching spectra
 Campfire.get_object()    → Object dataclass with .spectra + .photometry
-Campfire.open_spectrum() → opens local FITS by spectrum_id (or downloads on demand)
+Campfire.open_spectrum() → opens local FITS by spectrum_name (or downloads on demand)
 Campfire.plot_cutout()   → NIRCam RGB cutout with vector shutter overlay
 Campfire.get_cutout()    → cached PNG cutout
 Campfire.get_shutters()  → cached shutter geometry JSON

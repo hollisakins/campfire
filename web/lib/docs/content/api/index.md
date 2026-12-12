@@ -48,7 +48,7 @@ print(obj)
 #   Photometry(25 bands, UNICORN EGS v0.98)
 
 obj.spectra[0].plot()              # quick-look matplotlib
-cf.plot_cutout(obj.object_id)      # NIRCam RGB + shutter overlay
+cf.plot_cutout(obj.object_name)    # NIRCam RGB + shutter overlay
 ```
 
 Walk through it step-by-step in [Getting Started](/docs/api/getting-started), or jump to the [Recipes](/docs/api/recipes) for end-to-end task examples.

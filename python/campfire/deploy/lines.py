@@ -110,18 +110,24 @@ def _hdr_get(hdr, key, cast=None):
 
 
 def build_line_fit_row(product: dict, *, program_slug: str, observation: str) -> dict:
-    """One ``line_fits`` row (minus ``spectrum_id``) from a read product."""
+    """One ``line_fits`` row (minus ``spectrum_id``) from a read product.
+
+    ``target_name`` (the product's TARGETID card) names the spectrum with
+    ``grating`` and the filter; ``line_fits`` does not store it, and
+    :func:`publish_line_fits` drops it once the spectrum is resolved.
+    ``fit_object_name`` is the object the fit's redshift came from (OBJID).
+    """
     _read, lines_payload = _pipeline_io()
     h = product['header']
     return {
-        'target_id': str(h['TARGETID']),
+        'target_name': str(h['TARGETID']),
         'grating': str(h['GRATING']).upper(),
         'program_slug': program_slug,
         'observation': observation,
         'z_used': float(h['ZUSED']),
         'z_source': str(h.get('ZSRC', 'inspected')),
         'z_quality': int(h.get('ZQUAL', 0)),
-        'object_id': _hdr_get(h, 'OBJID', str),
+        'fit_object_name': _hdr_get(h, 'OBJID', str),
         'object_version': _hdr_get(h, 'OBJVER', int),
         'z_fit': _hdr_get(h, 'ZFIT', float),
         'z_fit_err': _hdr_get(h, 'ZFITERR', float),
@@ -182,9 +188,10 @@ def publish_line_fits(sb, obs_name: str, lines_paths, *, program_slug: str,
     if dry_run:
         print(f"  Would upsert {len(rows)} line_fits rows")
         return dict(rows=len(rows), refused_auto=len(refused), missing_spectra=0)
-    # (target_id, grating, filter): the product's FILTER card; a product that
-    # predates it resolves only when the grating is unambiguous for the target
-    keys = [(r['target_id'], r['grating'], r.pop('_filter', None)) for r in rows]
+    # (target_name, grating, filter): the product's FILTER card; a product that
+    # predates it resolves only when the grating is unambiguous for the target.
+    # Neither is a line_fits column: both leave the row here.
+    keys = [(r.pop('target_name'), r['grating'], r.pop('_filter', None)) for r in rows]
     ids = fetch_spectrum_ids(sb, keys)
     keyed, missing = [], []
     for r, key in zip(rows, keys):

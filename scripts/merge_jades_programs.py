@@ -19,7 +19,7 @@ moves directly, in FK-safe order:
      program_slugs arrays containing the old slug.
   6. Soft-retire the now-empty jades_inprep row (sets programs.retired_at,
      same as ``campfire config retire programs jades_inprep``). The row is
-     kept — FKs to programs(slug) have no ON UPDATE CASCADE and the config
+     kept — FKs to programs(program_slug) have no ON UPDATE CASCADE and the config
      plane never deletes rows.
 
 NOT done here (run separately):
@@ -106,9 +106,9 @@ def main() -> None:
     # ------------------------------------------------------------------
     # 1. Pre-flight
     # ------------------------------------------------------------------
-    progs = {p["slug"]: p for p in
+    progs = {p["program_slug"]: p for p in
              sb.table("programs").select("*")
-             .in_("slug", [OLD_SLUG, NEW_SLUG]).execute().data}
+             .in_("program_slug", [OLD_SLUG, NEW_SLUG]).execute().data}
     if NEW_SLUG not in progs:
         print(f"Error: surviving program '{NEW_SLUG}' not found.")
         sys.exit(1)
@@ -161,7 +161,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # 2. Merged program metadata
     # ------------------------------------------------------------------
-    sb.table("programs").update(MERGED_METADATA).eq("slug", NEW_SLUG).execute()
+    sb.table("programs").update(MERGED_METADATA).eq("program_slug", NEW_SLUG).execute()
     print(f"\nUpdated programs[{NEW_SLUG}] metadata: {MERGED_METADATA}")
 
     # ------------------------------------------------------------------
@@ -177,14 +177,14 @@ def main() -> None:
     # idempotent (re-running picks up whatever is still on OLD_SLUG).
     moved = 0
     while True:
-        ids = [t["id"] for t in
-               (sb.table("targets").select("id")
+        ids = [t["target_id"] for t in
+               (sb.table("targets").select("target_id")
                 .eq("program_slug", OLD_SLUG).limit(500).execute().data)]
         if not ids:
             break
         (sb.table("targets")
          .update({"program_slug": NEW_SLUG})
-         .in_("id", ids).execute())
+         .in_("target_id", ids).execute())
         moved += len(ids)
         print(f"  targets repointed: {moved} ...", flush=True)
     print(f"targets repointed:      {moved}")
@@ -214,7 +214,7 @@ def main() -> None:
     # 6. Retire the empty program
     # ------------------------------------------------------------------
     now = datetime.now(timezone.utc).isoformat()
-    sb.table("programs").update({"retired_at": now}).eq("slug", OLD_SLUG).execute()
+    sb.table("programs").update({"retired_at": now}).eq("program_slug", OLD_SLUG).execute()
     print(f"programs[{OLD_SLUG}] retired at {now}")
 
     # ------------------------------------------------------------------

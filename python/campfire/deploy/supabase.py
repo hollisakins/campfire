@@ -2,7 +2,7 @@
 Supabase database operations.
 
 Handles upserts for programs, objects, and spectra tables, plus
-slit geometry deployment and filter cache refresh.
+shutter deployment and filter cache refresh.
 """
 
 import threading
@@ -838,7 +838,7 @@ def update_latest_deployment(
     """Update observations.latest_deployment_id after a successful deploy."""
     client.table('observations').update(
         {'latest_deployment_id': deployment_id}
-    ).eq('name', observation).execute()
+    ).eq('observation', observation).execute()
 
 
 def mark_deployment_completed(client: Client, deployment_id: int | None) -> None:
@@ -859,24 +859,24 @@ def mark_deployment_completed(client: Client, deployment_id: int | None) -> None
     ).eq('id', deployment_id).execute()
 
 
-def check_existing_objects(client: Client, target_ids: list[str]) -> dict[str, dict]:
+def check_existing_objects(client: Client, target_names: list[str]) -> dict[str, dict]:
     """
-    Return existing target_ids as a dict keyed by target_id.
+    Return the existing targets among *target_names*, as a dict keyed by target name.
 
     Phase D: targets carry no inspection state any more, so this collapses to a
     membership check used by batch_upsert_objects to route each row to the
     insert vs. update path.
     """
-    if not target_ids:
+    if not target_names:
         return {}
 
     existing = {}
     batch_size = 500
-    for i in range(0, len(target_ids), batch_size):
-        batch = target_ids[i:i + batch_size]
-        resp = client.table('targets').select('target_id').in_('target_id', batch).execute()
+    for i in range(0, len(target_names), batch_size):
+        batch = target_names[i:i + batch_size]
+        resp = client.table('targets').select('target_name').in_('target_name', batch).execute()
         for row in resp.data:
-            existing[row['target_id']] = row
+            existing[row['target_name']] = row
     return existing
 
 
@@ -909,8 +909,8 @@ def _refuse_private_flip(client: Client, slug: str, data: dict, *, force: bool) 
     """
     if data.get('is_public') is not False:
         return False
-    resp = (client.table('programs').select('slug, is_public')
-            .in_('slug', [slug]).execute())
+    resp = (client.table('programs').select('program_slug, is_public')
+            .in_('program_slug', [slug]).execute())
     rows = getattr(resp, 'data', None) or []
     cloud = rows[0] if rows else None
     if not cloud:
@@ -977,7 +977,7 @@ def upsert_programs(
         else:
             data = program_config_row(slug, section)
         forced_flip = _refuse_private_flip(client, slug, data, force=force_visibility)
-        client.table('programs').upsert(data, on_conflict='slug').execute()
+        client.table('programs').upsert(data, on_conflict='program_slug').execute()
         if forced_flip:
             # Audit after the write: an event for a flip that then failed
             # would record a withdrawal that never happened.
@@ -1012,7 +1012,7 @@ def upsert_observation(
     the typed upsert still lands and the deploy proceeds.
     """
     data = {
-        'name': obs_name,
+        'observation': obs_name,
         'program_slug': program_slug,
         'jwst_program_id': jwst_program_id,
         'field': field,
@@ -1035,7 +1035,7 @@ def upsert_observation(
             data['config'] = config_section
             data['config_hash'] = config_hash(config_section)
             data['config_updated_at'] = _dt.datetime.now(_dt.timezone.utc).isoformat()
-    client.table('observations').upsert(data, on_conflict='name').execute()
+    client.table('observations').upsert(data, on_conflict='observation').execute()
     if 'config_hash' in data:
         from .config_sync import record_synced
         record_synced('observations', {obs_name: data['config_hash']})
@@ -1053,7 +1053,7 @@ def update_observation_pointings(
     response = (
         client.table('observations')
         .update({'pointings': pointings})
-        .eq('name', obs_name)
+        .eq('observation', obs_name)
         .execute()
     )
     return len(response.data or [])
@@ -1081,13 +1081,13 @@ def batch_upsert_objects(
         batch_size: Records per batch
 
     Returns:
-        Tuple of (number of objects upserted, list of new object_ids)
+        Tuple of (number of targets upserted, list of new target names)
     """
     if not objects:
         return 0, []
 
-    target_ids = [o['object_id'] for o in objects]
-    existing = check_existing_objects(client, target_ids)
+    target_names = [o['target_name'] for o in objects]
+    existing = check_existing_objects(client, target_names)
 
     new_records = []
     update_records = []
@@ -1099,17 +1099,16 @@ def batch_upsert_objects(
     # (the legacy escape hatch wipes object inspection state in
     # rebuild_field_objects, not here).
     for obj in objects:
-        oid = obj['object_id']
-        is_existing = oid in existing
+        target_name = obj['target_name']
+        is_existing = target_name in existing
 
         data = {
-            'target_id': oid,
+            'target_name': target_name,
             'program_slug': obj['program_slug'],
             'observation': obj['observation'],
             'field': field,
             'ra': obj['ra'],
             'dec': obj['dec'],
-            'redshift_auto': obj['redshift_best'],
         }
 
         if is_existing:
@@ -1125,10 +1124,10 @@ def batch_upsert_objects(
     # Batch upsert updates
     for i in range(0, len(update_records), batch_size):
         batch = update_records[i:i + batch_size]
-        client.table('targets').upsert(batch, on_conflict='target_id').execute()
+        client.table('targets').upsert(batch, on_conflict='target_name').execute()
 
-    new_ids = [r['target_id'] for r in new_records]
-    return len(objects), new_ids, 0
+    new_names = [r['target_name'] for r in new_records]
+    return len(objects), new_names, 0
 
 
 def batch_upsert_spectra(
@@ -1138,9 +1137,9 @@ def batch_upsert_spectra(
 ) -> tuple[int, set[SpectrumKey]]:
     """
     Upsert spectra in batches, keyed on the unique index
-    (target_id, grating, filter) (#683: one grating can pair with two filters).
+    (target_name, grating, filter) (#683: one grating can pair with two filters).
 
-    Uses PostgreSQL ON CONFLICT (target_id, grating, filter) for a single-pass
+    Uses PostgreSQL ON CONFLICT (target_name, grating, filter) for a single-pass
     upsert, eliminating the need to pre-fetch existing records.
 
     Phase C: also returns the set of spectrum keys whose spectrum CONTENT
@@ -1169,11 +1168,11 @@ def batch_upsert_spectra(
     if not spectra:
         return 0, set()
 
-    missing = [s.get('fits_path') or s['target_id'] for s in spectra if spectrum_key(s)[2] is None]
+    missing = [s.get('fits_path') or s['target_name'] for s in spectra if spectrum_key(s)[2] is None]
     if missing:
         raise ValueError(
             f"{len(missing)} spectra record(s) without a NIRSpec filter "
-            f"(e.g. {missing[0]}); the spectra key is (target_id, grating, filter)"
+            f"(e.g. {missing[0]}); the spectra key is (target_name, grating, filter)"
         )
 
     # (file_hash, science_hash) per incoming record.
@@ -1183,11 +1182,11 @@ def batch_upsert_spectra(
     }
 
     # Pre-fetch the existing hashes for these keys. PostgREST can't filter on
-    # tuples, so we fetch by target_id IN (...) and filter Python-side.
+    # tuples, so we fetch by target_name IN (...) and filter Python-side.
     # Spectra per target are few (<8), so the over-fetch is small.
     existing_hashes: dict[SpectrumKey, tuple[str | None, str | None]] = {}
     for row in _rows_for_targets(client, {k[0] for k in new_hashes},
-                                 'target_id, grating, filter, file_hash, science_hash'):
+                                 'target_name, grating, filter, file_hash, science_hash'):
         key = spectrum_key(row)
         if key in new_hashes:
             existing_hashes[key] = (row.get('file_hash'), row.get('science_hash'))
@@ -1195,7 +1194,7 @@ def batch_upsert_spectra(
     for i in range(0, len(spectra), batch_size):
         batch = spectra[i:i + batch_size]
         client.table('spectra').upsert(
-            batch, on_conflict='target_id,grating,filter'
+            batch, on_conflict='target_name,grating,filter'
         ).execute()
 
     changed: set[SpectrumKey] = set()
@@ -1230,37 +1229,38 @@ def spectrum_content_changed(
     return old_file != new_file
 
 
-def _rows_for_targets(client: Client, target_ids, columns: str, fetch_batch: int = 200):
-    """Every spectra row of these targets (``columns`` selected), batched by target_id."""
-    target_ids = sorted(target_ids)
-    for i in range(0, len(target_ids), fetch_batch):
+def _rows_for_targets(client: Client, target_names, columns: str, fetch_batch: int = 200):
+    """Every spectra row of these targets (``columns`` selected), batched by target name."""
+    target_names = sorted(target_names)
+    for i in range(0, len(target_names), fetch_batch):
         resp = (
             client.table('spectra')
             .select(columns)
-            .in_('target_id', target_ids[i:i + fetch_batch])
+            .in_('target_name', target_names[i:i + fetch_batch])
             .execute()
         )
         yield from resp.data or []
 
 
 def fetch_spectrum_ids(client: Client, keys) -> dict[SpectrumKey, int]:
-    """``{key: spectra.id}`` for the given spectrum keys (unresolved keys absent).
+    """``{key: spectra.spectrum_id}`` for the given spectrum keys (unresolved keys absent).
 
-    A key is ``(target_id, grating, filter)``. A key whose filter is None (a
+    A key is ``(target_name, grating, filter)``. A key whose filter is None (a
     product that predates the FILTER card) resolves only when its target has
     exactly one spectrum with that grating; otherwise it is ambiguous and
     left out, like a missing row.
 
-    PostgREST cannot filter on tuples: fetch by target_id IN (...) and match
+    PostgREST cannot filter on tuples: fetch by target_name IN (...) and match
     Python-side (spectra per target are few).
     """
     wanted = {(str(t), str(g), f.upper() if f else None) for t, g, f in keys}
     by_key: dict[SpectrumKey, int] = {}
     by_pair: dict[tuple[str, str], list[int]] = {}
-    for row in _rows_for_targets(client, {k[0] for k in wanted}, 'id, target_id, grating, filter'):
+    for row in _rows_for_targets(client, {k[0] for k in wanted},
+                                 'spectrum_id, target_name, grating, filter'):
         key = spectrum_key(row)
-        by_key[key] = int(row['id'])
-        by_pair.setdefault(key[:2], []).append(int(row['id']))
+        by_key[key] = int(row['spectrum_id'])
+        by_pair.setdefault(key[:2], []).append(int(row['spectrum_id']))
     out: dict[SpectrumKey, int] = {}
     for key in wanted:
         if key[2] is not None:
@@ -1296,7 +1296,7 @@ def update_spectra_zfit_scalars(
 
     ``deploy zfit`` replaces only the fit artifact, so a full spectra upsert
     would risk copying unrelated, stale ECSV metadata. Each spectrum
-    (``(target_id, grating, filter)``, resolved to its id) gets a plain UPDATE
+    (``(target_name, grating, filter)``, resolved to its key) gets a plain UPDATE
     of just the three scalar columns, which also fires
     ``bump_spectra_updated_at`` so incremental sync sees the row.
 
@@ -1330,7 +1330,7 @@ def update_spectra_zfit_scalars(
                 'chi2_min': s['chi2_min'],
                 'confidence': s['confidence'],
             })
-            .eq('id', ids[key])
+            .eq('spectrum_id', ids[key])
             .execute()
         )
     return len(spectra)
@@ -1338,7 +1338,7 @@ def update_spectra_zfit_scalars(
 
 def recompute_target_aggregates(
     client: Client,
-    target_ids: list[str],
+    target_names: list[str],
     batch_size: int = 500,
 ) -> int:
     """
@@ -1348,43 +1348,22 @@ def recompute_target_aggregates(
     on large batch upserts.
 
     Args:
-        target_ids: List of target_id strings to recompute
-        batch_size: IDs per RPC call
+        target_names: Target names to recompute
+        batch_size: Names per RPC call
 
     Returns:
         Number of targets updated
     """
-    if not target_ids:
+    if not target_names:
         return 0
 
     total = 0
-    for i in range(0, len(target_ids), batch_size):
-        batch = target_ids[i:i + batch_size]
+    for i in range(0, len(target_names), batch_size):
+        batch = target_names[i:i + batch_size]
         result = client.rpc('recompute_target_aggregates', {
-            'p_target_ids': batch,
+            'p_target_names': batch,
         }).execute()
         total += result.data or 0
-
-    return total
-
-
-def deploy_slits(
-    client: Client,
-    obs_name: str,
-    slits_data: list[dict],
-    batch_size: int = 500,
-) -> int:
-    """
-    Deploy slit geometry: delete existing rows for the observation,
-    then bulk insert new rows.
-    """
-    client.table('slit_regions').delete().eq('observation', obs_name).execute()
-
-    total = 0
-    for i in range(0, len(slits_data), batch_size):
-        batch = slits_data[i:i + batch_size]
-        client.table('slit_regions').insert(batch).execute()
-        total += len(batch)
 
     return total
 

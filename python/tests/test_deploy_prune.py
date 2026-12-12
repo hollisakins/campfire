@@ -49,13 +49,13 @@ class FakeSB:
 
 
 def _t(i, src):
-    return {'id': i, 'target_id': f'{OBS}_{src}', 'observation': OBS}
+    return {'target_id': i, 'target_name': f'{OBS}_{src}', 'observation': OBS}
 
 
 def _s(i, src, grating='PRISM', filt='CLEAR', dq=0):
     sid = f'{OBS}_{grating.lower()}_{filt.lower()}_{src}'
-    return {'id': i, 'target_id': f'{OBS}_{src}', 'grating': grating, 'filter': filt,
-            'spectrum_id': sid, 'dq_flags': dq}
+    return {'spectrum_id': i, 'target_name': f'{OBS}_{src}', 'grating': grating, 'filter': filt,
+            'spectrum_name': sid, 'dq_flags': dq}
 
 
 def _f(i, key, ptype):
@@ -75,8 +75,8 @@ def _files(src, grating='prism', filt='clear', start=0):
 
 def _records(*specs):
     """Plan records (the deploy's targets / spectra) for (source, grating, filter)."""
-    targets = [{'object_id': f'{OBS}_{s}'} for s in sorted({s for s, _g, _f in specs})]
-    spectra = [{'target_id': f'{OBS}_{s}', 'grating': g, 'filter': f,
+    targets = [{'target_name': f'{OBS}_{s}'} for s in sorted({s for s, _g, _f in specs})]
+    spectra = [{'target_name': f'{OBS}_{s}', 'grating': g, 'filter': f,
                 'fits_path': f'spectra/{OBS}/{OBS}_{g.lower()}_{f.lower()}_{s}_spec.fits'}
                for s, g, f in specs]
     return targets, spectra
@@ -101,8 +101,8 @@ def _sb_two_sources(**extra):
 def test_a_dropped_target_is_pruned_with_its_spectra_files_and_grid_rows():
     sb = _sb_two_sources()
     plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
-    assert [t['target_id'] for t in plan.targets] == [f'{OBS}_125699']
-    assert [s['id'] for s in plan.spectra] == [12]
+    assert [t['target_name'] for t in plan.targets] == [f'{OBS}_125699']
+    assert [s['spectrum_id'] for s in plan.spectra] == [12]
     assert _keys(plan.files) == sorted([
         f'{OBS}_prism_clear_125699_spec.fits', f'{OBS}_prism_clear_125699_spec.json',
         f'{OBS}_prism_clear_125699_spec_1d.json', f'{OBS}_prism_clear_125699_zfit.json',
@@ -127,7 +127,7 @@ def test_apply_deletes_catalog_rows_then_files(monkeypatch):
     assert counts == {'targets': 1, 'spectra': 1, 'files': 5, 'grid': 1, 'files_held': 0}
     # spectra go before their targets (plain FK), files last
     assert [t for t, _n in sb.db['_log']] == ['spectra', 'spectrum_exposures', 'targets']
-    assert [t['target_id'] for t in sb.db['targets']] == [f'{OBS}_100']
+    assert [t['target_name'] for t in sb.db['targets']] == [f'{OBS}_100']
     assert _keys(deleted) == _keys(plan.files)
 
 
@@ -137,7 +137,7 @@ def test_a_dropped_grating_prunes_that_spectrum_but_keeps_the_target_and_exposur
                 storage_objects=_files(100, 'g395m', 'f290lp', 0) + _files(100, 'g140h', 'f100lp', 10))
     plan = pr.plan_prune(sb, OBS, *_records((100, 'G395M', 'F290LP')))
     assert plan.targets == []
-    assert [s['id'] for s in plan.spectra] == [12]
+    assert [s['spectrum_id'] for s in plan.spectra] == [12]
     # the source's exposure intermediates stay: the key does not say the grating
     assert _keys(plan.files) == sorted(f'{OBS}_g140h_f100lp_100{s}' for s in
                                        ('_spec.fits', '_spec.json', '_spec_1d.json', '_zfit.json'))
@@ -153,7 +153,7 @@ def test_a_target_with_comments_is_kept_with_all_its_files():
 def test_deleted_comments_do_not_count():
     sb = _sb_two_sources(comments=[{'target_id': 2, 'is_deleted': True}])
     plan = pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR')))
-    assert [t['target_id'] for t in plan.targets] == [f'{OBS}_125699']
+    assert [t['target_name'] for t in plan.targets] == [f'{OBS}_125699']
 
 
 def test_a_spectrum_with_dq_flags_keeps_itself_and_its_target():
@@ -209,9 +209,9 @@ def test_keys_of_other_shapes_are_never_matched():
     assert pr.plan_prune(sb, OBS, *_records((100, 'PRISM', 'CLEAR'))).files == []
 
 
-def test_spectrum_id_of_matches_the_generated_column():
-    assert pr.spectrum_id_of('spectra/dd6541/dd6541_prism_clear_100_spec.fits') == 'dd6541_prism_clear_100'
-    assert pr.spectrum_id_of('X_SPEC.FITS') == 'X'
+def test_spectrum_name_of_matches_the_generated_column():
+    assert pr.spectrum_name_of('spectra/dd6541/dd6541_prism_clear_100_spec.fits') == 'dd6541_prism_clear_100'
+    assert pr.spectrum_name_of('X_SPEC.FITS') == 'X'
 
 
 def test_plan_renders_the_prune_line():

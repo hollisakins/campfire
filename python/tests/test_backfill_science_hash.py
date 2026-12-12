@@ -90,8 +90,8 @@ class _Query:
 class FakeSB:
     def __init__(self, spectra=None, registry=None):
         self.calls: list[_Query] = []
-        # rows keyed as the tables are: spectra by spectrum_id, registry by id
-        self.spectra = {r["spectrum_id"]: dict(r) for r in (spectra or [])}
+        # rows keyed by name (spectra) / by id (registry); each table pages on its key
+        self.spectra = {r["spectrum_name"]: dict(r) for r in (spectra or [])}
         self.registry = {r["id"]: dict(r) for r in (registry or [])}
 
     def table(self, name):
@@ -106,7 +106,7 @@ class FakeSB:
                     r.update(q.payload)
             return []
         out = [dict(r) for r in rows.values() if all(self._match(r, f) for f in q.filters)]
-        out.sort(key=lambda r: r["id"])
+        out.sort(key=lambda r: r["spectrum_id" if q.table_name == "spectra" else "id"])
         return out[: getattr(q, "page", None)]
 
     @staticmethod
@@ -138,11 +138,11 @@ def _updates(sb):
 
 def test_write_batch_writes_spectra_before_registry(script):
     sb = FakeSB(
-        spectra=[{"id": 1, "spectrum_id": "obs_prism_clear_1", "science_hash": None}],
+        spectra=[{"spectrum_id": 1, "spectrum_name": "obs_prism_clear_1", "science_hash": None}],
         registry=[
-            {"id": 10, "spectrum_id": "obs_prism_clear_1", "product_type": "nirspec_spec",
+            {"id": 10, "spectrum_name": "obs_prism_clear_1", "product_type": "nirspec_spec",
              "status": "active", "science_hash": None},
-            {"id": 11, "spectrum_id": "obs_prism_clear_1", "product_type": "nirspec_lines",
+            {"id": 11, "spectrum_name": "obs_prism_clear_1", "product_type": "nirspec_lines",
              "status": "active", "science_hash": None},
         ],
     )
@@ -162,16 +162,16 @@ def test_repair_stragglers_copies_registry_hash_onto_null_spectra(script):
     it from the registry alone and leaves rows the main loop still owns."""
     sb = FakeSB(
         spectra=[
-            {"id": 1, "spectrum_id": "obs_prism_clear_1", "science_hash": None, "observation": "obs"},
-            {"id": 2, "spectrum_id": "obs_prism_clear_2", "science_hash": None, "observation": "obs"},
-            {"id": 3, "spectrum_id": "obs_prism_clear_3", "science_hash": H2, "observation": "obs"},
+            {"spectrum_id": 1, "spectrum_name": "obs_prism_clear_1", "science_hash": None, "observation": "obs"},
+            {"spectrum_id": 2, "spectrum_name": "obs_prism_clear_2", "science_hash": None, "observation": "obs"},
+            {"spectrum_id": 3, "spectrum_name": "obs_prism_clear_3", "science_hash": H2, "observation": "obs"},
         ],
         registry=[
-            {"id": 10, "spectrum_id": "obs_prism_clear_1", "product_type": "nirspec_spec",
+            {"id": 10, "spectrum_name": "obs_prism_clear_1", "product_type": "nirspec_spec",
              "status": "active", "science_hash": H1},                 # straggler
-            {"id": 11, "spectrum_id": "obs_prism_clear_2", "product_type": "nirspec_spec",
+            {"id": 11, "spectrum_name": "obs_prism_clear_2", "product_type": "nirspec_spec",
              "status": "active", "science_hash": None},               # still pending
-            {"id": 12, "spectrum_id": "obs_prism_clear_1", "product_type": "nirspec_lines",
+            {"id": 12, "spectrum_name": "obs_prism_clear_1", "product_type": "nirspec_lines",
              "status": "active", "science_hash": H2},                 # wrong product type
         ],
     )
@@ -189,12 +189,12 @@ def test_repair_stragglers_copies_registry_hash_onto_null_spectra(script):
 def test_repair_stragglers_pages_and_scopes_to_obs(script, monkeypatch):
     monkeypatch.setattr(script, "PAGE", 2)
     spectra = [
-        {"id": i, "spectrum_id": f"obs_prism_clear_{i}", "science_hash": None,
+        {"spectrum_id": i, "spectrum_name": f"obs_prism_clear_{i}", "science_hash": None,
          "observation": "obs" if i != 4 else "other"}
         for i in range(1, 6)
     ]
     registry = [
-        {"id": 100 + i, "spectrum_id": f"obs_prism_clear_{i}", "product_type": "nirspec_spec",
+        {"id": 100 + i, "spectrum_name": f"obs_prism_clear_{i}", "product_type": "nirspec_spec",
          "status": "active", "science_hash": H1}
         for i in range(1, 6)
     ]
@@ -202,6 +202,6 @@ def test_repair_stragglers_pages_and_scopes_to_obs(script, monkeypatch):
     assert script.repair_stragglers(sb, "obs", dry_run=False) == 4
     assert sb.spectra["obs_prism_clear_4"]["science_hash"] is None
     assert all(sb.spectra[f"obs_prism_clear_{i}"]["science_hash"] == H1 for i in (1, 2, 3, 5))
-    # keyset paging on id: three select pages over the spectra table
+    # keyset paging on spectrum_id: three select pages over the spectra table
     pages = [q for q in sb.calls if q.table_name == "spectra" and q.op[0] == "select"]
     assert len(pages) == 3

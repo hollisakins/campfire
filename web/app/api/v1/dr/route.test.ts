@@ -51,6 +51,24 @@ beforeEach(() => {
 });
 
 describe('GET /api/v1/dr', () => {
+  it('no credential: answered as a reader only where the release pages are public', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
+    expect((await GET(request({}, null))).status).toBe(401);
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');
+    admin = true;     // a principal the route must never consult for a bare request
+    authenticate.mockClear();
+    const res = await GET(request({}, null));
+    expect(res.status).toBe(200);
+    expect(authenticate).not.toHaveBeenCalled();
+    // the reader's rule (published and retired), never the admin's
+    expect(fetchVisibleReleases).toHaveBeenCalledWith(expect.anything(), false);
+    const body = await res.json();
+    expect(body.releases.map((r: { tag: string }) => r.tag)).toEqual(['DR2026.1']);
+    // a credential that is sent must still be valid
+    expect((await GET(request({}, 'bad'))).status).toBe(401);
+    vi.unstubAllEnvs();
+  });
+
   it('401 without a bearer credential, before any lookup', async () => {
     const res = await GET(request({}, null));
     expect(res.status).toBe(401);

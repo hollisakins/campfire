@@ -1,0 +1,17 @@
+# %ECSV 1.0
+# ---
+# delimiter: ','
+# datatype:
+# - {"name":"field","datatype":"string","description":"Field name: the key of this table. mosaics.field refers to it."}
+# - {"name":"display_name","datatype":"string","description":"Display name of the field."}
+# - {"name":"ra","unit":"deg","datatype":"float64","description":"Right ascension of the field center (ICRS)."}
+# - {"name":"dec","unit":"deg","datatype":"float64","description":"Declination of the field center (ICRS)."}
+# - {"name":"filters","datatype":"string","description":"Filters of the field's mosaics."}
+# - {"name":"tiles","datatype":"string","description":"Tiles of the field (mosaics.tile)."}
+# - {"name":"epochs","datatype":"string","description":"Epochs of the field (mosaics.epoch)."}
+# - {"name":"jwst_program_ids","datatype":"string","description":"JWST program numbers (STScI) of the field's imaging."}
+# - {"name":"coverage_area_arcmin2","unit":"arcmin2","datatype":"float64","description":"Area of the sky the field's mosaics cover."}
+# meta: {"release":"a2744-v0.1","table":"fields","data_model":"imaging-field/1"}
+# schema: astropy-2.0
+field,display_name,ra,dec,filters,tiles,epochs,jwst_program_ids,coverage_area_arcmin2
+a2744,,3.497388371645,-30.393004443408,"f070w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f335m,f356w,f360m,f410m,f430m,f444w,f460m,f480m",full,"ep01,ep02,ep03,ep04,ep05,ep06,ep07,ep08","1176,1324,2561,2756,2883,3073,3516,3538,3990,4111,6434",148.356181

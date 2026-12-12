@@ -44,7 +44,7 @@ DECLARE
   b constant uuid := '22222222-2222-2222-2222-222222222222';
 BEGIN
   -- 1. fresh scope: row inserted, lease taken, version bumped 0 -> 1 and returned
-  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a');
+  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', p_model_major => 1);
   IF (r->>'version')::int <> 1 OR (r->>'took_over_stale')::boolean OR (r->>'stolen')::boolean
      OR r->'previous' IS NULL OR (r->'previous')::text <> 'null' THEN
     RAISE EXCEPTION 'BEGIN1: expected version 1 / fresh lease, got %', r::text;
@@ -57,7 +57,7 @@ BEGIN
 
   -- 2. live lease → busy
   BEGIN
-    PERFORM public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b');
+    PERFORM public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b', p_model_major => 1);
   EXCEPTION WHEN OTHERS THEN
     v_busy := true;
     GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT, v_detail = PG_EXCEPTION_DETAIL;
@@ -98,7 +98,7 @@ BEGIN
   END IF;
 
   -- 4. steal: bumps the version again (token 2), displaces host-a
-  r := public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b', true);
+  r := public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b', true, p_model_major => 1);
   IF NOT (r->>'stolen')::boolean OR (r->>'took_over_stale')::boolean OR (r->>'version')::int <> 2
      OR (r->'previous'->>'in_progress_host') <> 'host-a' OR NOT (r->'previous'->>'live')::boolean THEN
     RAISE EXCEPTION 'STEAL: expected stolen=true version 2 with previous host-a live, got %', r::text;
@@ -114,11 +114,11 @@ BEGIN
   -- second terminal, holds the older version and cannot heartbeat, release or
   -- finalize over the new holder; the new holder's token wins the CAS.
   PERFORM public.release_deploy_scope('observation', 'lease_obs', b, 'host-b', 2);
-  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a');          -- token 3
+  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', p_model_major => 1);          -- token 3
   IF (r->>'version')::int <> 3 THEN
     RAISE EXCEPTION 'TOKEN: expected version 3 after release + begin, got %', r::text;
   END IF;
-  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', true);    -- token 4
+  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', true, p_model_major => 1);    -- token 4
   IF (r->>'version')::int <> 4 OR NOT (r->>'stolen')::boolean THEN
     RAISE EXCEPTION 'TOKEN STEAL: expected stolen version 4, got %', r::text;
   END IF;
@@ -141,7 +141,7 @@ BEGIN
     RAISE EXCEPTION 'TOKEN CLAIM2: new holder could not finalize with its token: %', r::text;
   END IF;
   -- back to the step-5 picture: b holds the lease on host-b
-  r := public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b');          -- token 6
+  r := public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b', p_model_major => 1);          -- token 6
   IF (r->>'version')::int <> 6 THEN
     RAISE EXCEPTION 'TOKEN: expected version 6, got %', r::text;
   END IF;
@@ -163,12 +163,12 @@ BEGIN
   END IF;
 
   -- 6. stale lease: taken over without p_steal
-  PERFORM public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a');       -- token 7
+  PERFORM public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', p_model_major => 1);       -- token 7
   UPDATE deploy_scope_state
      SET heartbeat_at = now() - public.deploy_lease_ttl() - interval '1 minute',
          in_progress_since = now() - interval '3 hours'
    WHERE scope_type = 'observation' AND scope_key = 'lease_obs';
-  r := public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b');          -- token 8
+  r := public.begin_deploy_scope('observation', 'lease_obs', b, 'host-b', p_model_major => 1);          -- token 8
   IF NOT (r->>'took_over_stale')::boolean OR (r->>'stolen')::boolean OR (r->>'version')::int <> 8
      OR (r->'previous'->>'in_progress_host') <> 'host-a' OR (r->'previous'->>'live')::boolean THEN
     RAISE EXCEPTION 'STALE: expected took_over_stale=true version 8, got %', r::text;
@@ -183,7 +183,7 @@ BEGIN
    WHERE scope_type = 'observation' AND scope_key = 'lease_obs';
   v_busy := false;
   BEGIN
-    PERFORM public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a');
+    PERFORM public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', p_model_major => 1);
   EXCEPTION WHEN SQLSTATE 'CF409' THEN
     v_busy := true;
   END;
@@ -203,7 +203,7 @@ BEGIN
     RAISE EXCEPTION 'CLAIM ROW: claim did not clear the lease: %', row_to_json(v_row)::text;
   END IF;
   -- begin on the claimed scope bumps again and reports the new token
-  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a');
+  r := public.begin_deploy_scope('observation', 'lease_obs', a, 'host-a', p_model_major => 1);
   IF (r->>'version')::int <> 10 THEN
     RAISE EXCEPTION 'BEGIN AFTER CLAIM: expected version 10, got %', r::text;
   END IF;
@@ -221,7 +221,7 @@ BEGIN
   -- invalid scope type
   v_busy := false;
   BEGIN
-    PERFORM public.begin_deploy_scope('program', 'x', a, 'host-a');
+    PERFORM public.begin_deploy_scope('program', 'x', a, 'host-a', p_model_major => 1);
   EXCEPTION WHEN OTHERS THEN
     v_busy := true;
   END;
@@ -239,7 +239,7 @@ SELECT set_config('request.jwt.claims',
 DO $$
 DECLARE r json; v_by uuid;
 BEGIN
-  r := public.begin_deploy_scope('field', 'lease_field', NULL, 'laptop');
+  r := public.begin_deploy_scope('field', 'lease_field', NULL, 'laptop', p_model_major => 1);
   SELECT in_progress_by INTO v_by FROM deploy_scope_state WHERE scope_type = 'field' AND scope_key = 'lease_field';
   IF v_by IS DISTINCT FROM '11111111-1111-1111-1111-111111111111'::uuid THEN
     RAISE EXCEPTION 'ADMIN BEGIN: in_progress_by should default to auth.uid(), got %', v_by;
@@ -261,7 +261,7 @@ SELECT set_config('request.jwt.claims',
 DO $$
 DECLARE denied int := 0;
 BEGIN
-  BEGIN PERFORM public.begin_deploy_scope('observation', 'lease_obs'); EXCEPTION WHEN OTHERS THEN denied := denied + 1; END;
+  BEGIN PERFORM public.begin_deploy_scope('observation', 'lease_obs', p_model_major => 1); EXCEPTION WHEN OTHERS THEN denied := denied + 1; END;
   BEGIN PERFORM public.heartbeat_deploy_scope('observation', 'lease_obs'); EXCEPTION WHEN OTHERS THEN denied := denied + 1; END;
   BEGIN PERFORM public.release_deploy_scope('observation', 'lease_obs'); EXCEPTION WHEN OTHERS THEN denied := denied + 1; END;
   BEGIN PERFORM public.claim_deploy_scope('observation', 'lease_obs', 1); EXCEPTION WHEN OTHERS THEN denied := denied + 1; END;
@@ -277,7 +277,7 @@ SELECT set_config('request.jwt.claims', json_build_object('role', 'anon')::text,
 DO $$
 DECLARE denied int := 0;
 BEGIN
-  BEGIN PERFORM public.begin_deploy_scope('observation', 'lease_obs'); EXCEPTION WHEN insufficient_privilege THEN denied := denied + 1; END;
+  BEGIN PERFORM public.begin_deploy_scope('observation', 'lease_obs', p_model_major => 1); EXCEPTION WHEN insufficient_privilege THEN denied := denied + 1; END;
   BEGIN PERFORM public.heartbeat_deploy_scope('observation', 'lease_obs'); EXCEPTION WHEN insufficient_privilege THEN denied := denied + 1; END;
   BEGIN PERFORM public.release_deploy_scope('observation', 'lease_obs'); EXCEPTION WHEN insufficient_privilege THEN denied := denied + 1; END;
   BEGIN PERFORM public.deploy_lease_ttl(); EXCEPTION WHEN insufficient_privilege THEN denied := denied + 1; END;

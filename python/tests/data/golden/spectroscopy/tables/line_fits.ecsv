@@ -5,7 +5,7 @@
 # - {"name":"spectrum_id","datatype":"int64","description":"Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table."}
 # - {"name":"spectrum_name","datatype":"string","description":"Name of the fitted spectrum (spectra.spectrum_name)."}
 # - {"name":"target_name","datatype":"string","description":"Target of the fitted spectrum (spectra.target_name)."}
-# - {"name":"object_name","datatype":"string","description":"Name of the object the redshift was taken from (objects.object_name)."}
+# - {"name":"fit_object_name","datatype":"string","description":"Name of the object the redshift was taken from (objects.object_name)."}
 # - {"name":"program_slug","datatype":"string","description":"Program the spectrum comes from."}
 # - {"name":"observation","datatype":"string","description":"Observation the spectrum comes from."}
 # - {"name":"grating","datatype":"string","description":"NIRSpec disperser."}
@@ -30,11 +30,11 @@
 # - {"name":"fitted_at","datatype":"string","description":"Time of the fit (UTC)."}
 # - {"name":"spectrum_hash","datatype":"string","description":"sha256 of the spectrum file the fit was made on."}
 # - {"name":"spectrum_science_hash","datatype":"string","description":"Science-content sha256 of that spectrum file."}
-# - {"name":"stale_redshift","datatype":"bool","description":"True when the object's redshift or grade had changed since the fit, at the freeze."}
-# - {"name":"stale_spectrum","datatype":"bool","description":"True when the spectrum had been re-reduced since the fit, at the freeze."}
+# - {"name":"stale_redshift","datatype":"bool","description":"True when the object's redshift or grade has changed since the fit."}
+# - {"name":"stale_spectrum","datatype":"bool","description":"True when the spectrum has been re-reduced since the fit."}
 # meta: {"release":"nirspec-v0.1","table":"line_fits","data_model":"spectroscopy/1"}
 # schema: astropy-2.0
-spectrum_id,spectrum_name,target_name,object_name,program_slug,observation,grating,z_used,z_source,z_quality,z_fit,z_fit_err,dv,dv_err,sigma_v,sigma_v_err,kin_source,n_lines,n_detected,n_broad,chi2,dof,f_lsf,fit_version,cfpipe_version,fitted_at,spectrum_hash,spectrum_science_hash,stale_redshift,stale_spectrum
+spectrum_id,spectrum_name,target_name,fit_object_name,program_slug,observation,grating,z_used,z_source,z_quality,z_fit,z_fit_err,dv,dv_err,sigma_v,sigma_v_err,kin_source,n_lines,n_detected,n_broad,chi2,dof,f_lsf,fit_version,cfpipe_version,fitted_at,spectrum_hash,spectrum_science_hash,stale_redshift,stale_spectrum
 24791,ceers2_prism_clear_80041,ceers2_80041,J141855.81+524529.1,ceers,ceers2,PRISM,11.745,inspected,4,5.762024,,0,,100,,default,17,6,0,781.18117710348,973,1.5,2,0.6.1.dev14+g6736e54,2026-09-23T23:32:26.862025+00:00,sha256:1771264f3cab6efec39a70d406d577f7b0c76a16baaf71d34807769fdf142826,,False,True
 145254,go1871_g235h_f170lp_1032,go1871_1032,J123646.96+621656.8,go_1871,go1871,G235H,7.090412,inspected,4,7.090412,,0,,100,,default,3,0,0,91.8065671916658,329,1.5,2,0.6.1.dev12+g46e8959,2026-09-17T21:33:35.620323+00:00,sha256:77b706ef393e28396961758c64ff2c41ce72556379e53c4c1e1740e88e5fd72f,,True,False
 145280,go1871_g395h_f290lp_1032,go1871_1032,J123646.96+621656.8,go_1871,go1871,G395H,7.090412,inspected,4,7.08918971696181,0.0001205879717637,-45.292036597224,4.46842070098215,45.6319825677698,5.43366921914236,anchor,12,4,0,1040.26936621415,1176,1.5,2,0.6.1.dev12+g46e8959,2026-09-17T21:33:38.694297+00:00,sha256:c2ecadef6bca99d8dc73004ce793a2297babd9d5889e06f6ad1b7d79b6c5c018,,True,False

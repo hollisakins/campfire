@@ -90,14 +90,11 @@ def _export_photometry_csv(store: LocalStore, path: Path) -> None:
 
     band_wavs: dict = {}
     for rec in records:
-        phot = rec.get("photometry")
-        if not isinstance(phot, dict):
-            continue
-        bands = phot.get("bands", {})
-        for band_name, band_data in bands.items():
-            if band_name not in band_wavs:
-                wav = band_data.get("wav", float("inf"))
-                band_wavs[band_name] = wav
+        for band in rec.get("bands") or []:
+            name = band["band"]
+            if name not in band_wavs:
+                wav = band.get("wav")
+                band_wavs[name] = float("inf") if wav is None else wav
 
     sorted_bands = sorted(band_wavs.keys(), key=lambda b: (band_wavs[b], b))
 
@@ -108,8 +105,7 @@ def _export_photometry_csv(store: LocalStore, path: Path) -> None:
     rows = []
     for rec in records:
         row = {col: rec.get(col) for col in PHOTOMETRY_EXPORT_COLUMNS}
-        phot = rec.get("photometry")
-        bands = phot.get("bands", {}) if isinstance(phot, dict) else {}
+        bands = {b["band"]: b for b in rec.get("bands") or []}
         for band_name in sorted_bands:
             data = bands.get(band_name)
             if data:

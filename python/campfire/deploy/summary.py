@@ -93,7 +93,7 @@ SpectrumKey = tuple[str, str, str | None]
 
 
 def spectrum_key(rec: dict) -> SpectrumKey:
-    """A spectrum's identity, ``(target_id, grating, filter)`` (#683).
+    """A spectrum's identity, ``(target_name, grating, filter)`` (#683).
 
     The catalog's unique key: G140M/F070LP and G140M/F100LP of one target are
     two spectra. ``filter`` comes from the record, else from its ``fits_path``,
@@ -103,12 +103,25 @@ def spectrum_key(rec: dict) -> SpectrumKey:
     grating = str(rec['grating'])  # verbatim: the database key is case-sensitive
     filt = (rec.get('filter') or spectrum_filter_from_path(rec.get('fits_path'))
             or _ONLY_FILTER.get(grating.upper()))
-    return (str(rec['target_id']), grating, filt.upper() if filt else None)
+    return (str(rec['target_name']), grating, filt.upper() if filt else None)
+
+
+def summary_from_pipeline(summary: Table) -> Table:
+    """The pipeline's summary table in the catalog's names, in place.
+
+    The pipeline (``campfire_pipeline.metadata.summary``) calls the target's
+    name ``object_id``; the catalog calls it ``target_name``. This is the one
+    place the deploy maps it: every reader below sees ``target_name``.
+    """
+    if 'object_id' in summary.colnames and 'target_name' not in summary.colnames:
+        summary.rename_column('object_id', 'target_name')
+    return summary
 
 
 def load_summary(obs_dir: Path, obs_name: str, required: bool = True) -> Table | None:
     """
-    Load the observation summary ECSV (the stage3 finals manifest).
+    Load the observation summary ECSV (the stage3 finals manifest), its
+    columns in the catalog's names (:func:`summary_from_pipeline`).
 
     When ``required`` (default), a missing file is a hard error. When
     ``required=False`` (epic #210, B5), a missing summary returns None instead —
@@ -124,7 +137,7 @@ def load_summary(obs_dir: Path, obs_name: str, required: bool = True) -> Table |
         sys.exit(1)
 
     summary = Table.read(ecsv_path, format='ascii.ecsv')
-    return summary
+    return summary_from_pipeline(summary)
 
 
 def stale_summary_rows(summary: Table, obs_dir: Path) -> list[dict]:
@@ -206,13 +219,10 @@ def get_obs_name(summary: Table) -> str:
 
 def get_unique_objects(summary: Table) -> list[dict]:
     """
-    Deduplicate by object_id and return one record per unique target.
+    Deduplicate by target name and return one record per unique target.
 
     Returns list of dicts with keys:
-        object_id, source_id, program_slug, observation, ra, dec, redshift_best
-
-    Note: ``object_id`` here is the ECSV column (the target identifier value).
-    It maps to ``target_id`` in the database.
+        target_name, source_id, program_slug, observation, ra, dec
     """
     program_slug = summary.meta.get('program_slug', '')
     observation = summary.meta.get('obs_name', '')
@@ -221,18 +231,17 @@ def get_unique_objects(summary: Table) -> list[dict]:
     objects = []
 
     for row in summary:
-        oid = row['object_id']
-        if oid in seen:
+        target_name = row['target_name']
+        if target_name in seen:
             continue
-        seen.add(oid)
+        seen.add(target_name)
         objects.append({
-            'object_id': oid,
+            'target_name': target_name,
             'source_id': str(row['source_id']),
             'program_slug': program_slug,
             'observation': observation,
             'ra': float(row['ra']),
             'dec': float(row['dec']),
-            'redshift_best': _finite_or_none(row['redshift_best']),
         })
 
     return objects
@@ -243,7 +252,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     Build per-spectrum records for Supabase spectra upserts.
 
     Returns list of dicts with keys:
-        target_id, grating, fits_path (R2 key), observation, program_slug,
+        target_name, grating, fits_path (R2 key), observation, program_slug,
         signal_to_noise, exposure_time, file_hash, file_size,
         science_hash (when the summary carries the column; P0b),
         cfpipe_version, crds_context, jwst_version, date_obs, reduced_at,
@@ -302,7 +311,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
     for row in summary:
         r2_key = storage_key('nirspec_spec', Scope(obs=obs_name), row['fits_filename'])
         rec = {
-            'target_id': row['object_id'],
+            'target_name': row['target_name'],
             'grating': row['grating'],
             'fits_path': r2_key,
             'observation': obs_name,
@@ -355,7 +364,7 @@ def get_spectra_records(summary: Table, obs_name: str) -> list[dict]:
         if not filt:
             raise ValueError(
                 f"{row['fits_filename']}: no NIRSpec filter in the summary or the file "
-                f"name; the spectra key is (target_id, grating, filter)"
+                f"name; the spectra key is (target_name, grating, filter)"
             )
         rec['filter'] = filt
 
@@ -407,7 +416,7 @@ def get_zfit_scalar_updates(
         if result is None:
             continue
         updates.append({
-            'target_id': str(row['object_id']),
+            'target_name': str(row['target_name']),
             'grating': str(row['grating']),
             'filter': summary_row_filter(summary, row),
             'redshift_auto': _finite_or_none(result.get('redshift')),

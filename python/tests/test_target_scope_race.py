@@ -35,11 +35,11 @@ FITS = f"/tmp/tsr_{SUFFIX}.fits"
 def fixtures():
     r = run_sql(
         f"""
-        INSERT INTO programs (slug, program_name, is_public) VALUES ('{PROGRAM}', 'Scope race', true);
-        INSERT INTO observations (name, program_slug, jwst_program_id, field)
+        INSERT INTO programs (program_slug, program_name, is_public) VALUES ('{PROGRAM}', 'Scope race', true);
+        INSERT INTO observations (observation, program_slug, jwst_program_id, field)
           VALUES ('{OBS_OLD}', '{PROGRAM}', 9986, 'zzz_tsr_field'),
                  ('{OBS_NEW}', '{PROGRAM}', 9986, 'zzz_tsr_field');
-        INSERT INTO targets (target_id, field, ra, dec, program_slug, observation)
+        INSERT INTO targets (target_name, field, ra, dec, program_slug, observation)
           VALUES ('{TARGET}', 'zzz_tsr_field', 156.0, 2.0, '{PROGRAM}', '{OBS_OLD}');
         """
     )
@@ -50,22 +50,22 @@ def fixtures():
         run_sql(
             f"""
             DELETE FROM spectra WHERE fits_path = '{FITS}';
-            DELETE FROM targets WHERE target_id = '{TARGET}';
-            DELETE FROM observations WHERE name IN ('{OBS_OLD}', '{OBS_NEW}');
-            DELETE FROM programs WHERE slug = '{PROGRAM}';
+            DELETE FROM targets WHERE target_name = '{TARGET}';
+            DELETE FROM observations WHERE observation IN ('{OBS_OLD}', '{OBS_NEW}');
+            DELETE FROM programs WHERE program_slug = '{PROGRAM}';
             """
         )
 
 
 def _insert_spectrum_sql() -> str:
     return (
-        "INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) "
+        "INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) "
         f"VALUES ('{TARGET}', 'PRISM', '{FITS}', 10.0, 1000.0, 'published');"
     )
 
 
 def _move_target_sql() -> str:
-    return f"UPDATE targets SET observation = '{OBS_NEW}' WHERE target_id = '{TARGET}';"
+    return f"UPDATE targets SET observation = '{OBS_NEW}' WHERE target_name = '{TARGET}';"
 
 
 def _spectrum_observation() -> str:

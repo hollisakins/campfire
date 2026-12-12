@@ -13,7 +13,7 @@ appears at a previously-occupied sky position.
 
 Splits/merges are detected, surfaced to the operator, and applied via an
 id-reuse strategy: the inheriting daughter (split) or surviving parent
-(merge) keeps its existing object.id, so its inspection state, comments,
+(merge) keeps its existing objects.object_id key, so its inspection state, comments,
 list memberships, and photometry stay attached without any per-row migration.
 The other daughters/losers are inserted as new objects (split) or
 soft-deleted with associated state migrated to the survivor (merge).
@@ -55,7 +55,7 @@ DEFAULT_FOF_RADIUS_ARCSEC = 0.2
 @dataclass
 class ClusterAggregates:
     """Aggregates computed from a cluster's member targets and spectra."""
-    object_id: str  # IAU name from centroid
+    object_name: str  # IAU name from centroid
     ra: float
     dec: float
     n_targets: int
@@ -65,8 +65,8 @@ class ClusterAggregates:
     observations: list[str]
     max_snr: float | None
     max_exposure_time: float | None
-    member_target_db_ids: list[int]
-    member_target_ids: set[str]
+    member_target_ids: list[int]   # targets.target_id keys
+    member_target_names: set[str]
 
 
 @dataclass
@@ -123,7 +123,7 @@ class Rename:
     object is about to take. The inactive holder gets a ``_N`` suffix so the
     live object keeps the clean coordinate name."""
     object: dict
-    new_object_id: str
+    new_object_name: str
 
 
 @dataclass
@@ -172,21 +172,21 @@ def fetch_existing_objects(
     """Fetch existing objects in the field with their current member targets.
 
     Returns:
-        (objects, members_by_object_id, member_db_ids_by_object_id)
+        (objects, member_names_by_object_id, member_ids_by_object_id)
 
         - `objects`: list of dicts (active + inactive), with full inspection
           state needed for split/merge tiebreaks.
-        - `members_by_object_id`: {object_db_id: set of target_id strings}
-        - `member_db_ids_by_object_id`: {object_db_id: set of target db ids}
+        - `member_names_by_object_id`: {object_id: set of target names}
+        - `member_ids_by_object_id`: {object_id: set of target_id keys}
     """
     objects: list[dict] = []
     page_size = 1000
     offset = 0
     select = (
-        'id, object_id, field, ra, dec, is_active, '
+        'object_id, object_name, field, ra, dec, is_active, '
         'redshift_quality, last_inspected_at, '
         'redshift_inspected, redshift_auto, last_inspected_by, '
-        'last_data_change_at, staleness_reason, version, '
+        'last_data_change_at, version, '
         # Aggregate columns — used by classify() to detect no-op 1:1 matches
         # and skip redundant updates (avoids bumping updated_at on every row).
         'n_targets, n_spectra, programs, gratings, observations, '
@@ -197,7 +197,7 @@ def fetch_existing_objects(
             client.table('objects')
             .select(select)
             .eq('field', field)
-            .order('id')
+            .order('object_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -207,28 +207,29 @@ def fetch_existing_objects(
         offset += page_size
 
     # Fetch all targets in field to build the membership reverse-index.
-    members: dict[int, set[str]] = defaultdict(set)
-    member_db_ids: dict[int, set[int]] = defaultdict(set)
+    # targets.object_id is the integer key of the target's object.
+    member_names: dict[int, set[str]] = defaultdict(set)
+    member_ids: dict[int, set[int]] = defaultdict(set)
     offset = 0
     while True:
         resp = (
             client.table('targets')
-            .select('id, target_id, object_id')
+            .select('target_id, target_name, object_id')
             .eq('field', field)
-            .order('id')
+            .order('target_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
         rows = resp.data or []
         for row in rows:
             if row['object_id'] is not None:
-                members[row['object_id']].add(row['target_id'])
-                member_db_ids[row['object_id']].add(row['id'])
+                member_names[row['object_id']].add(row['target_name'])
+                member_ids[row['object_id']].add(row['target_id'])
         if len(rows) < page_size:
             break
         offset += page_size
 
-    return objects, dict(members), dict(member_db_ids)
+    return objects, dict(member_names), dict(member_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +252,7 @@ def build_cluster_aggregates(
     all_exp: list[float] = []
     n_spectra = 0
     for m in members:
-        for s in spectra_map.get(m['target_id'], []):
+        for s in spectra_map.get(m['target_name'], []):
             n_spectra += 1
             if s.get('grating'):
                 all_gratings.add(s['grating'])
@@ -261,7 +262,7 @@ def build_cluster_aggregates(
                 all_exp.append(float(s['exposure_time']))
 
     return ClusterAggregates(
-        object_id=generate_iau_name(ra_centroid, dec_centroid),
+        object_name=generate_iau_name(ra_centroid, dec_centroid),
         ra=ra_centroid,
         dec=dec_centroid,
         n_targets=len(members),
@@ -271,8 +272,8 @@ def build_cluster_aggregates(
         observations=sorted({m['observation'] for m in members}),
         max_snr=max(all_snr) if all_snr else None,
         max_exposure_time=max(all_exp) if all_exp else None,
-        member_target_db_ids=[m['id'] for m in members],
-        member_target_ids={m['target_id'] for m in members},
+        member_target_ids=[m['target_id'] for m in members],
+        member_target_names={m['target_name'] for m in members},
     )
 
 
@@ -302,7 +303,7 @@ def _aggregates_match_object(agg: ClusterAggregates, obj: dict) -> bool:
     build_cluster_aggregates() before write, so list equality is valid.
     """
     return (
-        agg.object_id == obj.get('object_id')
+        agg.object_name == obj.get('object_name')
         and _same_position(agg.ra, obj.get('ra'))
         and _same_position(agg.dec, obj.get('dec'))
         and agg.n_targets == obj.get('n_targets')
@@ -319,12 +320,12 @@ def deduplicate_iau_names(items: Iterable[ClusterAggregates]) -> None:
     """Resolve IAU-name collisions by appending _1, _2, ... in place."""
     seen: dict[str, int] = {}
     for agg in items:
-        oid = agg.object_id
-        if oid in seen:
-            seen[oid] += 1
-            agg.object_id = f"{oid}_{seen[oid]}"
+        name = agg.object_name
+        if name in seen:
+            seen[name] += 1
+            agg.object_name = f"{name}_{seen[name]}"
         else:
-            seen[oid] = 0
+            seen[name] = 0
 
 
 # ---------------------------------------------------------------------------
@@ -351,15 +352,15 @@ def classify(
       4. Classify into split / merge / update / insert / orphan.
       5. Position-match unmatched inserts against inactive objects (revival).
     """
-    # Index targets by db id.
-    target_by_db_id = {t['id']: t for t in targets}
+    # Index targets by their integer key.
+    target_by_id = {t['target_id']: t for t in targets}
 
     target_to_cluster: dict[int, int] = {}
     for ci, indices in enumerate(groups):
         for tidx in indices:
-            target_to_cluster[targets[tidx]['id']] = ci
+            target_to_cluster[targets[tidx]['target_id']] = ci
 
-    obj_by_id = {o['id']: o for o in existing_objects}
+    obj_by_id = {o['object_id']: o for o in existing_objects}
 
     # Existing object FK on each target row (None for new targets). An
     # object_id that isn't among this field's existing objects is a stale or
@@ -370,8 +371,8 @@ def classify(
     # of KeyError-ing on an obj_by_id lookup further down.
     target_to_obj: dict[int, int | None] = {}
     for t in targets:
-        oid = t.get('object_id')
-        target_to_obj[t['id']] = oid if oid in obj_by_id else None
+        oid = t.get('object_id')   # the target's object key (integer FK)
+        target_to_obj[t['target_id']] = oid if oid in obj_by_id else None
 
     # For each existing object: the clusters its members went to.
     obj_clusters: dict[int, set[int]] = defaultdict(set)
@@ -385,7 +386,7 @@ def classify(
     cluster_objects: dict[int, set[int]] = defaultdict(set)
     for ci, indices in enumerate(groups):
         for tidx in indices:
-            tid = targets[tidx]['id']
+            tid = targets[tidx]['target_id']
             oid = target_to_obj.get(tid)
             if oid is not None:
                 cluster_objects[ci].add(oid)
@@ -476,8 +477,8 @@ def classify(
             )
         )
         handled_clusters.add(ci)
-        handled_objects.add(survivor['id'])
-        handled_objects.update(o['id'] for o in losers)
+        handled_objects.add(survivor['object_id'])
+        handled_objects.update(o['object_id'] for o in losers)
 
     # 3) Updates — 1:1 match (cluster came from exactly one object, and that
     #    object's only landing cluster is this one).
@@ -518,7 +519,7 @@ def classify(
     #    inactive object's centroid.
     inactive_objs = [
         o for o in existing_objects
-        if not o.get('is_active') and o['id'] not in handled_objects
+        if not o.get('is_active') and o['object_id'] not in handled_objects
     ]
     if inactive_objs:
         revival_idx = _greedy_position_match(
@@ -536,7 +537,7 @@ def classify(
                 aggregates=aggs[ci],
             ))
             handled_clusters.add(ci)
-            handled_objects.add(obj['id'])
+            handled_objects.add(obj['object_id'])
 
     # 5) Inserts — leftover unhandled clusters.
     for ci in range(len(groups)):
@@ -546,7 +547,7 @@ def classify(
 
     # 6) Orphans — leftover unhandled active objects.
     for obj in existing_objects:
-        if obj['id'] in handled_objects:
+        if obj['object_id'] in handled_objects:
             continue
         if not obj.get('is_active'):
             continue  # already inactive, not a fresh orphan
@@ -567,7 +568,7 @@ def _choose_split_inheritor(
     """Pick the daughter with max_snr that overlaps original members ≥50%."""
     eligible: list[tuple[int, float]] = []
     for i, d in enumerate(daughters):
-        overlap = len(d.member_target_ids & original_members)
+        overlap = len(d.member_target_names & original_members)
         if not original_members:
             ratio = 0.0
         else:
@@ -589,7 +590,7 @@ def _choose_merge_survivor(objs: list[dict]) -> tuple[dict, list[dict]]:
             -(o.get('redshift_quality') or 0),
             -_iso_to_epoch(o.get('last_inspected_at')),
             -(o.get('max_snr') or 0.0),
-            o['id'],
+            o['object_id'],
         )
     ranked = sorted(objs, key=key)
     return ranked[0], ranked[1:]
@@ -666,13 +667,13 @@ def confirm_proposals(
         print()
         print(f"  ERROR: {len(proposals.complex_overlaps)} split+merge overlap(s):")
         for ov in proposals.complex_overlaps:
-            print(f"    OVERLAP → cluster {ov.aggregates.object_id} "
+            print(f"    OVERLAP → cluster {ov.aggregates.object_name} "
                   f"({ov.aggregates.n_targets} targets)")
-            print(f"      • split source: {ov.split_source['object_id']} "
-                  f"(id={ov.split_source['id']}) — also spreads to "
+            print(f"      • split source: {ov.split_source['object_name']} "
+                  f"(id={ov.split_source['object_id']}) — also spreads to "
                   f"{len(ov.split_sibling_cluster_indices) - 1} other cluster(s)")
             for src in ov.merge_sources:
-                print(f"      • merge source: {src['object_id']} (id={src['id']}, "
+                print(f"      • merge source: {src['object_name']} (id={src['object_id']}, "
                       f"q={src.get('redshift_quality')}, max_snr={src.get('max_snr')})")
         raise click.ClickException(
             "Split+merge overlap detected. These topologies cannot be safely "
@@ -689,16 +690,16 @@ def confirm_proposals(
     print()
     print(f"  Detected {len(proposals.splits)} split(s), {len(proposals.merges)} merge(s):")
     for s in proposals.splits:
-        print(f"    SPLIT {s.object['object_id']} (id={s.object['id']}) → {len(s.daughters)} daughters")
+        print(f"    SPLIT {s.object['object_name']} (id={s.object['object_id']}) → {len(s.daughters)} daughters")
         for i, d in enumerate(s.daughters):
             tag = " ← inherits state" if i == s.inheritor_index else ""
-            print(f"      • {d.object_id}: {d.n_targets} targets, max_snr={d.max_snr}{tag}")
+            print(f"      • {d.object_name}: {d.n_targets} targets, max_snr={d.max_snr}{tag}")
     for m in proposals.merges:
-        print(f"    MERGE → {m.aggregates.object_id} ({m.aggregates.n_targets} targets)")
-        print(f"      • survivor:  {m.survivor['object_id']} (id={m.survivor['id']}, "
+        print(f"    MERGE → {m.aggregates.object_name} ({m.aggregates.n_targets} targets)")
+        print(f"      • survivor:  {m.survivor['object_name']} (id={m.survivor['object_id']}, "
               f"q={m.survivor.get('redshift_quality')}, max_snr={m.survivor.get('max_snr')})")
         for loser in m.losers:
-            print(f"      • soft-deleted: {loser['object_id']} (id={loser['id']}, "
+            print(f"      • soft-deleted: {loser['object_name']} (id={loser['object_id']}, "
                   f"q={loser.get('redshift_quality')}, max_snr={loser.get('max_snr')})")
     if dry_run or yes:
         return
@@ -726,11 +727,11 @@ def _plan_inactive_renames(
     A centroid shift can rename an existing object (update, revival, merge
     survivor, split daughter) to an IAU name still held by an object that is
     inactive at the end of this reconcile: an older soft-deleted ghost, or an
-    orphan being soft-deleted now. ``objects.object_id`` is globally unique, so
+    orphan being soft-deleted now. ``objects.object_name`` is globally unique, so
     the write would fail. The inactive holder is renamed ``<name>_N`` instead;
-    every FK to objects is by integer id, so nothing else changes.
+    every FK to objects is by the integer object_id, so nothing else changes.
 
-    Inserts are deliberately excluded: the apply RPC upserts on object_id and
+    Inserts are deliberately excluded: the apply RPC upserts on object_name and
     re-adopts a holder row (ghost recovery). Collisions with an object that
     stays active can't occur here, because every active object with members is
     in a cluster and cluster names are already de-duplicated (two live objects
@@ -738,21 +739,21 @@ def _plan_inactive_renames(
     """
     holders: dict[str, dict] = {}
     for obj in existing_objects:
-        if obj['id'] not in handled_objects and not obj.get('is_active'):
-            holders[obj['object_id']] = obj
+        if obj['object_id'] not in handled_objects and not obj.get('is_active'):
+            holders[obj['object_name']] = obj
     for o in proposals.orphans:
-        holders[o.object['object_id']] = o.object
+        holders[o.object['object_name']] = o.object
     if not holders:
         return []
 
-    claimed: list[str] = [u.aggregates.object_id for u in proposals.updates]
-    claimed += [r.aggregates.object_id for r in proposals.revivals]
-    claimed += [m.aggregates.object_id for m in proposals.merges]
-    claimed += [d.object_id for s in proposals.splits for d in s.daughters]
+    claimed: list[str] = [u.aggregates.object_name for u in proposals.updates]
+    claimed += [r.aggregates.object_name for r in proposals.revivals]
+    claimed += [m.aggregates.object_name for m in proposals.merges]
+    claimed += [d.object_name for s in proposals.splits for d in s.daughters]
 
-    taken = {o['object_id'] for o in existing_objects}
+    taken = {o['object_name'] for o in existing_objects}
     taken.update(claimed)
-    taken.update(i.aggregates.object_id for i in proposals.inserts)
+    taken.update(i.aggregates.object_name for i in proposals.inserts)
 
     renames: list[Rename] = []
     for name in claimed:
@@ -764,7 +765,7 @@ def _plan_inactive_renames(
             n += 1
         new = f"{name}_{n}"
         taken.add(new)
-        renames.append(Rename(object=obj, new_object_id=new))
+        renames.append(Rename(object=obj, new_object_name=new))
     return renames
 
 
@@ -777,9 +778,9 @@ def _apply_renames(client: Client, renames: list[Rename], now: str) -> None:
     """
     for r in renames:
         client.table('objects').update({
-            'object_id': r.new_object_id,
+            'object_name': r.new_object_name,
             'updated_at': now,
-        }).eq('id', r.object['id']).execute()
+        }).eq('object_id', r.object['object_id']).execute()
 
 
 # ---------------------------------------------------------------------------
@@ -793,8 +794,8 @@ def apply_proposals(
     """Execute the reconciliation against Supabase.
 
     Returns:
-        (stats, changed_object_db_ids). The set contains the union of
-        object DB ids that were inserted, revived, updated, split (parent
+        (stats, changed_object_ids). The set contains the union of
+        object keys (objects.object_id) that were inserted, revived, updated, split (parent
         plus daughters), or merged (survivor). Soft-deleted orphans and
         merge losers are excluded — downstream consumers (e.g. photometry)
         don't need to re-process them.
@@ -827,12 +828,13 @@ def apply_proposals(
 def _agg_payload(agg: ClusterAggregates) -> dict:
     """Serialize a ClusterAggregates to a JSON-safe dict for the apply RPC.
 
-    member_target_db_ids rides inside the element so the RPC can set FKs in
-    the same transaction as the insert. member_target_ids (a set) is dropped:
-    not JSON-serializable and not needed server-side.
+    The member targets' keys ride inside the element (``member_target_db_ids``,
+    the RPC's input key) so the RPC can set FKs in the same transaction as the
+    insert. member_target_names (a set) is dropped: not JSON-serializable and
+    not needed server-side.
     """
     return {
-        'object_id': agg.object_id,
+        'object_name': agg.object_name,
         'ra': agg.ra,
         'dec': agg.dec,
         'n_targets': agg.n_targets,
@@ -842,7 +844,7 @@ def _agg_payload(agg: ClusterAggregates) -> dict:
         'observations': agg.observations,
         'max_snr': agg.max_snr,
         'max_exposure_time': agg.max_exposure_time,
-        'member_target_db_ids': list(agg.member_target_db_ids),
+        'member_target_db_ids': list(agg.member_target_ids),
     }
 
 
@@ -858,18 +860,18 @@ def _apply_proposals_rpc(
     """
     inserts = [_agg_payload(p.aggregates) for p in proposals.inserts]
     revivals = [
-        {**_agg_payload(r.aggregates), 'object_db_id': r.object['id']}
+        {**_agg_payload(r.aggregates), 'object_id': r.object['object_id']}
         for r in proposals.revivals
     ]
     updates = [
         {
             **_agg_payload(u.aggregates),
-            'object_db_id': u.object['id'],
+            'object_id': u.object['object_id'],
             'reactivate': not u.object.get('is_active'),
         }
         for u in proposals.updates
     ]
-    orphan_ids = [o.object['id'] for o in proposals.orphans]
+    orphan_ids = [o.object['object_id'] for o in proposals.orphans]
 
     resp = client.rpc('apply_object_reconciliation', {
         'p_field': field,
@@ -918,9 +920,9 @@ def _apply_proposals_legacy(
     # reference them, and merge survivors must absorb associated state from
     # losers before the losers are soft-deleted.
 
-    # Track (cluster_idx → object_db_id) for FK assignment at the end.
-    cluster_to_object_db_id: dict[int, int] = {}
-    # Track touched object DB ids (returned for downstream consumers).
+    # Track (cluster_idx → object_id) for FK assignment at the end.
+    cluster_to_object_id: dict[int, int] = {}
+    # Track touched object keys (returned for downstream consumers).
     changed_ids: set[int] = set()
 
     # 1. Inserts — brand-new objects.
@@ -931,7 +933,7 @@ def _apply_proposals_legacy(
         ]
         ids = _insert_objects(client, new_records)
         for p, oid in zip(proposals.inserts, ids):
-            cluster_to_object_db_id[p.cluster_idx] = oid
+            cluster_to_object_id[p.cluster_idx] = oid
             changed_ids.add(oid)
         stats['inserted'] += len(ids)
 
@@ -939,7 +941,7 @@ def _apply_proposals_legacy(
     for r in proposals.revivals:
         client.table('objects').update({
             'is_active': True,
-            'object_id': r.aggregates.object_id,
+            'object_name': r.aggregates.object_name,
             'ra': r.aggregates.ra,
             'dec': r.aggregates.dec,
             'n_targets': r.aggregates.n_targets,
@@ -950,9 +952,9 @@ def _apply_proposals_legacy(
             'max_snr': r.aggregates.max_snr,
             'max_exposure_time': r.aggregates.max_exposure_time,
             'updated_at': now,
-        }).eq('id', r.object['id']).execute()
-        cluster_to_object_db_id[r.cluster_idx] = r.object['id']
-        changed_ids.add(r.object['id'])
+        }).eq('object_id', r.object['object_id']).execute()
+        cluster_to_object_id[r.cluster_idx] = r.object['object_id']
+        changed_ids.add(r.object['object_id'])
         stats['revived'] += 1
 
     # 3. Updates — refresh aggregates on matched objects.
@@ -963,36 +965,36 @@ def _apply_proposals_legacy(
         if not u.object.get('is_active'):
             patch['is_active'] = True
             stats['reactivated'] += 1
-        client.table('objects').update(patch).eq('id', u.object['id']).execute()
-        cluster_to_object_db_id[u.cluster_idx] = u.object['id']
-        changed_ids.add(u.object['id'])
+        client.table('objects').update(patch).eq('object_id', u.object['object_id']).execute()
+        cluster_to_object_id[u.cluster_idx] = u.object['object_id']
+        changed_ids.add(u.object['object_id'])
         stats['updated'] += 1
 
     # 4. Splits — id-reuse for the inheritor; insert new objects for the rest.
     for s in proposals.splits:
         original_centroid = (s.object['ra'], s.object['dec'])
-        new_object_db_ids: list[int] = []
+        new_object_ids: list[int] = []
         for i, d in enumerate(s.daughters):
             ci = s.daughter_cluster_indices[i]
             if i == s.inheritor_index:
-                # Reuse the existing object id; refresh aggregates + centroid.
+                # Reuse the existing object key; refresh aggregates + centroid.
                 patch = _aggregate_to_update_dict(d, now)
-                client.table('objects').update(patch).eq('id', s.object['id']).execute()
-                cluster_to_object_db_id[ci] = s.object['id']
-                new_object_db_ids.append(s.object['id'])
+                client.table('objects').update(patch).eq('object_id', s.object['object_id']).execute()
+                cluster_to_object_id[ci] = s.object['object_id']
+                new_object_ids.append(s.object['object_id'])
             else:
                 rec = _aggregate_to_insert_dict(d, field, now)
                 resp = client.table('objects').insert(rec).execute()
-                new_id = resp.data[0]['id']
-                cluster_to_object_db_id[ci] = new_id
-                new_object_db_ids.append(new_id)
+                new_id = resp.data[0]['object_id']
+                cluster_to_object_id[ci] = new_id
+                new_object_ids.append(new_id)
         # Photometry rows attached to the original object: move to whichever
         # daughter is closest in centroid.
         _migrate_split_photometry(
-            client, s.object['id'], original_centroid,
-            [(nid, (d.ra, d.dec)) for nid, d in zip(new_object_db_ids, s.daughters)],
+            client, s.object['object_id'], original_centroid,
+            [(nid, (d.ra, d.dec)) for nid, d in zip(new_object_ids, s.daughters)],
         )
-        changed_ids.update(new_object_db_ids)
+        changed_ids.update(new_object_ids)
         stats['split'] += 1
         stats['inserted'] += len(s.daughters) - 1
 
@@ -1000,16 +1002,17 @@ def _apply_proposals_legacy(
     for m in proposals.merges:
         # Update survivor's centroid + aggregates.
         patch = _aggregate_to_update_dict(m.aggregates, now)
-        client.table('objects').update(patch).eq('id', m.survivor['id']).execute()
-        cluster_to_object_db_id[m.cluster_idx] = m.survivor['id']
-        changed_ids.add(m.survivor['id'])
+        client.table('objects').update(patch).eq('object_id', m.survivor['object_id']).execute()
+        cluster_to_object_id[m.cluster_idx] = m.survivor['object_id']
+        changed_ids.add(m.survivor['object_id'])
         # Absorb state from losers, then soft-delete them.
         for loser in m.losers:
-            _absorb_loser_state(client, loser_id=loser['id'], survivor_id=m.survivor['id'])
+            _absorb_loser_state(client, loser_id=loser['object_id'],
+                                survivor_id=m.survivor['object_id'])
             client.table('objects').update({
                 'is_active': False,
                 'updated_at': now,
-            }).eq('id', loser['id']).execute()
+            }).eq('object_id', loser['object_id']).execute()
         stats['merged'] += 1
         stats['soft_deleted'] += len(m.losers)
 
@@ -1018,7 +1021,7 @@ def _apply_proposals_legacy(
         client.table('objects').update({
             'is_active': False,
             'updated_at': now,
-        }).eq('id', o.object['id']).execute()
+        }).eq('object_id', o.object['object_id']).execute()
         stats['soft_deleted'] += 1
 
     # 7. Set target FKs in bulk.
@@ -1027,16 +1030,16 @@ def _apply_proposals_legacy(
         for p in proposal_list:
             agg = p.aggregates
             ci = p.cluster_idx
-            for tid in agg.member_target_db_ids:
-                pairs.append({'target_id': tid, 'object_id': cluster_to_object_db_id[ci]})
+            for tid in agg.member_target_ids:
+                pairs.append({'target_id': tid, 'object_id': cluster_to_object_id[ci]})
     for s in proposals.splits:
         for i, ci in enumerate(s.daughter_cluster_indices):
             agg = s.daughters[i]
-            for tid in agg.member_target_db_ids:
-                pairs.append({'target_id': tid, 'object_id': cluster_to_object_db_id[ci]})
+            for tid in agg.member_target_ids:
+                pairs.append({'target_id': tid, 'object_id': cluster_to_object_id[ci]})
     for m in proposals.merges:
-        for tid in m.aggregates.member_target_db_ids:
-            pairs.append({'target_id': tid, 'object_id': cluster_to_object_db_id[m.cluster_idx]})
+        for tid in m.aggregates.member_target_ids:
+            pairs.append({'target_id': tid, 'object_id': cluster_to_object_id[m.cluster_idx]})
     if pairs:
         for i in range(0, len(pairs), BATCH_SIZE):
             chunk = pairs[i:i + BATCH_SIZE]
@@ -1056,7 +1059,7 @@ def _apply_proposals_legacy(
 
 def _aggregate_to_insert_dict(agg: ClusterAggregates, field: str, now: str) -> dict:
     return {
-        'object_id': agg.object_id,
+        'object_name': agg.object_name,
         'field': field,
         'ra': agg.ra,
         'dec': agg.dec,
@@ -1075,7 +1078,7 @@ def _aggregate_to_insert_dict(agg: ClusterAggregates, field: str, now: str) -> d
 
 def _aggregate_to_update_dict(agg: ClusterAggregates, now: str) -> dict:
     return {
-        'object_id': agg.object_id,
+        'object_name': agg.object_name,
         'ra': agg.ra,
         'dec': agg.dec,
         'n_targets': agg.n_targets,
@@ -1090,16 +1093,16 @@ def _aggregate_to_update_dict(agg: ClusterAggregates, now: str) -> dict:
 
 
 def _insert_objects(client: Client, records: list[dict]) -> list[int]:
-    """Batch-insert objects, return ids in input order."""
+    """Batch-insert objects, return their keys (object_id) in input order."""
     ids: list[int] = []
     for i in range(0, len(records), BATCH_SIZE):
         batch = records[i:i + BATCH_SIZE]
         # `.insert(...).execute()` returns rows in input order under
-        # PostgREST; use object_id roundtrip to be safe.
+        # PostgREST; use the object_name roundtrip to be safe.
         resp = client.table('objects').insert(batch).execute()
-        # Map by object_id to handle any reordering.
-        by_oid = {row['object_id']: row['id'] for row in resp.data}
-        ids.extend(by_oid[r['object_id']] for r in batch)
+        # Map by object_name to handle any reordering.
+        by_name = {row['object_name']: row['object_id'] for row in resp.data}
+        ids.extend(by_name[r['object_name']] for r in batch)
     return ids
 
 
@@ -1163,7 +1166,7 @@ def _migrate_split_photometry(
     whichever daughter centroid it's closest to."""
     resp = (
         client.table('catalog_matches')
-        .select('id, ra, dec')
+        .select('match_id, ra, dec')
         .eq('object_id', original_object_id)
         .execute()
     )
@@ -1182,7 +1185,7 @@ def _migrate_split_photometry(
         if target != original_object_id:
             client.table('catalog_matches').update(
                 {'object_id': target}
-            ).eq('id', row['id']).execute()
+            ).eq('match_id', row['match_id']).execute()
 
 
 # ---------------------------------------------------------------------------
@@ -1210,22 +1213,23 @@ def compute_object_redshift_auto(client: Client, field: str) -> int:
 
 
 def resolve_object_ref(client: Client, ref: str) -> dict:
-    """Look up an object by either integer DB id or IAU ``object_id``.
+    """Look up an object by either its integer key (``object_id``) or its IAU
+    ``object_name``.
 
     Returns the full row. Raises ``click.ClickException`` on miss / ambiguity.
     """
     fields = (
-        'id, object_id, field, ra, dec, is_active, '
+        'object_id, object_name, field, ra, dec, is_active, '
         'redshift_quality, last_inspected_at, max_snr, '
         'redshift_inspected, redshift_auto, last_inspected_by, '
-        'last_data_change_at, staleness_reason, version'
+        'last_data_change_at, version'
     )
     q = client.table('objects').select(fields)
     try:
-        db_id = int(ref)
-        resp = q.eq('id', db_id).execute()
+        object_id = int(ref)
+        resp = q.eq('object_id', object_id).execute()
     except ValueError:
-        resp = q.eq('object_id', ref).execute()
+        resp = q.eq('object_name', ref).execute()
     rows = resp.data or []
     if not rows:
         raise click.ClickException(f"No object found for ref '{ref}'.")
@@ -1237,17 +1241,17 @@ def resolve_object_ref(client: Client, ref: str) -> dict:
     return rows[0]
 
 
-def _fetch_targets_for_object(client: Client, object_db_id: int) -> list[dict]:
-    """Return all currently-linked targets for an object."""
-    fields = 'id, target_id, ra, dec, program_slug, observation, field'
+def _fetch_targets_for_object(client: Client, object_id: int) -> list[dict]:
+    """Return all currently-linked targets for an object (by its integer key)."""
+    fields = 'target_id, target_name, ra, dec, program_slug, observation, field'
     rows: list[dict] = []
     offset = 0
     page_size = 500
     while True:
         resp = (
             client.table('targets').select(fields)
-            .eq('object_id', object_db_id)
-            .order('id')
+            .eq('object_id', object_id)
+            .order('target_id')
             .range(offset, offset + page_size - 1)
             .execute()
         )
@@ -1276,7 +1280,7 @@ def _aggregates_from_targets(
     all_exp: list[float] = []
     n_spectra = 0
     for t in targets_subset:
-        for s in spectra_map.get(t['target_id'], []):
+        for s in spectra_map.get(t['target_name'], []):
             n_spectra += 1
             if s.get('grating'):
                 all_gratings.add(s['grating'])
@@ -1285,7 +1289,7 @@ def _aggregates_from_targets(
             if s.get('exposure_time') is not None:
                 all_exp.append(float(s['exposure_time']))
     return ClusterAggregates(
-        object_id=generate_iau_name(ra_centroid, dec_centroid),
+        object_name=generate_iau_name(ra_centroid, dec_centroid),
         ra=ra_centroid,
         dec=dec_centroid,
         n_targets=len(targets_subset),
@@ -1295,8 +1299,8 @@ def _aggregates_from_targets(
         observations=sorted({t['observation'] for t in targets_subset}),
         max_snr=max(all_snr) if all_snr else None,
         max_exposure_time=max(all_exp) if all_exp else None,
-        member_target_db_ids=[t['id'] for t in targets_subset],
-        member_target_ids={t['target_id'] for t in targets_subset},
+        member_target_ids=[t['target_id'] for t in targets_subset],
+        member_target_names={t['target_name'] for t in targets_subset},
     )
 
 
@@ -1306,12 +1310,12 @@ def _disambiguate_iau_against_field(
     """Suffix ``_1``, ``_2``, ... onto the candidate IAU name until it's
     unique within the field."""
     resp = (
-        client.table('objects').select('object_id')
+        client.table('objects').select('object_name')
         .eq('field', field)
-        .ilike('object_id', f"{candidate}%")
+        .ilike('object_name', f"{candidate}%")
         .execute()
     )
-    taken = {r['object_id'] for r in resp.data or []}
+    taken = {r['object_name'] for r in resp.data or []}
     if candidate not in taken:
         return candidate
     i = 1
@@ -1323,13 +1327,13 @@ def _disambiguate_iau_against_field(
 def split_object(
     client: Client,
     object_ref: str,
-    move_target_ids: list[str],
+    move_target_names: list[str],
     *,
     dry_run: bool = False,
     yes: bool = False,
 ) -> dict[str, int]:
-    """Split ``object_ref`` into two objects: the moved target set and the
-    remainder. The remainder keeps the original DB id (and thus all
+    """Split ``object_ref`` into two objects: the moved target set (by target
+    name) and the remainder. The remainder keeps the original object key (and thus all
     inspection state, comments, list memberships, and photometry).
 
     The new object starts with a fresh row, a coordinate-derived IAU name,
@@ -1339,43 +1343,43 @@ def split_object(
     obj = resolve_object_ref(client, object_ref)
     if not obj.get('is_active'):
         raise click.ClickException(
-            f"Object {obj['object_id']} (id={obj['id']}) is inactive. "
+            f"Object {obj['object_name']} (id={obj['object_id']}) is inactive. "
             "Reactivate it via reconcile before splitting."
         )
 
-    targets = _fetch_targets_for_object(client, obj['id'])
-    target_by_tid = {t['target_id']: t for t in targets}
+    targets = _fetch_targets_for_object(client, obj['object_id'])
+    target_by_name = {t['target_name']: t for t in targets}
 
-    missing = [tid for tid in move_target_ids if tid not in target_by_tid]
+    missing = [name for name in move_target_names if name not in target_by_name]
     if missing:
         raise click.ClickException(
-            f"Target(s) not linked to {obj['object_id']}: {', '.join(missing)}"
+            f"Target(s) not linked to {obj['object_name']}: {', '.join(missing)}"
         )
-    if len(move_target_ids) == 0:
+    if len(move_target_names) == 0:
         raise click.ClickException("Nothing to move (--move is empty).")
-    if len(move_target_ids) >= len(targets):
+    if len(move_target_names) >= len(targets):
         raise click.ClickException(
             "Cannot split off every target — the remainder would be empty."
         )
 
-    move_set = {tid for tid in move_target_ids}
-    moved_targets = [t for t in targets if t['target_id'] in move_set]
-    keep_targets = [t for t in targets if t['target_id'] not in move_set]
+    move_set = set(move_target_names)
+    moved_targets = [t for t in targets if t['target_name'] in move_set]
+    keep_targets = [t for t in targets if t['target_name'] not in move_set]
 
-    target_ids_str = [t['target_id'] for t in targets]
-    spectra_map = fetch_spectra_metadata(client, target_ids_str)
+    target_names = [t['target_name'] for t in targets]
+    spectra_map = fetch_spectra_metadata(client, target_names)
 
     moved_agg = _aggregates_from_targets(moved_targets, spectra_map)
     keep_agg = _aggregates_from_targets(keep_targets, spectra_map)
-    moved_agg.object_id = _disambiguate_iau_against_field(
-        client, obj['field'], moved_agg.object_id,
+    moved_agg.object_name = _disambiguate_iau_against_field(
+        client, obj['field'], moved_agg.object_name,
     )
 
-    print(f"  Splitting {obj['object_id']} (id={obj['id']}):")
-    print(f"    Keep ({len(keep_targets)} targets) → remains id={obj['id']}, "
-          f"new name {keep_agg.object_id}")
+    print(f"  Splitting {obj['object_name']} (id={obj['object_id']}):")
+    print(f"    Keep ({len(keep_targets)} targets) → remains id={obj['object_id']}, "
+          f"new name {keep_agg.object_name}")
     print(f"    Move ({len(moved_targets)} targets) → new object "
-          f"{moved_agg.object_id}")
+          f"{moved_agg.object_name}")
 
     if dry_run:
         print("  Dry run — no changes.")
@@ -1388,14 +1392,14 @@ def split_object(
     # 1) Insert the new object for moved targets.
     new_rec = _aggregate_to_insert_dict(moved_agg, obj['field'], now)
     resp = client.table('objects').insert(new_rec).execute()
-    new_id = resp.data[0]['id']
+    new_id = resp.data[0]['object_id']
 
     # 2) Update original with its new aggregates (kept subset).
     patch = _aggregate_to_update_dict(keep_agg, now)
-    client.table('objects').update(patch).eq('id', obj['id']).execute()
+    client.table('objects').update(patch).eq('object_id', obj['object_id']).execute()
 
     # 3) Re-point moved target FKs to the new object.
-    pairs = [{'target_id': t['id'], 'object_id': new_id} for t in moved_targets]
+    pairs = [{'target_id': t['target_id'], 'object_id': new_id} for t in moved_targets]
     for i in range(0, len(pairs), BATCH_SIZE):
         chunk = pairs[i:i + BATCH_SIZE]
         client.rpc('bulk_set_target_object_fks', {
@@ -1404,8 +1408,8 @@ def split_object(
 
     # 4) Re-link photometry by proximity to the closer centroid.
     _migrate_split_photometry(
-        client, obj['id'], (obj['ra'], obj['dec']),
-        [(obj['id'], (keep_agg.ra, keep_agg.dec)),
+        client, obj['object_id'], (obj['ra'], obj['dec']),
+        [(obj['object_id'], (keep_agg.ra, keep_agg.dec)),
          (new_id, (moved_agg.ra, moved_agg.dec))],
     )
 
@@ -1414,7 +1418,7 @@ def split_object(
 
     print(f"  Done. new_id={new_id}")
     return {'kept': len(keep_targets), 'moved': len(moved_targets),
-            'new_object_db_id': new_id}
+            'new_object_id': new_id}
 
 
 def merge_objects(
@@ -1427,7 +1431,7 @@ def merge_objects(
 ) -> dict[str, int]:
     """Merge each ``source_refs`` object into ``survivor_ref``.
 
-    The survivor keeps its DB id (and inspection state). Each source's
+    The survivor keeps its object key (and inspection state). Each source's
     comments, list memberships, and photometry are absorbed via
     ``_absorb_loser_state`` and its targets re-pointed; the source is
     then soft-deleted.
@@ -1435,7 +1439,7 @@ def merge_objects(
     survivor = resolve_object_ref(client, survivor_ref)
     if not survivor.get('is_active'):
         raise click.ClickException(
-            f"Survivor {survivor['object_id']} (id={survivor['id']}) is "
+            f"Survivor {survivor['object_name']} (id={survivor['object_id']}) is "
             "inactive. Reactivate it via reconcile before merging into it."
         )
     if not source_refs:
@@ -1443,38 +1447,38 @@ def merge_objects(
 
     sources = [resolve_object_ref(client, r) for r in source_refs]
     for s in sources:
-        if s['id'] == survivor['id']:
+        if s['object_id'] == survivor['object_id']:
             raise click.ClickException(
-                f"--from {s['object_id']} is the same as --into; "
+                f"--from {s['object_name']} is the same as --into; "
                 "cannot merge an object into itself."
             )
         if s['field'] != survivor['field']:
             raise click.ClickException(
-                f"Cross-field merge rejected: {s['object_id']} is in "
+                f"Cross-field merge rejected: {s['object_name']} is in "
                 f"{s['field']} but survivor is in {survivor['field']}."
             )
 
     # Recompute combined aggregates.
-    all_object_db_ids = [survivor['id']] + [s['id'] for s in sources]
+    all_object_ids = [survivor['object_id']] + [s['object_id'] for s in sources]
     targets: list[dict] = []
-    for oid in all_object_db_ids:
+    for oid in all_object_ids:
         targets.extend(_fetch_targets_for_object(client, oid))
-    target_ids_str = [t['target_id'] for t in targets]
-    spectra_map = fetch_spectra_metadata(client, target_ids_str)
+    target_names = [t['target_name'] for t in targets]
+    spectra_map = fetch_spectra_metadata(client, target_names)
     combined_agg = _aggregates_from_targets(targets, spectra_map)
-    # Keep the survivor's existing object_id to avoid renaming URLs.
-    combined_agg.object_id = survivor['object_id']
+    # Keep the survivor's existing object_name to avoid renaming URLs.
+    combined_agg.object_name = survivor['object_name']
 
-    print(f"  Merging into survivor {survivor['object_id']} (id={survivor['id']}):")
+    print(f"  Merging into survivor {survivor['object_name']} (id={survivor['object_id']}):")
     for s in sources:
-        print(f"    + {s['object_id']} (id={s['id']}, q={s.get('redshift_quality')})")
+        print(f"    + {s['object_name']} (id={s['object_id']}, q={s.get('redshift_quality')})")
     print(f"    Combined: {combined_agg.n_targets} targets, "
           f"{combined_agg.n_spectra} spectra, centroid "
           f"({combined_agg.ra:.6f}, {combined_agg.dec:.6f})")
 
     if dry_run:
         print("  Dry run — no changes.")
-        return {'survivor_id': survivor['id'], 'absorbed': len(sources)}
+        return {'survivor_id': survivor['object_id'], 'absorbed': len(sources)}
     if not yes and sys.stdin.isatty():
         click.confirm("Apply merge?", abort=True)
 
@@ -1482,14 +1486,14 @@ def merge_objects(
 
     # 1) Update survivor with combined aggregates.
     patch = _aggregate_to_update_dict(combined_agg, now)
-    client.table('objects').update(patch).eq('id', survivor['id']).execute()
+    client.table('objects').update(patch).eq('object_id', survivor['object_id']).execute()
 
     # 2) For each source: absorb state, re-point targets, soft-delete.
     for src in sources:
-        _absorb_loser_state(client, loser_id=src['id'], survivor_id=survivor['id'])
-        src_targets = _fetch_targets_for_object(client, src['id'])
+        _absorb_loser_state(client, loser_id=src['object_id'], survivor_id=survivor['object_id'])
+        src_targets = _fetch_targets_for_object(client, src['object_id'])
         if src_targets:
-            pairs = [{'target_id': t['id'], 'object_id': survivor['id']}
+            pairs = [{'target_id': t['target_id'], 'object_id': survivor['object_id']}
                      for t in src_targets]
             for i in range(0, len(pairs), BATCH_SIZE):
                 chunk = pairs[i:i + BATCH_SIZE]
@@ -1499,13 +1503,13 @@ def merge_objects(
         client.table('objects').update({
             'is_active': False,
             'updated_at': now,
-        }).eq('id', src['id']).execute()
+        }).eq('object_id', src['object_id']).execute()
 
     # 3) Recompute objects.redshift_auto for the field.
     compute_object_redshift_auto(client, survivor['field'])
 
-    print(f"  Done. survivor_id={survivor['id']}")
-    return {'survivor_id': survivor['id'], 'absorbed': len(sources)}
+    print(f"  Done. survivor_id={survivor['object_id']}")
+    return {'survivor_id': survivor['object_id'], 'absorbed': len(sources)}
 
 
 # ---------------------------------------------------------------------------
@@ -1533,7 +1537,7 @@ def print_summary(field: str, proposals: Proposals, stats: dict[str, int] | None
     if proposals.renames:
         print(f"    Renamed:         {len(proposals.renames)} inactive (name taken by a live object)")
         for r in proposals.renames[:10]:
-            print(f"      {r.object['id']}: {r.object['object_id']} -> {r.new_object_id}")
+            print(f"      {r.object['object_id']}: {r.object['object_name']} -> {r.new_object_name}")
     if proposals.complex_overlaps:
         print(f"    Overlaps:        {len(proposals.complex_overlaps)} (split+merge — operator must resolve)")
     if stats:
@@ -1575,15 +1579,15 @@ def reconcile_field_objects(
         verbose: Print the fetch steps and the summary table. The full deploy
             passes False and prints one line from the returned stats; errors
             and split/merge details are printed either way.
-        changed_hashes: Set of (target_id, grating, filter) keys whose spectrum
+        changed_hashes: Set of (target_name, grating, filter) keys whose spectrum
             content changed in this deploy. Accepted for call-site
             compatibility and no longer used: reprocessing is not a review
             need; the badge is maintained
             by database triggers on membership.
 
     Returns:
-        (n_clusters, stats_dict, changed_object_db_ids). The third element is
-        the union of object DB ids touched (inserted, revived, updated, split,
+        (n_clusters, stats_dict, changed_object_ids). The third element is
+        the union of object keys (objects.object_id) touched (inserted, revived, updated, split,
         merged-survivor) — useful for downstream consumers like photometry
         deploy that only need to re-process changed objects. Empty on dry_run
         and on no-targets early returns.
@@ -1614,12 +1618,12 @@ def reconcile_field_objects(
                     client.table('objects').update({
                         'is_active': False,
                         'updated_at': now,
-                    }).eq('id', obj['id']).execute()
+                    }).eq('object_id', obj['object_id']).execute()
         return 0, {'soft_deleted': sum(1 for o in existing_objects if o.get('is_active'))}, set()
 
     say(f"  Fetching spectra metadata...")
-    target_ids_str = [t['target_id'] for t in targets]
-    spectra_map = fetch_spectra_metadata(client, target_ids_str)
+    target_names = [t['target_name'] for t in targets]
+    spectra_map = fetch_spectra_metadata(client, target_names)
     n_spectra = sum(len(v) for v in spectra_map.values())
     say(f"    {n_spectra} spectra for {len(spectra_map)} targets")
 
