@@ -21,16 +21,15 @@ import { lineFitsOf, nearest } from './spectroscopy1';
  * The adapter for a release's snapshot (data model `workspace/1`): the live
  * catalog's tables as they were at the freeze, every program included, read
  * as the signed-in viewer. The snapshot's row rules decide which targets and
- * spectra come back, and the database scopes an object's counts, programs,
- * observations, gratings, S/N and exposure to the spectra the viewer can read
- * (dr_snapshot_scope_objects): they are shown as the rows carry them, never
- * recomputed here. As in the live browser, S/N and exposure filter and sort
- * on the stored values (the database does it without returning them), and
- * the other aggregates do not sort. Files are the release's archived copies,
+ * spectra come back, and the database gives an object's counts, programs,
+ * observations, gratings, S/N, exposure and search text as the viewer reads
+ * them (the snapshot's objects_scoped view): they are shown as the rows carry
+ * them, never recomputed here, and the sorts, range filters and search run on
+ * them, as in the live browser. Files are the release's archived copies,
  * named by the snapshot's manifest.
  */
 
-const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'max_snr', 'max_exposure_time', 'photo_z']);
+const OBJECT_SORT = new Set(['object_name', 'field', 'ra', 'dec', 'redshift', 'redshift_quality', 'n_targets', 'n_spectra', 'max_snr', 'max_exposure_time', 'photo_z']);
 const SPECTRUM_SORT = new Set(['spectrum_name', 'target_name', 'program_slug', 'observation', 'signal_to_noise', 'exposure_time', 'grating', 'redshift_auto']);
 
 const SIBLINGS: [SidecarKind, string][] = [
@@ -101,8 +100,10 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     let tree = treeOf(selectionNodes(filters, root)) as TreeNode | null;
     if (search) {
       const v = containsPattern(search);
+      // an object: the viewer's search text (name, targets, programs and
+      // observations they read), what the live list's search reads
       tree = and(tree, objectsView
-        ? { or: [{ col: 'object_name', op: 'ilike', v }, { exists: 'targets', where: [{ col: 'target_name', op: 'ilike', v }] }] }
+        ? { col: 'search_text', op: 'ilike', v }
         : { or: [{ col: 'spectrum_name', op: 'ilike', v }, { col: 'target_name', op: 'ilike', v }] });
     }
     const sortable = objectsView ? OBJECT_SORT : SPECTRUM_SORT;

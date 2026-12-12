@@ -270,9 +270,9 @@ def test_fetch_part_writes_nothing_when_there_is_no_snapshot(tmp_path):
 
 def test_a_mixed_object_takes_the_snapshot_s_scoped_aggregates(tmp_path):
     """The server scopes a mixed object's lists and counts to what the member
-    reads (the release's public spectra and their own proprietary ones,
-    dr_snapshot_scope_objects); the store keeps that row as it comes, with
-    nothing of a program the member cannot read."""
+    reads (the release's public spectra and their own proprietary ones, the
+    snapshot's objects_scoped view); the store keeps that row as it comes,
+    with nothing of a program the member cannot read."""
     server = member_server()
     shared = next(o for o in server.snapshot['objects'] if o['object_id'] == 48)
     # what the database answers a member of EMBER for an object that also has a
@@ -280,7 +280,7 @@ def test_a_mixed_object_takes_the_snapshot_s_scoped_aggregates(tmp_path):
     shared.update(programs=['ceers', 'ember'], evidence_programs=['ceers', 'ember'], gratings=['G395M', 'PRISM'],
                   observations=['ceers2', 'ember_p1'], n_targets=2, n_spectra=2, max_snr=9.0,
                   max_exposure_time=6564.999, redshift_auto_spectrum_id=None, reviewed_spectrum_ids=[24791],
-                  search_text=None)
+                  search_text=f'{SHARED} ceers ember ceers2 ember_p1')
     pull(tmp_path, server)
     store = open_store(release_dir(tmp_path, TAG))
     try:

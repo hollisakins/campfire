@@ -328,13 +328,14 @@ END $$;
 CREATE TEMP TABLE opa_before AS SELECT * FROM object_program_aggregates;
 CREATE TEMP TABLE opa_stat AS
   SELECT relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_xact_user_tables
-  WHERE relname IN ('object_program_aggregates', 'object_aggregate_mismatches');
+  -- (a release snapshot holds sealed tables of the same names)
+  WHERE schemaname = 'public' AND relname IN ('object_program_aggregates', 'object_aggregate_mismatches');
 UPDATE programs SET is_public = true WHERE program_slug = 'zzz_opa_p';
 DO $$
 DECLARE n int; v record;
 BEGIN
   SELECT count(*) INTO n FROM pg_stat_xact_user_tables s JOIN opa_stat b USING (relname)
-  WHERE (s.n_tup_ins, s.n_tup_upd, s.n_tup_del) IS DISTINCT FROM (b.n_tup_ins, b.n_tup_upd, b.n_tup_del);
+  WHERE s.schemaname = 'public' AND (s.n_tup_ins, s.n_tup_upd, s.n_tup_del) IS DISTINCT FROM (b.n_tup_ins, b.n_tup_upd, b.n_tup_del);
   IF n > 0 THEN RAISE EXCEPTION 'OPA 3: making a program public wrote the aggregate tables'; END IF;
   SELECT count(*) INTO n FROM ((SELECT * FROM opa_before EXCEPT SELECT * FROM object_program_aggregates)
                                UNION ALL (SELECT * FROM object_program_aggregates EXCEPT SELECT * FROM opa_before)) x;

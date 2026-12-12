@@ -167,9 +167,10 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
   // Object 1 has a public target and a proprietary one. The row rules have
   // already removed the proprietary target and spectrum for this viewer, and
   // the database has scoped the object row's aggregates to what the viewer
-  // reads (dr_snapshot_scope_objects): the adapter shows them as they come.
+  // reads (the snapshot's objects_scoped view): the adapter shows them as
+  // they come.
   const tables = {
-    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, max_exposure_time: 1000, has_photometry: false, version: 2 }],
+    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, max_exposure_time: 1000, has_photometry: false, version: 2, search_text: 'J1 open_1 open open_p1' }],
     targets: [{ target_id: 10, target_name: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, max_snr: 12, max_exposure_time: 1000 }],
     spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
     programs: [{ program_slug: 'open', program_name: 'Open Survey' }],
@@ -193,7 +194,7 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
     expect((await odd.list({ ...list, viewMode: 'objects' })).spectra[0]).toMatchObject({ n_spectra: 7, gratings: ['G140M'] });
   });
 
-  it('sorts by S/N and exposure as the live browser does, and by no other scoped aggregate', async () => {
+  it('sorts by the counts, S/N and exposure as the live browser does', async () => {
     const asked: (string | null | undefined)[] = [];
     const reader = fakeReader('snapshot', tables);
     const query = reader.query.bind(reader);
@@ -201,8 +202,20 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
     for (const sortColumn of ['max_snr', 'max_exposure_time', 'n_spectra', 'n_targets'] as const) {
       asked.length = 0;
       await workspace1(reader).list({ ...list, viewMode: 'objects', sortColumn });
-      expect(asked[0]).toBe(sortColumn.startsWith('max_') ? sortColumn : 'object_name');
+      expect(asked[0]).toBe(sortColumn);
     }
+  });
+
+  it('searches an object by the viewer\'s search text, as the live list does', async () => {
+    const trees: unknown[] = [];
+    const reader = fakeReader('snapshot', tables);
+    const query = reader.query.bind(reader);
+    reader.query = (table, opts) => { trees.push(opts?.tree); return query(table, opts); };
+    const found = await workspace1(reader).list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, search: 'open_p1' } });
+    expect(trees[0]).toMatchObject({ col: 'search_text', op: 'ilike' });
+    expect(found.spectra.map((s) => s.target_name)).toEqual(['J1']);
+    const none = await workspace1(fakeReader('snapshot', tables)).list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, search: 'secret' } });
+    expect(none.spectra).toEqual([]);
   });
 
   it('names files by the archived copy, and only a copy that exists', async () => {

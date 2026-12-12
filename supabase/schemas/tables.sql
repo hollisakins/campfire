@@ -580,7 +580,8 @@ COMMENT ON COLUMN "public"."objects"."is_active" IS 'Phase A: false = soft-delet
 --
 -- Internal: written only by refresh_object_program_aggregates (triggers on
 -- targets, spectra and objects), never by a client; not in the data model,
--- the sync mirror or a release. Nothing in it depends on a program being
+-- the sync mirror or a release (a release snapshot derives its own from its
+-- frozen rows, dr_snapshot_seal_internal). Nothing in it depends on a program being
 -- public, so a program made public needs no rewrite. Readers:
 -- object_scoped_aggregates, object_aggregate_exceptions, objects_scoped
 -- (functions.sql). Guard: check_object_program_aggregates.sql.
@@ -2346,6 +2347,9 @@ CREATE TABLE IF NOT EXISTS "public"."dr_index_schemas" (
     "source" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
     "started_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "sealed_at" timestamp with time zone,
+    -- a snapshot: the programs public and proprietary at its freeze, recorded by its seal
+    "public_programs" "text"[],
+    "proprietary_programs" "text"[],
     CONSTRAINT "dr_index_schemas_pkey" PRIMARY KEY ("tag", "kind"),
     CONSTRAINT "dr_index_schemas_schema_name_key" UNIQUE ("schema_name"),
     CONSTRAINT "dr_index_schemas_kind_check" CHECK (("kind" = ANY (ARRAY['release'::"text", 'snapshot'::"text"]))),

@@ -397,7 +397,7 @@ them, the file list through `dr_bundle.file_rows`); every table that takes rows
 gets `release_part` (`public` / `proprietary`). The snapshot's `objects` rows
 come scoped by the server to what the member reads (lists, counts, S/N and
 exposure over the public spectra and their own; spectrum identifiers they
-cannot read masked; no search text). An object the release holds takes the
+cannot read masked; the search text, also theirs, is not kept). An object the release holds takes the
 snapshot's row, a row of any other table the release holds stays the
 release's. Not given to a member: `objects.filters`, `objects.redshift_source`,
 and `photometry_bands`, `photometry_wide`, `photometry_pz`. These rows have no

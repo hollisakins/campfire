@@ -346,14 +346,14 @@ isOneToOne: false
                   ]
                 },"dr_index_schemas": {
                   Row: {
-                    "data_model": string,"kind": string,"schema_name": string,"sealed_at": string | null,"source": NonNullable<Json>,"started_at": string,"state": string,"tables": NonNullable<Json>,"tag": string
+                    "data_model": string,"kind": string,"proprietary_programs": (string)[] | null,"public_programs": (string)[] | null,"schema_name": string,"sealed_at": string | null,"source": NonNullable<Json>,"started_at": string,"state": string,"tables": NonNullable<Json>,"tag": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "data_model": string,"kind"?: string,"schema_name": string,"sealed_at"?: string | null,"source"?: NonNullable<Json>,"started_at"?: string,"state"?: string,"tables"?: NonNullable<Json>,"tag": string
+                    "data_model": string,"kind"?: string,"proprietary_programs"?: (string)[] | null,"public_programs"?: (string)[] | null,"schema_name": string,"sealed_at"?: string | null,"source"?: NonNullable<Json>,"started_at"?: string,"state"?: string,"tables"?: NonNullable<Json>,"tag": string
                   }
                   Update: {
-                    "data_model"?: string,"kind"?: string,"schema_name"?: string,"sealed_at"?: string | null,"source"?: NonNullable<Json>,"started_at"?: string,"state"?: string,"tables"?: NonNullable<Json>,"tag"?: string
+                    "data_model"?: string,"kind"?: string,"proprietary_programs"?: (string)[] | null,"public_programs"?: (string)[] | null,"schema_name"?: string,"sealed_at"?: string | null,"source"?: NonNullable<Json>,"started_at"?: string,"state"?: string,"tables"?: NonNullable<Json>,"tag"?: string
                   }
                   Relationships: [
                     {
@@ -1704,7 +1704,7 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
 "dr_schema_from_sql":
-{ Args: { "p_schema": string,"p_stored": string,"p_table": string }; Returns: string
+{ Args: { "p_schema": string,"p_table": string }; Returns: string
                            },
 "dr_schema_neighbors":
 { Args: { "p_direction": string,"p_name": string,"p_name_col": string,"p_schema": string,"p_sort": string,"p_table": string,"p_tree": Json }; Returns: Json
@@ -1733,11 +1733,11 @@ isOneToOne: false
 "dr_snapshot_dump_set":
 { Args: { "p_dump": Json,"p_tag": string }; Returns: Json
                            },
-"dr_snapshot_objects_rule":
-{ Args: { "p_schema": string }; Returns: string
-                           },
 "dr_snapshot_prepare":
 { Args: { "p_tag": string }; Returns: string
+                           },
+"dr_snapshot_program_slugs":
+{ Args: { "p_tag": string }; Returns: (string)[]
                            },
 "dr_snapshot_readable":
 { Args: { "p_tag": string }; Returns: boolean
@@ -1751,25 +1751,11 @@ isOneToOne: false
 "dr_snapshot_schema":
 { Args: { "p_tag": string }; Returns: string
                            },
-"dr_snapshot_scope_objects":
-{ Args: { "p_rows": Json,"p_schema": string }; Returns: Json
-                           },
 "dr_snapshot_scoped_columns":
 { Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
 "dr_snapshot_seal_internal":
 { Args: { "p_tag": string }; Returns: Json
-                           },
-"dr_snapshot_stored_columns":
-{ Args: Record<PropertyKey, never>; Returns: (string)[]
-                           },
-"dr_snapshot_stored_match":
-{ Args: { "p_node": Json,"p_schema": string }; Returns: (number)[]
-                           },
-"dr_snapshot_stored_rank":
-{ Args: { "p_col": string,"p_schema": string }; Returns: {
-              "k": number,"object_id": number
-            }[]
                            },
 "dr_visible_tags":
 { Args: Record<PropertyKey, never>; Returns: (string)[]

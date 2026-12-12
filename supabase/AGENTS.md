@@ -96,8 +96,10 @@ and `service_role` only, and every table carries one policy, the live table's
 read rule (`dr_snapshot_seal_internal`), with one difference: an object is
 read by the programs of its frozen spectra (`evidence_programs`), not by every
 program its live row named. A snapshot keeps the visibility of its freeze:
-its policies call `readable_program_slugs` with the programs public at the
-freeze, written into them when it is sealed, so a program proprietary then
+the seal records the programs public and proprietary at the freeze in its
+registry row (`dr_index_schemas.public_programs` / `proprietary_programs`),
+the one copy; its policies read it through `dr_snapshot_program_slugs`
+(`readable_program_slugs` over that public set), so a program proprietary then
 stays readable by its members only (membership and admins as the live rules
 read them, at the request), even after it is made public, and one public then
 stays public there among the accounts it is for. A snapshot is only for an
@@ -109,18 +111,19 @@ seal starts with it, `dr_snapshot_schema` (so `snapshot_query`,
 `snapshot_summary`, `snapshot_neighbors`) answers NULL without it, and the
 portal asks it before offering the snapshot (`public.releases.has_snapshot`
 only says one is sealed). Never decide it in TypeScript or Python, and never
-add a snapshot policy without it. A snapshot object's lists, counts and
-identifiers (`dr_snapshot_scoped_columns`) are scoped to the spectra the
-reader can read: authenticated cannot select them from `snap_<tag>.objects`
-(column privileges, set at the seal), `snapshot_query` returns them through
-`dr_snapshot_scope_objects` (the snapshot's copy of
-`object_scoped_aggregates`, made at the seal from the live
-`object_scoped_aggregates_from_members`), and they are
-neither filterable nor sortable, except `max_snr` and `max_exposure_time`
-(`dr_snapshot_stored_columns`), which filter and sort on the stored value
-(the live catalog uses the reader's own values, below), through SECURITY DEFINER helpers that return only the
-matching objects or their rank (offset paging, no cursor), never the value;
-readers of every program of the object and admins get the stored row. Never re-scope them in TypeScript or Python. A
+add a snapshot policy without it; a registry row without the recorded sets
+(a snapshot sealed before them) is no snapshot until it is rebuilt. A
+snapshot's objects are read as the live lists read them (below): the seal
+freezes their per-program rows and mismatches into the schema
+(`object_program_aggregates`, `object_aggregate_mismatches`, from the
+snapshot's own targets and spectra) and builds `snap_<tag>.objects_scoped`
+around a copy of the live `object_aggregate_exceptions` (the seal stops if
+that body changes shape), with the spectrum identifiers cut to what the
+reader reads. Every snapshot query of objects reads that view
+(`dr_schema_from_sql`, and the correlations), so sorts, filters, search,
+cursors and rows carry the reader's values. authenticated cannot select the
+stored columns (`dr_snapshot_scoped_columns`) from `snap_<tag>.objects`
+(column privileges, set at the seal). Never re-scope them in TypeScript or Python. A
 release's file list follows the same rule
 (`select_dr_manifest` through `dr_readable_release_programs`), and the
 bearer file routes read it as the caller (`callerClient`), never with the
@@ -150,9 +153,8 @@ A snapshot is read through `snapshot_query` / `snapshot_neighbors` /
 `dr_schema_neighbors`, shared by both entry points) run SECURITY INVOKER,
 so the snapshot's row rules apply to the caller. Never make them SECURITY
 DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
-cut to its columns, so the deploy-time aggregates on `objects` other than
-`max_snr` / `max_exposure_time` are neither filterable nor sortable there
-either. Guard: `check_dr_snapshot.sql` (4b, 4d).
+cut to its columns, plus `n_targets`, `n_spectra` and `search_text` on
+`objects` (the live list's sort keys and search). Guard: `check_dr_snapshot.sql` (4b, 4d).
 
 ## Publishing a release
 
@@ -200,7 +202,7 @@ program is public or the viewer holds access to it. When adding or changing tabl
   `line_fits_upsert` / `catalog_matches_upsert`, which replace a parent's rows wholesale.
   `object_program_aggregates` and `object_aggregate_mismatches` are written
   only by `refresh_object_program_aggregates` (statement triggers on targets,
-  spectra and objects).
+  spectra and objects); a snapshot's frozen copies only by its seal.
 - **An object's aggregate columns are read as the reader's.** `programs`,
   `gratings`, `observations`, `n_targets`, `n_spectra`, `max_snr`,
   `max_exposure_time` and `search_text` on `objects` cover every member. A
