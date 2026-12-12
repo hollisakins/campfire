@@ -131,3 +131,20 @@ def test_fetch_inspected_counts_reviewed_and_dq_flagged_spectra():
     got = {r['spectrum_name']: r['why'] for r in rm._fetch_inspected(client, 'obs')}
     assert got == {'obs_prism_clear_1': 'reviewed at the last inspection',
                    'obs_prism_clear_2': 'dq_flags=0x4'}
+
+
+def test_fetch_inspected_reads_past_the_first_page(monkeypatch):
+    """Claude on #818: an inspected spectrum beyond PostgREST's row cap must still
+    be reported, or the removal proceeds without --force."""
+    from tests.fakes import FakePostgrest
+    monkeypatch.setattr(rm, 'PAGE_SIZE', 2)
+    client = FakePostgrest(tables={
+        'targets': [{'target_id': i, 'target_name': f'obs_{i}', 'object_id': None, 'observation': 'obs'}
+                    for i in range(1, 6)],
+        'spectra': [{'spectrum_id': 10 + i, 'spectrum_name': f'obs_prism_clear_{i}',
+                     'target_name': f'obs_{i}', 'dq_flags': 4 if i == 5 else 0, 'observation': 'obs'}
+                    for i in range(1, 6)],
+        'objects': [],
+    })
+    got = [r['spectrum_name'] for r in rm._fetch_inspected(client, 'obs')]
+    assert got == ['obs_prism_clear_5']

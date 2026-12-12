@@ -128,11 +128,22 @@ def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
     """The observation's inspected spectra: ``[{spectrum_name, why}]``. A spectrum is
     inspected when its object's last inspection covered it
     (objects.reviewed_spectrum_ids) or it carries DQ flags."""
-    targets = (sb.table('targets').select('target_name, object_id')
-               .eq('observation', obs_name).execute().data) or []
+    def paged(table: str, columns: str, key: str) -> list[dict]:
+        # every row, not PostgREST's first max-rows: a spectrum past the cut would
+        # go unreported and the removal would proceed
+        rows: list[dict] = []
+        offset = 0
+        while True:
+            data = (sb.table(table).select(columns).eq('observation', obs_name)
+                    .order(key).range(offset, offset + PAGE_SIZE - 1).execute().data) or []
+            rows.extend(data)
+            if len(data) < PAGE_SIZE:
+                return rows
+            offset += PAGE_SIZE
+
+    targets = paged('targets', 'target_id, target_name, object_id', 'target_id')
     object_of = {t['target_name']: t['object_id'] for t in targets}
-    spectra = (sb.table('spectra').select('spectrum_id, spectrum_name, target_name, dq_flags')
-               .eq('observation', obs_name).execute().data) or []
+    spectra = paged('spectra', 'spectrum_id, spectrum_name, target_name, dq_flags', 'spectrum_id')
     object_ids = sorted({o for o in object_of.values() if o is not None})
     reviewed: dict[int, set[int]] = {}
     for i in range(0, len(object_ids), BATCH_SIZE):
