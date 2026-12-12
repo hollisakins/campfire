@@ -95,7 +95,13 @@ proprietary programs included, copied from the frozen rows by
 and `service_role` only, and every table carries one policy, the live table's
 read rule (`dr_snapshot_seal_internal`), with one difference: an object is
 read by the programs of its frozen spectra (`evidence_programs`), not by every
-program its live row named. When a live read policy on `spectra`,
+program its live row named. A snapshot keeps the visibility of its freeze:
+its policies call `readable_program_slugs` with the programs public at the
+freeze, written into them when it is sealed, so a program proprietary then
+stays readable by its members only (membership and admins as the live rules
+read them, at the request), even after it is made public, and one public then
+stays public there. Never make a snapshot rule read today's
+`programs.is_public` (`accessible_program_slugs`). When a live read policy on `spectra`,
 `targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
 `programs`, `observations` or `shutters` changes, change the snapshot's rule
 with it (all eleven are copied from the rows frozen with the release, `dr_*`,

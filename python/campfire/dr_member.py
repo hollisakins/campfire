@@ -4,15 +4,19 @@ A data release is its public data (``dr_store.py``: the bundle, citable and
 verified against its checksums). The same freeze also holds the programs that
 were proprietary then. A signed-in member reads those in the portal through
 the release's snapshot (``/snapshots/<tag>``, schema ``snap_<tag>``, rows under
-the live tables' row rules: the programs the account may read today), with
-the "Include proprietary data" switch on the release's pages. A pull gives the
+the live tables' row rules over the programs public at the freeze: a program
+proprietary then is read by its members only, even after it is made public,
+and membership is today's), with the "Include proprietary data" switch on the
+release's pages. A pull gives the
 same rows and no others, through the same path: the snapshot routes
 (``/api/v1/dr/<tag>/snapshot`` and ``.../snapshot/<table>``) run
 ``snapshot_summary`` / ``snapshot_query`` as the caller, so the database's row
 rules decide what comes back.
 
 What is fetched (:func:`fetch_part`): the programs of the snapshot this account
-reads that are not among the release's public programs (``P``), then their rows:
+reads that are not among the release's public programs (``P``: the programs
+proprietary at the freeze it is a member of; an account with no such
+membership gets none, and its pull is the release alone), then their rows:
 
     programs, observations, spectra, targets, manifest   program_slug in P
     objects                                              of those targets

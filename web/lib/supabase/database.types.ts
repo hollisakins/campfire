@@ -2037,6 +2037,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"readable_program_slugs":
+{ Args: { "p_public": (string)[] }; Returns: (string)[]
+                           },
 "recompute_has_published_spectrum":
 { Args: { "p_field"?: string,"p_target_names"?: (string)[] }; Returns: Json
                            },

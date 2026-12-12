@@ -137,8 +137,9 @@ goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
 against its checksums) and the bytes, from the addresses the release's file list
 gives, to `dr/<tag>/products/`, verified against that list and resumable at file
 granularity. A published release needs no login. Signed in, the pull also
-gives the programs you are a member of that were proprietary at the freeze, read
-from the release's snapshot as the portal shows it to you; they are named on
+gives the programs you are a member of that were proprietary at the freeze (to
+their members only, even after they are made public), read from the release's
+snapshot as the portal shows it to you; they are named on
 their own line and kept beside the bundle (`dr/<tag>/proprietary/`), not part of
 the public release. `campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
