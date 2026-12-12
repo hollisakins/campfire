@@ -262,6 +262,8 @@ def parse_relpath(relpath: str) -> ParsedKey:
     if tree == "reference" and len(seg) >= 5 and seg[1] == "romanwfi":
         if seg[3] == "masks":
             return ParsedKey("romanwfi_mask", Scope(field=seg[2]), seg[-1])
+        if seg[3] == "align":
+            return ParsedKey("romanwfi_align", Scope(field=seg[2]), seg[-1])
 
     if tree == "tiles" and len(seg) == 6 and seg[5].endswith(".png"):
         return ParsedKey(

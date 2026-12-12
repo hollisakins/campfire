@@ -44,7 +44,9 @@ The result is one row per exposure in the field's map table
 files. A row is kept while its exposure's detections, the catalog and the
 settings are unchanged. Only ``cfpipe romanwfi align`` writes the table; a
 job that combines a part of a field takes its maps from :func:`maps_for`,
-which writes nothing, so jobs running at once cannot spoil it.
+which writes nothing, so jobs running at once cannot spoil it (it may move
+a table an earlier version kept elsewhere into place, unchanged:
+``tie.maps_path``).
 """
 
 import hashlib
@@ -55,7 +57,7 @@ import numpy as np
 from astropy.table import Table
 
 from campfire_pipeline.common.io import log
-from campfire_pipeline.roman.tie import MAP_KEYS, _identity, maps_path, tie_dir
+from campfire_pipeline.roman.tie import MAP_KEYS, _identity, align_dir, maps_path
 
 DEFAULTS = dict(
     snr_min=30.0,          # detections used
@@ -440,7 +442,7 @@ def align_filter(field, align_cfg, filtname, refcat_path, n_processes=1,
         n_exposures=len(out), n_general=methods.count('general'),
         n_shift=methods.count('shift'), n_level2=methods.count('level2'),
         config={k: cfg[k] for k in sorted(cfg)})
-    os.makedirs(tie_dir(field), exist_ok=True)
+    os.makedirs(align_dir(field), exist_ok=True)
     path = maps_path(field, filtname)
     tmp = path + '.tmp'
     out.write(tmp, format='ascii.ecsv', overwrite=True)

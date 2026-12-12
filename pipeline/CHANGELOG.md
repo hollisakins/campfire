@@ -99,6 +99,12 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **A Roman field's map tables are kept in `reference/romanwfi/<field>/align/`**
+  (`<field>_<filter>_maps.ecsv`; new layout kind `romanwfi_align`), not in
+  the field's NIRCam catalog directory under `tie/` with a `_tie_maps` name.
+  The catalog itself stays shared. A table in the old place is moved on first
+  use, unchanged, so an aligned field is not fitted again and its cells stay
+  current.
 - **The Roman Level 2 index is built in parallel from `status` and
   `plan`** (`-p`), reports how far it is, and is saved every 500 files, so
   a scan that is stopped keeps what it read. Each writer saves through a

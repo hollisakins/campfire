@@ -43,7 +43,8 @@ queried here: ``cfpipe download --field`` brings the files up to date.
 reading that sub-table; file selection, flag files, epochs and tile geometry
 are inherited. It aligns to a catalog in the field's NIRCam ``astrom_cats``
 directory, so the instruments of a field share one; its alignment is kept
-there too (``roman/align.py``), never on the shared exposures.
+with the field, in ``reference/romanwfi/<field>/align/`` (``roman/align.py``),
+never on the shared exposures.
 """
 
 import os
@@ -447,6 +448,8 @@ class RomanField(Field):
 
     def _setup_reference_dirs(self, scope, campfire_root):
         self.mask_dir = str(dir_for('romanwfi_mask', scope, root=campfire_root))
+        self.align_dir = str(dir_for('romanwfi_align', scope,
+                                     root=campfire_root))
         # One reference catalog per field, shared with NIRCam and MIRI.
         self.refcat_dir = str(dir_for('nircam_astrom_cat', scope,
                                       root=campfire_root))
@@ -456,7 +459,7 @@ class RomanField(Field):
         self.wisp_dir = None
         self.flats_dir = None
         self.shared_reference_dir = None
-        for d in (self.mask_dir, self.refcat_dir):
+        for d in (self.mask_dir, self.align_dir, self.refcat_dir):
             os.makedirs(d, exist_ok=True)
 
     def is_sw_filter(self, filter_name):
