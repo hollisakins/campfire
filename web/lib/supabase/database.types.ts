@@ -1623,6 +1623,11 @@ isOneToOne: false
 "dr_query_schema_listed":
 { Args: { "p_schema": string }; Returns: boolean
                            },
+"dr_readable_release_programs":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "program_slug": string,"tag": string
+            }[]
+                           },
 "dr_readiness":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

@@ -73,7 +73,8 @@ END $$;
 -- "not a share link", "the programs I may read" (with the programs public
 -- at the freeze, dr_public_programs, never today's) and "an admin". The frozen
 -- spectroscopy tables are admin-only, so no account's own read of them can
--- be the reference.
+-- be the reference; the file list still has its reader policy and is read
+-- as the account.
 CREATE FUNCTION pg_temp.zzz_counts(p_uid uuid, p_snapshot boolean) RETURNS text
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -112,9 +113,9 @@ BEGIN
     EXECUTE q INTO n;      -- as the owner of the frozen tables
     out := out || ' ' || t || '=' || n;
   END LOOP;
-  -- the file list by the same rule (its live reader policy reads today's public programs)
-  EXECUTE format('SELECT count(*) FROM public.dr_manifest m WHERE m.tag = ''DR-seed'' AND NOT %L::boolean AND (m.program_slug IS NULL OR m.program_slug = ANY(%L::text[]))', v_link, v_slugs) INTO n;
-  RETURN out || ' manifest=' || n;
+  -- the file list has its own reader policy, by the same rule (the programs
+  -- public at the release's freeze): read as the account
+  RETURN out || ' manifest=' || pg_temp.zzz_as('authenticated', p_uid, $q$SELECT count(*)::text FROM public.dr_manifest WHERE tag = 'DR-seed'$q$);
 END $$;
 
 -- every table's rows as one hash

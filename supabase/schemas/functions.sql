@@ -12093,6 +12093,29 @@ REVOKE ALL ON FUNCTION public.dr_visible_tags() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_visible_tags() TO authenticated, service_role;
 
 
+-- The programs the caller may read under each release tag it may see: one row
+-- per (tag, program), readable_program_slugs over the programs public at that
+-- release's freeze (dr_public_programs). A file listed under a release tag
+-- follows the visibility of its freeze, like the release's snapshot: a program
+-- proprietary then stays its members' there (membership and admins read at the
+-- request), even once the live program is public; one public then stays
+-- public there. Uncorrelated, so a policy reads it once per query
+-- (select_dr_manifest). SECURITY DEFINER to read the frozen spectra
+-- (admin-only) through dr_public_programs.
+CREATE OR REPLACE FUNCTION public.dr_readable_release_programs()
+RETURNS TABLE(tag text, program_slug text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT t.tag, s.slug
+  FROM unnest(public.dr_visible_tags()) AS t(tag)
+  CROSS JOIN LATERAL unnest(public.readable_program_slugs(public.dr_public_programs(t.tag))) AS s(slug);
+$$;
+
+REVOKE ALL ON FUNCTION public.dr_readable_release_programs() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.dr_readable_release_programs() TO authenticated, service_role;
+
+
 -- Admin-or-service guard shared by the dr_* entry points. The freeze job
 -- itself also accepts the cron runner (session_user postgres), see below.
 CREATE OR REPLACE FUNCTION public.dr_require_admin()

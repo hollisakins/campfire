@@ -100,8 +100,11 @@ its policies call `readable_program_slugs` with the programs public at the
 freeze, written into them when it is sealed, so a program proprietary then
 stays readable by its members only (membership and admins as the live rules
 read them, at the request), even after it is made public, and one public then
-stays public there. Never make a snapshot rule read today's
-`programs.is_public` (`accessible_program_slugs`). When a live read policy on `spectra`,
+stays public there. A release's file list follows the same rule
+(`select_dr_manifest` through `dr_readable_release_programs`), and the
+bearer file routes read it as the caller (`callerClient`), never with the
+caller's live program set. Never make a snapshot rule or a release-file rule
+read today's `programs.is_public` (`accessible_program_slugs`). When a live read policy on `spectra`,
 `targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
 `programs`, `observations` or `shutters` changes, change the snapshot's rule
 with it (all eleven are copied from the rows frozen with the release, `dr_*`,

@@ -2,14 +2,17 @@
 --
 -- Every file served under a data release (spectrum sidecars, downloads,
 -- NIRCam images, page assets, the bearer file routes) is decided on a
--- dr_manifest row: the cookie paths read it under select_dr_manifest, the
--- service-role paths mirror its program rule in web/lib/server/dr-files.ts
--- (resolveReleaseMembersAs). If the policy drifts, a reader could obtain an
+-- dr_manifest row, read under select_dr_manifest: the cookie paths with the
+-- viewer's client, the bearer file routes as the caller (callerClient, then
+-- resolveReleaseMembersAs in web/lib/server/dr-files.ts). If the policy drifts, a reader could obtain an
 -- archive url for a program they do not hold, a link account could list a
 -- release's files, or an unpublished release could leak through its files.
 -- This asserts the policy's four rules directly on the table, before and
 -- after publish:
---   program rows        -> holders of that program only (public programs: everyone)
+--   program rows        -> holders of that program only (programs public AT THE
+--                          RELEASE'S FREEZE: everyone; a program made public or
+--                          proprietary since keeps the freeze's visibility under
+--                          that tag, membership is today's)
 --   field-level rows    -> every non-link reader of a visible tag (program_slug NULL)
 --   page rows           -> same as field-level rows (component 'page')
 --   link accounts       -> nothing, ever; anon -> no grant at all
@@ -42,6 +45,17 @@ INSERT INTO user_program_access (user_id, program_slug) VALUES
 INSERT INTO share_links (token, label, observation, link_user_id, link_password, include_drafts, allow_download, created_by)
 VALUES ('zzz_ms_tok', 'ms link', 'zzz_ms_obs_pub', '00000000-0000-0000-0000-0000000000e4', 'x', false, true,
         '00000000-0000-0000-0000-0000000000e1');
+
+-- The spectra frozen with the release: what says which programs were public
+-- at its freeze (dr_public_programs).
+ALTER TABLE dr_spectra DISABLE TRIGGER USER;
+INSERT INTO dr_spectra (tag, spectrum_id, grating, fits_path, updated_at, target_name, dq_flags, deploy_status,
+                        program_slug, observation, is_public, filter, spectrum_name) VALUES
+  ('DR-zzz-ms', 979001, 'PRISM', 'spectra/zzz_ms_obs_pub/pub_1_spec.fits', now(), 'zzz_ms_pub_1', 0, 'published',
+   'zzz_ms_pub', 'zzz_ms_obs_pub', true, 'CLEAR', 'pub_1_spec'),
+  ('DR-zzz-ms', 979002, 'PRISM', 'spectra/zzz_ms_obs_prop/prop_1_spec.fits', now(), 'zzz_ms_prop_1', 0, 'published',
+   'zzz_ms_prop', 'zzz_ms_obs_prop', false, 'CLEAR', 'prop_1_spec');
+ALTER TABLE dr_spectra ENABLE TRIGGER USER;
 
 -- One frozen release with four manifest rows: a public-program spectrum, a
 -- private-program spectrum, a field-level mosaic (program_slug NULL) and a
@@ -140,6 +154,46 @@ BEGIN
   IF got <> 'nircam/zzz_ms_field,nirspec,nirspec,page' THEN RAISE EXCEPTION 'admin lost the withdrawn manifest: %', got; END IF;
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'DR-zzz-ms';
   RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the program-less rows; unpublished and withdrawn admin-only)';
+
+  -- 2. a release's files keep the visibility of its freeze. The private
+  -- program is made public in the live archive: under this tag its files stay
+  -- its members'; a member added since reads them. And the public program made
+  -- proprietary since stays every account's under this tag.
+  UPDATE programs SET is_public = true WHERE program_slug = 'zzz_ms_prop';
+  got := pg_temp.zzz_ms_as('authenticated', nogrant,
+    $q$SELECT coalesce(string_agg(archive_key, ','), '') FROM dr_manifest WHERE tag = 'DR-zzz-ms' AND program_slug = 'zzz_ms_prop'$q$);
+  IF got <> '' THEN RAISE EXCEPTION 'a program proprietary at the freeze and public since opened its release files to a non-member: %', got; END IF;
+  FOR j IN 1 .. 5 LOOP
+    role := CASE WHEN j = 1 THEN 'anon' ELSE 'authenticated' END;
+    got := pg_temp.zzz_ms_as(role, principals[j], q);
+    got := CASE WHEN got LIKE 'ERR:%' THEN 'ERR' ELSE got END;
+    IF got IS DISTINCT FROM pub_expected[j] THEN
+      RAISE EXCEPTION 'manifest (private program public since) as %: got [%] expected [%]', names[j], got, pub_expected[j];
+    END IF;
+  END LOOP;
+  INSERT INTO user_program_access (user_id, program_slug) VALUES (nogrant, 'zzz_ms_prop');
+  got := pg_temp.zzz_ms_as('authenticated', nogrant,
+    $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-zzz-ms' AND program_slug = 'zzz_ms_prop'$q$);
+  IF got <> '1' THEN RAISE EXCEPTION 'a member added after the freeze does not read the program''s release files: %', got; END IF;
+  DELETE FROM user_program_access WHERE user_id = nogrant AND program_slug = 'zzz_ms_prop';
+  UPDATE programs SET is_public = false WHERE program_slug = 'zzz_ms_prop';
+  UPDATE programs SET is_public = false WHERE program_slug = 'zzz_ms_pub';
+  FOR j IN 1 .. 5 LOOP
+    role := CASE WHEN j = 1 THEN 'anon' ELSE 'authenticated' END;
+    got := pg_temp.zzz_ms_as(role, principals[j], q);
+    got := CASE WHEN got LIKE 'ERR:%' THEN 'ERR' ELSE got END;
+    IF got IS DISTINCT FROM pub_expected[j] THEN
+      RAISE EXCEPTION 'manifest (public program proprietary since) as %: got [%] expected [%]', names[j], got, pub_expected[j];
+    END IF;
+  END LOOP;
+  UPDATE programs SET is_public = true WHERE program_slug = 'zzz_ms_pub';
+  -- the policy reads the freeze's programs through the one access function
+  IF (SELECT qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'dr_manifest' AND policyname = 'select_dr_manifest')
+     NOT LIKE '%dr_readable_release_programs()%'
+     OR pg_get_functiondef('public.dr_readable_release_programs()'::regprocedure) NOT LIKE '%readable_program_slugs(public.dr_public_programs(%' THEN
+    RAISE EXCEPTION 'select_dr_manifest no longer reads the programs public at the release''s freeze';
+  END IF;
+  RAISE NOTICE 'OK 2: a release''s files keep the visibility of its freeze in both directions; membership is today''s';
 END $$;
 
 ROLLBACK;

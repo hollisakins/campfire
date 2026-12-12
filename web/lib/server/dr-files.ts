@@ -16,11 +16,12 @@ import { versionedFilename } from '@/lib/dr-releases';
  * it. A member that is still `pending` (or `failed`) is simply unavailable —
  * the caller omits the control; nothing here ever falls back to the live key.
  *
- * The listings read through the viewer's client, so `select_dr_manifest`
- * decides what exists for them (a visible tag; program rows within their
- * programs; field-level and page rows for everyone). The bearer file routes,
- * which run as the service role, resolve keys with `resolveReleaseMembersAs`
- * and scope explicitly.
+ * Every read goes through the viewer's client (the bearer file routes pass
+ * `callerClient`), so `select_dr_manifest` decides what exists for them: a
+ * visible tag; program rows of the programs they may read under that tag,
+ * with the programs public at the release's freeze (a program proprietary
+ * then stays its members', even after it is made public); field-level and
+ * page rows for everyone. Nothing here restates that rule.
  *
  * Manifest keys are canonical (`data/products/...`); callers may pass legacy
  * keys (`spectra.fits_path` is `spectra/<obs>/<file>`), so every input is
@@ -101,27 +102,17 @@ async function fetchMembersByKey(
   supabase: SupabaseClient<Database>,
   tag: string,
   canonicalKeys: string[],
-  scope?: { accessible: readonly string[]; isAdmin: boolean },
 ): Promise<Map<string, ReleaseMember>> {
   const out = new Map<string, ReleaseMember>();
   const chunks: string[][] = [];
   for (let i = 0; i < canonicalKeys.length; i += LOOKUP_CHUNK) chunks.push(canonicalKeys.slice(i, i + LOOKUP_CHUNK));
   const results = await Promise.all(
-    chunks.map((chunk) => {
-      let q = supabase
-        .from('dr_manifest')
-        .select(MANIFEST_COLUMNS)
-        .eq('tag', tag)
-        .in('storage_key', chunk)
-        .in('byte_state', [...ARCHIVED_STATES]);
-      // Service-role callers mirror select_dr_manifest's program rule.
-      if (scope && !scope.isAdmin) {
-        q = scope.accessible.length > 0
-          ? q.or(`program_slug.is.null,program_slug.in.(${scope.accessible.map(quoteSlug).join(',')})`)
-          : q.is('program_slug', null);
-      }
-      return q;
-    }),
+    chunks.map((chunk) => supabase
+      .from('dr_manifest')
+      .select(MANIFEST_COLUMNS)
+      .eq('tag', tag)
+      .in('storage_key', chunk)
+      .in('byte_state', [...ARCHIVED_STATES])),
   );
   for (const { data, error } of results) {
     if (error) throw new Error(`dr_manifest lookup failed: ${error.message}`);
@@ -133,33 +124,26 @@ async function fetchMembersByKey(
   return out;
 }
 
-function quoteSlug(slug: string): string {
-  // PostgREST `in.(...)` list syntax: quote anything beyond the safe charset.
-  return /^[A-Za-z0-9_-]+$/.test(slug) ? slug : `"${slug.replace(/"/g, '\\"')}"`;
-}
-
 /**
  * The archived members of `tag` for `keys` (live keys, either scheme),
- * keyed by the input key. A key whose member is pending, failed, unknown
- * to the layout, or outside the caller's scope maps to null.
- *
- * For a service-role client, which bypasses RLS: the caller's program scope
- * is applied here (program rows within `accessible`, field-level / page rows
- * for everyone, everything for admins). Release visibility (published, or
- * any state past the freeze for admins) is the caller's check before this:
- * see lib/server/bearer-release.ts.
+ * keyed by the input key, as *supabase*'s account reads them: a key whose
+ * member is pending, failed, unknown to the layout, or not readable by that
+ * account under the tag (`select_dr_manifest`) maps to null. Pass the
+ * caller's own client (`callerClient` for a bearer route), never the service
+ * role, which would read every program. Release visibility (published, or any
+ * state past the freeze for admins) is the caller's check before this: see
+ * lib/server/bearer-release.ts.
  */
 export async function resolveReleaseMembersAs(
   supabase: SupabaseClient<Database>,
   tag: string,
   keys: string[],
-  scope: { accessible: readonly string[]; isAdmin: boolean },
 ): Promise<Map<string, ReleaseMember | null>> {
   const out = new Map<string, ReleaseMember | null>();
   const canonicalByInput = new Map<string, string | null>();
   for (const k of new Set(keys)) canonicalByInput.set(k, canonicalOrNull(k));
   const canonical = [...new Set([...canonicalByInput.values()].filter((v): v is string => v !== null))];
-  const members = canonical.length > 0 ? await fetchMembersByKey(supabase, tag, canonical, scope) : new Map<string, ReleaseMember>();
+  const members = canonical.length > 0 ? await fetchMembersByKey(supabase, tag, canonical) : new Map<string, ReleaseMember>();
   for (const [input, c] of canonicalByInput) out.set(input, c ? members.get(c) ?? null : null);
   return out;
 }

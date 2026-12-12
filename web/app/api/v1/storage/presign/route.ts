@@ -6,6 +6,7 @@ import { isKnownKey } from '@/lib/layout';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { assertBearerReleaseAccess } from '@/lib/server/bearer-release';
 import { releaseDownloadUrls, resolveReleaseMembersAs } from '@/lib/server/dr-files';
+import { callerClient } from '@/lib/server/caller-client';
 
 const MAX_KEYS = 200;
 const URL_TTL_SECONDS = 21600; // 6 hours, matches the observation manifest
@@ -66,14 +67,13 @@ export async function POST(request: NextRequest) {
     const supabase = createServiceClient();
 
     // `dr=<tag>` (P6c-2): the release's archived copies, authorized through
-    // the manifest under the caller's program scope; members the release does
-    // not hold archived are omitted like unauthorized keys.
+    // the manifest read as the caller (select_dr_manifest: the visibility of
+    // the release's freeze, membership today); members the release does not
+    // hold archived are omitted like unauthorized keys.
     const release = await assertBearerReleaseAccess(request, principal!);
     if (release.response) return release.response;
     if (release.tag) {
-      const members = await resolveReleaseMembersAs(supabase, release.tag, requested, {
-        accessible: accessibleProgramSlugs, isAdmin: admin,
-      });
+      const members = await resolveReleaseMembersAs(await callerClient(userId), release.tag, requested);
       const byKey = await releaseDownloadUrls(members, URL_TTL_SECONDS);
       const urls: Record<string, string> = {};
       for (const key of requested) {
