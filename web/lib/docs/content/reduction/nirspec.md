@@ -32,64 +32,61 @@ The `jwst` `clean_flicker_noise` step is on by default. It removes 1/f noise fro
 
 ### Background and 1/f correction
 
-The pipeline then subtracts a background model from each count-rate image, built iteratively (five passes). This detector background is distinct from the sky background in the individual slitlets, which is removed via nod-subtraction. Each pass fits four components, in order, to what the previous passes left:
+The pipeline then subtracts a background model from each count-rate image, built iteratively (five passes). This detector background is distinct from the sky background in the individual slitlets, which is removed via nod-subtraction. The detector is first masked to exclude the traces of every MSA slitlet (using the slitlet WCS to model the curvature of each trace), the failed-open shutters, the five fixed slits, and any pixels with significant flux above the background. Traces are masked over a wavelength range wider than their nominal science range, as the traces extend beyond their calibrated range. 
 
-1. **Picture frame.** The STScI picture-frame reference file from CRDS, a pattern of elevated signal toward the detector edges, is fit in four horizontal bands of 512 rows, each band with its own scale factor and constant offset.
-2. **Smooth 2D background.** Off by default. When enabled, a sigma-clipped median background in boxes of 64 × 64 pixels.
-3. **Column 1/f.** For each detector column, a scale factor times the picture-frame template plus a constant, fit with outlier rejection. Where no picture-frame reference is available, or a column of the template is flat, the median of the column is used instead.
-4. **Row 1/f.** The median of each row. PRISM data only.
+Each iteration then fits four components in order:
 
-The fits use only background pixels. The mask excludes the traces of every MSA slitlet (following the curvature of each trace from the slitlet's WCS), the failed-open shutters, the five fixed slits (grown by 3 pixels in the cross-dispersion direction), and pixels with any data-quality flag. The traces are masked over a wavelength range wider than the nominal one, to cover light beyond the nominal limits: 0.50–5.6 µm for PRISM, 0.70–2.5 µm for G140M and G140H, 1.66–4.0 µm for G235M and G235H, and 2.87–5.5 µm for G395M and G395H. At each pass, pixels more than 2σ above the background level are also clipped. Regions of an exposure can be masked by hand (for example, an artifact); those pixels are flagged as unusable, so they are left out of both the background fit and the spectrum.
+1. **Picture frame.** The "picture frame" pattern of excess signal in the center of the detector can introduce unexpected background gradients for spectra at the edges of the MSA frame. The STScI picture-frame reference file from CRDS, is scaled and subtracted from the rate image in four horizontal bands of 512 rows, each band with its own scale factor and constant offset.
+2. **Smooth 2D background.** Off by default, but can be enabled to subtract a sigma-clipped median background in boxes of 64 × 64 pixels, i.e. if there are substantial gradients beyond the pictureframe. 
+3. **Column 1/f.** A constant model is subtracted from each detector column, scaled by the picture-frame template at that column, which was found empirically to be necessary to clean the frames. Where no picture-frame reference is available, the median of the column is used instead.
+4. **Row 1/f.** The median of each row is subtracted, though this is only enabled for PRISM data.
 
-After the subtraction, the read-noise variance (`VAR_RNOISE`) is rescaled so that the background pixels, divided by their read-noise sigma, have unit variance (sigma-clipped). Only the read-noise variance is rescaled; the Poisson and flat-field variances are not changed.
+After the subtraction, the read-noise variance (`VAR_RNOISE`) extension is rescaled to match the detector background.
+
+TODO: I want a figure here. 
 
 ## Calibration
 
 ### Source-by-source calibration
 
-The `jwst` `Spec2Pipeline` is run once for each source in each exposure. For each source the pipeline writes an MSA metadata file that contains only that source's slitlet, removes background shutters that are not contiguous with the source's slitlet, and removes any shutter flagged as stuck closed. The `Spec2Pipeline` steps are the `jwst` defaults, except that its background subtraction, bar-shadow correction, 2D resampling and 1D extraction are skipped; background subtraction and extraction are done by CAMPFIRE's own steps described below.
-
-Every source is treated as a point source: its stellarity in the MSA metadata is set to 1. The `jwst` path-loss correction for a point source, at the source's position within the shutter, is therefore applied to every spectrum, and the `jwst` wavelength zero-point correction for the position in the shutter is applied as for a point source. The SCI extensions of the spectrum file record this (`SRCTYPE`, `STLARITY`, `PTHLOSS`).
-
-When `jwst` treats a slitlet as holding no source (for example, when the source's shutter is stuck closed in that exposure), it calibrates the slitlet as uniformly illuminated. The pipeline rescales such exposures to consistent units, marks them as having no source flux, and leaves them out of the combined spectrum.
+The `jwst` `Spec2Pipeline` is run once for each source in each exposure, largely adopting the `jwst` defaults, but with background subtraction, bar-shadow correction, and 1D extraction skipped. 
+Every source is treated as a point source, assigned stellarity of 1 in the MSA metafile. 
+The `jwst` path-loss correction for a point source, at the source's position within the shutter, is therefore applied to every spectrum, and the `jwst` wavelength zero-point correction for the position in the shutter is applied as for a point source. 
+A slitlet with no known source in it (for example, when the source's shutter is stuck closed), the `jwst` pipeline treats it as a background slitlet and treats it as a uniform source. The CAMPFIRE pipeline rescales those exposures to consistent units, and uses them for nodded background subtraction, but leaves them out of the combined spectrum.
 
 ### Empirical wavelength correction
 
-An empirical wavelength zero-point correction from JADES DR4 ([Scholtz et al. 2025](https://arxiv.org/abs/2510.01034)), which depends on wavelength and on the source's position in the shutter, can be added to the CRDS `wavecorr` reference file. It is off by default and can be enabled per observation.
+An empirical wavelength zero-point correction from JADES DR4 ([Scholtz et al. 2025](https://arxiv.org/abs/2510.01034)), which depends on wavelength and on the source's position in the shutter, can be added to the CRDS `wavecorr` reference file. It is on by default.
 
 ### Extended wavelength coverage for G140M and G235M
 
-The F070LP, F100LP and F170LP filters pass light redward of the nominal red limits of G140M and G235M, but the CRDS flat-field and wavelength-range reference files stop at the nominal limit. For G140M/F070LP, G140M/F100LP and G235M/F170LP, the pipeline can extend the reduction to 5.3 µm. It builds extended flat fields (for F100LP and F170LP, the measured flat held constant beyond its last measured wavelength; for F070LP, the extended F100LP flat joined onto the F070LP flat) and an extended wavelength range, and uses a CAMPFIRE flux calibration of the extended range. The background mask of the detector step is widened to the same red limit, so that this light is not subtracted as background. The pipeline refuses to run the extension if the CRDS context resolves the flats or the photometric calibration to versions other than those the extended calibration was derived against.
+The long-pass NIRSpec filters transmit light redward of the nominal limits fo each filter/grating pair. The red end in particular is set by the second-order contamination from each objects own trace. However, the sensitivity remains high far beyond the nominal limits, making it potentially useful to extract this extended region. 
 
-The extension is off by default and is enabled per observation. The H gratings are never extended.
+CAMPFIRE enables extended wavelength coverage for G140M/F070LP, G140M/F100LP, and G235M/F170LP. The red grating (G395M/F290LP) and PRISM are not included, as they are not straightforward to calibrate beyond the limits of the NIRSpec detector itself. 
+
+The extension is performed by extending the CRDS flat-field, wavelength-range, and photometric calibration reference files. Flats are extended with a constant value, and the flux calibration is applied using tabulated measurements from a reduction of SPURS (GO#9214), a deep G140M+G235M+G395M program, using these constant flats. The extended calibration is based on line flux measurements (which are robust to second-order contamination) and applied to the `photom` file. The pipeline refuses to run the extension if the CRDS context resolves the flats or the photometric calibration to versions other than those the extended calibration was derived against. The extension is on by default for G140M and G235M. The H gratings are not extended, as their traces usually span the entire detector. 
+
+%TODO check this against the PR description
 
 ### Stuck-closed shutters
 
-Some MSA shutters fail to open. The pipeline detects stuck-closed shutters automatically from the rectified 2D spectrum of each exposure: it divides the slitlet into the regions of its shutters and, in each, counts the fraction of pixels whose signal is below twice the read-noise sigma (a metric adapted from msaexp). A shutter is flagged when that fraction exceeds a threshold in every exposure of the source: 0.5 for PRISM and 0.9 for the gratings. Detection is on for PRISM and off by default for the gratings, where it can be enabled per observation.
+In any given observation, some shutters on the MSA will be unexpectedly stuck closed. The CAMPFIRE pipeline detects stuck-closed shutters automatically from the rectified 2D spectrum of each exposure. It identifies the trace corresponding to each shutter in the slitlet and counts the fraction of pixels whose signal is less than twice the read-noise. A shutter is flagged when that fraction exceeds a threshold in every exposure: 0.5 for PRISM and 0.9 for the gratings. Detection is on for PRISM and off by default for the gratings, though it can be enabled per observation.
 
-Shutters can also be flagged by hand, including from the portal's inspection pages. Where a source has a hand-made entry, it takes precedence over the automatic detection for that source.
+Shutters can also be flagged by hand, in case the automatic method is insufficient. Where a source has a hand-made entry, it takes precedence over the automatic detection for that source.
 
-Flagged shutters are removed from the source's MSA metadata and the source is calibrated again, so the stuck shutter is treated as closed. A source whose own shutters are stuck closed in every exposure gets no spectrum. The shutters removed for each exposure are recorded in the spectrum file's `EXPOSURES` table.
+Flagged shutters are removed from the source's MSA metadata and the source is calibrated again, so the stuck shutter is treated as closed. A source whose own shutters are stuck closed in every exposure gets no spectrum. The stuck shutter flags for each exposure are recorded in the `EXPOSURES` table in the final spectrum file.
 
 ### Nodded background subtraction
 
-The background is removed by subtracting exposures taken at the other nod positions. Exposures are grouped by source, MSA configuration, detector and (for patterns with sub-pixel dithers) sub-pixel position; within a group, each exposure is the science exposure in turn and the others are its background. Groups of two, three or five exposures are supported. For each science exposure the pipeline:
+Background is removed by subtracting exposures taken at the other nod positions. Exposures are grouped by source, MSA configuration, detector and (for patterns with sub-pixel dithers) sub-pixel position; within a group, each exposure is the science exposure in turn and the others are its background. Groups of two, three or five exposures are supported. The `jwst` background step subtracts the background from the data but does not add its uncertainty to the error and variance arrays, though this ends up being largely a wash with the variance rescaling done at the detector level. 
 
-1. inverts the path-loss correction of the science and background exposures, since the source sits at a different position in the shutter at each nod;
-2. subtracts the per-pixel mean of the background exposures after 3σ clipping, using the `jwst` background step;
-3. re-applies the path-loss correction to the result.
-
-The `jwst` background step subtracts the background from the data but does not add its uncertainty to the error and variance arrays (see Known limitations). An exposure with no nod partner is not background-subtracted and is left out of the spectrum.
-
-The background exposures can be chosen by hand per observation, when some exposures are compromised; an exposure can also be excluded from the combination this way. The background exposures used for each exposure, and whether they were chosen by hand, are recorded in the spectrum file's `EXPOSURES` table.
+The choice of which exposures to use as background for a given science exposure may also be chosen by hand per source, for example when some nods are contaminated by a bright neighbor that would be subtracted from the science target. The background exposures used for each exposure, and whether they were chosen by hand, are recorded in the spectrum file's `EXPOSURES` table.
 
 ## Combination and extraction
 
 ### Combining exposures
 
-By default the background-subtracted exposures of a source in one grating are combined in 2D: the `jwst` `Spec3Pipeline` rejects outliers and resamples all exposures, from both detectors, onto a common rectified grid. The 1D spectrum is then extracted from this combined 2D spectrum.
-
-The pipeline can instead extract each exposure group separately and combine the 1D spectra. The spectra are resampled onto the wavelength grid of the combined 2D spectrum (with `spectres`), averaged per pixel with exposure-time weights, and, where three or more spectra contribute, cleaned with 3σ clipping (five iterations). A file made this way records it in its primary header (`CMPFRSTG = 'stage3-1d'`, with the number of spectra combined in `NCOMBINE`) and carries an `n_combined` column. Its 2D extensions still hold the combined 2D spectrum of all exposures.
+By default the background-subtracted exposures of a source in one grating are combined in 2D: the `jwst` `Spec3Pipeline` rejects outliers and resamples all exposures, from both detectors, onto a common rectified grid. The 1D spectrum is then extracted from this combined 2D spectrum. This works even for more than one exposure group (i.e., more than 3 exposures in a 3-shutter-slitlet). However, in certain configurations (i.e., observations with small dithers that place the source at different positions in the shutter), it can be beneficial to combine each exposure group first, in 2D, then extract their 1D spectra individually, and produce the final spectrum as a 1D combination. This can be enabled per-observation. If set, the spectra are resampled onto the wavelength grid of the combined 2D spectrum (with `spectres`), averaged per pixel with exposure-time weights, and, where three or more spectra contribute, cleaned with clipping. This is recorded in the primary header (`CMPFRSTG = 'stage3-1d'`, with the number of spectra combined in `NCOMBINE`). Its 2D extensions still hold the combined 2D spectrum of all exposures, though this does not correspond exactly to the 1D extraction. 
 
 ### Optimal and boxcar extraction
 
@@ -102,9 +99,7 @@ The 1D spectrum is extracted from the combined 2D spectrum in four ways, all sto
 | 4-pixel boxcar | Uniform, ±2.0 pixels | `fnu_4px`, `flam_4px` |
 | 5-pixel boxcar | Uniform, ±2.5 pixels | `fnu_5px`, `flam_5px` |
 
-The extraction aperture and its center are those of the `jwst` 1D extraction of the combined spectrum, centered on the expected position of the source. For the optimal extraction, the 2D spectrum is collapsed along the wavelength axis (median) into one spatial profile; the profile is restricted to the extraction aperture, negative values are set to zero, and it is normalized to unit sum. The same profile is used at every wavelength. For a fixed-slit spectrum the profile is not restricted to the aperture, since there are no MSA bars and neighboring shutters to exclude. The boxcar apertures are centered on the center of the extraction aperture, with fractional weights at their edges. Pixels with zero resampling weight are excluded.
-
-If the profile inside the aperture is unusable (fewer than three positive pixels, or positive flux less than half of the total absolute flux, which happens for example after over-subtraction of the background), the optimal extraction falls back to the 3-pixel boxcar profile. The primary header keyword `CMPFROPT` records which was used: `optimal` or `boxcar-3px`. The release tables do not carry this keyword; it is read from the file.
+The extraction aperture is centered on the expected position of the source. For the optimal extraction, the 2D spectrum is collapsed along the wavelength axis (median) into one spatial profile; the profile is restricted to the extraction aperture, negative values are set to zero, and it is normalized to unit sum. The same profile is used at every wavelength. For a fixed-slit spectrum the profile is not restricted to the aperture, since there are no MSA bars and neighboring shutters to exclude. If the profile inside the aperture is unusable (fewer than three positive pixels, or positive flux less than half of the total absolute flux, which happens for example after over-subtraction of the background), the optimal extraction falls back to the 3-pixel boxcar profile. 
 
 The optimal extraction is the one shown on the portal and the one used by the redshift and emission-line fits.
 
@@ -116,16 +111,14 @@ Every spectrum is fit for a redshift automatically. The result is a starting poi
 
 At each trial redshift the spectrum is fit with a non-negative linear combination of 45 templates:
 
-- **17 continuum templates**, stellar population models made with `bagpipes` ([Carnall et al. 2018](https://ui.adsabs.harvard.edu/abs/2018MNRAS.480.4379C)) from the BPASS v2.2.1 binary-star models (initial mass function `imf135_300`), with the Salim et al. (2018) attenuation law. Sixteen have delayed-τ star-formation histories, with an age of 10 Myr or of 20%, 50%, 80% or 95% of the age of the universe at the redshift, and one is a post-starburst template: constant star formation for 50 Myr that stopped 30 Myr earlier, behind steep dust. The templates evolve with redshift: the metallicity of the delayed-τ templates decreases linearly by a factor of 2 from z = 0 to z = 10, and most of them have their attenuation boosted by up to a factor of 4 around z ≈ 2.8 (a Gaussian in redshift with σ = 2). The continuum templates are computed in redshift bins (bin edges at z = 0, 0.5, 1, 2, 3, 4, 5, 7, 9, 12, 15 and 20), at the physical parameters of each bin's midpoint.
-- **20 emission-line templates**, from Lyα to Paα. Several lines are grouped in one template with fixed ratios (for example, the [OIII]λλ4959,5007 doublet at 1:2.98, and Hβ together with Hα at 1:2.86).
+- **17 continuum templates**, stellar population models made with `bagpipes` ([Carnall et al. 2018](https://ui.adsabs.harvard.edu/abs/2018MNRAS.480.4379C)) from the BPASS v2.2.1 binary-star models, with a variety of star-formation histories and dust attenuation. 
+- **20 emission-line templates**, from Lyα to Paα. Several lines are grouped in one template with fixed ratios (for example, the [OIII]λλ4959,5007 doublet at 1:2.98) or one-sided bounds (i.e., Hα is included in the Hβ template at 2.86 times the flux, so the fitter can never include Hβ without a corresponding Hα).
 - **4 broad-line templates**: Hα and Hβ, each with Gaussian full widths at half maximum of 1500 and 3000 km/s.
 - **3 blackbodies** (500, 2500 and 5000 K, set to zero blueward of Lyα) and **1 modified blackbody**.
 
-All templates are attenuated by the intergalactic medium ([Inoue et al. 2014](https://ui.adsabs.harvard.edu/abs/2014MNRAS.442.1805I)) and convolved to the resolution of the grating. The line-spread function comes from the grating's nominal resolving-power curve, scaled by 1.3 for PRISM and 1.5 for the gratings, since the spectra of compact sources are sharper than the uniformly illuminated slit the nominal curve describes.
+All templates are attenuated by the intergalactic medium and convolved to the resolution of the grating. The line-spread function comes from the grating's nominal resolving-power curve, scaled by 1.3 for PRISM and 1.5 for the gratings, since the spectra of compact sources are sharper than the uniformly illuminated slit the nominal curve describes.
 
 ### Fit
-
-The fit uses the optimal extraction (`fnu`). The first and last five valid pixels are excluded, and the uncertainties are given two floors: 10% of the absolute flux, and the running median of the uncertainties over 15 pixels.
 
 The redshift grid is evenly spaced in velocity. A coarse pass covers the full range; a fine pass then covers ±3000 km/s around the best coarse redshift.
 
@@ -135,23 +128,15 @@ The redshift grid is evenly spaced in velocity. A coarse pass covers the full ra
 | G140M, G235M, G395M | 0–15 | 100 km/s | 10 km/s |
 | G140H, G235H, G395H | 0–15 | 30 km/s | 5 km/s |
 
-At each redshift, the template coefficients are found by non-negative least squares (Lawson–Hanson). The best-fit redshift is the minimum of χ² over the merged coarse and fine grids; it is the spectrum's `redshift_auto`, and the minimum is `chi2_min`.
-
-### Confidence
-
-The confidence is computed from the χ² curve as
-
-p(z) = exp[−(χ²(z) − χ²_min)],
-
-summed over the grid points within |z − z_best| ≤ 0.03 and divided by the sum over all grid points. It is given in percent, in the `confidence` column of the `spectra` table. A high value means one isolated minimum; a low value means competing solutions.
+At each redshift, the template coefficients are found by non-negative least squares (Lawson–Hanson). The best-fit redshift is the minimum of χ² over the merged coarse and fine grids; it is the spectrum's `redshift_auto`, and the minimum is `chi2_min`. The "confidence" is computed from the χ² curve as the summed probability within |z − z_best| ≤ 0.03 and divided by the total.
 
 ## Emission-line fitting
 
-Emission lines are fit only after inspection, at the redshift of the object as inspected. By default only objects whose redshift quality is probable or secure are fit. Every spectrum of such an object, in every grating, is fit at the object's redshift. The fit is made again when the inspected redshift, its quality or the spectrum changes.
+Emission lines are fit only after inspection, at the redshift of the object as inspected. By default only objects whose redshift quality is probable or secure are fit. Every spectrum of such an object, in every grating, is fit at the object's redshift. 
 
 ### Lines
 
-The line list holds 43 lines from Lyα to Paα, with rest-frame vacuum wavelengths. Three doublets have fixed flux ratios: [OIII]λ4959 = [OIII]λ5007 / 2.98, [NII]λ6548 = [NII]λ6583 / 2.94, and [OI]λ6363 = [OI]λ6300 / 3.03 (Storey & Zeippen 2000). Seven close doublets with free ratios (NV, CIV, OIII], CIII], MgII, [OII] and [SII]) are also reported as a total under the doublet's own name (for example `OII3727`): the sum of the two components, with their covariance, where the grating resolves them, and the single blended measurement where it does not. The total means the same thing in every grating, so selections should use it.
+The line list holds 43 lines from Lyα to Paα, with rest-frame vacuum wavelengths. Three doublets have fixed flux ratios: [OIII]λ4959 = [OIII]λ5007 / 2.98, [NII]λ6548 = [NII]λ6583 / 2.94, and [OI]λ6363 = [OI]λ6300 / 3.03 (Storey & Zeippen 2000). Seven close doublets with free ratios (NV, CIV, OIII], CIII], MgII, [OII] and [SII]) are also reported as a total under the doublet's own name (for example `OII3727`): the sum of the two components, with their covariance, where the grating resolves them, and the single blended measurement where it does not. 
 
 ### Method
 
@@ -178,25 +163,11 @@ Fixed-slit exposures go through the same steps. Only the primary slit of the exp
 | Wavelength | µm (vacuum) |
 | 1D flux density, `fnu` columns | µJy |
 | 1D flux density, `flam` columns | erg s⁻¹ cm⁻² Å⁻¹ |
-| 2D spectrum and its uncertainty (`SCI`, `ERR`) | MJy per pixel, as written by `jwst`; the extensions carry no `BUNIT` keyword |
+| 2D spectrum and its uncertainty (`SCI`, `ERR`) | MJy per pixel |
 | Line flux | erg s⁻¹ cm⁻² |
 | Equivalent width, rest wavelength of a line | Å |
 | Velocities | km s⁻¹ |
 
-The 1D extraction converts the 2D values from MJy to µJy (a factor of 10¹²). f_λ is computed from f_ν as f_λ = f_ν c / λ².
-
 ## Heritage
 
-The CAMPFIRE NIRSpec reduction is largely based on the CAPERS pipeline.
-
-## Known limitations
-
-- **Point-source slit losses.** Every source is calibrated as a point source. For an extended source the path-loss correction is too small, and the flux is underestimated by an amount that depends on the source's size and on wavelength.
-- **Boxcar fluxes are not aperture-corrected.** The boxcar columns hold the flux within the boxcar only.
-- **One spatial profile at all wavelengths.** The optimal extraction uses a single profile, while the instrument's point-spread function broadens with wavelength. Where the true profile differs from the median one, the optimal flux can differ from the total flux, most for PRISM, which spans the widest wavelength range.
-- **Uncertainties omit the nodded background.** The uncertainty of the subtracted background is not added to the error arrays, so the 1D and 2D uncertainties, and the line-flux uncertainties derived from them, are underestimated. For a three-point nod, the background term of the noise is low by a factor of about √1.5 (√2 for two nods).
-- **Self-subtraction.** Light from the source, or from another source, that falls in a shutter used as background at another nod position is subtracted, which can leave negative traces and lower the flux of sources that are extended along the slit.
-- **Stuck shutters on the gratings.** Automatic detection is off by default for the gratings, so a stuck-closed shutter is caught there only if it was flagged by hand.
-- **Wavelength zero point.** The empirical correction for the source's position in the shutter is off by default; residual offsets of the size measured by JADES are then not corrected.
-- **Extended wavelength range.** In the extended range of G140M and G235M, second-order light from shorter wavelengths overlaps the first-order spectrum and is not removed, and the flat field beyond its last measured wavelength is held constant.
-- **Automatic redshifts.** The automatic redshift is wrong for a fraction of spectra. Use the inspected redshift and its quality grade. The confidence is a ranking aid rather than a calibrated probability: it uses exp(−Δχ²) rather than exp(−Δχ²/2), the χ² uses floored uncertainties, and the sum runs over grid points that are 6 to 17 times denser within ±3000 km/s of the best fit.
+The CAMPFIRE NIRSpec reduction is largely based on the CAPERS pipeline, developed by A. Taylor and P. Arrabal-Haro.

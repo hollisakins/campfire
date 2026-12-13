@@ -1,6 +1,8 @@
 # Data Products
 
-CAMPFIRE distributes NIRSpec spectra, NIRCam and MIRI mosaics, and the catalog that describes them: objects, redshifts, line fits and photometry. They can be read from the live archive, which changes as data are reduced and inspected, or from a data release, a frozen and citable copy of the public data. This page lists what each holds and in what form.
+CAMPFIRE distributes science-ready NIRSpec spectra, NIRCam and MIRI mosaics, and various metadata tables. The spectroscopic database is made up of tables of objects (unique on-sky) and spectra (each individual observation of an object), and their associated redshift fitting, inspection, emission line fitting, and photometric information are available in the archive. 
+
+%TODO this page really shouldn't be about releases at all. this is about the data products. the tables can be part of that. but as i've written above, the tables are a component of the nirspec database, not specifically a feature of the "release" -- users can already get the live tables via campfire sync. 
 
 ## Spectroscopy
 

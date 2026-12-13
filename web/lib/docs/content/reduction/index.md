@@ -1,6 +1,6 @@
 # Data Reduction Overview
 
-The CAMPFIRE pipeline wraps the standard STScI [JWST calibration pipeline](https://jwst-pipeline.readthedocs.io/) with custom processing steps to better handle backgrounds, detector noise, artifacts, astrometry and spectral extraction. It runs automatically, from the raw exposures in MAST to the products CAMPFIRE distributes. Spectra are then [inspected visually](/docs/inspection) over time: an inspector assigns each object's redshift a quality, and a redshift that has not been inspected yet has quality 0 ([Redshift Quality](/docs/inspection/redshift-quality)).
+The CAMPFIRE pipeline wraps the standard STScI [JWST calibration pipeline](https://jwst-pipeline.readthedocs.io/) with custom processing steps to better handle backgrounds, detector noise, artifacts, astrometry and spectral extraction. 
 
 ## Instruments
 
@@ -16,7 +16,7 @@ The CAMPFIRE pipeline wraps the standard STScI [JWST calibration pipeline](https
 | **Stage 2** | WCS assignment (2a), stuck shutter masking, nodded background subtraction (2b) |
 | **Stage 3** | Spectral extraction + 1D combination |
 | **Redshift fitting** | Template-based chi-squared fitting |
-| **Emission-line fitting** | Line fluxes and kinematics, measured at the inspected redshift once an object is inspected |
+| **Emission-line fitting** | Line fluxes and kinematics, measured at the inspected redshift  |
 
 | Phase | NIRCam |
 |-------|--------|

@@ -68,7 +68,7 @@ Two further process steps act only where a field asks for them:
 - **Diagonal stripes.** Scattered light from an off-axis bright star can leave straight diagonal stripes across an exposure. For fields where this was seen, the pipeline searches a given range of angles for the stripe direction and subtracts the stripe pattern per amplifier, skipping exposures where no stripe signal is found.
 - **Manual offsets.** An exposure whose recorded pointing is too far off for alignment to recover is given a fixed offset in position (and optionally rotation and scale) before alignment.
 
-## Astrometric alignment
+## Astrometric alignment %TODO update
 
 CAMPFIRE aligns exposures to external reference catalogs (for absolute astrometry) and to each other (for relative astrometry). The method below is the `align` phase. It is off by default and enabled for each field. In fields where it is not enabled, each exposure is aligned during the process phase with JHAT, which fits each detector of each exposure to a reference catalog with a shift and a rotation. The manifest of each mosaic records which of the two methods was used and the catalog its exposures were aligned to, and the catalog is distributed with the release.
 
@@ -162,13 +162,4 @@ See [Data Products](/docs/data-products) for how the files are distributed and v
 
 ## Heritage
 
-The NIRCam pipeline is largely based on the CEERS and COSMOS-Web pipelines developed by M. Bagley and M. Franco, respectively. The mosaic background subtraction is adapted from `nircamx` (H. C. Ferguson). Wisp subtraction uses the `nmfwisp` templates of Wu et al. (2026), and persistence flagging uses the `snowblind` package.
-
-## Known limitations
-
-- **Extended emission.** The per-exposure smooth-sky fit (boxes of about 1 arcsec) and the mosaic background subtraction remove structure that is not masked as part of a source. Intracluster light and the faint outskirts of large galaxies are partly removed with the background.
-- **Diffraction spikes.** The per-exposure sky fit removes a small part of the light in the diffraction spikes of bright stars (about 1% in the one case measured). Shallow negative troughs can remain beside the extended halos of the brightest stars.
-- **Correlated noise.** Drizzling correlates the noise of neighboring output pixels, most strongly for the long-wavelength filters, whose native pixels (63 mas) are twice the default output scale. The error map does not include this correlation; the noise in an aperture is larger than the error map implies.
-- **Error estimate.** The error map is computed with a kernel-weighted variance estimator. On the one tile compared, it is about 3% larger than the estimate of the JWST pipeline's resampling in well-covered regions and up to about 13% larger at the edges of the coverage.
-- **Wisps and artifacts.** Wisp templates do not exist for every detector and filter (for example F140M); those exposures are corrected with a single scaled template. Claws, scattered light and residual wisps are removed only where they were masked by hand, and not every exposure has been inspected.
-- **Alignment method.** Fields aligned with JHAT are fitted exposure by exposure to the catalog, without the joint solve across visits, so overlapping visits agree only as well as the catalog allows: several mas or more with an external catalog such as Legacy Surveys.
+The NIRCam pipeline is largely based on the CEERS and COSMOS-Web pipelines developed by M. Bagley and M. Franco, respectively.

@@ -1,19 +1,17 @@
 # Data Releases
 
-A CAMPFIRE data release is a frozen version of part of the archive, published with a DOI (Zenodo) under the CC BY 4.0 license. A release has one of two scopes:
+A CAMPFIRE data release is a frozen, versioned snapshot of the archive, published with a DOI (Zenodo) under the CC BY 4.0 license. A release has one of two scopes:
 
-- **NIRSpec release**: the spectroscopic catalog (objects, spectra, emission-line fits and photometry matches) and the spectrum files, for example CAMPFIRE NIRSpec release 26.12;
-- **Imaging release**: the mosaics of one field from every instrument, with the exposures each mosaic was built from, for example CAMPFIRE COSMOS imaging release 27.01.
+- **NIRSpec release**: the spectroscopic catalog (objects, spectra, emission-line fits) and the spectra themselves;
+- **Imaging release**: mosaics for one field, including all filters and instruments.
 
-Version labels are year and month (YY.MM). A release holds the data of the programs that were public when it was frozen. Its data do not change after publication. Its page and documentation can be updated, and corrections are added to the page as dated errata.
-
-Each release has a tag, which commands and addresses take. The tag is the last part of the address of the release's page: CAMPFIRE NIRSpec release 26.12 is at `/releases/nirspec-26.12`, so its tag is `nirspec-26.12`.
+Releases are versioned with the year and month (YY.MM). Releases include only public data, and are stable: they will not change after publication. The release description and documentation can be updated, with corrections added to the page as dated errata.
 
 ## Data releases and the live archive
 
-The **live archive** is the working database. New reductions are added to it, and redshift quality, flags and comments change as objects are inspected. It is what the portal shows under Imaging and Spectroscopy.
+The **live archive** is the working database. New reductions are added to it often, and redshift quality, flags, and comments change as objects are inspected. The live archive is best for exploration, TODO MORE
 
-A **data release** is a copy of the public data frozen on a given date. Its spectra, mosaics and tables do not change after publication, and it has a DOI. Use a release for published work, so that the data you cite can be retrieved again exactly.
+A **data release** is a copy of the public data frozen on a given date. Its data are stable, and it has a DOI. A release is preferrable for use in published work, so that the data you cite can be retrieved again exactly.
 
 ## Finding a release
 
@@ -23,6 +21,7 @@ A **data release** is a copy of the public data frozen on a given date. Its spec
 | The `releases` table of the [public SQL login](/docs/api/sql) | No |
 | `campfire dr list` | Yes |
 | `GET /api/v1/dr` ([REST API](/docs/api/rest#data-releases)) | Yes |
+%TODO discuss: is it necessary to gate things behind accounts?
 
 ## Getting a release without an account
 
@@ -180,11 +179,3 @@ For each file it says whether it is in a release and still current in the live a
 **Withdrawn.** A release that should not be used is withdrawn. Its page states why, what is affected, and the release that replaces it, if there is one. A withdrawn release has no downloads, tables or browser. Its DOI record is marked as withdrawn and is not deleted.
 
 **Superseded.** When a newer version of a release exists, the older release's page links to it.
-
-## Known limitations
-
-- A release holds the programs that were public when it was frozen. The data of a proprietary program frozen at the same time can be browsed in the portal by that program's members only; they are not part of the release's archive, tables, downloads or DOI record.
-- The spectrum FITS files of a release can carry the release's name in their primary header (`CMPFRDR`; the `stamped` column of `files`). Their sha256 then differs from the same spectrum downloaded from the live archive; `science_hash` is the same.
-- The sha256 of a compressed mosaic is empty in `files` when its download checksum was not recorded; `download.sh` then saves the file without checking it.
-- Cutouts and shutter overlays are rendered from the live mosaics and are not part of a release.
-- A line fit made before the object's redshift changed is marked `stale_redshift` in the release. The Python client leaves such fits out of `query_lines` on a release unless asked (`exclude_stale=False`).
