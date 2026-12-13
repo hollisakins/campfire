@@ -42,8 +42,9 @@ export const runtime = 'nodejs';
  *
  * Everything is read through the release's own schema
  * (lib/server/sources): never a live table. Responses vary by cookie: a
- * snapshot is scoped to the viewer, and whether a release is readable signed
- * out follows NEXT_PUBLIC_DR_PAGES.
+ * snapshot is scoped to the viewer, and a release's data needs an account:
+ * signed out it is a 401 unless the database serves it signed out
+ * (`openReader`, `releaseDataReadable`).
  */
 
 const SHORT = { 'Cache-Control': 'private, max-age=60', Vary: 'Cookie' };

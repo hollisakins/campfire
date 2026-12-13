@@ -117,7 +117,9 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   unchanged instrument's files resolve to the copies the archive already
   holds. A release in which nothing changed is refused.
 - The archive has two pools, `public/<sha256>/…` and `archive/<sha256>/…`.
-  `public/` is served signed out: only the byte pass writes there, only a file
+  `public/` is served at public addresses (`/api/dr/file`, by key, to any
+  account, and signed out while the database serves a release's data signed
+  out, `release_data_signed_out()`): only the byte pass writes there, only a file
   public at the freeze (`dr_member_pool`; `dr_bytes_mark` refuses anything
   else), and a public file's copy is nowhere else. Never write under `public/`
   from another path, and never move a file out of it. A member that is not
@@ -145,6 +147,13 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   `dr_draft.py`), not in new fields on the release row. The default page's
   words, headings and order are the templates `campfire/data/release_page_*.md`
   (placeholders in each header comment): `dr_draft.py` supplies values only.
+- A release's data needs an account; reading a release already pulled needs
+  none, and no network (`Campfire(dr=tag)`). The client never decides it: a
+  signed-out request is answered or refused (401) by the server, and the
+  commands then say to log in (`dr_store.NOT_LOGGED_IN_RELEASES`). A
+  signed-in pull fetches every file through the release-aware presign
+  (`ReleaseFiles`); the publish checks fetch public files as a signed-in
+  reader (`dr_deposit.signed_in_fetch`).
 - A release is published and cited as its **public** data: the programs public
   at the freeze (`dr_public_programs`). Everything prebuilt or cited (the
   `public` export files, the bundle of `dr_bundle.py`, the counts on the

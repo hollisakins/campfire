@@ -11,13 +11,14 @@ A release the reader pulled lives under ``$CAMPFIRE_ROOT/dr/<tag>/``::
 
 A release is its public tables, and the bundle carries them: every table as
 ECSV, the data model they follow (``docs/data-model.json``), the release's
-record (``release.json``) and the sha256 of every file (``SHA256SUMS``). It is
-served signed out where the release pages are public, so a published release
-is pulled, verified and opened with no account.
+record (``release.json``) and the sha256 of every file (``SHA256SUMS``). A
+release's data needs an account: the server serves it to any signed-in
+account (and signed out only where it serves a release's data signed out).
+A pulled release is opened, verified and read with no account and no network.
 
-:func:`load_release` asks the files route for the release's record (a
-signed-out request where the pages are public, the caller's credentials
-otherwise), which names the bundle with its address and full sha256 to
+:func:`load_release` asks the files route for the release's record (with
+the caller's credentials; a signed-out request where the server serves a
+release's data signed out), which names the bundle with its address and full sha256 to
 whoever it answers (an admin, for a release not yet published). A server
 from before that answer is asked the bundle route, whose redirect's key
 names the first 16 hex digits of the sha256. A kept bundle that matches is
@@ -132,13 +133,20 @@ def read_release_json(root: Path) -> Optional[dict]:
 
 
 # ---------------------------------------------------------------------------
-# sessions: a published release is read signed out
+# sessions: a release's data needs an account, unless the server serves it
+# signed out
 # ---------------------------------------------------------------------------
+
+#: What a command says when a release's data is asked for with no login and
+#: the server answers that it needs an account (a 401).
+NOT_LOGGED_IN_RELEASES = "Not logged in. Data releases need a CAMPFIRE account."
+
 
 class SignedOutSession(APISession):
     """An ``APISession`` with no credentials: what reads a published release
-    on a machine with no login (the release routes answer such a request
-    where the release pages are public)."""
+    on a machine with no login. The release routes answer it only where the
+    server serves a release's data signed out; otherwise a 401, which the
+    commands turn into :data:`NOT_LOGGED_IN_RELEASES`."""
 
     def _load_credentials(self) -> None:
         self._token_manager = None
@@ -530,7 +538,7 @@ class ReleaseStore(LocalStore):
 
     def file_urls(self, keys) -> dict[str, str]:
         """``{storage_key: address}`` of the files among *keys* the release
-        serves (its public pool, readable signed out)."""
+        serves at a public address (its public pool)."""
         out: dict[str, str] = {}
         keys = list(keys)
         for chunk in self._chunks(keys):
@@ -549,12 +557,14 @@ class ReleaseStore(LocalStore):
 
 
 class ReleaseFiles:
-    """What the download engine asks for urls (``presign_keys``): a file of the
-    public release from the release's own address (its public pool, served
-    signed out: no presign and no account); with *api* (a signed-in client),
-    any other file of the store, such as a file of the member's proprietary
-    part, through the release-aware presign (``?dr=<tag>``), which answers
-    only the release's archived copies the caller may read."""
+    """What the download engine asks for urls (``presign_keys``). With *api*
+    (a signed-in client), every file through the release-aware presign
+    (``?dr=<tag>``), which answers only the release's archived copies the
+    caller may read (the public release's and the proprietary data they have
+    access to): the urls it returns are fetched with no credential. Without
+    one (no login), a file of the public release from the release's own
+    address (its public pool), which the server answers signed out only
+    where it serves a release's data signed out."""
 
     def __init__(self, store: ReleaseStore, api=None):
         self._store = store
@@ -562,11 +572,9 @@ class ReleaseFiles:
 
     def presign_keys(self, keys, dr: Optional[str] = None) -> dict[str, str]:
         keys = list(keys)
-        urls = self._store.file_urls(keys)
-        rest = [k for k in keys if k not in urls]
-        if rest and self._api is not None and dr:
-            urls.update(self._api.presign_keys(rest, dr=dr))
-        return urls
+        if self._api is not None and dr:
+            return dict(self._api.presign_keys(keys, dr=dr))
+        return self._store.file_urls(keys)
 
 
 def _carry_local_state(db_path: Path) -> list[dict]:
@@ -738,8 +746,7 @@ def load_release(session, tag: str, *, data_dir: Optional[Path] = None,
         info = fetch_files(session, tag)
     except requests.HTTPError as e:
         if e.response is not None and e.response.status_code == 401:
-            raise DRLoadError(f"release {tag}: this server answers its releases to signed-in accounts only "
-                              f"(campfire login)" if isinstance(session, SignedOutSession)
+            raise DRLoadError(f"{NOT_LOGGED_IN_RELEASES} Run: campfire login" if isinstance(session, SignedOutSession)
                               else f"release {tag}: the server refused your login (campfire login)") from e
         raise
     except RuntimeError as e:

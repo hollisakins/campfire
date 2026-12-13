@@ -111,7 +111,9 @@ DECLARE
   -- (frozen = unpublished: admins only; published: the policy's rules)
   frozen_expected text[] := ARRAY['', '', '', '', 'nircam/zzz_ms_field,nirspec,nirspec,page'];
   pub_expected text[] := ARRAY[
-    'nircam/zzz_ms_field,page',                      -- anon: the rows no program owns
+    'page',                                          -- anon: the page's figures (the field's
+                                                     -- product needs an account while
+                                                     -- release_data_signed_out() is false)
     'nircam/zzz_ms_field,nirspec,page',              -- nogrant: public program + field + page
     'nircam/zzz_ms_field,nirspec,nirspec,page',      -- grantee: + the private program's row
     '',                                              -- link: nothing
@@ -153,7 +155,7 @@ BEGIN
   got := pg_temp.zzz_ms_as('authenticated', admin, q);
   IF got <> 'nircam/zzz_ms_field,nirspec,nirspec,page' THEN RAISE EXCEPTION 'admin lost the withdrawn manifest: %', got; END IF;
   UPDATE dr_releases SET state = 'published', withdrawn_at = NULL WHERE tag = 'DR-zzz-ms';
-  RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the program-less rows; unpublished and withdrawn admin-only)';
+  RAISE NOTICE 'OK 1: select_dr_manifest (program rows per program; field and page rows for every non-link reader; link nothing; anon the page rows (the program-less rows with the switch open); unpublished and withdrawn admin-only)';
 
   -- 2. a release's files keep the visibility of its freeze. The private
   -- program is made public in the live archive: under this tag its files stay

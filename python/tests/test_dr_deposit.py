@@ -485,3 +485,53 @@ def test_a_published_record_joins_its_community_by_an_accepted_request():
         assert client.ensure_in_community(rid, 'campfire') == 'member'      # again: nothing to do
         # a community the metadata did not name: the request is made, then accepted
         assert client.ensure_in_community(rid, 'other') == 'accepted'
+
+
+def test_the_public_files_are_fetched_as_a_signed_in_reader(monkeypatch):
+    """A release's data needs an account, so the publish checks fetch a
+    public file as a signed-in reader: its address (the download host)
+    redirects to the portal's file route, which takes the bearer, and then to
+    the object store. The credential goes to the portal only."""
+    from unittest.mock import patch
+    body = b'release bytes'
+    sent = []
+
+    class R:
+        def __init__(self, status, location=None, content=b''):
+            self.status_code = status
+            self.headers = {'Location': location} if location else {}
+            self._content = content
+
+        def iter_content(self, n):
+            yield self._content
+
+        def close(self):
+            pass
+
+    def plain_get(url, **kw):
+        assert kw.get('allow_redirects') is False and 'headers' not in kw
+        sent.append(('plain', url))
+        if url.startswith('https://download.example/public/'):
+            return R(302, location='https://portal.example/api/dr/file/public/ab/x.fits')
+        if url.startswith('https://osn.example/'):
+            return R(200, content=body)
+        return R(404)
+
+    class Session:
+        base_url = 'https://portal.example/api/v1'
+
+        def get(self, url, **kw):
+            assert kw.get('allow_redirects') is False
+            sent.append(('bearer', url))
+            return R(302, location='https://osn.example/data/public/ab/x.fits?sig=1')
+
+    with patch('requests.get', side_effect=plain_get):
+        got = dr_deposit.signed_in_fetch(Session())('https://download.example/public/ab/x.fits')
+    assert got == hashlib.sha256(body).hexdigest()
+    assert sent == [('plain', 'https://download.example/public/ab/x.fits'),
+                    ('bearer', 'https://portal.example/api/dr/file/public/ab/x.fits'),
+                    ('plain', 'https://osn.example/data/public/ab/x.fits?sig=1')]
+    # a 401 is the check's failure, named
+    with patch('requests.get', side_effect=lambda url, **kw: R(401)):
+        with pytest.raises(RuntimeError, match='HTTP 401'):
+            dr_deposit.signed_in_fetch(Session())('https://download.example/public/ab/x.fits')

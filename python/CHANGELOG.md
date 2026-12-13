@@ -40,12 +40,12 @@ pip install campfire-jwst==X.Y.Z
   login or a failed answer stops the pull and keeps the proprietary data
   fetched before.
 
-- Data releases are read without an account. `campfire pull spec --dr TAG`
-  now downloads the release's bundle (its tables, data model and checksums,
-  verified file by file) instead of per-table export files, and fetches the
-  release's files from their public addresses, so a published release is
-  pulled, opened, cited and listed (`campfire dr list`) on a machine with no
-  login (`campfire login` is still used when this machine has credentials).
+- Data releases need a CAMPFIRE account, which anyone can create:
+  `campfire pull spec --dr TAG` and `campfire dr list` need `campfire login`
+  and say so when you are not logged in. A release already pulled is opened
+  and cited with no login and no network. `campfire pull spec --dr TAG` now
+  downloads the release's bundle (its tables, data model and checksums,
+  verified file by file) instead of per-table export files.
   A pulled release keeps the tables and columns of its own data model:
   `Campfire(dr=TAG)` opens it after a client upgrade with no network,
   rebuilding its local store from the kept bundle, and a release of a data

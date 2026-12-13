@@ -18,7 +18,15 @@ const authenticate = vi.fn(async (req: NextRequest) => {
   };
 });
 vi.mock('@/lib/api-auth', () => ({ authenticateApiRequest: (req: NextRequest) => authenticate(req) }));
-vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({}) }));
+// the database's switch (release_data_signed_out), read by lib/server/release-data
+let signedOutOpen = false;
+vi.mock('@/lib/supabase/service', () => ({
+  createServiceClient: () => ({
+    rpc: async (fn: string) => (fn === 'release_data_signed_out'
+      ? { data: signedOutOpen, error: null }
+      : { data: null, error: { message: `unexpected rpc ${fn}` } }),
+  }),
+}));
 
 const fetchVisibleReleases = vi.fn<(sb: unknown, isAdmin: boolean) => Promise<unknown[]>>();
 const fetchProgramRoster = vi.fn<(sb: unknown, tag: string) => Promise<unknown>>();
@@ -28,6 +36,7 @@ vi.mock('@/lib/server/dr-exports', () => ({
 }));
 
 import { GET } from './route';
+import { resetReleaseDataMemo } from '@/lib/server/release-data';
 
 const ROW = {
   tag: 'DR2026.1', state: 'published', components: ['nirspec'], dr_format_version: 1,
@@ -48,10 +57,24 @@ beforeEach(() => {
   fetchProgramRoster.mockReset();
   fetchProgramRoster.mockResolvedValue({ pa: { is_public: true, spectra: 3, cfpipe_versions: ['0.7.0'], crds_contexts: [] } });
   admin = false;
+  signedOutOpen = false;
+  resetReleaseDataMemo();
 });
 
 describe('GET /api/v1/dr', () => {
-  it('no credential: answered as a reader only where the release pages are public', async () => {
+  it('no credential: 401 while a release\'s data needs an account, the release pages public or not', async () => {
+    for (const mode of ['all', 'public']) {
+      vi.stubEnv('NEXT_PUBLIC_DR_PAGES', mode);
+      resetReleaseDataMemo();
+      const res = await GET(request({}, null));
+      expect(res.status).toBe(401);
+      expect(fetchVisibleReleases).not.toHaveBeenCalled();
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('no credential, the switch open: answered as a reader only where the release pages are public', async () => {
+    signedOutOpen = true;
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
     expect((await GET(request({}, null))).status).toBe(401);
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');

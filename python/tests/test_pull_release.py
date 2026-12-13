@@ -100,7 +100,8 @@ def test_pull_dr_fetches_the_bytes_from_the_release_s_own_addresses(tmp_path, mo
         return {'storage_key': obj['storage_key'], 'local_path': 'x', 'local_file_hash': obj['content_hash'],
                 'local_file_size': 1, 'local_file_mtime': 1.0}
 
-    # signed out: this session is the reader's without an account
+    # signed out, from a server that serves a release's data signed out
+    # (release_data_signed_out() open): this session is the reader's without an account
     with patch('campfire.cli._reader_session', return_value=server), \
             patch('campfire.dr_store.SignedOutSession', FakeServer), \
             patch('campfire.dr_store._default_fetch', side_effect=server.fetch), \
@@ -138,7 +139,86 @@ def test_dr_list_signed_out_on_a_server_that_wants_a_login(monkeypatch):
     with patch('campfire.cli._reader_session', return_value=SignedOutSession(base_url='https://t/api/v1')), \
             patch('campfire.cli.APIClient', Api):
         res = CliRunner().invoke(main_cli.cli, ['dr', 'list'])
-        assert res.exit_code == 1 and 'signed-in accounts only (campfire login)' in res.output
+        assert res.exit_code == 1
+        assert res.output == '✗ Not logged in. Data releases need a CAMPFIRE account.\n  Run: campfire login\n'
+
+
+class _RefusingServer:
+    """A server whose release data needs an account (the default): every
+    release route answers a signed-out request with a 401."""
+    base_url = 'https://campfire.example/api/v1'
+
+    def __init__(self):
+        self.calls = []
+
+    def get(self, path, **kw):
+        import requests
+        self.calls.append(path)
+
+        class R:
+            status_code = 401
+            headers = {}
+
+            def json(self):
+                return {'error': 'Invalid or missing authentication'}
+
+            def raise_for_status(self):
+                raise requests.HTTPError('401', response=self)
+        return R()
+
+
+def test_pull_dr_signed_out_from_a_server_that_wants_an_account(tmp_path, monkeypatch):
+    from .release_tree import TAG
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    server = _RefusingServer()
+    with patch('campfire.cli._reader_session', return_value=server), \
+            patch('campfire.dr_store.SignedOutSession', _RefusingServer), \
+            patch('campfire.dr_store._default_fetch', side_effect=AssertionError('no bundle is fetched')):
+        res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG, '--all', '--yes'])
+    assert res.exit_code == 1, res.output
+    assert '✗ Not logged in. Data releases need a CAMPFIRE account. Run: campfire login' in res.output
+    assert server.calls == [f'/dr/{TAG}/files']
+    # nothing written: no release directory at all
+    assert not (tmp_path / 'dr').exists()
+
+
+def test_pull_dr_signed_in_fetches_every_file_presigned(tmp_path, monkeypatch):
+    """A release's data needs an account: a signed-in pull asks the
+    release-aware presign for every file (the public release's too) and
+    fetches the links it gets with no credential, never the public
+    addresses (which answer a signed-out request with a 401)."""
+    from .release_tree import TAG, FakeServer
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    server = FakeServer()
+    got = []
+
+    def fake_download(obj, url, products_dir, session):
+        got.append((obj['storage_key'], url, session.headers.get('Authorization')))
+        return {'storage_key': obj['storage_key'], 'local_path': 'x', 'local_file_hash': obj['content_hash'],
+                'local_file_size': 1, 'local_file_mtime': 1.0}
+
+    with patch('campfire.cli._reader_session', return_value=server), \
+            patch('campfire.dr_store._default_fetch', side_effect=server.fetch), \
+            patch('campfire.sync._download_and_verify_key', side_effect=fake_download):
+        res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG, '--obs', 'ceers2', '--yes'])
+        assert res.exit_code == 0, res.output
+    key = 'data/products/nirspec/ceers2/ceers2_prism_clear_80041_spec.fits'
+    assert got == [(key, f'https://osn.example/presigned/{key}', None)]
+    assert f'/storage/presign?dr={TAG}' in server.calls
+    assert f'Release {TAG}: 1 file(s) fetched' in res.output
+
+
+def test_a_pulled_release_opens_with_no_credential_and_no_network(tmp_path, monkeypatch):
+    from campfire.client import Campfire
+    from .release_tree import TAG, pull
+    pull(tmp_path)
+    monkeypatch.delenv('CAMPFIRE_API_KEY', raising=False)
+    with patch('requests.Session.request', side_effect=AssertionError('network')), \
+            patch('socket.socket.connect', side_effect=AssertionError('network')), \
+            patch('campfire.auth.tokens.TokenManager', side_effect=AssertionError('credentials')):
+        cf = Campfire(dr=TAG, data_dir=tmp_path)
+        assert len(cf.query_spectra()) == 4
+        assert '10.5281/zenodo.42' in cf.cite()
 
 
 def test_dr_list_prints_the_releases(monkeypatch):

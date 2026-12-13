@@ -58,10 +58,13 @@ BEGIN
   JOIN pg_roles r ON r.oid = p.proowner
   WHERE ns.nspname = 'public' AND r.rolname = 'postgres'
     -- release_query and release_summary read published releases, which are
-    -- public and the same for every reader: the catalog functions a
-    -- signed-out visitor calls
-    -- (check_release_query.sql)
+    -- the same for every reader: the catalog functions a signed-out visitor
+    -- calls, which answer anon only while release_data_signed_out(), the
+    -- switch a signed-out request reads (check_release_query.sql,
+    -- check_release_account_gate.sql)
     AND p.proname NOT IN ('release_query', 'release_summary', 'release_neighbors',
+                          'release_data_signed_out',
+                          'dr_imaging_shapes',     -- the filter and tile counts of a field release's page
                           'dr_release_notice')   -- what a withdrawn release's page says (check_dr_withdrawal.sql)
     AND (has_function_privilege('anon', p.oid, 'EXECUTE')
          OR EXISTS (SELECT 1 FROM unnest(p.proacl) a WHERE a::text LIKE '=X/%'));

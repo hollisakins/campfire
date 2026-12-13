@@ -1,7 +1,9 @@
-// GET /api/v1/dr/<tag>/files -- a release is public: every caller gets the
-// same files (the public file of each table and the field file lists),
-// whatever programs they hold. No auth is 401 (the link account is refused by
-// authenticateApiRequest, so it never gets a principal here).
+// GET /api/v1/dr/<tag>/files -- a release is the same for everyone: every
+// caller gets the same files (the public file of each table and the field
+// file lists), whatever programs they hold. No auth is 401 (the link account
+// is refused by authenticateApiRequest, so it never gets a principal here),
+// and a bare request too, unless the database serves a release's data
+// signed out (release_data_signed_out) where the release pages are public.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -17,7 +19,16 @@ vi.mock('@/lib/storage', () => ({
 vi.mock('@aws-sdk/s3-request-presigner', () => ({
   getSignedUrl: async (_c: unknown, cmd: { input: { Key: string } }) => `https://signed/${cmd.input.Key}`,
 }));
-vi.mock('@/lib/supabase/service', () => ({ createServiceClient: () => ({ marker: 'service' }) }));
+// the database's switch (release_data_signed_out), read by lib/server/release-data
+let signedOutOpen = false;
+vi.mock('@/lib/supabase/service', () => ({
+  createServiceClient: () => ({
+    marker: 'service',
+    rpc: async (fn: string) => (fn === 'release_data_signed_out'
+      ? { data: signedOutOpen, error: null }
+      : { data: null, error: { message: `unexpected rpc ${fn}` } }),
+  }),
+}));
 
 let release: Record<string, unknown> | null = null;
 let ledger: Record<string, unknown>[] = [];
@@ -36,6 +47,7 @@ vi.mock('@/lib/server/dr-exports', async () => {
 });
 
 import { GET } from './route';
+import { resetReleaseDataMemo } from '@/lib/server/release-data';
 
 function get(tag = 'DR-t') {
   return GET(new NextRequest(`http://x/api/v1/dr/${tag}/files`, { headers: { authorization: 'Bearer t' } }), {
@@ -49,6 +61,8 @@ const entry = (stream: string, partition: string, state = 'ready') => ({
 });
 
 beforeEach(() => {
+  signedOutOpen = false;
+  resetReleaseDataMemo();
   release = {
     tag: 'DR-t', state: 'published', components: ['nirspec', 'nircam/f'], dr_format_version: 1,
     counts: { spectra: 2 }, frozen_at: 't', published_at: 't', withdrawn_at: null, doi: null, notes: null, known_issues: null,
@@ -68,10 +82,22 @@ describe('principals', () => {
     expect((await get()).status).toBe(401);
   });
 
-  it('no credential: answered as a reader only where the release pages are public', async () => {
+  it('no credential: 401 while a release\'s data needs an account, the release pages public or not', async () => {
     const bare = () =>
       GET(new NextRequest('http://x/api/v1/dr/DR-t/files'), { params: Promise.resolve({ tag: 'DR-t' }) });
     principal = null;
+    for (const mode of ['all', 'public']) {
+      vi.stubEnv('NEXT_PUBLIC_DR_PAGES', mode);
+      expect((await bare()).status).toBe(401);
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('no credential, the switch open: answered as a reader only where the release pages are public', async () => {
+    const bare = () =>
+      GET(new NextRequest('http://x/api/v1/dr/DR-t/files'), { params: Promise.resolve({ tag: 'DR-t' }) });
+    principal = null;
+    signedOutOpen = true;
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
     expect((await bare()).status).toBe(401);
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');
@@ -163,8 +189,12 @@ describe('bundle', () => {
     };
     principal = { userId: 'u', access: { isAdmin: false, accessibleSlugs: [] } };
     expect((await (await get()).json()).bundle).toEqual(want);
-    // signed out only where the release pages are public, as the files
+    // signed out only where the release pages are public and the switch is open, as the files
     principal = null;
+    vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');
+    expect((await bare()).status).toBe(401);
+    signedOutOpen = true;
+    resetReleaseDataMemo();
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'all');
     expect((await bare()).status).toBe(401);
     vi.stubEnv('NEXT_PUBLIC_DR_PAGES', 'public');

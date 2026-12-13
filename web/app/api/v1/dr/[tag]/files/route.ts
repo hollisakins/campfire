@@ -4,6 +4,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { drPagesMode } from '@/lib/dr-pages';
+import { releaseDataSignedOut } from '@/lib/server/release-data';
 import { releaseBundle } from '@/lib/dr-releases';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
@@ -21,9 +22,11 @@ import {
  *
  * The export files of a data release, with presigned urls: the `public` file
  * of each table and the field-level file lists (`fileVisible`). They are the
- * same for every caller, so where the release pages are public
- * (NEXT_PUBLIC_DR_PAGES=public) a request with no Authorization header is
- * answered too, as a reader. A credential that is sent must be valid: a bad
+ * same for every caller, but a release's data needs an account: a request
+ * with no Authorization header is a 401, unless the release pages are public
+ * (NEXT_PUBLIC_DR_PAGES=public) and the database serves a release's data
+ * signed out (`release_data_signed_out()`), when it is answered too, as a
+ * reader. A credential that is sent must be valid: a bad
  * key or a link account (refused by authenticateApiRequest) is 401, never
  * quietly anonymous. A release is visible once published, or in any state to
  * admins (the shadow run).
@@ -53,7 +56,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
   // Live-only by contract (P6c-2): a `dr` parameter is refused, not ignored.
   const dr400 = rejectReleaseParam(request.nextUrl.searchParams);
   if (dr400) return dr400;
-  const anonymous = !request.headers.get('authorization') && drPagesMode() === 'public';
+  // signed out only while the database serves a release's data signed out
+  const anonymous = !request.headers.get('authorization') && drPagesMode() === 'public' && (await releaseDataSignedOut());
   const principal = anonymous ? null : await authenticateApiRequest(request);
   if (!anonymous && !principal) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401 });

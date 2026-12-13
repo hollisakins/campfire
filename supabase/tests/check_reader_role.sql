@@ -439,9 +439,12 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- 4b. anon (a signed-out visitor of the release pages): the release row, its
---     docs, its mosaic index and the manifest rows no program owns, of a
---     published or retired release; the frozen catalog tables stay closed
+-- 4b. anon (a signed-out visitor of the release pages): the release row and
+--     its docs of a published or retired release; its mosaic index, field
+--     rows and the manifest rows no program owns only while
+--     release_data_signed_out() (the reader reads them either way, 4); the
+--     frozen catalog tables stay closed. check_release_account_gate.sql
+--     guards the switch itself.
 -- ============================================================================
 CREATE FUNCTION pg_temp.zzz_anon_count(p_sql text) RETURNS int
 LANGUAGE plpgsql AS $$
@@ -471,19 +474,21 @@ BEGIN
   SELECT count(*) INTO want FROM dr_docs WHERE tag = tag_pub;
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_docs WHERE tag = %L$q$, tag_pub));
   IF got <> want THEN RAISE EXCEPTION 'ANON dr_docs: anon % vs %', got, want; END IF;
-  SELECT count(*) INTO want FROM dr_mosaics WHERE tag = tag_field AND deploy_status = 'published';
+  -- the data of a release needs an account (release_data_signed_out() is
+  -- false): no mosaic or field row, and of the manifest only what the pages
+  -- show (the page's figures, a field's layout figure)
+  IF public.release_data_signed_out() THEN
+    RAISE EXCEPTION 'ANON: release_data_signed_out() should be false by default';
+  END IF;
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_mosaics WHERE tag = %L$q$, tag_field));
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_mosaics: anon % vs frozen published %', got, want; END IF;
-  -- the field record of a release with a published mosaic of that field
-  SELECT count(*) INTO want FROM dr_fields f WHERE f.tag = tag_field
-    AND EXISTS (SELECT 1 FROM dr_mosaics ni WHERE ni.tag = f.tag AND ni.field = f.field AND ni.deploy_status = 'published');
+  IF got <> 0 THEN RAISE EXCEPTION 'ANON dr_mosaics: % row(s) signed out while the data needs an account', got; END IF;
   got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_fields WHERE tag = %L$q$, tag_field));
-  IF got <> want OR want = 0 THEN RAISE EXCEPTION 'ANON dr_fields: anon % vs fields with a published mosaic %', got, want; END IF;
-  -- the manifest: rows no program owns, never a spectrum's
+  IF got <> 0 THEN RAISE EXCEPTION 'ANON dr_fields: % row(s) signed out while the data needs an account', got; END IF;
   FOREACH t IN ARRAY ARRAY[tag_pub, tag_field] LOOP
-    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_name IS NULL AND program_slug IS NULL;
+    SELECT count(*) INTO want FROM dr_manifest WHERE tag = t AND spectrum_name IS NULL AND program_slug IS NULL
+      AND (component = 'page' OR product_type LIKE '%\_layout');
     got := pg_temp.zzz_anon_count(format($q$SELECT count(*) FROM public.dr_manifest WHERE tag = %L$q$, t));
-    IF got <> want THEN RAISE EXCEPTION 'ANON dr_manifest %: anon % vs program-less %', t, got, want; END IF;
+    IF got <> want THEN RAISE EXCEPTION 'ANON dr_manifest %: anon % vs the page rows %', t, got, want; END IF;
   END LOOP;
   IF NOT EXISTS (SELECT 1 FROM dr_manifest WHERE tag = tag_pub AND spectrum_name IS NOT NULL) THEN
     RAISE EXCEPTION 'ANON: the seed release should freeze spectra';
@@ -504,7 +509,7 @@ BEGIN
   END LOOP;
   UPDATE dr_releases SET state = 'published' WHERE tag IN (tag_pub, tag_field);
   DELETE FROM dr_docs WHERE tag = tag_pub AND slug = 'zzz-anon';
-  RAISE NOTICE 'OK 4b: anon reads the release pages'' rows of % and %, and no frozen catalog table', tag_pub, tag_field;
+  RAISE NOTICE 'OK 4b: anon reads the release pages'' rows of % and % (no data while it needs an account), and no frozen catalog table', tag_pub, tag_field;
 END $$;
 
 

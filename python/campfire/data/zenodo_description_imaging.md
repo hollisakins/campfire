@@ -89,7 +89,7 @@ Full reduction documentation is available here: {{method_docs}}.
 
 ## Getting the data
 
-This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). Everything is provided as one archive, `campfire-{{tag}}.tar.gz`. The record provides a stable citation and DOI for the release. The data themselves are served by CAMPFIRE: `sh download.sh` in the unpacked archive fetches them and verifies each against its checksum. 
+This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). Everything is provided as one archive, `campfire-{{tag}}.tar.gz`. The record provides a stable citation and DOI for the release. The data themselves are served by CAMPFIRE and need a CAMPFIRE account, which anyone can create. They can be browsed and downloaded from the release page, or fetched with the CAMPFIRE Python client (`campfire login`, then `campfire pull im --dr {{tag}} --all`), which verifies each file against its checksum.
 
 ## Citing
 
