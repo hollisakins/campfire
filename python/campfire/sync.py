@@ -50,8 +50,9 @@ def _make_progress(show, unit, desc, position=None):
     return pbar, callback
 
 
-def _tombstones_not_refetched(deleted_ids, rows):
-    """Tombstones minus the rows this walk fetched anyway.
+def _tombstones_not_refetched(deleted_ids, rows, key):
+    """Tombstones minus the rows this walk fetched anyway (``key`` is the
+    stream's integer key: ``object_id``, ``spectrum_id``, the registry ``id``).
 
     ``deleted_ids`` is a snapshot taken on the first page; later pages are
     later snapshots. A row that changed between the two (a spectrum published
@@ -62,7 +63,7 @@ def _tombstones_not_refetched(deleted_ids, rows):
     """
     if not deleted_ids:
         return []
-    fetched = {r.get("id") for r in rows}
+    fetched = {r.get(key) for r in rows}
     return [i for i in deleted_ids if i not in fetched]
 
 
@@ -79,7 +80,7 @@ def _apply_objects(store, fetched, updated_since, sync_ts):
     obj_count = store.upsert_objects(all_objects)
 
     purged = 0
-    deleted_ids = _tombstones_not_refetched(deleted_ids, all_objects)
+    deleted_ids = _tombstones_not_refetched(deleted_ids, all_objects, "object_id")
     if deleted_ids:
         purged += store.delete_objects_by_ids(deleted_ids)
 
@@ -112,7 +113,7 @@ def _apply_spectra(store, fetched, updated_since, sync_ts):
     spec_count = store.upsert_spectra(all_spectra)
 
     purge_result = None
-    deleted_ids = _tombstones_not_refetched(deleted_ids, all_spectra)
+    deleted_ids = _tombstones_not_refetched(deleted_ids, all_spectra, "spectrum_id")
     if deleted_ids:
         n = store.delete_spectra_by_ids(deleted_ids)
         if n:
@@ -206,7 +207,7 @@ def _apply_storage(store, fetched, updated_since, sync_ts):
 
     purged = store.drop_unmirrored_storage_rows(DOWNLOADABLE_PRODUCT_TYPES)
     orphaned: List[str] = []
-    deleted_ids = _tombstones_not_refetched(deleted_ids, all_rows)
+    deleted_ids = _tombstones_not_refetched(deleted_ids, all_rows, "id")
     if deleted_ids:
         res = store.delete_storage_objects_by_ids(deleted_ids)
         purged += res["purged"]
@@ -777,6 +778,9 @@ def _download_and_verify_key(
                 if tail:
                     f.write(tail)
                     hasher.update(tail)
+                if not decompressor.eof:
+                    # a gzip stream cut short: no hash may be there to catch it
+                    raise zlib.error("the gzip stream ended before its end of stream")
 
         computed_hash = f"sha256:{hasher.hexdigest()}"
 
@@ -799,7 +803,7 @@ def _download_and_verify_key(
         }
     except DownloadError:
         raise
-    except requests.RequestException as e:
+    except (requests.RequestException, zlib.error) as e:
         if tmp_path.exists():
             tmp_path.unlink()
         raise DownloadError(f"Failed to download {key}: {e}")

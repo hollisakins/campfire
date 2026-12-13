@@ -7,10 +7,10 @@ import type { SpectrumTarget, Spectrum, Program } from '@/lib/types';
 
 // Mock Programs
 export const MOCK_PROGRAMS: Program[] = [
-  { slug: 'jades', program_name: 'JADES', pi_name: 'N. Lützgendorf', description: 'JWST Advanced Deep Extragalactic Survey', is_public: true, cycle: 1, created_at: '2024-01-01T00:00:00Z' },
-  { slug: 'ceers', program_name: 'CEERS', pi_name: 'S. Finkelstein', description: 'Cosmic Evolution Early Release Science', is_public: true, cycle: 1, created_at: '2024-01-01T00:00:00Z' },
-  { slug: 'capers', program_name: 'CAPERS', pi_name: 'M. Dickinson', description: 'Cycle 2 Deep Fields', is_public: false, cycle: 2, created_at: '2024-01-01T00:00:00Z' },
-  { slug: 'ember', program_name: 'EMBER', pi_name: 'P. Oesch', description: 'Emission line Mapping of the Bright Epoch of Reionization', is_public: false, cycle: 4, created_at: '2024-01-01T00:00:00Z' },
+  { program_slug: 'jades', program_name: 'JADES', pi_name: 'N. Lützgendorf', description: 'JWST Advanced Deep Extragalactic Survey', is_public: true, cycle: 1, created_at: '2024-01-01T00:00:00Z' },
+  { program_slug: 'ceers', program_name: 'CEERS', pi_name: 'S. Finkelstein', description: 'Cosmic Evolution Early Release Science', is_public: true, cycle: 1, created_at: '2024-01-01T00:00:00Z' },
+  { program_slug: 'capers', program_name: 'CAPERS', pi_name: 'M. Dickinson', description: 'Cycle 2 Deep Fields', is_public: false, cycle: 2, created_at: '2024-01-01T00:00:00Z' },
+  { program_slug: 'ember', program_name: 'EMBER', pi_name: 'P. Oesch', description: 'Emission line Mapping of the Bright Epoch of Reionization', is_public: false, cycle: 4, created_at: '2024-01-01T00:00:00Z' },
 ];
 
 export const MOCK_FIELDS = ['COSMOS', 'UDS', 'EGS', 'GOODS-N', 'GOODS-S'];
@@ -26,17 +26,18 @@ export const MOCK_OBSERVATIONS = [
 const GRATINGS = ['PRISM', 'G140M', 'G235M', 'G395M'] as const;
 
 // Helper to generate random spectra for an object
-function generateSpectra(objectId: string, gratingSet: string[], baseSNR: number): Spectrum[] {
+function generateSpectra(objectId: string, gratingSet: string[], baseSNR: number, dqFlags: number): Spectrum[] {
   return gratingSet.map((grating) => ({
-    id: Math.floor(Math.random() * 100000),
-    spectrum_id: `${objectId}_${grating.toLowerCase()}`,
-    target_id: objectId,
+    spectrum_id: Math.floor(Math.random() * 100000),
+    spectrum_name: `${objectId}_${grating.toLowerCase()}`,
+    target_name: objectId,
     grating,
     fits_path: `s3://campfire-data/${objectId}/${grating.toLowerCase()}_spec.fits`,
     cfpipe_version: 'v0.3',
     signal_to_noise: baseSNR + Math.random() * 10 - 5,
     exposure_time: grating === 'PRISM' ? 2500 + Math.random() * 1000 : 5000 + Math.random() * 2000,
     created_at: '2024-06-15T12:00:00Z',
+    dq_flags: dqFlags,
   }));
 }
 
@@ -134,14 +135,14 @@ function generateMockSpectra(): SpectrumTarget[] {
   for (const config of allConfigs) {
     const sourceId = 100000 + Math.floor(Math.random() * 900000);
     const objectId = `${config.obs}_${sourceId}`;
-    const spectra = generateSpectra(objectId, config.gratings, config.snr);
+    const spectra = generateSpectra(objectId, config.gratings, config.snr, config.dqFlags);
     const maxSnr = Math.max(...spectra.map(s => s.signal_to_noise || 0));
     const totalExptime = spectra.reduce((sum, s) => sum + ((s as Spectrum & { exptime?: number }).exptime || 0), 0);
 
     objects.push({
-      id: id++,
-      target_id: objectId,
-      program_slug: config.program.slug,
+      target_id: id++,
+      target_name: objectId,
+      program_slug: config.program.program_slug,
       program_name: config.program.program_name || undefined,
       field: config.field,
       observation: config.obs,
@@ -151,7 +152,6 @@ function generateMockSpectra(): SpectrumTarget[] {
       redshift_auto: config.z,
       redshift_inspected: config.quality > 0 ? config.z : null,
       redshift_quality: config.quality,
-      dq_flags: config.dqFlags,
       last_inspected_at: config.quality > 0 ? '2024-10-15T14:30:00Z' : null,
       last_inspected_by: config.quality > 0 ? 'user-123' : null,
       created_at: '2024-06-15T12:00:00Z',
@@ -261,13 +261,15 @@ export function applyFiltersToMockData(
     if (filters.dq_flags && filters.dq_flags.length > 0) {
       const mask = filters.dq_flags.reduce((acc, v) => acc | v, 0);
       const mode = filters.dq_flags_mode || 'any';
+      // DQ flags are per spectrum
+      const flags = obj.spectra.reduce((acc, sp) => acc | (sp.dq_flags ?? 0), 0);
 
       if (mode === 'any') {
-        if (((obj.dq_flags ?? 0) & mask) === 0) return false;
+        if ((flags & mask) === 0) return false;
       } else if (mode === 'all') {
-        if (((obj.dq_flags ?? 0) & mask) !== mask) return false;
+        if ((flags & mask) !== mask) return false;
       } else if (mode === 'none') {
-        if (((obj.dq_flags ?? 0) & mask) !== 0) return false;
+        if ((flags & mask) !== 0) return false;
       }
     }
 
@@ -280,7 +282,7 @@ export function applyFiltersToMockData(
 
     // Text search
     if (filters.search && filters.search.length > 0) {
-      if (!obj.target_id.toLowerCase().includes(filters.search.toLowerCase())) return false;
+      if (!obj.target_name.toLowerCase().includes(filters.search.toLowerCase())) return false;
     }
 
     return true;

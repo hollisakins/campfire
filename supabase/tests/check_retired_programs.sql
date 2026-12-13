@@ -11,7 +11,7 @@
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_retired_programs.sql
 BEGIN;
 
-INSERT INTO programs (slug, program_name, is_public, retired_at) VALUES
+INSERT INTO programs (program_slug, program_name, is_public, retired_at) VALUES
   ('zzz_rp_live', 'RP live', true, NULL),
   ('zzz_rp_retired', 'RP retired', true, now()),
   ('zzz_rp_back', 'RP back', true, now());
@@ -20,24 +20,24 @@ INSERT INTO programs (slug, program_name, is_public, retired_at) VALUES
 REFRESH MATERIALIZED VIEW mv_programs_overview;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM get_programs_overview() WHERE slug = 'zzz_rp_live') THEN
+  IF NOT EXISTS (SELECT 1 FROM get_programs_overview() WHERE program_slug = 'zzz_rp_live') THEN
     RAISE EXCEPTION 'active program missing from get_programs_overview';
   END IF;
-  IF EXISTS (SELECT 1 FROM get_programs_overview() WHERE slug IN ('zzz_rp_retired', 'zzz_rp_back')) THEN
+  IF EXISTS (SELECT 1 FROM get_programs_overview() WHERE program_slug IN ('zzz_rp_retired', 'zzz_rp_back')) THEN
     RAISE EXCEPTION 'retired program listed by get_programs_overview';
   END IF;
 END $$;
 
 -- 2. Reactivated (config retire --undo) comes back; retiring the live one hides it.
-UPDATE programs SET retired_at = NULL WHERE slug = 'zzz_rp_back';
-UPDATE programs SET retired_at = now() WHERE slug = 'zzz_rp_live';
+UPDATE programs SET retired_at = NULL WHERE program_slug = 'zzz_rp_back';
+UPDATE programs SET retired_at = now() WHERE program_slug = 'zzz_rp_live';
 REFRESH MATERIALIZED VIEW mv_programs_overview;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM get_programs_overview() WHERE slug = 'zzz_rp_back') THEN
+  IF NOT EXISTS (SELECT 1 FROM get_programs_overview() WHERE program_slug = 'zzz_rp_back') THEN
     RAISE EXCEPTION 'reactivated program missing from get_programs_overview';
   END IF;
-  IF EXISTS (SELECT 1 FROM get_programs_overview() WHERE slug IN ('zzz_rp_live', 'zzz_rp_retired')) THEN
+  IF EXISTS (SELECT 1 FROM get_programs_overview() WHERE program_slug IN ('zzz_rp_live', 'zzz_rp_retired')) THEN
     RAISE EXCEPTION 'retired program listed after refresh';
   END IF;
 END $$;

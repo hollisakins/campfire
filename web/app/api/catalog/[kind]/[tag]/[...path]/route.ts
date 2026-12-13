@@ -26,13 +26,12 @@ export const runtime = 'nodejs';
  *
  *   spectra                       the list page (filters, sort, page as the page URL carries them)
  *   export                        the same list, every page, as CSV (a snapshot's is the reader's own)
- *   filter-options                programs, fields, observations, bands
+ *   filter-options                programs, fields, observations (no bands: a release has no photometry)
  *   objects/lines?spectra=        emission-line fits of some spectra
  *   objects/near?ra&dec&radius    nearby objects
- *   objects/adjacent?id=          the previous and next object in the filtered, sorted list
+ *   objects/adjacent?object_name= the previous and next object in the filtered, sorted list
  *   catalog-query/count           how many rows a filter state selects
  *   shutters?ra&dec&field&fov     the slit overlay of a cutout (a release's own shutters)
- *   photometry-pz?object_id=      the P(z) curve and best-fit template of an object
  *   spectrum/sidecars?path=       where a spectrum's JSON files are served from
  *   spectrum?path=[&include=1d]   the spectrum JSON itself (when the file host cannot be read directly)
  *   redshift-fit?path=  line-fit?path=
@@ -43,8 +42,9 @@ export const runtime = 'nodejs';
  *
  * Everything is read through the release's own schema
  * (lib/server/sources): never a live table. Responses vary by cookie: a
- * snapshot is scoped to the viewer, and whether a release is readable signed
- * out follows NEXT_PUBLIC_DR_PAGES.
+ * snapshot is scoped to the viewer, and a release's data needs an account:
+ * signed out it is a 401 unless the database serves it signed out
+ * (`openReader`, `releaseDataReadable`).
  */
 
 const SHORT = { 'Cache-Control': 'private, max-age=60', Vary: 'Cookie' };
@@ -94,7 +94,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return new Response(out.csv, {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
-          'Content-Disposition': `attachment; filename="campfire-${catalog.tag}-${catalog.kind === 'snapshot' ? 'snapshot-' : ''}${viewMode}.csv"`,
+          'Content-Disposition': `attachment; filename="campfire-${catalog.tag}-${catalog.kind === 'snapshot' ? 'proprietary-' : ''}${viewMode}.csv"`,
           'Cache-Control': 'private, no-store',
         },
       });
@@ -107,8 +107,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return json(await adapter.lines(ids));
     }
     case 'objects/adjacent': {
-      const id = q.get('id');
-      if (!id) return fail(400, 'Missing id');
+      // `id` is the parameter's old name (it always took the name)
+      const id = q.get('object_name') || q.get('id');
+      if (!id) return fail(400, 'Missing object_name');
       const { sortColumn, sortDirection } = parseSortingFromURL(q, 'objects');
       return json(await adapter.adjacent(id, { filters: parseFiltersFromURL(q, 'objects'), sortColumn, sortDirection }));
     }
@@ -116,7 +117,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const viewMode = parseViewModeFromURL(q);
       const result = await adapter.list({
         filters: parseFiltersFromURL(q, rootOf(viewMode)), page: 1, pageSize: 1,
-        sortColumn: viewMode === 'spectra' ? 'spectrum_id' : 'object_id', sortDirection: 'asc', viewMode, includeCount: true,
+        sortColumn: viewMode === 'spectra' ? 'spectrum_name' : 'object_name', sortDirection: 'asc', viewMode, includeCount: true,
       });
       return json({ total: result.error ? -1 : result.total, view: viewMode });
     }
@@ -131,12 +132,6 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       const field = q.get('field');
       if (!field || ![ra, dec, fov].every(Number.isFinite) || fov <= 0 || fov > 60) return fail(400, 'ra, dec, field and fov (arcsec, at most 60) are required');
       return json({ shutters: await adapter.shutters(field, ra, dec, fov) }, LONG);
-    }
-    case 'photometry-pz': {
-      const name = q.get('object_id');
-      if (!name) return fail(400, 'Missing object_id parameter');
-      const curve = await adapter.pz(name);
-      return curve ? json(curve, LONG) : fail(404, 'Not found');
     }
     case 'spectrum/sidecars': {
       const p = q.get('path');
@@ -193,9 +188,9 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
   }
   if (path.length === 3 && path[0] === 'metadata' && path[1] === 'programs') {
     const summary = await reader.summary();
-    const program = programsOf(summary).find((p) => p.slug === path[2]) ?? null;
+    const program = programsOf(summary).find((p) => p.program_slug === path[2]) ?? null;
     if (!program) return json({ program: null, observations: [], error: 'Program not found', isAuthenticated: true });
-    return json({ program, observations: observationStatsOf(summary, program.slug), isAuthenticated: true }, LONG);
+    return json({ program, observations: observationStatsOf(summary, program.program_slug), isAuthenticated: true }, LONG);
   }
   return fail(404, 'Not found');
 }

@@ -7,7 +7,7 @@
  *     Range-aware. See object.ts (perf T2-D1, #507).
  *   - `/proxy` — the per-file CORS proxy for the bulk FITS-ZIP download, below.
  *   - `/public/<sha256>/<relpath>` — a file of a data release's public pool, the
- *     stable address a release's file list and `download.sh` name. No token: a
+ *     stable address a release's file list names. No token: a
  *     redirect to the portal's signed-out file route, which hands out a
  *     short-lived link to the object. Only `public/` keys of that exact shape;
  *     nothing else in the bucket is reachable this way.

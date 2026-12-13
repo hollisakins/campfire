@@ -25,8 +25,8 @@ import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand
  */
 
 type ObjectRow = {
-  id: number;
-  object_id: string;
+  object_id: number;
+  object_name: string;
   field: string;
   ra: number;
   dec: number;
@@ -39,7 +39,6 @@ type ObjectRow = {
   last_inspected_at: string | null;
   last_inspected_by: string | null;
   last_data_change_at: string | null;
-  staleness_reason: ObjectHeader['staleness_reason'];
   needs_review: boolean | null;
   version: number | null;
   is_active: boolean | null;
@@ -61,7 +60,7 @@ type ObjectRowResult =
  * request with React cache(), so generateMetadata and the page body — which
  * Next runs concurrently — cost one lookup between them.
  */
-const loadObjectRow = cache(async (objectId: string): Promise<ObjectRowResult> => {
+const loadObjectRow = cache(async (objectName: string): Promise<ObjectRowResult> => {
   const { user, supabase } = await getRequestIdentity();
   if (!user) return { status: 'anonymous' };
 
@@ -69,7 +68,7 @@ const loadObjectRow = cache(async (objectId: string): Promise<ObjectRowResult> =
   // and the object row in parallel.
   const [accessibleSlugs, { data: row, error }] = await Promise.all([
     getAccessContext(user.id).then(a => a.accessibleSlugs),
-    supabase.from('objects').select('*').eq('object_id', objectId).single(),
+    supabase.from('objects').select('*').eq('object_name', objectName).single(),
   ]);
 
   if (error || !row) {
@@ -116,13 +115,13 @@ export function scopeObjectAggregates(memberTargets: ObjectMemberTarget[]): Pick
  * programs the viewer can access. Same contract as the former all-in-one
  * getObjectById minus photometry.
  */
-export async function loadObjectHeader(objectId: string): Promise<{
+export async function loadObjectHeader(objectName: string): Promise<{
   object: ObjectHeader | null;
   error?: string;
   isAuthenticated: boolean;
 }> {
   try {
-    const r = await loadObjectRow(objectId);
+    const r = await loadObjectRow(objectName);
     if (r.status === 'anonymous') return { object: null, isAuthenticated: false };
     if (r.status === 'missing') return { object: null, error: r.error, isAuthenticated: true };
     if (r.status === 'denied') return { object: null, error: 'Object not found or access denied', isAuthenticated: true };
@@ -138,51 +137,49 @@ export async function loadObjectHeader(objectId: string): Promise<{
     const { data: memberRows, error: membersError } = await supabase
       .from('targets')
       .select('*')
-      .eq('object_id', row.id)
+      .eq('object_id', row.object_id)
       .in('program_slug', accessibleSlugs);
 
     if (membersError) return { object: null, error: membersError.message, isAuthenticated: true };
-    const targetIds = (memberRows || []).map((m: { target_id: string }) => m.target_id);
-    const slugs = [...new Set((memberRows || []).map((m: { program_slug: string }) => m.program_slug))];
+    const targetNames = (memberRows || []).map((m) => m.target_name);
+    const slugs = [...new Set((memberRows || []).map((m) => m.program_slug))];
     const [{ data: spectraRows, error: spectraError }, { data: programRows }] = await Promise.all([
-      targetIds.length === 0
+      targetNames.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase
             .from('spectra')
-            .select('id, spectrum_id, target_id, grating, filter, fits_path, cfpipe_version, signal_to_noise, exposure_time, created_at, updated_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status')
-            .in('target_id', targetIds),
+            .select('spectrum_id, spectrum_name, target_name, grating, filter, fits_path, cfpipe_version, signal_to_noise, exposure_time, created_at, updated_at, redshift_auto, chi2_min, confidence, dq_flags, deploy_status')
+            .in('target_name', targetNames),
       slugs.length === 0
-        ? Promise.resolve({ data: [] as { slug: string; program_name: string | null }[] })
-        : supabase.from('programs').select('slug, program_name').in('slug', slugs),
+        ? Promise.resolve({ data: [] as { program_slug: string; program_name: string | null }[] })
+        : supabase.from('programs').select('program_slug, program_name').in('program_slug', slugs),
     ]);
     if (spectraError) return { object: null, error: spectraError.message, isAuthenticated: true };
     const spectraByTarget = new Map<string, Spectrum[]>();
     for (const s of (spectraRows || []) as Spectrum[]) {
-      const list = spectraByTarget.get(s.target_id) ?? [];
+      const list = spectraByTarget.get(s.target_name) ?? [];
       list.push(s);
-      spectraByTarget.set(s.target_id, list);
+      spectraByTarget.set(s.target_name, list);
     }
-    const programName = new Map((programRows || []).map((p: { slug: string; program_name: string | null }) => [p.slug, p.program_name]));
+    const programName = new Map((programRows || []).map((p: { program_slug: string; program_name: string | null }) => [p.program_slug, p.program_name]));
 
     // Member targets are stateless provenance — inspection lives on the parent object.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const memberTargets: ObjectMemberTarget[] = (memberRows || []).map((m: any) => ({
-      id: m.id,
+    const memberTargets: ObjectMemberTarget[] = (memberRows || []).map((m) => ({
       target_id: m.target_id,
+      target_name: m.target_name,
       program_slug: m.program_slug,
       program_name: programName.get(m.program_slug) || m.program_slug,
       observation: m.observation,
       ra: m.ra,
       dec: m.dec,
-      redshift_auto: m.redshift_auto,
       max_snr: m.max_snr,
       max_exposure_time: m.max_exposure_time,
-      spectra: spectraByTarget.get(m.target_id) ?? [],
+      spectra: spectraByTarget.get(m.target_name) ?? [],
     })).sort((a: ObjectMemberTarget, b: ObjectMemberTarget) => (b.max_snr || 0) - (a.max_snr || 0));
 
     const object: ObjectHeader = {
-      id: row.id,
       object_id: row.object_id,
+      object_name: row.object_name,
       field: row.field,
       ra: row.ra,
       dec: row.dec,
@@ -195,7 +192,6 @@ export async function loadObjectHeader(objectId: string): Promise<{
       last_inspected_at: row.last_inspected_at ?? null,
       last_inspected_by: row.last_inspected_by ?? null,
       last_data_change_at: row.last_data_change_at ?? null,
-      staleness_reason: row.staleness_reason ?? null,
       needs_review: row.needs_review ?? false,
       version: row.version ?? 1,
       is_active: row.is_active ?? true,
@@ -229,7 +225,7 @@ export async function loadObjectPhotometry(objectDbId: number): Promise<ObjectPh
     const { supabase } = await getRequestIdentity();
     const { data, error } = await supabase
       .from('catalog_matches')
-      .select('id, catalog_name, catalog_id, match_distance_arcsec, photo_z, photo_z_err_lo, photo_z_err_hi, has_pz')
+      .select('match_id, catalog_name, catalog_id, match_distance_arcsec, photo_z, photo_z_err_lo, photo_z_err_hi, has_pz')
       .eq('object_id', objectDbId)
       .order('updated_at', { ascending: false })
       .limit(1)
@@ -244,7 +240,7 @@ export async function loadObjectPhotometry(objectDbId: number): Promise<ObjectPh
     const bandsRes = await supabase
       .from('photometry')
       .select('band, flux, flux_err, wav, wav_min, wav_max')
-      .eq('match_id', data.id);
+      .eq('match_id', data.match_id);
     if (bandsRes.error) {
       console.error('Error fetching object photometry bands:', bandsRes.error);
       return null;
@@ -277,16 +273,16 @@ export async function loadObjectPhotometry(objectDbId: number): Promise<ObjectPh
 }
 
 /**
- * The photometry of an object named by object_id, for a caller that wants it
+ * The photometry of an object named by its object_name, for a caller that wants it
  * alongside loadObjectHeader without waiting for it: the memoized row lookup
  * is shared, so the members and photometry queries run in parallel as they
  * did in the all-in-one loader. Null for an object the viewer cannot see.
  */
-export async function loadObjectPhotometryOf(objectId: string): Promise<ObjectPhotometry | null> {
+export async function loadObjectPhotometryOf(objectName: string): Promise<ObjectPhotometry | null> {
   try {
-    const r = await loadObjectRow(objectId);
+    const r = await loadObjectRow(objectName);
     if (r.status !== 'ok' || !r.row.has_photometry) return null;
-    return loadObjectPhotometry(r.row.id);
+    return loadObjectPhotometry(r.row.object_id);
   } catch (err) {
     unstable_rethrow(err);
     return null;
@@ -294,7 +290,7 @@ export async function loadObjectPhotometryOf(objectId: string): Promise<ObjectPh
 }
 
 export interface ObjectMetadata {
-  object_id: string;
+  object_name: string;
   redshift: number | null;
   field: string;
 }
@@ -306,22 +302,22 @@ export interface ObjectMetadata {
  * visitors, a viewer the object is hidden from — gets the service-role read
  * gated on has_published_spectrum, so draft objects return null.
  */
-export async function loadObjectMetadata(objectId: string): Promise<ObjectMetadata | null> {
+export async function loadObjectMetadata(objectName: string): Promise<ObjectMetadata | null> {
   try {
-    const r = await loadObjectRow(objectId);
+    const r = await loadObjectRow(objectName);
     if (r.status === 'ok') {
-      return { object_id: r.row.object_id, redshift: r.row.redshift, field: r.row.field };
+      return { object_name: r.row.object_name, redshift: r.row.redshift, field: r.row.field };
     }
 
     const supabase = createServiceClient();
     const { data, error } = await supabase
       .from('objects')
-      .select('object_id, redshift, field')
-      .eq('object_id', objectId)
+      .select('object_name, redshift, field')
+      .eq('object_name', objectName)
       .eq('has_published_spectrum', true)
       .single();
     if (error || !data) return null;
-    return { object_id: data.object_id, redshift: data.redshift, field: data.field };
+    return { object_name: data.object_name, redshift: data.redshift, field: data.field };
   } catch (err) {
     unstable_rethrow(err);
     return null;

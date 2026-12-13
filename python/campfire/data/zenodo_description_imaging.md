@@ -89,7 +89,13 @@ Full reduction documentation is available here: {{method_docs}}.
 
 ## Getting the data
 
-This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). Everything is provided as one archive, `campfire-{{tag}}.tar.gz`. The record provides a stable citation and DOI for the release. The data themselves are served by CAMPFIRE: `sh download.sh` in the unpacked archive fetches them and verifies each against its checksum. 
+This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). Everything is provided as one archive, `campfire-{{tag}}.tar.gz`. The record provides a stable citation and DOI for the release. The data products themselves are served by CAMPFIRE; access requires a CAMPFIRE account, which can be created [here](/signup). With an account, the reduced mosaics can be previewed and downloaded from the [release page]({{release_page_url}}), or downloaded in bulk with the CAMPFIRE Python client:
+```
+pip install campfire-jwst
+campfire login
+campfire pull im --dr {{tag}} --all
+```
+
 
 ## Citing
 

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, ArrowRight, Archive, Download } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Archive, Download, LogIn } from 'lucide-react';
 import { SignInLink } from '@/components/auth/SignInLink';
 import { CopyBlock } from '@/components/releases/CopyBlock';
 import { ReleasePageDoc } from '@/components/releases/ReleasePageDoc';
@@ -14,6 +14,7 @@ import { drPagesMode } from '@/lib/dr-pages';
 import {
   getReadableRelease, getReleaseNotice, listReleases, loadReleaseDetail, releaseViewer, type ReleaseDetail,
 } from '@/lib/server/dr-releases';
+import { releaseDataSignedOut } from '@/lib/server/release-data';
 import { formatUpdateDate } from '@/lib/updates/format';
 import { releasePagesViewer } from '../gate';
 
@@ -42,7 +43,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   };
 }
 
-/** schema.org Dataset for a published release (search engines and dataset indexes read it). */
+/** schema.org Dataset for a published release (search engines and dataset indexes read it).
+ * The bundle is named as its download only while a release's data is served signed out. */
 function datasetJsonLd(r: ReleaseDetail['release'], bundle: boolean): string {
   const url = `${SITE_URL.replace(/\/$/, '')}/releases/${encodeURIComponent(r.tag)}`;
   const dois = releaseDois(r);
@@ -100,9 +102,12 @@ export default async function ReleasePage({ params }: Params) {
   // publishing); everyone else gets the 404.
   const detail = await loadReleaseDetail(viewer, tag);
   if (!detail) notFound();
+  // The page is public; the release's data (its browser, tables, bundle and
+  // files) needs an account unless the database serves it signed out.
+  const signedOut = await releaseDataSignedOut();
   return (
     <Shell>
-      <ReleaseBody detail={detail} />
+      <ReleaseBody detail={detail} dataReadable={viewer.signedIn || signedOut} dataSignedOut={signedOut} />
     </Shell>
   );
 }
@@ -151,11 +156,11 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
   );
 }
 
-/** The tables a release may carry, in the order they are listed (`python/campfire/dr_tables.json`). */
+/** The tables a release may carry, in the order they are listed (the release tables of `model/model.json`). */
 const TABLES: [string, string][] = [
   ['objects', 'Objects'], ['spectra', 'Spectra'], ['line_fits', 'Line fits'], ['lines', 'Emission lines'],
-  ['photometry', 'Photometry'], ['photometry_bands', 'Photometry bands'], ['photometry_pz', 'Photometric redshift curves'], ['programs', 'Programs'], ['observations', 'Observations'], ['pointings', 'Pointings'], ['shutters', 'Shutters'],
-  ['mosaics', 'Mosaics'], ['mosaic_inputs', 'Mosaic inputs'], ['files', 'File list'],
+  ['programs', 'Programs'], ['observations', 'Observations'], ['pointings', 'Pointings'], ['shutters', 'Shutters'],
+  ['mosaics', 'Mosaics'], ['mosaic_inputs', 'Mosaic inputs'], ['fields', 'Field'], ['files', 'File list'],
 ];
 
 /** The release's tables, one line each, downloaded as ECSV (/api/dr/table). */
@@ -289,7 +294,13 @@ function WithdrawnBody({ notice: r, replacement }: { notice: ReleaseNotice; repl
 const n = (v: number | null) => (v == null ? '—' : v.toLocaleString());
 const plural = (v: number | null, one: string, many: string) => (v === 1 ? one : many);
 
-function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
+function ReleaseBody({ detail, dataReadable, dataSignedOut }: {
+  detail: ReleaseDetail;
+  /** The viewer reads the release's data (an account, or the data is served signed out). */
+  dataReadable: boolean;
+  /** The release's data is served signed out (what a search engine may be pointed at). */
+  dataSignedOut: boolean;
+}) {
   const { release: r, files, complete, pageAssets, docs, errata, successor } = detail;
   const s = releaseSummary(r.components, r.counts);
   // An imaging release is one field's, every instrument of it: its numbers are
@@ -305,13 +316,14 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   const published = releaseReadable(r.state);
   const retired = r.state === 'retired';
   // Browsing is what most readers come to a release to do: the release's
-  // own browser (the catalog, or the field's mosaics), open to everyone the
-  // page is.
+  // own browser (the catalog, or the field's mosaics), for everyone who
+  // reads the release's data (a signed-out visitor is asked to sign in).
   const browseHref = `/releases/${encodeURIComponent(r.tag)}/browse`;
-  // Every data file of the release, fetched and verified by the script its
-  // bundle carries. A retired release has no files left to fetch.
+  // Every data file of the release, fetched with the client (the files need
+  // an account; the client reads the bundle first). A retired release has no
+  // files left to fetch.
   const fetchAll = bundle && published && !retired
-    ? `curl -L "${SITE_URL.replace(/\/$/, '')}/api/dr/bundle?tag=${encodeURIComponent(r.tag)}" | tar xz\nsh campfire-${r.tag}/download.sh`
+    ? `pip install campfire-jwst\ncampfire login\ncampfire pull ${imaging ? 'im' : 'spec'} --dr ${r.tag} --all`
     : null;
   const browse = !published
     ? null
@@ -325,7 +337,7 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
   return (
     <div className="space-y-6">
       {r.state === 'published' && (
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: datasetJsonLd(r, !!bundle) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: datasetJsonLd(r, !!bundle && dataSignedOut) }} />
       )}
       <header>
         <div className="flex flex-wrap items-center gap-3">
@@ -336,13 +348,18 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
               Preview · not published
             </span>
           )}
-          {browse && (
+          {browse && dataReadable && (
             <Link
               href={browse.href}
               className="ml-auto inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
             >
               {browse.label} <ArrowRight className="h-4 w-4" />
             </Link>
+          )}
+          {browse && !dataReadable && (
+            <SignInLink className="ml-auto inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90">
+              <LogIn className="h-4 w-4" /> Sign in to browse
+            </SignInLink>
           )}
         </div>
         <div className="mt-2 flex flex-wrap gap-x-4 text-sm text-text-secondary">
@@ -412,46 +429,54 @@ function ReleaseBody({ detail }: { detail: ReleaseDetail }) {
         </Section>
       )}
       <Section title="Download">
-        {bundle && (
-          <a
-            href={`/api/dr/bundle?tag=${encodeURIComponent(r.tag)}`}
-            className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border-strong bg-surface-2 px-4 py-3 transition-colors hover:bg-card-hover"
-          >
-            <Download className="h-5 w-5 text-primary" />
-            <span className="font-semibold text-text-primary">Release bundle</span>
-            <span className="text-sm text-text-secondary">tables, documentation, citation, download script</span>
-            <span className="ml-auto text-sm tabular-nums text-text-tertiary">{formatBytes(bundle.size)}</span>
-          </a>
-        )}
-        {!complete ? (
-          <p className="text-sm text-text-secondary">Not available yet.</p>
-        ) : files.length === 0 ? (
-          <p className="text-sm text-text-secondary">No files.</p>
+        {!dataReadable ? (
+          <p className="text-sm text-text-secondary">
+            <SignInLink className="text-primary hover:underline">Sign in</SignInLink> to download this release.
+          </p>
         ) : (
           <>
-            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Metadata tables</h3>
-            <DownloadTables tag={r.tag} prebuilt={releaseTables(r.bundle, r.tag)} />
+            {bundle && (
+              <a
+                href={`/api/dr/bundle?tag=${encodeURIComponent(r.tag)}`}
+                className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border-strong bg-surface-2 px-4 py-3 transition-colors hover:bg-card-hover"
+              >
+                <Download className="h-5 w-5 text-primary" />
+                <span className="font-semibold text-text-primary">Release bundle</span>
+                <span className="text-sm text-text-secondary">tables, documentation, citation</span>
+                <span className="ml-auto text-sm tabular-nums text-text-tertiary">{formatBytes(bundle.size)}</span>
+              </a>
+            )}
+            {!complete ? (
+              <p className="text-sm text-text-secondary">Not available yet.</p>
+            ) : files.length === 0 ? (
+              <p className="text-sm text-text-secondary">No files.</p>
+            ) : (
+              <>
+                <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Metadata tables</h3>
+                <DownloadTables tag={r.tag} prebuilt={releaseTables(r.bundle, r.tag)} />
+              </>
+            )}
+            {(fetchAll || browse) && (
+              <div className="mt-5">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary">
+                  {imaging ? 'Images' : 'Spectra'}
+                </h3>
+                {fetchAll && <CopyBlock label="download commands" text={fetchAll} />}
+                {browse && (
+                  <Link href={browse.href} className="mt-3 inline-flex items-center gap-1 text-sm text-primary hover:underline">
+                    {fetchAll ? 'Or browse on the web' : browse.label} <ArrowRight className="h-4 w-4" />
+                  </Link>
+                )}
+              </div>
+            )}
+            <details className="mt-4 text-sm">
+              <summary className="cursor-pointer text-text-secondary">API</summary>
+              <div className="mt-2">
+                <CopyBlock label="endpoint" text={`${SITE_URL}/api/v1/dr/${encodeURIComponent(r.tag)}/files`} />
+              </div>
+            </details>
           </>
         )}
-        {(fetchAll || browse) && (
-          <div className="mt-5">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary">
-              {imaging ? 'Images' : 'Spectra'}
-            </h3>
-            {fetchAll && <CopyBlock label="download commands" text={fetchAll} />}
-            {browse && (
-              <Link href={browse.href} className="mt-3 inline-flex items-center gap-1 text-sm text-primary hover:underline">
-                {fetchAll ? 'Or browse on the web' : browse.label} <ArrowRight className="h-4 w-4" />
-              </Link>
-            )}
-          </div>
-        )}
-        <details className="mt-4 text-sm">
-          <summary className="cursor-pointer text-text-secondary">API</summary>
-          <div className="mt-2">
-            <CopyBlock label="endpoint" text={`${SITE_URL}/api/v1/dr/${encodeURIComponent(r.tag)}/files`} />
-          </div>
-        </details>
       </Section>
 
       <Cite text={cite.text} bibtex={cite.bibtex} />

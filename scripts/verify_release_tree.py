@@ -3,8 +3,8 @@
 Check a downloaded data release, using nothing of CAMPFIRE.
 
 Point it at an unpacked release bundle (``campfire-<tag>/``), before or after
-``sh download.sh`` fetched its products. It checks, with the standard library
-and astropy alone:
+its products were downloaded beside it, each at its ``path`` in
+``tables/files.ecsv``. It checks, with the standard library and astropy alone:
 
 * every file of the bundle against ``SHA256SUMS``;
 * every table in both formats (``tables/*.ecsv`` and ``*.fits``): readable,

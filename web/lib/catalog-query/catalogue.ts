@@ -24,7 +24,7 @@ export type TreeRoot = 'objects' | 'spectra' | 'targets';
  *  the option lists the page already carries. */
 export type LeafChoices =
   | 'line' | 'band' | 'grating' | 'filter' | 'program' | 'observation' | 'field' | 'quality'
-  | 'component' | 'deploy_status' | 'list' | 'dq_flags' | 'spectral_features' | 'line_flags';
+  | 'component' | 'deploy_status' | 'list' | 'dq_flags' | 'line_flags';
 
 export interface LeafDef {
   type: LeafType;
@@ -44,7 +44,7 @@ const bits = (label: string, choices: LeafChoices): LeafDef => ({ type: 'bits', 
 
 export const CATALOGUE: Record<TreeTable, TableDef> = {
   objects: {
-    id: int('Row id'), object_id: text('Object ID'), field: text('Field', 'field'),
+    object_id: int('Row id'), object_name: text('Object ID'), field: text('Field', 'field'),
     ra: num('RA', 'deg'), dec: num('Dec', 'deg'),
     max_snr: num('Max S/N'), max_exposure_time: num('Max exposure time', 's'),
     photo_z: num('Photo-z'), photo_z_err_lo: num('Photo-z error (low)'), photo_z_err_hi: num('Photo-z error (high)'),
@@ -58,16 +58,14 @@ export const CATALOGUE: Record<TreeTable, TableDef> = {
     created_at: ts('Created'), updated_at: ts('Updated'),
   },
   targets: {
-    id: int('Row id'), target_id: text('Target ID'), field: text('Field', 'field'),
+    target_id: int('Row id'), target_name: text('Target ID'), field: text('Field', 'field'),
     ra: num('RA', 'deg'), dec: num('Dec', 'deg'),
     program_slug: text('Program', 'program'), observation: text('Observation', 'observation'),
     max_snr: num('Max S/N'), max_exposure_time: num('Max exposure time', 's'),
-    redshift_auto: num('Auto redshift'),
-    dq_flags: bits('Quality flags', 'dq_flags'), spectral_features: bits('Spectral features', 'spectral_features'),
     has_published_spectrum: bool('Has a published spectrum'), is_public: bool('Public'), object_id: int('Object row id'),
   },
   spectra: {
-    id: int('Row id'), spectrum_id: text('Spectrum ID'), target_id: text('Target ID'),
+    spectrum_id: int('Row id'), spectrum_name: text('Spectrum ID'), target_name: text('Target ID'),
     grating: text('Grating', 'grating'), filter: text('Filter', 'filter'),
     signal_to_noise: num('S/N'), exposure_time: num('Exposure time', 's'),
     redshift_auto: num('Auto redshift'), chi2_min: num('Redshift fit χ² (min)'), confidence: num('Redshift fit confidence'),
@@ -92,10 +90,10 @@ export const CATALOGUE: Record<TreeTable, TableDef> = {
     label: text('Label'), members: { type: 'text[]', label: 'Doublet members' },
   },
   line_fits: {
-    spectrum_id: int('Spectrum row id'), target_id: text('Target ID'), grating: text('Grating', 'grating'),
+    spectrum_id: int('Spectrum row id'), grating: text('Grating', 'grating'),
     program_slug: text('Program', 'program'), observation: text('Observation', 'observation'),
     z_used: num('Redshift used'), z_source: text('Redshift source'), z_quality: int('Redshift quality', 'quality'),
-    object_id: text('Object ID'), object_version: int('Object version'),
+    fit_object_name: text('Object ID'), object_version: int('Object version'),
     z_fit: num('Fitted redshift'), z_fit_err: num('Fitted redshift error'),
     dv: num('Velocity offset', 'km/s'), dv_err: num('Velocity offset error', 'km/s'),
     sigma_v: num('Velocity dispersion', 'km/s'), sigma_v_err: num('Velocity dispersion error', 'km/s'),
@@ -112,7 +110,7 @@ export const CATALOGUE: Record<TreeTable, TableDef> = {
     snr: num('S/N'), mag: num('Magnitude', 'AB'),
   },
   catalog_matches: {
-    id: int('Row id'), object_id: int('Object row id'), field: text('Field', 'field'),
+    match_id: int('Row id'), object_id: int('Object row id'), field: text('Field', 'field'),
     ra: num('RA', 'deg'), dec: num('Dec', 'deg'),
     catalog_name: text('Catalog'), catalog_id: text('Catalog ID'), match_distance_arcsec: num('Match distance', 'arcsec'),
     photo_z: num('Photo-z'), photo_z_err_lo: num('Photo-z error (low)'), photo_z_err_hi: num('Photo-z error (high)'),

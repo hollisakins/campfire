@@ -81,8 +81,8 @@ export const MetadataFilterBar: React.FC<MetadataFilterBarProps> = ({
   const programOptions: FilterOption[] = useMemo(
     () =>
       programs.map(p => ({
-        value: p.slug,
-        label: p.program_name || p.slug,
+        value: p.program_slug,
+        label: p.program_name || p.program_slug,
       })),
     [programs]
   );

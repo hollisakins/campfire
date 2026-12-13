@@ -81,14 +81,21 @@ def hash_file(path: Path) -> FileIdentity:
 # the stores on this machine
 # ---------------------------------------------------------------------------
 
-def _rows(db: Path, sql: str, params: tuple) -> list[dict]:
+def _rows(db: Path, sql: str, params: tuple, *, name_of: tuple = ()) -> list[dict]:
     """Read-only rows from a store, whatever its schema version (an older
-    store still answers what it has; a missing table answers nothing)."""
+    store still answers what it has; a missing table answers nothing).
+    ``name_of`` is ``(table, ...)`` whose spectrum name column the SQL names
+    ``{table}_name``: ``spectrum_name``, or ``spectrum_id`` in a store
+    written before the rename (it held the name there)."""
     try:
         conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
         conn.row_factory = sqlite3.Row
         try:
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+            cols = {}
+            for table in name_of:
+                have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                cols[f'{table}_name'] = 'spectrum_name' if 'spectrum_name' in have else 'spectrum_id'
+            return [dict(r) for r in conn.execute(sql.format(**cols), params).fetchall()]
         finally:
             conn.close()
     except sqlite3.Error:
@@ -106,14 +113,16 @@ def local_matches(data_dir: Path, sha256: str, science_hash: Optional[str]) -> l
         # content_hash is the server's current bytes; local_file_hash is what
         # was downloaded, kept after a sync learned of newer bytes, so a file
         # matching only that is a superseded download, not a live match
-        for r in _rows(live, "SELECT storage_key, spectrum_id, observation, field, product_type, local_path, "
+        for r in _rows(live, "SELECT storage_key, {storage_objects_name} AS spectrum_name, observation, field, "
+                             "product_type, local_path, "
                              "CASE WHEN content_hash = ? THEN 'file' ELSE 'stale-download' END AS match "
                              "FROM storage_objects WHERE content_hash = ? OR local_file_hash = ?",
-                       (sha256, sha256, sha256)):
+                       (sha256, sha256, sha256), name_of=('storage_objects',)):
             hits.append({'source': 'live', **r})
         if science_hash:
-            for r in _rows(live, "SELECT spectrum_id, observation, program_slug FROM spectra WHERE science_hash = ?",
-                           (science_hash,)):
+            for r in _rows(live, "SELECT {spectra_name} AS spectrum_name, observation, program_slug "
+                                 "FROM spectra WHERE science_hash = ?",
+                           (science_hash,), name_of=('spectra',)):
                 hits.append({'source': 'live', 'match': 'science', **r})
     dr_root = Path(data_dir) / DR_DIRNAME
     if dr_root.is_dir():
@@ -121,10 +130,12 @@ def local_matches(data_dir: Path, sha256: str, science_hash: Optional[str]) -> l
             db = tag_dir / 'meta' / 'campfire.db'
             if not db.exists():
                 continue
-            for r in _rows(db, "SELECT storage_key, spectrum_id, product_type, byte_state, archive_key, "
+            for r in _rows(db, "SELECT storage_key, {release_manifest_name} AS spectrum_name, product_type, "
+                               "byte_state, archive_key, "
                                "CASE WHEN stamped_hash = ? THEN 'stamped' WHEN content_hash = ? THEN 'file' ELSE 'science' END AS match "
                                "FROM release_manifest WHERE stamped_hash = ? OR content_hash = ? OR (? IS NOT NULL AND science_hash = ?)",
-                           (sha256, sha256, sha256, sha256, science_hash, science_hash)):
+                           (sha256, sha256, sha256, sha256, science_hash, science_hash),
+                           name_of=('release_manifest',)):
                 hits.append({'source': 'dr', 'tag': tag_dir.name, **r})
     return hits
 
@@ -199,11 +210,11 @@ def subject(identity: FileIdentity) -> Optional[str]:
     cands = []
     if identity.server:
         for r in identity.server.get('releases') or []:
-            cands.append(r.get('spectrum_id') or r.get('storage_key'))
+            cands.append(r.get('spectrum_name') or r.get('storage_key'))
         for r in identity.server.get('live') or []:
-            cands.append(r.get('spectrum_id') or r.get('storage_key'))
+            cands.append(r.get('spectrum_name') or r.get('storage_key'))
     for h in identity.local:
-        cands.append(h.get('spectrum_id') or h.get('storage_key'))
+        cands.append(h.get('spectrum_name') or h.get('storage_key'))
     return next((c for c in cands if c), None)
 
 

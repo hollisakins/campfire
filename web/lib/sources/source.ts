@@ -29,6 +29,12 @@ export interface SourceCapabilities {
   navigation: boolean;
   /** "Copy as SQL" and the filters the source cannot evaluate (lists, comments). */
   liveFilters: boolean;
+  /**
+   * The external photometric catalogs: band filters and columns, Photo-z,
+   * the SED and P(z) panels. Only the live catalog has them: a release
+   * carries none.
+   */
+  photometry: boolean;
 }
 
 export interface CatalogSource {
@@ -44,8 +50,21 @@ export interface CatalogSource {
   capabilities: SourceCapabilities;
 }
 
-const LIVE_CAPABILITIES: SourceCapabilities = { edit: true, bulkDownload: true, navigation: true, liveFilters: true };
-const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: true, liveFilters: false };
+const LIVE_CAPABILITIES: SourceCapabilities = { edit: true, bulkDownload: true, navigation: true, liveFilters: true, photometry: true };
+const FROZEN_CAPABILITIES: SourceCapabilities = { edit: false, bulkDownload: false, navigation: true, liveFilters: false, photometry: false };
+
+/** The filter keys a source without photometry leaves out: the Photometry table ('band'), Photo-z, Has photometry. */
+export const PHOTOMETRY_FILTER_KEYS = ['band', 'photo_z', 'has_photometry'] as const;
+
+/** The filter keys the cards leave out on a source with these capabilities. */
+export function hiddenFilterKeys(capabilities: Pick<SourceCapabilities, 'photometry'>): string[] {
+  return capabilities.photometry ? [] : [...PHOTOMETRY_FILTER_KEYS];
+}
+
+/** The list columns a source without photometry leaves out (Photo-z). */
+export function hiddenListColumns(capabilities: Pick<SourceCapabilities, 'photometry'>): string[] {
+  return capabilities.photometry ? [] : ['photo_z'];
+}
 
 export const LIVE_SOURCE: CatalogSource = {
   kind: 'live', tag: null, key: 'live', base: '/nirspec', api: null, capabilities: LIVE_CAPABILITIES,

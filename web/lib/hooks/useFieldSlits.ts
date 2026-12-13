@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getFieldShutters, getFieldSlits } from '@/lib/actions/map';
-import type { SlitRegion, Shutter, SkyBbox } from '@/lib/actions/map';
+import { getFieldShutters } from '@/lib/actions/map';
+import type { Shutter, SkyBbox } from '@/lib/actions/map';
 
 /** "Everything": what an engine reports when its view can't be boxed (RA
  *  wrap, viewer not ready). Lets the query run unscoped without treating
@@ -48,7 +48,7 @@ function useStickyBbox(view: SkyBbox | null): SkyBbox | null {
 }
 
 /**
- * Shutters (or legacy slit regions) for the map's slit overlay.
+ * Shutters for the map's slit overlay.
  *
  * Perf T1-6 (#502): fetched only while the overlay is enabled (it is off by
  * default, yet every map load used to download the whole field — 20 MB for
@@ -62,21 +62,14 @@ export function useFieldSlits(
 ) {
   const { enabled = true, bbox = null } = opts;
   const fetchBbox = useStickyBbox(bbox);
-  return useQuery<(SlitRegion | Shutter)[]>({
+  return useQuery<Shutter[]>({
     queryKey: ['fieldSlits', field, fetchBbox],
     queryFn: async () => {
       // Unscoped when the engine could only report "everything".
       const box = fetchBbox && fetchBbox.raMax - fetchBbox.raMin >= 360 ? null : fetchBbox;
-      // Try shutters table first, fall back to legacy slit_regions — with the
-      // same box, so an empty viewport on a shutter-bearing field costs one
-      // small indexed query rather than the whole field's legacy slits.
       const shuttersResult = await getFieldShutters(field!, box);
       if (shuttersResult.error) throw new Error(shuttersResult.error);
-      if (shuttersResult.shutters.length > 0) return shuttersResult.shutters;
-
-      const slitsResult = await getFieldSlits(field!, box);
-      if (slitsResult.error) throw new Error(slitsResult.error);
-      return slitsResult.slits;
+      return shuttersResult.shutters;
     },
     enabled: !!field && enabled && fetchBbox !== null,
     staleTime: 10 * 60 * 1000, // 10 minutes — shutter data rarely changes

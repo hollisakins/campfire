@@ -5,7 +5,7 @@ import { getInspectionQueueIds, type FilterOptions } from '@/lib/actions/spectra
 import type { SortColumn, SortDirection } from '@/lib/actions/spectra-types';
 
 interface UseInspectionQueueOptions {
-  /** IAU object_id of the entry point (start parameter from /inspect URL). */
+  /** IAU object name of the entry point (start parameter from /inspect URL). */
   initialObjectId: string;
   filters: Partial<FilterOptions>;
   sortColumn?: SortColumn;

@@ -15,23 +15,23 @@ from tests.fakes import FakePostgrest
 
 def test_count_published_spectra_counts_only_matching_pairs():
     existing = [
-        {"target_id": "t1", "grating": "prism", "deploy_status": "published"},
-        {"target_id": "t1", "grating": "g140m", "deploy_status": "published"},
-        {"target_id": "t2", "grating": "prism", "deploy_status": "draft"},  # not published
+        {"target_name": "t1", "grating": "prism", "deploy_status": "published"},
+        {"target_name": "t1", "grating": "g140m", "deploy_status": "published"},
+        {"target_name": "t2", "grating": "prism", "deploy_status": "draft"},  # not published
     ]
     client = FakePostgrest(tables={'spectra': existing})
     # Deploying t1/prism (live) + t2/prism (draft) + t3/prism (new) -> only t1/prism counts.
     spectra = [
-        {"target_id": "t1", "grating": "prism"},
-        {"target_id": "t2", "grating": "prism"},
-        {"target_id": "t3", "grating": "prism"},
+        {"target_name": "t1", "grating": "prism"},
+        {"target_name": "t2", "grating": "prism"},
+        {"target_name": "t3", "grating": "prism"},
     ]
     assert _count_published_spectra(client, spectra) == 1
 
 
 def test_count_published_spectra_zero_for_all_new():
     client = FakePostgrest()  # nothing exists yet
-    spectra = [{"target_id": "t9", "grating": "prism"}]
+    spectra = [{"target_name": "t9", "grating": "prism"}]
     assert _count_published_spectra(client, spectra) == 0
 
 

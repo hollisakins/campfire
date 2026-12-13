@@ -110,7 +110,7 @@ export async function getNircamImages(field?: string): Promise<NircamImagesResul
           .order('instrument', { ascending: true })
           .order('filter', { ascending: true })
           .order('tile', { ascending: true })
-          .order('id', { ascending: true });
+          .order('mosaic_id', { ascending: true });
       },
     ) as { data: NircamImage[]; error: Error | null };
 
@@ -255,11 +255,11 @@ export async function getNircamExpmaps(field?: string): Promise<NircamExpmapsRes
     // <field>_layout.json. One value per instrument of a field — expmap builds a
     // single shared WCS across all of an instrument's filters. A failure here is
     // non-fatal: the rows still render, just without a Scale.
-    let scaleQuery = supabase.from('fields').select('name, expmap_pixel_scale_arcsec, instrument_coverage');
-    if (field) scaleQuery = scaleQuery.eq('name', field);
+    let scaleQuery = supabase.from('fields').select('field, expmap_pixel_scale_arcsec, instrument_coverage');
+    if (field) scaleQuery = scaleQuery.eq('field', field);
     const { data: fieldRows } = await scaleQuery;
     const scalesByField = new Map(
-      (fieldRows || []).map((f) => [f.name as string, expmapScales(f)])
+      (fieldRows || []).map((f) => [f.field as string, expmapScales(f)])
     );
 
     const expmaps: NircamExpmap[] = data

@@ -17,7 +17,7 @@ interface MemberSpectraTableProps {
 export const MemberSpectraTable: React.FC<MemberSpectraTableProps> = ({ object }) => {
   const rows = object.member_targets.flatMap(m =>
     m.spectra.map(s => ({
-      key: `${m.target_id}::${s.grating}`,
+      key: `${m.target_name}::${s.grating}`,
       grating: s.grating,
       observation: m.observation,
       programSlug: m.program_slug,

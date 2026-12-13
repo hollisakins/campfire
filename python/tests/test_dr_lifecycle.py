@@ -137,8 +137,9 @@ class _Release(_Steps):
         super().__init__(monkeypatch, release=release)
         self.busy = busy
         monkeypatch.setattr(main_cli, '_check_conditional_put', lambda s3, say: None)
-        # the written page has its own tests (test_dr_draft.py)
+        # the written page has its own tests (test_dr_draft.py, test_dr_page_text.py)
         monkeypatch.setattr(main_cli, '_release_page_step', lambda *a, **k: None)
+        monkeypatch.setattr(main_cli, '_page_written_or_exit', lambda *a, **k: None)
         monkeypatch.setattr(main_cli, '_release_bundle_step', lambda *a, **k: None)
         monkeypatch.setattr('time.sleep', lambda s: None)
 
@@ -225,7 +226,7 @@ def test_a_release_without_the_zenodo_token_stops_before_it_freezes(monkeypatch)
 def test_publish_needs_the_bucket(monkeypatch):
     """`dr publish` builds and checks the bundle: without the data bucket it does nothing."""
     monkeypatch.setattr(main_cli, '_dr_client', lambda local, what: ({}, object()))
-    monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: {'tag': tag, 'state': 'ready'})
+    monkeypatch.setattr(D, 'fetch_release', lambda sb, tag, **kw: {'tag': tag, 'state': 'ready', 'page_md': 'A page.'})
     monkeypatch.setattr(main_cli, '_dr_publish_sequence', lambda *a, **k: pytest.fail('ran the sequence'))
     monkeypatch.setattr(main_cli, '_dr_osn_s3', lambda config, **kw: (None, 'no creds'))
     res = CliRunner().invoke(main_cli.cli, ['dr', 'publish', 'nirspec-v1.0', '--yes', '--no-doi'])
@@ -459,7 +460,8 @@ def test_release_takes_exactly_one_scope_and_real_notes(monkeypatch):
     steps = _Release(monkeypatch)
     assert _release('--tag', 'v1.0', '--notes', 'x').exit_code == 2
     assert _release('--nirspec', '--field', 'cosmos', '--tag', 'v1.0', '--notes', 'x').exit_code == 2
-    assert _release('--field', 'cosmos', '--photometry', 'cosmos/C', '--tag', 'v1', '--notes', 'x').exit_code == 2
+    # a release carries no photometry: the option does not exist
+    assert _release('--nirspec', '--photometry', 'cosmos/C', '--tag', 'v1', '--notes', 'x').exit_code == 2
     assert _release('--nirspec', '--tag', 'v1.0', '--notes', '  ').exit_code == 2
     assert _release('--nirspec', '--tag', 'bad tag', '--notes', 'x').exit_code == 2
     assert steps.order == []

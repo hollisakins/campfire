@@ -10,7 +10,7 @@ export interface ObjectNavigationData {
 }
 
 /**
- * Fetches object data by IAU object_id. Queue ordering is handled by useInspectionQueue.
+ * Fetches object data by IAU object name. Queue ordering is handled by useInspectionQueue.
  */
 export function useObjectNavigation() {
   const router = useRouter();

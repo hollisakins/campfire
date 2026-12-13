@@ -14,11 +14,11 @@ describe('releaseStateBadge', () => {
 });
 
 describe('parseReleaseComponents', () => {
-  it('names each component kind', () => {
+  it('names each component kind (a release has no photometry component)', () => {
     expect(parseReleaseComponents(['nirspec', 'nircam/cosmos', 'photometry/cosmos/COSMOS v1.2'])).toEqual([
       { kind: 'nirspec', label: 'NIRSpec', raw: 'nirspec' },
       { kind: 'imaging', label: 'NIRCam · cosmos', raw: 'nircam/cosmos', instrument: 'nircam' },
-      { kind: 'photometry', label: 'Photometry · cosmos · COSMOS v1.2', raw: 'photometry/cosmos/COSMOS v1.2' },
+      { kind: 'other', label: 'photometry/cosmos/COSMOS v1.2', raw: 'photometry/cosmos/COSMOS v1.2' },
     ]);
   });
   it('names every imaging component by instrument', () => {
@@ -138,7 +138,6 @@ describe('releaseSummary', () => {
     // cosmos has no recorded area: the total is unknown, never the partial sum
     expect(nircam?.area_arcmin2).toBeNull();
     expect(nircam?.fields.find((f) => f.field === 'a2744')?.area_arcmin2).toBe(148.4);
-    expect(s.photometry).toBeNull();
   });
   it('shows what the row carries: the public numbers, top-level and under `public` alike', () => {
     // the row a signed-out visitor reads after the freeze: every number is
@@ -192,9 +191,9 @@ describe('releaseSummary', () => {
     expect(s.nirspec).toBeNull();
     expect(s.imaging).toEqual([{ instrument: 'nircam', label: 'NIRCam', fields: [{ field: 'a2744', mosaics: null, bytes: null, area_arcmin2: null }], mosaics: null, bytes: null, area_arcmin2: null }]);
   });
-  it('lists photometry catalogs', () => {
+  it('has no photometry part: a release carries none', () => {
     const s = releaseSummary(['nirspec', 'photometry/cosmos/COSMOS v1.2'], { photometry: 7 });
-    expect(s.photometry).toEqual({ catalogs: [{ field: 'cosmos', catalog: 'COSMOS v1.2' }], rows: 7 });
+    expect(Object.keys(s).sort()).toEqual(['imaging', 'nirspec']);
   });
 });
 

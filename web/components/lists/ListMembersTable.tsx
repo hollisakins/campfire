@@ -73,10 +73,10 @@ export function ListMembersTable({ members, totalMembers, page, pageSize, onPage
                     <td className="px-4 py-3">
                       {hasObject ? (
                         <Link
-                          href={`/nirspec/objects/${encodeURIComponent(obj.object_id)}`}
+                          href={`/nirspec/objects/${encodeURIComponent(obj.object_name)}`}
                           className="text-primary hover:underline font-mono text-xs"
                         >
-                          {obj.object_id}
+                          {obj.object_name}
                         </Link>
                       ) : (
                         <span className="text-xs text-text-secondary dark:text-text-tertiary italic">

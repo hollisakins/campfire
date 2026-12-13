@@ -48,7 +48,7 @@ import {
   type ViewerConfig,
   type ViewerFrameInfo,
 } from '@fitsgl/core';
-import type { FitsglDataset, MapObjectMarker, SlitRegion, Shutter, SkyBbox } from '@/lib/actions/map';
+import type { FitsglDataset, MapObjectMarker, Shutter, SkyBbox } from '@/lib/actions/map';
 import { WHOLE_FIELD_BBOX } from '@/lib/hooks/useFieldSlits';
 import { MARKER_QUALITY_COLORS, QUALITY_LABELS } from '@/lib/types';
 import { makeFitsglWorker } from '@/lib/fits/fitsglWorker';
@@ -98,11 +98,11 @@ interface FitsGLMapSurfaceProps {
   onToggleMarkers: (visible: boolean) => void;
   markerCount: number;
   /** NIRSpec MSA shutters for the field (rendered as FitsGL sky-polygon regions). */
-  shutters: (SlitRegion | Shutter)[];
+  shutters: Shutter[];
   showShutters: boolean;
   onToggleShutters: (visible: boolean) => void;
   /** Restricts the drawn shutters to those whose target belongs to a filtered object. */
-  shutterFilter?: (shutter: SlitRegion | Shutter) => boolean;
+  shutterFilter?: (shutter: Shutter) => boolean;
   /** Sky box of the current view after each (debounced) pan/zoom — scopes
    *  the shutter query to what is on screen (perf T1-6 / #502). */
   onViewBounds?: (bbox: SkyBbox | null) => void;
@@ -137,7 +137,7 @@ function updateMapUrl(params: Record<string, string | undefined>) {
 
 /**
  * Map NIRSpec shutters to FitsGL sky-polygon regions (epic #337, Phase 4b). Each
- * shutter is a `center_ra`/`center_dec` + `position_angle` (deg East of North) +
+ * shutter is a `ra`/`dec` + `position_angle` (deg East of North) +
  * angular extents; we project its four corners to ICRS `vertices` and let FitsGL
  * place them through the mosaic WCS (a footprint that scales with zoom / rotates with
  * the display). Colour matches the Leaflet `CanvasSlitLayer`: per-observation stroke
@@ -149,35 +149,33 @@ function updateMapUrl(params: Record<string, string | undefined>) {
  * a sky polygon projects each vertex independently and is unaffected).
  */
 function shuttersToRegions(
-  shutters: readonly (SlitRegion | Shutter)[],
-  filter?: (s: SlitRegion | Shutter) => boolean,
+  shutters: readonly Shutter[],
+  filter?: (s: Shutter) => boolean,
 ): RegionInput[] {
   const visible = filter ? shutters.filter(filter) : shutters;
   // Stable per-observation colours from the FULL set (so a filter never reshuffles them).
   const observations = [...new Set(shutters.map((s) => s.observation))].sort();
   return visible.map((s, i): RegionInput => {
-    const isShutter = 'shutter_state' in s;
-    const stuck = isShutter && (s as Shutter).shutter_state === 'stuck_closed';
+    const stuck = s.shutter_state === 'stuck_closed';
     const color = stuck ? SHUTTER_STUCK_COLOR : getObservationColor(s.observation, observations);
-    const sh = s as Shutter;
     return {
       id: `shutter-${i}`,
       shape: 'polygon',
       vertices: shutterCorners(
-        s.center_ra,
-        s.center_dec,
+        s.ra,
+        s.dec,
         s.position_angle,
-        sh.aperture_width_arcsec ?? SHUTTER_WIDTH_ARCSEC,
-        sh.aperture_height_arcsec ?? SHUTTER_HEIGHT_ARCSEC,
+        s.aperture_width_arcsec ?? SHUTTER_WIDTH_ARCSEC,
+        s.aperture_height_arcsec ?? SHUTTER_HEIGHT_ARCSEC,
       ),
       stroke: color,
       fill: `${color}22`, // ~13% — the faint footprint tint (CanvasSlitLayer uses 0.08 alpha)
       strokeWidth: stuck ? 1.5 : 1,
       dash: stuck ? ([3, 2] as const) : undefined,
       data: {
-        targetId: s.object_id,
+        targetId: s.target_name,
         observation: s.observation,
-        state: isShutter ? sh.shutter_state : 'slit',
+        state: s.shutter_state,
       },
     };
   });
@@ -355,17 +353,17 @@ export function FitsGLMapSurface({
   const markerInputs = useMemo<MarkerInput[]>(() => {
     const entries = markers.map((m) => {
       const matches = !markerFilter || markerFilter(m);
-      const highlighted = m.object_id === highlightObjectId;
+      const highlighted = m.object_name === highlightObjectId;
       const base = MARKER_QUALITY_COLORS[m.redshift_quality] ?? MARKER_QUALITY_COLORS[0];
       const input: MarkerInput = {
-        id: m.object_id,
+        id: m.object_name,
         ra: m.ra,
         dec: m.dec,
         shape: 'circle',
         size: highlighted ? 16 : matches ? 10 : 6,
         edgeWidth: highlighted ? 2.5 : 1.5,
         color: highlighted ? '#ffffff' : matches ? base : hexToRgba(base, 0.25),
-        data: { objectId: m.object_id },
+        data: { objectId: m.object_name },
       };
       const zOrder = highlighted ? 100 : (matches ? 10 : 0) + m.redshift_quality;
       return { input, zOrder };
@@ -421,7 +419,7 @@ export function FitsGLMapSurface({
 
   const markerById = useMemo(() => {
     const map = new Map<string, MapObjectMarker>();
-    for (const m of markers) map.set(m.object_id, m);
+    for (const m of markers) map.set(m.object_name, m);
     return map;
   }, [markers]);
 
@@ -899,11 +897,11 @@ export function FitsGLMapSurface({
             </button>
             <div className="mb-1 font-mono font-bold">
               <Link
-                href={`/nirspec/objects/${encodeURIComponent(popup.marker.object_id)}`}
+                href={`/nirspec/objects/${encodeURIComponent(popup.marker.object_name)}`}
                 className="text-primary-text underline hover:text-primary"
                 onClick={() => sessionStorage.setItem('campfire-map-return-url', window.location.href)}
               >
-                {popup.marker.object_id}
+                {popup.marker.object_name}
               </Link>
             </div>
             <div className="space-y-0.5 text-xs">

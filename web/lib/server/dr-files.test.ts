@@ -67,9 +67,7 @@ import {
   resolveReleaseMembersAs,
 } from './dr-files';
 
-// every member, whatever its program: the resolver with no scope to apply
-const resolveReleaseMembers = (sb: never, tag: string, keys: string[]) =>
-  resolveReleaseMembersAs(sb, tag, keys, { accessible: [], isAdmin: true });
+const resolveReleaseMembers = (sb: never, tag: string, keys: string[]) => resolveReleaseMembersAs(sb, tag, keys);
 
 const viewer = { from: (table: string) => { if (table !== 'dr_manifest') throw new Error(table); return fakeTable(manifest); } } as never;
 
@@ -122,24 +120,26 @@ describe('resolveReleaseMembers', () => {
   });
 });
 
-describe('resolveReleaseMembersAs (service role)', () => {
-  const rows = () => [
-    member(CANON_FITS, { byte_state: 'copied', archive_key: ARCH_FITS, program_slug: 'priv' }),
-    member(CANON_JSON, { byte_state: 'copied', archive_key: ARCH_JSON, product_type: 'nircam_layout', component: 'nircam/f', program_slug: null }),
-  ];
-  it('keeps field-level rows for everyone and program rows only within the scope', async () => {
-    manifest = rows();
-    const out = await resolveReleaseMembersAs(viewer, 'DR-t', [CANON_FITS, CANON_JSON], { accessible: ['pub'], isAdmin: false });
-    expect(out.get(CANON_FITS)).toBeNull();
+describe('resolveReleaseMembersAs (the caller\'s client)', () => {
+  // the client's policy (select_dr_manifest) decides which program rows exist
+  // for the caller; the resolver adds no program filter of its own
+  it('returns what the caller\'s client reads, and restates no program rule', async () => {
+    manifest = [
+      member(CANON_FITS, { byte_state: 'copied', archive_key: ARCH_FITS, program_slug: 'priv' }),
+      member(CANON_JSON, { byte_state: 'copied', archive_key: ARCH_JSON, product_type: 'nircam_layout', component: 'nircam/f', program_slug: null }),
+    ];
+    const filters: string[] = [];
+    const traced = { from: (table: string) => {
+      const t = fakeTable(manifest) as Record<string, (...a: unknown[]) => unknown>;
+      for (const k of ['or', 'is']) { const f = t[k]; t[k] = (...a: unknown[]) => { filters.push(k); return f(...a); }; }
+      expect(table).toBe('dr_manifest');
+      return t;
+    } } as never;
+    const out = await resolveReleaseMembersAs(traced, 'DR-t', [CANON_FITS, CANON_JSON]);
+    expect(out.get(CANON_FITS)?.archiveKey).toBe(ARCH_FITS);
     expect(out.get(CANON_JSON)?.archiveKey).toBe(ARCH_JSON);
-  });
-  it('opens program rows to a holder of the program, and everything to admins', async () => {
-    manifest = rows();
-    const held = await resolveReleaseMembersAs(viewer, 'DR-t', [CANON_FITS], { accessible: ['priv'], isAdmin: false });
-    expect(held.get(CANON_FITS)?.archiveKey).toBe(ARCH_FITS);
-    manifest = rows();
-    const admin = await resolveReleaseMembersAs(viewer, 'DR-t', [CANON_FITS], { accessible: [], isAdmin: true });
-    expect(admin.get(CANON_FITS)?.archiveKey).toBe(ARCH_FITS);
+    expect(filters).toEqual([]);
+    expect(serviceQueries).toBe(0);
   });
 });
 

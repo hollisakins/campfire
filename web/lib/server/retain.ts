@@ -77,7 +77,7 @@ export interface LiveRow {
   observation: string | null;
   field?: string | null;
   filter?: string | null;
-  spectrum_id: string | null;
+  spectrum_name: string | null;
   program_slug: string | null;
   deployment_id: number | null;
   cfpipe_version: string | null;
@@ -131,7 +131,7 @@ export async function planRetain(
       supabase
         .from('storage_objects')
         .select(
-          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, field, filter, spectrum_id, program_slug, deployment_id, cfpipe_version, updated_at',
+          'id, storage_key, content_hash, size_bytes, stored_size_bytes, content_type, product_type, instrument, observation, field, filter, spectrum_name, program_slug, deployment_id, cfpipe_version, updated_at',
         )
         .in('storage_key', chunk)
         .eq('status', 'active')
@@ -252,7 +252,7 @@ export async function executeRetain(
     observation: row.observation,
     field: row.field ?? null,
     filter: row.filter ?? null,
-    spectrum_id: row.spectrum_id,
+    spectrum_name: row.spectrum_name,
     program_slug: row.program_slug,
     deployment_id: row.deployment_id,
     cfpipe_version: row.cfpipe_version,

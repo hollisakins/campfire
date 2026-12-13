@@ -626,7 +626,7 @@ def test_the_clouds_mosaics_are_listed_by_key_without_the_revoked_ones():
     from .fakes import FakePostgrest
 
     def m(i, key, **kw):
-        return {'id': i, 'instrument': 'nircam', 'field': 'demo', 'file_path': key, 'deploy_status': 'published', **kw}
+        return {'mosaic_id': i, 'instrument': 'nircam', 'field': 'demo', 'file_path': key, 'deploy_status': 'published', **kw}
 
     client = FakePostgrest({'mosaics': [
         m(1, 'k/t1_sci'), m(2, 'k/t2_sci', deploy_status='draft'), m(3, 'k/t3_sci', deploy_status='revoked'),

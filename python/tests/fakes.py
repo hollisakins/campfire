@@ -6,7 +6,7 @@ application code drives::
 
     client.table(name).select(cols).eq(col, v).in_(col, vs).order(col).range(lo, hi).execute()
     client.table(name).insert(rows).execute()
-    client.table(name).upsert(rows, on_conflict='slug').execute()
+    client.table(name).upsert(rows, on_conflict='program_slug').execute()
     client.table(name).update(patch).eq(col, v).execute()
     client.table(name).delete().in_('id', ids).execute()
     client.table(name).select('*').eq(...).maybe_single().execute()
@@ -22,9 +22,10 @@ Semantics
   is *not* applied (rows come back whole) — none of the per-file fakes did it
   and several tests compare whole rows.
 * **Writes are applied** (``apply_writes=True``): ``insert`` appends copies
-  (assigning an auto-increment ``id`` from ``next_id`` when the row has
+  (assigning an auto-increment integer key from ``next_id`` when the row has
   none), ``upsert`` merges on the ``on_conflict`` columns (falling back to
-  ``id``, else append), ``update`` patches the matching rows in place, and
+  the table's key, ``key_column``, else append), ``update`` patches the
+  matching rows in place, and
   ``delete`` removes them. Each returns the affected rows as PostgREST's
   ``return=representation`` would. Writes are also **recorded** exactly as
   handed in (``upserts``, ``inserts``, ``updates``, ``deletes``, ``rpcs``) —
@@ -387,12 +388,12 @@ class FakeQuery:
 
         if self._op == "insert":
             c.inserts.append(InsertRecord(self._table, self._payload))
-            rows = c._apply_insert(table, self._payload)
+            rows = c._apply_insert(self._table, table, self._payload)
             return FakeResponse(rows)
 
         if self._op == "upsert":
             c.upserts.append(UpsertRecord(self._table, self._on_conflict, self._payload))
-            rows = c._apply_upsert(table, self._payload, self._on_conflict)
+            rows = c._apply_upsert(self._table, table, self._payload, self._on_conflict)
             return FakeResponse(rows)
 
         if self._op == "update":
@@ -560,26 +561,28 @@ class FakePostgrest:
         return out
 
     # -- write application -------------------------------------------------
-    def _apply_insert(self, table: list[dict], payload) -> list[dict]:
+    def _apply_insert(self, name: str, table: list[dict], payload) -> list[dict]:
+        pk = key_column(name)
         out = []
         for row in _as_rows(payload):
             stored = dict(row)
-            if stored.get("id") is None:
-                stored["id"] = self._allocate_id(table)
+            if name not in TEXT_KEYED and stored.get(pk) is None:
+                stored[pk] = self._allocate_id(table, pk)
             if self.apply_writes:
                 table.append(stored)
             out.append(stored)
         return out
 
-    def _allocate_id(self, table: list[dict]) -> int:
+    def _allocate_id(self, table: list[dict], pk: str = "id") -> int:
         if self.next_id is None:
-            ids = [r["id"] for r in table if isinstance(r.get("id"), int)]
+            ids = [r[pk] for r in table if isinstance(r.get(pk), int)]
             self.next_id = (max(ids) + 1) if ids else 1
         value, self.next_id = self.next_id, self.next_id + 1
         return value
 
-    def _apply_upsert(self, table: list[dict], payload, on_conflict) -> list[dict]:
+    def _apply_upsert(self, name: str, table: list[dict], payload, on_conflict) -> list[dict]:
         keys = [k.strip() for k in on_conflict.split(",")] if on_conflict else None
+        pk = key_column(name)
         out = []
         for row in _as_rows(payload):
             if not self.apply_writes:
@@ -591,9 +594,9 @@ class FakePostgrest:
                     if all(r.get(k) == row[k] for k in keys):
                         match = r
                         break
-            elif "id" in row:
+            elif pk in row:
                 for r in table:
-                    if r.get("id") == row["id"]:
+                    if r.get(pk) == row[pk]:
                         match = r
                         break
             if match is not None:
@@ -604,6 +607,29 @@ class FakePostgrest:
                 table.append(stored)
                 out.append(stored)
         return out
+
+
+# The key column of each table whose key is not called ``id``
+# (supabase/schemas/tables.sql); every other table keys on ``id``.
+TABLE_KEYS = {
+    "objects": "object_id",
+    "targets": "target_id",
+    "spectra": "spectrum_id",
+    "catalog_matches": "match_id",
+    "shutters": "shutter_id",
+    "mosaics": "mosaic_id",
+    "programs": "program_slug",
+    "observations": "observation",
+    "fields": "field",
+}
+# Tables keyed on a text name: an insert never allocates their key.
+TEXT_KEYED = frozenset({"programs", "observations", "fields"})
+
+
+def key_column(table: str) -> str:
+    """The column the fake allocates (integer keys) and upserts on when no
+    ``on_conflict`` is given: ``TABLE_KEYS[table]``, else ``id``."""
+    return TABLE_KEYS.get(table, "id")
 
 
 def _as_rows(payload) -> list[dict]:
@@ -617,4 +643,5 @@ def _as_rows(payload) -> list[dict]:
 __all__ = [
     "FakePostgrest", "FakeQuery", "FakeResponse", "QueryCall", "Filter",
     "UpsertRecord", "InsertRecord", "UpdateRecord", "DeleteRecord", "RpcRecord",
+    "TABLE_KEYS", "key_column",
 ]

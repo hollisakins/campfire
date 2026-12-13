@@ -136,7 +136,7 @@ def test_a_deploy_without_a_layout_file_says_so_and_records_nothing(tmp_path, mo
     assert "set_field_coverage" not in client.rpc_names()
     assert "cfpipe testcam expmap --field cosmos" in capsys.readouterr().out
     (_name, _conflict, row), = client.upserts
-    assert row["name"] == "cosmos"
+    assert row["field"] == "cosmos"
 
 
 def test_a_nircam_deploy_writes_the_typed_columns_as_before(tmp_path, monkeypatch):

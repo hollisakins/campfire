@@ -4,9 +4,12 @@
 -- =============================================================================
 --   1. callable by anon, authenticated and service_role (not by the SQL
 --      reader, who has the tables); NULL for a tag that is not a published
---      release with a sealed schema;
+--      release with a sealed schema, and for anon while the release data
+--      needs an account (check_release_account_gate.sql);
 --   2. a tree selects what the same SQL selects: scalar predicates, lists,
---      bitmasks, a cone, exists over the data model's joins, nested;
+--      bitmasks, a cone, exists over the data model's joins, nested (and none
+--      to a photometry table: a release carries no photometry); the schema's
+--      own model_tables / model_columns are not queried as tables;
 --   3. sorting puts missing values last in both directions and breaks ties
 --      by the key; walking the pages with the cursor returns every row once,
 --      in the order of one query; total counts the filter;
@@ -54,7 +57,7 @@ BEGIN
     {"name": "objects", "key": ["object_id"], "columns": [
        {"name": "object_id", "type": "int64"}, {"name": "object_name", "type": "string"}, {"name": "ra", "type": "float64"},
        {"name": "dec", "type": "float64"}, {"name": "redshift", "type": "float64"}, {"name": "programs", "type": "list"},
-       {"name": "has_photometry", "type": "bool"}]},
+       {"name": "inspected_used_auto", "type": "bool"}]},
     {"name": "spectra", "key": ["spectrum_id"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "spectrum_name", "type": "string"}, {"name": "object_id", "type": "int64"},
        {"name": "grating", "type": "string"}, {"name": "signal_to_noise", "type": "float64"}, {"name": "dq_flags", "type": "int64"},
@@ -63,20 +66,20 @@ BEGIN
        {"name": "cfpipe_version", "type": "string"}, {"name": "jwst_version", "type": "string"}, {"name": "reduced_at", "type": "string"}]},
     {"name": "lines", "key": ["spectrum_id", "line"], "columns": [
        {"name": "spectrum_id", "type": "int64"}, {"name": "line", "type": "string"}, {"name": "snr", "type": "float64"},
-       {"name": "flags", "type": "int64"}]},
+       {"name": "flux", "type": "float64"}, {"name": "flux_err", "type": "float64"}, {"name": "flags", "type": "int64"}]},
     {"name": "files", "key": ["path"], "columns": [
        {"name": "path", "type": "string"}, {"name": "spectrum_name", "type": "string"}, {"name": "size_bytes", "type": "int64"}]},
     {"name": "pointings", "key": ["observation", "pointing_id"], "columns": [
        {"name": "observation", "type": "string"}, {"name": "pointing_id", "type": "int64"}, {"name": "ra", "type": "float64"},
-       {"name": "gratings", "type": "list"}, {"name": "footprint", "type": "list"}]}
+       {"name": "gratings", "type": "list"}, {"name": "footprint", "type": "list<float64>"}]}
   ]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'objects', '[
-    {"object_id": 1, "object_name": "A", "ra": 150.10, "dec": 2.20, "redshift": 7.5, "programs": ["glass", "ceers"], "has_photometry": true},
-    {"object_id": 2, "object_name": "B", "ra": 150.11, "dec": 2.21, "redshift": 3.0, "programs": ["ceers"], "has_photometry": false},
+    {"object_id": 1, "object_name": "A", "ra": 150.10, "dec": 2.20, "redshift": 7.5, "programs": ["glass", "ceers"], "inspected_used_auto": true},
+    {"object_id": 2, "object_name": "B", "ra": 150.11, "dec": 2.21, "redshift": 3.0, "programs": ["ceers"], "inspected_used_auto": false},
     {"object_id": 3, "object_name": "C", "ra": 34.40, "dec": -5.20, "redshift": null, "programs": ["uds"]},
-    {"object_id": 4, "object_name": "D", "ra": 34.41, "dec": -5.21, "redshift": 3.0, "programs": ["uds"], "has_photometry": true},
+    {"object_id": 4, "object_name": "D", "ra": 34.41, "dec": -5.21, "redshift": 3.0, "programs": ["uds"], "inspected_used_auto": true},
     {"object_id": 5, "object_name": "E", "ra": 359.999, "dec": 0.0, "redshift": null, "programs": null},
-    {"object_id": 6, "object_name": "F", "ra": 0.001, "dec": 0.0, "redshift": 9.1, "programs": ["glass"], "has_photometry": true}]');
+    {"object_id": 6, "object_name": "F", "ra": 0.001, "dec": 0.0, "redshift": 9.1, "programs": ["glass"], "inspected_used_auto": true}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'spectra', '[
     {"spectrum_id": 10, "program_slug": "glass", "observation": "glass_p1", "field": "cosmos", "target_name": "glass_1", "file_size": 100, "spectrum_name": "a_prism", "object_id": 1, "grating": "PRISM", "signal_to_noise": 12.5, "dq_flags": 0},
     {"spectrum_id": 11, "program_slug": "ceers", "observation": "ceers_p1", "field": "cosmos", "target_name": "ceers_1", "file_size": 100, "spectrum_name": "a_g395m", "object_id": 1, "grating": "G395M", "signal_to_noise": 4.0, "dq_flags": 5},
@@ -85,23 +88,29 @@ BEGIN
     {"spectrum_id": 14, "program_slug": "uds", "observation": "uds_p1", "field": "uds", "target_name": "uds_4", "file_size": 100, "spectrum_name": "d_g140m", "object_id": 4, "grating": "G140M", "signal_to_noise": 30.0, "dq_flags": 1},
     {"spectrum_id": 15, "program_slug": "glass", "observation": "glass_p1", "field": "cosmos", "target_name": "glass_6", "file_size": 100, "spectrum_name": "f_prism", "object_id": 6, "grating": "PRISM", "signal_to_noise": null, "dq_flags": 0}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'lines', '[
-    {"spectrum_id": 10, "line": "OIII5007", "snr": 9.0, "flags": 0}, {"spectrum_id": 10, "line": "Halpha", "snr": 2.0, "flags": 2},
-    {"spectrum_id": 11, "line": "OIII5007", "snr": 1.0, "flags": 0}, {"spectrum_id": 14, "line": "Halpha", "snr": 20.0, "flags": 0}]');
+    {"spectrum_id": 10, "line": "OIII5007", "snr": 9.0, "flux": 9.0, "flux_err": 1.0, "flags": 0},
+    {"spectrum_id": 10, "line": "Halpha", "snr": 2.0, "flux": 2.0, "flux_err": 1.0, "flags": 2},
+    {"spectrum_id": 11, "line": "OIII5007", "snr": 1.0, "flux": 1.0, "flux_err": 1.0, "flags": 0},
+    {"spectrum_id": 14, "line": "Halpha", "snr": 20.0, "flux": 40.0, "flux_err": 2.0, "flags": 0}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'files', '[
     {"path": "a_prism_spec.fits", "spectrum_name": "a_prism", "size_bytes": 100},
     {"path": "d_g140m_spec.fits", "spectrum_name": "d_g140m", "size_bytes": 5000000000}]');
   PERFORM dr_index_load('DR-zzz-rq', 'release', 'pointings', '[
     {"observation": "glass_p1", "pointing_id": 2, "ra": 150.2, "gratings": ["PRISM"], "footprint": null},
-    {"observation": "glass_p1", "pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]}]');
+    {"observation": "glass_p1", "pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": [150.1, 2.2]}]');
 
   -- 1. who, and which releases
   IF public.release_query('DR-zzz-rq', 'objects') IS NOT NULL THEN RAISE EXCEPTION 'a release being loaded answers queries'; END IF;
   PERFORM dr_index_seal('DR-zzz-rq', 'release');
-  FOREACH got IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
-    IF pg_temp.zzz_as(got, $q$SELECT jsonb_array_length(public.release_query('DR-zzz-rq', 'objects') -> 'rows')::text$q$) <> '6' THEN
+  FOREACH got IN ARRAY ARRAY['authenticated', 'service_role'] LOOP
+    IF pg_temp.zzz_as(got, $q$SELECT jsonb_array_length(public.release_query('DR-zzz-rq', 'objects') -> 'rows')::text$q$) IS DISTINCT FROM '6' THEN
       RAISE EXCEPTION '% cannot query the release', got;
     END IF;
   END LOOP;
+  -- signed out only while release_data_signed_out() (check_release_account_gate.sql opens it)
+  IF pg_temp.zzz_as('anon', $q$SELECT coalesce(public.release_query('DR-zzz-rq', 'objects')::text, 'null')$q$) <> 'null' THEN
+    RAISE EXCEPTION 'anon queries the release while its data needs an account';
+  END IF;
   IF has_function_privilege('campfire_reader', 'public.release_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.dr_schema_query(text, text, jsonb, text, text, integer, jsonb, boolean, integer)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.release_query_whitelist(text)', 'EXECUTE')
@@ -113,11 +122,11 @@ BEGIN
     RAISE EXCEPTION 'a release without a schema, or an unknown tag, answers queries';
   END IF;
   UPDATE dr_releases SET state = 'withdrawn' WHERE tag = 'DR-zzz-rq';
-  IF pg_temp.zzz_as('anon', $q$SELECT coalesce(public.release_query('DR-zzz-rq', 'objects')::text, 'null')$q$) <> 'null' THEN
+  IF pg_temp.zzz_as('authenticated', $q$SELECT coalesce(public.release_query('DR-zzz-rq', 'objects')::text, 'null')$q$) <> 'null' THEN
     RAISE EXCEPTION 'a withdrawn release answers queries';
   END IF;
   UPDATE dr_releases SET state = 'published' WHERE tag = 'DR-zzz-rq';
-  RAISE NOTICE 'OK 1: anon, authenticated and service_role query a published release with a sealed schema, and nothing else';
+  RAISE NOTICE 'OK 1: authenticated and service_role (anon with the switch open) query a published release with a sealed schema, and nothing else';
 
   -- 2. a tree selects what the same SQL selects
   IF pg_temp.zzz_keys('objects', 'object_id', NULL) <> '1,2,3,4,5,6' THEN RAISE EXCEPTION 'no tree should select every row in key order'; END IF;
@@ -125,7 +134,7 @@ BEGIN
   IF pg_temp.zzz_keys('objects', 'object_id', '{"col": "redshift", "op": "is_null"}') <> '3,5' THEN RAISE EXCEPTION 'is_null'; END IF;
   IF pg_temp.zzz_keys('objects', 'object_id', '{"col": "programs", "op": "has", "v": "glass"}') <> '1,6' THEN RAISE EXCEPTION 'list has'; END IF;
   IF pg_temp.zzz_keys('objects', 'object_id', '{"col": "programs", "op": "overlaps", "v": ["uds", "ceers"]}') <> '1,2,3,4' THEN RAISE EXCEPTION 'list overlaps'; END IF;
-  IF pg_temp.zzz_keys('objects', 'object_id', '{"or": [{"col": "has_photometry", "op": "eq", "v": false}, {"col": "object_name", "op": "in", "v": ["C", "F"]}]}') <> '2,3,6' THEN RAISE EXCEPTION 'or / bool / in'; END IF;
+  IF pg_temp.zzz_keys('objects', 'object_id', '{"or": [{"col": "inspected_used_auto", "op": "eq", "v": false}, {"col": "object_name", "op": "in", "v": ["C", "F"]}]}') <> '2,3,6' THEN RAISE EXCEPTION 'or / bool / in'; END IF;
   IF pg_temp.zzz_keys('spectra', 'spectrum_id', '{"col": "dq_flags", "op": "anybits", "v": 4}') <> '11,12' THEN RAISE EXCEPTION 'anybits'; END IF;
   IF pg_temp.zzz_keys('spectra', 'spectrum_id', '{"col": "dq_flags", "op": "nobits", "v": 5}') <> '10,13,15' THEN RAISE EXCEPTION 'nobits (a missing mask is no bits)'; END IF;
   -- a cone across RA = 0
@@ -183,8 +192,8 @@ BEGIN
   IF q ->> 'prev' IS NOT NULL OR (q ->> 'index')::int <> 1 OR (q ->> 'total')::int <> 4 THEN RAISE EXCEPTION 'neighbors under a filter: %', q; END IF;
   IF public.release_neighbors('DR-zzz-rq', 'objects', '{"col": "redshift", "op": "not_null"}', NULL, 'asc', 'object_name', 'C') IS NOT NULL
      OR public.release_neighbors('no-such-tag', 'objects', NULL, NULL, 'asc', 'object_name', 'A') IS NOT NULL
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'object_name', 'A') ->> 'next'$q$) <> 'B'
-     OR pg_temp.zzz_as('anon', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'redshift', 'A')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'object_name', 'A') ->> 'next'$q$) <> 'B'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_neighbors('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 'redshift', 'A')::text$q$) NOT LIKE 'ERR 22023:%'
      OR has_function_privilege('anon', 'public.dr_schema_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.snapshot_neighbors(text, text, jsonb, text, text, text, text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'neighbors: a row outside the filter, an unknown tag, a non-name column or a signed-out snapshot call answered';
@@ -214,9 +223,41 @@ BEGIN
   IF (q -> 'totals' ->> 'n_objects')::int <> 6
      OR jsonb_array_length(q -> 'programs') < 1 OR jsonb_array_length(q -> 'observations') < 1
      OR (SELECT sum((p ->> 'n_observations')::int) FROM jsonb_array_elements(q -> 'programs') p) <> jsonb_array_length(q -> 'observations')
-     OR pg_temp.zzz_as('anon', $q$SELECT (public.release_summary('DR-zzz-rq') -> 'totals' ->> 'n_objects')$q$) <> '6'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT (public.release_summary('DR-zzz-rq') -> 'totals' ->> 'n_objects')$q$) <> '6'
      OR public.release_summary('no-such-tag') IS NOT NULL THEN
     RAISE EXCEPTION 'release_summary: %', q;
+  END IF;
+  -- a release carries no photometry: the data model joins no photometry
+  -- table, an exists or a sort over one is refused, and the summary names
+  -- no bands
+  IF EXISTS (SELECT 1 FROM jsonb_each(public.release_query_correlations('rel_dr_zzz_rq')) p
+             WHERE p.key ~ '^(catalog_matches|photometry)' OR EXISTS (SELECT 1 FROM jsonb_object_keys(p.value) c WHERE c ~ '^(catalog_matches|photometry)'))
+     OR public.release_query_correlations('rel_dr_zzz_rq') -> 'objects' IS NULL
+     OR public.release_summary('DR-zzz-rq') ? 'bands'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "catalog_matches"}')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'objects', '{"exists": "photometry"}')::text$q$) NOT LIKE 'ERR 22023:%'
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, 'max:photometry_wide.f444w_flux')::text$q$) NOT LIKE 'ERR 22023:%' THEN
+    RAISE EXCEPTION 'a release offers photometry: %', public.release_query_correlations('rel_dr_zzz_rq');
+  END IF;
+  -- a sort by the ratio of two related columns (the best flux / error of
+  -- each object's lines) and by a related value of one kind (its faintest
+  -- Halpha flux), missing last
+  cur := public.release_query('DR-zzz-rq', 'objects', NULL, 'max:lines.flux/flux_err', 'desc', 6);
+  IF (SELECT string_agg(r ->> 'object_id', ',' ORDER BY ord) FROM jsonb_array_elements(cur -> 'rows') WITH ORDINALITY AS t(r, ord)) NOT LIKE '4,1,%'
+     OR (SELECT string_agg(r ->> 'object_id', ',' ORDER BY ord) FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'objects', NULL, 'min:lines.flux:line=Halpha', 'asc', 6) -> 'rows') WITH ORDINALITY AS t(r, ord)) NOT LIKE '1,4,%' THEN
+    RAISE EXCEPTION 'a ratio or a value-of-one-kind sort: %', cur;
+  END IF;
+  -- the schema's description of its tables is read in SQL, never as a queried table
+  IF public.release_query_whitelist('rel_dr_zzz_rq') ?| ARRAY['model_tables', 'model_columns']
+     OR NOT EXISTS (SELECT 1 FROM rel_dr_zzz_rq.model_tables WHERE table_name = 'lines')
+     OR pg_temp.zzz_as('authenticated', $q$SELECT public.release_query('DR-zzz-rq', 'model_tables')::text$q$) NOT LIKE 'ERR 22023:%' THEN
+    RAISE EXCEPTION 'model_tables is queried as a release table';
+  END IF;
+  -- a list of numbers is not a filter (not in the whitelist), but its rows read as numbers
+  IF public.release_query_whitelist('rel_dr_zzz_rq') -> 'pointings' ? 'footprint'
+     OR (SELECT r -> 'footprint' FROM jsonb_array_elements(public.release_query('DR-zzz-rq', 'pointings') -> 'rows') r WHERE (r ->> 'pointing_id')::int = 1)
+        <> '[150.1, 2.2]'::jsonb THEN
+    RAISE EXCEPTION 'pointings.footprint: %', public.release_query('DR-zzz-rq', 'pointings');
   END IF;
   -- a value past 32 bits compares as a bigint (a file over 2 GB)
   IF pg_temp.zzz_keys('files', 'path', '{"col": "size_bytes", "op": "gte", "v": 3000000000}') <> 'd_g140m_spec.fits'
@@ -235,7 +276,7 @@ BEGIN
   END IF;
   -- an observation's pointings, in the release's own columns and in order; one without any has an empty list
   IF (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'glass_p1')
-       IS DISTINCT FROM '[{"pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": ["150.1", "2.2"]},
+       IS DISTINCT FROM '[{"pointing_id": 1, "ra": 150.1, "gratings": ["PRISM", "G395M"], "footprint": [150.1, 2.2]},
                           {"pointing_id": 2, "ra": 150.2, "gratings": ["PRISM"], "footprint": null}]'::jsonb
      OR (SELECT o -> 'pointings' FROM jsonb_array_elements(q -> 'observations') o WHERE o ->> 'observation' = 'uds_p1') <> '[]'::jsonb THEN
     RAISE EXCEPTION 'release_summary pointings: %', q -> 'observations';
@@ -261,7 +302,7 @@ BEGIN
     $q$SELECT public.release_query('DR-zzz-rq', 'objects', NULL, NULL, 'asc', 5, '{"s": 1, "k": ["x"]}')::text$q$,
     $q$SELECT public.release_query('DR-zzz-rq', 'objects', '[1]')::text$q$]
   LOOP
-    want := pg_temp.zzz_as('anon', got);
+    want := pg_temp.zzz_as('authenticated', got);
     IF want NOT LIKE 'ERR 22023:%' THEN RAISE EXCEPTION 'expected a 22023 refusal for %, got %', got, left(want, 120); END IF;
   END LOOP;
   IF (SELECT count(*) FROM dr_releases WHERE tag = 'DR-zzz-rq') <> 1 THEN RAISE EXCEPTION 'a refused query changed something'; END IF;
@@ -269,7 +310,7 @@ BEGIN
 
   -- 5. the live compiler is as it was
   got := public.catalog_query_node_sql('{"exists": "lines", "where": [{"col": "snr", "op": "gt", "v": 1}]}', 'objects', 'r', 'live', 0, 1, NULL);
-  IF got <> 'EXISTS (SELECT 1 FROM public.lines x0_1 WHERE x0_1.object_id = r.id AND (x0_1.snr > (1)::double precision))' THEN
+  IF got <> 'EXISTS (SELECT 1 FROM public.lines x0_1 WHERE x0_1.object_id = r.object_id AND (x0_1.snr > (1)::double precision))' THEN
     RAISE EXCEPTION 'the live compiler changed: %', got;
   END IF;
   RAISE NOTICE 'OK 5: the live compiler is unchanged';
