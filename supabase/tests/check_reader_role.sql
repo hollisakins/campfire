@@ -141,7 +141,10 @@ INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_pu
   ('ZZZ-RR-INACTIVE', 'zzz_rr_field', 161.2, 3.2, ARRAY['zzz_rr_pub'],  ARRAY['zzz_rr_obs_pub'],  true,  false),
   ('ZZZ-RR-UNPUB',    'zzz_rr_field', 161.3, 3.3, ARRAY['zzz_rr_pub'],  ARRAY['zzz_rr_obs_pub'],  false, true),
   ('ZZZ-RR-MIXED',    'zzz_rr_field', 161.4, 3.4, ARRAY['zzz_rr_priv', 'zzz_rr_pub'], ARRAY['zzz_rr_obs_priv', 'zzz_rr_obs_pub'], true, true),
-  ('ZZZ-RR-MIXED-ALLPUB', 'zzz_rr_field', 161.5, 3.5, ARRAY['zzz_rr_pub'], ARRAY['zzz_rr_obs_pub'], true, true);
+  ('ZZZ-RR-MIXED-ALLPUB', 'zzz_rr_field', 161.5, 3.5, ARRAY['zzz_rr_pub'], ARRAY['zzz_rr_obs_pub'], true, true),
+  -- public by its programs and published by its members, but its one published
+  -- spectrum is the private program's and its public one a draft
+  ('ZZZ-RR-PRIV-PUBDRAFT', 'zzz_rr_field', 161.6, 3.6, ARRAY['zzz_rr_priv', 'zzz_rr_pub'], ARRAY['zzz_rr_obs_priv', 'zzz_rr_obs_pub'], true, true);
 INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id, has_published_spectrum)
 SELECT v.tid, 'zzz_rr_field', v.ra, 3.0, v.prog, v.obs, o.object_id, v.pub
 FROM (VALUES
@@ -151,7 +154,11 @@ FROM (VALUES
   ('zzz-rr-t-pub-nospec', 161.0, 'zzz_rr_pub', 'zzz_rr_obs_pub', 'ZZZ-RR-PUB', false),
   ('zzz-rr-t-mix-pub',  161.4, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-MIXED', true),
   ('zzz-rr-t-mix-priv', 161.4, 'zzz_rr_priv', 'zzz_rr_obs_priv', 'ZZZ-RR-MIXED', true),
-  ('zzz-rr-t-allpub',   161.5, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-MIXED-ALLPUB', true)
+  ('zzz-rr-t-allpub',   161.5, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-MIXED-ALLPUB', true),
+  ('zzz-rr-t-pd-priv',  161.6, 'zzz_rr_priv', 'zzz_rr_obs_priv', 'ZZZ-RR-PRIV-PUBDRAFT', true),
+  ('zzz-rr-t-pd-pub',   161.6, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-PRIV-PUBDRAFT', false),
+  -- a public published spectrum whose target still names a soft-deleted object
+  ('zzz-rr-t-inact',    161.2, 'zzz_rr_pub',  'zzz_rr_obs_pub',  'ZZZ-RR-INACTIVE', true)
 ) AS v(tid, ra, prog, obs, oid, pub)
 JOIN objects o ON o.object_name = v.oid;
 INSERT INTO spectra (target_name, grating, fits_path, deploy_status, redshift_auto) VALUES
@@ -161,7 +168,10 @@ INSERT INTO spectra (target_name, grating, fits_path, deploy_status, redshift_au
   ('zzz-rr-t-unpub', 'PRISM', '/tmp/zzz_rr_unpub_spec.fits', 'draft',     3.0),
   ('zzz-rr-t-mix-pub',  'PRISM', '/tmp/zzz_rr_mix_pub_spec.fits',  'published', 2.0),
   ('zzz-rr-t-mix-priv', 'G395M', '/tmp/zzz_rr_mix_priv_spec.fits', 'published', 5.0),
-  ('zzz-rr-t-allpub',   'PRISM', '/tmp/zzz_rr_allpub_spec.fits',   'published', 4.0);
+  ('zzz-rr-t-allpub',   'PRISM', '/tmp/zzz_rr_allpub_spec.fits',   'published', 4.0),
+  ('zzz-rr-t-pd-priv',  'PRISM', '/tmp/zzz_rr_pd_priv_spec.fits',  'published', 6.0),
+  ('zzz-rr-t-pd-pub',   'PRISM', '/tmp/zzz_rr_pd_pub_spec.fits',   'draft',     6.0),
+  ('zzz-rr-t-inact',    'PRISM', '/tmp/zzz_rr_inact_spec.fits',    'published', 7.0);
 -- the stored aggregates of the mixed object, as reconcile would write them: both programs, both gratings
 UPDATE objects SET n_targets = 2, n_spectra = 2, gratings = ARRAY['G395M', 'PRISM'] WHERE object_name = 'ZZZ-RR-MIXED';
 -- the public object has a second, public target without a published spectrum: the stored aggregates
@@ -251,10 +261,15 @@ DECLARE
     ['mosaics:draft',   $q$SELECT count(*) FROM mosaics WHERE field = 'zzz_rr_field' AND filter = 'f200w'$q$,     '0'],
     ['objects',         $q$SELECT count(*) FROM objects WHERE object_name LIKE 'ZZZ-RR-%'$q$,                     '3'],
     ['objects:which',   $q$SELECT count(*) FROM objects WHERE object_name IN ('ZZZ-RR-PUB', 'ZZZ-RR-MIXED', 'ZZZ-RR-MIXED-ALLPUB')$q$, '3'],
-    ['spectra',         $q$SELECT count(*) FROM spectra WHERE target_name LIKE 'zzz-rr-%'$q$,                     '3'],
+    ['spectra',         $q$SELECT count(*) FROM spectra WHERE target_name LIKE 'zzz-rr-%'$q$,                     '4'],
     ['spectra:which',   $q$SELECT count(*) FROM spectra WHERE target_name IN ('zzz-rr-t-pub', 'zzz-rr-t-mix-pub', 'zzz-rr-t-allpub') AND grating = 'PRISM'$q$, '3'],
-    ['line_fits',       $q$SELECT count(*) FROM line_fits WHERE fit_version = 'rr'$q$,                            '3'],
-    ['lines',           $q$SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.target_name LIKE 'zzz-rr-%'$q$, '3'],
+    ['line_fits',       $q$SELECT count(*) FROM line_fits WHERE fit_version = 'rr'$q$,                            '4'],
+    ['lines',           $q$SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.target_name LIKE 'zzz-rr-%'$q$, '4'],
+    -- a line's object is the one its spectrum's row names: none for a soft-deleted object
+    ['lines:inactive-object', $q$SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.target_name = 'zzz-rr-t-inact' AND l.object_id IS NULL AND s.object_id IS NULL$q$, '1'],
+    -- an object with no public published spectrum is not the reader's (nor, in the
+    -- catalog_matches and photometry counts above, its match and photometry)
+    ['objects:no-public-published', $q$SELECT count(*) FROM objects WHERE object_name = 'ZZZ-RR-PRIV-PUBDRAFT'$q$, '0'],
     ['lines:raw',       $q$SELECT count(*) FROM lines l WHERE l.object_id IN (SELECT object_id FROM objects WHERE object_name LIKE 'ZZZ-RR-%')$q$, '3'],
     ['catalog_matches', $q$SELECT count(*) FROM catalog_matches WHERE catalog_name = 'zzz_rr_cat'$q$,             '3'],
     ['photometry',      $q$SELECT count(*) FROM photometry p JOIN catalog_matches m ON m.match_id = p.match_id WHERE m.catalog_name = 'zzz_rr_cat'$q$, '3'],
@@ -286,8 +301,8 @@ BEGIN
     END IF;
   END LOOP;
   -- the whole fixture is visible to postgres, so the reader's counts above are selections, not absences
-  IF (SELECT count(*) FROM spectra WHERE fits_path LIKE '/tmp/zzz_rr_%') <> 7
-     OR (SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.fits_path LIKE '/tmp/zzz_rr_%') <> 7
+  IF (SELECT count(*) FROM spectra WHERE fits_path LIKE '/tmp/zzz_rr_%') <> 10
+     OR (SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id WHERE s.fits_path LIKE '/tmp/zzz_rr_%') <> 10
      OR (SELECT count(*) FROM shutters WHERE target_name LIKE 'zzz-rr-%') <> 4 THEN
     RAISE EXCEPTION 'READER 3: fixture incomplete';
   END IF;
@@ -297,12 +312,13 @@ END $$;
 -- The whole seed: each catalog view's keys, as the reader reads them, are the
 -- keys of the rows the reader's former row rules admitted (the reader_select_*
 -- policies, written out here; shutters and photometry_bands are new to the
--- reader and follow their parents).
+-- reader and follow their parents), an object with a public published
+-- spectrum of its own only.
 DO $$
 DECLARE
   ref text[][] := ARRAY[
     ['objects', 'object_id',
-     $q$SELECT o.object_id FROM public.objects o WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+     $q$SELECT o.object_id FROM public.objects o WHERE o.is_public AND o.is_active AND o.has_published_spectrum AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')$q$],
     ['spectra', 'spectrum_id',
      $q$SELECT s.spectrum_id FROM public.spectra s WHERE s.is_public AND s.deploy_status = 'published'$q$],
     ['line_fits', 'spectrum_id',
@@ -310,11 +326,11 @@ DECLARE
     ['lines', '(spectrum_id, line)',
      $q$SELECT (l.spectrum_id, l.line) FROM public.lines l JOIN public.spectra s ON s.spectrum_id = l.spectrum_id WHERE s.is_public AND s.deploy_status = 'published'$q$],
     ['catalog_matches', 'match_id',
-     $q$SELECT m.match_id FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+     $q$SELECT m.match_id FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')$q$],
     ['photometry', '(match_id, band)',
-     $q$SELECT (p.match_id, p.band) FROM public.photometry p JOIN public.catalog_matches m ON m.match_id = p.match_id JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+     $q$SELECT (p.match_id, p.band) FROM public.photometry p JOIN public.catalog_matches m ON m.match_id = p.match_id JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')$q$],
     ['photometry_bands', '(catalog_name, band)',
-     $q$SELECT DISTINCT (m.catalog_name, p.band) FROM public.photometry p JOIN public.catalog_matches m ON m.match_id = p.match_id JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum$q$],
+     $q$SELECT DISTINCT (m.catalog_name, p.band) FROM public.photometry p JOIN public.catalog_matches m ON m.match_id = p.match_id JOIN public.objects o ON o.object_id = m.object_id WHERE o.is_public AND o.is_active AND o.has_published_spectrum AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')$q$],
     ['programs', 'program_slug',
      $q$SELECT p.program_slug FROM public.programs p WHERE p.is_public$q$],
     ['observations', 'observation',

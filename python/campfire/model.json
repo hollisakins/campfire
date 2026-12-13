@@ -132,7 +132,7 @@
      "  FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
      "  WHERE t.object_id = o.object_id AND s.deploy_status = 'published') a"
     ],
-    "where": "o.is_public AND o.is_active AND o.has_published_spectrum"
+    "where": "o.is_public AND o.is_active AND o.has_published_spectrum AND a.n_spectra > 0"
    },
    "release": {
     "stream": "objects",
@@ -939,7 +939,8 @@
     "from": [
      "public.lines l",
      "JOIN public.line_fits f ON f.spectrum_id = l.spectrum_id",
-     "JOIN public.spectra s ON s.spectrum_id = l.spectrum_id"
+     "JOIN public.spectra s ON s.spectrum_id = l.spectrum_id",
+     "LEFT JOIN public.objects o ON o.object_id = l.object_id AND o.is_public AND o.is_active AND o.has_published_spectrum"
     ],
     "where": "s.is_public AND s.deploy_status = 'published'"
    },
@@ -1000,8 +1001,8 @@
      "type": "int64",
      "unit": null,
      "description": "Numeric identifier of the object the fitted spectrum belongs to (objects.object_id).",
-     "kind": "direct",
-     "sql": "l.object_id",
+     "kind": "join",
+     "sql": "o.object_id",
      "references": {
       "table": "objects",
       "column": "object_id"
@@ -1377,7 +1378,9 @@
     ],
     "where": [
      "EXISTS (SELECT 1 FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id",
-     "        WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum)"
+     "        WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum",
+     "          AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
+     "                      WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published'))"
     ]
    },
    "release": {
@@ -1490,7 +1493,11 @@
      "JOIN public.catalog_matches m ON m.match_id = p.match_id",
      "JOIN public.objects o ON o.object_id = m.object_id"
     ],
-    "where": "o.is_public AND o.is_active AND o.has_published_spectrum",
+    "where": [
+     "o.is_public AND o.is_active AND o.has_published_spectrum",
+     "AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name",
+     "            WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')"
+    ],
     "order_by": [
      "m.catalog_name",
      "p.band",

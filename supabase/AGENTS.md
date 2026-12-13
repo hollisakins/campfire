@@ -106,8 +106,8 @@ the one copy; its policies read it through `dr_snapshot_program_slugs`
 stays readable by its members only (membership and admins as the live rules
 read them, at the request), even after it is made public, and one public then
 stays public there among the accounts it is for. A snapshot is only for an
-admin or an account that reads (live membership) at least one program
-proprietary at its freeze: everyone else, a signed-in account with public
+admin or, while its release is published or retired, an account that reads
+(live membership) at least one program proprietary at its freeze: everyone else, a signed-in account with public
 programs only included, reads nothing of it, shutters included.
 `dr_snapshot_readable(tag)` is that one gate: every policy written at the
 seal starts with it, `dr_snapshot_schema` (so `snapshot_query`,
@@ -205,7 +205,11 @@ program is public or the viewer holds access to it. When adding or changing tabl
   `line_fits_upsert` / `catalog_matches_upsert`, which replace a parent's rows wholesale.
   `object_program_aggregates` and `object_aggregate_mismatches` are written
   only by `refresh_object_program_aggregates` (statement triggers on targets,
-  spectra and objects); a snapshot's frozen copies only by its seal.
+  spectra and objects); a snapshot's frozen copies only by its seal. A
+  function that gives targets an object takes
+  `lock_object_aggregate_targets(names, false)` before its first write, as
+  `apply_object_reconciliation` and `bulk_set_target_object_fks` do
+  (`python/tests/test_object_aggregates_race.py`).
 - **An object's aggregate columns are read as the reader's.** `programs`,
   `gratings`, `observations`, `n_targets`, `n_spectra`, `max_snr`,
   `max_exposure_time` and `search_text` on `objects` cover every member. A

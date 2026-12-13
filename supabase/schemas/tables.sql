@@ -2438,6 +2438,10 @@ CREATE TABLE IF NOT EXISTS "public"."dr_release_totals" (
     "tag" "text" NOT NULL,
     "counts" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    -- the programs public at the freeze (dr_public_programs), recorded by it
+    -- for the release-file rule (dr_readable_release_programs); NULL on a row
+    -- written before it was recorded, which then computes it
+    "public_programs" "text"[],
     CONSTRAINT "dr_release_totals_pkey" PRIMARY KEY ("tag")
 );
 

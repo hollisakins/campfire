@@ -375,6 +375,11 @@ BEGIN
      OR ((SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz')->>'nirspec_programs')::int <> (SELECT count(DISTINCT program_slug) FROM dr_spectra WHERE tag = 'DR-zzz') THEN
     RAISE EXCEPTION 'by_component / nirspec_programs disagree with the frozen tables: %', (SELECT t.counts FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
   END IF;
+  -- the freeze records the programs public at it, for the release-file rule
+  IF (SELECT t.public_programs FROM dr_release_totals t WHERE t.tag = 'DR-zzz') IS DISTINCT FROM dr_public_programs('DR-zzz')
+     OR cardinality(dr_public_programs('DR-zzz')) = 0 THEN
+    RAISE EXCEPTION 'the freeze did not record its public programs: %', (SELECT t.public_programs FROM dr_release_totals t WHERE t.tag = 'DR-zzz');
+  END IF;
 
   -- the program roster is not stored on the row; dr_program_roster answers
   -- with the programs public at the freeze, the same for every caller

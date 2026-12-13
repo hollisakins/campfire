@@ -457,6 +457,20 @@ BEGIN
   END IF;
   RAISE NOTICE 'OK 4b: snapshot_query and snapshot_summary answer as the caller; aggregate arrays and lists are refused; signed-in accounts only';
 
+  -- 4c. a release not (or no longer) out: its snapshot is an admin's only.
+  -- A member learns nothing of it, through the gate or the tables themselves.
+  FOREACH got IN ARRAY ARRAY['ready', 'withdrawn'] LOOP
+    UPDATE dr_releases SET state = got WHERE tag = 'DR-seed';
+    IF pg_temp.zzz_as('authenticated', usr, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'false'
+       OR pg_temp.zzz_as('authenticated', usr, $q$SELECT cardinality(dr_snapshot_program_slugs('DR-seed'))::text$q$) <> '0'
+       OR pg_temp.zzz_as('authenticated', usr, 'SELECT ((SELECT count(*) FROM snap_dr_seed.spectra) + (SELECT count(*) FROM snap_dr_seed.objects) + (SELECT count(*) FROM snap_dr_seed.manifest))::text') <> '0'
+       OR pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_snapshot_readable('DR-seed')::text$q$) <> 'true' THEN
+      RAISE EXCEPTION 'a % release''s snapshot is readable by a member, or no longer by an admin', got;
+    END IF;
+  END LOOP;
+  UPDATE dr_releases SET state = 'published' WHERE tag = 'DR-seed';
+  RAISE NOTICE 'OK 4c: a ready or withdrawn release''s snapshot is an admin''s only';
+
   -- 4d. an object's lists, counts and identifiers are the reader's: for the
   -- A+B+public object a member of A only gets them over A and the public
   -- program (no B name anywhere in the row, the B spectrum masked); a member

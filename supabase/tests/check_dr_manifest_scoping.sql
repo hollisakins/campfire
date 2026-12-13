@@ -190,10 +190,23 @@ BEGIN
   -- the policy reads the freeze's programs through the one access function
   IF (SELECT qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'dr_manifest' AND policyname = 'select_dr_manifest')
      NOT LIKE '%dr_readable_release_programs()%'
-     OR pg_get_functiondef('public.dr_readable_release_programs()'::regprocedure) NOT LIKE '%readable_program_slugs(public.dr_public_programs(%' THEN
+     OR pg_get_functiondef('public.dr_readable_release_programs()'::regprocedure) NOT LIKE '%readable_program_slugs(%COALESCE(rt.public_programs, public.dr_public_programs(t.tag))%' THEN
     RAISE EXCEPTION 'select_dr_manifest no longer reads the programs public at the release''s freeze';
   END IF;
   RAISE NOTICE 'OK 2: a release''s files keep the visibility of its freeze in both directions; membership is today''s';
+
+  -- 3. the public set is the one the freeze recorded (dr_release_totals),
+  -- computed from the frozen spectra only for a release without it. A
+  -- recorded set naming the private program opens its row to every account.
+  INSERT INTO dr_release_totals (tag, counts, public_programs) VALUES ('DR-zzz-ms', '{}', ARRAY['zzz_ms_prop', 'zzz_ms_pub']);
+  got := pg_temp.zzz_ms_as('authenticated', nogrant,
+    $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-zzz-ms' AND program_slug = 'zzz_ms_prop'$q$);
+  IF got <> '1' THEN RAISE EXCEPTION 'the release-file rule does not read the public set the freeze recorded: %', got; END IF;
+  UPDATE dr_release_totals SET public_programs = NULL WHERE tag = 'DR-zzz-ms';
+  got := pg_temp.zzz_ms_as('authenticated', nogrant,
+    $q$SELECT count(*)::text FROM dr_manifest WHERE tag = 'DR-zzz-ms' AND program_slug = 'zzz_ms_prop'$q$);
+  IF got <> '0' THEN RAISE EXCEPTION 'a release without a recorded public set is not read from its frozen spectra: %', got; END IF;
+  RAISE NOTICE 'OK 3: the release-file rule reads the public set the freeze recorded, else the frozen spectra';
 END $$;
 
 ROLLBACK;

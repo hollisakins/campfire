@@ -80,7 +80,7 @@ of schema `catalog` (the role's `search_path` is `catalog, public`, so
 | `programs` | public programs |
 | `observations` | observations of public programs |
 | `pointings` | the NIRSpec MSA pointings of each visible observation (one row per observation and `pointing_id`: where the instrument pointed, what was taken, the outline of the four MSA quadrants) |
-| `objects` | public, active, with a published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `filters`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`) count public published spectra only; `redshift_auto_spectrum_id` and `reviewed_spectrum_ids` name public published spectra only |
+| `objects` | active, with a public published spectrum (one row per astrophysical source); the member aggregates (`programs`, `observations`, `gratings`, `filters`, `n_targets`, `n_spectra`, `max_snr`, `max_exposure_time`) count public published spectra only; `redshift_auto_spectrum_id` and `reviewed_spectrum_ids` name public published spectra only |
 | `spectra` | public and published (one row per reduced spectrum, with its target, field and object) |
 | `line_fits` | the fit run of each visible spectrum (provenance: `z_used`, `stale_redshift`, `stale_spectrum`, versions) |
 | `lines` | one row per visible spectrum × line (`line`, `component`, `flux`, `snr`, `ew_rest`, kinematics); `object_id` is the owning object |

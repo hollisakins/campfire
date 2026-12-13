@@ -92,6 +92,18 @@ BEGIN
     RAISE EXCEPTION 'accepted a tree nested 9 deep';
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
+  -- an exists node's where list is one level down, as the portal's validator
+  -- counts it (web/lib/catalog-query/tree.ts): a leaf at depth 6 under an
+  -- exists is accepted, one at 7 is not
+  deep := '{"col": "snr", "op": "gte", "v": 1}';
+  FOR i IN 1..4 LOOP deep := jsonb_build_object('and', jsonb_build_array(deep)); END LOOP;
+  got := public.catalog_tree_sql(jsonb_build_object('and', jsonb_build_array(jsonb_build_object('exists', 'lines', 'where', jsonb_build_array(deep)))), 'objects');
+  BEGIN
+    got := public.catalog_tree_sql(jsonb_build_object('and', jsonb_build_array(jsonb_build_object('exists', 'lines', 'where',
+             jsonb_build_array(jsonb_build_object('and', jsonb_build_array(deep)))))), 'objects');
+    RAISE EXCEPTION 'accepted a leaf 7 deep under an exists';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
   -- the emitted shape
   got := public.catalog_tree_sql('{"v": 1, "and": [{"col": "objects.redshift", "op": "gte", "v": 4.9}, {"exists": "lines", "where": [{"col": "line", "op": "eq", "v": "CIII1908"}, {"col": "snr", "op": "gte", "v": 5}]}]}', 'objects');
   IF got <> '(r.redshift >= (4.9)::double precision AND EXISTS (SELECT 1 FROM public.lines x1_2 WHERE x1_2.object_id = r.object_id AND (x1_2.line = ''CIII1908'' AND x1_2.snr >= (5)::double precision)))' THEN

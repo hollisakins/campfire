@@ -484,14 +484,14 @@ isOneToOne: false
                   ]
                 },"dr_release_totals": {
                   Row: {
-                    "counts": NonNullable<Json>,"tag": string,"updated_at": string
+                    "counts": NonNullable<Json>,"public_programs": (string)[] | null,"tag": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "counts"?: NonNullable<Json>,"tag": string,"updated_at"?: string
+                    "counts"?: NonNullable<Json>,"public_programs"?: (string)[] | null,"tag": string,"updated_at"?: string
                   }
                   Update: {
-                    "counts"?: NonNullable<Json>,"tag"?: string,"updated_at"?: string
+                    "counts"?: NonNullable<Json>,"public_programs"?: (string)[] | null,"tag"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     
@@ -2014,6 +2014,9 @@ isOneToOne: false
                            },
 "list_members_edit":
 { Args: { "p_action": string,"p_include_unpublished"?: boolean,"p_list_slug": string,"p_object_names": (string)[],"p_program_slugs": (string)[],"p_user_id": string }; Returns: Json
+                           },
+"lock_object_aggregate_targets":
+{ Args: { "p_shared": boolean,"p_target_names": (string)[] }; Returns: undefined
                            },
 "lock_object_aggregates":
 { Args: { "p_object_ids": (number)[] }; Returns: undefined

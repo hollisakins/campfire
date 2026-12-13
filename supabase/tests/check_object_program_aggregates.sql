@@ -378,7 +378,8 @@ BEGIN
     END IF;
   END LOOP;
   IF has_function_privilege('authenticated', 'public.refresh_object_program_aggregates(integer[])', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.refresh_object_aggregate_mismatches(integer[])', 'EXECUTE') THEN
+     OR has_function_privilege('authenticated', 'public.refresh_object_aggregate_mismatches(integer[])', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.lock_object_aggregate_targets(text[], boolean)', 'EXECUTE') THEN
     RAISE EXCEPTION 'OPA 4: authenticated may run the writers';
   END IF;
 END $$;
@@ -637,6 +638,106 @@ BEGIN
     RAISE EXCEPTION 'OPA 6 admin scope: sort by S/N %', pg_temp.opa_names(r.targets);
   END IF;
   RAISE NOTICE 'OK 6: the service role with an explicit scope gets the same values';
+END $$;
+RESET ROLE;
+
+-- ---------------------------------------------------------------------------
+-- 7. What a caller passes cannot widen what it reads; the pages and the sync
+--    read the same values
+-- ---------------------------------------------------------------------------
+-- a signed-in non-admin: p_include_unpublished and programs it does not read
+-- change nothing (the arguments are the service role's, which has no session)
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000c0a02","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  slugs text[] := public.accessible_program_slugs();
+  every text[] := ARRAY['zzz_opa_pub', 'zzz_opa_p', 'zzz_opa_q'];
+  field jsonb := '{"col": "field", "op": "eq", "v": "zzz_opa_field"}';
+  r record; v record; names text[];
+BEGIN
+  -- M5's draft G140H (S/N 99) is in the stored columns and the all-status rows
+  SELECT a.* INTO v FROM objects o, public.object_scoped_aggregates(o.object_id, slugs, true) a WHERE o.object_name = 'OPA-M5';
+  IF v.max_snr <> 12 OR v.gratings <> ARRAY['PRISM'] OR v.n_spectra <> 1 THEN
+    RAISE EXCEPTION 'OPA 7: a non-admin''s p_include_unpublished read a draft: %', v;
+  END IF;
+  SELECT * INTO r FROM public.catalog_query_objects(field, slugs, p_include_unpublished := true, p_sort_column := 'max_snr', p_sort_direction := 'desc');
+  IF pg_temp.opa_names(r.targets) <> ARRAY['OPA-M2', 'OPA-M5', 'OPA-M1', 'OPA-M3'] THEN
+    RAISE EXCEPTION 'OPA 7: a non-admin''s p_include_unpublished sorted on a draft: %', pg_temp.opa_names(r.targets);
+  END IF;
+  SELECT * INTO r FROM public.get_filtered_objects_paginated(slugs, p_fields := ARRAY['zzz_opa_field'], p_include_unpublished := true, p_gratings := ARRAY['G140H']);
+  IF pg_temp.opa_names(r.targets) <> '{}'::text[] THEN
+    RAISE EXCEPTION 'OPA 7: a non-admin''s p_include_unpublished matched a draft grating: %', pg_temp.opa_names(r.targets);
+  END IF;
+  -- programs the caller does not read: M1's P member (S/N 30) and M3's (50)
+  SELECT a.* INTO v FROM objects o, public.object_scoped_aggregates(o.object_id, every, false) a WHERE o.object_name = 'OPA-M1';
+  IF v.max_snr <> 10 OR v.programs <> ARRAY['zzz_opa_pub'] THEN
+    RAISE EXCEPTION 'OPA 7: programs a non-admin passed but does not read reached its values: %', v;
+  END IF;
+  SELECT * INTO r FROM public.get_filtered_objects_paginated(every, p_fields := ARRAY['zzz_opa_field'], p_max_snr_min := 25);
+  IF pg_temp.opa_names(r.targets) <> '{}'::text[] THEN
+    RAISE EXCEPTION 'OPA 7: programs a non-admin passed but does not read reached a filter: %', pg_temp.opa_names(r.targets);
+  END IF;
+
+  -- the CSV export pages on the object name: two pages of two, no repeat
+  names := ARRAY(SELECT c.object_name FROM public.get_csv_export_objects(slugs, p_fields := ARRAY['zzz_opa_field'], p_page_size := 2) c);
+  names := names || ARRAY(SELECT c.object_name FROM public.get_csv_export_objects(slugs, p_fields := ARRAY['zzz_opa_field'],
+                                                                                  p_after_object_name := names[2], p_page_size := 2) c);
+  IF names <> ARRAY['OPA-M1', 'OPA-M2', 'OPA-M3', 'OPA-M5'] THEN
+    RAISE EXCEPTION 'OPA 7: CSV export pages %', names;
+  END IF;
+  -- the id list applies the photometry filters it takes (no OPA object has photometry)
+  IF cardinality(ARRAY(SELECT * FROM public.get_filtered_object_ids(slugs, p_fields := ARRAY['zzz_opa_field'], p_has_photometry := true))) <> 0
+     OR cardinality(ARRAY(SELECT * FROM public.get_filtered_object_ids(slugs, p_fields := ARRAY['zzz_opa_field'], p_photo_z_min := 0))) <> 0 THEN
+    RAISE EXCEPTION 'OPA 7: the id list ignores its photometry filters';
+  END IF;
+  RAISE NOTICE 'OK 7: a non-admin''s flag and programs widen nothing; the CSV export pages; the id list filters on photometry';
+END $$;
+RESET ROLE;
+
+-- the sync reads the values the helper gives, a stale stored S/N included
+SELECT set_config('request.jwt.claims', '', true);
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT o.object_id, o.object_name, o.ra, o.dec INTO r FROM objects o WHERE o.object_name = 'OPA-M2';
+  PERFORM public.apply_object_reconciliation('zzz_opa_field', '[]'::jsonb, '[]'::jsonb,
+    jsonb_build_array(jsonb_build_object('object_id', r.object_id, 'object_name', r.object_name, 'ra', r.ra, 'dec', r.dec,
+      'n_targets', 1, 'n_spectra', 1, 'programs', ARRAY['zzz_opa_pub'], 'gratings', ARRAY['PRISM'],
+      'observations', ARRAY['opa_obs_pub'], 'max_snr', 25, 'max_exposure_time', 2000, 'reactivate', false,
+      'member_target_db_ids', (SELECT array_agg(target_id) FROM targets WHERE object_id = r.object_id))),
+    '{}'::integer[]);
+END $$;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SET LOCAL ROLE service_role;
+DO $$
+DECLARE n int;
+BEGIN
+  WITH sets AS (
+    SELECT array_agg(program_slug) AS s FROM programs
+    UNION ALL SELECT array_agg(program_slug) FROM programs WHERE is_public
+    UNION ALL SELECT (SELECT array_agg(q.program_slug) FROM programs q WHERE q.is_public OR q.program_slug = p.program_slug)
+      FROM programs p WHERE NOT p.is_public
+  ),
+  synced AS (
+    SELECT sets.s, m.u, e
+    FROM sets CROSS JOIN (VALUES (false), (true)) m(u)
+    CROSS JOIN LATERAL public.get_objects_for_sync(sets.s, p_limit := 100000, p_include_counts := false, p_include_unpublished := m.u) g
+    CROSS JOIN LATERAL jsonb_array_elements(g.objects) e
+    WHERE e ->> 'field' = 'zzz_opa_field'
+  )
+  SELECT count(*) INTO n
+  FROM synced y
+  CROSS JOIN LATERAL public.object_scoped_aggregates((y.e ->> 'object_id')::int, y.s, y.u) a
+  WHERE ((y.e ->> 'n_targets')::int, (y.e ->> 'n_spectra')::int, (y.e ->> 'max_snr')::float8, (y.e ->> 'max_exposure_time')::float8,
+         ARRAY(SELECT jsonb_array_elements_text(y.e -> 'programs')), ARRAY(SELECT jsonb_array_elements_text(y.e -> 'gratings')))
+        IS DISTINCT FROM (a.n_targets, a.n_spectra, a.max_snr, a.max_exposure_time, a.programs, a.gratings);
+  IF n > 0 THEN RAISE EXCEPTION 'OPA 7: % synced objects carry values other than the helper''s', n; END IF;
+  IF (SELECT (e ->> 'max_snr')::float8 FROM public.get_objects_for_sync(ARRAY(SELECT program_slug FROM programs), p_limit := 100000, p_include_counts := false) g,
+             jsonb_array_elements(g.objects) e WHERE e ->> 'object_name' = 'OPA-M2') <> 20 THEN
+    RAISE EXCEPTION 'OPA 7: the sync carried a stale stored S/N';
+  END IF;
+  RAISE NOTICE 'OK 7: the sync''s aggregates are the helper''s, for every program set and both modes';
 END $$;
 RESET ROLE;
 

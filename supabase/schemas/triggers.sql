@@ -938,6 +938,16 @@ BEGIN
                    EXCEPT
                    SELECT target_id, object_id, program_slug, observation, target_name, has_published_spectrum FROM new_rows)) AS x
             WHERE x.object_id IS NOT NULL);
+        -- targets given an object (from none or another): wait for, then
+        -- block, the spectrum writes of those targets (their trigger read
+        -- the old object, or none), so the refresh below sees them
+        -- (lock_object_aggregate_targets; the assigning RPCs took these
+        -- already, before any write)
+        PERFORM public.lock_object_aggregate_targets(ARRAY(
+            SELECT x.target_name
+            FROM (SELECT target_id, target_name, object_id FROM new_rows WHERE object_id IS NOT NULL
+                  EXCEPT
+                  SELECT target_id, target_name, object_id FROM old_rows) AS x), false);
     END IF;
     PERFORM public.refresh_object_program_aggregates(v_ids);
     RETURN NULL;
@@ -969,7 +979,6 @@ AS $$
 DECLARE
     v_names text[] := '{}';
     v_ids integer[] := '{}';
-    v_more integer[];
 BEGIN
     IF TG_OP = 'INSERT' THEN
         v_names := ARRAY(SELECT DISTINCT n.target_name FROM new_rows n);
@@ -989,23 +998,16 @@ BEGIN
                    EXCEPT
                    SELECT spectrum_id, target_name, deploy_status, grating, signal_to_noise, exposure_time FROM new_rows)) AS x);
     END IF;
-    -- The objects of those targets. A transaction moving one of the targets
-    -- to another object holds the refresh locks of both until it commits,
-    -- and its refresh cannot see this statement's spectra: so once the locks
-    -- of the objects read here are held (a statement of its own), read the
-    -- targets again and add the objects they moved to, until none is new.
-    LOOP
-        -- (a set difference: <> ALL would compare each row with every id)
-        v_more := ARRAY(
-            SELECT t.object_id FROM unnest(v_names) AS n(target_name)
-            JOIN targets t ON t.target_name = n.target_name
-            WHERE t.object_id IS NOT NULL
-            EXCEPT
-            SELECT unnest(v_ids));
-        EXIT WHEN cardinality(v_more) = 0;
-        v_ids := v_ids || v_more;
-        PERFORM public.lock_object_aggregates(v_ids);
-    END LOOP;
+    -- The objects of those targets, read once the target locks are held (a
+    -- statement of its own, so the read sees every assignment of them that
+    -- committed first; one still to come waits for this transaction, then
+    -- refreshes with its spectra): lock_object_aggregate_targets. The
+    -- object locks are then taken once, in ascending order, by the refresh.
+    PERFORM public.lock_object_aggregate_targets(v_names, true);
+    v_ids := ARRAY(
+        SELECT DISTINCT t.object_id FROM unnest(v_names) AS n(target_name)
+        JOIN targets t ON t.target_name = n.target_name
+        WHERE t.object_id IS NOT NULL);
     PERFORM public.refresh_object_program_aggregates(v_ids);
     RETURN NULL;
 END;

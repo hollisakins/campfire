@@ -62,7 +62,7 @@ CROSS JOIN LATERAL (
          array_agg(s.is_public ORDER BY s.spectrum_id) AS member_in_view
   FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name
   WHERE t.object_id = o.object_id AND s.deploy_status = 'published') a
-WHERE o.is_public AND o.is_active AND o.has_published_spectrum;
+WHERE o.is_public AND o.is_active AND o.has_published_spectrum AND a.n_spectra > 0;
 ALTER VIEW "catalog"."objects" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."objects" IS 'One row per object: a sky position observed by one or more spectra, with the collaboration''s redshift for it.';
 COMMENT ON COLUMN "catalog"."objects"."object_id" IS 'Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference.';
@@ -226,7 +226,7 @@ CREATE OR REPLACE VIEW "catalog"."lines" WITH (security_barrier = true) AS
 SELECT l.spectrum_id,
        s.spectrum_name,
        f.fit_object_name,
-       l.object_id,
+       o.object_id,
        l.line,
        l.label,
        l.component,
@@ -255,6 +255,7 @@ SELECT l.spectrum_id,
 FROM public.lines l
 JOIN public.line_fits f ON f.spectrum_id = l.spectrum_id
 JOIN public.spectra s ON s.spectrum_id = l.spectrum_id
+LEFT JOIN public.objects o ON o.object_id = l.object_id AND o.is_public AND o.is_active AND o.has_published_spectrum
 WHERE s.is_public AND s.deploy_status = 'published';
 ALTER VIEW "catalog"."lines" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."lines" IS 'One row per emission line of a line fit. Joins to line_fits and to spectra on spectrum_id.';
@@ -334,7 +335,9 @@ SELECT p.match_id,
        p.mag
 FROM public.photometry p
 WHERE EXISTS (SELECT 1 FROM public.catalog_matches m JOIN public.objects o ON o.object_id = m.object_id
-          WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum);
+          WHERE m.match_id = p.match_id AND o.is_public AND o.is_active AND o.has_published_spectrum
+            AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name
+                        WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published'));
 ALTER VIEW "catalog"."photometry" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."photometry" IS 'One row per band of each match of an object to a source of an external photometric catalog: that catalog''s flux in the band. Joins to catalog_matches on match_id; the band''s wavelengths are in photometry_bands (catalog_matches.catalog_name, band).';
 COMMENT ON COLUMN "catalog"."photometry"."match_id" IS 'Match number (catalog_matches.match_id).';
@@ -358,6 +361,8 @@ FROM public.photometry p
 JOIN public.catalog_matches m ON m.match_id = p.match_id
 JOIN public.objects o ON o.object_id = m.object_id
 WHERE o.is_public AND o.is_active AND o.has_published_spectrum
+  AND EXISTS (SELECT 1 FROM public.targets t JOIN public.spectra s ON s.target_name = t.target_name
+              WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')
 ORDER BY m.catalog_name, p.band, (p.wav IS NULL), p.match_id;
 ALTER VIEW "catalog"."photometry_bands" OWNER TO "postgres";
 COMMENT ON VIEW "catalog"."photometry_bands" IS 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.';
