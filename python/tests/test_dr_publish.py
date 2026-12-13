@@ -379,16 +379,23 @@ def test_remove_reports_an_indeterminate_claim(monkeypatch):
     assert deleted
 
 
-def test_remove_inspection_refusal_raises(monkeypatch):
+def test_remove_inspection_refusal_raises(monkeypatch, capsys):
     # Codex on #602: the inspected-spectra refusal is a refusal too
     rm, deleted = _remove_env(monkeypatch, _client(dr_observation_references=[], heartbeat_deploy_scope=True,
                                                    claim_deploy_scope={'claimed': True, 'conflict': False}))
     monkeypatch.setattr(rm, '_fetch_inspected',
                         lambda sb, o: [{'spectrum_name': 'obs1_prism_clear_1',
                                         'why': 'reviewed at the last inspection'}])
-    with pytest.raises(rm.RemovalRefused, match='inspected spectra'):
+    with pytest.raises(rm.RemovalRefused, match=r'obs1: 1 spectrum inspected or DQ-flagged'):
         rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert 'REFUSED: 1 spectrum of this observation was inspected or carries DQ flags.' in capsys.readouterr().out
     assert not deleted
+    monkeypatch.setattr(rm, '_fetch_inspected',
+                        lambda sb, o: [{'spectrum_name': f'obs1_prism_clear_{i}', 'why': 'dq_flags=0x1'}
+                                       for i in (1, 2)])
+    with pytest.raises(rm.RemovalRefused, match=r'obs1: 2 spectra inspected or DQ-flagged'):
+        rm.remove_observation('obs1', {}, supabase_only=True, auto_approve=True, skip_rebuild=True)
+    assert 'REFUSED: 2 spectra of this observation were inspected or carry DQ flags.' in capsys.readouterr().out
 
 
 def test_remove_inspection_refusal_yields_to_force(monkeypatch):

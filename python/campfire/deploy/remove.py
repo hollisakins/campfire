@@ -533,14 +533,18 @@ def _remove_checked(sb, obs: dict, obs_name: str, config: dict, *, dry_run: bool
               f"(will be cleared; deployments history preserved)")
 
     if inspected and not force:
-        print(f"\n  REFUSED: {len(inspected)} spectrum/spectra were inspected.")
+        n = len(inspected)
+        spectra_were = "1 spectrum of this observation was" if n == 1 else f"{n} spectra of this observation were"
+        carry = "carries" if n == 1 else "carry"
+        print(f"\n  REFUSED: {spectra_were} inspected or {carry} DQ flags.")
         for row in inspected[:5]:
             print(f"    {row['spectrum_name']}: {row['why']}")
         if len(inspected) > 5:
             print(f"    ... and {len(inspected) - 5} more")
         print("  Pass --force to proceed anyway.")
         # a refusal, not a success: the CLI exits non-zero (Codex on #602)
-        raise RemovalRefused(f"{obs_name}: {len(inspected)} inspected spectra (--force overrides)")
+        raise RemovalRefused(f"{obs_name}: {n} {'spectrum' if n == 1 else 'spectra'} inspected or "
+                             f"DQ-flagged (--force overrides)")
 
     if not targets and not n_shutters and not n_objects:
         # No rows left, but an earlier removal may have stopped after its rows

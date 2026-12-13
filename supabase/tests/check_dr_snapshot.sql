@@ -764,7 +764,7 @@ BEGIN
       END IF;
     END LOOP;
     got := pg_temp.zzz_as('authenticated', adm, $q$SELECT dr_schema_query('snap_dr_seed', 'objects', NULL, NULL, 'asc', 1, NULL, false, 0)::text$q$);
-    IF got NOT LIKE 'ERR:%sealed before%rebuild%' THEN
+    IF got NOT LIKE 'ERR:%proprietary data for this release must be rebuilt%' THEN
       RAISE EXCEPTION 'the objects of a snapshot without objects_scoped are not refused with a message: %', got;
     END IF;
     RAISE EXCEPTION USING ERRCODE = 'ZZ999', MESSAGE = 'zzz roll back';

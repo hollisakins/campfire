@@ -17,33 +17,34 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
-- Members get their proprietary programs with a data release.
-  `campfire pull spec --dr TAG`, signed in, also fetches the programs you are
-  a member of that were proprietary when the release was frozen (the rows the
-  portal shows you with "Include proprietary data"; a release keeps the
-  visibility of its freeze, so such a program stays its members' there even
-  after it is made public; an account without such a program gets the
-  release alone), names them on their own
-  line, and keeps them beside the release; `--public-only` pulls the release
-  alone. `Campfire(dr=TAG)` reads both, with a `release_part` column
-  (`public` or `proprietary`) on every row, `Campfire(dr=TAG,
-  public_only=True)` the release alone, and `cite()` names the proprietary
-  programs on a line of their own. An expired login or a failed answer stops
-  the pull and keeps the programs fetched before.
+- A data release can be pulled with its proprietary data. Signed in,
+  `campfire pull spec --dr TAG` also fetches the programs you have access to
+  that were proprietary when the release was frozen: the same rows the portal
+  shows with "Include proprietary data". In that release they remain visible
+  only to users with access, even after the programs become public. An
+  account with no such program gets the public release only. The proprietary
+  data is named on its own line and kept beside the release, and
+  `--public-only` pulls the public release only. `Campfire(dr=TAG)` reads
+  both, with a `release_part` column (`public` or `proprietary`) on every
+  row; `Campfire(dr=TAG, public_only=True)` reads the public release only.
+  `cite()` names the proprietary programs on a line of their own. An expired
+  login or a failed answer stops the pull and keeps the proprietary data
+  fetched before.
 
 - Data releases are read without an account. `campfire pull spec --dr TAG`
   now downloads the release's bundle (its tables, data model and checksums,
   verified file by file) instead of per-table export files, and fetches the
   release's files from their public addresses, so a published release is
   pulled, opened, cited and listed (`campfire dr list`) on a machine with no
-  login (`campfire login` is still used when this machine has credentials). A pulled release keeps the
-  tables and columns of its own data model: `Campfire(dr=TAG)` opens it after
-  a client upgrade with no network, rebuilding its local store from the kept
-  bundle, and a release of a data model the client does not read is refused
-  with both versions named. A pulled release now cites with its authors,
-  offline. A release reads as its public tables: programs that were
-  proprietary at the freeze are not in a pulled release. A release pulled with
-  an earlier client needs one `campfire pull spec --dr TAG` to be read.
+  login (`campfire login` is still used when this machine has credentials).
+  A pulled release keeps the tables and columns of its own data model:
+  `Campfire(dr=TAG)` opens it after a client upgrade with no network,
+  rebuilding its local store from the kept bundle, and a release of a data
+  model the client does not read is refused with both versions named. A
+  pulled release now cites with its authors, offline. The release itself
+  holds only its public tables; proprietary data is kept beside it (see
+  above). A release pulled with an earlier client needs one
+  `campfire pull spec --dr TAG` to be read.
 
 - The client now knows which version of the catalog's tables it was written
   for. `campfire sync` compares it with the one the server serves and stops,

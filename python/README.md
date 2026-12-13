@@ -127,7 +127,7 @@ campfire dr list                                  # the releases you may read
 campfire pull spec --dr DR2026.1                  # the release's catalog into dr/DR2026.1/, then a listing
 campfire pull spec --dr DR2026.1 --obs ember_uds_p4  # its frozen spectra for a selection (--program / --field / --all)
 campfire pull im --dr DR2026.1 --field cosmos     # its frozen mosaics
-campfire pull spec --dr DR2026.1 --public-only    # the release alone, without your proprietary programs
+campfire pull spec --dr DR2026.1 --public-only    # the public release only, without proprietary data
 campfire identify spectra/*.fits                  # what each file is: "in DR2026.1, still current", ...
 campfire cite DR2026.1 [--obs X | --program P]    # the citation sentence for the release as you read it
 ```
@@ -137,11 +137,12 @@ goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
 against its checksums) and the bytes, from the addresses the release's file list
 gives, to `dr/<tag>/products/`, verified against that list and resumable at file
 granularity. A published release needs no login. Signed in, the pull also
-gives the programs you are a member of that were proprietary at the freeze (to
-their members only, even after they are made public), read from the release's
-snapshot as the portal shows it to you; they are named on
-their own line and kept beside the bundle (`dr/<tag>/proprietary/`), not part of
-the public release. `campfire identify` hashes a file (whole-file
+fetches the release's proprietary data: the programs you have access to that
+were proprietary when the release was frozen, as the portal shows them to you.
+In that release they remain visible only to users with access, even after the
+programs become public. They are named on their own line and kept beside the
+release in `dr/<tag>/proprietary/`; they are not part of the public release.
+`campfire identify` hashes a file (whole-file
 sha256, plus the science hash when the pipeline is installed), looks the hashes
 up in every store on this machine and then on the server under your program
 scope, and answers in one line per file; `--offline` skips the server.
@@ -405,7 +406,7 @@ if result['stale_count'] > 0:
 
 ### Data releases
 
-A data release is a frozen, citable snapshot of the published catalog
+A data release is a frozen, citable copy of the published catalog
 (format: `python/dr-format-v1.md`). Once pulled (`campfire pull spec --dr DR2026.1`,
 which lands the release under `$CAMPFIRE_ROOT/dr/DR2026.1/`), a client opened on
 it reads that store and nothing else: no login, no network, no silent fallback to
@@ -424,15 +425,17 @@ dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never
 ```
 
 A release holds its public tables, with the columns of its own data model;
-`file_hash` is the hash of the file the release hands out (the stamped archive
-copy when there is one). `campfire.dr_store.load_release(session, tag)` is the
+`files.sha256` is the hash of the file the release hands out (the stamped copy
+when there is one), and `spectra.file_hash` the hash of the file as reduced.
+`campfire.dr_store.load_release(session, tag)` is the
 loader `pull --dr` runs: it keeps the bundle, verifies it against the server's
 hash and its `SHA256SUMS`, and builds the store from it. A store built by
 another client version is rebuilt from the kept bundle when it is opened, with
-no network. With a proprietary part on this machine (`campfire.dr_member`) the
-client reads both, each row saying which part it is from (`release_part`:
-`public` or `proprietary`), and `cite()` names those programs on a line of their
-own; `Campfire(dr="DR2026.1", public_only=True)` opens the release alone.
+no network. When the release's proprietary data has been pulled to this machine
+(`campfire.dr_member`), the client reads it beside the public release, each row
+saying which it is from (`release_part`: `public` or `proprietary`), and
+`cite()` names those programs on a line of their own;
+`Campfire(dr="DR2026.1", public_only=True)` opens the public release only.
 
 ### Plotting
 

@@ -56,7 +56,9 @@ describe('snapshot summary', () => {
     expect(await res.json()).toEqual({ tag: 'DR-t', programs: [{ slug: 'c3po' }], totals: { n_spectra: 3 } });
     expect(calls).toEqual([{ user: 'u-1', fn: 'snapshot_summary', args: { p_tag: 'DR-t' } }]);
     answer = { data: null, error: null };
-    expect((await sum('DR-t')).status).toBe(404);
+    const none = await sum('DR-t');
+    expect(none.status).toBe(404);
+    expect(await none.json()).toEqual({ error: 'No proprietary data found for this release', code: 'not_found' });
     expect((await sum('no spaces')).status).toBe(404);
   });
 });
@@ -89,9 +91,15 @@ describe('snapshot table pages', () => {
   });
 
   it('refuses what the snapshot does not allow, before or by the database', async () => {
-    expect((await tbl('DR-t', 'user_profiles')).status).toBe(400);
-    expect((await tbl('DR-t', 'spectra', '?q=not-json')).status).toBe(400);
-    expect((await tbl('DR-t', 'spectra', '?limit=5000')).status).toBe(400);
+    const table = await tbl('DR-t', 'user_profiles');
+    expect(table.status).toBe(400);
+    expect((await table.json()).error).toBe('Unknown table: user_profiles');
+    const tree = await tbl('DR-t', 'spectra', '?q=not-json');
+    expect(tree.status).toBe(400);
+    expect((await tree.json()).error).toBe('The q and after parameters must be valid JSON');
+    const limit = await tbl('DR-t', 'spectra', '?limit=5000');
+    expect(limit.status).toBe(400);
+    expect((await limit.json()).error).toBe('limit must be an integer between 1 and 1000');
     expect(calls).toEqual([]);
     answer = { data: null, error: { code: '22023', message: 'catalog_query: objects has no column x' } };
     const res = await tbl('DR-t', 'objects');

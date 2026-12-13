@@ -106,7 +106,7 @@
   },
   "mosaics": {
    "name": "mosaics",
-   "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
+   "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
    "key": [
     "instrument",
     "field",
@@ -169,25 +169,25 @@
      "name": "sci_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the science image (files.path)."
+     "description": "Path of the science image (in a release, files.path)."
     },
     {
      "name": "err_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the uncertainty image (files.path)."
+     "description": "Path of the uncertainty image (in a release, files.path)."
     },
     {
      "name": "wht_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the weight image (files.path)."
+     "description": "Path of the weight image (in a release, files.path)."
     },
     {
      "name": "srcmask_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the source mask (files.path)."
+     "description": "Path of the source mask (in a release, files.path)."
     },
     {
      "name": "size_bytes",

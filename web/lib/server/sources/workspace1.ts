@@ -95,7 +95,7 @@ export function workspace1(reader: SchemaReader): CatalogAdapter {
     const filters = normalizeFilters(args.filters, root);
     const objectsView = root === 'objects';
     const search = filters.search.trim();
-    if (search && filters.search_scope !== 'target_name') return { error: 'A snapshot has no comments to search.' };
+    if (search && filters.search_scope !== 'target_name') return { error: 'Comments cannot be searched in a release.' };
     // the tree the live catalog selects with (see `selectionNodes`)
     let tree = treeOf(selectionNodes(filters, root)) as TreeNode | null;
     if (search) {

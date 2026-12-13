@@ -241,14 +241,14 @@ def test_the_cli_names_the_two_parts(tmp_path, monkeypatch):
             patch('campfire.dr_store._default_fetch', side_effect=server.fetch):
         res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG])
         assert res.exit_code == 0, res.output
-        assert ('  proprietary programs you can read: ember (2 objects, 2 spectra), not part of the public release'
+        assert ('  Proprietary data included: ember (2 objects, 2 spectra). Not part of the public release.'
                 in res.output)
         assert f'Release {TAG}: 4 observation(s)' in res.output and 'ember_p1' in res.output
         res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG, '--public-only'])
         assert res.exit_code == 0 and 'proprietary' not in res.output and 'ember_p1' not in res.output
         assert f'Release {TAG}: 3 observation(s)' in res.output
     res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--public-only', '--obs', 'x'])
-    assert res.exit_code == 2 and '--public-only goes with --dr' in res.output
+    assert res.exit_code == 2 and '--public-only can only be used with --dr' in res.output
 
 
 def test_part_rows_reads_each_value_where_the_model_does():
@@ -310,8 +310,8 @@ class _Refusing(FakeServer):
 @pytest.mark.parametrize('status,error,raised', [
     (401, None, 'campfire login'),
     (403, None, 'Access denied'),
-    (500, None, 'answered 500'),
-    (502, None, 'answered 502'),
+    (500, None, r'Could not fetch proprietary data for release .* \(500\)'),
+    (502, None, r'\(502\)'),
     (None, 'timeout', 'timed out'),
 ])
 def test_a_failed_snapshot_answer_keeps_the_part_and_the_store_of_both(tmp_path, status, error, raised):

@@ -23,7 +23,7 @@
 # - {"name":"sigma_v","unit":"km / s","datatype":"float64","description":"Intrinsic velocity dispersion of the line."}
 # - {"name":"sigma_v_err","unit":"km / s","datatype":"float64","description":"Uncertainty of sigma_v. Empty when sigma_v was fixed."}
 # - {"name":"sigma_lsf_kms","unit":"km / s","datatype":"float64","description":"Instrumental dispersion (line-spread function) at the line."}
-# - {"name":"flags","datatype":"int64","description":"Bitmask describing how the line was fit (the bits are listed in docs/data-model.md)."}
+# - {"name":"flags","datatype":"int64","description":"Bitmask describing how the line was fit (the bits are listed in model_columns and a release's docs/data-model.md)."}
 # - {"name":"complex","datatype":"int64","description":"Index of the group of lines fitted together that this line belongs to, within its spectrum's fit."}
 # - {"name":"blend_into","datatype":"string","description":"Name of the line this one is folded into when unresolved (flags bit 2)."}
 # - {"name":"tied_to","datatype":"string","description":"Name of the line this one's kinematics are tied to."}

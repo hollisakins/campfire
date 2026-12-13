@@ -88,7 +88,7 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(r.spectra).toEqual([]);
     expect(r.error).toMatch(/lists/);
     const comments = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, search: 'x', search_scope: 'all_comments' } });
-    expect(comments.error).toMatch(/comments/);
+    expect(comments.error).toBe('Comments cannot be searched in a release.');
   });
 
   it('builds the object page from the release alone: members, files, photometry', async () => {
