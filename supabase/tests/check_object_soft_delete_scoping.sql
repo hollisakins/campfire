@@ -36,9 +36,9 @@ DECLARE
   c_pub   CONSTANT TEXT[] := ARRAY['zzz_sd_pub'];
 BEGIN
   -- Fixtures ------------------------------------------------------------------
-  INSERT INTO programs (slug, program_name, is_public) VALUES
+  INSERT INTO programs (program_slug, program_name, is_public) VALUES
     ('zzz_sd_pub', 'Soft Delete Test Public', true);
-  INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES
+  INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES
     ('sd_obs_pub', 'zzz_sd_pub', 9983, 'zzz_sd_field');
 
   INSERT INTO auth.users (id, email) VALUES
@@ -48,17 +48,17 @@ BEGIN
     ('00000000-0000-0000-0000-0000000000c1', 'zzz-sd-admin', 'ZZZ SD Admin', true,  true, true),
     ('00000000-0000-0000-0000-0000000000c2', 'zzz-sd-user',  'ZZZ SD User',  false, true, true);
 
-  INSERT INTO objects (object_id, field, ra, dec, programs, observations, has_published_spectrum,
+  INSERT INTO objects (object_name, field, ra, dec, programs, observations, has_published_spectrum,
                        is_active, redshift_inspected, redshift_quality) VALUES
     ('TEST-SD-LIVE', 'zzz_sd_field', 151.00, 2.00, '{zzz_sd_pub}', '{sd_obs_pub}', true, true,  5.0, 3),
     ('TEST-SD-GONE', 'zzz_sd_field', 151.01, 2.00, '{zzz_sd_pub}', '{sd_obs_pub}', true, false, 5.0, 3);
-  SELECT id INTO v_live FROM objects WHERE object_id = 'TEST-SD-LIVE';
-  SELECT id INTO v_gone FROM objects WHERE object_id = 'TEST-SD-GONE';
+  SELECT object_id INTO v_live FROM objects WHERE object_name = 'TEST-SD-LIVE';
+  SELECT object_id INTO v_gone FROM objects WHERE object_name = 'TEST-SD-GONE';
 
-  INSERT INTO targets (target_id, field, ra, dec, program_slug, observation, object_id) VALUES
+  INSERT INTO targets (target_name, field, ra, dec, program_slug, observation, object_id) VALUES
     ('test-sd-live', 'zzz_sd_field', 151.00, 2.00, 'zzz_sd_pub', 'sd_obs_pub', v_live),
     ('test-sd-gone', 'zzz_sd_field', 151.01, 2.00, 'zzz_sd_pub', 'sd_obs_pub', v_gone);
-  INSERT INTO spectra (target_id, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
+  INSERT INTO spectra (target_name, grating, fits_path, signal_to_noise, exposure_time, deploy_status) VALUES
     ('test-sd-live', 'PRISM', '/tmp/sd_live_prism.fits', 10.0, 1000.0, 'published'),
     ('test-sd-gone', 'PRISM', '/tmp/sd_gone_prism.fits', 10.0, 1000.0, 'published');
 
@@ -66,33 +66,33 @@ BEGIN
   -- line fit each (the trigger unnests the line).
   PERFORM public.catalog_matches_upsert((
     SELECT jsonb_agg(jsonb_build_object(
-             'object_id', o.id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_sd_cat',
+             'object_id', o.object_id, 'field', o.field, 'ra', o.ra, 'dec', o.dec, 'catalog_name', 'zzz_sd_cat',
              'photometry', jsonb_build_object('flux_unit', 'uJy', 'bands', jsonb_build_object(
                'f444w', jsonb_build_object('flux', 0.36308, 'flux_err', 0.018, 'wav', 4.4)))))
-    FROM objects o WHERE o.id IN (v_live, v_gone)));
+    FROM objects o WHERE o.object_id IN (v_live, v_gone)));
 
   FOR r IN
-    SELECT s.id AS spectrum_id, s.target_id, s.grating, t.program_slug, t.observation,
-           o.object_id, o.version, o.redshift_quality
+    SELECT s.spectrum_id, s.grating, t.program_slug, t.observation,
+           o.object_name, o.version, o.redshift_quality
     FROM spectra s
-    JOIN targets t ON t.target_id = s.target_id
-    JOIN objects o ON o.id = t.object_id
-    WHERE o.id IN (v_live, v_gone)
+    JOIN targets t ON t.target_name = s.target_name
+    JOIN objects o ON o.object_id = t.object_id
+    WHERE o.object_id IN (v_live, v_gone)
   LOOP
     PERFORM public.line_fits_upsert(jsonb_build_array(jsonb_build_object(
-      'spectrum_id', r.spectrum_id, 'target_id', r.target_id, 'grating', r.grating,
+      'spectrum_id', r.spectrum_id, 'grating', r.grating,
       'program_slug', r.program_slug, 'observation', r.observation,
       'z_used', 5.0, 'z_source', 'inspected', 'z_quality', r.redshift_quality,
-      'object_id', r.object_id, 'object_version', r.version, 'n_lines', 1, 'n_detected', 1,
+      'fit_object_name', r.object_name, 'object_version', r.version, 'n_lines', 1, 'n_detected', 1,
       'lines', jsonb_build_object('CIII1908', jsonb_build_object(
         'component', 'doublet', 'wave_rest', 1907.7,
         'flux', 10e-19, 'flux_err', 1e-19, 'snr', 10.0)),
       'fit_version', 'test')));
   END LOOP;
 
-  IF (SELECT count(*) FROM photometry b JOIN catalog_matches p ON p.id = b.match_id
+  IF (SELECT count(*) FROM photometry b JOIN catalog_matches p ON p.match_id = b.match_id
       WHERE p.object_id IN (v_live, v_gone)) <> 2
-     OR (SELECT count(*) FROM lines l JOIN spectra s ON s.id = l.spectrum_id
+     OR (SELECT count(*) FROM lines l JOIN spectra s ON s.spectrum_id = l.spectrum_id
          WHERE s.fits_path LIKE '/tmp/sd\_%') <> 2 THEN
     RAISE EXCEPTION 'fixture: triggers did not unnest one band row and one line row per object';
   END IF;
@@ -102,7 +102,7 @@ BEGIN
     json_build_object('sub', '00000000-0000-0000-0000-0000000000c2', 'role', 'authenticated')::text, true);
   PERFORM set_config('role', 'authenticated', true);
 
-  v_ids := ARRAY(SELECT id FROM objects WHERE id IN (v_live, v_gone) ORDER BY 1);
+  v_ids := ARRAY(SELECT object_id FROM objects WHERE object_id IN (v_live, v_gone) ORDER BY 1);
   IF v_ids <> ARRAY[v_live] THEN
     RAISE EXCEPTION 'viewer: objects table must show only the active object, got %', v_ids;
   END IF;
@@ -111,7 +111,7 @@ BEGIN
   IF v_ids <> ARRAY[v_live] THEN
     RAISE EXCEPTION 'viewer: catalog_matches must show only the active object''s cross-match, got %', v_ids;
   END IF;
-  SELECT count(*) INTO v_n FROM photometry b JOIN catalog_matches p ON p.id = b.match_id
+  SELECT count(*) INTO v_n FROM photometry b JOIN catalog_matches p ON p.match_id = b.match_id
     WHERE p.object_id IN (v_live, v_gone);
   IF v_n <> 1 THEN
     RAISE EXCEPTION 'viewer: photometry must show one band row (active object only), got %', v_n;
@@ -131,14 +131,14 @@ BEGIN
   -- The objects list RPC (no regression: it filtered is_active before too).
   SELECT targets, total_count INTO v_json, v_count
     FROM public.get_filtered_objects_paginated(p_program_slugs => c_pub, p_fields => ARRAY['zzz_sd_field']);
-  IF v_count <> 1 OR jsonb_array_length(v_json) <> 1 OR v_json -> 0 ->> 'object_id' <> 'TEST-SD-LIVE' THEN
+  IF v_count <> 1 OR jsonb_array_length(v_json) <> 1 OR v_json -> 0 ->> 'object_name' <> 'TEST-SD-LIVE' THEN
     RAISE EXCEPTION 'viewer: objects list must return only TEST-SD-LIVE, got count=% rows=%', v_count, v_json;
   END IF;
 
   -- 2) Admin: sees both -----------------------------------------------------
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', '00000000-0000-0000-0000-0000000000c1', 'role', 'authenticated')::text, true);
-  v_ids := ARRAY(SELECT id FROM objects WHERE id IN (v_live, v_gone) ORDER BY 1);
+  v_ids := ARRAY(SELECT object_id FROM objects WHERE object_id IN (v_live, v_gone) ORDER BY 1);
   IF v_ids <> ARRAY(SELECT x FROM unnest(ARRAY[v_live, v_gone]) x ORDER BY 1) THEN
     RAISE EXCEPTION 'admin: objects table must show both objects, got %', v_ids;
   END IF;
@@ -158,7 +158,7 @@ BEGIN
   PERFORM set_config('role', 'service_role', true);
   SELECT targets, total_count INTO v_json, v_count
     FROM public.get_filtered_objects_paginated(p_program_slugs => c_pub, p_fields => ARRAY['zzz_sd_field']);
-  IF v_count <> 1 OR v_json -> 0 ->> 'object_id' <> 'TEST-SD-LIVE' THEN
+  IF v_count <> 1 OR v_json -> 0 ->> 'object_name' <> 'TEST-SD-LIVE' THEN
     RAISE EXCEPTION 'service role: objects list must return only TEST-SD-LIVE, got count=% rows=%', v_count, v_json;
   END IF;
 

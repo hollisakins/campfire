@@ -7,8 +7,9 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 
 - **`supabase/schemas/` defines the whole database**: tables, functions,
   triggers, views, indexes, policies, in that file order (`schema_paths` in
-  `config.toml`). Read the schema files, never the migrations, to learn the
-  current definition of anything.
+  `config.toml`), then `catalog.sql`, which `scripts/sync_model.py` generates
+  from `model/model.json` (never edit it by hand). Read the schema files, never
+  the migrations, to learn the current definition of anything.
 - **Migrations are the deployment mechanism.** Generate them from the schema
   files with pg-delta (`supabase db schema declarative sync -f <name> --no-apply`)
   and commit both together. `ops/scripts/deploy-dev.sh` applies them to staging
@@ -29,9 +30,15 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 - **Never edit an applied migration.** Fix forward with a new one.
 - **No bulk backfills in migrations** over `spectra`, `objects` or
   `storage_objects`. A backfill is a resumable script under `scripts/`
-  (template: `scripts/backfill_zfit_scalars.py`).
+  (template: `scripts/backfill_zfit_scalars.py`). The rule is about rewriting
+  those tables. Filling a new derived table that readers depend on from the
+  moment it exists (`object_program_aggregates`) is done in the migration that
+  creates it, so no reader sees it empty.
 - Not declarative (write a plain migration under `supabase/migrations/`): casts,
-  operators, text-search objects, DML, and **renames**. pg-delta turns a rename
+  operators, text-search objects, DML, role settings (`roles.sql` holds the
+  local copy), comments on a view's columns (for `catalog.sql`,
+  `python scripts/sync_model.py --column-comments` prints the migration), and
+  **renames**. pg-delta turns a rename
   into DROP + CREATE, so rename with a hand-written `ALTER … RENAME` migration,
   then generate a second migration for the function bodies and comments that change with it.
 - A CHECK widened on a large table (`storage_objects`, `dr_manifest`) is
@@ -54,13 +61,15 @@ regenerate the seed) are in `README.md`. This file holds the rules.
 ## Catalog model version
 
 `catalog_model_version()` is the version of the live catalog's tables, as
-`(major, minor)`. Clients compare the major with the one they were written
-for (`GET /api/v1/version` reports it; `begin_deploy_scope` refuses a writer
-that states another). A migration that renames or removes a catalog column or
-table, or changes what one means or a key, raises the major in the same
-migration, and the client (`python/campfire/catalog_model.py`) moves with it;
-one that only adds a column or a table raises the minor. Guard:
-`check_catalog_model.sql`.
+`(major, minor)`; `catalog.model_version` reports the same to the SQL login.
+Both are generated from `catalog_version` in `model/model.json`. Clients
+compare the major with the one they were written for (`GET /api/v1/version`
+reports it; `begin_deploy_scope` refuses a writer that states another, or
+states none). A change that renames or removes a catalog column or table, or
+changes what one means or a key, raises the major in the model file, in the
+same PR, and the client (`python/campfire/catalog_model.py`) moves with it;
+one that only adds a column or a table raises the minor. Guards:
+`check_catalog_model.sql`, `check_catalog_contract.sql`.
 
 ## Release schemas
 
@@ -89,7 +98,40 @@ proprietary programs included, copied from the frozen rows by
 and `service_role` only, and every table carries one policy, the live table's
 read rule (`dr_snapshot_seal_internal`), with one difference: an object is
 read by the programs of its frozen spectra (`evidence_programs`), not by every
-program its live row named. When a live read policy on `spectra`,
+program its live row named. A snapshot keeps the visibility of its freeze:
+the seal records the programs public and proprietary at the freeze in its
+registry row (`dr_index_schemas.public_programs` / `proprietary_programs`),
+the one copy; its policies read it through `dr_snapshot_program_slugs`
+(`readable_program_slugs` over that public set), so a program proprietary then
+stays readable by its members only (membership and admins as the live rules
+read them, at the request), even after it is made public, and one public then
+stays public there among the accounts it is for. A snapshot is only for an
+admin or, while its release is published or retired, an account that reads
+(live membership) at least one program proprietary at its freeze: everyone else, a signed-in account with public
+programs only included, reads nothing of it, shutters included.
+`dr_snapshot_readable(tag)` is that one gate: every policy written at the
+seal starts with it, `dr_snapshot_schema` (so `snapshot_query`,
+`snapshot_summary`, `snapshot_neighbors`) answers NULL without it, and the
+portal asks it before offering the snapshot (`public.releases.has_snapshot`
+only says one is sealed). Never decide it in TypeScript or Python, and never
+add a snapshot policy without it; a registry row without the recorded sets
+(a snapshot sealed before them) is no snapshot until it is rebuilt. A
+snapshot's objects are read as the live lists read them (below): the seal
+freezes their per-program rows and mismatches into the schema
+(`object_program_aggregates`, `object_aggregate_mismatches`, from the
+snapshot's own targets and spectra) and builds `snap_<tag>.objects_scoped`
+around a copy of the live `object_aggregate_exceptions` (the seal stops if
+that body changes shape), with the spectrum identifiers cut to what the
+reader reads. Every snapshot query of objects reads that view
+(`dr_schema_from_sql`, and the correlations), so sorts, filters, search,
+cursors and rows carry the reader's values. authenticated cannot select the
+stored columns (`dr_snapshot_scoped_columns`) from `snap_<tag>.objects`
+(column privileges, set at the seal). Never re-scope them in TypeScript or Python. A
+release's file list follows the same rule
+(`select_dr_manifest` through `dr_readable_release_programs`), and the
+bearer file routes read it as the caller (`callerClient`), never with the
+caller's live program set. Never make a snapshot rule or a release-file rule
+read today's `programs.is_public` (`accessible_program_slugs`). When a live read policy on `spectra`,
 `targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
 `programs`, `observations` or `shutters` changes, change the snapshot's rule
 with it (all eleven are copied from the rows frozen with the release, `dr_*`,
@@ -114,8 +156,8 @@ A snapshot is read through `snapshot_query` / `snapshot_neighbors` /
 `dr_schema_neighbors`, shared by both entry points) run SECURITY INVOKER,
 so the snapshot's row rules apply to the caller. Never make them SECURITY
 DEFINER. A snapshot's whitelist is the live one (`catalog_query_whitelist`)
-cut to its columns, so the deploy-time aggregates on `objects` are neither
-filterable nor sortable there either. Guard: `check_dr_snapshot.sql` (4b).
+cut to its columns, plus `n_targets`, `n_spectra` and `search_text` on
+`objects` (the live list's sort keys and search). Guard: `check_dr_snapshot.sql` (4b, 4d).
 
 ## Publishing a release
 
@@ -161,6 +203,20 @@ program is public or the viewer holds access to it. When adding or changing tabl
   `photometry.object_id`, `line_fits.stale_redshift`. A client-supplied value is
   recomputed away. `lines` / `photometry` rows are written only through
   `line_fits_upsert` / `catalog_matches_upsert`, which replace a parent's rows wholesale.
+  `object_program_aggregates` and `object_aggregate_mismatches` are written
+  only by `refresh_object_program_aggregates` (statement triggers on targets,
+  spectra and objects); a snapshot's frozen copies only by its seal. A
+  function that gives targets an object takes
+  `lock_object_aggregate_targets(names, false)` before its first write, as
+  `apply_object_reconciliation` and `bulk_set_target_object_fks` do
+  (`python/tests/test_object_aggregates_race.py`).
+- **An object's aggregate columns are read as the reader's.** `programs`,
+  `gratings`, `observations`, `n_targets`, `n_spectra`, `max_snr`,
+  `max_exposure_time` and `search_text` on `objects` cover every member. A
+  live catalog read that sorts, filters, searches, pages or shows them goes
+  through `objects_scoped` / `objects_scoped_with` (lists) or `object_scoped_aggregates` (one row),
+  never the stored columns; the tree compiles `max_snr` /
+  `max_exposure_time` the same way. Guard: `check_object_program_aggregates.sql`.
 - **A new program-gated catalog table** gets the same shape as `spectra`: a
   trigger-maintained `is_public` column and a read policy of the form
   `(NOT is_link_account() AND is_public) OR <scope array>`. Then extend
@@ -169,12 +225,16 @@ program is public or the viewer holds access to it. When adding or changing tabl
   observation) instead reads through its parent: `EXISTS (SELECT 1 FROM
   <parent> WHERE <key>)`, which runs under the caller's own policy on the
   parent. Add it to `check_access_matrix.sql`.
-- **A new catalog table readable by the public SQL login** (`campfire_reader`)
-  needs a grant in `tables.sql`, a `reader_select_*` policy in `policies.sql`
-  that uses column predicates only (the role has no JWT, so no helper
-  functions), and a row in the allowlist of `check_reader_role.sql`. A new
-  aggregate column on `objects` must join `reader.objects` in `views.sql` and the
-  excluded-column list. Contract: `reader-role.md` (this directory).
+- **The public SQL login** (`campfire_reader`) reads the views of schema
+  `catalog` and no live table. A table or column it should read goes into
+  `model/model.json` on the catalog surface, with the view's SQL: a row
+  predicate on stored columns that admits what a signed-out reader of the
+  portal may see (the views run as their owner, under no RLS), and aggregates
+  over public published members only; then regenerate. Give the new view's row
+  rule a line in the reference list of `check_reader_role.sql` (3b). A function
+  a view calls is checked against the reader, so it needs a grant to
+  `campfire_reader` and a place in that guard's allowlist, and must be plain
+  IMMUTABLE SQL over its arguments. Contract: `reader-role.md` (this directory).
 - **SECURITY DEFINER functions scope their own rows.** Several filter helpers
   (`object_line_values`, `object_band_values`, `identify_files`, …) bypass RLS for
   performance. They take explicit `p_program_slugs` / `p_include_unpublished`
@@ -197,3 +257,9 @@ program is public or the viewer holds access to it. When adding or changing tabl
   processes without Docker (Linux, Apple-silicon macOS; pin the CLI version CI
   uses, `npx -y supabase@2.120.0 …`). `pg_cron` jobs don't run natively.
 - Each git branch is its own local project with its own data and ports.
+- A state the portal shows is in the seed (`seed_admin_fixtures.sql` for
+  hand-written ones), never a throwaway fixture. Two things a reset cannot
+  hold come from `scripts/dr_rehearsal/rehearse.py` (local stack only):
+  `sidecars` writes synthetic spectrum and P(z) files into local storage, and
+  `run --tags DR-seed` builds the seed release's files and its `rel_<tag>`
+  schema, which only the bundle builder fills.

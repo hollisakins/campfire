@@ -45,7 +45,7 @@ function applyProgramFilters(
     if (q) {
       const haystack = [
         p.program_name,
-        p.slug,
+        p.program_slug,
         p.pi_name,
         p.description,
         ...p.jwst_pids.map(String),

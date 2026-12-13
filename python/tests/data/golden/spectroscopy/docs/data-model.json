@@ -8,20 +8,25 @@
    "key": [
     "object_id"
    ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
    "columns": [
     {
      "name": "object_id",
-     "from": "id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier: the key of this table. spectra.object_id and photometry.object_id refer to it. Only valid within this release; not intended for long-term reference."
+     "description": "Numeric identifier: the key of this table. spectra.object_id, lines.object_id, catalog_matches.object_id and photometry.object_id refer to it. Only valid within this catalog; not intended for long-term reference."
     },
     {
      "name": "object_name",
-     "from": "object_id",
      "type": "string",
      "unit": null,
-     "description": "Coordinate-based object name. spectra.object_name, line_fits.object_name and lines.object_name refer to it."
+     "description": "Coordinate-based object name. spectra.object_name, line_fits.fit_object_name and lines.fit_object_name refer to it."
     },
     {
      "name": "field",
@@ -45,49 +50,49 @@
      "name": "programs",
      "type": "list",
      "unit": null,
-     "description": "CAMPFIRE programs with a spectrum of this object in the release."
+     "description": "CAMPFIRE programs with a spectrum of this object in this catalog."
     },
     {
      "name": "observations",
      "type": "list",
      "unit": null,
-     "description": "Observations with a spectrum of this object in the release."
+     "description": "Observations with a spectrum of this object in this catalog."
     },
     {
      "name": "gratings",
      "type": "list",
      "unit": null,
-     "description": "Gratings of the object's spectra in the release (see filters for the filter of each)."
+     "description": "Gratings of the object's spectra in this catalog (see filters for the filter of each)."
     },
     {
      "name": "filters",
      "type": "list",
      "unit": null,
-     "description": "Filters of the object's spectra in the release. Together with gratings: one grating observed with two filters shows once there and twice here."
+     "description": "Filters of the object's spectra in this catalog. Together with gratings: one grating observed with two filters shows once there and twice here."
     },
     {
      "name": "n_targets",
      "type": "int64",
      "unit": null,
-     "description": "Number of targets (one per observation that placed a shutter on the object) with a spectrum in the release."
+     "description": "Number of targets (one per observation that placed a shutter on the object) with a spectrum in this catalog."
     },
     {
      "name": "n_spectra",
      "type": "int64",
      "unit": null,
-     "description": "Number of spectra of this object in the release."
+     "description": "Number of spectra of this object in this catalog."
     },
     {
      "name": "max_snr",
      "type": "float64",
      "unit": null,
-     "description": "Highest signal_to_noise among the object's spectra in the release."
+     "description": "Highest signal_to_noise among the object's spectra in this catalog."
     },
     {
      "name": "max_exposure_time",
      "type": "float64",
      "unit": "s",
-     "description": "Longest exposure_time among the object's spectra in the release."
+     "description": "Longest exposure_time among the object's spectra in this catalog."
     },
     {
      "name": "has_photometry",
@@ -136,7 +141,7 @@
      "name": "redshift_source",
      "type": "string",
      "unit": null,
-     "description": "Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this release. 'manual': an inspector set it. 'external': it comes from outside this release, likely proprietary spectra. Empty when the object has no redshift."
+     "description": "Where the redshift comes from. A spectrum name (spectra.spectrum_name): it is that spectrum's automatic redshift, and the spectrum is in this catalog. 'manual': an inspector set it. 'external': it comes from outside this catalog, likely proprietary spectra. Empty when the object has no redshift."
     },
     {
      "name": "redshift_inspected",
@@ -158,14 +163,17 @@
     },
     {
      "name": "redshift_auto_spectrum_id",
-     "from": "z_source_spectrum_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier (spectra.spectrum_id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this release."
+     "description": "Numeric identifier (spectra.spectrum_id) of the spectrum redshift_auto was taken from. Empty when that spectrum is not in this catalog.",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_id"
+     }
     },
     {
      "name": "last_inspected_at",
-     "type": "string",
+     "type": "timestamp",
      "unit": null,
      "description": "Time of the last inspection (UTC, ISO 8601)."
     },
@@ -177,17 +185,10 @@
     },
     {
      "name": "reviewed_spectrum_ids",
-     "type": "list",
+     "type": "list<int64>",
      "unit": null,
-     "description": "Numeric identifiers (spectra.spectrum_id) of the spectra of this release that were available to the inspector at the last inspection."
+     "description": "Numeric identifiers (spectra.spectrum_id) of the spectra of this catalog that were available to the inspector at the last inspection."
     }
-   ],
-   "drop": [
-    "member_target_ids",
-    "evidence_programs",
-    "is_active",
-    "needs_review",
-    "version"
    ]
   },
   "spectra": {
@@ -196,53 +197,71 @@
    "key": [
     "spectrum_id"
    ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
    "columns": [
     {
      "name": "spectrum_id",
-     "from": "id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this release; not intended for long-term reference."
+     "description": "Numeric identifier: the key of this table. line_fits.spectrum_id and lines.spectrum_id refer to it. Only valid within this catalog; not intended for long-term reference."
     },
     {
      "name": "spectrum_name",
-     "from": "spectrum_id",
      "type": "string",
      "unit": null,
      "description": "Spectrum name: observation, grating, filter and MSA ID. files.spectrum_name, line_fits.spectrum_name and lines.spectrum_name refer to it."
     },
     {
      "name": "target_name",
-     "from": "target_id",
      "type": "string",
      "unit": null,
      "description": "Target name: the observation and MSA ID."
     },
     {
      "name": "object_id",
-     "from": "object_db_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty if the target has no object."
+     "description": "Numeric identifier of the object this spectrum belongs to (objects.object_id). Empty if the target has no object.",
+     "references": {
+      "table": "objects",
+      "column": "object_id"
+     }
     },
     {
      "name": "object_name",
-     "from": "object_id",
      "type": "string",
      "unit": null,
-     "description": "Name of that object (objects.object_name)."
+     "description": "Name of that object (objects.object_name).",
+     "references": {
+      "table": "objects",
+      "column": "object_name"
+     }
     },
     {
      "name": "program_slug",
      "type": "string",
      "unit": null,
-     "description": "Program the spectrum comes from."
+     "description": "Program the spectrum comes from.",
+     "references": {
+      "table": "programs",
+      "column": "program_slug"
+     }
     },
     {
      "name": "observation",
      "type": "string",
      "unit": null,
-     "description": "Observation the spectrum comes from."
+     "description": "Observation the spectrum comes from.",
+     "references": {
+      "table": "observations",
+      "column": "observation"
+     }
     },
     {
      "name": "field",
@@ -317,7 +336,7 @@
     },
     {
      "name": "reduced_at",
-     "type": "string",
+     "type": "timestamp",
      "unit": null,
      "description": "Time the spectrum was reduced (UTC)."
     },
@@ -357,9 +376,6 @@
      "unit": null,
      "description": "sha256 of the science content within spec.fits (extensions with data, science-relevant header keywords)."
     }
-   ],
-   "drop": [
-    "fits_path"
    ]
   },
   "line_fits": {
@@ -368,44 +384,73 @@
    "key": [
     "spectrum_id"
    ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
    "columns": [
     {
      "name": "spectrum_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table."
+     "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id): the key of this table.",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_id"
+     }
     },
     {
      "name": "spectrum_name",
      "type": "string",
      "unit": null,
-     "description": "Name of the fitted spectrum (spectra.spectrum_name)."
+     "description": "Name of the fitted spectrum (spectra.spectrum_name).",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_name"
+     }
     },
     {
      "name": "target_name",
-     "from": "target_id",
      "type": "string",
      "unit": null,
-     "description": "Target of the fitted spectrum (spectra.target_name)."
+     "description": "Target of the fitted spectrum (spectra.target_name).",
+     "references": {
+      "table": "spectra",
+      "column": "target_name"
+     }
     },
     {
-     "name": "object_name",
-     "from": "object_id",
+     "name": "fit_object_name",
      "type": "string",
      "unit": null,
-     "description": "Name of the object the redshift was taken from (objects.object_name)."
+     "description": "Name of the object the redshift was taken from (objects.object_name).",
+     "references": {
+      "table": "objects",
+      "column": "object_name"
+     }
     },
     {
      "name": "program_slug",
      "type": "string",
      "unit": null,
-     "description": "Program the spectrum comes from."
+     "description": "Program the spectrum comes from.",
+     "references": {
+      "table": "programs",
+      "column": "program_slug"
+     }
     },
     {
      "name": "observation",
      "type": "string",
      "unit": null,
-     "description": "Observation the spectrum comes from."
+     "description": "Observation the spectrum comes from.",
+     "references": {
+      "table": "observations",
+      "column": "observation"
+     }
     },
     {
      "name": "grating",
@@ -530,7 +575,7 @@
     },
     {
      "name": "fitted_at",
-     "type": "string",
+     "type": "timestamp",
      "unit": null,
      "description": "Time of the fit (UTC)."
     },
@@ -550,18 +595,14 @@
      "name": "stale_redshift",
      "type": "bool",
      "unit": null,
-     "description": "True when the object's redshift or grade had changed since the fit, at the freeze."
+     "description": "True when the object's redshift or grade has changed since the fit."
     },
     {
      "name": "stale_spectrum",
      "type": "bool",
      "unit": null,
-     "description": "True when the spectrum had been re-reduced since the fit, at the freeze."
+     "description": "True when the spectrum has been re-reduced since the fit."
     }
-   ],
-   "drop": [
-    "lines",
-    "object_version"
    ]
   },
   "lines": {
@@ -571,38 +612,53 @@
     "spectrum_id",
     "line"
    ],
-   "from": "line_fits",
-   "explode": {
-    "path": [
-     "lines"
-    ],
-    "key": "line",
-    "order_by": "wave_rest",
-    "carry": [
-     "spectrum_id",
-     "spectrum_name",
-     "object_id"
-    ]
-   },
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
    "columns": [
     {
      "name": "spectrum_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id)."
+     "description": "Numeric identifier of the fitted spectrum (spectra.spectrum_id, line_fits.spectrum_id).",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_id"
+     }
     },
     {
      "name": "spectrum_name",
      "type": "string",
      "unit": null,
-     "description": "Name of the fitted spectrum (spectra.spectrum_name)."
+     "description": "Name of the fitted spectrum (spectra.spectrum_name).",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_name"
+     }
     },
     {
-     "name": "object_name",
-     "from": "object_id",
+     "name": "fit_object_name",
      "type": "string",
      "unit": null,
-     "description": "Name of the object the fit's redshift was taken from (objects.object_name)."
+     "description": "Name of the object the fit's redshift was taken from (objects.object_name).",
+     "references": {
+      "table": "objects",
+      "column": "object_name"
+     }
+    },
+    {
+     "name": "object_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Numeric identifier of the object the fitted spectrum belongs to (objects.object_id).",
+     "references": {
+      "table": "objects",
+      "column": "object_id"
+     }
     },
     {
      "name": "line",
@@ -620,7 +676,7 @@
      "name": "component",
      "type": "string",
      "unit": null,
-     "description": "'narrow' or 'broad'."
+     "description": "'narrow', 'broad' or 'doublet'."
     },
     {
      "name": "wave_rest",
@@ -770,16 +826,22 @@
     }
    ]
   },
-  "photometry": {
-   "name": "photometry",
-   "description": "One row per match of an object to a source of an external photometric catalog, with that catalog's photometry.",
+  "catalog_matches": {
+   "name": "catalog_matches",
+   "description": "One row per match of an object to a source of an external photometric catalog. Its fluxes are in the photometry table, one row per band.",
    "key": [
     "match_id"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
    ],
    "columns": [
     {
      "name": "match_id",
-     "from": "id",
      "type": "int64",
      "unit": null,
      "description": "Match number: the key of this table."
@@ -788,7 +850,222 @@
      "name": "object_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier of the matched object (objects.object_id)."
+     "description": "Numeric identifier of the matched object (objects.object_id).",
+     "references": {
+      "table": "objects",
+      "column": "object_id"
+     }
+    },
+    {
+     "name": "programs",
+     "type": "list",
+     "unit": null,
+     "description": "CAMPFIRE programs with a spectrum of the object in this catalog."
+    },
+    {
+     "name": "field",
+     "type": "string",
+     "unit": null,
+     "description": "Field of the catalog."
+    },
+    {
+     "name": "catalog_name",
+     "type": "string",
+     "unit": null,
+     "description": "Name and version of the photometric catalog."
+    },
+    {
+     "name": "catalog_id",
+     "type": "string",
+     "unit": null,
+     "description": "Source identifier in that catalog."
+    },
+    {
+     "name": "ra",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Right ascension of the catalog source (ICRS)."
+    },
+    {
+     "name": "dec",
+     "type": "float64",
+     "unit": "deg",
+     "description": "Declination of the catalog source (ICRS)."
+    },
+    {
+     "name": "match_distance_arcsec",
+     "type": "float64",
+     "unit": "arcsec",
+     "description": "Separation between the object and the catalog source."
+    },
+    {
+     "name": "photo_z",
+     "type": "float64",
+     "unit": null,
+     "description": "Photometric redshift from the catalog."
+    },
+    {
+     "name": "photo_z_err_lo",
+     "type": "float64",
+     "unit": null,
+     "description": "Lower uncertainty of photo_z."
+    },
+    {
+     "name": "photo_z_err_hi",
+     "type": "float64",
+     "unit": null,
+     "description": "Upper uncertainty of photo_z."
+    },
+    {
+     "name": "has_pz",
+     "type": "bool",
+     "unit": null,
+     "description": "Whether the catalog provides a redshift probability distribution for the source."
+    }
+   ]
+  },
+  "photometry": {
+   "name": "photometry",
+   "description": "One row per band of each match of an object to a source of an external photometric catalog: that catalog's flux in the band. Joins to catalog_matches on match_id; the band's wavelengths are in photometry_bands (catalog_matches.catalog_name, band).",
+   "key": [
+    "match_id",
+    "band"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
+   "columns": [
+    {
+     "name": "match_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Match number (catalog_matches.match_id).",
+     "references": {
+      "table": "catalog_matches",
+      "column": "match_id"
+     }
+    },
+    {
+     "name": "object_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Numeric identifier of the matched object (objects.object_id).",
+     "references": {
+      "table": "objects",
+      "column": "object_id"
+     }
+    },
+    {
+     "name": "band",
+     "type": "string",
+     "unit": null,
+     "description": "Band, as the catalog names it (photometry_bands.band)."
+    },
+    {
+     "name": "flux",
+     "type": "float64",
+     "unit": "uJy",
+     "description": "Flux density in the band. Empty where the catalog has no measurement."
+    },
+    {
+     "name": "flux_err",
+     "type": "float64",
+     "unit": "uJy",
+     "description": "Uncertainty of flux."
+    },
+    {
+     "name": "snr",
+     "type": "float64",
+     "unit": null,
+     "description": "flux / flux_err; empty when flux_err is missing or not positive."
+    },
+    {
+     "name": "mag",
+     "type": "float64",
+     "unit": "mag(AB)",
+     "description": "AB magnitude, 23.9 - 2.5 log10(flux / uJy); empty for a flux that is not positive."
+    }
+   ]
+  },
+  "photometry_bands": {
+   "name": "photometry_bands",
+   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.",
+   "key": [
+    "catalog_name",
+    "band"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
+   ],
+   "columns": [
+    {
+     "name": "catalog_name",
+     "type": "string",
+     "unit": null,
+     "description": "Photometric catalog, with its version (catalog_matches.catalog_name)."
+    },
+    {
+     "name": "band",
+     "type": "string",
+     "unit": null,
+     "description": "Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table."
+    },
+    {
+     "name": "wav",
+     "type": "float64",
+     "unit": "um",
+     "description": "Effective wavelength of the band."
+    },
+    {
+     "name": "wav_min",
+     "type": "float64",
+     "unit": "um",
+     "description": "Short-wavelength edge of the band."
+    },
+    {
+     "name": "wav_max",
+     "type": "float64",
+     "unit": "um",
+     "description": "Long-wavelength edge of the band."
+    }
+   ]
+  },
+  "photometry_wide": {
+   "name": "photometry_wide",
+   "description": "One row per match of an object to a source of an external photometric catalog, with that catalog's photometry.",
+   "key": [
+    "match_id"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "release"
+   ],
+   "columns": [
+    {
+     "name": "match_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Match number: the key of this table."
+    },
+    {
+     "name": "object_id",
+     "type": "int64",
+     "unit": null,
+     "description": "Numeric identifier of the matched object (objects.object_id).",
+     "references": {
+      "table": "objects",
+      "column": "object_id"
+     }
     },
     {
      "name": "programs",
@@ -857,104 +1134,65 @@
      "description": "Whether the catalog provides a redshift probability distribution for the source."
     }
    ],
-   "extract": [
-    {
-     "name": "flux_unit",
-     "type": "string",
-     "unit": null,
-     "description": "Unit of the <band>_flux and <band>_flux_err columns of this row.",
-     "from": [
-      "photometry",
-      "flux_unit"
-     ]
-    }
-   ],
    "wide": {
-    "path": [
-     "photometry",
-     "bands"
-    ],
-    "order_by": null,
     "fields": [
      {
       "name": "flux",
       "type": "float64",
-      "unit": null,
-      "description": "Flux density in the band, in the row's flux_unit. Empty where the catalog has no measurement."
+      "unit": "uJy",
+      "description": "Flux density in the band. Empty where the catalog has no measurement."
      },
      {
       "name": "flux_err",
       "type": "float64",
-      "unit": null,
+      "unit": "uJy",
       "description": "Uncertainty of the band's flux."
      }
     ]
    }
   },
-  "photometry_bands": {
-   "name": "photometry_bands",
-   "description": "One row per band of each photometric catalog in the release: the wavelength its <band>_flux columns of the photometry table are measured at. Joins to photometry on catalog_name.",
-   "key": [
-    "catalog_name",
-    "band"
-   ],
-   "columns": [
-    {
-     "name": "catalog_name",
-     "type": "string",
-     "unit": null,
-     "description": "Photometric catalog, with its version (photometry.catalog_name)."
-    },
-    {
-     "name": "band",
-     "type": "string",
-     "unit": null,
-     "description": "Band: the prefix of its <band>_flux and <band>_flux_err columns in the photometry table."
-    },
-    {
-     "name": "wav",
-     "type": "float64",
-     "unit": "um",
-     "description": "Effective wavelength of the band."
-    },
-    {
-     "name": "wav_min",
-     "type": "float64",
-     "unit": "um",
-     "description": "Short-wavelength edge of the band."
-    },
-    {
-     "name": "wav_max",
-     "type": "float64",
-     "unit": "um",
-     "description": "Long-wavelength edge of the band."
-    }
-   ]
-  },
   "photometry_pz": {
    "name": "photometry_pz",
-   "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to photometry on match_id. The two list columns hold numbers, comma-separated.",
+   "description": "One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to catalog_matches on match_id. The two list columns hold numbers, comma-separated.",
    "key": [
     "match_id"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "release"
    ],
    "columns": [
     {
      "name": "match_id",
      "type": "int64",
      "unit": null,
-     "description": "Match number (photometry.match_id): the key of this table."
+     "description": "Match number (catalog_matches.match_id): the key of this table.",
+     "references": {
+      "table": "catalog_matches",
+      "column": "match_id"
+     }
     },
     {
      "name": "object_id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier of the object (objects.object_id)."
+     "description": "Numeric identifier of the object (objects.object_id).",
+     "references": {
+      "table": "objects",
+      "column": "object_id"
+     }
     },
     {
      "name": "object_name",
      "type": "string",
      "unit": null,
-     "description": "Coordinate-based name of the object (objects.object_name)."
+     "description": "Coordinate-based name of the object (objects.object_name).",
+     "references": {
+      "table": "objects",
+      "column": "object_name"
+     }
     },
     {
      "name": "catalog_name",
@@ -988,7 +1226,7 @@
     },
     {
      "name": "pz",
-     "type": "list",
+     "type": "list<float64>",
      "unit": null,
      "description": "P(z) on evenly spaced redshifts over the range holding all but 0.0001 of the probability on each side, at most 256 values, on the scale of the catalog (not renormalized after resampling)."
     },
@@ -1006,7 +1244,7 @@
     },
     {
      "name": "template_flux",
-     "type": "list",
+     "type": "list<float64>",
      "unit": "uJy",
      "description": "Flux density of the best-fit template, averaged over each wavelength bin, covering rest wavelengths 0.09 to 10 microns at z_best where the catalog's template has them."
     }
@@ -1014,14 +1252,20 @@
   },
   "programs": {
    "name": "programs",
-   "description": "One row per program with a spectrum in the release: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.",
+   "description": "One row per program with a spectrum in this catalog: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.",
    "key": [
     "program_slug"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
    ],
    "columns": [
     {
      "name": "program_slug",
-     "from": "slug",
      "type": "string",
      "unit": null,
      "description": "CAMPFIRE identifier of the program: the key of this table. spectra.program_slug and observations.program_slug refer to it."
@@ -1046,9 +1290,9 @@
     },
     {
      "name": "jwst_program_ids",
-     "type": "list",
+     "type": "list<int64>",
      "unit": null,
-     "description": "JWST program numbers (STScI) of the program's observations in the release."
+     "description": "JWST program numbers (STScI) of the program's observations in this catalog."
     },
     {
      "name": "description",
@@ -1060,14 +1304,20 @@
   },
   "observations": {
    "name": "observations",
-   "description": "One row per observation with a spectrum in the release: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.",
+   "description": "One row per observation with a spectrum in this catalog: a set of NIRSpec MSA pointings of one program in one field, reduced together. Joins to spectra on observation.",
    "key": [
     "observation"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
    ],
    "columns": [
     {
      "name": "observation",
-     "from": "name",
      "type": "string",
      "unit": null,
      "description": "CAMPFIRE identifier of the observation: the key of this table. spectra.observation refers to it."
@@ -1076,7 +1326,11 @@
      "name": "program_slug",
      "type": "string",
      "unit": null,
-     "description": "Program of the observation (programs.program_slug)."
+     "description": "Program of the observation (programs.program_slug).",
+     "references": {
+      "table": "programs",
+      "column": "program_slug"
+     }
     },
     {
      "name": "field",
@@ -1100,34 +1354,43 @@
   },
   "pointings": {
    "name": "pointings",
-   "description": "One row per NIRSpec MSA pointing of an observation in the release: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.",
+   "description": "One row per NIRSpec MSA pointing of an observation in this catalog: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.",
    "key": [
     "observation",
     "pointing_id"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
    ],
    "columns": [
     {
      "name": "observation",
      "type": "string",
      "unit": null,
-     "description": "Observation the pointing belongs to (observations.observation)."
+     "description": "Observation the pointing belongs to (observations.observation).",
+     "references": {
+      "table": "observations",
+      "column": "observation"
+     }
     },
     {
      "name": "pointing_id",
      "type": "int64",
      "unit": null,
-     "description": "Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this release."
+     "description": "Number of the pointing within its observation, from 1: with observation, the key of this table. Only valid within this catalog."
     },
     {
      "name": "msa_metadata_id",
-     "from": "msametid",
      "type": "int64",
      "unit": null,
      "description": "MSA metadata ID of the mask configuration (MSAMETID; the smallest, when the pointing's exposures carry several)."
     },
     {
      "name": "msa_metadata_file",
-     "from": "msametfl",
      "type": "string",
      "unit": null,
      "description": "Name of the MSA metadata file of the mask (MSAMETFL)."
@@ -1140,35 +1403,30 @@
     },
     {
      "name": "jwst_program_id",
-     "from": "jwst_program",
      "type": "int64",
      "unit": null,
      "description": "JWST program number (STScI) the pointing was observed under."
     },
     {
      "name": "jwst_observation_ids",
-     "from": "jwst_obs_ids",
      "type": "list",
      "unit": null,
      "description": "JWST observation numbers of the pointing within its program."
     },
     {
      "name": "ra",
-     "from": "ra_center",
      "type": "float64",
      "unit": "deg",
      "description": "Right ascension of the center of the MSA (ICRS)."
     },
     {
      "name": "dec",
-     "from": "dec_center",
      "type": "float64",
      "unit": "deg",
      "description": "Declination of the center of the MSA (ICRS)."
     },
     {
      "name": "position_angle",
-     "from": "pa_aper",
      "type": "float64",
      "unit": "deg",
      "description": "Position angle of the aperture, east of north."
@@ -1199,7 +1457,6 @@
     },
     {
      "name": "exposure_time",
-     "from": "exptime_total",
      "type": "float64",
      "unit": "s",
      "description": "Total exposure time of the pointing, all dispersers together."
@@ -1218,7 +1475,7 @@
     },
     {
      "name": "footprint",
-     "type": "list",
+     "type": "list<float64>",
      "unit": "deg",
      "description": "Outline of the four MSA quadrants on the sky: 32 numbers, the right ascension and declination of the four corners of quadrant 1, then of quadrants 2, 3 and 4."
     }
@@ -1226,30 +1483,43 @@
   },
   "shutters": {
    "name": "shutters",
-   "description": "One row per aperture placed on a target of the release: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
+   "description": "One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.",
    "key": [
     "shutter_id"
+   ],
+   "data_models": [
+    "spectroscopy/1"
+   ],
+   "surfaces": [
+    "catalog",
+    "release"
    ],
    "columns": [
     {
      "name": "shutter_id",
-     "from": "id",
      "type": "int64",
      "unit": null,
-     "description": "Numeric identifier: the key of this table. Only valid within this release."
+     "description": "Numeric identifier: the key of this table. Only valid within this catalog."
     },
     {
      "name": "target_name",
-     "from": "object_id",
      "type": "string",
      "unit": null,
-     "description": "Target the aperture was placed for (spectra.target_name)."
+     "description": "Target the aperture was placed for (spectra.target_name).",
+     "references": {
+      "table": "spectra",
+      "column": "target_name"
+     }
     },
     {
      "name": "observation",
      "type": "string",
      "unit": null,
-     "description": "Observation of the target (observations.observation)."
+     "description": "Observation of the target (observations.observation).",
+     "references": {
+      "table": "observations",
+      "column": "observation"
+     }
     },
     {
      "name": "field",
@@ -1265,14 +1535,12 @@
     },
     {
      "name": "ra",
-     "from": "center_ra",
      "type": "float64",
      "unit": "deg",
      "description": "Right ascension of the aperture center (ICRS)."
     },
     {
      "name": "dec",
-     "from": "center_dec",
      "type": "float64",
      "unit": "deg",
      "description": "Declination of the aperture center (ICRS)."
@@ -1297,14 +1565,14 @@
     },
     {
      "name": "shutter_state",
+     "type": "string",
+     "unit": null,
+     "description": "Role of the shutter.",
      "values": {
       "source": "holds the target",
       "open": "open, on sky",
       "stuck_closed": "failed closed"
-     },
-     "type": "string",
-     "unit": null,
-     "description": "Role of the shutter."
+     }
     },
     {
      "name": "aperture_name",
@@ -1331,6 +1599,13 @@
    "description": "One row per file of the release: where it is, how large, and the sha256 that verifies it.",
    "key": [
     "path"
+   ],
+   "data_models": [
+    "spectroscopy/1",
+    "imaging-field/1"
+   ],
+   "surfaces": [
+    "release"
    ],
    "columns": [
     {
@@ -1371,16 +1646,23 @@
     },
     {
      "name": "spectrum_name",
-     "from": "spectrum_id",
      "type": "string",
      "unit": null,
-     "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files."
+     "description": "Name of the spectrum the file belongs to (spectra.spectrum_name). Empty for field-level files.",
+     "references": {
+      "table": "spectra",
+      "column": "spectrum_name"
+     }
     },
     {
      "name": "program_slug",
      "type": "string",
      "unit": null,
-     "description": "Program the file comes from. Empty for field-level files."
+     "description": "Program the file comes from. Empty for field-level files.",
+     "references": {
+      "table": "programs",
+      "column": "program_slug"
+     }
     },
     {
      "name": "field",
@@ -1405,19 +1687,13 @@
      "type": "bool",
      "unit": null,
      "description": "True when the file's FITS header carries the release name (CMPFRDR); its bytes then differ from the file as reduced (spectra.file_hash) by that one header card."
+    },
+    {
+     "name": "decompressed_sha256",
+     "type": "string",
+     "unit": null,
+     "description": "sha256 (hex) of the file once decompressed, for a file stored gzipped (a mosaic): the hash fixed when the release was frozen, against which the decompressed file is verified. Empty for a file that is not stored gzipped."
     }
-   ],
-   "drop": [
-    "storage_key",
-    "backend",
-    "bucket",
-    "content_hash",
-    "archive_key",
-    "byte_state",
-    "stamped_hash",
-    "delivered_hash",
-    "delivered_size_bytes",
-    "mosaics"
    ]
   }
  }

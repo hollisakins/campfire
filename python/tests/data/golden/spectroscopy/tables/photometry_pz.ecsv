@@ -2,7 +2,7 @@
 # ---
 # delimiter: ','
 # datatype:
-# - {"name":"match_id","datatype":"int64","description":"Match number (photometry.match_id): the key of this table."}
+# - {"name":"match_id","datatype":"int64","description":"Match number (catalog_matches.match_id): the key of this table."}
 # - {"name":"object_id","datatype":"int64","description":"Numeric identifier of the object (objects.object_id)."}
 # - {"name":"object_name","datatype":"string","description":"Coordinate-based name of the object (objects.object_name)."}
 # - {"name":"catalog_name","datatype":"string","description":"Photometric catalog the fit comes from, with its version."}

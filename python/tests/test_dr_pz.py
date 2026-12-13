@@ -77,16 +77,16 @@ class _S3:
 
 
 def test_rows_are_the_matches_with_a_file_in_match_order():
-    objects = [{'id': 1, 'object_id': 'J1'}, {'id': 2, 'object_id': 'J2'}, {'id': 3, 'object_id': 'J3'}]
-    photometry = [
-        {'id': 30, 'object_id': 3, 'field': 'egs', 'has_pz': True, 'catalog_name': 'CAT v1'},
-        {'id': 10, 'object_id': 1, 'field': 'egs', 'has_pz': True, 'catalog_name': 'CAT v1'},
-        {'id': 20, 'object_id': 2, 'field': 'egs', 'has_pz': False, 'catalog_name': 'CAT v1'},     # no fit
+    objects = [{'object_id': 1, 'object_name': 'J1'}, {'object_id': 2, 'object_name': 'J2'}, {'object_id': 3, 'object_name': 'J3'}]
+    matches = [
+        {'match_id': 30, 'object_id': 3, 'field': 'egs', 'has_pz': True, 'catalog_name': 'CAT v1'},
+        {'match_id': 10, 'object_id': 1, 'field': 'egs', 'has_pz': True, 'catalog_name': 'CAT v1'},
+        {'match_id': 20, 'object_id': 2, 'field': 'egs', 'has_pz': False, 'catalog_name': 'CAT v1'},     # no fit
     ]
     s3 = _S3({'data/photometry/egs/J1_pz.json': json.dumps(_sidecar(2.0)).encode()})                # J3's file is gone
-    rows = dr_pz.pz_rows(s3, 'b', photometry, objects)
+    rows = dr_pz.pz_rows(s3, 'b', matches, objects)
     assert [r['match_id'] for r in rows] == [10]
-    assert rows[0]['object_name'] == 'J1' and rows[0]['catalog_name'] == 'CAT v1' and rows[0]['z_best'] == 2.0
+    assert rows[0]['object_name'] == 'J1' and rows[0]['object_id'] == 1 and rows[0]['catalog_name'] == 'CAT v1' and rows[0]['z_best'] == 2.0
     assert rows[0]['z_grid_min'] < 2.0 < rows[0]['z_grid_min'] + rows[0]['z_grid_step'] * (len(rows[0]['pz']) - 1)
     assert rows[0]['template_resolution'] == dr_pz.TEMPLATE_RESOLUTION
     assert abs(rows[0]['template_wav_min'] / 3.0 - 0.09) < 1e-3 and len(rows[0]['template_flux']) > 1000
@@ -108,10 +108,10 @@ def test_a_store_that_answers_404_without_a_code_is_a_missing_file_and_any_other
         def get_object(self, Bucket, Key):
             raise self.err
 
-    match = [{'id': 1, 'object_id': 1, 'field': 'egs', 'has_pz': True}]
-    assert dr_pz.pz_rows(Store(Gone()), 'b', match, [{'id': 1, 'object_id': 'J1'}]) == []
+    match = [{'match_id': 1, 'object_id': 1, 'field': 'egs', 'has_pz': True}]
+    assert dr_pz.pz_rows(Store(Gone()), 'b', match, [{'object_id': 1, 'object_name': 'J1'}]) == []
     with pytest.raises(Denied):
-        dr_pz.pz_rows(Store(Denied()), 'b', match, [{'id': 1, 'object_id': 'J1'}])
+        dr_pz.pz_rows(Store(Denied()), 'b', match, [{'object_id': 1, 'object_name': 'J1'}])
 
 
 def test_band_rows_are_each_catalogs_bands_with_their_wavelengths():

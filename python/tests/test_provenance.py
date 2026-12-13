@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 
 import pytest
 from click.testing import CliRunner
@@ -22,26 +21,26 @@ def mirror(tmp_path, monkeypatch):
     (tmp_path / 'meta').mkdir()
     store = LocalStore(tmp_path / 'meta' / 'campfire.db')
     store.upsert_objects([
-        {'id': 1, 'object_id': 'OBJ-A', 'field': 'uds', 'ra': 34.0, 'dec': -5.0, 'redshift': 5.2, 'redshift_auto': 5.1,
+        {'object_id': 1, 'object_name': 'OBJ-A', 'field': 'uds', 'ra': 34.0, 'dec': -5.0, 'redshift': 5.2, 'redshift_auto': 5.1,
          'redshift_inspected': 5.2, 'redshift_quality': 4, 'version': 3, 'programs': ['pa'], 'gratings': ['PRISM'],
          'observations': ['obs_a'], 'n_targets': 1, 'n_spectra': 1, 'is_active': True, 'lists': ['mylist']},
-        {'id': 2, 'object_id': 'OBJ-B', 'field': 'uds', 'ra': 34.1, 'dec': -5.1, 'redshift': 1.0, 'redshift_auto': 1.0,
+        {'object_id': 2, 'object_name': 'OBJ-B', 'field': 'uds', 'ra': 34.1, 'dec': -5.1, 'redshift': 1.0, 'redshift_auto': 1.0,
          'redshift_quality': 0, 'version': 1, 'programs': ['pa'], 'gratings': ['PRISM'], 'observations': ['obs_a'],
          'n_targets': 1, 'n_spectra': 1, 'is_active': True},
     ])
     store.upsert_spectra([
-        {'id': 10, 'spectrum_id': 'obs_a_prism_t1', 'target_id': 't1', 'object_id': 'OBJ-A', 'grating': 'PRISM',
+        {'spectrum_id': 10, 'spectrum_name': 'obs_a_prism_t1', 'target_name': 't1', 'object_name': 'OBJ-A', 'grating': 'PRISM',
          'program_slug': 'pa', 'observation': 'obs_a', 'field': 'uds', 'science_hash': 'sha256:sciA',
          'cfpipe_version': '1.0.0', 'crds_context': 'jwst_1535.pmap'},
-        {'id': 11, 'spectrum_id': 'obs_a_prism_t2', 'target_id': 't2', 'object_id': 'OBJ-B', 'grating': 'PRISM',
+        {'spectrum_id': 11, 'spectrum_name': 'obs_a_prism_t2', 'target_name': 't2', 'object_name': 'OBJ-B', 'grating': 'PRISM',
          'program_slug': 'pa', 'observation': 'obs_a', 'field': 'uds', 'science_hash': 'sha256:sciB',
          'cfpipe_version': '1.0.0', 'crds_context': 'jwst_1535.pmap'},
     ])
     store.upsert_storage_objects([
         {'storage_key': 'spectra/obs_a/obs_a_prism_t1_spec.fits', 'content_hash': H_AAA, 'size_bytes': 3,
-         'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs_a', 'spectrum_id': 'obs_a_prism_t1'},
+         'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs_a', 'spectrum_name': 'obs_a_prism_t1'},
         {'storage_key': 'spectra/obs_a/obs_a_prism_t2_spec.fits', 'content_hash': 'sha256:' + 'b' * 64, 'size_bytes': 3,
-         'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs_a', 'spectrum_id': 'obs_a_prism_t2'},
+         'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs_a', 'spectrum_name': 'obs_a_prism_t2'},
     ])
     f = tmp_path / 'products' / 'nirspec' / 'obs_a' / 'obs_a_prism_t1_spec.fits'
     f.parent.mkdir(parents=True)
@@ -50,19 +49,20 @@ def mirror(tmp_path, monkeypatch):
                              H_AAA, 3, f.stat().st_mtime)
     store.close()
     # a pulled release holding t1's science under a stamped copy
-    dr = tmp_path / 'dr' / 'DR-t' / 'meta'
-    dr.mkdir(parents=True)
-    conn = sqlite3.connect(str(dr / 'campfire.db'))
-    conn.executescript("""
-        CREATE TABLE release_manifest (storage_key TEXT PRIMARY KEY, component TEXT, program_slug TEXT, field TEXT,
-          product_type TEXT, spectrum_id TEXT, backend TEXT, bucket TEXT, content_hash TEXT, science_hash TEXT,
-          size_bytes INTEGER, archive_key TEXT, byte_state TEXT, stamped_hash TEXT);
-        INSERT INTO release_manifest (storage_key, product_type, spectrum_id, content_hash, science_hash, archive_key, byte_state, stamped_hash)
-        VALUES ('spectra/obs_a/obs_a_prism_t1_spec.fits', 'nirspec_spec', 'obs_a_prism_t1', 'sha256:old', 'sha256:sciA', 'archive/x', 'stamped', 'sha256:stampedA');
-    """)
-    conn.commit()
-    conn.close()
+    rel = _release_store(tmp_path / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
+    rel._conn.execute(
+        "INSERT INTO release_manifest (storage_key, product_type, spectrum_name, content_hash, science_hash, "
+        "archive_key, byte_state, stamped_hash) VALUES ('spectra/obs_a/obs_a_prism_t1_spec.fits', 'nirspec_spec', "
+        "'obs_a_prism_t1', 'sha256:old', 'sha256:sciA', 'archive/x', 'stamped', 'sha256:stampedA')")
+    rel.commit()
+    rel.close()
     return tmp_path
+
+
+def _release_store(path):
+    """An empty release store (the store's own tables, the release's none)."""
+    from campfire.dr_store import ReleaseStore
+    return ReleaseStore(path, _tables=[])
 
 
 def test_build_records_the_objects_now_and_the_bytes_on_disk(mirror):
@@ -70,11 +70,12 @@ def test_build_records_the_objects_now_and_the_bytes_on_disk(mirror):
     doc = build(store, mirror, observations=['obs_a'], base_url='https://t/api/v1', latest_dr='DR-t')
     store.close()
     assert doc['format'] == FORMAT and doc['channel'] == 'live' and doc['latest_dr'] == 'DR-t'
-    assert [o['object_id'] for o in doc['objects']] == ['OBJ-A', 'OBJ-B']
+    assert [o['object_name'] for o in doc['objects']] == ['OBJ-A', 'OBJ-B']
     a = doc['objects'][0]
     assert a['version'] == 3 and a['redshift'] == 5.2 and a['redshift_quality'] == 4 and a['programs'] == ['pa']
     f1, f2 = doc['files']
-    assert f1['spectrum_id'] == 'obs_a_prism_t1' and f1['sha256'] == H_AAA == f1['server_hash']
+    assert f1['spectrum_name'] == 'obs_a_prism_t1' and f1['sha256'] == H_AAA == f1['server_hash']
+    assert f1['object_name'] == 'OBJ-A' and 'spectrum_id' not in f1 and 'object_id' not in f1
     assert f1['local_path'] == 'nirspec/obs_a/obs_a_prism_t1_spec.fits' and f1['science_hash'] == 'sha256:sciA'
     assert f1['in_releases'] == ['DR-t'] and f1['cfpipe_version'] == '1.0.0'
     assert f2['sha256'] is None and f2['local_path'] is None and f2['in_releases'] == []
@@ -83,9 +84,9 @@ def test_build_records_the_objects_now_and_the_bytes_on_disk(mirror):
 
 def test_build_selects_by_list_program_and_name(mirror):
     store = LocalStore(mirror / 'meta' / 'campfire.db')
-    assert [o['object_id'] for o in build(store, mirror, lists=['mylist'])['objects']] == ['OBJ-A']
-    assert [o['object_id'] for o in build(store, mirror, programs=['pa'])['objects']] == ['OBJ-A', 'OBJ-B']
-    assert [o['object_id'] for o in build(store, mirror, objects=['OBJ-B'])['objects']] == ['OBJ-B']
+    assert [o['object_name'] for o in build(store, mirror, lists=['mylist'])['objects']] == ['OBJ-A']
+    assert [o['object_name'] for o in build(store, mirror, programs=['pa'])['objects']] == ['OBJ-A', 'OBJ-B']
+    assert [o['object_name'] for o in build(store, mirror, objects=['OBJ-B'])['objects']] == ['OBJ-B']
     with pytest.raises(ProvenanceError, match='select something'):
         build(store, mirror)
     with pytest.raises(ProvenanceError, match='not in the local catalog'):
@@ -114,7 +115,7 @@ def test_check_offline_against_the_disk_the_local_stores_and_a_release(mirror):
 
     # the file on disk changed, the object was re-inspected
     (mirror / 'products' / 'nirspec' / 'obs_a' / 'obs_a_prism_t1_spec.fits').write_bytes(b'AAB')
-    store.upsert_objects([{'id': 1, 'object_id': 'OBJ-A', 'redshift': 5.3, 'redshift_quality': 4, 'version': 4,
+    store.upsert_objects([{'object_id': 1, 'object_name': 'OBJ-A', 'redshift': 5.3, 'redshift_quality': 4, 'version': 4,
                            'programs': ['pa'], 'is_active': True}])
     res = check(doc, mirror, store=store)
     assert res['files'][0]['local'] == 'modified' and res['problems'] == 1
@@ -184,9 +185,9 @@ def test_check_offline_counts_a_file_no_store_holds_as_unresolved(mirror):
     store = LocalStore(mirror / 'meta' / 'campfire.db')
     store.upsert_storage_objects([{'storage_key': 'spectra/obs_a/obs_a_prism_t1_spec.fits',
                                    'content_hash': 'sha256:' + 'd' * 64, 'size_bytes': 3, 'product_type': 'nirspec_spec',
-                                   'status': 'active', 'observation': 'obs_a', 'spectrum_id': 'obs_a_prism_t1'}])
+                                   'status': 'active', 'observation': 'obs_a', 'spectrum_name': 'obs_a_prism_t1'}])
     store.close()
-    doc = {'format': FORMAT, 'files': [{'spectrum_id': 'obs_a_prism_t1', 'sha256': H_AAA, 'server_hash': H_AAA,
+    doc = {'format': FORMAT, 'files': [{'spectrum_name': 'obs_a_prism_t1', 'sha256': H_AAA, 'server_hash': H_AAA,
                                         'science_hash': 'sha256:sciA', 'local_path': None}], 'objects': []}
     res = check(doc, mirror)
     assert res['files'][0]['archive'].startswith('in DR-t')          # the release store still holds that science
@@ -200,6 +201,30 @@ def test_load_refuses_another_format(tmp_path):
     p.write_text('{"format": "other"}')
     with pytest.raises(ProvenanceError):
         load(p)
+
+
+def test_load_reads_a_version_1_file_under_the_new_keys(mirror):
+    """A file written before the rename named the spectrum and the object
+    under spectrum_id / object_id (the names): it still checks."""
+    p = mirror / 'old.json'
+    p.write_text(json.dumps({
+        'format': 'campfire-provenance/1',
+        'objects': [{'object_id': 'OBJ-A', 'version': 3, 'redshift': 5.2, 'redshift_quality': 4}],
+        'files': [{'spectrum_id': 'obs_a_prism_t1', 'object_id': 'OBJ-A', 'sha256': H_AAA, 'server_hash': H_AAA,
+                   'science_hash': 'sha256:sciA', 'local_path': 'nirspec/obs_a/obs_a_prism_t1_spec.fits'}],
+    }))
+    doc = load(p)
+    assert doc['format'] == FORMAT == 'campfire-provenance/2'
+    assert doc['files'][0]['spectrum_name'] == 'obs_a_prism_t1' and doc['files'][0]['object_name'] == 'OBJ-A'
+    assert doc['objects'][0]['object_name'] == 'OBJ-A' and 'object_id' not in doc['objects'][0]
+    store = LocalStore(mirror / 'meta' / 'campfire.db')
+    try:
+        res = check(doc, mirror, store=store, dr='DR-t')
+    finally:
+        store.close()
+    assert res['files'][0]['spectrum_name'] == 'obs_a_prism_t1' and res['files'][0]['local'] == 'ok'
+    assert res['files'][0]['release'] == 'in DR-t, same science'
+    assert res['objects'] == [{'object_name': 'OBJ-A', 'state': 'unchanged'}]
 
 
 def test_provenance_commands(mirror):
@@ -275,7 +300,7 @@ KEY2 = 'spectra/obs_a/obs_a_prism_t2_spec.fits'
 
 
 def _live(key, match='file', file_hash=None):
-    return {'spectrum_id': key.split('/')[-1][:-10], 'storage_key': key, 'match': match, 'file_hash': file_hash}
+    return {'spectrum_name': key.split('/')[-1][:-10], 'storage_key': key, 'match': match, 'file_hash': file_hash}
 
 
 def _member(tag, key, *, byte_state='stamped', content_hash='sha256:old', stamped_hash=H_STAMP):
@@ -441,17 +466,19 @@ def test_pull_loads_the_release_catalog_on_every_run_and_records_present_files(m
     # given a row for the key) records the present file
     def loader(tag):
         loaded.append(tag)
-        store = LocalStore(mirror / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
+        from campfire.dr_store import open_store
+        store = open_store(mirror / 'dr' / 'DR-t')
         store.upsert_storage_objects([{'storage_key': KEY2, 'content_hash': H_STAMP, 'size_bytes': 7,
                                        'product_type': 'nirspec_spec', 'status': 'active', 'observation': 'obs_a',
-                                       'spectrum_id': 'obs_a_prism_t2'}])
+                                       'spectrum_name': 'obs_a_prism_t2'}])
         store.close()
 
     loaded = []
     res = pull(doc, mirror, api=api, release_loader=loader, fetch=_fake_fetch)
     assert loaded == ['DR-t'] and res['files'][1]['status'] == 'present' and 'catalog' not in res['files'][1]
     assert res['summary']['catalog_not_loaded'] == 0
-    store = LocalStore(mirror / 'dr' / 'DR-t' / 'meta' / 'campfire.db')
+    from campfire.dr_store import open_store
+    store = open_store(mirror / 'dr' / 'DR-t')
     row = store._conn.execute("SELECT local_path, local_file_hash FROM storage_objects WHERE storage_key = ?",
                               (KEY2,)).fetchone()
     store.close()

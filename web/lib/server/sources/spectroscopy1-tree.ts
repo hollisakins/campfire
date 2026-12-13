@@ -4,13 +4,15 @@ import { isAnd, isCone, isExists, isGroup, isOr, isPredicate, type PredicateNode
  * The portal's filter tree, written against the live catalog's tables
  * (lib/catalog-query/catalogue.ts), as a tree over a `spectroscopy/1`
  * release's own tables and columns. The release has no targets table (a
- * spectrum carries its program, observation and field) and its photometry is
- * one row per match with a `<band>_flux` column per band, so:
+ * spectrum carries its program, observation and field), and a band is read
+ * from its photometry_wide table, one row per match with a `<band>_flux`
+ * column per band (in uJy), so:
  *
  *   targets            its conditions move onto the spectrum; a sky position
  *                      is the object's
  *   photometry         a band's magnitude window becomes a window on its flux
- *   catalog_matches    the release's photometry table
+ *                      in photometry_wide
+ *   catalog_matches    the release's catalog_matches table
  *
  * What the release cannot answer (lists, review state, a band's S/N) is
  * refused with a sentence the filter bar shows.
@@ -24,7 +26,7 @@ type Scope = 'objects' | 'spectra' | 'targets' | 'lines' | 'line_fits' | 'photom
 /** live column -> release column, per live table. A column not listed is refused. */
 const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
   objects: {
-    id: 'object_id', object_id: 'object_name', field: 'field', ra: 'ra', dec: 'dec',
+    object_id: 'object_id', object_name: 'object_name', field: 'field', ra: 'ra', dec: 'dec',
     max_snr: 'max_snr', max_exposure_time: 'max_exposure_time',
     photo_z: 'photo_z', photo_z_err_lo: 'photo_z_err_lo', photo_z_err_hi: 'photo_z_err_hi',
     has_photometry: 'has_photometry', redshift: 'redshift', redshift_quality: 'redshift_quality',
@@ -32,7 +34,7 @@ const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
     inspected_used_auto: 'inspected_used_auto',
   },
   spectra: {
-    id: 'spectrum_id', spectrum_id: 'spectrum_name', target_id: 'target_name', grating: 'grating', filter: 'filter',
+    spectrum_id: 'spectrum_id', spectrum_name: 'spectrum_name', target_name: 'target_name', grating: 'grating', filter: 'filter',
     signal_to_noise: 'signal_to_noise', exposure_time: 'exposure_time', redshift_auto: 'redshift_auto',
     chi2_min: 'chi2_min', confidence: 'confidence', dq_flags: 'dq_flags', program_slug: 'program_slug',
     observation: 'observation', date_obs: 'date_obs', cfpipe_version: 'cfpipe_version',
@@ -40,8 +42,8 @@ const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
   },
   // a target's conditions, on the spectrum row that stands for it
   targets: {
-    target_id: 'target_name', field: 'field', program_slug: 'program_slug', observation: 'observation',
-    max_snr: 'signal_to_noise', max_exposure_time: 'exposure_time', redshift_auto: 'redshift_auto', dq_flags: 'dq_flags',
+    target_name: 'target_name', field: 'field', program_slug: 'program_slug', observation: 'observation',
+    max_snr: 'signal_to_noise', max_exposure_time: 'exposure_time',
   },
   lines: {
     spectrum_id: 'spectrum_id', line: 'line', component: 'component', wave_rest: 'wave_rest', wave_obs: 'wave_obs',
@@ -51,15 +53,15 @@ const COLUMNS: Record<Exclude<Scope, 'photometry'>, Record<string, string>> = {
     blend_into: 'blend_into', tied_to: 'tied_to', label: 'label', members: 'members',
   },
   line_fits: {
-    spectrum_id: 'spectrum_id', target_id: 'target_name', grating: 'grating', program_slug: 'program_slug',
+    spectrum_id: 'spectrum_id', grating: 'grating', program_slug: 'program_slug',
     observation: 'observation', z_used: 'z_used', z_source: 'z_source', z_quality: 'z_quality',
-    object_id: 'object_name', z_fit: 'z_fit', z_fit_err: 'z_fit_err', dv: 'dv', dv_err: 'dv_err',
+    fit_object_name: 'fit_object_name', z_fit: 'z_fit', z_fit_err: 'z_fit_err', dv: 'dv', dv_err: 'dv_err',
     sigma_v: 'sigma_v', sigma_v_err: 'sigma_v_err', kin_source: 'kin_source', n_lines: 'n_lines',
     n_detected: 'n_detected', n_broad: 'n_broad', chi2: 'chi2', dof: 'dof', fit_version: 'fit_version',
     cfpipe_version: 'cfpipe_version', f_lsf: 'f_lsf', stale_redshift: 'stale_redshift',
   },
   catalog_matches: {
-    id: 'match_id', object_id: 'object_id', field: 'field', ra: 'ra', dec: 'dec', catalog_name: 'catalog_name',
+    match_id: 'match_id', object_id: 'object_id', field: 'field', ra: 'ra', dec: 'dec', catalog_name: 'catalog_name',
     catalog_id: 'catalog_id', match_distance_arcsec: 'match_distance_arcsec', photo_z: 'photo_z',
     photo_z_err_lo: 'photo_z_err_lo', photo_z_err_hi: 'photo_z_err_hi', has_pz: 'has_pz',
   },
@@ -90,7 +92,7 @@ function fluxOfMag(mag: number): number {
   return 10 ** ((23.9 - mag) / 2.5);
 }
 
-/** `exists photometry where band = X [and mag ...]` over the wide table. */
+/** `exists photometry where band = X [and mag ...]` over the wide table (photometry_wide, fluxes in uJy). */
 function photometryWhere(where: TreeNode[]): TreeNode[] {
   let band: string | null = null;
   const rest: PredicateNode[] = [];
@@ -108,7 +110,6 @@ function photometryWhere(where: TreeNode[]): TreeNode[] {
       out.push({ ...n, col: n.col === 'flux' ? flux : `${flux}_err` });
     } else if (n.col === 'mag') {
       // brighter = smaller magnitude = larger flux
-      out.push({ col: 'flux_unit', op: 'eq', v: 'uJy' });
       const f = (m: unknown) => (typeof m === 'number' ? fluxOfMag(m) : null);
       if (n.op === 'between' && Array.isArray(n.v)) out.push({ col: flux, op: 'between', v: [f(n.v[1]), f(n.v[0])] });
       else if (n.op === 'lte' || n.op === 'lt') out.push({ col: flux, op: n.op === 'lte' ? 'gte' : 'gt', v: f(n.v) });
@@ -143,10 +144,11 @@ function translate(node: TreeNode, scope: Scope): TreeNode | null {
     const not = node.not ? { not: true as const } : {};
     const where = node.where ?? [];
     if (child === 'object_list_members') refuse(child);
-    if (child === 'photometry') return { exists: 'photometry', where: photometryWhere(where), ...not };
+    // photometry_wide is a release table the live vocabulary has no name for; release_query resolves it
+    if (child === 'photometry') return { exists: 'photometry_wide', where: photometryWhere(where), ...not } as unknown as TreeNode;
     if (child === 'catalog_matches') {
       const w = where.map((c) => translate(c, 'catalog_matches')).filter((c): c is TreeNode => c !== null);
-      return { exists: 'photometry', ...(w.length ? { where: w } : {}), ...not };
+      return { exists: 'catalog_matches', ...(w.length ? { where: w } : {}), ...not };
     }
     if (child === 'targets') {
       const w = where.map((c) => translate(c, 'targets')).filter((c): c is TreeNode => c !== null);

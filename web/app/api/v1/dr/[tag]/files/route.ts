@@ -4,6 +4,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { authenticateApiRequest } from '@/lib/api-auth';
 import { drPagesMode } from '@/lib/dr-pages';
+import { releaseBundle } from '@/lib/dr-releases';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getBucketNameForBackend, getS3ClientForBackend } from '@/lib/storage';
 import {
@@ -38,6 +39,10 @@ import {
  *                                 // scope: program slug, component, or `public` (the programs public at
  *                                 // the freeze, one file per table); covered_by_public marks a program
  *                                 // file whose rows the public file already holds
+ *   bundle: { url, sha256, size_bytes } | null
+ *                                 // the release bundle (what `campfire pull --dr` reads), presigned,
+ *                                 // to whoever this route answers: the bundle holds the release's
+ *                                 // public data only, the same as the files. null: not built.
  * }
  */
 
@@ -95,6 +100,24 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
       })),
     );
 
+    const recorded = releaseBundle(release.bundle, tag);
+    const sha = (release.bundle as { sha256?: unknown } | null)?.sha256;
+    const bundle = recorded && typeof sha === 'string'
+      ? {
+          url: await getSignedUrl(
+            client,
+            new GetObjectCommand({
+              Bucket: bucket,
+              Key: recorded.storageKey,
+              ResponseContentDisposition: `attachment; filename="${recorded.name}"`,
+            }),
+            { expiresIn: URL_TTL_SECONDS },
+          ),
+          sha256: sha,
+          size_bytes: recorded.size,
+        }
+      : null;
+
     return NextResponse.json(
       {
         tag: release.tag,
@@ -117,6 +140,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
         complete,
         programs,
         files,
+        bundle,
       },
       { headers: noStore },
     );

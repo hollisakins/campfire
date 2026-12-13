@@ -20,7 +20,7 @@ export function useNearbyObjectsQuery(params: {
   dec: number;
   radiusArcsec: number;
   limit: number;
-  /** object_id to leave out of the result (the object being viewed). */
+  /** Object name to leave out of the result (the object being viewed). */
   exclude?: string;
   enabled?: boolean;
 }) {

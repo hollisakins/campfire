@@ -28,9 +28,9 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- Fixture
 -- ---------------------------------------------------------------------------
-INSERT INTO programs (slug, program_name, is_public) VALUES ('zzz_mi_prog', 'Mosaics Instrument Program', true);
-INSERT INTO fields (name) VALUES ('zzz_mi');
-INSERT INTO observations (name, program_slug, jwst_program_id, field) VALUES ('zzz_mi_obs', 'zzz_mi_prog', 9501, 'zzz_mi');
+INSERT INTO programs (program_slug, program_name, is_public) VALUES ('zzz_mi_prog', 'Mosaics Instrument Program', true);
+INSERT INTO fields (field) VALUES ('zzz_mi');
+INSERT INTO observations (observation, program_slug, jwst_program_id, field) VALUES ('zzz_mi_obs', 'zzz_mi_prog', 9501, 'zzz_mi');
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-0000-0000-0000000000e1', 'zzz-mi-admin@test.invalid'),
@@ -272,7 +272,7 @@ BEGIN
     RAISE EXCEPTION 'acswfc-only counts are off: %', r.counts;
   END IF;
   -- the field row is frozen with either instrument (the field pages read it)
-  IF NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzzmi-a' AND name = 'zzz_mi') THEN
+  IF NOT EXISTS (SELECT 1 FROM dr_fields WHERE tag = 'DR-zzzmi-a' AND field = 'zzz_mi') THEN
     RAISE EXCEPTION 'an acswfc component should freeze its field row';
   END IF;
 
@@ -307,7 +307,7 @@ BEGIN
   END IF;
 
   -- the frozen twin is the live row, column for column
-  IF EXISTS (SELECT 1 FROM dr_mosaics d JOIN mosaics m ON m.id = d.id
+  IF EXISTS (SELECT 1 FROM dr_mosaics d JOIN mosaics m ON m.mosaic_id = d.mosaic_id
              WHERE d.tag = 'DR-zzzmi-b' AND to_jsonb(d) - 'tag' <> to_jsonb(m)) THEN
     RAISE EXCEPTION 'dr_mosaics is not a verbatim copy of mosaics';
   END IF;

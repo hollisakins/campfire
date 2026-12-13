@@ -8,10 +8,10 @@ const CENTER = { ra: 150.1, dec: 2.2 };
 
 function shutter(over: Partial<FigureShutter> = {}): FigureShutter {
   return {
-    object_id: 't1',
+    target_name: 't1',
     observation: 'obs-a',
-    center_ra: CENTER.ra,
-    center_dec: CENTER.dec,
+    ra: CENTER.ra,
+    dec: CENTER.dec,
     position_angle: 0,
     shutter_state: 'open',
     aperture_width_arcsec: 0.2,
@@ -49,8 +49,8 @@ describe('shuttersSvg', () => {
     const cosDec = Math.cos((CENTER.dec * Math.PI) / 180);
     // 2" East and 3" North of the centre.
     const s = shutter({
-      center_ra: CENTER.ra + 2 / 3600 / cosDec,
-      center_dec: CENTER.dec + 3 / 3600,
+      ra: CENTER.ra + 2 / 3600 / cosDec,
+      dec: CENTER.dec + 3 / 3600,
     });
     const pts = firstPolygon(shuttersSvg([s], CENTER.ra, CENTER.dec, scale, size));
     const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;

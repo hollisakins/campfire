@@ -61,6 +61,10 @@ def test_values_missing_is_null_lists_split_non_finite_kept():
     assert (v('nan', 'float64'), v('inf', 'float64'), v('-inf', 'float64')) == ('NaN', 'Infinity', '-Infinity')
     assert v('True', 'bool') is True and v('False', 'bool') is False
     assert v('glass,ceers', 'list') == ['glass', 'ceers'] and v('PRISM', 'list') == ['PRISM']
+    # a typed list holds its element type; a timestamp is its ISO text
+    assert v('12,13', 'list<int64>') == [12, 13] and v('1.5,nan', 'list<float64>') == [1.5, 'NaN']
+    assert v('a,b', 'list<string>') == ['a', 'b'] and v('', 'list<int64>') is None
+    assert v('2026-04-20T15:44:03.077+00:00', 'timestamp') == '2026-04-20T15:44:03.077+00:00'
     with pytest.raises(IndexBuildError):
         v('yes', 'bool')
     json.dumps([v('nan', 'float64')], allow_nan=False)      # what goes over the wire is strict JSON
@@ -73,18 +77,32 @@ def test_index_tables_of_the_golden_release():
     assert data_model == record['data_model'] == 'spectroscopy/1'
     by_name = {t['name']: t for t in tables}
     # the data model's order, every table of the bundle, the rows the release declares
-    assert [t['name'] for t in tables] == ['objects', 'spectra', 'line_fits', 'lines', 'photometry', 'photometry_bands', 'photometry_pz', 'programs', 'observations', 'pointings', 'shutters', 'files']
+    assert [t['name'] for t in tables] == ['objects', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry',
+                                          'photometry_bands', 'photometry_wide', 'photometry_pz', 'programs', 'observations',
+                                          'pointings', 'shutters', 'files']
     assert by_name['programs']['key'] == ['program_slug'] and by_name['observations']['key'] == ['observation']
     assert {t['file'][len('tables/'):-len('.ecsv')]: t['rows'] for t in record['tables']} == {n: t['rows'] for n, t in by_name.items()}
     assert {t['file'][len('tables/'):-len('.ecsv')]: t['sha256'] for t in record['tables']} == {n: t['sha256'] for n, t in by_name.items()}
     assert by_name['objects']['key'] == ['object_id'] and by_name['lines']['key'] == ['spectrum_id', 'line']
     types = {c['name']: c['type'] for c in by_name['objects']['columns']}
     assert types['object_id'] == 'int64' and types['programs'] == 'list' and types['ra'] == 'float64'
-    # columns come from the file, not from today's declaration: the per-band photometry columns are there
-    assert len(by_name['photometry']['columns']) > 13
+    # the model's types, as the bundle states them: typed lists and timestamps (the ECSV says string)
+    assert types['reviewed_spectrum_ids'] == 'list<int64>' and types['last_inspected_at'] == 'timestamp'
+    assert {c['name']: c['type'] for c in by_name['photometry_pz']['columns']}['pz'] == 'list<float64>'
+    # columns come from the file, not from today's declaration: the per-band columns of the wide table are there
+    wide = {c['name']: c['type'] for c in by_name['photometry_wide']['columns']}
+    assert len(wide) > 13 and wide['f444w_flux'] == 'float64'
+    # what the schema's model_tables / model_columns say of each table, from the same document
+    assert by_name['photometry_wide']['data_models'] == ['spectroscopy/1'] and by_name['photometry_wide']['surfaces'] == ['release']
+    described = [c['name'] for c in by_name['photometry_wide']['model_columns']]
+    assert described[-2:] == ['<band>_flux', '<band>_flux_err'] and 'f444w_flux' not in described
+    assert by_name['objects']['surfaces'] == ['catalog', 'release']
+    quality = next(c for c in by_name['objects']['model_columns'] if c['name'] == 'redshift_quality')
+    assert quality['value_labels']['4'] and quality['bit_labels'] is None
     assert all(c['description'] for c in by_name['spectra']['columns'])
     obj = by_name['objects']['records'][0]
     assert isinstance(obj['object_id'], int) and isinstance(obj['programs'], list) and isinstance(obj['ra'], float)
+    assert all(isinstance(i, int) for o in by_name['objects']['records'] for i in o['reviewed_spectrum_ids'] or [])
     assert all(len(r) == len(t['columns']) for t in tables for r in t['records'])
     json.dumps([t['records'] for t in tables], allow_nan=False)
 
@@ -236,7 +254,7 @@ def _cleanup():
 
 
 def _content():
-    """A hash of every table's rows, in key order."""
+    """A hash of every table's rows (the schema's model_tables and model_columns too), in key order."""
     names = _query(f"SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE schemaname = '{SCHEMA}';").split(',')
     return {n: _query(f"SELECT md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '')) || ' ' || count(*) FROM {SCHEMA}.{n} t;")
             for n in names}
@@ -253,7 +271,29 @@ def test_the_golden_release_loads_reads_and_rebuilds():
         sealed = load_index(PsqlClient(), TAG, data_model, tables, batch_rows=7)
         assert sealed['schema'] == SCHEMA and sealed['rows'] == {t['name']: t['rows'] for t in tables}
         first = _content()
+        model = {n: first.pop(n) for n in ('model_tables', 'model_columns')}
         assert {n: int(v.split()[1]) for n, v in first.items()} == {t['name']: t['rows'] for t in tables}
+        first.update(model)
+        # the schema describes its tables as the catalog does: the same columns as catalog.model_*
+        for view in ('model_tables', 'model_columns'):
+            want = _query(f"SELECT string_agg(column_name || ' ' || data_type, ',' ORDER BY ordinal_position) "
+                          f"FROM information_schema.columns WHERE table_schema = 'catalog' AND table_name = '{view}';")
+            got = _query(f"SELECT string_agg(column_name || ' ' || data_type, ',' ORDER BY ordinal_position) "
+                         f"FROM information_schema.columns WHERE table_schema = '{SCHEMA}' AND table_name = '{view}';")
+            assert got == want and got
+        assert _query(f"SELECT string_agg(table_name, ',' ORDER BY position) FROM {SCHEMA}.model_tables;") == \
+            ','.join(t['name'] for t in tables)
+        assert _query(f"SELECT string_agg(column_name, ',' ORDER BY position) FROM {SCHEMA}.model_columns "
+                      f"WHERE table_name = 'photometry_wide' AND column_name LIKE '<band>%';") == '<band>_flux,<band>_flux_err'
+        assert _query(f"SELECT string_agg(column_name, ',' ORDER BY position) FROM {SCHEMA}.model_columns "
+                      f"WHERE table_name = 'lines' AND is_key;") == 'spectrum_id,line'
+        # the model's release SQL types: timestamps and typed lists
+        types = _query(f"SELECT string_agg(table_name || '.' || column_name || ' ' || data_type || ' ' || udt_name, ',' ORDER BY table_name, column_name) "
+                       f"FROM information_schema.columns WHERE table_schema = '{SCHEMA}' AND (table_name, column_name) IN "
+                       f"(('objects', 'last_inspected_at'), ('objects', 'reviewed_spectrum_ids'), ('photometry_pz', 'pz'), "
+                       f"('objects', 'programs'));")
+        assert types == ('objects.last_inspected_at timestamp with time zone timestamptz,objects.programs ARRAY _text,'
+                         'objects.reviewed_spectrum_ids ARRAY _int8,photometry_pz.pz ARRAY _float8')
         # the public SQL reader finds the schema in the registry and joins its tables
         as_reader = "BEGIN; SET LOCAL ROLE campfire_reader;\n"
         assert _query(as_reader + f"SELECT schema_name || ' ' || data_model FROM public.releases WHERE tag = '{TAG}'; ROLLBACK;") \
@@ -265,6 +305,12 @@ def test_the_golden_release_loads_reads_and_rebuilds():
         assert lists == 'text[] true'
         refused = run_sql(f"DELETE FROM {SCHEMA}.objects;")
         assert refused.returncode != 0 and 'sealed data release' in refused.stderr
+        # the description of the tables is sealed with them, owned and granted as they are
+        refused = run_sql(f"DELETE FROM {SCHEMA}.model_columns;")
+        assert refused.returncode != 0 and 'sealed data release' in refused.stderr
+        assert _query(f"SELECT string_agg(DISTINCT tableowner, ',') FROM pg_tables WHERE schemaname = '{SCHEMA}';") == \
+            'campfire_release_owner'
+        assert _query(as_reader + f"SELECT count(*) FROM {SCHEMA}.model_tables; ROLLBACK;").splitlines()[-1] == str(len(tables))
         # the recovery promise: drop the schema, rebuild it from the files, same rows
         load_index(PsqlClient(), TAG, data_model, tables, rebuild=True)
         assert _content() == first

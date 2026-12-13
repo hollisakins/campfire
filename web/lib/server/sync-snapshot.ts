@@ -24,7 +24,7 @@ import type { SyncStreamName } from '@/lib/server/sync-streams';
  */
 
 /** Bump when the file format changes; the client refuses versions it does not know. */
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 2;
 
 /** Newest ready snapshots kept; older files and rows are pruned by the builder. */
 export const SYNC_SNAPSHOT_KEEP = 3;

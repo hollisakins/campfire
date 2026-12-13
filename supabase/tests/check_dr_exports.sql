@@ -8,9 +8,9 @@
 --   1. dr_export_partitions lists the 'public' partition of every table with
 --      rows and the field-level file lists, with a key-safe storage key; no
 --      per-program files (a release is public);
---   2. spectra partition == get_spectra_for_sync([P]) (ids); line_fits
---      partition == get_line_fits_for_sync([P]) (ids + staleness); objects
---      partition == get_objects_for_sync([P]) on id, n_spectra, gratings
+--   2. spectra partition == get_spectra_for_sync([P]) (spectrum_id); line_fits
+--      partition == get_line_fits_for_sync([P]) (spectrum_id + staleness); objects
+--      partition == get_objects_for_sync([P]) on object_id, n_spectra, gratings
 --      (the scoped aggregates); members partition == the NIRSpec members of
 --      P; the nircam/<field> partition == the published mosaics;
 --   3. keyset paging with a small limit covers each partition exactly once;
@@ -105,16 +105,16 @@ BEGIN
   -- ------------------------------------------------------------------ 2.
   -- spectra: ids equal the live scoped sync for [prog]
   SELECT count(*) INTO bad FROM (
-    SELECT (r.row_json->>'id')::int AS id FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000) r
+    SELECT (r.row_json->>'spectrum_id')::int AS spectrum_id FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000) r
     EXCEPT
-    SELECT (e->>'id')::int FROM get_spectra_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL) s,
+    SELECT (e->>'spectrum_id')::int FROM get_spectra_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL) s,
            jsonb_array_elements(s.spectra) e
   ) x;
   SELECT count(*) INTO n2 FROM (
-    SELECT (e->>'id')::int FROM get_spectra_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL) s,
+    SELECT (e->>'spectrum_id')::int FROM get_spectra_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL) s,
            jsonb_array_elements(s.spectra) e
     EXCEPT
-    SELECT (r.row_json->>'id')::int FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000) r
+    SELECT (r.row_json->>'spectrum_id')::int FROM dr_export_rows('DR-seed', 'spectra', prog, NULL, 10000) r
   ) x;
   IF bad <> 0 OR n2 <> 0 THEN RAISE EXCEPTION 'spectra partition differs from the live sync for %: % extra, % missing', prog, bad, n2; END IF;
 
@@ -135,18 +135,18 @@ BEGIN
 
   -- objects: id set and the scoped aggregates (n_spectra, gratings)
   SELECT count(*) INTO bad FROM (
-    SELECT (r.row_json->>'id')::int, (r.row_json->>'n_spectra')::int,
+    SELECT (r.row_json->>'object_id')::int, (r.row_json->>'n_spectra')::int,
            (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'gratings') x)
     FROM dr_export_rows('DR-seed', 'objects', prog, NULL, 10000) r
     EXCEPT
-    SELECT (e->>'id')::int, (e->>'n_spectra')::int,
+    SELECT (e->>'object_id')::int, (e->>'n_spectra')::int,
            (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(e->'gratings') x)
     FROM get_objects_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e
   ) x;
   SELECT count(*) INTO n2 FROM (
-    SELECT (e->>'id')::int FROM get_objects_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e
+    SELECT (e->>'object_id')::int FROM get_objects_for_sync(ARRAY[prog], NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e
     EXCEPT
-    SELECT (r.row_json->>'id')::int FROM dr_export_rows('DR-seed', 'objects', prog, NULL, 10000) r
+    SELECT (r.row_json->>'object_id')::int FROM dr_export_rows('DR-seed', 'objects', prog, NULL, 10000) r
   ) x;
   IF bad <> 0 OR n2 <> 0 THEN RAISE EXCEPTION 'objects partition differs from the live scoped sync for %: % rows differ, % missing', prog, bad, n2; END IF;
   -- nothing in a program's objects file names another program or another
@@ -159,16 +159,16 @@ BEGIN
      OR EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.row_json->'reviewed_spectrum_ids') = 'array'
                                                          THEN r.row_json->'reviewed_spectrum_ids' ELSE '[]'::jsonb END) v
                 WHERE NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.program_slug = pp.program_slug
-                                    AND (s.id::text = v #>> '{}' OR s.spectrum_id = v #>> '{}')))
-     OR (r.row_json->>'z_source_spectrum_id' IS NOT NULL
+                                    AND (s.spectrum_id::text = v #>> '{}' OR s.spectrum_name = v #>> '{}')))
+     OR (r.row_json->>'redshift_auto_spectrum_id' IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = 'DR-seed' AND s.program_slug = pp.program_slug
-                           AND s.id = (r.row_json->>'z_source_spectrum_id')::int));
+                           AND s.spectrum_id = (r.row_json->>'redshift_auto_spectrum_id')::int));
   IF bad <> 0 THEN RAISE EXCEPTION '% objects rows leak another program''s membership or spectra', bad; END IF;
   -- ...and the same for the photometry files
   SELECT count(*) INTO bad
   FROM (SELECT DISTINCT unnest(o.evidence_programs) AS p FROM dr_catalog_matches ph
-        JOIN dr_objects o ON o.tag = ph.tag AND o.id = ph.object_id WHERE ph.tag = 'DR-seed') pp
-  CROSS JOIN LATERAL dr_export_rows('DR-seed', 'photometry', pp.p, NULL, 10000) r
+        JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id WHERE ph.tag = 'DR-seed') pp
+  CROSS JOIN LATERAL dr_export_rows('DR-seed', 'catalog_matches', pp.p, NULL, 10000) r
   WHERE r.row_json->'programs' <> jsonb_build_array(pp.p);
   IF bad <> 0 THEN RAISE EXCEPTION '% photometry rows leak another program''s membership', bad; END IF;
 
@@ -198,45 +198,81 @@ BEGIN
     RAISE EXCEPTION 'a spectrum file carries a mosaic identity';
   END IF;
   -- The 'public' partition is what a reader holding every public program
-  -- sees: the live scoped sync for those programs, one row per id.
+  -- sees: the live scoped sync for those programs, one row per key.
   pub := dr_public_programs('DR-seed');
   IF cardinality(pub) < 2 THEN RAISE EXCEPTION 'seed: DR-seed needs at least two public programs, has %', cardinality(pub); END IF;
   SELECT count(*) INTO bad FROM (
-    (SELECT (r.row_json->>'id')::int FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r
+    (SELECT (r.row_json->>'spectrum_id')::int FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r
      EXCEPT
-     SELECT (e->>'id')::int FROM get_spectra_for_sync(pub, NULL, NULL, 100000, false, false, NULL) s, jsonb_array_elements(s.spectra) e)
+     SELECT (e->>'spectrum_id')::int FROM get_spectra_for_sync(pub, NULL, NULL, 100000, false, false, NULL) s, jsonb_array_elements(s.spectra) e)
     UNION ALL
-    (SELECT (e->>'id')::int FROM get_spectra_for_sync(pub, NULL, NULL, 100000, false, false, NULL) s, jsonb_array_elements(s.spectra) e
+    (SELECT (e->>'spectrum_id')::int FROM get_spectra_for_sync(pub, NULL, NULL, 100000, false, false, NULL) s, jsonb_array_elements(s.spectra) e
      EXCEPT
-     SELECT (r.row_json->>'id')::int FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r)
+     SELECT (r.row_json->>'spectrum_id')::int FROM dr_export_rows('DR-seed', 'spectra', 'public', NULL, 10000) r)
   ) x;
   IF bad <> 0 THEN RAISE EXCEPTION 'the public spectra partition differs from the live sync of the public programs: % rows', bad; END IF;
   SELECT count(*) INTO bad FROM (
-    (SELECT (r.row_json->>'id')::int, (r.row_json->>'n_spectra')::int,
+    (SELECT (r.row_json->>'object_id')::int, (r.row_json->>'n_spectra')::int,
             (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'gratings') x)
      FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
      EXCEPT
-     SELECT (e->>'id')::int, (e->>'n_spectra')::int,
+     SELECT (e->>'object_id')::int, (e->>'n_spectra')::int,
             (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(e->'gratings') x)
      FROM get_objects_for_sync(pub, NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e)
     UNION ALL
-    (SELECT (e->>'id')::int, (e->>'n_spectra')::int,
+    (SELECT (e->>'object_id')::int, (e->>'n_spectra')::int,
             (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(e->'gratings') x)
      FROM get_objects_for_sync(pub, NULL, NULL, 100000, false, false, NULL, NULL) s, jsonb_array_elements(s.objects) e
      EXCEPT
-     SELECT (r.row_json->>'id')::int, (r.row_json->>'n_spectra')::int,
+     SELECT (r.row_json->>'object_id')::int, (r.row_json->>'n_spectra')::int,
             (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'gratings') x)
      FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r)
   ) x;
   IF bad <> 0 THEN RAISE EXCEPTION 'the public objects partition differs from the live scoped sync of the public programs: % rows', bad; END IF;
   -- one row per object and per photometry row, however many programs hold it,
   -- and each names exactly the public programs that do
-  SELECT count(*) - count(DISTINCT r.row_json->>'id') INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r;
+  SELECT count(*) - count(DISTINCT r.row_json->>'object_id') INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r;
   IF bad <> 0 THEN RAISE EXCEPTION 'the public objects partition repeats % object(s)', bad; END IF;
-  SELECT count(*) - count(DISTINCT r.row_json->>'id') INTO bad FROM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 10000) r;
+  SELECT count(*) - count(DISTINCT r.row_json->>'match_id') INTO bad FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r;
   IF bad <> 0 THEN RAISE EXCEPTION 'the public photometry partition repeats % row(s)', bad; END IF;
+  -- the stream is catalog_matches; the old name is refused, not read
+  IF NOT EXISTS (SELECT 1 FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'catalog_matches' AND p.partition = 'public')
+     OR EXISTS (SELECT 1 FROM dr_export_partitions('DR-seed') p WHERE p.stream = 'photometry') THEN
+    RAISE EXCEPTION 'the cross-matches export as the catalog_matches stream';
+  END IF;
+  BEGIN
+    PERFORM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 1);
+    RAISE EXCEPTION 'the old photometry stream name should be refused';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'unknown export stream photometry%' THEN RAISE; END IF;
+  END;
+  -- each band carries its snr and mag (the frozen photometry's), each line its object (the frozen lines')
+  SELECT count(*) INTO bad
+  FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r
+  CROSS JOIN LATERAL jsonb_each(r.row_json->'photometry'->'bands') b
+  JOIN dr_photometry p ON p.tag = 'DR-seed' AND p.match_id = (r.row_json->>'match_id')::int AND p.band = b.key
+  WHERE NOT (b.value ? 'snr' AND b.value ? 'mag')
+     OR (b.value->>'snr')::double precision IS DISTINCT FROM p.snr
+     OR (b.value->>'mag')::double precision IS DISTINCT FROM p.mag;
+  IF bad <> 0 THEN RAISE EXCEPTION '% exported bands do not carry the frozen snr and mag', bad; END IF;
+  IF NOT EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r
+                 CROSS JOIN LATERAL jsonb_each(r.row_json->'photometry'->'bands') b WHERE b.value->>'mag' IS NOT NULL) THEN
+    RAISE EXCEPTION 'fixture: no exported band has a magnitude';
+  END IF;
+  SELECT count(*) INTO bad
+  FROM dr_export_rows('DR-seed', 'line_fits', 'public', NULL, 10000) r
+  CROSS JOIN LATERAL jsonb_each(r.row_json->'lines') l
+  JOIN dr_lines dl ON dl.tag = 'DR-seed' AND dl.spectrum_id = (r.row_json->>'spectrum_id')::int AND dl.line = l.key
+  WHERE NOT (l.value ? 'object_id') OR (l.value->>'object_id')::int IS DISTINCT FROM dl.object_id;
+  IF bad <> 0 THEN RAISE EXCEPTION '% exported lines do not carry their frozen object_id', bad; END IF;
+  -- the automatic redshift's source spectrum under its model name, and only that name
+  IF EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r WHERE r.row_json ? 'z_source_spectrum_id')
+     OR NOT EXISTS (SELECT 1 FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
+                    WHERE r.row_json->>'redshift_auto_spectrum_id' IS NOT NULL) THEN
+    RAISE EXCEPTION 'objects rows name their source spectrum redshift_auto_spectrum_id';
+  END IF;
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
-  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (r.row_json->>'id')::int
+  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.object_id = (r.row_json->>'object_id')::int
   WHERE r.row_json->'programs' <> to_jsonb(ARRAY(SELECT e FROM unnest(o.evidence_programs) e WHERE e = ANY (pub) ORDER BY e));
   IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows do not name exactly their public programs', bad; END IF;
 
@@ -254,11 +290,11 @@ BEGIN
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
   WHERE r.row_json->'programs' ? prog OR r.row_json->'evidence_programs' ? prog;
   IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows name a proprietary program', bad; END IF;
-  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'photometry', 'public', NULL, 10000) r WHERE r.row_json->'programs' ? prog;
+  SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'catalog_matches', 'public', NULL, 10000) r WHERE r.row_json->'programs' ? prog;
   IF bad <> 0 THEN RAISE EXCEPTION '% public photometry rows name a proprietary program', bad; END IF;
   -- an object held only by that program is not in the public file at all
   SELECT count(*) INTO bad FROM dr_export_rows('DR-seed', 'objects', 'public', NULL, 10000) r
-  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.id = (r.row_json->>'id')::int
+  JOIN dr_objects o ON o.tag = 'DR-seed' AND o.object_id = (r.row_json->>'object_id')::int
   WHERE o.evidence_programs = ARRAY[prog];
   IF bad <> 0 THEN RAISE EXCEPTION '% objects of a proprietary program alone are in the public partition', bad; END IF;
   -- and the release lists no file for it
@@ -272,8 +308,8 @@ BEGIN
   WHERE COALESCE((SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(r.row_json->'filters') x), '{}')
         IS DISTINCT FROM
         COALESCE((SELECT array_agg(DISTINCT sp.filter ORDER BY sp.filter)
-                  FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_id = sp.target_id
-                  WHERE sp.tag = 'DR-seed' AND t.object_id = (r.row_json->>'id')::int AND sp.filter IS NOT NULL
+                  FROM dr_spectra sp JOIN dr_targets t ON t.tag = sp.tag AND t.target_name = sp.target_name
+                  WHERE sp.tag = 'DR-seed' AND t.object_id = (r.row_json->>'object_id')::int AND sp.filter IS NOT NULL
                     AND sp.program_slug = ANY (dr_public_programs('DR-seed'))), '{}');
   IF bad <> 0 THEN RAISE EXCEPTION '% public objects rows with the wrong filters', bad; END IF;
   -- the inspector is a name, never an account id
@@ -491,8 +527,8 @@ BEGIN
   UPDATE dr_releases SET components = components || to_jsonb(prog) WHERE tag = 'DR-seed';
   UPDATE dr_releases SET components = jsonb_set(components, ARRAY[(jsonb_array_length(components) - 1)::text], to_jsonb('nircam/' || prog))
    WHERE tag = 'DR-seed';
-  UPDATE dr_spectra SET program_slug = 'nircam/' || prog WHERE tag = 'DR-seed' AND spectrum_id =
-    (SELECT spectrum_id FROM dr_spectra WHERE tag = 'DR-seed' AND program_slug = prog ORDER BY spectrum_id LIMIT 1);
+  UPDATE dr_spectra SET program_slug = 'nircam/' || prog WHERE tag = 'DR-seed' AND spectrum_name =
+    (SELECT spectrum_name FROM dr_spectra WHERE tag = 'DR-seed' AND program_slug = prog ORDER BY spectrum_name LIMIT 1);
   BEGIN
     PERFORM dr_export_begin('DR-seed');
     RAISE EXCEPTION 'a slug/component collision was accepted';

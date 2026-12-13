@@ -46,7 +46,7 @@ import type { AdvancedFilterOptions } from './SpectraFilterBar';
 // last to avoid squeezing textual columns when the table is narrow.
 const SPECTRA_MODE_COLUMNS: ColumnDefinition[] = [
   { id: 'rgb_thumbnail', label: 'RGB Image', defaultVisible: true },
-  { id: 'spectrum_id', label: 'Spectrum ID', alwaysVisible: true },
+  { id: 'spectrum_name', label: 'Spectrum ID', alwaysVisible: true },
   { id: 'field', label: 'Field', defaultVisible: true },
   { id: 'ra', label: 'RA', defaultVisible: true },
   { id: 'dec', label: 'Dec', defaultVisible: true },
@@ -63,7 +63,7 @@ const SPECTRA_MODE_COLUMNS: ColumnDefinition[] = [
 
 // Map TanStack Table column IDs to server column names — spectra mode
 const SPECTRA_COLUMN_TO_SERVER: Record<string, SortColumn> = {
-  'spectrum_id': 'spectrum_id',
+  'spectrum_name': 'spectrum_name',
   'field': 'field',
   'observation': 'observation',
   'program': 'program_slug',
@@ -80,7 +80,7 @@ const SPECTRA_COLUMN_TO_SERVER: Record<string, SortColumn> = {
 
 // Column visibility configuration — objects mode (unique sky positions).
 const OBJECTS_COLUMNS: ColumnDefinition[] = [
-  { id: 'target_id', label: 'Object ID', alwaysVisible: true },
+  { id: 'target_name', label: 'Object ID', alwaysVisible: true },
   { id: 'field', label: 'Field', defaultVisible: true },
   { id: 'ra', label: 'RA', defaultVisible: true },
   { id: 'dec', label: 'Dec', defaultVisible: true },
@@ -100,7 +100,7 @@ const OBJECTS_COLUMNS: ColumnDefinition[] = [
 
 // Map TanStack Table column IDs to server column names — objects mode.
 const OBJECTS_COLUMN_TO_SERVER: Record<string, SortColumn> = {
-  'target_id': 'object_id',
+  'target_name': 'object_name',
   'field': 'field',
   'ra': 'ra',
   'dec': 'dec',
@@ -459,9 +459,10 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         header: () => <span className="sr-only">Pin</span>,
         cell: ({ row }: { row: { original: SpectrumTarget } }) => {
           const o = row.original;
-          const pinId = isObjectsMode ? o.target_id : (o.parent_object_id ?? o.target_id);
-          const route = isObjectsMode || o.parent_object_id ? 'objects' as const : 'targets' as const;
-          return <PinButton pin={{ target_id: pinId, route }} />;
+          // Pins store a NAME (object or target) under the preference key `target_id`.
+          const pinName = isObjectsMode ? o.target_name : (o.parent_object_name ?? o.target_name);
+          const route = isObjectsMode || o.parent_object_name ? 'objects' as const : 'targets' as const;
+          return <PinButton pin={{ target_id: pinName, route }} />;
         },
         enableSorting: false,
       } satisfies ColumnDef<SpectrumTarget>]),
@@ -473,7 +474,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         header: () => <span className="sr-only">Image</span>,
         cell: ({ row }) => (
           <TileThumbnail
-            targetId={row.original.target_id}
+            targetName={row.original.target_name}
             kind={isObjectsMode ? 'object' : 'target'}
             field={row.original.field}
             ra={row.original.ra}
@@ -485,8 +486,8 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
       },
       // Objects mode: Object ID column (links to object detail page).
       ...(isObjectsMode ? [{
-        accessorKey: 'target_id' as const,
-        id: 'target_id',
+        accessorKey: 'target_name' as const,
+        id: 'target_name',
         minSize: 260,
         header: ({ column }: { column: { getIsSorted: () => false | 'asc' | 'desc'; toggleSorting: (desc?: boolean) => void } }) => (
           <SortableHeader column={column}>Object ID</SortableHeader>
@@ -495,11 +496,11 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
           const filterStr = currentFilterParams?.toString() || '';
           return (
             <Link
-              href={links.object(row.original.target_id, filterStr)}
+              href={links.object(row.original.target_name, filterStr)}
               className="text-sm font-mono text-primary hover:underline"
               onClick={() => {
                 const rows = table.getRowModel().rows;
-                const visibleIds = rows.map(r => r.original.target_id);
+                const visibleIds = rows.map(r => r.original.target_name);
                 const pageIndex = table.getState().pagination.pageIndex;
                 const ps = table.getState().pagination.pageSize;
                 setNavCache({
@@ -511,35 +512,35 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
                 }, source.key);
               }}
             >
-              {row.original.target_id}
+              {row.original.target_name}
             </Link>
           );
         },
         sortingFn: 'alphanumeric' as const,
       } satisfies ColumnDef<SpectrumTarget>] : []),
       ...(isSpectraMode ? [{
-        id: 'spectrum_id',
+        id: 'spectrum_name',
         minSize: 320,
-        accessorFn: (row: SpectrumTarget) => row.spectra[0]?.spectrum_id ?? '',
+        accessorFn: (row: SpectrumTarget) => row.spectra[0]?.spectrum_name ?? '',
         header: ({ column }: { column: { getIsSorted: () => false | 'asc' | 'desc'; toggleSorting: (desc?: boolean) => void } }) => (
           <SortableHeader column={column}>Spectrum ID</SortableHeader>
         ),
         cell: ({ row, table }: { row: { original: SpectrumTarget }; table: ReturnType<typeof useReactTable<SpectrumTarget>> }) => {
           const rows = table.getRowModel().rows;
-          const visibleIds = [...new Set(rows.map(r => r.original.target_id))];
+          const visibleIds = [...new Set(rows.map(r => r.original.target_name))];
           const pageIndex = table.getState().pagination.pageIndex;
           const ps = table.getState().pagination.pageSize;
           const filterStr = currentFilterParams?.toString() || '';
-          const spectrumId = row.original.spectra[0]?.spectrum_id ?? row.original.target_id;
+          const spectrumName = row.original.spectra[0]?.spectrum_name ?? row.original.target_name;
           const fitsPath = row.original.spectra[0]?.fits_path;
-          const parentObjectId = row.original.parent_object_id;
+          const parentObjectName = row.original.parent_object_name;
 
-          const linkParams = [filterStr, spectrumId ? `spectrum=${encodeURIComponent(spectrumId)}` : '']
+          const linkParams = [filterStr, spectrumName ? `spectrum=${encodeURIComponent(spectrumName)}` : '']
             .filter(Boolean)
             .join('&');
-          const href = parentObjectId
-            ? links.object(parentObjectId, linkParams)
-            : `/nirspec/targets/${encodeURIComponent(row.original.target_id)}${linkParams ? `?${linkParams}` : ''}`;
+          const href = parentObjectName
+            ? links.object(parentObjectName, linkParams)
+            : `/nirspec/targets/${encodeURIComponent(row.original.target_name)}${linkParams ? `?${linkParams}` : ''}`;
 
           return (
             <Link
@@ -554,7 +555,7 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
               className="text-sm font-mono text-primary hover:underline"
               title={fitsPath}
             >
-              {spectrumId}
+              {spectrumName}
             </Link>
           );
         },
@@ -1115,10 +1116,10 @@ export const SpectraTable: React.FC<SpectraTableProps> = ({
         <div className="flex items-center gap-1">
           {canInspect && isObjectsMode && spectra.length > 0 && (
             <Link
-              href={`/inspect?start=${encodeURIComponent(spectra[0].target_id)}&${currentFilterParams?.toString() || ''}`}
+              href={`/inspect?start=${encodeURIComponent(spectra[0].target_name)}&${currentFilterParams?.toString() || ''}`}
               onClick={() => {
                 const rows = table.getRowModel().rows;
-                const visibleIds = rows.map(r => r.original.target_id);
+                const visibleIds = rows.map(r => r.original.target_name);
                 const pageIndex = table.getState().pagination.pageIndex;
                 const ps = table.getState().pagination.pageSize;
                 setNavCache({

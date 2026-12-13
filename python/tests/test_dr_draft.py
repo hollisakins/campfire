@@ -19,20 +19,20 @@ NIRSPEC = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'field': None, 'version_la
 def _client():
     images = [{'tag': 'cosmos-v1.3', 'filter': f, 'tile': 'A1', 'pixel_scale': '30mas', 'extension': e, 'epoch': ''}
               for f in ('f444w', 'f200w') for e in ('sci', 'err')]
-    spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': f's{i}', 'program_slug': p, 'observation': o,
+    spectra = [{'tag': 'nirspec-v1.0', 'spectrum_id': i + 1, 'spectrum_name': f's{i}', 'program_slug': p, 'observation': o,
                 'is_public': p != 'ember', 'grating': g, 'cfpipe_version': '1.0.3', 'jwst_version': '2.0.1',
                 'crds_context': 'jwst_1464.pmap'}
                for i, (p, o, g) in enumerate([('glass', 'obs1', 'PRISM'), ('glass', 'obs2', 'PRISM'),
                                               ('jades', 'obs3', 'G395M'), ('ember', 'obs4', 'G140M'),
                                               ('ember', 'obs5', 'PRISM')])]
-    objects = [{'tag': 'nirspec-v1.0', 'object_id': f'o{i}', 'is_public': pub, 'redshift_quality': q}
+    objects = [{'tag': 'nirspec-v1.0', 'object_id': i + 1, 'object_name': f'o{i}', 'is_public': pub, 'redshift_quality': q}
                for i, (pub, q) in enumerate([(True, 4), (True, 0), (False, 4)])]
     # the records frozen with the release; another release's rows are not read
-    observations = [{'tag': 'nirspec-v1.0', 'name': n, 'jwst_program_id': pid}
+    observations = [{'tag': 'nirspec-v1.0', 'observation': n, 'jwst_program_id': pid}
                     for n, pid in (('obs1', 1324), ('obs2', 3073), ('obs3', 1210), ('obs4', 7076))]
-    observations.append({'tag': 'nirspec-v0.9', 'name': 'obs1', 'jwst_program_id': 9999})
-    programs = [{'tag': 'nirspec-v1.0', 'slug': 'glass', 'program_name': 'GLASS'},
-                {'tag': 'nirspec-v1.0', 'slug': 'jades', 'program_name': 'JADES'}]
+    observations.append({'tag': 'nirspec-v0.9', 'observation': 'obs1', 'jwst_program_id': 9999})
+    programs = [{'tag': 'nirspec-v1.0', 'program_slug': 'glass', 'program_name': 'GLASS'},
+                {'tag': 'nirspec-v1.0', 'program_slug': 'jades', 'program_name': 'JADES'}]
     return FakePostgrest(tables={'dr_mosaics': images, 'dr_spectra': spectra, 'dr_objects': objects,
                                  'dr_observations': observations, 'dr_programs': programs})
 
@@ -89,13 +89,23 @@ def test_the_program_and_observation_tables_hold_the_public_programs_only():
     assert pointings[0]['footprint'] == [1.0, 2.0, 1.1, 2.0, 1.1, 2.1, 1.0, 2.1] * 4 and pointings[0]['exptime_total'] == 4377.0
     assert pointings[1]['footprint'] is None and pointings[1]['visit_ids'] is None      # a record without them
     # the proprietary program (ember) and its observations are in neither table
-    assert [p['slug'] for p in programs] == ['glass', 'jades']
-    assert [o['name'] for o in observations] == ['obs1', 'obs2', 'obs3']
-    assert programs[0] == {'slug': 'glass', 'program_name': 'GLASS', 'pi_name': 'T. Treu', 'cycle': 1, 'description': None,
+    assert [p['program_slug'] for p in programs] == ['glass', 'jades']
+    assert [o['observation'] for o in observations] == ['obs1', 'obs2', 'obs3']
+    assert programs[0] == {'program_slug': 'glass', 'program_name': 'GLASS', 'pi_name': 'T. Treu', 'cycle': 1, 'description': None,
                            'jwst_program_ids': [1324, 3073]}
-    assert observations[0] == {'name': 'obs1', 'program_slug': 'glass', 'field': 'cosmos', 'jwst_program_id': 1324, 'n_pointings': 2}
+    assert observations[0] == {'observation': 'obs1', 'program_slug': 'glass', 'field': 'cosmos', 'jwst_program_id': 1324,
+                               'n_pointings': 2}
     # a record the config no longer has still gets its row, from what the spectra say
-    assert observations[2] == {'name': 'obs3', 'program_slug': 'jades', 'field': None, 'jwst_program_id': 1210, 'n_pointings': None}
+    assert observations[2] == {'observation': 'obs3', 'program_slug': 'jades', 'field': None, 'jwst_program_id': 1210,
+                               'n_pointings': None}
+    # the rows are the model's tables: every key is read by a column (pointings through their record's keys)
+    from campfire import dr_ecsv
+    for table, rows in (('programs', programs), ('observations', observations), ('pointings', pointings)):
+        columns, values = dr_ecsv.table_values(table, rows)
+        assert len(values) == len(rows)
+    columns, values = dr_ecsv.table_values('pointings', pointings)
+    row = dict(zip([c['name'] for c in columns], values[0]))
+    assert (row['msa_metadata_id'], row['ra'], row['exposure_time'], row['jwst_program_id']) == (1, 150.1, 4377.0, 1324)
 
 
 def test_a_nirspec_draft_counts_the_public_data():
@@ -116,7 +126,7 @@ def test_many_software_versions_are_a_range():
     for row, v in zip(client.tables['dr_spectra'], ('0.5.1', '0.10.0', 'v0.2', '0.6.1.dev12+g46e8959', '9.9')):
         row['cfpipe_version'] = v
         row['is_public'] = True
-    client.tables['dr_programs'].append({'tag': 'nirspec-v1.0', 'slug': 'ember', 'program_name': 'EMBER'})
+    client.tables['dr_programs'].append({'tag': 'nirspec-v1.0', 'program_slug': 'ember', 'program_name': 'EMBER'})
     values = dr_draft.page_values(client, NIRSPEC)
     assert values['pipeline_versions'] == '`v0.2` to `9.9` (5 versions)'      # by number: 0.10.0 after 0.6.1
     assert values['jwst_versions'] == '`2.0.1`'
@@ -198,20 +208,23 @@ def test_the_tables_are_the_frozen_records_and_a_release_without_them_is_refused
     import pytest
     client = _client()
     # the live tables say something else by now; they are never read
-    client.tables['programs'] = [{'slug': 'glass', 'program_name': 'EDITED AFTER THE FREEZE'}]
-    client.tables['observations'] = [{'name': 'obs1', 'jwst_program_id': 1, 'pointings': [{'msametid': 9}] * 5}]
+    client.tables['programs'] = [{'program_slug': 'glass', 'program_name': 'EDITED AFTER THE FREEZE'}]
+    client.tables['observations'] = [{'observation': 'obs1', 'jwst_program_id': 1, 'pointings': [{'msametid': 9}] * 5}]
     client.tables['shutters'] = []
     client.tables['dr_shutters'] = [
-        {'tag': 'nirspec-v1.0', 'id': 2, 'object_id': 't-ember', 'observation': 'obs4'},      # a proprietary target's
-        {'tag': 'nirspec-v1.0', 'id': 1, 'object_id': 't-glass', 'observation': 'obs1'},
-        {'tag': 'nirspec-v0.9', 'id': 3, 'object_id': 't-glass', 'observation': 'obs1'}]      # another release's
+        {'tag': 'nirspec-v1.0', 'shutter_id': 2, 'target_name': 't-ember', 'observation': 'obs4'},      # a proprietary target's
+        {'tag': 'nirspec-v1.0', 'shutter_id': 1, 'target_name': 't-glass', 'observation': 'obs1', 'ra': 150.0, 'dec': 2.0},
+        {'tag': 'nirspec-v0.9', 'shutter_id': 3, 'target_name': 't-glass', 'observation': 'obs1'}]      # another release's
     for s, target in zip(client.tables['dr_spectra'], ('t-glass', 't-glass2', 't-jades', 't-ember', 't-ember2')):
-        s['target_id'] = target
+        s['target_name'] = target
     programs, observations, _ = dr_draft.program_tables(client, 'nirspec-v1.0')
     assert programs[0]['program_name'] == 'GLASS' and observations[0]['jwst_program_id'] == 1324
     assert observations[0]['n_pointings'] is None
-    assert [r['id'] for r in dr_draft.shutter_rows(client, 'nirspec-v1.0')] == [1]
-    assert [p['name'] for p in dr_draft.public_programs(client, 'nirspec-v1.0')] == ['GLASS', 'JADES']
+    shutters = dr_draft.shutter_rows(client, 'nirspec-v1.0')
+    assert [(r['shutter_id'], r['target_name'], r['ra']) for r in shutters] == [(1, 't-glass', 150.0)]
+    from campfire import dr_ecsv
+    assert len(dr_ecsv.table_values('shutters', shutters)[1]) == 1      # the model's columns, and nothing else
+    assert [p['program_name'] for p in dr_draft.public_programs(client, 'nirspec-v1.0')] == ['GLASS', 'JADES']
     # frozen before the records were frozen with a release: re-freeze, never the live tables
     client.tables['dr_programs'] = []
     for build in (dr_draft.program_tables, dr_draft.public_programs):

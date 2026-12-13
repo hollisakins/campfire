@@ -175,11 +175,12 @@ def test_iter_rows_keysets_on_id_and_pushes_filters():
 
 def test_iter_rows_exact_multiple_makes_one_extra_empty_request():
     client = _Client([
-        [{"id": 1}, {"id": 2}],
+        [{"spectrum_id": 1}, {"spectrum_id": 2}],
         [],
     ])
-    assert [r["id"] for r in registry._iter_rows(client, "spectra", "id", page=2)] == [1, 2]
-    assert len(client.log) == 2 and client.log[1]["gt"] == ("id", 2)
+    rows = registry._iter_rows(client, "spectra", "spectrum_id", order_by="spectrum_id", page=2)
+    assert [r["spectrum_id"] for r in rows] == [1, 2]
+    assert len(client.log) == 2 and client.log[1]["gt"] == ("spectrum_id", 2)
 
 
 def test_registry_keys_filters_server_side():

@@ -3,7 +3,7 @@
 # optionally releasing new pipeline and/or client versions.
 #
 # Usage:
-#   scripts/release-pr.sh [--pipeline X.Y.Z] [--client A.B.C] [--dry-run]
+#   scripts/release-pr.sh [--pipeline X.Y.Z] [--client A.B.C [--enforce-floor]] [--dry-run]
 #
 # With no version the PR is main <- dev. With a version, the script branches
 # release/<date> from the tip of origin/dev and adds one release commit:
@@ -15,7 +15,13 @@
 #                     into python/pyproject.toml (version and the
 #                     campfire-layout pin), layout/pyproject.toml,
 #                     python/campfire/_version.py and `latest` in
-#                     web/app/api/v1/version/route.ts.
+#                     web/app/api/v1/version/route.ts;
+#   --enforce-floor   (with --client) also writes A.B.C as ENFORCED_CLIENT_FLOOR
+#                     in web/lib/api-client-floor.ts: every older client is then
+#                     refused with 426. Only for a release older clients cannot
+#                     run against (2.0.0: the renamed keys).
+#                     It belongs in the release commit, not a PR: until then the
+#                     dev branch's own client still reports the previous version.
 # When the PR merges, .github/workflows/release-tag.yml (scripts/release-tag.sh)
 # tags that commit pipeline-vX.Y.Z / campfire-vA.B.C, creates the GitHub
 # Releases from the changelog sections and fast-forwards dev to it.
@@ -37,7 +43,7 @@
 set -euo pipefail
 
 err() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-usage() { echo "Usage: $0 [--pipeline X.Y.Z] [--client A.B.C] [--dry-run]" >&2; exit 1; }
+usage() { echo "Usage: $0 [--pipeline X.Y.Z] [--client A.B.C [--enforce-floor]] [--dry-run]" >&2; exit 1; }
 is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 newer() {  # newer A B: B > A
   [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$2" ]]
@@ -46,14 +52,17 @@ newer() {  # newer A B: B > A
 DRY_RUN=false
 PIPELINE_VER=""
 CLIENT_VER=""
+ENFORCE_FLOOR=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=true; shift ;;
+    --enforce-floor) ENFORCE_FLOOR=true; shift ;;
     --pipeline) [[ $# -ge 2 ]] && is_version "$2" || usage; PIPELINE_VER="$2"; shift 2 ;;
     --client) [[ $# -ge 2 ]] && is_version "$2" || usage; CLIENT_VER="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
+! $ENFORCE_FLOOR || [[ -n "$CLIENT_VER" ]] || err "--enforce-floor goes with --client"
 
 cd "$(git rev-parse --show-toplevel)"
 command -v gh >/dev/null || err "gh (GitHub CLI) is required"
@@ -106,6 +115,9 @@ if [[ -n "$CLIENT_VER" ]]; then
   TITLE+=" · client v${CLIENT_VER}"
   COMMIT_MSG+="client v${CLIENT_VER}, "
   VERSIONS+="- client (\`campfire\`) v${CLIENT_VER} (on dev: v${current}; latest tag: ${last:+v}${last:-none}) → tag \`campfire-v${CLIENT_VER}\`"$'\n'
+  if $ENFORCE_FLOOR; then
+    VERSIONS+="- enforced client floor raised to v${CLIENT_VER}: older clients get 426"$'\n'
+  fi
 fi
 # A PR that raised the floor set `minimum` to the version that carries its
 # change; production must not floor clients above the version it ships.
@@ -234,6 +246,10 @@ if [[ -n "$COMMIT_MSG" ]]; then
     set_version "$WT/python/pyproject.toml" "s/^\( *\"campfire-layout==\).*\(\",\)$/\1${CLIENT_VER}\2/"
     set_version "$WT/layout/pyproject.toml" "/^\[project\]/,/^\[/s/^version = \".*\"$/version = \"${CLIENT_VER}\"/"
     set_version "$WT/web/app/api/v1/version/route.ts" "s/^\( *latest: '\).*\(',\)$/\1${CLIENT_VER}\2/"
+  fi
+  if $ENFORCE_FLOOR; then
+    set_version "$WT/web/lib/api-client-floor.ts" \
+      "s/^\(export const ENFORCED_CLIENT_FLOOR = '\).*\(';\)$/\1${CLIENT_VER}\2/"
   fi
   if [[ -n "$CLIENT_VER" ]]; then
     rename_unreleased "$WT/python/CHANGELOG.md" "$CLIENT_VER"

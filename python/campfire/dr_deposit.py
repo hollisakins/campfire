@@ -936,8 +936,8 @@ def suggest_authors(client, release: dict, *, page: int = 1000) -> list[dict]:
     counts: dict[str, int] = {}
     start = 0
     while True:
-        rows = (client.table('dr_objects').select('id,last_inspected_by').eq('tag', release['tag'])
-                .order('id').range(start, start + page - 1).execute().data) or []
+        rows = (client.table('dr_objects').select('object_id,last_inspected_by').eq('tag', release['tag'])
+                .order('object_id').range(start, start + page - 1).execute().data) or []
         for r in rows:
             name = str(r.get('last_inspected_by') or '').strip()
             if name:

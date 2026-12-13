@@ -2,7 +2,7 @@
 never falls back to the live service."""
 from __future__ import annotations
 
-import json
+import sqlite3
 from unittest.mock import patch
 
 import numpy as np
@@ -11,56 +11,19 @@ from astropy.io import fits
 
 from campfire.client import Campfire
 from campfire.db.store import LocalStore
+from campfire.dr_store import open_store
 from campfire.exceptions import DRModeError
 
-TAG = 'DR2026.0'
+from .release_tree import TAG, FakeServer, pull
+
+SPEC = 'ceers2_prism_clear_80041'
+SPEC_KEY = 'data/products/nirspec/ceers2/ceers2_prism_clear_80041_spec.fits'
 
 
 @pytest.fixture
 def release_tree(tmp_path):
-    """A loaded release under <root>/dr/<tag>/ (what load_release leaves)."""
-    root = tmp_path / 'dr' / TAG
-    (root / 'meta').mkdir(parents=True)
-    (root / 'products').mkdir()
-    store = LocalStore(root / 'meta' / 'campfire.db')
-    store.upsert_objects([
-        {'id': 1, 'object_id': 'OBJ-A', 'field': 'uds', 'ra': 34.0, 'dec': -5.0, 'redshift': 3.0,
-         'redshift_auto': 3.0, 'redshift_inspected': 3.0, 'redshift_quality': 4, 'n_targets': 1,
-         'n_spectra': 1, 'programs': ['pa'], 'gratings': ['PRISM'], 'observations': ['obs_a'],
-         'member_target_ids': ['tA'], 'max_snr': 10.0, 'has_photometry': False, 'is_active': True},
-        {'id': 2, 'object_id': 'OBJ-B', 'field': 'uds', 'ra': 34.1, 'dec': -5.1, 'redshift': 1.0,
-         'redshift_auto': 1.0, 'redshift_inspected': None, 'redshift_quality': 0, 'n_targets': 1,
-         'n_spectra': 1, 'programs': ['pa'], 'gratings': ['G395M'], 'observations': ['obs_a'],
-         'member_target_ids': ['tB'], 'max_snr': 4.0, 'has_photometry': False, 'is_active': True},
-    ])
-    store.upsert_spectra([
-        {'id': 10, 'spectrum_id': 'obs_a_prism_tA', 'target_id': 'tA', 'object_id': 'OBJ-A', 'grating': 'PRISM',
-         'signal_to_noise': 10.0, 'program_slug': 'pa', 'observation': 'obs_a', 'field': 'uds'},
-        {'id': 11, 'spectrum_id': 'obs_a_g395m_tB', 'target_id': 'tB', 'object_id': 'OBJ-B', 'grating': 'G395M',
-         'signal_to_noise': 4.0, 'program_slug': 'pa', 'observation': 'obs_a', 'field': 'uds'},
-    ])
-    store.upsert_storage_objects([
-        {'storage_key': 'spectra/obs_a/obs_a_prism_tA_spec.fits', 'content_hash': 'sha256:stampedA',
-         'size_bytes': 10, 'product_type': 'nirspec_spec', 'instrument': 'nirspec', 'status': 'active',
-         'observation': 'obs_a', 'field': 'uds', 'spectrum_id': 'obs_a_prism_tA', 'backend': 'osn', 'bucket': 'c'},
-        {'storage_key': 'spectra/obs_a/obs_a_g395m_tB_spec.fits', 'content_hash': 'sha256:liveB',
-         'size_bytes': 10, 'product_type': 'nirspec_spec', 'instrument': 'nirspec', 'status': 'active',
-         'observation': 'obs_a', 'field': 'uds', 'spectrum_id': 'obs_a_g395m_tB', 'backend': 'osn', 'bucket': 'c'},
-    ])
-    store.upsert_line_fits([
-        {'spectrum_id': 10, 'spectrum_name': 'obs_a_prism_tA', 'target_id': 'tA', 'grating': 'PRISM',
-         'program_slug': 'pa', 'observation': 'obs_a', 'field': 'uds', 'object_id': 'OBJ-A', 'z_used': 3.0,
-         'z_quality': 4, 'lines': {'Halpha': {'flux': 1e-18, 'flux_err': 1e-19, 'snr': 10}},
-         'stale_redshift': False, 'stale_spectrum': False},
-        {'spectrum_id': 11, 'spectrum_name': 'obs_a_g395m_tB', 'target_id': 'tB', 'grating': 'G395M',
-         'program_slug': 'pa', 'observation': 'obs_a', 'field': 'uds', 'object_id': 'OBJ-B', 'z_used': 1.0,
-         'z_quality': 3, 'lines': {'Halpha': {'flux': 2e-18, 'flux_err': 1e-19, 'snr': 20}},
-         'stale_redshift': True, 'stale_spectrum': False},
-    ])
-    store.set_meta('release_tag', TAG)
-    store.close()
-    (root / 'release.json').write_text(json.dumps({'tag': TAG, 'state': 'published', 'doi': '10.1/x',
-                                                    'counts': {'spectra': 2}, 'files': []}))
+    """A pulled release under <root>/dr/<tag>/ (what load_release leaves)."""
+    pull(tmp_path, FakeServer(authors=[{'name': 'Ada Lovelace'}]))
     return tmp_path
 
 
@@ -74,7 +37,7 @@ def no_session():
 def test_opens_the_release_store_without_credentials(release_tree, no_session):
     cf = Campfire(dr=TAG, data_dir=release_tree)
     assert cf.is_local and cf.dr == TAG
-    assert cf.release['doi'] == '10.1/x' and cf.release['tag'] == TAG
+    assert cf.release['doi'] == '10.5281/zenodo.42' and cf.release['tag'] == TAG
     no_session.assert_not_called()
 
 
@@ -83,28 +46,43 @@ def test_a_release_not_on_this_machine_fails_closed(tmp_path, no_session):
         Campfire(dr=TAG, data_dir=tmp_path)
 
 
-def test_a_schema_mismatch_names_the_pull(release_tree, no_session):
-    import sqlite3
+def test_a_store_of_another_client_is_rebuilt_offline(release_tree, no_session):
     db = release_tree / 'dr' / TAG / 'meta' / 'campfire.db'
     conn = sqlite3.connect(str(db))
-    conn.execute("UPDATE _meta SET value = '1' WHERE key = 'schema_version'")
+    conn.execute("UPDATE _meta SET value = '0' WHERE key = 'release_store_layout'")
     conn.commit()
     conn.close()
-    with pytest.raises(DRModeError, match='schema v1'):
+    with patch('requests.Session.request', side_effect=AssertionError('network')), \
+            patch('requests.get', side_effect=AssertionError('network')):
+        cf = Campfire(dr=TAG, data_dir=release_tree)
+        assert len(cf.query_objects()) == 3
+
+
+def test_a_data_model_the_client_does_not_read_names_both(release_tree, no_session):
+    import json
+    root = release_tree / 'dr' / TAG
+    rj = json.loads((root / 'release.json').read_text())
+    rj.update(data_model='spectroscopy/7', install='pip install campfire-jwst==7.0.0')
+    (root / 'release.json').write_text(json.dumps(rj))
+    with pytest.raises(DRModeError, match=r'data model spectroscopy/7; this client reads .*spectroscopy/1 '
+                                          r'\(pip install campfire-jwst==7.0.0\)'):
         Campfire(dr=TAG, data_dir=release_tree)
 
 
 def test_queries_answer_from_the_store_and_carry_the_channel(release_tree, no_session):
     cf = Campfire(dr=TAG, data_dir=release_tree)
-    objs = cf.query_objects(redshift_range=(2, 4))
-    assert list(objs['object_id']) == ['OBJ-A']
+    objs = cf.query_objects(redshift_range=(7, 12))
+    assert sorted(objs['object_name']) == ['J123646.96+621656.9', 'J141855.81+524529.1']
     assert objs.meta['channel'] == 'dr' and objs.meta['release'] == TAG
-    spec = cf.query_spectra(gratings=['g395m'])
-    assert list(spec['spectrum_id']) == ['obs_a_g395m_tB'] and spec.meta['channel'] == 'dr'
-    assert spec['file_hash'][0] == 'sha256:liveB'
-    assert cf.get_object('OBJ-A').object_id == 'OBJ-A'
-    assert cf.get_spectrum('obs_a_prism_tA')['fits_path'] == 'spectra/obs_a/obs_a_prism_tA_spec.fits'
-    empty = cf.query_objects(redshift_range=(8, 9))
+    spec = cf.query_spectra(gratings=['g395h'])
+    assert list(spec['spectrum_name']) == ['go1871_g395h_f290lp_1032'] and spec.meta['channel'] == 'dr'
+    assert list(spec['spectrum_id']) == [145280]
+    obj = cf.get_object('J141855.81+524529.1')
+    assert obj.object_name == 'J141855.81+524529.1' and obj.object_id == 48
+    assert cf.get_spectrum(SPEC)['fits_path'] == SPEC_KEY
+    phot = obj.photometry
+    assert phot is not None
+    empty = cf.query_objects(redshift_range=(20, 30))
     assert len(empty) == 0 and empty.meta['channel'] == 'dr'
 
 
@@ -121,10 +99,12 @@ def test_live_tables_say_live():
 
 def test_lines_drop_stale_fits_by_default_on_a_release(release_tree, no_session):
     cf = Campfire(dr=TAG, data_dir=release_tree)
+    # every fit of the golden release is stale (its redshift or its spectrum moved since)
     t = cf.query_lines()
-    assert list(t['spectrum_name']) == ['obs_a_prism_tA'] and t.meta['channel'] == 'dr'
+    assert len(t) == 0 and t.meta['channel'] == 'dr'
     both = cf.query_lines(exclude_stale=False)
-    assert sorted(both['spectrum_name']) == ['obs_a_g395m_tB', 'obs_a_prism_tA']
+    assert sorted(both['spectrum_name']) == [SPEC, 'go1871_g235h_f170lp_1032', 'go1871_g395h_f290lp_1032']
+    assert 'f_NIV1486' in both.colnames
 
 
 def test_the_live_client_keeps_stale_fits_by_default(tmp_path):
@@ -146,9 +126,9 @@ def test_the_live_client_keeps_stale_fits_by_default(tmp_path):
     lambda cf: cf.query_objects(q={'and': []}),
     lambda cf: list(cf.iter_spectra(remote=True)),
     lambda cf: cf.sync(),
-    lambda cf: cf.download(observations=['obs_a']),
-    lambda cf: cf.get_spectrum_data('obs_a_prism_tA'),
-    lambda cf: cf.get_cutout('OBJ-A'),
+    lambda cf: cf.download(observations=['ceers2']),
+    lambda cf: cf.get_spectrum_data(SPEC),
+    lambda cf: cf.get_cutout('J141855.81+524529.1'),
 ])
 def test_every_live_branch_fails_closed(release_tree, no_session, call):
     cf = Campfire(dr=TAG, data_dir=release_tree)
@@ -160,25 +140,27 @@ def test_imaging_is_refused_even_when_the_shared_cache_holds_the_file(release_tr
     # the cutout cache under the data root is shared with live clients: a
     # release client must refuse before reading it, or live imagery leaks
     monkeypatch.setenv('CAMPFIRE_ROOT', str(release_tree))
+    name = 'J141855.81+524529.1'
     cache = release_tree / 'cutouts'
     cache.mkdir()
-    (cache / 'OBJ-A_fov5.png').write_bytes(b'live png')
-    (cache / 'OBJ-A_fov5_shutters.png').write_bytes(b'live png')
+    (cache / f'{name}_fov5.png').write_bytes(b'live png')
+    (cache / f'{name}_fov5_shutters.png').write_bytes(b'live png')
     cf = Campfire(dr=TAG, data_dir=release_tree)
-    for call in (lambda: cf.get_cutout('OBJ-A'), lambda: cf.get_shutters('OBJ-A'),
-                 lambda: cf.get_fits_cutout('uds', 34.0, -5.0), lambda: cf.get_cutout_figure('uds', 34.0, -5.0),
-                 lambda: cf.get_shutters_region('OBJ-A'), lambda: cf.plot_cutout('OBJ-A')):
+    for call in (lambda: cf.get_cutout(name), lambda: cf.get_shutters(name),
+                 lambda: cf.get_fits_cutout('egs', 214.73, 52.76), lambda: cf.get_cutout_figure('egs', 214.73, 52.76),
+                 lambda: cf.get_shutters_region(name), lambda: cf.plot_cutout(name)):
         with pytest.raises(DRModeError, match='live products'):
             call()
 
 
 def test_metadata_comes_from_the_store(release_tree, no_session):
     cf = Campfire(dr=TAG, data_dir=release_tree)
-    assert cf.get_fields() == ['uds'] and cf.get_gratings() == ['G395M', 'PRISM']
-    assert cf.get_observations() == ['obs_a']
-    assert list(cf.get_programs()['slug']) == ['pa']
+    assert cf.get_fields() == ['a2744', 'egs', 'goods-n']
+    assert cf.get_gratings() == ['G235H', 'G395H', 'PRISM']
+    assert cf.get_observations() == ['castellano3073_p10', 'ceers2', 'go1871']
+    assert list(cf.get_programs()['program_slug']) == ['castellano3073', 'ceers', 'go_1871']
     meta = cf.get_metadata()
-    assert meta['doi'] == '10.1/x' and meta['fields'] == ['uds']
+    assert meta['doi'] == '10.5281/zenodo.42' and meta['fields'] == ['a2744', 'egs', 'goods-n']
     assert len(cf.get_tags()) == 0
 
 
@@ -194,16 +176,16 @@ def _write_spectrum_fits(path):
 def test_open_spectrum_reads_the_release_tree_and_never_the_service(release_tree, no_session):
     cf = Campfire(dr=TAG, data_dir=release_tree)
     with pytest.raises(DRModeError, match=f'campfire pull spec --dr {TAG}'):
-        cf.open_spectrum('obs_a_prism_tA')
+        cf.open_spectrum(SPEC)
     # the pull lands the file and records it on the storage row
     root = release_tree / 'dr' / TAG
-    rel = 'nirspec/obs_a/obs_a_prism_tA_spec.fits'
+    rel = 'nirspec/ceers2/ceers2_prism_clear_80041_spec.fits'
     dest = root / 'products' / rel
     dest.parent.mkdir(parents=True)
     _write_spectrum_fits(dest)
-    store = LocalStore(root / 'meta' / 'campfire.db')
-    store.mark_object_synced('spectra/obs_a/obs_a_prism_tA_spec.fits', rel, 'sha256:stampedA', 10, 1.0)
+    store = open_store(root)
+    store.mark_object_synced(SPEC_KEY, rel, store.get_spectrum(SPEC)['file_hash'], 10, 1.0)
     store.close()
     cf = Campfire(dr=TAG, data_dir=release_tree)
-    sd = cf.open_spectrum('obs_a_prism_tA')
-    assert sd.spectrum_id == 'obs_a_prism_tA' and len(sd.wavelength) == 10
+    sd = cf.open_spectrum(SPEC)
+    assert sd.spectrum_name == SPEC and len(sd.wavelength) == 10

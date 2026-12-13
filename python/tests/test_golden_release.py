@@ -32,16 +32,29 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
     assert all(str(u).startswith('https://download.campfire-jwst.org/public/') for u in files['url'])
     assert len(set(files['path'])) == len(files)
     if model == 'spectroscopy':
-        assert set(read) == {'objects', 'spectra', 'line_fits', 'lines', 'photometry', 'photometry_bands', 'photometry_pz', 'programs', 'observations', 'pointings', 'shutters', 'files'}
+        from campfire import model as M
+        assert set(read) == set(M.release_tables('spectroscopy'))
         # every band with a flux column has its wavelength
         bands = {(r['catalog_name'], r['band']) for r in read['photometry_bands']}
-        for row in read['photometry']:
-            for c in read['photometry'].colnames:
+        for row in read['photometry_wide']:
+            for c in read['photometry_wide'].colnames:
                 if c.endswith('_flux') and not getattr(row[c], 'mask', False) is True and str(row[c]) not in ('--', ''):
                     assert (row['catalog_name'], c[:-len('_flux')]) in bands, c
+        # the cross-matches three ways: one row per match, one per match and band, and the wide form
+        matches, long, wide = read['catalog_matches'], read['photometry'], read['photometry_wide']
+        assert list(matches['match_id']) == list(wide['match_id']) and set(long['match_id']) == set(matches['match_id'])
+        catalog_of = dict(zip(matches['match_id'], matches['catalog_name']))
+        assert {(catalog_of[m], b) for m, b in zip(long['match_id'], long['band'])} <= bands
+        for r in long:
+            w = wide[list(wide['match_id']).index(r['match_id'])]
+            assert str(w[f"{r['band']}_flux"]) == str(r['flux'])          # the same flux in both forms
+        assert 'flux_unit' not in matches.colnames + wide.colnames + long.colnames
+        # lines carry the object of their spectrum
+        object_of = dict(zip(read['spectra']['spectrum_id'], read['spectra']['object_id']))
+        assert all(object_of[s] == o for s, o in zip(read['lines']['spectrum_id'], read['lines']['object_id']))
         # a P(z) row for each match that has one, its lists numbers of equal length
         pz = read['photometry_pz']
-        assert set(pz['match_id']) == {m for m, has in zip(read['photometry']['match_id'], read['photometry']['has_pz']) if has}
+        assert set(pz['match_id']) == {m for m, has in zip(matches['match_id'], matches['has_pz']) if has}
         for row in pz:
             n = len(row['pz'].split(','))
             assert n <= 256 and row['z_grid_step'] > 0
@@ -66,8 +79,10 @@ def test_the_tree_verifies_and_reads_like_a_release(model):
         assert set(read['photometry']['object_id']) <= set(objects['object_id'])
         assert sum(files['stamped']) == len(spectra)          # each spectrum's FITS carries the release stamp
     else:
-        assert set(read) == {'files', 'mosaics', 'mosaic_inputs'}
+        assert set(read) == {'files', 'mosaics', 'mosaic_inputs', 'fields'}
         mosaics, inputs = read['mosaics'], read['mosaic_inputs']
+        # the field, as frozen with the release: its mosaics join to it
+        assert list(read['fields']['field']) == ['a2744'] and set(mosaics['field']) == {'a2744'}
         key = ['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch']
         # two instruments of one field in one release, each mosaic and file under its own
         assert set(mosaics['instrument']) == {'nircam', 'miri'} == set(inputs['instrument'])
