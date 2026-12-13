@@ -745,11 +745,11 @@ def resample_step(filtname, exposure_files, field, step_config,
         finish(job)
     if held:
         _resample_blocks(held, exposure_files, step_config, reduction_version,
-                         flags_dir, record, finish)
+                         flags_dir, record, finish, processes=n_threads)
 
 
 def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
-                     flags_dir, record, finish):
+                     flags_dir, record, finish, processes=1):
     """Drizzle the sky cells of *jobs* (``{cell: job}``) in blocks
     (``imaging/blocks.py``), finishing each block's cells before the next
     block is drizzled.
@@ -785,7 +785,11 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
         prefix = skycells.cell_origin(names[0])[0]
         results = blocks.drizzle_block(
             chips, skycells.region_grid(prefix), windows, pixfrac=pixfrac,
-            kernel=kernel, weight_type=weight_type)
+            kernel=kernel, weight_type=weight_type, processes=processes)
+        # the manifests record a hash of every input's pixels: a read of
+        # each, shared out here unless an earlier step or run left them
+        from campfire_pipeline.imaging import flags as _flags
+        _flags.warm_digests(inputs, processes=processes, content=False)
         for name, result in zip(names, results):
             job = jobs[name]
             blocks.write_cell(result, job.mosaic_file,

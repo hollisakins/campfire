@@ -104,6 +104,39 @@ def test_a_cell_is_the_same_from_any_block(tmp_path):
     assert np.array_equal(with_b[1].sci, b_alone.sci, equal_nan=True)
 
 
+@pytest.mark.parametrize('pixfrac', [1.0, 0.8])
+def test_a_block_on_worker_processes_is_the_same_block(tmp_path, pixfrac):
+    """Inputs prepared in batches on worker processes and added row by row
+    of cells give every plane of every cell bit for bit, and the same
+    inputs in the same order; nothing is left in shared memory."""
+    chips = _chips(tmp_path, n=9)
+    grid = skycells.region_grid(REGION)
+    windows = [C, B, A]                  # two rows: C below, A and B above
+    serial = blocks.drizzle_block(chips, grid, windows, pixfrac=pixfrac)
+    assert sum(len(cell.chips) for cell in serial) >= 9
+    before = set(os.listdir('/dev/shm')) if os.path.isdir('/dev/shm') else None
+    shared = blocks.drizzle_block(chips, grid, windows, pixfrac=pixfrac,
+                                  processes=2)
+    for one, other in zip(serial, shared):
+        assert one.window == other.window
+        _same(one, other)
+    if before is not None:
+        assert set(os.listdir('/dev/shm')) == before
+
+
+def test_a_failed_input_leaves_no_shared_memory(tmp_path):
+    """A worker that cannot read an input fails the block, and the inputs
+    already prepared are released."""
+    chips = _chips(tmp_path, n=9)
+    os.remove(chips[5].path)
+    before = set(os.listdir('/dev/shm')) if os.path.isdir('/dev/shm') else None
+    with pytest.raises(FileNotFoundError):
+        blocks.drizzle_block(chips, skycells.region_grid(REGION), [C, B, A],
+                             processes=2)
+    if before is not None:
+        assert set(os.listdir('/dev/shm')) == before
+
+
 def _bowed_gwcs(ra, dec, crpix, bow=3.0, n=96):
     """`tan_gwcs` with edges bowed by *bow* pixels, as distortion does."""
     import astropy.units as u
