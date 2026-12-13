@@ -28,6 +28,18 @@ published to PyPI when that PR merges.
 ## Unreleased
 
 ### Algorithm
+- **A sky cell with too little usable sky is left without files instead of
+  stopping its block.** After the drizzle, a cell is counted in boxes of the
+  background's ring-median fit (`ring_clip_box_size`, 100 pixels): a box
+  counts when at least 10% of it is usable (finite, nonzero, WHT > 0), the
+  share that fit asks of a box. A cell with fewer than `min_sky_boxes`
+  (`[romanwfi.resample]`, default 25, 1% of a cell; 0 keeps every cell)
+  gets no files, and its manifest records `empty` with the counts. It is
+  current for `plan`, which names the empty cells, and is revisited only when
+  its inputs change. NEP x64y66 (8 and 21 usable pixels in F129 and F087)
+  had none; a cell half empty has about 1,250. Separately, a cell that
+  cannot be finished no longer leaves the rest of its block unfinished: the
+  others are finished, then the block fails naming it.
 - **Roman mosaics on a field's own tiles default to 60 mas** (was 55), so
   each pixel is 2 x 2 NIRCam 30 mas pixels; set
   `[<field>.romanwfi.resample].pixel_scale` to change it. Sky cells stay at

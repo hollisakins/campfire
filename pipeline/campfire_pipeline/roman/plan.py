@@ -267,7 +267,9 @@ def current_cells(field, config, filter_name):
     (the resample records a mosaic's files last, after writing them, and a
     rebuild starts from a manifest that lists none), and each is on disk at
     the recorded size. A build that was interrupted is therefore not
-    current, whatever files an earlier one left.
+    current, whatever files an earlier one left. A cell the resample left
+    without files for too little sky (its manifest's ``empty``) is current
+    too: :func:`empty_cells` names those.
     """
     import os
 
@@ -279,6 +281,9 @@ def current_cells(field, config, filter_name):
         manifest = load_manifest(manifest_path)
         if manifest is None or manifest.get('plan_token') != token:
             continue
+        if manifest.get('empty'):
+            current.add(cell)                  # finished, without files
+            continue
         sizes = {o['filename']: o['size']
                  for o in manifest.get('outputs') or []}
         files = [sci.replace('_sci.fits', suffix)
@@ -288,3 +293,16 @@ def current_cells(field, config, filter_name):
                for f in files):
             current.add(cell)
     return current
+
+
+def empty_cells(field, config, filter_name):
+    """The current cells of the field left without files for too little
+    usable sky (``min_sky_boxes``, ``nircam/steps/resample.py``)."""
+    from campfire_pipeline.imaging.manifest import load_manifest
+    empty = set()
+    for cell in current_cells(field, config, filter_name):
+        manifest = load_manifest(
+            cell_manifest_path(field, config, filter_name, cell)[0])
+        if manifest and manifest.get('empty'):
+            empty.add(cell)
+    return empty

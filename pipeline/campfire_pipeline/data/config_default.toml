@@ -1025,6 +1025,13 @@
     # both. Cells never carry a context image (write_context).
     # keep_i2d = false
     # keep_pre_bkgsub = false
+    # A sky cell with fewer than min_sky_boxes boxes of ring_clip_box_size
+    # pixels that are at least 10% usable sky (finite, nonzero, WHT > 0) is
+    # left without files, and its manifest says why: the background could
+    # not be fitted on it. An edge cell an input only grazes has none; a cell
+    # half empty has about 1,250. 0 keeps every cell. Not hashed: changing it
+    # does not revisit finished cells.
+    min_sky_boxes = 25
     crop_to_coverage = true
     ring_radius_in = 80
     ring_width = 4

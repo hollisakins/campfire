@@ -405,6 +405,8 @@ RESAMPLE_NON_PIXEL_KEYS = {
     'keep_i2d': 'which files are kept',
     'crop_to_coverage': 'same pixels as the full-image path',
     'split_extensions': 'which files are written',
+    'min_sky_boxes': 'whether a sky cell gets files at all; recorded on the '
+                     'manifest of one that does not',
     'plot': 'plots', 'plot_downsample': 'plots',
     'thumbnail_max_dim': 'preview images', 'quicklook_max_dim': 'preview images',
     # scales the background settings of BKGSUB_PIXEL_DEFAULTS per filter
@@ -641,6 +643,19 @@ def record_outputs(manifest_path, output_paths):
     if outputs == manifest.get('outputs'):
         return
     manifest['outputs'] = outputs
+    write_manifest(manifest, manifest_path)
+
+
+def record_empty(manifest_path, info):
+    """Record on a sky cell's manifest that it was left without files: too
+    little usable sky to fit its background (*info*: what was counted and
+    the floor). Its ``outputs`` stay empty; ``empty`` tells it from a build
+    that did not finish."""
+    manifest = load_manifest(manifest_path)
+    if manifest is None:
+        return
+    manifest['empty'] = _json_safe(info)
+    manifest['outputs'] = []
     write_manifest(manifest, manifest_path)
 
 

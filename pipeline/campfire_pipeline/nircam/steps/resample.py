@@ -201,7 +201,8 @@ def resample_step(filtname, exposure_files, field, step_config,
     from campfire_pipeline.nircam.manifest import (
         BKGSUB_PIXEL_DEFAULTS, MOSAIC_BKGSUB_KEY, bkgsub_stamp_value,
         build_mosaic_name, check_config_changed, check_inputs_changed,
-        create_manifest, load_manifest, record_outputs, write_manifest,
+        create_manifest, load_manifest, record_empty, record_outputs,
+        write_manifest,
     )
 
     pixel_scale, pixel_scale_str = _resolve_pixel_scale(
@@ -309,9 +310,13 @@ def resample_step(filtname, exposure_files, field, step_config,
             raise ValueError(
                 "resample: keep_i2d = false needs split_extensions = true "
                 "(the separate files are then all a mosaic has)")
+        # a sky cell left without files for too little sky (finish) is
+        # built too: its inputs are compared like any other's
         built = os.path.exists(mosaic_file) or (
             not keep_i2d and os.path.exists(
-                mosaic_file.replace('_i2d.fits', '_sci.fits')))
+                mosaic_file.replace('_i2d.fits', '_sci.fits'))) or (
+            in_block and bool(
+                (load_manifest(manifest_path) or {}).get('empty')))
 
         # Decide if we need to rebuild
         needs_rebuild = overwrite
@@ -402,6 +407,42 @@ def resample_step(filtname, exposure_files, field, step_config,
         )
         write_manifest(manifest, job.manifest_path)
 
+    def too_little_sky(job, outputs):
+        """Whether a sky cell just drizzled has too little usable sky to be
+        finished; if so it is left without files, and its manifest says why.
+
+        The floor is ``min_sky_boxes`` boxes of the background's ring-median
+        fit (``ring_clip_box_size``) with at least 10% usable pixels each,
+        the share that fit asks of a box (``imaging.bkgsub.sky_boxes``). An
+        edge cell with a few stray pixels of an input that grazes it has
+        none, and the background fit would fail on it; a real edge cell has
+        hundreds. Only sky cells: a field's own tiles are what was asked for.
+        """
+        from campfire_pipeline.imaging.bkgsub import sky_boxes
+        floor = int(step_config.get('min_sky_boxes', 25))
+        if floor <= 0:
+            return False
+        box = int(step_config.get('ring_clip_box_size',
+                                  BKGSUB_PIXEL_DEFAULTS['ring_clip_box_size']))
+        with fits.open(job.mosaic_file) as hdul:
+            n_boxes, n_pixels = sky_boxes(hdul['SCI'].data, hdul['WHT'].data,
+                                          box=box)
+            size = hdul['SCI'].data.size
+        if n_boxes >= floor:
+            return False
+        log(f"  {job.mosaic_name}: {n_pixels} usable pixel(s) of {size}, "
+            f"{n_boxes} usable {box}-pixel box(es), fewer than "
+            f"min_sky_boxes = {floor}: left without files")
+        for path in outputs + [job.mosaic_file.replace(
+                '_i2d.fits', '_i2d_before_bkgsub.fits')]:
+            if os.path.exists(path):
+                os.remove(path)
+        record_empty(job.manifest_path, {
+            'reason': 'too little usable sky',
+            'usable_pixels': n_pixels, 'pixels': size,
+            'sky_boxes': n_boxes, 'box': box, 'min_sky_boxes': floor})
+        return True
+
     def finish(job):
         """Everything after the drizzle: the background, the separate
         extension files, the plots."""
@@ -416,14 +457,20 @@ def resample_step(filtname, exposure_files, field, step_config,
         # A manifest that lists no files is of a build that did not finish:
         # it is written right after the drizzle, and its files are recorded
         # last. The separate files on disk may then be an earlier build's.
-        unfinished = not needs_rebuild and (
-            (load_manifest(manifest_path) or {}).get('outputs') == [])
+        previous = {} if needs_rebuild else (load_manifest(manifest_path)
+                                             or {})
+        unfinished = (previous.get('outputs') == []
+                      and not previous.get('empty'))
 
         if not needs_rebuild and not os.path.exists(mosaic_file):
             # complete, its i2d removed (keep_i2d = false); only the record
             # of its files may be missing (interrupted after the removal)
             if unfinished:
                 record_outputs(manifest_path, outputs)
+            return
+
+        if (job.in_block and (needs_rebuild or unfinished)
+                and too_little_sky(job, outputs)):
             return
 
         if step_config.get('background_subtract', True):
@@ -712,6 +759,7 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
         log("resample: sky cells are written without a context image (the "
             "INPUTS table and the manifest list a cell's inputs)")
     groups = blocks.group_cells(list(jobs), size)
+    failed = []
     for n, names in enumerate(groups, start=1):
         wanted = set()
         for name in names:
@@ -742,4 +790,15 @@ def _resample_blocks(jobs, exposure_files, step_config, reduction_version,
         # is allocated
         del results, result, chips
         for name in names:
-            finish(jobs[name])
+            # one cell that cannot be finished must not leave the block's
+            # others unfinished: they are, and the block fails at the end
+            try:
+                finish(jobs[name])
+            except Exception as exc:  # noqa: BLE001 — reported, then raised
+                log(f"  {name}: could not be finished ({type(exc).__name__}: "
+                    f"{exc}); finishing the block's other cells")
+                failed.append((name, exc))
+    if failed:
+        raise RuntimeError(
+            f"resample: {len(failed)} cell(s) could not be finished: "
+            f"{', '.join(n for n, _ in failed)}") from failed[0][1]
