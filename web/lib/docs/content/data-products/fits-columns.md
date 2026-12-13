@@ -25,7 +25,7 @@ Within a release, each file's path is `nirspec/<observation>/<file name>`.
 
 ## Files and tables
 
-The release's `files` table lists every file: its path, the address it downloads from, its size, its sha256, its `product_type` (above) and the `spectrum_name` it belongs to. `spectrum_name` joins it to the `spectra` table, which has one row per spectrum, and through `spectrum_id` to the `line_fits` and `lines` tables. `download.sh` in the release archive fetches every file and checks it against its sha256.
+The release's `files` table lists every file: its path, the address it downloads from, its size, its sha256, its `product_type` (above) and the `spectrum_name` it belongs to. `spectrum_name` joins it to the `spectra` table, which has one row per spectrum, and through `spectrum_id` to the `line_fits` and `lines` tables. `campfire pull spec --dr TAG` fetches the files and checks each against its sha256.
 
 When a spectrum file or a line-fit file is archived for a release, the keyword `CMPFRDR` is added to its primary header, holding the tag of the release (the `tag` in the archive's `release.json`). The keyword names the release that first archived the file: a file a later release takes over unchanged keeps the earlier release's tag. The added card is the only difference from the file as reduced, so the file's sha256 in the `files` table (`sha256`) differs from the one in the `spectra` table (`file_hash`, the file as reduced); `stamped` in the `files` table says which files carry the keyword. The `science_hash` columns, a hash of the data and of every header keyword except comments, history and a few keywords that change without the science changing (`CMPFRDR`, the reduction time `CMPFRTIM`, `DATE`, `CHECKSUM`, `DATASUM`), are the same for both.
 

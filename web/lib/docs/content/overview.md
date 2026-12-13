@@ -12,7 +12,7 @@ CAMPFIRE, the COSMOS Archive of Multi-Program, multi-Field, multi-Instrument Red
 
 ## Public and proprietary data
 
-Each JWST program in CAMPFIRE is either public or proprietary. Public data can be browsed with a free account, and the data releases can be read without one. Proprietary data, from programs still in their exclusive access period, are visible only to accounts that have been given access to that program. A data release contains public programs only.
+Each JWST program in CAMPFIRE is either public or proprietary. Public data and the data releases can be browsed with a free account, and the pages of the data releases can be read without one. Proprietary data, from programs still in their exclusive access period, are visible only to accounts that have been given access to that program. A data release contains public programs only.
 
 ## Getting help
 

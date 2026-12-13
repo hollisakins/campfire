@@ -46,7 +46,7 @@ import duckdb
 con = duckdb.connect()
 con.sql("INSTALL postgres; LOAD postgres;")
 con.sql("ATTACH 'dbname=postgres user=campfire_reader host=db.campfire-jwst.org' AS cf (TYPE postgres, READ_ONLY)")
-con.sql("SELECT count(*) FROM cf.public.spectra").show()
+con.sql("SELECT count(*) FROM cf.catalog.spectra").show()
 ```
 
 TOPCAT, DBeaver and similar tools take the values of the table above.
@@ -70,13 +70,15 @@ These tables hold the public programs, as a signed-out visitor of the portal see
 | `programs` | Public program |
 | `observations` | Observation of a public program |
 | `objects` | Object (an astrophysical source) with a published spectrum. `programs`, `observations` and `gratings` are arrays, and `n_spectra`, `max_snr` and the other aggregates count the public published spectra only |
-| `targets` | MSA target of an observation with a published spectrum |
-| `spectra` | Published spectrum (`fits_path` is the file's storage key) |
+| `pointings` | NIRSpec MSA pointing of an observation of a public program |
+| `spectra` | Published spectrum |
 | `line_fits` | Emission-line fit of a visible spectrum, with `z_used`, `stale_redshift` and the versions |
-| `lines` | Emission line of a fit (`line`, `component`, `flux`, `snr`, `ew_rest`, kinematics); `object_id` is the owning object's `objects.id` |
+| `lines` | Emission line of a fit (`line`, `component`, `flux`, `snr`, `ew_rest`, kinematics); `object_id` is the owning object's `objects.object_id` |
+| `shutters` | MSA shutter placed on a target of a visible spectrum |
 | `catalog_matches` | Photometric catalog match of an object |
-| `photometry` | Band of a match (`band`, `flux` and `flux_err` in µJy, `mag`, `snr`); `object_id` is the owning object's `objects.id` |
-| `mosaics` | Published mosaic of any imaging instrument (one row per instrument, field, tile, filter, pixel scale, extension and epoch; `file_path` is the file's storage key) |
+| `photometry` | Band of a match (`band`, `flux` and `flux_err` in µJy, `mag`, `snr`); `object_id` is the owning object's `objects.object_id` |
+| `photometry_bands` | Band of a photometric catalog, with its wavelengths in µm |
+| `mosaics` | Published mosaic of any imaging instrument (one row per instrument, field, tile, filter, pixel scale and epoch; `sci_path`, `err_path`, `wht_path` and `srcmask_path` are the paths of its images) |
 | `fields` | Field with a published mosaic |
 
 Columns worth knowing:
@@ -85,12 +87,11 @@ Columns worth knowing:
 - Array columns are tested with `ANY` or `&&`: `'PRISM' = ANY(gratings)`, `programs && ARRAY['capers']`.
 - `lines.line` follows the pipeline's line list (`Halpha`, `OIII5007`, and doublet totals such as `OII3727` and `CIII1908`); `component` is `narrow`, `broad` or `doublet`. A fit is `line_fits.stale_redshift` when the object's redshift has changed since the fit.
 - `photometry.mag` is the AB magnitude, 23.9 − 2.5 log10(flux / µJy), and is empty for a flux that is not positive.
-- `version`, `staleness_reason`, `search_text` and `reviewed_spectrum_ids` are bookkeeping columns and may change meaning.
 - `SELECT * FROM objects` works, but `SELECT * FROM public.objects` is refused: `objects` resolves to a view that recomputes the aggregates over the public spectra.
 
 ### Data releases
 
-The `releases` table lists the published and retired releases: `tag`, `collection` (`spectroscopy` or `imaging`), `field`, `version`, `state`, `doi` (this version's), `concept_doi` (every version of the collection), `doi_rehearsal` (a test DOI that does not resolve), `published_at`, and for a NIRSpec release `data_model` and `schema_name`.
+The `releases` table lists the published and retired releases: `tag`, `collection` (`spectroscopy` or `imaging`), `field`, `version`, `state`, `doi` (this version's), `concept_doi` (every version of the collection), `doi_rehearsal` (true for a test DOI that does not resolve), `published_at`, and for a NIRSpec release `data_model` and `schema_name`.
 
 ```sql
 SELECT tag, collection, field, version, state, doi, schema_name
@@ -98,7 +99,7 @@ FROM releases
 ORDER BY published_at DESC;
 ```
 
-Each NIRSpec release has a schema of its own, named in `schema_name`: `rel_nirspec_26_12` for CAMPFIRE NIRSpec release 26.12 (tag `nirspec-26.12`). It holds the release's tables exactly as in its archive (`objects`, `spectra`, `line_fits`, `lines`, `photometry`, `programs`, `observations`, `files` and the others described under [Data Releases](/docs/releases#the-tables)), with the columns, units and descriptions of the release's data model; `\d+ rel_nirspec_26_12.objects` shows them. In these tables `object_id` and `spectrum_id` are numbers, and `object_name` and `spectrum_name` are names. The tables never change: a query against a release returns the same rows for as long as the release exists. The schema can be read while the release is published or retired; a withdrawn release has none.
+Each NIRSpec release has a schema of its own, named in `schema_name`: `rel_nirspec_26_12` for CAMPFIRE NIRSpec release 26.12 (tag `nirspec-26.12`). It holds the release's tables exactly as in its archive (`objects`, `spectra`, `line_fits`, `lines`, `programs`, `observations`, `files` and the others described under [Data Releases](/docs/releases#the-tables)), with the columns, units and descriptions of the release's data model; `\d+ rel_nirspec_26_12.objects` shows them. In these tables `object_id` and `spectrum_id` are numbers, and `object_name` and `spectrum_name` are names. The tables never change: a query against a release returns the same rows for as long as the release exists. The schema can be read while the release is published or retired; a withdrawn release has none.
 
 An imaging release has no schema of its own: its mosaics are in `dr_mosaics`, its field in `dr_fields` and its files in `dr_manifest`, each with a `tag` column. `dr_releases` and `dr_docs` hold the releases' page text and documentation, and `dr_errata` their dated errata.
 
@@ -107,10 +108,10 @@ An imaging release has no schema of its own: its mosaics are in `dr_mosaics`, it
 Page with a condition on the key, not with `OFFSET`, which reads and discards every earlier row:
 
 ```sql
-SELECT id, object_id, ra, dec, redshift, redshift_quality
+SELECT object_id, object_name, ra, dec, redshift, redshift_quality
 FROM objects
-WHERE id > 0                -- then the last id of the previous page
-ORDER BY id
+WHERE object_id > 0         -- then the last object_id of the previous page
+ORDER BY object_id
 LIMIT 10000;
 ```
 
@@ -136,8 +137,8 @@ SELECT o.object_id, o.redshift, o.redshift_quality
 FROM objects o
 WHERE o.redshift >= 4.9
   AND o.gratings && ARRAY['PRISM', 'G395M']
-  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.id AND l.line = 'CIII1908' AND l.snr >= 5)
-  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.id AND l.line = 'OIII5007' AND l.snr >= 3)
+  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.object_id AND l.line = 'CIII1908' AND l.snr >= 5)
+  AND EXISTS (SELECT 1 FROM lines l WHERE l.object_id = o.object_id AND l.line = 'OIII5007' AND l.snr >= 3)
 ORDER BY o.redshift DESC;
 ```
 
@@ -161,7 +162,7 @@ Line fluxes are in erg s⁻¹ cm⁻² in both the live tables and the releases.
 
 - No proprietary data. Proprietary programs are read through the CLI, the Python client or the REST API with an account that has access to them.
 - No writes.
-- No data files. `spectra.fits_path` and `mosaics.file_path` are storage keys; the files are downloaded with a release's `download.sh`, the CLI or the REST API.
+- No data files. The files are downloaded with the CLI or the REST API.
 
 ## Known limitations
 

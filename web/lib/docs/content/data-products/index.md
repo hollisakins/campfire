@@ -37,11 +37,11 @@ The FITS images are distributed gzipped (`.fits.gz`). Each field also has an exp
 
 ## What a data release contains
 
-A data release is published with a DOI and holds the programs that were public when it was frozen. Its data files are served by CAMPFIRE. Its archive (the bundle) holds everything else:
+A data release is published with a DOI and holds the programs that were public when it was frozen. Its data files are served by CAMPFIRE and need a CAMPFIRE account. Its archive (the bundle) holds everything else:
 
 - **Tables**, each as ECSV and as a FITS binary table, with the unit and description of every column.
 - **The file list** (`tables/files.ecsv`): the path, download address, size and sha256 checksum of every data file of the release.
-- **`download.sh`**, which downloads the data files listed in `tables/files.ecsv` with `curl`, checks each against its checksum, and can resume or fetch a subset. It needs nothing of CAMPFIRE.
+- **The commands that fetch the data files** with the CAMPFIRE client, at the end of `README.md`: `pip install campfire-jwst`, `campfire login`, then `campfire pull spec --dr TAG --all` (`campfire pull im` for an imaging release).
 - **Documentation**: the release page (`README.md`), the reduction documentation as it stood at the release (`docs/`), and the data model (`docs/data-model.md`, and the same in machine-readable form as `docs/data-model.json`), which describes every table and column.
 - **The citation** (`CITATION.txt`, `CITATION.bib`), the license (`LICENSE.txt`, CC BY 4.0), the facts of the release (`release.json`) and the checksum of every file of the bundle (`SHA256SUMS`).
 
@@ -53,14 +53,13 @@ A NIRSpec release has these tables:
 | `spectra` | spectrum: one target observed with one grating in one observation |
 | `line_fits` | emission-line fit of a spectrum, with the redshift it was made at and its global results |
 | `lines` | emission line of a line fit |
-| `photometry` | match of an object to a source of an external photometric catalog, with that catalog's photometry |
-| `photometry_bands` | band of each photometric catalog, with its wavelength |
-| `photometry_pz` | photometric-redshift fit of a photometry match: its P(z) and best-fit template |
 | `programs` | program, with its principal investigator and JWST program numbers |
 | `observations` | observation: a set of MSA pointings of one program in one field, reduced together |
 | `pointings` | MSA pointing of an observation, with its position and the outline of the MSA quadrants |
 | `shutters` | aperture placed on a target: an MSA shutter at one nod position, or a fixed slit |
 | `files` | data file of the release |
+
+A release carries no photometry. The matches of objects to external photometric catalogs, their photometry and photometric redshifts are in the live archive only.
 
 An imaging release covers one field, with every instrument that has mosaics of it, and has these tables:
 
@@ -68,6 +67,7 @@ An imaging release covers one field, with every instrument that has mosaics of i
 |-------|-------------|
 | `mosaics` | mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images |
 | `mosaic_inputs` | exposure that went into a mosaic, with its program, date, calibration software version and CRDS context |
+| `fields` | the field: its center, filters, tiles, epochs, JWST programs and covered area |
 | `files` | data file of the release |
 
 The spectrum and line-fit FITS files of a release carry the release's name in their primary header (`CMPFRDR`); this one header card is the only difference from the files as reduced. The large files of an old release may be retired from download; its tables, documentation and checksums remain.

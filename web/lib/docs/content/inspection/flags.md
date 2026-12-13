@@ -1,6 +1,6 @@
 # Flags
 
-Data quality flags record problems with a spectrum that affect how far it, or its redshift, can be relied on. They are assigned during visual inspection, and some are set automatically by the pipeline. In the catalog they are stored as a bitmask, `dq_flags`, in which each flag is one bit.
+Data quality flags record problems with a spectrum that affect how far it, or its redshift, can be relied on. They are assigned during visual inspection. In the catalog they are stored as a bitmask, `dq_flags`, in which each flag is one bit.
 
 | Value | Flag |
 |-------|------|

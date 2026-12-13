@@ -17,13 +17,15 @@ A **data release** is a copy of the public data frozen on a given date. Its data
 
 | Where | Account |
 |---|---|
-| [Releases](/releases) in the portal: every published release, with its page, documentation, citation and downloads | No |
+| [Releases](/releases) in the portal: every published release, with its page, documentation, citation and downloads | No (the downloads need one) |
 | The `releases` table of the [public SQL login](/docs/api/sql) | No |
 | `campfire dr list` | Yes |
 | `GET /api/v1/dr` ([REST API](/docs/api/rest#data-releases)) | Yes |
 %TODO discuss: is it necessary to gate things behind accounts?
 
-## Getting a release without an account
+## Getting a release from its page
+
+The downloads of a release need a CAMPFIRE account, which can be created [here](/signup).
 
 ### The release archive
 
@@ -38,14 +40,9 @@ Each release has an archive (the "Release bundle" on its page) that holds everyt
 | `CITATION.txt`, `CITATION.bib` | How to cite the release |
 | `LICENSE.txt` | The license (CC BY 4.0) |
 | `release.json` | The release's name, version, dates, DOI, authors, counts and programs |
-| `download.sh` | A script that downloads the data files |
 | `SHA256SUMS` | The sha256 of every other file of the archive |
 
-Download it from the release's page, or from the command line:
-
-```bash
-curl -L "https://campfire-jwst.org/api/dr/bundle?tag=nirspec-26.12" | tar xz
-```
+Download it from the release's page. `campfire pull ... --dr` (below) also fetches it and checks it.
 
 This unpacks into `campfire-nirspec-26.12/`. To check the archive, run in that directory:
 
@@ -57,16 +54,7 @@ sha256sum -c SHA256SUMS          # on macOS: shasum -a 256 -c SHA256SUMS
 
 ### The data files
 
-`download.sh` downloads the data files listed in `tables/files.ecsv`. It needs `curl` and `sha256sum` or `shasum`, and nothing else.
-
-```bash
-cd campfire-nirspec-26.12
-sh download.sh                         # every file
-sh download.sh 'nirspec/ceers1/*'      # the files whose path matches a shell pattern
-sh download.sh -n '*_spec.fits'        # list the files that would be downloaded, without downloading
-```
-
-Each file is saved beside the script at its path in the release (`nirspec/<observation>/...` for spectra, `<instrument>/<field>/<filter>/...` for mosaics). Mosaics are downloaded gzipped (`.fits.gz`). The script checks each file against its sha256 and reports a mismatch as a failure. A file already present with the right sha256 is skipped, and an interrupted download resumes. At the end the script prints how many files were downloaded, already present, and failed, and it exits with an error when any failed.
+The data files are listed in `tables/files.ecsv`. They can be browsed and downloaded from the release's page, or fetched with the client (below). The archive's `README.md` ends with the commands that fetch them all.
 
 ### Single tables
 
@@ -88,20 +76,19 @@ A NIRSpec release has these tables:
 | `spectra` | Spectrum: one target observed with one grating in one observation, with its pipeline, `jwst` and CRDS versions |
 | `line_fits` | Emission-line fit of a spectrum, with the redshift it was made at |
 | `lines` | Emission line of a fit: flux, equivalent width, kinematics and flags |
-| `photometry` | Match of an object to a source of an external photometric catalog, with that catalog's photometry |
-| `photometry_bands` | Band of each photometric catalog, with its wavelength |
-| `photometry_pz` | Photometry match with a photometric-redshift fit: P(z) and the best-fit template |
 | `programs` | Program, with its PI and JWST program numbers |
 | `observations` | Observation: the NIRSpec MSA pointings of one program in one field, reduced together |
 | `pointings` | MSA pointing: one mask configuration observed in one visit, with the outline of the MSA on the sky |
 | `shutters` | Aperture placed on a target: an MSA shutter of its slitlet at one nod position, or a fixed slit |
 | `files` | Data file of the release |
 
-An imaging release has `mosaics` (one row per instrument, tile, filter, pixel scale and epoch, with the path of each image), `mosaic_inputs` (one row per exposure that went into a mosaic) and `files`.
+A release carries no photometry. The matches of objects to external photometric catalogs, their photometry and photometric redshifts are in the live archive only.
+
+An imaging release has `mosaics` (one row per instrument, tile, filter, pixel scale and epoch, with the path of each image), `mosaic_inputs` (one row per exposure that went into a mosaic), `fields` (the field's center, filters, tiles, epochs and JWST programs) and `files`.
 
 In every table `object_id` and `spectrum_id` are numbers and `object_name` and `spectrum_name` are names. The units and descriptions of every column are in the archive's `docs/data-model.md` and in each ECSV header.
 
-`files` lists, for each data file, `path`, `url`, `size_bytes` and `sha256`, then `product_type`, `instrument`, `spectrum_name`, `program_slug`, `field`, `component`, `science_hash` and `stamped`.
+`files` lists, for each data file, `path`, `url`, `size_bytes` and `sha256`, then `product_type`, `instrument`, `spectrum_name`, `program_slug`, `field`, `component`, `science_hash`, `stamped` and `decompressed_sha256`.
 
 ## Getting a release with the client
 
@@ -115,7 +102,7 @@ campfire pull spec --dr nirspec-26.12 --all --grating PRISM
 campfire pull im --dr cosmos-27.01 --field cosmos --filters f277w f444w
 ```
 
-`--dr` takes the same selection options as a live pull (`--obs`, `--program`, `--field`, `--all`, `--grating` for spectroscopy; `--field`, `--all`, `--filters`, `--tile` for imaging; `--instrument`, `--workers`, `--yes`, `--dry-run` for both). A release holds final products only: spectra, or mosaics. Every file is checked against the release's sha256, and a pull that stops resumes where it left off. The pull holds the release's public data, the same for every account. See the [CLI Reference](/docs/api/cli#data-releases).
+`--dr` takes the same selection options as a live pull (`--obs`, `--program`, `--field`, `--all`, `--grating` for spectroscopy; `--field`, `--all`, `--filters`, `--tile` for imaging; `--instrument`, `--workers`, `--yes`, `--dry-run` for both). A release holds final products only: spectra, or mosaics. Every file is checked against the release's sha256, and a pull that stops resumes where it left off. With access to a program that was proprietary when the release was frozen, the pull also fetches that program's data beside the release: every table then has a `release_part` column (`public` or `proprietary`), and the citation names the proprietary data on a line of its own. `--public-only` leaves it out. See the [CLI Reference](/docs/api/cli#data-releases).
 
 Once downloaded, a NIRSpec release is read in Python without credentials:
 

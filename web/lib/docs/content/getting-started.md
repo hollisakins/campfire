@@ -4,7 +4,7 @@ This page describes what can be done with and without an account, how to get acc
 
 ## Without an account
 
-The public data releases can be read without an account. Each release has a page under [Releases](/releases) with a description of the data, its documentation, its citation, and its downloads. The release's tables and data files can be downloaded from that page, and a spectroscopic release can be browsed in the portal. See [Data Releases](/docs/releases) for how to download and cite one.
+The pages of the public data releases can be read without an account. Each release has a page under [Releases](/releases) with a description of the data, its documentation, its citation, and its downloads. Downloading the release's tables and data files, and browsing the release in the portal, need an account. See [Data Releases](/docs/releases) for how to download and cite one.
 
 ## Creating an account
 
