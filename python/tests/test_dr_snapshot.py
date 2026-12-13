@@ -177,11 +177,13 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
     had = _query(f"SELECT count(*) FROM dr_index_schemas WHERE tag = '{TAG}' AND kind = 'snapshot';") != '0'
     try:
         built = dr_snapshot.build_snapshot(client, TAG, rebuild=True)
-        assert built['schema'] == SCHEMA and len(built['rows']) == 11 and built['rows']['shutters'] > 0
+        assert built['schema'] == SCHEMA and len(built['rows']) == 9 and built['rows']['shutters'] > 0
+        # a release and its proprietary data carry no photometry
+        assert not {'catalog_matches', 'photometry'} & set(built['rows'])
         first = _content()
         assert int(first['spectra'].split()[1]) == int(_query(f"SELECT count(*) FROM dr_spectra WHERE tag = '{TAG}';"))
         record = dr_snapshot.dump_snapshot(client, bucket, 'data', TAG, page_rows=50)
-        # the dump holds the eleven catalog tables; the per-program rows and
+        # the dump holds the nine catalog tables; the per-program rows and
         # mismatches are derived from them when the restore seals
         derived = {'object_program_aggregates', 'object_aggregate_mismatches'}
         assert set(first) - set(record['tables']) == derived
@@ -195,8 +197,8 @@ def test_the_seed_snapshot_dumps_and_restores_to_the_same_rows():
         assert refused.returncode != 0 and 'permission denied' in refused.stderr
         refused = run_sql(f"DELETE FROM {SCHEMA}.spectra;")
         assert refused.returncode != 0 and 'sealed data release' in refused.stderr
-        # one policy per table: the eleven and the two derived ones
-        assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '13'
+        # one policy per table: the nine and the two derived ones
+        assert _query(f"SELECT count(*) FROM pg_policies WHERE schemaname = '{SCHEMA}';") == '11'
     finally:
         if not had:
             run_sql(CLAIMS + f"SELECT dr_index_drop_internal('{TAG}', 'snapshot');\n")

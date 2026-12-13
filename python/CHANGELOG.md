@@ -17,6 +17,15 @@ pip install campfire-jwst==X.Y.Z
 
 ## Unreleased
 
+- Data releases carry no photometry. The matches of objects to photometric
+  catalogs, their fluxes and photometric redshifts, and the P(z) curves are
+  not CAMPFIRE's own products: they stay in the live catalog (`campfire sync`,
+  `cf.get_object(name).photometry`), and neither a release's tables nor its
+  proprietary data hold them. On `Campfire(dr=TAG)` an object has no
+  photometry and a `has_photometry` filter is refused. Admins:
+  `campfire dr freeze`, `dr build` and `dr release` no longer take
+  `--photometry`.
+
 - A data release can be pulled with its proprietary data. Signed in,
   `campfire pull spec --dr TAG` also fetches the programs you have access to
   that were proprietary when the release was frozen: the same rows the portal

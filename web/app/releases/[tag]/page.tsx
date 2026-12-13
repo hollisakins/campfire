@@ -154,9 +154,7 @@ function SummaryStrip({ stats }: { stats: { value: string; label: string }[] }) 
 /** The tables a release may carry, in the order they are listed (the release tables of `model/model.json`). */
 const TABLES: [string, string][] = [
   ['objects', 'Objects'], ['spectra', 'Spectra'], ['line_fits', 'Line fits'], ['lines', 'Emission lines'],
-  ['catalog_matches', 'Catalog matches'], ['photometry', 'Photometry'], ['photometry_bands', 'Photometry bands'],
-  ['photometry_wide', 'Photometry (wide)'], ['photometry_pz', 'Photometric redshift curves'], ['programs', 'Programs'],
-  ['observations', 'Observations'], ['pointings', 'Pointings'], ['shutters', 'Shutters'],
+  ['programs', 'Programs'], ['observations', 'Observations'], ['pointings', 'Pointings'], ['shutters', 'Shutters'],
   ['mosaics', 'Mosaics'], ['mosaic_inputs', 'Mosaic inputs'], ['fields', 'Field'], ['files', 'File list'],
 ];
 

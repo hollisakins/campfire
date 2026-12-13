@@ -4,10 +4,12 @@
 -- neither) -> schema snap_dr_seed.
 -- =============================================================================
 --   1. admin only; a spectroscopy release with frozen rows only;
---   2. build copies the eleven catalog tables without `tag` (programs,
+--   2. build copies the nine catalog tables without `tag` (programs,
 --      observations and shutters from the rows frozen with the release,
 --      never the live ones), every program's
 --      rows, and derives the per-program rows and mismatches of its objects;
+--      nothing of the photometry (no cross-match or band table, no photo-z
+--      column: a release and its proprietary data carry no photometry);
 --      sealed: owned by campfire_release_owner, every write rejected,
 --      SELECT to authenticated and service_role, nothing to anon or the
 --      public SQL reader; the programs public and proprietary at the freeze
@@ -96,10 +98,10 @@ LANGUAGE plpgsql AS $$
 DECLARE
   t text; out text := ''; q text; n bigint;
   v_link boolean; v_admin boolean; v_slugs text[];
-  c_spec text; c_obj text; c_match text;
+  c_spec text; c_obj text;
 BEGIN
   IF p_snapshot THEN
-    FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters', 'manifest'] LOOP
+    FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'programs', 'observations', 'shutters', 'manifest'] LOOP
       out := out || ' ' || t || '=' || pg_temp.zzz_as('authenticated', p_uid, format('SELECT count(*)::text FROM snap_dr_seed.%I', t));
     END LOOP;
     RETURN out;
@@ -117,16 +119,13 @@ BEGIN
     EXCEPT SELECT unnest(public.dr_public_programs('DR-seed'))));
   c_spec := format('(NOT %L::boolean AND s.program_slug = ANY(%L::text[]) AND (s.deploy_status = ''published'' OR %L::boolean))', v_link, v_slugs, v_admin);
   c_obj := format('(NOT %L::boolean AND o.evidence_programs && %L::text[] AND (o.has_published_spectrum OR %L::boolean))', v_link, v_slugs, v_admin);
-  c_match := format('(NOT %L::boolean AND m.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.dr_objects o WHERE o.tag = m.tag AND o.object_id = m.object_id AND %s))', v_link, c_obj);
-  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters'] LOOP
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'programs', 'observations', 'shutters'] LOOP
     q := CASE t
       WHEN 'objects' THEN format('SELECT count(*) FROM public.dr_objects o WHERE o.tag = ''DR-seed'' AND %s', c_obj)
       WHEN 'targets' THEN format('SELECT count(*) FROM public.dr_targets x WHERE x.tag = ''DR-seed'' AND NOT %L::boolean AND x.program_slug = ANY(%L::text[]) AND (x.has_published_spectrum OR %L::boolean)', v_link, v_slugs, v_admin)
       WHEN 'spectra' THEN format('SELECT count(*) FROM public.dr_spectra s WHERE s.tag = ''DR-seed'' AND %s', c_spec)
       WHEN 'line_fits' THEN format('SELECT count(*) FROM public.dr_line_fits f WHERE f.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = f.tag AND s.spectrum_id = f.spectrum_id AND %s)', c_spec)
       WHEN 'lines' THEN format('SELECT count(*) FROM public.dr_lines l WHERE l.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_spectra s WHERE s.tag = l.tag AND s.spectrum_id = l.spectrum_id AND %s)', c_spec)
-      WHEN 'catalog_matches' THEN format('SELECT count(*) FROM public.dr_catalog_matches m WHERE m.tag = ''DR-seed'' AND %s', c_match)
-      WHEN 'photometry' THEN format('SELECT count(*) FROM public.dr_photometry b WHERE b.tag = ''DR-seed'' AND EXISTS (SELECT 1 FROM public.dr_catalog_matches m WHERE m.tag = b.tag AND m.match_id = b.match_id AND %s)', c_match)
       -- the live rules of programs, observations and shutters (a shutter has no program gate)
       WHEN 'programs' THEN format('SELECT count(*) FROM public.dr_programs g WHERE g.tag = ''DR-seed'' AND NOT %L::boolean AND g.program_slug = ANY(%L::text[])', v_link, v_slugs)
       WHEN 'observations' THEN format('SELECT count(*) FROM public.dr_observations ob WHERE ob.tag = ''DR-seed'' AND NOT %L::boolean AND ob.program_slug = ANY(%L::text[])', v_link, v_slugs)
@@ -269,15 +268,22 @@ BEGIN
   DELETE FROM public.shutters;
   got := pg_temp.zzz_try($q$SELECT dr_snapshot_build('DR-seed')::text$q$);
   IF (got::jsonb)->>'schema' <> 'snap_dr_seed' THEN RAISE EXCEPTION 'build: %', got; END IF;
-  -- the eleven catalog tables, the per-program rows and mismatches derived
+  -- the nine catalog tables, the per-program rows and mismatches derived
   -- from them, and the objects as the reader reads them
   IF (SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables WHERE schemaname = 'snap_dr_seed')
-     <> ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'object_aggregate_mismatches', 'object_program_aggregates',
-              'objects', 'observations', 'photometry', 'programs', 'shutters', 'spectra', 'targets']
+     <> ARRAY['line_fits', 'lines', 'manifest', 'object_aggregate_mismatches', 'object_program_aggregates',
+              'objects', 'observations', 'programs', 'shutters', 'spectra', 'targets']
      OR (SELECT array_agg(viewname::text) FROM pg_views WHERE schemaname = 'snap_dr_seed') <> ARRAY['objects_scoped']
      OR (SELECT array_agg(x->>'name' ORDER BY x->>'name') FROM dr_index_schemas i, jsonb_array_elements(i.tables) x WHERE i.tag = 'DR-seed' AND i.kind = 'snapshot')
-        <> ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations', 'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
-    RAISE EXCEPTION 'the snapshot does not hold the eleven catalog tables, their derived rows and objects_scoped (the registry, and so the dump, the eleven only)';
+        <> ARRAY['line_fits', 'lines', 'manifest', 'objects', 'observations', 'programs', 'shutters', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'the snapshot does not hold the nine catalog tables, their derived rows and objects_scoped (the registry, and so the dump, the nine only)';
+  END IF;
+  -- no photometry: no column of the live photometry on any table or view of
+  -- the snapshot, though the seed's frozen objects have live cross-matches
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'snap_dr_seed'
+             AND column_name IN ('photo_z', 'photo_z_err_lo', 'photo_z_err_hi', 'has_photometry', 'has_pz', 'match_id', 'band'))
+     OR NOT EXISTS (SELECT 1 FROM public.catalog_matches m JOIN snap_dr_seed.objects o ON o.object_id = m.object_id) THEN
+    RAISE EXCEPTION 'the snapshot carries photometry (or the seed has no live cross-match of a frozen object)';
   END IF;
   -- the visibility of the freeze, recorded once
   IF (SELECT public_programs FROM dr_index_schemas WHERE tag = 'DR-seed' AND kind = 'snapshot') IS DISTINCT FROM public.dr_public_programs('DR-seed')
@@ -301,7 +307,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'snap_dr_seed' AND column_name = 'tag') THEN
     RAISE EXCEPTION 'a snapshot table kept the tag column';
   END IF;
-  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'manifest'] LOOP
     EXECUTE format($q$SELECT (SELECT count(*) FROM snap_dr_seed.%I) - (SELECT count(*) FROM public.%I WHERE tag = 'DR-seed')$q$, t, 'dr_' || t) INTO n;
     IF n <> 0 THEN RAISE EXCEPTION 'snapshot table % differs from the frozen rows by % rows', t, n; END IF;
     -- the same columns as the frozen table, minus tag
@@ -321,7 +327,7 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'snap_dr_seed' AND (tableowner <> 'campfire_release_owner' OR NOT rowsecurity)) THEN
     RAISE EXCEPTION 'a snapshot table is not owned by campfire_release_owner or has no row-level security';
   END IF;
-  IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND cmd = 'SELECT' AND roles = '{authenticated}') <> 13
+  IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND cmd = 'SELECT' AND roles = '{authenticated}') <> 11
      OR EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'snap_dr_seed' AND (cmd <> 'SELECT' OR roles <> '{authenticated}')) THEN
     RAISE EXCEPTION 'each snapshot table should carry one SELECT policy for authenticated';
   END IF;
@@ -351,7 +357,7 @@ BEGIN
   IF pg_temp.zzz_as('anon', NULL, $q$SELECT count(*)::text FROM public.releases WHERE schema_name LIKE 'snap%'$q$) <> '0' THEN
     RAISE EXCEPTION 'public.releases lists a snapshot schema';
   END IF;
-  RAISE NOTICE 'OK 2: eleven tables, every program''s rows (% proprietary spectra), sealed, SELECT to authenticated and service_role only', n_priv;
+  RAISE NOTICE 'OK 2: nine tables, every program''s rows (% proprietary spectra), sealed, SELECT to authenticated and service_role only', n_priv;
 
   -- 3. each account reads the frozen rows the live rules give it
   FOREACH t IN ARRAY ARRAY[adm::text, usr::text, vwr::text, lnk::text] LOOP
@@ -370,7 +376,6 @@ BEGIN
   -- an object is read by the programs of its frozen spectra, not by every
   -- program its live row named
   IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', lone_id)) <> '0'
-     OR pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.catalog_matches WHERE object_id = %s', lone_id)) <> '0'
      OR pg_temp.zzz_as('authenticated', usr, format('SELECT count(*)::text FROM snap_dr_seed.objects WHERE object_id = %s', lone_id)) <> '1' THEN
     RAISE EXCEPTION 'an object whose frozen spectra are all proprietary is read through a program with no frozen spectrum of it';
   END IF;
@@ -379,7 +384,7 @@ BEGIN
   END IF;
   -- an account with public programs only reads nothing of the snapshot (the
   -- owner's rule: a snapshot is for the readers of its proprietary data)
-  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters', 'manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'programs', 'observations', 'shutters', 'manifest'] LOOP
     IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.%I', t)) <> '0' THEN
       RAISE EXCEPTION 'an account without a proprietary program of the freeze reads snapshot table %', t;
     END IF;
@@ -692,7 +697,7 @@ BEGIN
     RAISE EXCEPTION 'a program proprietary at the freeze and public since is read in the snapshot by a non-member, or hidden from its member';
   END IF;
   -- and the snapshot is still not for the non-member: nothing of any table, no switch
-  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'programs', 'observations', 'shutters', 'manifest'] LOOP
+  FOREACH t IN ARRAY ARRAY['objects', 'targets', 'spectra', 'line_fits', 'lines', 'programs', 'observations', 'shutters', 'manifest'] LOOP
     IF pg_temp.zzz_as('authenticated', vwr, format('SELECT count(*)::text FROM snap_dr_seed.%I', t)) <> '0' THEN
       RAISE EXCEPTION 'with the embargo ended, an account without a proprietary program of the freeze reads snapshot table %', t;
     END IF;
@@ -801,7 +806,7 @@ BEGIN
   IF got NOT LIKE 'ERR:%already has a sealed snapshot%' THEN RAISE EXCEPTION 'a restore over a sealed snapshot: %', got; END IF;
   PERFORM dr_index_drop('DR-seed', 'snapshot');
   got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed', describe - 0));
-  IF got NOT LIKE 'ERR:%exactly the eleven catalog tables%' THEN RAISE EXCEPTION 'a dump missing a table accepted: %', got; END IF;
+  IF got NOT LIKE 'ERR:%exactly the nine catalog tables%' THEN RAISE EXCEPTION 'a dump missing a table accepted: %', got; END IF;
   got := pg_temp.zzz_try(format('SELECT dr_snapshot_restore_begin(%L, %L::jsonb)', 'DR-seed',
            jsonb_set(describe, '{0,columns,0,type}', '"integer); DROP TABLE dr_releases; --"')));
   IF got NOT LIKE 'ERR:%bad type%' THEN RAISE EXCEPTION 'a hostile type accepted: %', got; END IF;

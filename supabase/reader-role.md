@@ -109,9 +109,12 @@ DOI that does not resolve), and for a spectroscopy release `data_model` and
 A spectroscopy release has a schema of its own, named in `schema_name`
 (`rel_nirspec_v1_0` for `nirspec-v1.0`). It holds the release's tables exactly
 as published in its files: `objects`, `spectra`, `line_fits`, `lines`,
-`photometry` and `files`, with the columns, units and descriptions of the
-release's data model (`\d+ rel_nirspec_v1_0.objects` shows them). The tables
-are read-only, the same for every reader, and never change: a query against a
+`programs`, `observations`, `pointings`, `shutters` and `files`, with the
+columns, units and descriptions of the release's data model
+(`\d+ rel_nirspec_v1_0.objects` shows them). A release carries no
+photometry: `catalog_matches`, `photometry` and `photometry_bands`, and the
+objects' `photo_z` and `has_photometry`, are in the live catalog views only.
+The tables are read-only, the same for every reader, and never change: a query against a
 release schema returns the same rows for as long as the release exists. The
 schema can be read while the release is published or retired; a release that
 is withdrawn, or not yet published, has none this login can open.

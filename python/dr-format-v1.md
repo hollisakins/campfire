@@ -59,12 +59,13 @@ proprietary program frozen at the same time is not exported with the release.
 | `objects` | `public` | every frozen object with a spectrum in a public program |
 | `spectra` | `public` | frozen published spectra of the public programs |
 | `line_fits` | `public` | frozen line fits of those spectra |
-| `catalog_matches` | `public` | frozen cross-matches of those objects to external photometric catalogs, each with its photometry |
 | `manifest` | `public` | NIRSpec finals + sidecars of the public programs |
 | `manifest` | `<instrument>/<field>` | the published mosaics and field products of one imaging component: one instrument of the field. A field release holds every instrument of its field, so it has one such file per instrument (`nircam/<field>`, `miri/<field>`), and they make one `files` table |
 
-P(z) sidecars are not in the manifest (they are key-only products the layout cannot
-archive; the `catalog_matches` rows carry the catalog values).
+A release carries no photometry. The matches of objects to external
+photometric catalogs, their fluxes and photometric redshifts, and the P(z)
+files are not CAMPFIRE's own products: they stay in the live catalog (the
+portal, `campfire sync`), and no stream, table or file of a release holds them.
 
 A file is produced only when it has rows. Every file is visible to every
 account that can read the release. Share-link accounts get nothing (the
@@ -86,7 +87,7 @@ the files route no longer offers them.
 
 Within a file rows are ordered by the stream's cursor (`objects`:
 `object_name`; `spectra`: `spectrum_name`; `line_fits`: `spectrum_id`;
-`catalog_matches`: `match_id`; `manifest`: `storage_key`), the order
+`manifest`: `storage_key`), the order
 `dr_export_rows` pages in.
 
 ## What a reader downloads: ECSV and FITS tables
@@ -121,14 +122,6 @@ when no object with a public spectrum needs review, and a fit's
   equivalent width, continuum, kinematics, flags, blend and tie fields), a
   fit's lines in order of rest wavelength. They join on `spectrum_id`. The
   table's columns do not depend on which lines a release holds;
-- the cross-matches are three tables, all from the `catalog_matches` stream:
-  `catalog_matches`, one row per match; `photometry`, one row per match and
-  band (`flux`, `flux_err`, `snr`, `mag`), in order of the band's wavelength;
-  and `photometry_wide`, one row per match with `<band>_flux` and
-  `<band>_flux_err` per band. Fluxes are in uJy: the export row's
-  `flux_unit` is in no table. `photometry_bands` (each catalog's bands and
-  their wavelengths) and `photometry_pz` (the P(z) curves) are built with the
-  bundle;
 - a missing value is an empty field. A key of an export row that the data
   model neither reads nor drops stops the build, naming the stream and the
   key: a new key is documented in the model (or dropped there) first;
@@ -200,15 +193,14 @@ public name), `field`, `ra`, `dec`, `programs`, `evidence_programs` (the file pr
 `observations`, `gratings`, `filters` (the filters of those spectra),
 `n_targets`, `n_spectra`,
 `max_snr`, `max_exposure_time` (these aggregates scoped to the file program),
-`photo_z`, `photo_z_err_lo`, `photo_z_err_hi`, `has_photometry`,
 `redshift_auto_spectrum_id` (the automatic redshift's source spectrum, when it is one of
 the release's; empty when it is a spectrum outside the release),
 `redshift_auto`, `redshift_inspected`, `redshift`, `redshift_quality`,
 `inspected_used_auto`, `redshift_source`,
 `last_inspected_at`, `last_inspected_by` (the inspector's name), `version`, `is_active` (always
 true), `needs_review`, `reviewed_spectrum_ids` (the public spectra among the
-review state at the freeze). `photo_z*` / `has_photometry` are the live
-cross-match fields as they stood at the freeze.
+review state at the freeze). The live object's photometric redshift and
+photometry flag are not exported.
 
 **Redshift, grade and where they come from.** An object's `redshift`,
 `redshift_inspected`, `redshift_auto`, `redshift_quality` and inspection
@@ -259,16 +251,6 @@ null in releases frozen before the column was backfilled), `fits_path`, `file_ha
 `stale_spectrum` (both evaluated at the freeze). `lines` is
 `{line: record}`, each record the line's fields and its `object_id` (the
 object of the fitted spectrum).
-
-### catalog_matches
-
-`match_id` (live `catalog_matches.match_id`), `object_id` (live
-`objects.object_id`), `programs` (`[<file program>]`, as on the objects
-stream), `field`, `catalog_name`, `catalog_id`, `ra`, `dec`,
-`match_distance_arcsec`, `photometry` (`{flux_unit: "uJy", bands: {band:
-{flux, flux_err, snr, mag, wav, wav_min, wav_max}}}`, the wavelengths only
-where the band has one), `photo_z`, `photo_z_err_lo`, `photo_z_err_hi`,
-`has_pz`.
 
 ### manifest
 
@@ -341,9 +323,11 @@ the release's data model and the client's.
 The store is derived from the kept bundle and nothing else. Its tables are the
 bundle's `tables/*.ecsv` with the columns and types of the bundle's
 `docs/data-model.json` (the release's data model, never today's), plus, on the
-six tables the client's queries read, the live mirror's own columns, filled
-from the release's tables (an object's target names, a fit's field, a match's
-object name, a band's wavelength). The `files` table becomes `storage_objects`
+tables the client's queries read, the live mirror's own columns, filled
+from the release's tables (an object's target names, a fit's field). It has
+no cross-match or band table: `Campfire(dr=tag)` gives an object no
+photometry and refuses a `has_photometry` filter. The `files` table becomes
+`storage_objects`
 (the byte pull's plan; `content_hash` is the sha256 of the bytes a reader
 downloads; for a gzipped file, which lands decompressed, the frozen hash of
 the decompressed file, `files.decompressed_sha256`) and
@@ -388,8 +372,8 @@ freeze.
 The programs fetched are those of the summary that are not public programs of
 the release. Then come the rows of `programs`, `observations`, `spectra`,
 `targets` and `manifest` of those programs, the `objects` of those targets, the
-`line_fits` / `lines` of those spectra, the `catalog_matches` / `photometry` of
-those objects and the `shutters` of those targets. They are kept as fetched:
+`line_fits` / `lines` of those spectra and the `shutters` of those targets
+(no photometry). They are kept as fetched:
 
 ```
 proprietary/<table>.jsonl.gz    the rows fetched, one file per table
@@ -406,8 +390,7 @@ the public spectra and the caller's own; spectrum identifiers the caller
 cannot read are masked; the search text, also the caller's, is not kept). An
 object the release holds takes the fetched row; a row of any other table the
 release holds stays the release's. The proprietary data has no
-`objects.filters`, `objects.redshift_source`, `photometry_bands`,
-`photometry_wide` or `photometry_pz`. These rows have no public checksum:
+`objects.filters` or `objects.redshift_source`. These rows have no public checksum:
 `fetched.json` records what was received, and a rebuild checks the kept files
 against it. A pull signed out, or with `--public-only`, leaves proprietary data
 pulled earlier as it is.

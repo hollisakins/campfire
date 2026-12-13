@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIVE_SOURCE, metadataHref, objectHref, releaseSource, snapshotSource, sourceOf, sourceOfPath, sourceUrl } from './source';
+import { LIVE_SOURCE, hiddenFilterKeys, hiddenListColumns, metadataHref, objectHref, releaseSource, snapshotSource, sourceOf, sourceOfPath, sourceUrl } from './source';
 
 describe('the source a page address reads', () => {
   it('is the live catalog everywhere but the release and snapshot addresses', () => {
@@ -28,6 +28,18 @@ describe('the source a page address reads', () => {
       expect(s.capabilities.liveFilters).toBe(false);
       // reading features are every source's
       expect(s.capabilities.navigation).toBe(true);
+    }
+  });
+
+  it('only the live catalog has photometry: a release and its proprietary data leave out its controls', () => {
+    expect(LIVE_SOURCE.capabilities.photometry).toBe(true);
+    expect(hiddenFilterKeys(LIVE_SOURCE.capabilities)).toEqual([]);
+    expect(hiddenListColumns(LIVE_SOURCE.capabilities)).toEqual([]);
+    for (const s of [releaseSource('t-1'), snapshotSource('t-1')]) {
+      expect(s.capabilities.photometry).toBe(false);
+      // the Photometry table, Photo-z and Has photometry in the filters; the Photo-z column in the list
+      expect(hiddenFilterKeys(s.capabilities).sort()).toEqual(['band', 'has_photometry', 'photo_z']);
+      expect(hiddenListColumns(s.capabilities)).toEqual(['photo_z']);
     }
   });
 

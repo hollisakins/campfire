@@ -43,7 +43,7 @@ def z():
 
 
 SPEC = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'field': None, 'version_label': 'v1.0',
-        'components': ['nirspec', 'photometry/cosmos/COSMOS v1.2'],
+        'components': ['nirspec'],
         'counts': {'public': {'spectra': 1234, 'objects': 1100, 'programs': 12}, 'spectra': 9999},
         'authors': [{'name': 'Akins, Hollis', 'orcid': '0000-0003-3596-8794'}, {'name': 'Casey, Caitlin'}],
         'published_at': '2026-12-06T00:00:00+00:00', 'doi': '10.5281/zenodo.123',
@@ -88,7 +88,7 @@ def test_a_spectroscopy_record_says_what_the_release_is():
     assert record['keywords'] == ['JWST', 'CAMPFIRE', 'NIRSpec', 'data release']
     # the one-phrase summary is still a placeholder
     assert (rec.description_values(SPEC, None)['summary']
-            == '1,234 spectra of 1,100 objects from 12 programs, cross-matched to 1 photometric catalog')
+            == '1,234 spectra of 1,100 objects from 12 programs')
 
 
 def test_an_imaging_record_names_its_instruments_and_drops_what_is_empty():

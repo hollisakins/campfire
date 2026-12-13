@@ -132,10 +132,11 @@ release's file list follows the same rule
 bearer file routes read it as the caller (`callerClient`), never with the
 caller's live program set. Never make a snapshot rule or a release-file rule
 read today's `programs.is_public` (`accessible_program_slugs`). When a live read policy on `spectra`,
-`targets`, `objects`, `line_fits`, `lines`, `catalog_matches`, `photometry`,
-`programs`, `observations` or `shutters` changes, change the snapshot's rule
-with it (all eleven are copied from the rows frozen with the release, `dr_*`,
-never from a live table); the
+`targets`, `objects`, `line_fits`, `lines`, `programs`, `observations` or
+`shutters` changes, change the snapshot's rule with it (all nine are copied
+from the rows frozen with the release, `dr_*`, never from a live table; a
+release carries no photometry, so the live photometry tables and the objects'
+photometry columns have no frozen copy, `check_dr_parity.sql`); the
 guard `check_dr_snapshot.sql` compares what each account reads in a snapshot
 with the frozen tables' policies. Never grant a snapshot schema to `anon` or
 `campfire_reader`.

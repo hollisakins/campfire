@@ -143,7 +143,8 @@ programs they may read).
   holds the hooks to the source's routes.
 - **Parity.** A release or snapshot page offers every read feature its live
   page has (cutouts, slit overlays, previous / next, measurement columns,
-  downloads, exports): leave out only what writes. A feature the live page
+  downloads, exports): leave out only what writes, and photometry (a release
+  carries none: `capabilities.photometry` hides it). A feature the live page
   gains is added to the adapters in the same change; a gap is a defect, not
   scope. An imaging release's browser is the field page itself
   (`/releases/<tag>/browse/mosaics`), loaded by the server from the release's

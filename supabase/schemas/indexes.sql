@@ -830,15 +830,6 @@ CREATE INDEX IF NOT EXISTS idx_dr_manifest_spectrum
 -- dr_line_fits / dr_lines
 CREATE INDEX IF NOT EXISTS idx_dr_lines_tag_line_snr
     ON public.dr_lines USING btree (tag, line, snr DESC);
--- dr_catalog_matches / dr_photometry
-CREATE INDEX IF NOT EXISTS idx_dr_catalog_matches_tag_object
-    ON public.dr_catalog_matches USING btree (tag, object_id);
-CREATE INDEX IF NOT EXISTS idx_dr_catalog_matches_tag_field_catalog
-    ON public.dr_catalog_matches USING btree (tag, field, catalog_name);
-CREATE INDEX IF NOT EXISTS idx_dr_photometry_tag_band_mag
-    ON public.dr_photometry USING btree (tag, band, mag);
-CREATE INDEX IF NOT EXISTS idx_dr_photometry_tag_band_snr
-    ON public.dr_photometry USING btree (tag, band, snr DESC);
 -- dr_releases: one version label per scope (and field), and the per-field
 -- listing in publication order
 CREATE UNIQUE INDEX IF NOT EXISTS idx_dr_releases_scope_version

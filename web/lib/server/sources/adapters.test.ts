@@ -32,7 +32,7 @@ vi.mock('@/lib/layout', () => ({
 import { DEFAULT_FILTERS } from '@/lib/actions/filter-params';
 import { fakeReader, goldenTables, type Joins } from './fake-reader';
 import { filterOptionsOf, observationsOf, overviewOf, programsOf } from './adapter';
-import { curveOf, spectroscopy1, templateOf } from './spectroscopy1';
+import { spectroscopy1 } from './spectroscopy1';
 import { workspace1 } from './workspace1';
 import { QueryRejection, type Row } from './reader';
 
@@ -91,11 +91,13 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     expect(comments.error).toBe('Comments cannot be searched in a release.');
   });
 
-  it('builds the object page from the release alone: members, files, photometry', async () => {
-    const o = tables.objects.find((x) => Number(x.n_spectra) > 0 && x.has_photometry === true) ?? tables.objects[0];
+  it('builds the object page from the release alone: members, files, and no photometry', async () => {
+    const o = tables.objects.find((x) => Number(x.n_spectra) > 0) ?? tables.objects[0];
     const payload = await make().object(String(o.object_name));
     expect(payload).not.toBeNull();
-    const { object, sidecars, plottable, downloadable, downloads, photometry } = payload!;
+    const { object, sidecars, plottable, downloadable, downloads } = payload!;
+    expect('photometry' in payload!).toBe(false);
+    expect(object).toMatchObject({ has_photometry: false, photo_z: null, photo_z_err_lo: null, photo_z_err_hi: null });
     const members = tables.spectra.filter((s) => s.object_id === o.object_id);
     expect(object.object_name).toBe(o.object_name);
     expect(object.n_spectra).toBe(members.length);
@@ -110,15 +112,6 @@ describe('a spectroscopy/1 release (the golden release)', () => {
     }
     expect(plottable.length).toBeGreaterThan(0);
     expect(downloadable).toEqual(Object.keys(downloads));
-    if (o.has_photometry === true) {
-      expect(photometry).not.toBeNull();
-      const row = tables.photometry_wide.find((p) => p.object_id === o.object_id) as Row;
-      const band = Object.keys(row).find((c) => c.endsWith('_flux') && typeof row[c] === 'number') as string;
-      expect(photometry!.photometry.bands[band.replace(/_flux$/, '')].flux).toBe(row[band]);
-      // each band is placed at its catalog's wavelength, so the SED can plot it
-      const where = tables.photometry_bands.find((b) => b.catalog_name === row.catalog_name && b.band === band.replace(/_flux$/, '')) as Row;
-      expect(photometry!.photometry.bands[band.replace(/_flux$/, '')].wav).toBe(where.wav);
-    }
     expect(await make().object('no-such-object')).toBeNull();
   });
 
@@ -170,7 +163,7 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
   // reads (the snapshot's objects_scoped view): the adapter shows them as
   // they come.
   const tables = {
-    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, max_exposure_time: 1000, has_photometry: false, version: 2, search_text: 'J1 open_1 open open_p1' }],
+    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, redshift: 3.1, redshift_quality: 3, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'], max_snr: 12, max_exposure_time: 1000, version: 2, search_text: 'J1 open_1 open open_p1' }],
     targets: [{ target_id: 10, target_name: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2, max_snr: 12, max_exposure_time: 1000 }],
     spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', filter: 'CLEAR', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', signal_to_noise: 12, exposure_time: 1000, program_slug: 'open', observation: 'open_p1', dq_flags: 0 }],
     programs: [{ program_slug: 'open', program_name: 'Open Survey' }],
@@ -179,7 +172,7 @@ describe('a snapshot (workspace/1), read by an account without one of its progra
       { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_spec.json', product_type: 'spectrum_json', program_slug: 'open', archive_key: 'archive/bb/spec.json', content_hash: 'bb', byte_state: 'copied' },
       { storage_key: 'data/products/nirspec/open_p1/open_p1_prism_clear_1_zfit.json', product_type: 'zfit', program_slug: 'open', archive_key: null, content_hash: 'cc', byte_state: 'pending' },
     ],
-    catalog_matches: [], photometry: [], line_fits: [], lines: [],
+    line_fits: [], lines: [],
   };
   const make = () => workspace1(fakeReader('snapshot', tables));
 
@@ -244,7 +237,7 @@ describe('the program and observation pages, from a source summary', () => {
                { slug: 'bare', target_count: 2, gratings: [], fields: ['uds'], observations: ['bare_p1'], n_observations: 1 }],
     observations: [{ observation: 'glass', program_slug: 'glass', field: 'a2744', gratings: ['G140H'], target_count: 5, spectrum_count: 15, total_size_bytes: 100, cfpipe_version: 'v0.3', n_pointings: 2 },
                    { observation: 'bare_p1', program_slug: 'bare', field: 'uds', gratings: [], target_count: 2, spectrum_count: 2, total_size_bytes: 10 }],
-    fields: ['uds', 'a2744'], gratings: ['G140H'], bands: ['f444w'],
+    fields: ['uds', 'a2744'], gratings: ['G140H'],
     totals: { n_programs: 2, n_observations: 2, n_targets: 7, n_spectra: 17, total_size_bytes: 110, latest_cfpipe_version: 'v0.3' },
   };
 
@@ -254,6 +247,8 @@ describe('the program and observation pages, from a source summary', () => {
     expect(programs[1]).toMatchObject({ program_slug: 'bare', program_name: null, pi_name: null, jwst_pids: [] });
     expect(filterOptionsOf(summary).programs.map((p) => p.program_name)).toEqual(['GLASS', 'bare']);
     expect(filterOptionsOf(summary).fields).toEqual(['a2744', 'uds']);
+    // a release has no photometry: the band menu is empty
+    expect(filterOptionsOf(summary).photometry_bands).toEqual([]);
   });
 
   it('counts observations and pointings', () => {
@@ -298,7 +293,7 @@ describe('the filtered list as CSV', () => {
     const out = await exportList(adapter, { filters: DEFAULT_FILTERS, sortColumn: 'object_name', sortDirection: 'asc', viewMode: 'objects' });
     if ('error' in out) throw new Error(out.error);
     const lines = out.csv.trim().split('\n');
-    expect(lines[0]).toBe('object_name,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time,photo_z');
+    expect(lines[0]).toBe('object_name,field,ra,dec,redshift,redshift_quality,redshift_auto,n_targets,n_spectra,programs,gratings,max_snr,max_exposure_time');
     expect(lines).toHaveLength(tables.objects.length + 1);
     expect(out.rows).toBe(tables.objects.length);
     expect(lines.slice(1).map((l) => l.split(',')[0]).sort()).toEqual(tables.objects.map((o) => String(o.object_name)).sort());
@@ -309,7 +304,7 @@ describe('the filtered list as CSV', () => {
     // a filter the source cannot evaluate is an error, not an empty file
     expect(await exportList(adapter, { filters: { ...DEFAULT_FILTERS, list_ids: [1] }, sortColumn: 'object_name', sortDirection: 'asc', viewMode: 'objects' }))
       .toEqual({ error: expect.stringMatching(/lists/) });
-    expect(listCsv([{ target_name: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,,');
+    expect(listCsv([{ target_name: 'a,"b"', programs: ['x', 'y'], spectra: [] } as never], 'objects').split('\n')[1]).toBe('"a,""b""",,,,,,,,,x y,,,');
   });
 });
 
@@ -390,19 +385,17 @@ describe('the measurement columns and the bulk files of a release list', () => {
   };
   const make = () => spectroscopy1(fakeReader('release', tables, joins));
 
-  it('shows a line\'s S/N (the best member spectrum\'s) and a band\'s magnitude', async () => {
+  it('shows a line\'s S/N (the best member spectrum\'s), and no band column', async () => {
     const line = tables.lines.find((l) => typeof l.snr === 'number') as Row;
     const spectrum = tables.spectra.find((s) => s.spectrum_id === line.spectrum_id) as Row;
-    const photo = tables.photometry_wide[0];
-    const band = (Object.keys(photo).find((c) => c.endsWith('_flux') && typeof photo[c] === 'number' && (photo[c] as number) > 0) as string).replace(/_flux$/, '');
-    const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, show_lines: [String(line.line)], show_bands: [band] } });
+    const r = await make().list({ ...list, viewMode: 'objects', filters: { ...DEFAULT_FILTERS, show_lines: [String(line.line)], show_bands: ['f444w'] } });
     const row = r.spectra.find((o) => o.target_id === spectrum.object_id)!;
     const best = Math.max(...tables.lines
       .filter((l) => l.line === line.line && tables.spectra.some((s) => s.spectrum_id === l.spectrum_id && s.object_id === spectrum.object_id))
       .map((l) => Number(l.snr)));
     expect(row.line_columns?.[String(line.line)].snr).toBe(best);
-    const withBand = r.spectra.find((o) => o.target_id === photo.object_id)!;
-    expect(withBand.band_columns?.[band].mag).toBeCloseTo(23.9 - 2.5 * Math.log10(photo[`${band}_flux`] as number), 9);
+    // a shown band (an address from the live catalog) adds nothing: a release has no photometry
+    expect(r.spectra.every((o) => o.band_columns == null && o.band_mag == null)).toBe(true);
     // nothing asked for, nothing computed
     const plain = await make().list({ ...list, viewMode: 'objects' });
     expect(plain.spectra[0].line_columns ?? null).toBeNull();
@@ -420,7 +413,7 @@ describe('the measurement columns and the bulk files of a release list', () => {
 });
 
 describe('sorting by a measurement', () => {
-  it('a release sorts by its lines and photometry; a magnitude is its flux, reversed', async () => {
+  it('a release sorts by its lines; a band sort (no photometry) is the default sort', async () => {
     const reader = fakeReader('release', goldenTables(GOLDEN));
     const a = spectroscopy1(reader);
     const sorts = async (sortColumn: string, sortDirection: 'asc' | 'desc') => {
@@ -430,44 +423,84 @@ describe('sorting by a measurement', () => {
       return [c.options.sort, c.options.direction];
     };
     expect(await sorts('line_snr:Halpha', 'desc')).toEqual(['max:lines.snr:line=Halpha', 'desc']);
-    expect(await sorts('band_mag:f444w', 'asc')).toEqual(['max:photometry_wide.f444w_flux', 'desc']);
-    expect(await sorts('band_snr:F444W', 'desc')).toEqual(['max:photometry_wide.f444w_flux/f444w_flux_err', 'desc']);
+    expect(await sorts('band_mag:f444w', 'asc')).toEqual(['object_name', 'asc']);
+    expect(await sorts('band_snr:F444W', 'desc')).toEqual(['object_name', 'desc']);
+    expect(await sorts('photo_z', 'asc')).toEqual(['object_name', 'asc']);
     // a key that is not a plain name never reaches the query
     expect(await sorts("line_snr:x'; drop", 'asc')).toEqual(['object_name', 'asc']);
   });
 
-  it('a snapshot sorts by the long tables', async () => {
+  it('a snapshot sorts by its lines; a band or Photo-z sort is the default sort', async () => {
     const reader = fakeReader('snapshot', { objects: [], targets: [], spectra: [], programs: [] });
     const a = workspace1(reader);
     await a.list({ ...list, viewMode: 'objects', sortColumn: 'band_mag:f444w' as never, sortDirection: 'asc' });
-    expect(reader.calls[0].options).toMatchObject({ sort: 'min:photometry.mag:band=f444w', direction: 'asc' });
+    expect(reader.calls[0].options).toMatchObject({ sort: 'object_name', direction: 'asc' });
+    reader.calls.length = 0;
+    await a.list({ ...list, viewMode: 'objects', sortColumn: 'photo_z' as never, sortDirection: 'desc' });
+    expect(reader.calls[0].options).toMatchObject({ sort: 'object_name', direction: 'desc' });
     reader.calls.length = 0;
     await a.list({ ...list, viewMode: 'spectra', sortColumn: 'line_snr:Halpha' as never, sortDirection: 'desc' });
     expect(reader.calls[0].options).toMatchObject({ sort: 'max:lines.snr:line=Halpha', direction: 'desc' });
   });
 });
 
-describe('the P(z) curve of a release object', () => {
-  it('comes from the release table, its lists as numbers', async () => {
-    const tables = goldenTables(GOLDEN);
-    const row = tables.photometry_pz[0];
-    const curve = await spectroscopy1(fakeReader('release', tables)).pz(String(row.object_name));
-    expect(curve).toMatchObject({ label: row.catalog_name, z_best: row.z_best, chi2: row.chi2 });
-    // the redshifts are rebuilt from the first one and the step
-    const z = curve!.z_grid!;
-    expect(z).toHaveLength((row.pz as number[]).length);
-    expect(curve!.pz).toHaveLength(z.length);
-    expect(z[0]).toBe(row.z_grid_min);
-    expect(z[1] - z[0]).toBeCloseTo(Number(row.z_grid_step), 12);
-    expect(curveOf(0, 0, [1, 2])).toEqual({});
-    expect(curveOf(0, 0.01, [1, 2]).z_grid).toEqual([0, 0.01]);
-    // the template's wavelengths are rebuilt from its first one and its resolution
-    const w = curve!.template_wav!;
-    expect(curve!.template_flux_ujy).toHaveLength(w.length);
-    expect(w.length).toBe((row.template_flux as number[]).length);
-    expect(w[0]).toBe(row.template_wav_min);
-    expect(w[1] / w[0]).toBeCloseTo(Math.exp(1 / Number(row.template_resolution)), 12);
-    expect(templateOf(null, 300, [1, 2])).toEqual({});
-    expect(await spectroscopy1(fakeReader('release', tables)).pz('no-such-object')).toBeNull();
-  });
+describe('a release and its proprietary data carry no photometry', () => {
+  const PHOTOMETRY_TABLE = /^(catalog_matches|photometry)/;
+  const PHOTOMETRY_WORD = /photo_z|has_photometry|photometry|catalog_matches/;
+  // the golden release without any photometry table: a read of one would throw
+  const release = Object.fromEntries(Object.entries(goldenTables(GOLDEN)).filter(([t]) => !PHOTOMETRY_TABLE.test(t)));
+  const snapshot = {
+    objects: [{ object_id: 1, object_name: 'J1', field: 'uds', ra: 34.4, dec: -5.2, n_targets: 1, n_spectra: 1, programs: ['open'], gratings: ['PRISM'] }],
+    targets: [{ target_id: 10, target_name: 'open_1', object_id: 1, program_slug: 'open', observation: 'open_p1', field: 'uds', ra: 34.4, dec: -5.2 }],
+    spectra: [{ spectrum_id: 100, spectrum_name: 'open_p1_prism_clear_1', target_name: 'open_1', grating: 'PRISM', fits_path: 'spectra/open_p1/open_p1_prism_clear_1_spec.fits', program_slug: 'open', observation: 'open_p1' }],
+    programs: [{ program_slug: 'open', program_name: 'Open Survey' }], manifest: [], line_fits: [], lines: [],
+  };
+  const joins: Joins = { 'objects.spectra': (o, t) => t.spectra.filter((s) => s.object_id === o.object_id) };
+  // what a live address may still carry: shown bands, a band sort
+  const asked = { ...list, filters: { ...DEFAULT_FILTERS, show_bands: ['f444w'] }, sortColumn: 'band_mag:f444w' as never };
+
+  for (const [name, make, objectName] of [
+    ['release', () => fakeReader('release', release, joins), String(release.objects[0].object_name)],
+    ['snapshot', () => fakeReader('snapshot', snapshot), 'J1'],
+  ] as const) {
+    it(`${name}: the list, filter options and object page read no photometry table or column`, async () => {
+      const reader = make();
+      const adapter = name === 'release' ? spectroscopy1(reader) : workspace1(reader);
+      for (const viewMode of ['objects', 'spectra'] as const) {
+        const r = await adapter.list({ ...asked, viewMode });
+        expect(r.error).toBeUndefined();
+        expect(r.spectra.length).toBeGreaterThan(0);
+        for (const row of r.spectra) {
+          expect(row.photo_z).toBeUndefined();
+          expect(row.has_photometry).toBeUndefined();
+          expect(row.band_columns ?? null).toBeNull();
+        }
+      }
+      const payload = await adapter.object(objectName);
+      expect(payload?.object).toMatchObject({ has_photometry: false, photo_z: null });
+      expect(await adapter.filterOptions()).toMatchObject({ photometry_bands: [] });
+      expect(reader.calls.length).toBeGreaterThan(0);
+      for (const c of reader.calls) {
+        expect(c.table).not.toMatch(PHOTOMETRY_TABLE);
+        expect(JSON.stringify(c.options)).not.toMatch(PHOTOMETRY_WORD);
+      }
+      expect('pz' in adapter).toBe(false);
+    });
+
+    it(`${name}: a photometry filter is refused with a sentence, never sent`, async () => {
+      const reader = make();
+      const adapter = name === 'release' ? spectroscopy1(reader) : workspace1(reader);
+      for (const filters of [
+        { ...DEFAULT_FILTERS, band: 'f444w', band_mag_max: 27 },
+        { ...DEFAULT_FILTERS, has_photometry: true },
+        { ...DEFAULT_FILTERS, conditions: [{ col: 'photo_z', op: 'gte', v: 2 }] },
+        { ...DEFAULT_FILTERS, conditions: [{ exists: 'catalog_matches' }] },
+      ]) {
+        const r = await adapter.list({ ...list, viewMode: 'objects', filters: filters as never });
+        expect(r.error).toBe('A release has no photometry.');
+        expect(r.spectra).toEqual([]);
+      }
+      expect(reader.calls).toEqual([]);
+    });
+  }
 });

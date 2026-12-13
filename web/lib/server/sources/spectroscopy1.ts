@@ -3,14 +3,13 @@ import 'server-only';
 import { distanceReferenceOf, normalizeFilters, selectionNodes } from '@/lib/catalog-query/legacy';
 import { treeOf, type TreeNode } from '@/lib/catalog-query/tree';
 import type { PaginatedSpectraResult } from '@/lib/actions/spectra';
-import { measurementSort } from '@/lib/actions/spectra-types';
 import type { ObjectLineFit, ObjectLineRecord } from '@/app/api/objects/lines/route';
 import type { NearbyObject } from '@/app/api/objects/near/route';
 import type { SpectrumSidecarUrls } from '@/lib/spectrum-sidecars';
-import type { ObjectHeader, ObjectMemberTarget, ObjectPhotometry, PhotometryBand, Spectrum, SpectrumTarget } from '@/lib/types';
+import type { ObjectHeader, ObjectMemberTarget, Spectrum, SpectrumTarget } from '@/lib/types';
 import {
-  MAX_PAGE_SIZE, bestLines, containsPattern, filterOptionsOf, listError, magnitudeOf, measurementColumns, measurementsWanted, num, rowsIn,
-  separationDeg, str, strings,
+  MAX_PAGE_SIZE, NO_PHOTOMETRY, NO_PHOTOMETRY_HEADER, asksForPhotometry, bestLines, containsPattern, filterOptionsOf, lineSort, listError,
+  measurementColumns, measurementsWanted, num, rowsIn, separationDeg, str, strings,
   type CatalogAdapter, type ListArgs, type ObjectPayload, type SidecarKind,
 } from './adapter';
 import { QueryRejection, type Row, type SchemaReader } from './reader';
@@ -21,19 +20,17 @@ import { UnsupportedFilter, releaseTree } from './spectroscopy1-tree';
 
 /**
  * The adapter for data model `spectroscopy/1` (the release tables of
- * model/model.json): objects, spectra, line_fits, lines, the cross-matches
- * (catalog_matches; their bands long in photometry and wide in
- * photometry_wide, one row per match with a `<band>_flux` column per band, in
- * uJy) and files. The page's photometry reads the wide table. A release has no targets table;
- * a target here is the spectra that share a `target_name`. A spectrum's
- * identity on the page (`fits_path`) is the path of its FITS within the
- * release, and every file is served from its public address in `files.url`.
+ * model/model.json): objects, spectra, line_fits, lines and files. A release
+ * carries no photometry. It has no targets table; a target here is the
+ * spectra that share a `target_name`. A spectrum's identity on the page
+ * (`fits_path`) is the path of its FITS within the release, and every file
+ * is served from its public address in `files.url`.
  */
 
 const OBJECT_SORT: Record<string, string> = {
   object_name: 'object_name', field: 'field', ra: 'ra', dec: 'dec', redshift: 'redshift',
   redshift_quality: 'redshift_quality', n_targets: 'n_targets', n_spectra: 'n_spectra',
-  max_snr: 'max_snr', max_exposure_time: 'max_exposure_time', photo_z: 'photo_z',
+  max_snr: 'max_snr', max_exposure_time: 'max_exposure_time',
 };
 const SPECTRUM_SORT: Record<string, string> = {
   spectrum_name: 'spectrum_name', target_name: 'target_name', field: 'field', observation: 'observation',
@@ -120,25 +117,6 @@ function spectrumOf(s: Row, files: SpectrumFiles | undefined): Spectrum {
   };
 }
 
-/**
- * A row's template as the plot takes it. The table keeps the flux only: value
- * i is at `first * exp(i / resolution)` (observed microns).
- */
-export function templateOf(first: unknown, resolution: unknown, flux: number[] | undefined): { template_wav?: number[]; template_flux_ujy?: number[] } {
-  const w0 = Number(first);
-  const r = Number(resolution);
-  if (!flux || flux.length === 0 || !(w0 > 0) || !(r > 0)) return {};
-  return { template_wav: flux.map((_, i) => w0 * Math.exp(i / r)), template_flux_ujy: flux };
-}
-
-/** A row's P(z) as the plot takes it: value i is at `first + i * step`. */
-export function curveOf(first: unknown, step: unknown, pz: number[] | undefined): { z_grid?: number[]; pz?: number[] } {
-  const z0 = Number(first);
-  const dz = Number(step);
-  if (!pz || pz.length === 0 || first == null || !Number.isFinite(z0) || !(dz > 0)) return {};
-  return { z_grid: pz.map((_, i) => z0 + i * dz), pz };
-}
-
 function and(...nodes: (TreeNode | null)[]): TreeNode | null {
   const kept = nodes.filter((n): n is TreeNode => n !== null);
   return kept.length === 0 ? null : kept.length === 1 ? kept[0] : { and: kept };
@@ -147,16 +125,18 @@ function and(...nodes: (TreeNode | null)[]): TreeNode | null {
 export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
   /** The table, tree and sort a list request reads, or the sentence that refuses it. */
   function plan(args: Pick<ListArgs, 'filters' | 'viewMode' | 'sortColumn'>):
-    { table: 'objects' | 'spectra'; tree: TreeNode | null; sort: string; flip: boolean; filters: ReturnType<typeof normalizeFilters>; root: 'objects' | 'spectra' } | { error: string } {
+    { table: 'objects' | 'spectra'; tree: TreeNode | null; sort: string; filters: ReturnType<typeof normalizeFilters>; root: 'objects' | 'spectra' } | { error: string } {
     const root: 'objects' | 'spectra' = args.viewMode === 'spectra' ? 'spectra' : 'objects';
     const filters = normalizeFilters(args.filters, root);
     const objectsView = root === 'objects';
     let tree: TreeNode | null;
     try {
       if (filters.search.trim() && filters.search_scope !== 'target_name') throw new UnsupportedFilter('Comments cannot be searched in a release.');
-      // the tree the live catalog selects with (the line / band pill bounds the
+      // the tree the live catalog selects with (the line pill bounds the
       // row's aggregate, see `aggregateForm`), in the release's terms
-      tree = releaseTree(treeOf(selectionNodes(filters, root)) as TreeNode | null, root);
+      const live = treeOf(selectionNodes(filters, root)) as TreeNode | null;
+      if (asksForPhotometry(live)) throw new UnsupportedFilter(NO_PHOTOMETRY);
+      tree = releaseTree(live, root);
     } catch (err) {
       if (err instanceof UnsupportedFilter) return { error: err.message };
       throw err;
@@ -169,21 +149,12 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         ? { or: [{ col: 'object_name', op: 'ilike', v }, { exists: 'spectra', where: [onSpectrum] }] }
         : { or: [{ col: 'object_name', op: 'ilike', v }, onSpectrum] });
     }
-    const sortMap = objectsView ? OBJECT_SORT : SPECTRUM_SORT;
-    // a measurement column sorts by the row's related lines or photometry;
-    // a magnitude sorts as its flux, reversed (brighter = larger flux)
-    const wanted = measurementSort(args.sortColumn)
-      ?? (args.sortColumn === 'line_snr' && filters.line ? { kind: 'line_snr' as const, key: filters.line }
-        : (args.sortColumn === 'band_mag' || args.sortColumn === 'band_snr') && filters.band ? { kind: args.sortColumn, key: filters.band } : null);
-    let sort = sortMap[args.sortColumn] ?? (objectsView ? 'object_name' : 'spectrum_name');
-    let flip = false;
-    if (wanted && /^[A-Za-z0-9_.+-]{1,60}$/.test(wanted.key)) {
-      const band = wanted.key.toLowerCase();
-      if (wanted.kind === 'line_snr') sort = `max:lines.snr:line=${wanted.key}`;
-      else if (wanted.kind === 'band_mag') { sort = `max:photometry_wide.${band}_flux`; flip = true; }
-      else sort = `max:photometry_wide.${band}_flux/${band}_flux_err`;
-    }
-    return { table: root, tree, sort, flip, filters, root };
+    // a line column sorts by the row's related lines; a band or Photo-z sort
+    // (the release has none) falls back to the default, as an unknown one does
+    const sort = lineSort(args.sortColumn, filters.line)
+      ?? (objectsView ? OBJECT_SORT : SPECTRUM_SORT)[args.sortColumn]
+      ?? (objectsView ? 'object_name' : 'spectrum_name');
+    return { table: root, tree, sort, filters, root };
   }
 
   async function list(args: ListArgs): Promise<PaginatedSpectraResult> {
@@ -193,12 +164,11 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     if ('error' in planned) return listError(args, planned.error);
     const { tree, sort, filters, root } = planned;
     const objectsView = root === 'objects';
-    const direction = planned.flip ? (sortDirection === 'asc' ? 'desc' : 'asc') : sortDirection;
     let rows: Row[];
     let total: number | null;
     try {
       ({ rows, total } = await reader.query(objectsView ? 'objects' : 'spectra', {
-        tree, sort, direction, limit: pageSize, offset: (Math.max(1, page) - 1) * pageSize, count: includeCount,
+        tree, sort, direction: sortDirection, limit: pageSize, offset: (Math.max(1, page) - 1) * pageSize, count: includeCount,
       }));
     } catch (err) {
       if (err instanceof QueryRejection) return listError(args, err.message);
@@ -229,8 +199,6 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         programs: strings(o.programs),
         gratings: strings(o.gratings),
         num_gratings: strings(o.gratings).length,
-        photo_z: num(o.photo_z),
-        has_photometry: o.has_photometry === true,
         lists: [],
         last_inspected_at: str(o.last_inspected_at),
         last_inspected_by: str(o.last_inspected_by),
@@ -277,35 +245,22 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       });
     }
 
-    // the Line S/N and Mag columns of the page's rows, from the release's own lines and photometry
+    // the Line S/N columns of the page's rows, from the release's own lines
     const wanted = measurementsWanted(filters);
-    if (wanted.lines.length || wanted.bands.length) {
+    if (wanted.lines.length) {
       const objectIds = objectsView ? rows.map((o) => Number(o.object_id)) : rows.map((s) => Number(s.object_id));
-      const members = objectsView && wanted.lines.length ? await rowsIn(reader, 'spectra', 'object_id', objectIds) : rows;
+      const members = objectsView ? await rowsIn(reader, 'spectra', 'object_id', objectIds) : rows;
       const spectrumObject = new Map(members.map((m) => [Number(m.spectrum_id), Number(m.object_id)]));
-      const [lineRows, matches] = await Promise.all([
-        wanted.lines.length
-          ? rowsIn(reader, 'lines', 'spectrum_id', [...spectrumObject.keys()], [{ col: 'line', op: 'in', v: wanted.lines }])
-          : Promise.resolve([] as Row[]),
-        wanted.bands.length ? rowsIn(reader, 'photometry_wide', 'object_id', objectIds) : Promise.resolve([] as Row[]),
-      ]);
+      const lineRows = await rowsIn(reader, 'lines', 'spectrum_id', [...spectrumObject.keys()], [{ col: 'line', op: 'in', v: wanted.lines }]);
       const groupKey = (l: Row) => (objectsView ? spectrumObject.get(Number(l.spectrum_id)) : Number(l.spectrum_id));
       const linesByRow = new Map<number, Row[]>();
       for (const l of lineRows) {
         const k = groupKey(l);
         if (k !== undefined) linesByRow.set(k, [...(linesByRow.get(k) ?? []), l]);
       }
-      const bandsByObject = new Map<number, Map<string, { mag: number | null; snr: number | null }>>();
-      for (const m of [...matches].sort((a, b) => Number(a.match_id) - Number(b.match_id))) {
-        // a release's fluxes are uJy
-        bandsByObject.set(Number(m.object_id), new Map(wanted.bands.map((b) => {
-          const flux = num(m[`${b.toLowerCase()}_flux`]);
-          return [b, magnitudeOf(flux, num(m[`${b.toLowerCase()}_flux_err`]))];
-        })));
-      }
       spectra = spectra.map((row, i) => ({
         ...row,
-        ...measurementColumns(filters, bestLines(linesByRow.get(objectsView ? objectIds[i] : Number(rows[i].spectrum_id)) ?? []), bandsByObject.get(objectIds[i]) ?? new Map()),
+        ...measurementColumns(filters, bestLines(linesByRow.get(objectsView ? objectIds[i] : Number(rows[i].spectrum_id)) ?? [])),
       }));
     }
 
@@ -329,12 +284,9 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     const { rows } = await reader.query('objects', { tree: { col: 'object_name', op: 'eq', v: name }, limit: 1 });
     const o = rows[0];
     if (!o) return null;
-    const [spectra, summary, matches] = await Promise.all([
+    const [spectra, summary] = await Promise.all([
       reader.all('spectra', { col: 'object_id', op: 'eq', v: Number(o.object_id) }),
       reader.summary(),
-      o.has_photometry === true
-        ? reader.query('photometry_wide', { tree: { col: 'object_id', op: 'eq', v: Number(o.object_id) }, sort: 'match_id', direction: 'desc', limit: 1 })
-        : Promise.resolve({ rows: [] as Row[], total: null }),
     ]);
     const byName = await spectrumFiles(spectra.map((s) => String(s.spectrum_name)));
     const programName = new Map(summary.programs.map((p) => [p.slug, str(p.program_name)]));
@@ -387,10 +339,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       needs_review: false,
       version: 1,
       is_active: true,
-      photo_z: num(o.photo_z),
-      photo_z_err_lo: num(o.photo_z_err_lo),
-      photo_z_err_hi: num(o.photo_z_err_hi),
-      has_photometry: o.has_photometry === true,
+      ...NO_PHOTOMETRY_HEADER,
       created_at: '',
       member_targets: memberTargets,
     };
@@ -413,16 +362,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
         downloads[path] = fits;
       }
     }
-    // the wavelength of each band, from the release's band table (an older release has none: no SED)
-    let bandRows: Row[] = [];
-    if (matches.rows[0]) {
-      try {
-        bandRows = await reader.all('photometry_bands', { col: 'catalog_name', op: 'eq', v: String(matches.rows[0].catalog_name) });
-      } catch (err) {
-        if (!(err instanceof QueryRejection)) throw err;
-      }
-    }
-    return { object: header, photometry: photometryOf(matches.rows[0], bandRows), sidecars, plottable, downloadable, downloads };
+    return { object: header, sidecars, plottable, downloadable, downloads };
   }
 
   /** The spectrum a release path names, with its files. */
@@ -467,10 +407,10 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       let spectra: Row[];
       try {
         if (planned.root === 'spectra') {
-          spectra = (await reader.query('spectra', { tree: planned.tree, sort: planned.sort, direction: planned.flip ? (args.sortDirection === 'asc' ? 'desc' : 'asc') : args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
+          spectra = (await reader.query('spectra', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
         } else {
           // the spectra of the listed objects: counted before any file is looked up
-          const objects = (await reader.query('objects', { tree: planned.tree, sort: planned.sort, direction: planned.flip ? (args.sortDirection === 'asc' ? 'desc' : 'asc') : args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
+          const objects = (await reader.query('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, limit: Math.min(limit + 1, 1000) })).rows;
           spectra = await rowsIn(reader, 'spectra', 'object_id', objects.map((o) => Number(o.object_id)));
         }
       } catch (err) {
@@ -486,32 +426,10 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
       });
       return { files, total: spectra.length };
     },
-    async pz(name) {
-      let rows: Row[];
-      try {
-        rows = (await reader.query('photometry_pz', { tree: { col: 'object_name', op: 'eq', v: name }, sort: 'match_id', direction: 'desc', limit: 1 })).rows;
-      } catch (err) {
-        // a release from before the table has no curve
-        if (err instanceof QueryRejection) return null;
-        throw err;
-      }
-      const r = rows[0];
-      if (!r) return null;
-      // the lists hold numbers (as text in a release from before typed lists)
-      const numbers = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : undefined);
-      return {
-        label: str(r.catalog_name) ?? 'Photometric redshift',
-        color: '#f59e0b',
-        z_best: Number(r.z_best),
-        chi2: Number(r.chi2),
-        ...curveOf(r.z_grid_min, r.z_grid_step, numbers(r.pz)),
-        ...templateOf(r.template_wav_min, r.template_resolution, numbers(r.template_flux)),
-      };
-    },
     async adjacent(name, args) {
       const planned = plan({ ...args, viewMode: 'objects' });
       if ('error' in planned) return { prev: null, next: null, currentIndex: 0, total: 0 };
-      const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: planned.flip ? (args.sortDirection === 'asc' ? 'desc' : 'asc') : args.sortDirection, nameCol: 'object_name', name });
+      const n = await reader.neighbors('objects', { tree: planned.tree, sort: planned.sort, direction: args.sortDirection, nameCol: 'object_name', name });
       return n ? { prev: n.prev, next: n.next, currentIndex: n.index, total: n.total } : { prev: null, next: null, currentIndex: 0, total: 0 };
     },
     async shutters(field, ra, dec, radiusArcsec) {
@@ -598,34 +516,4 @@ export function lineFitsOf(fits: Row[], lines: Row[], targetCol: string): Object
     stale_spectrum: f.stale_spectrum === true,
     lines: bySpectrum.get(Number(f.spectrum_id)) ?? {},
   }));
-}
-
-/** One photometry_wide row (fluxes in uJy) as the SED's payload. */
-function photometryOf(row: Row | undefined, bandRows: Row[] = []): ObjectPhotometry | null {
-  if (!row) return null;
-  const where = new Map(bandRows.map((b) => [String(b.band), b]));
-  const bands: Record<string, PhotometryBand> = {};
-  for (const [col, value] of Object.entries(row)) {
-    if (!col.endsWith('_flux') || typeof value !== 'number') continue;
-    const err = row[`${col}_err`];
-    const band = col.slice(0, -'_flux'.length);
-    const entry: PhotometryBand = { flux: value, flux_err: typeof err === 'number' ? err : NaN };
-    const w = where.get(band);
-    if (w && typeof w.wav === 'number') {
-      entry.wav = w.wav;
-      if (typeof w.wav_min === 'number') entry.wav_min = w.wav_min;
-      if (typeof w.wav_max === 'number') entry.wav_max = w.wav_max;
-    }
-    bands[band] = entry;
-  }
-  return {
-    catalog_name: str(row.catalog_name) ?? '',
-    catalog_id: str(row.catalog_id) ?? '',
-    match_distance_arcsec: Number(row.match_distance_arcsec ?? 0),
-    photometry: { flux_unit: 'uJy', bands },
-    photo_z: num(row.photo_z),
-    photo_z_err_lo: num(row.photo_z_err_lo),
-    photo_z_err_hi: num(row.photo_z_err_hi),
-    has_pz: row.has_pz === true,
-  };
 }

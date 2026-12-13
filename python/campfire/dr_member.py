@@ -23,8 +23,9 @@ their rows:
     programs, observations, spectra, targets, manifest   program_slug in P
     objects                                              of those targets
     line_fits, lines                                     of those spectra
-    catalog_matches, photometry                          of those objects, of their matches
     shutters                                             of those targets
+
+(No photometry: a release and the proprietary data beside it carry none.)
 
 Kept as fetched, one gzipped JSON Lines file per table, beside the bundle::
 
@@ -40,14 +41,13 @@ files this machine fetched), not against anything the server signed.
 ``workspace/1``) into rows of the release's tables, as the release builder does
 with the same frozen rows: the spectrum's object and field from its target, a
 fit's spectrum name, target, grating, program and observation from its
-spectrum, a line's spectrum name and fitted object from its fit, a match's
-programs from its object, an observation's pointings numbered as
+spectrum, a line's spectrum name and fitted object from its fit, an
+observation's pointings numbered as
 ``dr_draft.program_tables`` numbers them, and the file list through
 ``dr_bundle.file_rows``. Columns are then the release's own (the store writes
 the columns of the release's data model and nothing else). Not given to a
-member, because the snapshot does not hold them: ``objects.filters``,
-``objects.redshift_source`` and the tables built when the bundle is
-(``photometry_bands``, ``photometry_wide``, ``photometry_pz``).
+member, because the snapshot does not hold them: ``objects.filters`` and
+``objects.redshift_source``.
 """
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ PART_DIR = 'proprietary'
 FETCHED = 'fetched.json'
 #: The snapshot tables fetched, in fetch order (a table's rows select those of the next).
 TABLES = ('programs', 'observations', 'spectra', 'targets', 'manifest', 'objects', 'line_fits', 'lines',
-          'catalog_matches', 'photometry', 'shutters')
+          'shutters')
 #: Columns of the snapshot's rows the release has no use for (the spectra's thumbnails are large).
 _DROP = {'thumbnail_svg_fnu', 'thumbnail_svg_flambda', 'search_text'}
 #: Values per ``in`` node, at most; each node is also held to the encoded
@@ -166,8 +166,6 @@ def fetch_tables(session, tag: str, programs: list[str]) -> dict[str, list[dict]
     spectrum_ids = [s.get('spectrum_id') for s in t['spectra']]
     t['line_fits'] = _in(session, tag, 'line_fits', 'spectrum_id', spectrum_ids)
     t['lines'] = _in(session, tag, 'lines', 'spectrum_id', spectrum_ids)
-    t['catalog_matches'] = _in(session, tag, 'catalog_matches', 'object_id', [o.get('object_id') for o in t['objects']])
-    t['photometry'] = _in(session, tag, 'photometry', 'match_id', [m.get('match_id') for m in t['catalog_matches']])
     t['shutters'] = _in(session, tag, 'shutters', 'target_name', [x.get('target_name') for x in t['targets']])
     return t
 
@@ -224,6 +222,9 @@ def fetch_part(session, tag: str, root: Path, public_programs, *, frozen_at: Opt
     if not programs:
         remove_part(root)
         return None
+    if log:
+        log(f"  Fetching proprietary data for release {tag} "
+            f"({len(programs)} program{'' if len(programs) == 1 else 's'})...")
     tables = fetch_tables(session, tag, programs)
     return write_part(root, tag, tables, programs, summary, frozen_at)
 
@@ -274,8 +275,6 @@ def part_rows(t: dict[str, list[dict]]) -> dict[str, list[dict]]:
     lines = [{**x, 'spectrum_name': (spectrum.get(x.get('spectrum_id')) or {}).get('spectrum_name'),
               'fit_object_name': (fit.get(x.get('spectrum_id')) or {}).get('fit_object_name')}
              for x in t.get('lines') or []]
-    matches = [{**m, 'programs': (obj.get(m.get('object_id')) or {}).get('evidence_programs')}
-               for m in t.get('catalog_matches') or []]
     observations, pointings = [], []
     for o in t.get('observations') or []:
         ps = o.get('pointings') if isinstance(o.get('pointings'), list) else []
@@ -289,15 +288,15 @@ def part_rows(t: dict[str, list[dict]]) -> dict[str, list[dict]]:
             pids.setdefault(o.get('program_slug'), set()).add(o['jwst_program_id'])
     programs = [{**p, 'jwst_program_ids': sorted(pids.get(p.get('program_slug'), ()))} for p in t.get('programs') or []]
     shaped = {'objects': list(obj.values()), 'spectra': spectra, 'line_fits': fits, 'lines': lines,
-              'catalog_matches': matches, 'photometry': list(t.get('photometry') or []), 'programs': programs,
+              'programs': programs,
               'observations': observations, 'pointings': pointings, 'shutters': list(t.get('shutters') or []),
               'files': file_rows(list(t.get('manifest') or []))}
     # each value at the key the model reads it from (a pointing's msametid is its msa_metadata_id), and
-    # the mirror's own columns the client's queries read (a band's wavelength)
+    # the mirror's own columns the client's queries read
     from . import model as _model
     from .db.store import MIRROR_ONLY
     out = {}
     for table, rows in shaped.items():
         own = [n for n, _ in MIRROR_ONLY.get(table, [])]
-        out[table] = [{**{k: r.get(k) for k in own if k in r}, **p} for r, p in zip(rows, _model.project(table, rows))]
+        out[table] = [{**{k: r.get(k) for k in own if k in r}, **p} for r, p in zip(rows, _model.project(table, rows, _model.RELEASE))]
     return out

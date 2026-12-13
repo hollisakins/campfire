@@ -96,7 +96,7 @@ export function fakeReader(
       return (await query<T>(table, { tree, limit: max })).rows;
     },
     async summary() {
-      return { programs: [], observations: [], fields: [], gratings: [], bands: [], totals: {}, ...summary };
+      return { programs: [], observations: [], fields: [], gratings: [], totals: {}, ...summary };
     },
     async neighbors(table, options) {
       const { rows } = await query(table, { tree: options.tree, sort: options.sort, direction: options.direction, limit: 100000 });
@@ -146,7 +146,7 @@ export function goldenTables(root: string): Tables {
       const row: Row = {};
       header.forEach((col, i) => {
         const raw = cells[i] ?? '';
-        const type = typed.get(col) ?? (col.endsWith('_flux') || col.endsWith('_flux_err') ? 'float64' : 'string');
+        const type = typed.get(col) ?? 'string';
         if (raw === '') row[col] = null;
         else if (type === 'int64' || type === 'float64') row[col] = Number(raw);
         else if (type === 'bool') row[col] = raw === 'True';

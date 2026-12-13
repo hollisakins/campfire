@@ -31,7 +31,10 @@ def test_models_and_versions():
 
 def test_tables_of_a_model_in_model_order():
     spec = model.tables('spectroscopy')
-    assert spec[:6] == ['objects', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry']
+    assert spec[:5] == ['objects', 'spectra', 'line_fits', 'lines', 'programs']
+    # a release carries no photometry: the photometry tables are the live catalog's alone
+    assert not {'catalog_matches', 'photometry', 'photometry_bands', 'photometry_wide', 'photometry_pz'} & set(spec)
+    assert model.table_models('photometry') == [] and model.surfaces('photometry') == ['catalog']
     assert model.tables('imaging-field') == ['files', 'mosaics', 'mosaic_inputs', 'fields']
     assert set(model.tables()) >= set(spec) | set(model.tables('imaging-field'))
     assert model.table_models('files') == ['spectroscopy/1', 'imaging-field/1']
@@ -64,23 +67,26 @@ def test_release_from_is_the_source_key():
 
 
 def test_catalog_and_release_only_tables():
-    assert model.release_only_tables('spectroscopy') == ['photometry_wide', 'photometry_pz', 'files']
+    assert model.release_only_tables('spectroscopy') == ['files']
     assert model.release_only_tables('imaging-field') == ['files', 'mosaic_inputs']
     cat = model.catalog_tables('spectroscopy')
-    assert 'objects' in cat and 'photometry' in cat and 'photometry_wide' not in cat
+    assert 'objects' in cat and 'photometry' not in cat
+    assert {'catalog_matches', 'photometry', 'photometry_bands'} <= set(model.catalog_tables())
+    # an object's photometry columns are on the catalog surface only
+    assert {'photo_z', 'photo_z_err_lo', 'photo_z_err_hi', 'has_photometry'} <= set(model.column_names('objects', model.CATALOG))
+    assert not {'photo_z', 'has_photometry'} & set(model.column_names('objects', model.RELEASE))
     assert set(model.release_tables('spectroscopy')) == set(model.tables('spectroscopy'))
     assert set(cat) | set(model.release_only_tables('spectroscopy')) == set(model.tables('spectroscopy'))
 
 
 def test_streams_and_builders():
     assert model.stream_tables('line_fits') == ['line_fits', 'lines']
-    assert model.stream_tables('catalog_matches') == ['catalog_matches', 'photometry', 'photometry_wide']
+    assert model.stream_tables('catalog_matches') == []
     assert model.stream_tables('manifest', 'imaging-field') == ['files', 'mosaics']
-    assert model.stream_of('photometry') == 'catalog_matches'
+    assert model.stream_of('photometry') is None
     assert model.stream_of('pointings') is None
-    assert model.builder_of('photometry_pz') == 'dr_pz.pz_rows'
-    assert model.streams('spectroscopy') == ['objects', 'spectra', 'line_fits', 'catalog_matches', 'manifest']
-    assert [f['name'] for f in model.wide_fields('photometry_wide')] == ['flux', 'flux_err']
+    assert model.builder_of('shutters') == 'dr_draft.shutter_rows'
+    assert model.streams('spectroscopy') == ['objects', 'spectra', 'line_fits', 'manifest']
     assert model.wide_fields('photometry') == []
 
 
@@ -185,7 +191,8 @@ def _bands():
     }}
 
 
-# an export row (dr_export_rows, stream catalog_matches)
+# a cross-match row as the sync stream carries it (get_photometry_for_sync,
+# with the object's id); the live mirror reads it, a release never does
 EXPORT_MATCH = {
     'match_id': 25482, 'object_id': 9001, 'programs': ['primer'], 'field': 'uds',
     'catalog_name': 'UNICORN UDS v0.89', 'catalog_id': '25160', 'ra': 34.35, 'dec': -5.16,
@@ -215,26 +222,26 @@ def test_photometry_from_a_sync_row_has_no_object_id():
     sync['object_name'] = 'J021724.49-050936.5'
     rows = model.model_rows('photometry', [sync])
     assert len(rows) == 3 and all(r['object_id'] is None for r in rows)
-    assert model.unknown_keys('catalog_matches', [sync]) == ['object_name']
 
 
-def test_photometry_wide_columns_per_band():
+def test_a_wide_table_has_a_column_per_key_and_field():
+    # (no table of today's model is wide; the recipe is the model's, so it is tested on its own)
+    spec = {'path': ['photometry', 'bands'], 'order_by': None,
+            'fields': [{'name': 'flux', 'type': 'float64', 'unit': 'uJy', 'description': 'x'}]}
+    t = {**model.table('catalog_matches'), 'release': {'stream': 'x', 'wide': spec}}
     other = {**EXPORT_MATCH, 'match_id': 25483,
              'photometry': {'flux_unit': 'uJy', 'bands': {'f200w': {'flux': 2.0, 'flux_err': 0.1, 'wav': 1.99}}}}
-    rows = model.model_rows('photometry_wide', [EXPORT_MATCH, other])
-    base = model.column_names('photometry_wide')
-    bands = model.wide_keys('photometry_wide', [EXPORT_MATCH, other])
-    assert bands == ['f090w', 'f162m', 'f200w', 'f444w']        # order_by is null: by name
-    assert list(rows[0]) == base + [f'{b}_{f}' for b in bands for f in ('flux', 'flux_err')]
-    assert rows[0]['f444w_flux'] == 5.3 and rows[0]['f200w_flux'] is None
-    assert rows[1]['f200w_flux_err'] == 0.1 and rows[1]['f090w_flux'] is None
-    assert 'photometry' not in rows[0]
+    from unittest import mock
+    with mock.patch.object(model, 'table', lambda name: t):
+        rows = model.model_rows('w', [EXPORT_MATCH, other])
+        bands = model.wide_keys('w', [EXPORT_MATCH, other])
+        assert bands == ['f090w', 'f162m', 'f200w', 'f444w']        # order_by is null: by name
+        assert list(rows[0])[-4:] == [f'{b}_flux' for b in bands]
+        assert rows[0]['f444w_flux'] == 5.3 and rows[0]['f200w_flux'] is None
     assert model.wide_keys('photometry', [EXPORT_MATCH]) == []
 
 
 def test_unknown_keys_are_the_ones_the_model_does_not_mention():
-    assert model.unknown_keys('catalog_matches', [EXPORT_MATCH]) == []
-    assert model.unknown_keys('photometry', model.shape('photometry', [EXPORT_MATCH])) == []
     assert model.unknown_keys('line_fits', [SYNC_FIT]) == [
         'created_at', 'current_object_name', 'field', 'fit_updated_at', 'updated_at']
     assert model.unknown_keys('lines', model.shape('lines', [SYNC_FIT])) == []

@@ -460,7 +460,7 @@ export const UnifiedObjectPage: React.FC<UnifiedObjectPageProps> = ({ object, ph
           </section>
 
           {/* === Section 4: Photometry & SED === */}
-          {object.has_photometry && (
+          {source.capabilities.photometry && object.has_photometry && (
             <Suspense fallback={<PhotometrySectionFallback />}>
               <PhotometrySection
                 photometry={photometry}

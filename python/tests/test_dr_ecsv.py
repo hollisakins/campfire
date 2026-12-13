@@ -14,12 +14,12 @@ def _fixture():
     return json.loads(FIXTURE.read_text(encoding='utf-8'))
 
 
-TABLES = ['objects', 'spectra', 'line_fits', 'lines', 'catalog_matches', 'photometry', 'photometry_wide', 'files', 'mosaics']
+TABLES = ['objects', 'spectra', 'line_fits', 'lines', 'files', 'mosaics']
 
 
 def _rows(table):
     """The rows a table is written from (its stream's: `lines` is built from the line fits,
-    `photometry` and `photometry_wide` from the cross-matches, `mosaics` from the file list)."""
+    `mosaics` from the file list)."""
     cases = _fixture()
     return cases[cases[table].get('from', table)]['rows']
 
@@ -70,23 +70,13 @@ def test_astropy_reads_it_with_types_units_and_missing_values(tmp_path):
     # left out: the review badge and the change counter (a release is frozen after review)
     assert not {'needs_review', 'version', 'is_active'} & set(objects.colnames)
     assert objects['redshift_source'].description.startswith('Where the redshift comes from')
+    # a release carries no photometry: no photo-z or photometry flag on an object
+    assert not {'photo_z', 'photo_z_err_lo', 'photo_z_err_hi', 'has_photometry'} & set(objects.colnames)
     lines = Table.read(tmp_path / 'lines.ecsv')
     assert len(lines) == 4 and str(lines['wave_rest'].unit) == 'Angstrom' and str(lines['flux'].unit) == 'erg / (s cm2)'
     ha = lines[lines['line'] == 'Ha'][0]
     assert ha['flux'] == 4.2e-20 and ha['spectrum_id'] == 5 and ha['spectrum_name'] == 's5' and lines['flux_err'].mask[0]
     assert lines[lines['line'] == 'NeV3426']['flags'][0] == 160
-    # a match per row; its bands in a long table and in a wide one (fluxes are uJy: no unit column)
-    matches = Table.read(tmp_path / 'catalog_matches.ecsv')
-    assert list(matches['match_id']) == [9, 10] and not any(n.endswith('_flux') for n in matches.colnames)
-    assert 'flux_unit' not in matches.colnames
-    wide = Table.read(tmp_path / 'photometry_wide.ecsv')
-    assert 'flux_unit' not in wide.colnames and wide['f444w_flux'][0] == 4.558518 and wide['f444w_flux'].mask[1]
-    assert str(wide['f444w_flux'].unit) == 'uJy'
-    bands = Table.read(tmp_path / 'photometry.ecsv')
-    assert [(m, b) for m, b in zip(bands['match_id'], bands['band'])] == [(9, 'f444w'), (9, 'f090w'), (10, 'f150w')]
-    assert bands.colnames == ['match_id', 'object_id', 'band', 'flux', 'flux_err', 'snr', 'mag']
-    assert bands['mag'][0] == 22.25294081495833 and bands['snr'].mask[2] and str(bands['mag'].unit) == 'mag(AB)'
-    assert str(bands['flux'].unit) == 'uJy' and not {'wav', 'wav_min', 'wav_max'} & set(bands.colnames)
 
 
 def test_every_column_is_documented():
@@ -98,15 +88,21 @@ def test_every_column_is_documented():
 def test_the_data_model_document_lists_every_table_and_column():
     md = dr_ecsv.data_model_markdown('spectroscopy')
     assert md.startswith('# Data model: spectroscopy/1')
-    for table in ('objects', 'spectra', 'line_fits', 'lines', 'photometry', 'files'):
+    for table in ('objects', 'spectra', 'line_fits', 'lines', 'files'):
         assert f'\n## {table}\n' in md
     assert '| `redshift_source` | string |' in md and '| `flux` | float64 | erg / (s cm2) |' in md
-    assert '4 = secure' in md and '`<band>_flux`' in md
+    assert '4 = secure' in md
     # typed lists and timestamps say what they hold
     assert '| `reviewed_spectrum_ids` | list of int64 |' in md and '| `programs` | list of string |' in md
     assert '| `last_inspected_at` | timestamp |' in md and 'ISO 8601' in md
-    for table in ('catalog_matches', 'photometry_wide', 'photometry_bands', 'photometry_pz'):
-        assert f'\n## {table}\n' in md
+    # a release carries no photometry: no photometry table, no photometry column
+    for table in ('catalog_matches', 'photometry', 'photometry_wide', 'photometry_bands', 'photometry_pz'):
+        assert f'\n## {table}\n' not in md
+    assert 'photo_z' not in md and 'has_photometry' not in md and '<band>' not in md
+    assert [t for t in M.release_tables('spectroscopy') if 'photometry' in t or t == 'catalog_matches'] == []
+    assert not {'photo_z', 'has_photometry'} & set(M.column_names('objects', M.RELEASE))
+    assert {'photo_z', 'has_photometry'} <= set(M.column_names('objects', M.CATALOG))      # the live catalog keeps them
+    assert {'catalog_matches', 'photometry', 'photometry_bands'} <= set(M.catalog_tables())
     assert dr_ecsv.data_model_of('lines') == 'spectroscopy/1'
     imaging = dr_ecsv.data_model_markdown('imaging-field')
     assert [l[3:] for l in imaging.split('\n') if l.startswith('## ')] == ['files', 'mosaics', 'mosaic_inputs', 'fields']
@@ -133,21 +129,17 @@ def test_the_tables_leave_out_what_a_reader_does_not_need():
     row = dict(zip([c['name'] for c in columns], cells[0]))
     assert (row['spectrum_id'], row['spectrum_name'], row['object_id'], row['object_name']) == ('7', 'obs_prism_7', '3', 'J1')
     assert row['target_name'] == 'obs_7' and 'fits_path' not in row and 'id' not in row
-    # flux_unit rides on the wire (fluxes are always uJy) and is in no table
-    for table in ('catalog_matches', 'photometry', 'photometry_wide'):
-        assert 'flux_unit' not in [c['name'] for c in dr_ecsv.flatten(table, _rows(table))[0]]
 
 
-@pytest.mark.parametrize('table, key', [('objects', 'a_new_column'), ('lines', 'extra'), ('photometry', 'zz'),
-                                         ('programs', 'slug')])
+@pytest.mark.parametrize('table, key', [('objects', 'a_new_column'), ('lines', 'extra'), ('objects', 'photo_z'),
+                                         ('objects', 'has_photometry'), ('programs', 'slug')])
 def test_a_key_the_model_neither_reads_nor_drops_fails_the_build(table, key):
     """A new key on the wire is documented in the model, or dropped there, before a
-    release can carry it: never an undocumented column."""
+    release can carry it: never an undocumented column. A column of the live
+    catalog alone (an object's photometry) is one too."""
     stream = M.stream_of(table)
     if table == 'lines':
         rows = [{'spectrum_id': 5, 'lines': {'Ha': {'flux': 1.0, key: 2}}}]
-    elif table == 'photometry':
-        rows = [{'match_id': 9, 'photometry': {'flux_unit': 'uJy', 'bands': {'f444w': {'flux': 1.0, key: 2}}}}]
     elif table == 'programs':
         rows = [{'program_slug': 'glass', key: 'glass'}]
     else:

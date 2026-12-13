@@ -2782,7 +2782,7 @@ COMMENT ON FUNCTION public.lines_jsonb_of(integer, text) IS 'The {line: record} 
 REVOKE ALL ON FUNCTION public.lines_jsonb_of(integer, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.lines_jsonb_of(integer, text) TO authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION public.bands_jsonb_of(p_match_id integer, p_tag text DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.bands_jsonb_of(p_match_id integer)
 RETURNS jsonb
 LANGUAGE sql STABLE
 SET search_path = public
@@ -2798,20 +2798,13 @@ AS $$
                       || CASE WHEN b.wav IS NULL THEN '{}'::jsonb
                               ELSE jsonb_build_object('wav', b.wav, 'wav_min', b.wav_min, 'wav_max', b.wav_max) END),
                     '{}'::jsonb))
-  FROM (
-    SELECT band, flux, flux_err, snr, mag, wav, wav_min, wav_max
-      FROM public.photometry
-     WHERE p_tag IS NULL AND match_id = p_match_id
-    UNION ALL
-    SELECT band, flux, flux_err, snr, mag, wav, wav_min, wav_max
-      FROM public.dr_photometry
-     WHERE p_tag IS NOT NULL AND tag = p_tag AND match_id = p_match_id
-  ) b;
+  FROM public.photometry b
+  WHERE b.match_id = p_match_id;
 $$;
 
-COMMENT ON FUNCTION public.bands_jsonb_of(integer, text) IS 'The {flux_unit: "uJy", bands: {band: {flux, flux_err, snr, mag, wav, wav_min, wav_max}}} map of a cross-match, rebuilt from its photometry rows (live, or the frozen rows of release p_tag): the shape catalog_matches.photometry had before Catalog Read Model phase 2c, which the sync stream, the exports and the CSV export still speak, plus each band''s snr and mag (the generated columns of photometry, so no reader re-implements them). The wavelength keys are present only where the band has a pivot wavelength, as the deploy wrote it.';
-REVOKE ALL ON FUNCTION public.bands_jsonb_of(integer, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.bands_jsonb_of(integer, text) TO authenticated, service_role;
+COMMENT ON FUNCTION public.bands_jsonb_of(integer) IS 'The {flux_unit: "uJy", bands: {band: {flux, flux_err, snr, mag, wav, wav_min, wav_max}}} map of a cross-match, rebuilt from its photometry rows: the shape catalog_matches.photometry had before Catalog Read Model phase 2c, which the sync stream and the CSV export still speak, plus each band''s snr and mag (the generated columns of photometry, so no reader re-implements them). The wavelength keys are present only where the band has a pivot wavelength, as the deploy wrote it. Live only: a data release carries no photometry.';
+REVOKE ALL ON FUNCTION public.bands_jsonb_of(integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.bands_jsonb_of(integer) TO authenticated, service_role;
 
 -- line_fits_upsert: `campfire deploy lines`. One element per spectrum, the row
 -- the deploy has always sent (build_line_fit_row + spectrum_id) with its
@@ -12994,8 +12987,7 @@ GRANT EXECUTE ON FUNCTION public.dr_field_product_types() TO authenticated, serv
 
 
 -- Validate a components array and return its parts. Raises on anything it
--- does not recognise, on an imaging component without published mosaics and
--- on a photometry (field, catalog) with no rows.
+-- does not recognise and on an imaging component without published mosaics.
 --
 -- An imaging component is `<instrument>/<field>` for one imaging instrument
 -- (nircam, miri, acswfc, wfc3ir): that instrument's published mosaics of the field
@@ -13006,15 +12998,15 @@ GRANT EXECUTE ON FUNCTION public.dr_field_product_types() TO authenticated, serv
 -- field products against); `fields` holds the distinct field names behind
 -- them (what dr_fields copies).
 --
--- A release has one scope: the NIRSpec catalog (with its photometry
--- components) or one imaging field. Mixing them, or naming several fields, is
--- refused. That a field release holds every instrument of its field is
+-- A release has one scope: the NIRSpec catalog or one imaging field. Mixing
+-- them, or naming several fields, is refused. A release carries no
+-- photometry (it is not CAMPFIRE's own product), so there is no photometry
+-- component. That a field release holds every instrument of its field is
 -- dr_enqueue_freeze's rule, not this function's: a stored release is parsed
 -- again long after its freeze, when the field may have gained an instrument.
 CREATE OR REPLACE FUNCTION public.dr_parse_components(p_components jsonb,
                                                        OUT nirspec boolean,
                                                        OUT fields text[],
-                                                       OUT photometry text[],
                                                        OUT imaging text[])
 LANGUAGE plpgsql STABLE
 SET search_path = public
@@ -13022,12 +13014,11 @@ AS $$
 DECLARE
   c text;
   v_field text;
-  v_catalog text;
   v_instrument text;
 BEGIN
-  nirspec := false; fields := '{}'; photometry := '{}'; imaging := '{}';
+  nirspec := false; fields := '{}'; imaging := '{}';
   IF p_components IS NULL OR jsonb_typeof(p_components) <> 'array' OR jsonb_array_length(p_components) = 0 THEN
-    RAISE EXCEPTION 'components must be a non-empty JSON array of "nirspec", "imaging/<field>", "<nircam|miri|acswfc|wfc3ir>/<field>", "photometry/<field>/<catalog_name>"';
+    RAISE EXCEPTION 'components must be a non-empty JSON array of "nirspec", "imaging/<field>", "<nircam|miri|acswfc|wfc3ir>/<field>"';
   END IF;
   FOR c IN SELECT jsonb_array_elements_text(p_components) LOOP
     IF c = 'nirspec' THEN
@@ -13051,29 +13042,16 @@ BEGIN
       END IF;
       fields := array_append(fields, v_field);
       imaging := array_append(imaging, c);
-    ELSIF c LIKE 'photometry/%/%' THEN
-      v_field := split_part(substr(c, 12), '/', 1);
-      v_catalog := substr(substr(c, 12), length(v_field) + 2);
-      IF NOT EXISTS (SELECT 1 FROM catalog_matches op WHERE op.field = v_field AND op.catalog_name = v_catalog) THEN
-        RAISE EXCEPTION 'component %: no photometry rows for field % catalog %', c, v_field, v_catalog;
-      END IF;
-      photometry := array_append(photometry, v_field || '/' || v_catalog);
     ELSE
       RAISE EXCEPTION 'unknown component %', c;
     END IF;
   END LOOP;
   SELECT array_agg(DISTINCT f ORDER BY f) INTO fields FROM unnest(fields) f;
-  SELECT array_agg(DISTINCT f ORDER BY f) INTO photometry FROM unnest(photometry) f;
   SELECT array_agg(DISTINCT f ORDER BY f) INTO imaging FROM unnest(imaging) f;
-  fields := COALESCE(fields, '{}'); photometry := COALESCE(photometry, '{}');
+  fields := COALESCE(fields, '{}');
   imaging := COALESCE(imaging, '{}');
-  -- Photometry rows hang off the frozen objects (their access scope is the
-  -- object's programs), so a photometry component needs the catalog.
-  IF cardinality(photometry) > 0 AND NOT nirspec THEN
-    RAISE EXCEPTION 'photometry components need the nirspec component (the rows are scoped by the frozen objects)';
-  END IF;
   IF nirspec AND cardinality(fields) > 0 THEN
-    RAISE EXCEPTION 'a release has one scope: nirspec (with its photometry) or one imaging field, not both (got nirspec and %)', array_to_string(fields, ', ');
+    RAISE EXCEPTION 'a release has one scope: nirspec or one imaging field, not both (got nirspec and %)', array_to_string(fields, ', ');
   END IF;
   IF NOT nirspec AND cardinality(fields) <> 1 THEN
     RAISE EXCEPTION 'an imaging release covers exactly one field (got %)', array_to_string(fields, ', ');
@@ -13118,12 +13096,6 @@ BEGIN
     'spectrum_lines', (SELECT count(*) FROM dr_lines l
                        JOIN dr_spectra s ON s.tag = l.tag AND s.spectrum_id = l.spectrum_id
                        WHERE l.tag = p_tag AND s.program_slug = ANY (pp)),
-    'photometry', (SELECT count(*) FROM dr_catalog_matches ph
-                   JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id
-                   WHERE ph.tag = p_tag AND o.evidence_programs && pp),
-    'photometry_bands', (SELECT count(*) FROM dr_photometry b
-                         JOIN dr_objects o ON o.tag = b.tag AND o.object_id = b.object_id
-                         WHERE b.tag = p_tag AND o.evidence_programs && pp),
     'manifest', (SELECT count(*) FROM dr_manifest m
                  WHERE m.tag = p_tag AND m.component <> 'page' AND (m.program_slug IS NULL OR m.program_slug = ANY (pp))),
     'manifest_by_type', (SELECT COALESCE(jsonb_object_agg(t.product_type, t.n), '{}'::jsonb)
@@ -13178,8 +13150,8 @@ DECLARE
   r dr_releases%ROWTYPE;
   comp record;
   v_t0 timestamptz := clock_timestamp();
-  v_n_spectra bigint; v_n_objects bigint; v_n_lines bigint; v_n_phot bigint; v_n_manifest bigint;
-  v_n_targets bigint; v_n_slines bigint; v_n_bands bigint; v_n_nircam bigint; v_n_fields bigint;
+  v_n_spectra bigint; v_n_objects bigint; v_n_lines bigint; v_n_manifest bigint;
+  v_n_targets bigint; v_n_slines bigint; v_n_nircam bigint; v_n_fields bigint;
   v_n_programs bigint; v_n_observations bigint; v_n_shutters bigint;
   v_mismatch bigint;
   v_xmin bigint;
@@ -13255,8 +13227,6 @@ BEGIN
     DELETE FROM dr_manifest         WHERE tag = p_tag AND component <> 'page';
     DELETE FROM dr_lines   WHERE tag = p_tag;
     DELETE FROM dr_line_fits        WHERE tag = p_tag;
-    DELETE FROM dr_photometry WHERE tag = p_tag;
-    DELETE FROM dr_catalog_matches       WHERE tag = p_tag;
     DELETE FROM dr_spectra          WHERE tag = p_tag;
     DELETE FROM dr_targets          WHERE tag = p_tag;
     DELETE FROM dr_objects          WHERE tag = p_tag;
@@ -13274,7 +13244,10 @@ BEGIN
     -- column BY NAME (never `x.*`: the physical column order of a live table
     -- is whatever its migrations left, and two same-typed columns swapped
     -- would copy silently); check_dr_parity.sql keeps the three lists -- the
-    -- live table, the frozen table and these INSERTs -- in step.
+    -- live table, the frozen table and these INSERTs -- in step. A release
+    -- carries no photometry: the cross-matches and their bands, and the
+    -- objects' photometry columns (photo_z, its errors, has_photometry), are
+    -- not frozen (the photometry is not CAMPFIRE's own product).
     WITH
     pub AS MATERIALIZED (
       -- Published spectra (nirspec component) with the active object they
@@ -13322,9 +13295,10 @@ BEGIN
       RETURNING 1
     ),
     ins_objects AS (
-      -- the active objects with a published member; verbatim row + extras
-      INSERT INTO dr_objects (tag, object_id, object_name, field, ra, dec, created_at, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, photo_z, photo_z_err_lo, photo_z_err_hi, has_photometry, updated_at, redshift_auto, redshift_inspected, redshift_quality, inspected_used_auto, redshift, last_inspected_at, last_inspected_by_uuid, last_inspected_by, last_data_change_at, reviewed_spectrum_ids, needs_review, version, is_active, has_published_spectrum, search_text, is_public, evidence_programs, redshift_auto_spectrum_id)
-      SELECT p_tag, o.object_id, o.object_name, o.field, o.ra, o.dec, o.created_at, o.n_targets, o.n_spectra, o.programs, o.gratings, o.observations, o.max_snr, o.max_exposure_time, o.photo_z, o.photo_z_err_lo, o.photo_z_err_hi, o.has_photometry, o.updated_at, o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.inspected_used_auto, o.redshift, o.last_inspected_at, o.last_inspected_by_uuid, o.last_inspected_by, o.last_data_change_at, o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum, o.search_text, o.is_public,
+      -- the active objects with a published member; verbatim row (less the
+      -- photometry columns) + extras
+      INSERT INTO dr_objects (tag, object_id, object_name, field, ra, dec, created_at, n_targets, n_spectra, programs, gratings, observations, max_snr, max_exposure_time, updated_at, redshift_auto, redshift_inspected, redshift_quality, inspected_used_auto, redshift, last_inspected_at, last_inspected_by_uuid, last_inspected_by, last_data_change_at, reviewed_spectrum_ids, needs_review, version, is_active, has_published_spectrum, search_text, is_public, evidence_programs, redshift_auto_spectrum_id)
+      SELECT p_tag, o.object_id, o.object_name, o.field, o.ra, o.dec, o.created_at, o.n_targets, o.n_spectra, o.programs, o.gratings, o.observations, o.max_snr, o.max_exposure_time, o.updated_at, o.redshift_auto, o.redshift_inspected, o.redshift_quality, o.inspected_used_auto, o.redshift, o.last_inspected_at, o.last_inspected_by_uuid, o.last_inspected_by, o.last_data_change_at, o.reviewed_spectrum_ids, o.needs_review, o.version, o.is_active, o.has_published_spectrum, o.search_text, o.is_public,
              ev.programs, o.redshift_auto_spectrum_id
       FROM objects o
       JOIN ev ON ev.obj_id = o.object_id
@@ -13347,25 +13321,6 @@ BEGIN
       INSERT INTO dr_lines (tag, spectrum_id, line, component, wave_rest, flux, flux_err, snr, ew_rest, ew_rest_err, flags, blend_into, object_id, label, wave_obs, cont, cont_err, dv, dv_err, sigma_v, sigma_v_err, sigma_lsf_kms, complex, chi2, dof, npix, tied_to, members)
       SELECT p_tag, l.spectrum_id, l.line, l.component, l.wave_rest, l.flux, l.flux_err, l.snr, l.ew_rest, l.ew_rest_err, l.flags, l.blend_into, l.object_id, l.label, l.wave_obs, l.cont, l.cont_err, l.dv, l.dv_err, l.sigma_v, l.sigma_v_err, l.sigma_lsf_kms, l.complex, l.chi2, l.dof, l.npix, l.tied_to, l.members
       FROM lines l JOIN pub p ON p.spectrum_id = l.spectrum_id
-      RETURNING 1
-    ),
-    phot AS MATERIALIZED (
-      -- cross-match rows of the frozen objects in the SELECTED catalogs
-      SELECT ph.match_id
-      FROM catalog_matches ph
-      JOIN ev ON ev.obj_id = ph.object_id
-      WHERE (ph.field || '/' || ph.catalog_name) = ANY (comp.photometry)
-    ),
-    ins_phot AS (
-      INSERT INTO dr_catalog_matches (tag, match_id, object_id, field, ra, dec, catalog_name, catalog_id, match_distance_arcsec, photo_z, photo_z_err_lo, photo_z_err_hi, has_pz, created_at, updated_at)
-      SELECT p_tag, ph.match_id, ph.object_id, ph.field, ph.ra, ph.dec, ph.catalog_name, ph.catalog_id, ph.match_distance_arcsec, ph.photo_z, ph.photo_z_err_lo, ph.photo_z_err_hi, ph.has_pz, ph.created_at, ph.updated_at
-      FROM catalog_matches ph JOIN phot ON phot.match_id = ph.match_id
-      RETURNING 1
-    ),
-    ins_bands AS (
-      INSERT INTO dr_photometry (tag, match_id, band, flux, flux_err, wav, snr, mag, object_id, wav_min, wav_max)
-      SELECT p_tag, b.match_id, b.band, b.flux, b.flux_err, b.wav, b.snr, b.mag, b.object_id, b.wav_min, b.wav_max
-      FROM photometry b JOIN phot ON phot.match_id = b.match_id
       RETURNING 1
     ),
     ins_nircam AS (
@@ -13497,42 +13452,33 @@ BEGIN
         AND so.deployment_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM deployments d
                     WHERE d.id = so.deployment_id AND d.field = so.field AND d.status = 'published')
-      -- (P(z) sidecars are not members: photometry_pz is a key-only product the
-      -- layout cannot archive; the frozen dr_catalog_matches rows carry the catalog
-      -- values, the sidecars stay live-only -- plan amendment D-P4-5.)
       ON CONFLICT (tag, storage_key) DO NOTHING
       RETURNING 1
     )
     SELECT (SELECT count(*) FROM ins_spectra), (SELECT count(*) FROM ins_objects),
-           (SELECT count(*) FROM ins_lines), (SELECT count(*) FROM ins_phot),
+           (SELECT count(*) FROM ins_lines),
            (SELECT count(*) FROM ins_members),
            (SELECT count(*) FROM ins_targets), (SELECT count(*) FROM ins_slines),
-           (SELECT count(*) FROM ins_bands), (SELECT count(*) FROM ins_nircam),
+           (SELECT count(*) FROM ins_nircam),
            (SELECT count(*) FROM ins_fields), (SELECT n FROM mism),
            pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
            (SELECT count(*) FROM ins_programs), (SELECT count(*) FROM ins_observations),
            (SELECT count(*) FROM ins_shutters)
-      INTO v_n_spectra, v_n_objects, v_n_lines, v_n_phot, v_n_manifest,
-           v_n_targets, v_n_slines, v_n_bands, v_n_nircam, v_n_fields, v_mismatch, v_xmin,
+      INTO v_n_spectra, v_n_objects, v_n_lines, v_n_manifest,
+           v_n_targets, v_n_slines, v_n_nircam, v_n_fields, v_mismatch, v_xmin,
            v_n_programs, v_n_observations, v_n_shutters;
 
     -- The dropdown options of the release: the mv_filter_options query over
-    -- the frozen rows (same transaction; reads the frozen tables only).
-    INSERT INTO dr_filter_options (tag, id, fields, observations, gratings, photometry_bands)
+    -- the frozen rows (same transaction; reads the frozen tables only), less
+    -- the photometry bands.
+    INSERT INTO dr_filter_options (tag, id, fields, observations, gratings)
     SELECT p_tag, 1,
       ARRAY(SELECT DISTINCT t.field FROM dr_targets t
             WHERE t.tag = p_tag AND t.has_published_spectrum ORDER BY t.field),
       ARRAY(SELECT DISTINCT t.observation FROM dr_targets t
             WHERE t.tag = p_tag AND t.observation IS NOT NULL AND t.has_published_spectrum ORDER BY t.observation),
       ARRAY(SELECT DISTINCT sp.grating FROM dr_spectra sp
-            WHERE sp.tag = p_tag AND sp.deploy_status = 'published' ORDER BY sp.grating),
-      ARRAY(SELECT b.band
-            FROM dr_photometry b
-            JOIN dr_catalog_matches ph ON ph.tag = b.tag AND ph.match_id = b.match_id
-            JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id
-            WHERE b.tag = p_tag AND o.has_published_spectrum AND o.is_active
-            GROUP BY b.band
-            ORDER BY min(b.wav) NULLS LAST, b.band);
+            WHERE sp.tag = p_tag AND sp.deploy_status = 'published' ORDER BY sp.grating);
 
     -- Every published mosaic of a selected imaging component must have become
     -- a member: a mosaic without an active registry row would otherwise be
@@ -13582,25 +13528,14 @@ BEGIN
     IF comp.nirspec AND v_n_spectra = 0 THEN
       RAISE EXCEPTION 'the nirspec component froze no spectra (nothing is published)';
     END IF;
-    -- ...and every selected photometry catalog must freeze at least one row: a
-    -- catalog whose rows are all orphans or match no frozen object would be
-    -- listed as a component with nothing behind it (Codex on #599)
-    SELECT string_agg(c, ', ' ORDER BY c) INTO v_missing
-    FROM unnest(comp.photometry) c
-    WHERE NOT EXISTS (SELECT 1 FROM dr_catalog_matches ph
-                      WHERE ph.tag = p_tag AND (ph.field || '/' || ph.catalog_name) = c);
-    IF v_missing IS NOT NULL THEN
-      RAISE EXCEPTION 'photometry components matching no frozen object (leave them out, or cross-match first): %',
-        left(v_missing, 1500);
-    END IF;
 
     -- Every frozen program, proprietary ones included: the totals. Admins
     -- read them from dr_release_totals; the release row gets what describes
     -- its public data only.
     v_totals := jsonb_build_object(
              'spectra', v_n_spectra, 'objects', v_n_objects, 'line_fits', v_n_lines,
-             'photometry', v_n_phot, 'manifest', v_n_manifest,
-             'targets', v_n_targets, 'spectrum_lines', v_n_slines, 'photometry_bands', v_n_bands,
+             'manifest', v_n_manifest,
+             'targets', v_n_targets, 'spectrum_lines', v_n_slines,
              'mosaics', v_n_nircam, 'fields', v_n_fields,
              'frozen_programs', v_n_programs, 'frozen_observations', v_n_observations, 'shutters', v_n_shutters,
              -- objects whose automatic redshift is not that of a frozen
@@ -13621,8 +13556,7 @@ BEGIN
              'nircam_fields', (SELECT COALESCE(jsonb_agg(substr(c, 8) ORDER BY c), '[]'::jsonb)
                                FROM unnest(comp.imaging) c WHERE c LIKE 'nircam/%'),
              'imaging_components', to_jsonb(comp.imaging),
-             'photometry_components', to_jsonb(comp.photometry),
-             -- per component (nirspec | <instrument>/<field> | photometry/...): file
+             -- per component (nirspec | <instrument>/<field>): file
              -- count and byte volume, the numbers the /releases pages show
              -- (P6a) without aggregating the manifest at read time
              'by_component', (SELECT COALESCE(jsonb_object_agg(t.component,
@@ -13706,7 +13640,7 @@ BEGIN
     VALUES (COALESCE(auth.uid(), r.freeze_requested_by, r.created_by), 'freeze', v_n_spectra::int,
             jsonb_build_object('dr_tag', p_tag, 'components', r.components,
                                'counts', jsonb_build_object('spectra', v_n_spectra, 'objects', v_n_objects,
-                                 'line_fits', v_n_lines, 'photometry', v_n_phot, 'manifest', v_n_manifest),
+                                 'line_fits', v_n_lines, 'manifest', v_n_manifest),
                                'duration_ms', (extract(epoch FROM clock_timestamp() - v_t0) * 1000)::int));
   EXCEPTION WHEN query_canceled OR OTHERS THEN
     -- query_canceled is listed explicitly: OTHERS does not include it, and a
@@ -13723,7 +13657,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_freeze_job(text) IS 'Data-release freeze (P4a, full-row copies since P6b): rewrites the frozen tables of an UNPUBLISHED tag (dr_spectra, dr_targets, dr_objects, dr_line_fits, dr_lines, dr_catalog_matches, dr_photometry, dr_mosaics, dr_fields, dr_manifest; then dr_filter_options) in one statement (one snapshot) from the published live rows, then marks the row frozen with counts, snapshot xmin and duration; any error lands in state failed with the message. Runs as postgres from the one-shot pg_cron job dr_enqueue_freeze schedules, inline where pg_cron is absent, and from the seed. Idempotent per tag.';
+COMMENT ON FUNCTION public.dr_freeze_job(text) IS 'Data-release freeze (P4a, full-row copies since P6b): rewrites the frozen tables of an UNPUBLISHED tag (dr_spectra, dr_targets, dr_objects, dr_line_fits, dr_lines, dr_mosaics, dr_fields, dr_manifest; then dr_filter_options) in one statement (one snapshot) from the published live rows, then marks the row frozen with counts, snapshot xmin and duration; any error lands in state failed with the message. Runs as postgres from the one-shot pg_cron job dr_enqueue_freeze schedules, inline where pg_cron is absent, and from the seed. Idempotent per tag.';
 
 REVOKE ALL ON FUNCTION public.dr_freeze_job(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.dr_freeze_job(text) TO service_role;
@@ -13863,7 +13797,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) IS 'Start a data-release freeze (P4a; `campfire dr freeze`). Admin or service_role. Validates the tag and components (one scope per release: nirspec with its photometry, or one imaging field with every instrument that has published mosaics of it; imaging/<field> is expanded to those), refuses while a deploy lease is live or the tag is published, writes the dr_releases row in state freezing with its scope, field and the optional version label, and schedules a one-shot pg_cron job for dr_freeze_job (D-P4-1); runs it inline where pg_cron is absent or when p_inline. Returns the row summary.';
+COMMENT ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) IS 'Start a data-release freeze (P4a; `campfire dr freeze`). Admin or service_role. Validates the tag and components (one scope per release: nirspec, or one imaging field with every instrument that has published mosaics of it; imaging/<field> is expanded to those), refuses while a deploy lease is live or the tag is published, writes the dr_releases row in state freezing with its scope, field and the optional version label, and schedules a one-shot pg_cron job for dr_freeze_job (D-P4-1); runs it inline where pg_cron is absent or when p_inline. Returns the row summary.';
 
 REVOKE ALL ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dr_enqueue_freeze(text, jsonb, text, boolean, text) TO authenticated, service_role;
@@ -13905,8 +13839,8 @@ SET statement_timeout = '300s'
 AS $$
 DECLARE
   r dr_releases%ROWTYPE;
-  n_members bigint; n_lines bigint; n_phot bigint; n_spectra bigint; n_objects bigint; n_exports bigint;
-  n_targets bigint; n_slines bigint; n_bands bigint; n_nircam bigint; n_fields bigint;
+  n_members bigint; n_lines bigint; n_spectra bigint; n_objects bigint; n_exports bigint;
+  n_targets bigint; n_slines bigint; n_nircam bigint; n_fields bigint;
 BEGIN
   PERFORM dr_require_admin();
   SELECT * INTO r FROM dr_releases WHERE tag = p_tag FOR UPDATE;
@@ -13937,8 +13871,6 @@ BEGIN
   DELETE FROM dr_manifest         WHERE tag = p_tag; GET DIAGNOSTICS n_members = ROW_COUNT;
   DELETE FROM dr_lines   WHERE tag = p_tag; GET DIAGNOSTICS n_slines = ROW_COUNT;
   DELETE FROM dr_line_fits        WHERE tag = p_tag; GET DIAGNOSTICS n_lines = ROW_COUNT;
-  DELETE FROM dr_photometry WHERE tag = p_tag; GET DIAGNOSTICS n_bands = ROW_COUNT;
-  DELETE FROM dr_catalog_matches       WHERE tag = p_tag; GET DIAGNOSTICS n_phot = ROW_COUNT;
   DELETE FROM dr_spectra          WHERE tag = p_tag; GET DIAGNOSTICS n_spectra = ROW_COUNT;
   DELETE FROM dr_targets          WHERE tag = p_tag; GET DIAGNOSTICS n_targets = ROW_COUNT;
   DELETE FROM dr_objects          WHERE tag = p_tag; GET DIAGNOSTICS n_objects = ROW_COUNT;
@@ -13958,14 +13890,14 @@ BEGIN
   VALUES (auth.uid(), 'delete', n_spectra::int,
           jsonb_build_object('dr_tag', p_tag, 'purge', true, 'state_before', r.state,
                              'rows', jsonb_build_object('spectra', n_spectra, 'objects', n_objects,
-                               'line_fits', n_lines, 'photometry', n_phot, 'manifest', n_members,
-                               'targets', n_targets, 'spectrum_lines', n_slines, 'photometry_bands', n_bands,
+                               'line_fits', n_lines, 'manifest', n_members,
+                               'targets', n_targets, 'spectrum_lines', n_slines,
                                'mosaics', n_nircam, 'fields', n_fields,
                                'exports', n_exports)));
   RETURN jsonb_build_object('tag', p_tag, 'state_before', r.state,
                             'deleted', jsonb_build_object('spectra', n_spectra, 'objects', n_objects,
-                              'line_fits', n_lines, 'photometry', n_phot, 'manifest', n_members,
-                              'targets', n_targets, 'spectrum_lines', n_slines, 'photometry_bands', n_bands,
+                              'line_fits', n_lines, 'manifest', n_members,
+                              'targets', n_targets, 'spectrum_lines', n_slines,
                               'mosaics', n_nircam, 'fields', n_fields,
                               'exports', n_exports));
 END;
@@ -14394,11 +14326,11 @@ GRANT EXECUTE ON FUNCTION public.archive_register_retained(jsonb) TO authenticat
 -- data bucket, built from the frozen tables by `campfire dr export` (on the
 -- admin's machine, python/campfire/dr_export.py) and handed out per viewer by
 -- /api/v1/dr/<tag>/files. The partition (a file's scope) is the program slug
--- for the five program-scoped streams (objects, spectra, line_fits, photometry,
--- manifest) and the component name (nircam/<field>, photometry/<field>/<cat>)
+-- for the four program-scoped streams (objects, spectra, line_fits,
+-- manifest) and the component name (<instrument>/<field>)
 -- for the field-level manifest rows, so a presigned url never carries a row
--- the viewer could not read through RLS. Objects / photometry rows of a
--- mixed-program object appear in each of their programs' partitions, with the
+-- the viewer could not read through RLS. A release carries no photometry. The
+-- objects rows of a mixed-program object appear in each of their programs' partitions, with the
 -- aggregates of the objects row scoped to that partition's program (what the
 -- live scoped sync returns to a caller holding that one program); a reader
 -- holding several programs merges by key.
@@ -14605,10 +14537,6 @@ BEGIN
       SELECT 'line_fits', count(*) FROM dr_line_fits f JOIN dr_spectra s ON s.tag = f.tag AND s.spectrum_id = f.spectrum_id
       WHERE f.tag = p_tag AND s.program_slug = ANY (v_pub)
       UNION ALL
-      SELECT 'catalog_matches', count(*) FROM dr_catalog_matches ph
-      JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id
-      WHERE ph.tag = p_tag AND o.evidence_programs && v_pub
-      UNION ALL
       SELECT 'manifest', count(*) FROM dr_manifest m
       WHERE m.tag = p_tag AND m.component <> 'page' AND m.program_slug = ANY (v_pub)
     ) x WHERE x.n > 0
@@ -14674,8 +14602,6 @@ BEGIN
              'filters', COALESCE(agg.filters, '{}'::text[]),
              'n_targets', COALESCE(agg.n_targets, 0), 'n_spectra', COALESCE(agg.n_spectra, 0),
              'max_snr', agg.max_snr, 'max_exposure_time', agg.max_exposure_time,
-             'photo_z', o.photo_z, 'photo_z_err_lo', o.photo_z_err_lo, 'photo_z_err_hi', o.photo_z_err_hi,
-             'has_photometry', o.has_photometry,
              -- the automatic redshift's source spectrum, only when it is one of
              -- the file's programs
              'redshift_auto_spectrum_id', CASE WHEN EXISTS (
@@ -14768,25 +14694,6 @@ BEGIN
     ORDER BY f.spectrum_id
     LIMIT p_limit;
 
-  ELSIF p_stream = 'catalog_matches' THEN
-    RETURN QUERY
-    SELECT ph.match_id::text,
-           jsonb_build_object(
-             -- scoped to this partition, as in the objects stream: the file
-             -- must not reveal the object's other programs (Codex on #600)
-             'match_id', ph.match_id, 'object_id', ph.object_id,
-             'programs', (SELECT COALESCE(array_agg(hp ORDER BY hp), '{}'::text[]) FROM unnest(o.evidence_programs) hp WHERE hp = ANY (v_progs)),
-             'field', ph.field, 'catalog_name', ph.catalog_name, 'catalog_id', ph.catalog_id,
-             'ra', ph.ra, 'dec', ph.dec, 'match_distance_arcsec', ph.match_distance_arcsec,
-             'photometry', public.bands_jsonb_of(ph.match_id, p_tag), 'photo_z', ph.photo_z,
-             'photo_z_err_lo', ph.photo_z_err_lo, 'photo_z_err_hi', ph.photo_z_err_hi, 'has_pz', ph.has_pz)
-    FROM dr_catalog_matches ph
-    JOIN dr_objects o ON o.tag = ph.tag AND o.object_id = ph.object_id
-    WHERE ph.tag = p_tag AND o.evidence_programs && v_progs
-      AND (p_after IS NULL OR ph.match_id > p_after::integer)
-    ORDER BY ph.match_id
-    LIMIT p_limit;
-
   ELSIF p_stream = 'manifest' THEN
     RETURN QUERY
     SELECT m.storage_key,
@@ -14818,7 +14725,7 @@ BEGIN
     LIMIT p_limit;
 
   ELSE
-    RAISE EXCEPTION 'unknown export stream % (objects, spectra, line_fits, catalog_matches, manifest)', p_stream;
+    RAISE EXCEPTION 'unknown export stream % (objects, spectra, line_fits, manifest)', p_stream;
   END IF;
 END;
 $$;
@@ -14903,8 +14810,8 @@ BEGIN
   -- exactly like one of the release's field-level components would share the
   -- open component file with its private rows (program slugs carry no format
   -- constraint). Refuse such a release rather than guess (Codex on #600).
-  -- Complete as written: dr_line_fits and dr_catalog_matches take their program
-  -- slugs from these spectra and objects, so they cannot add a new one.
+  -- Complete as written: dr_line_fits takes its program slugs from these
+  -- spectra, so it cannot add a new one.
   IF EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.components) c
              WHERE c.value LIKE '%/%'
                AND (EXISTS (SELECT 1 FROM dr_spectra s WHERE s.tag = p_tag AND s.program_slug = c.value)
@@ -17644,9 +17551,9 @@ BEGIN
   -- shutters included, is read by anyone else
   c_member := format('((SELECT NOT public.is_link_account()) AND (SELECT public.dr_snapshot_readable(%L)))', p_tag);
   IF (SELECT array_agg(x->>'name' ORDER BY x->>'name') FROM jsonb_array_elements(i.tables) x)
-     IS DISTINCT FROM ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations',
-                            'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
-    RAISE EXCEPTION 'the snapshot of % does not hold the eleven catalog tables', p_tag;
+     IS DISTINCT FROM ARRAY['line_fits', 'lines', 'manifest', 'objects', 'observations',
+                            'programs', 'shutters', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'the snapshot of % does not hold the nine catalog tables', p_tag;
   END IF;
 
   FOR t IN SELECT value FROM jsonb_array_elements(i.tables) LOOP
@@ -17667,7 +17574,7 @@ BEGIN
       SELECT a.attname FROM pg_attribute a
       WHERE a.attrelid = format('%I.%I', i.schema_name, v_table)::regclass AND a.attnum > 0 AND NOT a.attisdropped
         AND a.attname IN ('object_id', 'target_id', 'spectrum_id', 'object_name', 'target_name', 'spectrum_name',
-                          'fit_object_name', 'match_id', 'program_slug', 'observation', 'storage_key')
+                          'fit_object_name', 'program_slug', 'observation', 'storage_key')
         AND a.attname IS DISTINCT FROM v_key[1]
       ORDER BY a.attnum
     LOOP
@@ -17784,8 +17691,6 @@ BEGIN
       ('manifest',  format('%s AND (program_slug IS NULL OR program_slug = ANY(%s::text[]))', c_member, c_slugs)),
       ('line_fits', format('%s AND EXISTS (SELECT 1 FROM %I.spectra s WHERE s.spectrum_id = line_fits.spectrum_id)', c_member, i.schema_name)),
       ('lines',     format('%s AND EXISTS (SELECT 1 FROM %I.spectra s WHERE s.spectrum_id = lines.spectrum_id)', c_member, i.schema_name)),
-      ('catalog_matches', format('%s AND object_id IS NOT NULL AND EXISTS (SELECT 1 FROM %I.objects o WHERE o.object_id = catalog_matches.object_id)', c_member, i.schema_name)),
-      ('photometry', format('%s AND EXISTS (SELECT 1 FROM %I.catalog_matches p WHERE p.match_id = photometry.match_id)', c_member, i.schema_name)),
       ('programs',  format('%s AND program_slug = ANY(%s::text[])', c_member, c_slugs)),
       ('observations', format('%s AND program_slug = ANY(%s::text[])', c_member, c_slugs)),
       -- the live rule: no program gate of its own (every signed-in account
@@ -17935,9 +17840,8 @@ BEGIN
     SELECT * FROM (VALUES
       (1, 'dr_objects', 'objects'), (2, 'dr_targets', 'targets'), (3, 'dr_spectra', 'spectra'),
       (4, 'dr_line_fits', 'line_fits'), (5, 'dr_lines', 'lines'),
-      (6, 'dr_catalog_matches', 'catalog_matches'), (7, 'dr_photometry', 'photometry'),
-      (8, 'dr_manifest', 'manifest'), (9, 'dr_programs', 'programs'), (10, 'dr_observations', 'observations'),
-      (11, 'dr_shutters', 'shutters')
+      (6, 'dr_manifest', 'manifest'), (7, 'dr_programs', 'programs'), (8, 'dr_observations', 'observations'),
+      (9, 'dr_shutters', 'shutters')
     ) AS v(ord, source, name) ORDER BY ord
   LOOP
     SELECT string_agg(format('%I', a.attname), ', ' ORDER BY a.attnum) INTO v_cols
@@ -18092,9 +17996,9 @@ BEGIN
     RAISE EXCEPTION 'p_tables must be the array dr_snapshot_describe returns';
   END IF;
   IF (SELECT array_agg(x->>'name' ORDER BY x->>'name') FROM jsonb_array_elements(p_tables) x)
-     IS DISTINCT FROM ARRAY['catalog_matches', 'line_fits', 'lines', 'manifest', 'objects', 'observations',
-                            'photometry', 'programs', 'shutters', 'spectra', 'targets'] THEN
-    RAISE EXCEPTION 'a snapshot holds exactly the eleven catalog tables';
+     IS DISTINCT FROM ARRAY['line_fits', 'lines', 'manifest', 'objects', 'observations',
+                            'programs', 'shutters', 'spectra', 'targets'] THEN
+    RAISE EXCEPTION 'a snapshot holds exactly the nine catalog tables';
   END IF;
   v_schema := dr_snapshot_prepare(p_tag);
   FOR t IN SELECT value FROM jsonb_array_elements(p_tables) LOOP
@@ -18256,19 +18160,12 @@ AS $$
         "spectra":         "{T:spectra} {c} WHERE {c}.object_id = {p}.object_id",
         "lines":           "{T:lines} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
         "line_fits":       "{T:line_fits} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_id = {c}.spectrum_id WHERE {c}_s.object_id = {p}.object_id",
-        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.object_id = {p}.object_id",
-        "photometry":      "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
-        "photometry_wide": "{T:photometry_wide} {c} WHERE {c}.object_id = {p}.object_id",
-        "photometry_pz":   "{T:photometry_pz} {c} WHERE {c}.object_id = {p}.object_id",
         "files":           "{T:files} {c} JOIN {T:spectra} {c}_s ON {c}_s.spectrum_name = {c}.spectrum_name WHERE {c}_s.object_id = {p}.object_id"
       },
       "spectra": {
         "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
         "lines":           "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
         "line_fits":       "{T:line_fits} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
-        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.object_id = {p}.object_id",
-        "photometry":      "{T:photometry} {c} WHERE {c}.object_id = {p}.object_id",
-        "photometry_wide": "{T:photometry_wide} {c} WHERE {c}.object_id = {p}.object_id",
         "files":           "{T:files} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
       },
       "lines": {
@@ -18280,38 +18177,18 @@ AS $$
         "spectra":         "{T:spectra} {c} WHERE {c}.spectrum_id = {p}.spectrum_id",
         "lines":           "{T:lines} {c} WHERE {c}.spectrum_id = {p}.spectrum_id"
       },
-      "catalog_matches": {
-        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
-        "photometry":      "{T:photometry} {c} WHERE {c}.match_id = {p}.match_id",
-        "photometry_wide": "{T:photometry_wide} {c} WHERE {c}.match_id = {p}.match_id",
-        "photometry_pz":   "{T:photometry_pz} {c} WHERE {c}.match_id = {p}.match_id"
-      },
-      "photometry": {
-        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
-        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.match_id = {p}.match_id",
-        "photometry_bands": "{T:photometry_bands} {c} JOIN {T:catalog_matches} {c}_m ON {c}_m.catalog_name = {c}.catalog_name WHERE {c}_m.match_id = {p}.match_id AND {c}.band = {p}.band"
-      },
-      "photometry_wide": {
-        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
-        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.match_id = {p}.match_id"
-      },
-      "photometry_bands": {
-        "photometry":      "{T:photometry} {c} JOIN {T:catalog_matches} {c}_m ON {c}_m.match_id = {c}.match_id WHERE {c}_m.catalog_name = {p}.catalog_name AND {c}.band = {p}.band"
-      },
-      "photometry_pz": {
-        "objects":         "{T:objects} {c} WHERE {c}.object_id = {p}.object_id",
-        "catalog_matches": "{T:catalog_matches} {c} WHERE {c}.match_id = {p}.match_id"
-      },
       "files": {
         "spectra":         "{T:spectra} {c} WHERE {c}.spectrum_name = {p}.spectrum_name"
       }
     }$j$::jsonb
     -- (a snapshot's objects are joined through its objects_scoped view: the
-    -- reader's values, the table's aggregate columns not being theirs)
+    -- reader's values, the table's aggregate columns not being theirs; the
+    -- live photometry tables and the lists are never in a snapshot)
     WHEN 'workspace/1' THEN (
-      SELECT jsonb_object_agg(e.key, replace((e.value - 'object_list_members')::text, '{T:objects}', '{T:objects_scoped}')::jsonb)
+      SELECT jsonb_object_agg(e.key, replace((e.value - 'object_list_members' - 'catalog_matches' - 'photometry')::text,
+                                             '{T:objects}', '{T:objects_scoped}')::jsonb)
       FROM jsonb_each(public.catalog_query_correlations()) e
-      WHERE e.key <> 'object_list_members')
+      WHERE e.key NOT IN ('object_list_members', 'catalog_matches', 'photometry'))
     ELSE '{}'::jsonb END;
 $$;
 
@@ -18341,8 +18218,8 @@ GRANT EXECUTE ON FUNCTION public.dr_query_schema_listed(text) TO authenticated, 
 -- value of a text column:
 --   'redshift'                         r.redshift
 --   'max:lines.snr:line=Halpha'        the best Halpha S/N of the row's lines
---   'min:photometry.mag:band=f444w'    its brightest f444w magnitude
---   'max:photometry.f444w_flux/f444w_flux_err'   the largest ratio of two columns
+--   'min:lines.flux:line=Halpha'       its faintest Halpha flux
+--   'max:lines.flux/flux_err'          the largest ratio of two columns
 -- The related table joins as an exists node does (release_query_correlations).
 -- Returns {expr, column}: column is the table's own column, or NULL for a
 -- related value (which a keyset cursor cannot continue: offset paging only).
@@ -18847,8 +18724,7 @@ GRANT EXECUTE ON FUNCTION public.snapshot_neighbors(text, text, jsonb, text, tex
 
 -- release_summary(tag): what the portal's filter menus and its program and
 -- observation pages show of a published release, counted from the release's
--- own tables: {"programs", "observations", "fields", "gratings", "bands",
--- "totals"}. A release that carries a programs / observations table names
+-- own tables: {"programs", "observations", "fields", "gratings", "totals"}. A release that carries a programs / observations table names
 -- its programs from it; an older one shows the slugs. One with a pointings
 -- table lists each observation's pointings. Public, like
 -- release_query. NULL when the tag is not a published release with a schema.
@@ -18901,12 +18777,9 @@ BEGIN
           'observation', o.observation, 'program_slug', o.program_slug, 'field', o.field, 'gratings', o.gratings,
           'target_count', o.target_count, 'spectrum_count', o.spectrum_count, 'total_size_bytes', o.total_size_bytes,
           'crds_context', o.crds_context, 'cfpipe_version', o.cfpipe_version, 'jwst_version', o.jwst_version,
-          'reduced_at', o.reduced_at) || %4$s || %7$s ORDER BY o.observation), '[]'::jsonb) FROM obs o %5$s),
+          'reduced_at', o.reduced_at) || %4$s || %6$s ORDER BY o.observation), '[]'::jsonb) FROM obs o %5$s),
       'fields', (SELECT COALESCE(jsonb_agg(DISTINCT s.field), '[]'::jsonb) FROM s),
       'gratings', (SELECT COALESCE(jsonb_agg(DISTINCT s.grating), '[]'::jsonb) FROM s),
-      'bands', (SELECT COALESCE(jsonb_agg(left(a.attname, -5) ORDER BY a.attname), '[]'::jsonb)
-                FROM pg_attribute a
-                WHERE a.attrelid = to_regclass(%6$L) AND a.attnum > 0 AND NOT a.attisdropped AND a.attname LIKE '%%\_flux'),
       'totals', jsonb_build_object(
           'n_programs', (SELECT count(*) FROM prog), 'n_observations', (SELECT count(*) FROM obs),
           'n_objects', (SELECT count(*) FROM %1$I.objects),
@@ -18919,8 +18792,6 @@ BEGIN
     CASE WHEN v_has_programs THEN format('LEFT JOIN %I.programs pt ON pt.program_slug = p.program_slug', v_schema) ELSE '' END,
     CASE WHEN v_has_observations THEN '(to_jsonb(ot) - ''observation'' - ''program_slug'' - ''field'' - ''gratings'')' ELSE '''{}''::jsonb' END,
     CASE WHEN v_has_observations THEN format('LEFT JOIN %I.observations ot ON ot.observation = o.observation', v_schema) ELSE '' END,
-    -- the bands: the per-band flux columns of the wide photometry table
-    format('%I.photometry_wide', v_schema),
     -- the pointings of each observation, in the release's own columns (a
     -- release from before the table has none)
     CASE WHEN v_has_pointings
@@ -18931,7 +18802,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.release_summary(text) IS 'Programs, observations, fields, gratings, photometry bands and totals of a published data release, counted from the release''s own tables. Public. NULL when the tag is not a published release with a schema.';
+COMMENT ON FUNCTION public.release_summary(text) IS 'Programs, observations, fields, gratings and totals of a published data release, counted from the release''s own tables. Public. NULL when the tag is not a published release with a schema.';
 
 REVOKE ALL ON FUNCTION public.release_summary(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.release_summary(text) TO anon, authenticated, service_role;
@@ -18995,7 +18866,6 @@ BEGIN
         FROM obs o LEFT JOIN %1$I.observations ot ON ot.observation = o.observation),
       'fields', (SELECT COALESCE(jsonb_agg(DISTINCT s.field), '[]'::jsonb) FROM s),
       'gratings', (SELECT COALESCE(jsonb_agg(DISTINCT s.grating), '[]'::jsonb) FROM s),
-      'bands', (SELECT COALESCE(jsonb_agg(DISTINCT ph.band), '[]'::jsonb) FROM %1$I.photometry ph),
       'totals', jsonb_build_object(
           'n_programs', (SELECT count(*) FROM prog), 'n_observations', (SELECT count(*) FROM obs),
           'n_objects', (SELECT count(*) FROM %1$I.objects),

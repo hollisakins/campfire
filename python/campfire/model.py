@@ -13,16 +13,18 @@ read the model through this module, so the rules for turning a wire row into
 rows of the model's tables are written once:
 
 * the wire formats (sync rows, export rows) stay nested: a ``line_fits`` row
-  carries its lines as ``{line: record}``, a ``catalog_matches`` row its
+  carries its lines as ``{line: record}``, a ``catalog_matches`` sync row its
   bands as ``photometry.bands = {band: record}``;
 * :func:`shape` turns wire rows into rows of one table (``explode`` makes one
   row per nested entry, ``group`` one row per distinct key), still under the
   wire's keys;
-* :func:`project` keeps the table's model columns, each read at its source
-  key (``release.from`` when the wire calls it something else), and for a
-  wide table adds ``<key>_<field>`` columns. Wire keys that are not model
-  columns (``flux_unit``, ``wav`` on a long photometry row, ...) are dropped;
-  :func:`unknown_keys` lists the ones the model does not mention at all;
+* :func:`project` keeps the table's model columns (of one surface when
+  asked: a release table leaves out the columns only the catalog has, such
+  as an object's photometry), each read at its source key (``release.from``
+  when the wire calls it something else), and for a wide table adds
+  ``<key>_<field>`` columns. Wire keys that are not model columns
+  (``flux_unit``, ``wav`` on a long photometry row, ...) are dropped;
+  :func:`unknown_keys` lists the ones a release's model does not mention at all;
 * :func:`model_rows` is the two together.
 
 Standard library only.
@@ -131,7 +133,7 @@ def release_tables(model: Optional[str] = None) -> list[str]:
 
 def release_only_tables(model: Optional[str] = None) -> list[str]:
     """Tables that exist in a release but not on the catalog surface
-    (``photometry_wide``, ``photometry_pz``, ``files``, ``mosaic_inputs``)."""
+    (``files``, ``mosaic_inputs``)."""
     return _on(tables(model), RELEASE, only=True)
 
 
@@ -195,14 +197,13 @@ def stream_of(name: str) -> Optional[str]:
 
 
 def builder_of(name: str) -> Optional[str]:
-    """The builder that makes table *name*'s release rows (``'dr_pz.pz_rows'``), or None."""
+    """The builder that makes table *name*'s release rows (``'dr_draft.shutter_rows'``), or None."""
     return release_spec(name).get('builder')
 
 
 def stream_tables(stream: str, model: Optional[str] = None) -> list[str]:
     """The tables made from *stream*'s rows, in model order: ``line_fits`` gives
-    ``['line_fits', 'lines']``, ``catalog_matches`` gives
-    ``['catalog_matches', 'photometry', 'photometry_wide']``."""
+    ``['line_fits', 'lines']``."""
     return [n for n in tables(model) if stream_of(n) == stream]
 
 
@@ -364,9 +365,11 @@ def group(spec: dict, rows: list[dict]) -> list[dict]:
 
 def shape(name: str, rows: list[dict]) -> list[dict]:
     """Wire rows of table *name*'s stream as rows of the table, still under the
-    wire's keys: exploded or grouped when its ``release`` block says so, else
-    the rows themselves."""
-    spec = release_spec(name)
+    wire's keys: exploded or grouped when its ``release`` block (or, for a
+    table of the catalog alone, its ``wire`` block: the mirror's photometry)
+    says so, else the rows themselves."""
+    t = table(name)
+    spec = t.get('release') or t.get('wire') or {}
     if spec.get('explode'):
         return explode(spec['explode'], rows)
     if spec.get('group'):
@@ -390,11 +393,12 @@ def wide_keys(name: str, rows: list[dict]) -> list[str]:
     return sorted(order, key=lambda k: (order[k] is None, order[k] or 0, k))
 
 
-def project(name: str, rows: list[dict]) -> list[dict]:
-    """Shaped rows as rows of table *name*: every model column, in order, read at
-    its source key (None where missing), then for a wide table one
-    ``<key>_<field>`` per key of :func:`wide_keys` and field. Nothing else."""
-    cols = [(c.name, c.source) for c in columns(name)]
+def project(name: str, rows: list[dict], surface: Optional[str] = None) -> list[dict]:
+    """Shaped rows as rows of table *name*: every model column (on *surface*
+    when given), in order, read at its source key (None where missing), then
+    for a wide table one ``<key>_<field>`` per key of :func:`wide_keys` and
+    field. Nothing else."""
+    cols = [(c.name, c.source) for c in columns(name, surface)]
     wide = release_spec(name).get('wide')
     keys = wide_keys(name, rows) if wide else []
     fields = [f['name'] for f in wide['fields']] if wide else []
@@ -414,16 +418,18 @@ def project(name: str, rows: list[dict]) -> list[dict]:
 def model_rows(name: str, rows: list[dict]) -> list[dict]:
     """Wire rows as rows of table *name*: :func:`shape` then :func:`project`.
     ``model_rows('lines', line_fits_rows)`` gives one row per fit and line;
-    ``model_rows('photometry', catalog_matches_rows)`` one row per match and band."""
+    ``model_rows('photometry', catalog_matches_sync_rows)`` one row per match and band."""
     return project(name, shape(name, rows))
 
 
 def unknown_keys(name: str, rows: list[dict]) -> list[str]:
-    """Keys of the shaped *rows* of table *name* that the model neither reads
-    (a column's source, a wide table's nested map) nor drops (``release.drop``),
-    sorted. A key here is new on the wire and silently lost by :func:`project`."""
+    """Keys of the shaped export *rows* of release table *name* that the model
+    neither reads on the release surface (a column's source, a wide table's
+    nested map) nor drops (``release.drop``), sorted. A key here is new on the
+    wire, or a catalog-only column an export carries, and would be silently
+    lost by :func:`project`."""
     spec = release_spec(name)
-    known = {c.source for c in columns(name)} | set(spec.get('drop') or [])
+    known = {c.source for c in columns(name, RELEASE)} | set(spec.get('drop') or [])
     if spec.get('wide'):
         known.add(spec['wide']['path'][0])
     return sorted({k for r in rows for k in r} - known)

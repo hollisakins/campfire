@@ -424,7 +424,10 @@ dr.query_lines()                             # stale fits dropped by default on 
 dr.open_spectrum("rubies_uds3_prism_12345")  # from dr/DR2026.1/products/, never the API
 ```
 
-A release holds its public tables, with the columns of its own data model;
+A release holds its public tables, with the columns of its own data model. It
+carries no photometry: the photometric catalogs and photometric redshifts stay
+in the live catalog, so on a release `get_object()` gives an object no
+photometry and a `has_photometry` filter raises `DRModeError`.
 `files.sha256` is the hash of the file the release hands out (the stamped copy
 when there is one), and `spectra.file_hash` the hash of the file as reduced.
 `campfire.dr_store.load_release(session, tag)` is the

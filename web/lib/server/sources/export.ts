@@ -31,7 +31,6 @@ const OBJECT_COLUMNS: [string, (r: SpectrumTarget) => Cell][] = [
   ['gratings', (r) => (r.gratings ?? []).join(' ')],
   ['max_snr', (r) => r.max_snr],
   ['max_exposure_time', (r) => r.max_exposure_time],
-  ['photo_z', (r) => r.photo_z],
 ];
 
 const SPECTRUM_COLUMNS: [string, (r: SpectrumTarget) => Cell][] = [

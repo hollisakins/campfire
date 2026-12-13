@@ -459,7 +459,8 @@ def test_release_takes_exactly_one_scope_and_real_notes(monkeypatch):
     steps = _Release(monkeypatch)
     assert _release('--tag', 'v1.0', '--notes', 'x').exit_code == 2
     assert _release('--nirspec', '--field', 'cosmos', '--tag', 'v1.0', '--notes', 'x').exit_code == 2
-    assert _release('--field', 'cosmos', '--photometry', 'cosmos/C', '--tag', 'v1', '--notes', 'x').exit_code == 2
+    # a release carries no photometry: the option does not exist
+    assert _release('--nirspec', '--photometry', 'cosmos/C', '--tag', 'v1', '--notes', 'x').exit_code == 2
     assert _release('--nirspec', '--tag', 'v1.0', '--notes', '  ').exit_code == 2
     assert _release('--nirspec', '--tag', 'bad tag', '--notes', 'x').exit_code == 2
     assert steps.order == []

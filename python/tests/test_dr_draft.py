@@ -12,7 +12,7 @@ FIELD = {'tag': 'cosmos-v1.3', 'scope': 'imaging', 'field': 'cosmos', 'version_l
          'counts': {'by_component': {'nircam/cosmos': {'area_arcmin2': 148.4, 'cfpipe_version': '1.0.3',
                                                       'jwst_version': '2.0.1', 'crds_context': 'jwst_1464.pmap'}}}}
 NIRSPEC = {'tag': 'nirspec-v1.0', 'scope': 'nirspec', 'field': None, 'version_label': 'v1.0', 'state': 'ready',
-           'components': ['nirspec', 'photometry/cosmos/COSMOS v1.2'],
+           'components': ['nirspec'],
            'counts': {'spectra': 5, 'objects': 4, 'public': {'spectra': 3, 'objects': 2, 'programs': 2}}}
 
 
@@ -134,10 +134,12 @@ def test_many_software_versions_are_a_range():
 
 def test_the_default_page_is_a_template_and_its_unused_values_are_there_to_use():
     values = dr_draft.page_values(_client(), NIRSPEC)
-    assert values['program_ids'] == '1210, 1324, 3073' and values['photometry'] == 'COSMOS v1.2 (cosmos)'
-    text = dr_draft.draft_page(_client(), NIRSPEC, template='<!-- mine -->\n## Data\n\nMatched to {{photometry}}.\n\n'
+    assert values['program_ids'] == '1210, 1324, 3073'
+    # a release carries no photometry: no value names a photometric catalog
+    assert 'photometry' not in values and 'photometry' not in dr_draft.PAGE_FIELDS['nirspec']
+    text = dr_draft.draft_page(_client(), NIRSPEC, template='<!-- mine -->\n## Data\n\nJWST programs {{program_ids}}.\n\n'
                                                             'Method: {{method_docs}}.\n')
-    assert '## Data\n\nMatched to COSMOS v1.2 (cosmos).' in text and 'Method' not in text and 'mine' not in text
+    assert '## Data\n\nJWST programs 1210, 1324, 3073.' in text and 'Method' not in text and 'mine' not in text
     # each scope's template names only placeholders the draft fills
     for scope, release in (('nirspec', NIRSPEC), ('imaging', FIELD)):
         assert dr_draft.PAGE_TEMPLATES[scope] and dr_draft.draft_page(_client(), release)

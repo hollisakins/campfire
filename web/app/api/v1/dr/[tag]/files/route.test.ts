@@ -50,12 +50,12 @@ const entry = (stream: string, partition: string, state = 'ready') => ({
 
 beforeEach(() => {
   release = {
-    tag: 'DR-t', state: 'published', components: ['nirspec', 'nircam/f', 'photometry/f/CAT v1'], dr_format_version: 1,
+    tag: 'DR-t', state: 'published', components: ['nirspec', 'nircam/f'], dr_format_version: 1,
     counts: { spectra: 2 }, frozen_at: 't', published_at: 't', withdrawn_at: null, doi: null, notes: null, known_issues: null,
   };
   ledger = [
     entry('objects', 'public'), entry('spectra', 'public'),
-    entry('manifest', 'public'), entry('manifest', 'nircam/f'), entry('manifest', 'photometry/f/CAT v1'),
+    entry('manifest', 'public'), entry('manifest', 'nircam/f'),
     // a ledger from before releases were public: a program's own files
     entry('objects', 'priv'), entry('spectra', 'priv'),
     entry('line_fits', 'public', 'pending'),
@@ -80,7 +80,7 @@ describe('principals', () => {
     const res = await bare();
     expect(res.status).toBe(200);
     expect((await res.json()).files.map((p: { stream: string; scope: string }) => `${p.stream}/${p.scope}`)).toEqual(
-      ['objects/public', 'spectra/public', 'manifest/public', 'manifest/nircam/f', 'manifest/photometry/f/CAT v1'],
+      ['objects/public', 'spectra/public', 'manifest/public', 'manifest/nircam/f'],
     );
     release = { ...release!, state: 'frozen', published_at: null };
     expect((await bare()).status).toBe(404);
@@ -91,7 +91,7 @@ describe('principals', () => {
   });
 
   it('every caller gets the public and field-level files, and no program file', async () => {
-    const want = ['objects/public', 'spectra/public', 'manifest/public', 'manifest/nircam/f', 'manifest/photometry/f/CAT v1'];
+    const want = ['objects/public', 'spectra/public', 'manifest/public', 'manifest/nircam/f'];
     for (const slugs of [[], ['pub'], ['pub', 'priv']]) {
       principal = { userId: 'u', access: { isAdmin: false, accessibleSlugs: slugs } };
       const res = await get();
@@ -102,9 +102,9 @@ describe('principals', () => {
       expect(body.complete).toBe(false); // one ledger row still pending
       expect(body.files.map((p: { stream: string; scope: string }) => `${p.stream}/${p.scope}`)).toEqual(want);
       expect(body.files.some((p: Record<string, unknown>) => 'covered_by_public' in p)).toBe(false);
-      const pz = body.files.find((p: { scope: string }) => p.scope === 'photometry/f/CAT v1');
-      expect(pz.url).toBe('https://signed/dr/DR-t/exports/manifest/photometry_f_CAT_v1.jsonl.gz');
-      expect(pz.sha256).toBe('sha256:x');
+      const field = body.files.find((p: { scope: string }) => p.scope === 'nircam/f');
+      expect(field.url).toBe('https://signed/dr/DR-t/exports/manifest/nircam_f.jsonl.gz');
+      expect(field.sha256).toBe('sha256:x');
     }
   });
 
@@ -118,6 +118,16 @@ describe('principals', () => {
     expect(names).not.toContain('objects/nircam/f');
     expect(names).not.toContain('manifest/nircam/g');
     expect(names).toContain('manifest/nircam/f');
+  });
+
+  it('a release carries no photometry: a photometry component\'s file list is not offered', async () => {
+    release = { ...release!, components: ['nirspec', 'nircam/f', 'photometry/f/CAT v1'] };
+    ledger.push(entry('manifest', 'photometry/f/CAT v1'));
+    principal = { userId: 'u', access: { isAdmin: false, accessibleSlugs: ['pub'] } };
+    const names = (await (await get()).json()).files.map(
+      (p: { stream: string; scope: string }) => `${p.stream}/${p.scope}`,
+    );
+    expect(names).not.toContain('manifest/photometry/f/CAT v1');
   });
 
   it('an unpublished release is 404 to readers and visible to admins', async () => {

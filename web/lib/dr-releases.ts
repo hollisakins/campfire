@@ -256,13 +256,13 @@ export function releaseNextStep(state: string, tag: string): string | null {
 
 export interface ReleaseComponent {
   /** 'imaging' is one instrument of one field (`instrument` says which). */
-  kind: 'nirspec' | 'imaging' | 'photometry' | 'other';
+  kind: 'nirspec' | 'imaging' | 'other';
   label: string;
   raw: string;
   instrument?: ImagingInstrument;
 }
 
-/** `dr_releases.components` (["nirspec", "<instrument>/<field>", "photometry/<field>/<catalog>"]) for display. */
+/** `dr_releases.components` (["nirspec", "<instrument>/<field>"]) for display. */
 export function parseReleaseComponents(components: unknown): ReleaseComponent[] {
   const list = Array.isArray(components) ? components.filter((c): c is string => typeof c === 'string') : [];
   return list.map((raw) => {
@@ -270,10 +270,6 @@ export function parseReleaseComponents(components: unknown): ReleaseComponent[] 
     const imaging = parseImagingComponent(raw);
     if (imaging) {
       return { kind: 'imaging', label: `${imagingInstrumentLabel(imaging.instrument)} · ${imaging.field}`, raw, instrument: imaging.instrument };
-    }
-    if (raw.startsWith('photometry/')) {
-      const [, field, ...catalog] = raw.split('/');
-      return { kind: 'photometry', label: `Photometry · ${field} · ${catalog.join('/')}`, raw };
     }
     return { kind: 'other', label: raw, raw };
   });
@@ -327,7 +323,6 @@ export interface ReleaseSummary {
   nirspec: { spectra: number | null; objects: number | null; programs: number | null; fields: number | null; bytes: number | null } | null;
   /** One entry per imaging instrument the release holds, in display order. */
   imaging: ReleaseImagingSummary[];
-  photometry: { catalogs: { field: string; catalog: string }[]; rows: number | null } | null;
 }
 
 /**
@@ -373,14 +368,7 @@ export function releaseSummary(components: unknown, counts: Record<string, unkno
       area_arcmin2: sumComplete(fields.map((f) => f.area_arcmin2)),
     });
   }
-  const catalogs = parsed
-    .filter((c) => c.kind === 'photometry')
-    .map((c) => {
-      const [, field, ...catalog] = c.raw.split('/');
-      return { field, catalog: catalog.join('/') };
-    });
-  const photometry = catalogs.length > 0 ? { catalogs, rows: releaseCount(counts, 'photometry') } : null;
-  return { nirspec, imaging, photometry };
+  return { nirspec, imaging };
 }
 
 /** One instrument's part of the comparison with the field's previous release. */

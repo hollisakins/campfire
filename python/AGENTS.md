@@ -170,18 +170,19 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   (`dr_bundle.CLIENT_VERSION`: the first that reads it), never the version of
   the client building the bundle, so a bundle's bytes do not change with a
   client release.
-- Six tables of a spectroscopy release have no export stream (their
+- A release carries no photometry (the photometric catalogs are not
+  CAMPFIRE's own product): no cross-match, band or P(z) table or file, and
+  no photometry column on its objects, in the bundle, the export, `rel_<tag>`,
+  `snap_<tag>` or a pull; they stay in the live catalog and its mirror. A
+  catalog column a release must not carry is narrowed to `surfaces:
+  ["catalog"]` in the model; the release builders read the release surface.
+- Four tables of a spectroscopy release have no export stream (their
   `release.builder` in the model). `programs`, `observations`, `pointings`
   and `shutters` are built from the records frozen with the release
   (`dr_programs`, `dr_observations`, `dr_shutters`;
   `dr_draft.program_tables`, `dr_draft.shutter_rows`), never from the live
   tables: a release frozen before those existed is re-frozen; so is the
   `fields` table of a field release (`dr_fields`, `dr_bundle.field_rows`).
-  `photometry_bands` and `photometry_pz` are built when the bundle is built,
-  from the `catalog_matches` rows and the P(z) files of the release's public
-  matches (`dr_pz.py`). P(z) files themselves are not release members: the table
-  carries the curve, resampled, and the template at a fixed resolution, each
-  as values on an even grid given by two numbers.
 - `tests/data/golden/<model>/` is a tiny release of each data model as files,
   built by the real builder (`tests/golden.py`). A test fails when the builder
   no longer makes those bytes: after a deliberate change to what a release's

@@ -445,9 +445,6 @@ def summary(release: dict, facts: Optional[dict] = None) -> str:
             text += f" of {_n(objects)} objects"
         if programs is not None:
             text += f" from {_plural(int(programs), 'program')}"
-        catalogs = [c for c in release.get('components') or [] if str(c).startswith('photometry/')]
-        if catalogs:
-            text += f", cross-matched to {_plural(len(catalogs), 'photometric catalog')}"
         return text
     if release.get('scope') == 'imaging':
         by_component = counts.get('by_component') or {}

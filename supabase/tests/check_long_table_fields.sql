@@ -13,8 +13,9 @@
 --      the {flux_unit, bands} map (wavelength keys only where a pivot exists),
 --      each band with its generated snr and mag;
 --   4. an object_id supplied on a lines / photometry row is recomputed away;
---   5. the frozen twins carry the same columns (check_dr_parity.sql owns the
---      full parity rule; this is the cheap early signal).
+--   5. the frozen twin of lines carries the same columns (check_dr_parity.sql
+--      owns the full parity rule; this is the cheap early signal); photometry
+--      has no frozen twin (a release carries no photometry).
 -- Run: psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/check_long_table_fields.sql
 \set ON_ERROR_STOP on
 BEGIN;
@@ -181,13 +182,11 @@ BEGIN
    WHERE a.attrelid = 'public.lines'::regclass AND a.attnum > 0 AND NOT a.attisdropped
      AND NOT EXISTS (SELECT 1 FROM pg_attribute d WHERE d.attrelid = 'public.dr_lines'::regclass AND d.attname = a.attname AND d.attnum > 0 AND NOT d.attisdropped);
   IF missing IS NOT NULL THEN RAISE EXCEPTION 'dr_lines lacks: %', missing; END IF;
-  SELECT string_agg(a.attname, ', ') INTO missing
-    FROM pg_attribute a
-   WHERE a.attrelid = 'public.photometry'::regclass AND a.attnum > 0 AND NOT a.attisdropped
-     AND NOT EXISTS (SELECT 1 FROM pg_attribute d WHERE d.attrelid = 'public.dr_photometry'::regclass AND d.attname = a.attname AND d.attnum > 0 AND NOT d.attisdropped);
-  IF missing IS NOT NULL THEN RAISE EXCEPTION 'dr_photometry lacks: %', missing; END IF;
+  IF to_regclass('public.dr_photometry') IS NOT NULL OR to_regclass('public.dr_catalog_matches') IS NOT NULL THEN
+    RAISE EXCEPTION 'photometry has a frozen twin';
+  END IF;
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid IN ('public.line_fits'::regclass, 'public.dr_line_fits'::regclass) AND attname = 'lines' AND NOT attisdropped)
-     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid IN ('public.catalog_matches'::regclass, 'public.dr_catalog_matches'::regclass) AND attname = 'photometry' AND NOT attisdropped) THEN
+     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.catalog_matches'::regclass AND attname = 'photometry' AND NOT attisdropped) THEN
     RAISE EXCEPTION 'a jsonb blob column is back';
   END IF;
 END $$;

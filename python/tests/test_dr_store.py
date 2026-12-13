@@ -41,7 +41,7 @@ def test_loads_the_bundle_into_a_store_of_the_release_s_tables(tmp_path):
     server, rep = pull(tmp_path)
     assert rep.rebuilt and rep.fetched == ['bundle'] and rep.kept == []
     assert rep.counts['objects'] == 3 and rep.counts['spectra'] == 4 and rep.counts['lines'] == 40
-    assert rep.counts['catalog_matches'] == 3 and rep.counts['photometry'] == 57 and rep.counts['files'] == 18
+    assert rep.counts['files'] == 18 and not {'catalog_matches', 'photometry'} & set(rep.counts)
     root = tmp_path / 'dr' / TAG
     assert bundle_path(root, TAG).read_bytes() == server.bundle and (root / 'products').is_dir()
     rj = read_release_json(root)
@@ -55,6 +55,10 @@ def test_loads_the_bundle_into_a_store_of_the_release_s_tables(tmp_path):
         # the release's own columns, beside the mirror's
         cols = {c for c, _ in store._cols['objects']}
         assert {'redshift_auto_spectrum_id', 'reviewed_spectrum_ids', 'member_target_names'} <= cols
+        # a release carries no photometry: no cross-match or band table, no photometry column
+        assert not {'photo_z', 'photo_z_err_lo', 'photo_z_err_hi', 'has_photometry'} & cols
+        assert not {'catalog_matches', 'photometry'} & set(store._cols) and not store._conn.execute(
+            "SELECT name FROM sqlite_master WHERE name IN ('catalog_matches', 'photometry')").fetchall()
         o = store.get_object('J123646.96+621656.9')
         assert o['object_id'] == 74 and o['n_spectra'] == 2 and o['gratings'] == ['G235H', 'G395H']
         assert o['member_target_names'] == ['go1871_1032'] and o['is_active'] is True
@@ -68,11 +72,10 @@ def test_loads_the_bundle_into_a_store_of_the_release_s_tables(tmp_path):
         # the frozen (unstamped) bytes' hash, from the spectra table
         assert m['content_hash'] == 'sha256:b71bf237ef4b24da38bf916378d98ec1acd9225839b12010d767622d8f942559'
         assert m['archive_key'].startswith('public/') and m['url'] == f"https://download.campfire-jwst.org/{m['archive_key']}"
-        # long photometry with the band's wavelength; a match keyed by its object
-        p = store.get_photometry_for_object('J001359.80-302055.3')
-        assert p['match_id'] == 48680 and p['object_name'] == 'J001359.80-302055.3'
-        assert [b['band'] for b in p['bands']][:2] == ['f435w', 'f606w'] and p['bands'][1]['wav'] == 0.596043
-        assert p['bands'][1]['mag'] == pytest.approx(27.9615726549)
+        assert store.get_photometry_for_object('J001359.80-302055.3') is None
+        # a sort by a column the release does not have falls back to the name
+        assert [o['object_name'] for o in store.query_objects(sort='photo_z')] == \
+            [o['object_name'] for o in store.query_objects()]
         # line fits carry their spectrum's field; stale fits are marked
         fits = {f['spectrum_name']: f for f in store.query_line_fits()}
         assert fits[SPEC]['field'] == 'egs' and fits[SPEC]['stale_spectrum'] is True

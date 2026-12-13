@@ -42,7 +42,9 @@ def snapshot(with_public: bool = True) -> dict:
         'objects': [{'object_id': 48, 'object_name': SHARED, 'field': 'egs', 'ra': 214.732525, 'dec': 52.75809,
                      'programs': ['ceers', 'ember'], 'evidence_programs': ['ceers', 'ember'], 'gratings': ['G395M', 'PRISM'],
                      'observations': ['ceers2', 'ember_p1'], 'n_targets': 2, 'n_spectra': 2, 'redshift': 11.745,
-                     'redshift_quality': 4, 'is_active': True, 'search_text': 'x'},
+                     'redshift_quality': 4, 'is_active': True, 'search_text': 'x',
+                     # a live column a snapshot does not carry: never written to a store of the release
+                     'photo_z': 11.2, 'has_photometry': True},
                     {'object_id': 900, 'object_name': NEW, 'field': 'egs', 'ra': 214.75, 'dec': 52.766,
                      'programs': ['ember'], 'evidence_programs': ['ember'], 'gratings': ['PRISM'], 'n_targets': 1,
                      'n_spectra': 1, 'redshift': 3.1, 'redshift_quality': 3, 'is_active': True}],
@@ -56,12 +58,6 @@ def snapshot(with_public: bool = True) -> dict:
         'line_fits': [{'spectrum_id': 990001, 'fit_object_name': SHARED, 'z_quality': 4, 'z_used': 11.7,
                        'stale_redshift': False, 'stale_spectrum': False, 'grating': 'STALE COPY'}],
         'lines': [{'spectrum_id': 990001, 'line': 'Halpha', 'object_id': 48, 'flux': 1e-18, 'flux_err': 1e-19, 'snr': 10}],
-        'catalog_matches': [{'match_id': 131857, 'object_id': 48, 'field': 'egs', 'catalog_name': 'UNICORN EGS v0.98',
-                             'catalog_id': '137787'},
-                            {'match_id': 99001, 'object_id': 900, 'field': 'egs', 'catalog_name': 'MEMBER CAT',
-                             'catalog_id': '1'}],
-        'photometry': [{'match_id': 99001, 'band': 'f444w', 'flux': 1.0, 'flux_err': 0.1, 'snr': 10.0, 'mag': 23.5,
-                        'wav': 4.4, 'wav_min': 3.8, 'wav_max': 5.1}],
         'manifest': [{'storage_key': KEY, 'component': 'nirspec', 'program_slug': 'ember', 'field': None,
                       'product_type': 'nirspec_spec', 'spectrum_name': SPEC, 'content_hash': 'sha256:' + '1' * 64,
                       'science_hash': 'sha256:' + '2' * 64, 'size_bytes': 100, 'archive_key': 'archive/1/x',
@@ -105,9 +101,17 @@ def test_a_member_s_pull_keeps_the_part_and_builds_the_store_of_both(tmp_path):
     assert _counts(db, 'spectra') == {'public': 4, 'proprietary': 2}
     # the shared object takes the snapshot's row (its aggregates cover the member's spectrum)
     assert _counts(db, 'objects') == {'public': 2, 'proprietary': 2}
-    # a match the release holds stays the release's; the member's own is added
-    assert _counts(db, 'catalog_matches') == {'public': 3, 'proprietary': 1}
     assert _counts(db, 'files')['proprietary'] == 1 and _counts(db, 'programs')['proprietary'] == 1
+    # a release and its proprietary data carry no photometry: none is asked for, and the
+    # store of both has no cross-match or band table and no photometry column on its objects
+    assert not [c for c in server.calls if '/snapshot/catalog_matches' in c or '/snapshot/photometry' in c]
+    assert not {'catalog_matches', 'photometry'} & set(rec['files'])
+    conn = sqlite3.connect(str(db))
+    try:
+        assert not conn.execute("SELECT name FROM sqlite_master WHERE name IN ('catalog_matches', 'photometry')").fetchall()
+        assert not {'photo_z', 'has_photometry'} & {r[1] for r in conn.execute('PRAGMA table_info(objects)')}
+    finally:
+        conn.close()
 
 
 def test_the_member_s_rows_are_the_release_s_tables(tmp_path):
@@ -129,8 +133,7 @@ def test_the_member_s_rows_are_the_release_s_tables(tmp_path):
         assert o['release_part'] == 'proprietary' and o['n_spectra'] == 2
         assert sorted(x['spectrum_name'] for x in o['spectra']) == ['ceers2_prism_clear_80041', SPEC]
         assert o['member_target_names'] == ['ceers2_80041', 'ember_p1_1']
-        p = store.get_photometry_for_object(NEW)
-        assert p['match_id'] == 99001 and p['programs'] == ['ember'] and p['bands'][0]['wav'] == 4.4
+        assert store.get_photometry_for_object(NEW) is None and 'photo_z' not in o
         point = dict(store._conn.execute("SELECT * FROM pointings WHERE observation = 'ember_p1'").fetchone())
         # read at the model's sources: msametid is the msa_metadata_id
         assert point['msa_metadata_id'] == 7 and point['pointing_id'] == 1 and point['ra'] == 214.9
@@ -243,12 +246,69 @@ def test_the_cli_names_the_two_parts(tmp_path, monkeypatch):
         assert res.exit_code == 0, res.output
         assert ('  Proprietary data included: ember (2 objects, 2 spectra). Not part of the public release.'
                 in res.output)
+        # said before the proprietary data is fetched, once
+        assert res.output.count(f'  Fetching proprietary data for release {TAG} (1 program)...\n') == 1
+        assert res.output.index('Fetching proprietary data') < res.output.index('Proprietary data included')
         assert f'Release {TAG}: 4 observation(s)' in res.output and 'ember_p1' in res.output
         res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG, '--public-only'])
         assert res.exit_code == 0 and 'proprietary' not in res.output and 'ember_p1' not in res.output
         assert f'Release {TAG}: 3 observation(s)' in res.output
     res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--public-only', '--obs', 'x'])
     assert res.exit_code == 2 and '--public-only can only be used with --dr' in res.output
+
+
+def test_the_progress_line_counts_the_programs_and_is_said_only_when_there_is_proprietary_data(tmp_path):
+    said = []
+    server = member_server()
+    server.snapshot['programs'].append({'program_slug': 'spurs', 'program_name': 'SPURS', 'is_public': False})
+    server.snapshot['spectra'].append({'spectrum_id': 990003, 'spectrum_name': 'spurs_p1_prism_clear_3',
+                                       'target_name': 'spurs_p1_3', 'program_slug': 'spurs', 'observation': 'spurs_p1'})
+    fetch_part(server, TAG, tmp_path, PUBLIC, log=said.append)
+    assert said == [f'  Fetching proprietary data for release {TAG} (2 programs)...']
+    # an account with nothing proprietary in the release, or a release without any: nothing said
+    said.clear()
+    nothing = FakeServer()
+    nothing.snapshot = {k: [r for r in v if r.get('program_slug') in (None, *PUBLIC)] for k, v in snapshot().items()}
+    fetch_part(nothing, TAG, tmp_path / 'b', PUBLIC, log=said.append)
+    fetch_part(FakeServer(), TAG, tmp_path / 'c', PUBLIC, log=said.append)
+    assert said == []
+
+
+def _readme(tmp_path) -> str:
+    return (release_dir(tmp_path, TAG) / 'README.md').read_text(encoding='utf-8')
+
+
+def test_the_readme_names_the_proprietary_data_kept_here_as_cite_does(tmp_path):
+    from campfire.dr_store import load_release
+    line = ('Additional proprietary data included: EMBER v0.1 '
+            '(cfpipe 0.7.0 and 0.7.1, CRDS context jwst_1535.pmap).')
+    # signed in: the line, as `campfire cite` and cf.cite() give it
+    pull(tmp_path, member_server())
+    assert line in _readme(tmp_path) and Campfire(dr=TAG, data_dir=tmp_path).cite().endswith(line)
+    # a later --public-only pull leaves the proprietary data in place, and the README keeps the line
+    server = member_server()
+    load_release(server, TAG, data_dir=tmp_path, fetch=server.fetch, proprietary=False)
+    assert line in _readme(tmp_path) and Campfire(dr=TAG, data_dir=tmp_path).cite().endswith(line)
+    # ... and so does a signed-out pull
+    import campfire.dr_store as m
+    with patch.object(m, 'SignedOutSession', FakeServer):
+        pull(tmp_path, member_server())
+    assert line in _readme(tmp_path)
+    # a pull that finds no proprietary data for this account removes it, and the line with it
+    nothing = FakeServer(authors=[{'name': 'Ada Lovelace'}])
+    nothing.snapshot = {k: [r for r in v if r.get('program_slug') in (None, *PUBLIC)] for k, v in snapshot().items()}
+    pull(tmp_path, nothing)
+    assert 'proprietary data included' not in _readme(tmp_path).lower()
+    assert Campfire(dr=TAG, data_dir=tmp_path).cite() == _readme(tmp_path).split('\n')[4].strip()
+
+
+def test_the_readme_has_no_proprietary_line_when_none_is_kept(tmp_path):
+    from campfire.dr_store import load_release
+    server = member_server()
+    load_release(server, TAG, data_dir=tmp_path, fetch=server.fetch, proprietary=False)
+    assert 'proprietary data included' not in _readme(tmp_path).lower()
+    pull(tmp_path / 'b', FakeServer())
+    assert 'proprietary data included' not in (release_dir(tmp_path / 'b', TAG) / 'README.md').read_text().lower()
 
 
 def test_part_rows_reads_each_value_where_the_model_does():
@@ -266,25 +326,6 @@ def test_fetch_part_writes_nothing_when_there_is_no_snapshot(tmp_path):
     meta, tables = read_part(tmp_path)
     assert meta == rec and [s['spectrum_name'] for s in tables['spectra']] == [SPEC, 'ember_p1_prism_clear_2']
     assert read_release_json(tmp_path) is None
-
-
-def test_a_shared_object_s_match_names_the_programs_of_the_object_row_it_takes(tmp_path):
-    """A match's programs are its object's programs: on the store of both, the
-    release's match of a shared object follows the part's object row (and stays
-    the release's row); in the release alone it keeps the release's value."""
-    pull(tmp_path, member_server())
-    root = release_dir(tmp_path, TAG)
-
-    def match(db):
-        conn = sqlite3.connect(str(db))
-        conn.row_factory = sqlite3.Row
-        try:
-            return dict(conn.execute('SELECT * FROM catalog_matches WHERE match_id = 131857').fetchone())
-        finally:
-            conn.close()
-    both, alone = match(root / 'meta' / FULL_DB), match(root / 'meta' / 'campfire.db')
-    assert both['release_part'] == 'public' and json.loads(both['programs']) == ['ceers', 'ember']
-    assert 'ember' not in json.loads(alone['programs'])
 
 
 class _Refusing(FakeServer):
