@@ -46,8 +46,9 @@ WITH DATA;
 
 CREATE UNIQUE INDEX mv_filter_options_id ON public.mv_filter_options USING btree (id);
 
-REVOKE ALL ON TABLE public.mv_filter_options FROM anon;
-GRANT ALL ON TABLE public.mv_filter_options TO authenticated;
+-- No grant to authenticated: the observations are every program's. Sessions
+-- read it through get_filter_options(), which cuts them to the caller's programs.
+REVOKE ALL ON TABLE public.mv_filter_options FROM anon, authenticated;
 GRANT ALL ON TABLE public.mv_filter_options TO service_role;
 
 

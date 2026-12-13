@@ -1848,6 +1848,11 @@ isOneToOne: false
               "aperture_height_arcsec": number,"aperture_name": string,"aperture_width_arcsec": number,"dec": number,"dither_id": number,"observation": string,"position_angle": number,"ra": number,"shutter_id": number,"shutter_idx": number,"shutter_state": string,"source_id": number,"target_name": string
             }[]
                            },
+"get_filter_options":
+{ Args: { "p_program_slugs": (string)[] }; Returns: {
+              "fields": (string)[],"gratings": (string)[],"observations": (string)[],"photometry_bands": (string)[]
+            }[]
+                           },
 "get_filtered_object_ids":
 { Args: { "p_band"?: string,"p_band_columns"?: Json,"p_band_mag_max"?: number,"p_band_mag_min"?: number,"p_band_snr_max"?: number,"p_band_snr_min"?: number,"p_comment_search"?: string,"p_comment_search_scope"?: string,"p_comment_user_id"?: string,"p_coord_dec"?: number,"p_coord_ra"?: number,"p_fields"?: (string)[],"p_filter_programs"?: (string)[],"p_gratings"?: (string)[],"p_gratings_mode"?: string,"p_has_photometry"?: boolean,"p_include_unpublished"?: boolean,"p_inspected_only"?: boolean,"p_line"?: string,"p_line_columns"?: Json,"p_line_include_stale"?: boolean,"p_line_snr_max"?: number,"p_line_snr_min"?: number,"p_list_ids"?: (number)[],"p_list_ids_mode"?: string,"p_max_exposure_time_max"?: number,"p_max_exposure_time_min"?: number,"p_max_snr_max"?: number,"p_max_snr_min"?: number,"p_needs_review"?: boolean,"p_object_ids"?: (number)[],"p_observations"?: (string)[],"p_photo_z_max"?: number,"p_photo_z_min"?: number,"p_program_slugs": (string)[],"p_radius_degrees"?: number,"p_redshift_max"?: number,"p_redshift_min"?: number,"p_redshift_quality"?: (number)[],"p_search"?: string,"p_sort_column"?: string,"p_sort_direction"?: string }; Returns: {
               "object_name": string

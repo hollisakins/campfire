@@ -159,7 +159,10 @@ LANGUAGE sql STABLE AS $f$
    AND o.gratings @> COALESCE(g.gratings, '{}') AND o.gratings <@ COALESCE(g.gratings, '{}')
    AND o.observations @> COALESCE(c.observations, '{}') AND o.observations <@ COALESCE(c.observations, '{}')
    AND o.n_targets = COALESCE(c.n_targets, 0) AND o.n_spectra = COALESCE(c.n_spectra, 0)
-   AND o.max_snr IS NOT DISTINCT FROM c.max_snr AND o.max_exposure_time IS NOT DISTINCT FROM c.max_exposure_time
+   AND (o.max_snr IS NOT DISTINCT FROM c.max_snr
+        OR abs(o.max_snr - c.max_snr) <= 1e-9 * GREATEST(abs(o.max_snr), abs(c.max_snr)))
+   AND (o.max_exposure_time IS NOT DISTINCT FROM c.max_exposure_time
+        OR abs(o.max_exposure_time - c.max_exposure_time) <= 1e-9 * GREATEST(abs(o.max_exposure_time), abs(c.max_exposure_time)))
    AND o.search_text IS NOT DISTINCT FROM concat_ws(' ', o.object_name, n.names,
          array_to_string(c.programs, ' '), array_to_string(c.observations, ' ')), false)
 $f$;
@@ -273,6 +276,40 @@ BEGIN
   IF EXISTS (SELECT 1 FROM object_aggregate_mismatches m JOIN objects o USING (object_id) WHERE o.object_name = 'OPA-M2') THEN
     RAISE EXCEPTION 'OPA 1: the corrected stored columns are still a mismatch';
   END IF;
+END $$;
+SELECT pg_temp.opa_assert_fresh('reconcile');
+-- the same payload with the client's floats: the last bits differ from the
+-- members' (production's stored values do, for most objects). Not a mismatch.
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT o.object_id, o.object_name, o.ra, o.dec INTO r FROM objects o WHERE o.object_name = 'OPA-M2';
+  PERFORM public.apply_object_reconciliation('zzz_opa_field', '[]'::jsonb, '[]'::jsonb,
+    jsonb_build_array(jsonb_build_object('object_id', r.object_id, 'object_name', r.object_name, 'ra', r.ra, 'dec', r.dec,
+      'n_targets', 1, 'n_spectra', 1, 'programs', ARRAY['zzz_opa_pub'], 'gratings', ARRAY['PRISM'],
+      'observations', ARRAY['opa_obs_pub'], 'max_snr', 20.00000001::float8, 'max_exposure_time', 2000.000001::float8,
+      'reactivate', false,
+      'member_target_db_ids', (SELECT array_agg(target_id) FROM targets WHERE object_id = r.object_id))),
+    '{}'::integer[]);
+  IF (SELECT max_snr = 20 OR max_exposure_time = 2000 FROM objects WHERE object_id = r.object_id) THEN
+    RAISE EXCEPTION 'OPA 1: the float-noise payload was stored without its noise (the case tests nothing)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM object_aggregate_mismatches m WHERE m.object_id = r.object_id) THEN
+    RAISE EXCEPTION 'OPA 1: stored floats within 1e-9 of the members'' are a mismatch';
+  END IF;
+END $$;
+SELECT pg_temp.opa_assert_fresh('reconcile with float noise');
+-- back to the exact values for the cases below
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT o.object_id, o.object_name, o.ra, o.dec INTO r FROM objects o WHERE o.object_name = 'OPA-M2';
+  PERFORM public.apply_object_reconciliation('zzz_opa_field', '[]'::jsonb, '[]'::jsonb,
+    jsonb_build_array(jsonb_build_object('object_id', r.object_id, 'object_name', r.object_name, 'ra', r.ra, 'dec', r.dec,
+      'n_targets', 1, 'n_spectra', 1, 'programs', ARRAY['zzz_opa_pub'], 'gratings', ARRAY['PRISM'],
+      'observations', ARRAY['opa_obs_pub'], 'max_snr', 20, 'max_exposure_time', 2000, 'reactivate', false,
+      'member_target_db_ids', (SELECT array_agg(target_id) FROM targets WHERE object_id = r.object_id))),
+    '{}'::integer[]);
 END $$;
 SELECT pg_temp.opa_assert_fresh('reconcile');
 

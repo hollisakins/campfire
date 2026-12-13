@@ -141,9 +141,14 @@ def fetch_spectra_metadata(
 
 
 def fetch_distinct_fields(client: Client) -> list[str]:
-    """Fetch all distinct field values from the materialized filter options."""
-    resp = client.table('mv_filter_options').select('fields').single().execute()
-    return sorted(resp.data['fields'])
+    """Fetch all distinct field values from the materialized filter options.
+
+    Through ``get_filter_options``: a session has no grant on the matview
+    itself (its observations are every program's), and the fields the
+    function returns do not depend on the programs passed."""
+    resp = client.rpc('get_filter_options', {'p_program_slugs': []}).execute()
+    rows = resp.data if isinstance(resp.data, list) else [resp.data]
+    return sorted((rows[0] or {}).get('fields') or []) if rows else []
 
 
 # ---------------------------------------------------------------------------

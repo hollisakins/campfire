@@ -840,8 +840,16 @@ BEGIN
         AND o.observations @> COALESCE(c.observations, '{}') AND o.observations <@ COALESCE(c.observations, '{}')
         AND o.n_targets = COALESCE(c.n_targets, 0)
         AND o.n_spectra = COALESCE(c.n_spectra, 0)
-        AND o.max_snr IS NOT DISTINCT FROM c.max_snr
-        AND o.max_exposure_time IS NOT DISTINCT FROM c.max_exposure_time
+        -- the two floats within 1e-9 of each other: the deploy client
+        -- computes the stored ones and the database the rows', and the
+        -- last bits differ (production: up to 5e-13) for most objects; an
+        -- exact test flagged nearly every object and sent it down the
+        -- slow path
+        AND (o.max_snr IS NOT DISTINCT FROM c.max_snr
+             OR abs(o.max_snr - c.max_snr) <= 1e-9 * GREATEST(abs(o.max_snr), abs(c.max_snr)))
+        AND (o.max_exposure_time IS NOT DISTINCT FROM c.max_exposure_time
+             OR abs(o.max_exposure_time - c.max_exposure_time)
+                <= 1e-9 * GREATEST(abs(o.max_exposure_time), abs(c.max_exposure_time)))
         AND o.search_text IS NOT DISTINCT FROM
             public.object_search_text(o.object_name, c.target_names, c.programs, c.observations),
           false)
@@ -7935,6 +7943,36 @@ $$;
 
 REVOKE ALL ON FUNCTION public.scoped_program_slugs(text[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.scoped_program_slugs(text[]) TO authenticated, service_role;
+
+
+-- =============================================================================
+-- get_filter_options
+-- =============================================================================
+-- What the list filters offer: mv_filter_options with its observations cut to
+-- the programs the caller reads. The matview is global (every program's
+-- published observations) and has no grant to authenticated: an observation's
+-- name tells that a proprietary program observed, and its field and pointing.
+-- Program scope as in get_observation_stats (scoped_program_slugs); a share
+-- link sees the one observation it was minted for. Fields, gratings and
+-- photometry bands stay global.
+CREATE OR REPLACE FUNCTION public.get_filter_options(p_program_slugs text[])
+RETURNS TABLE (fields text[], observations text[], gratings text[], photometry_bands text[])
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT m.fields,
+         ARRAY(SELECT o.observation FROM observations o
+               WHERE o.observation = ANY(m.observations)
+                 AND o.program_slug = ANY(public.scoped_program_slugs(p_program_slugs))
+                 AND (NOT COALESCE(public.is_link_account(), false)
+                      OR o.observation = public.link_observation())
+               ORDER BY o.observation),
+         m.gratings, m.photometry_bands
+  FROM mv_filter_options m;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_filter_options(text[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_filter_options(text[]) TO authenticated, service_role;
 
 
 -- =============================================================================
