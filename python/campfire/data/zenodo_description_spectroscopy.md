@@ -65,7 +65,12 @@ Full reduction documentation is available here: {{method_docs}}.
 
 ## Getting the data
 
-This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). Everything is provided as one archive, `campfire-{{tag}}.tar.gz`. The record provides a stable citation and DOI for the release. The data files are served by CAMPFIRE and require a CAMPFIRE account, which can be created [here](/signup). With an account, the data files can be browsed and downloaded from the [release page]({{release_page_url}}), or fetched with the CAMPFIRE Python client (`pip install campfire-jwst`, `campfire login`, then `campfire pull spec --dr {{tag}} --all`).
+This record holds all metadata associated with the release (ECSV and FITS tables), the reduction documentation and frozen data model, and enumeration of all data with the checksum of each file (`tables/files.ecsv`). Everything is provided as one archive, `campfire-{{tag}}.tar.gz`. The record provides a stable citation and DOI for the release. The data products themselves are served by CAMPFIRE; access requires a CAMPFIRE account, which can be created [here](/signup). With an account, the NIRSpec spectra can be explored via the interactive browser through the [release page]({{release_page_url}}), or downloaded in bulk with the CAMPFIRE Python client:
+```
+pip install campfire-jwst
+campfire login
+campfire pull spec --dr {{tag}} --all
+```
 
 ## Citing
 
