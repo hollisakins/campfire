@@ -7,6 +7,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 let readableFor: Record<string, boolean> = {};
+let registryError: { message: string } | null = null;
+let rpcError: { message: string } | null = null;
 const asked: string[] = [];
 const rows = [
   { tag: 'nirspec-v1.0', scope: 'nirspec', field: null, version_label: 'v1.0', state: 'published', published_at: '2026-12-02T00:00:00Z', frozen_at: '2026-12-01T00:00:00Z' },
@@ -17,12 +19,16 @@ const client = {
   from: (table: string) => {
     if (table === 'dr_releases') return { select: () => ({ not: async () => ({ data: rows, error: null }) }) };
     // the registry: both releases have a sealed snapshot
-    return { select: async () => ({ data: rows.map((r) => ({ tag: r.tag, has_snapshot: true })), error: null }) };
+    return {
+      select: async () => (registryError
+        ? { data: null, error: registryError }
+        : { data: rows.map((r) => ({ tag: r.tag, has_snapshot: true })), error: null }),
+    };
   },
   rpc: async (fn: string, args: { p_tag: string }) => {
     expect(fn).toBe('dr_snapshot_readable');
     asked.push(args.p_tag);
-    return { data: readableFor[args.p_tag] === true, error: null };
+    return rpcError ? { data: null, error: rpcError } : { data: readableFor[args.p_tag] === true, error: null };
   },
 };
 vi.mock('@/lib/auth/identity', () => ({ getRequestPrincipal: async () => principal }));
@@ -31,6 +37,8 @@ import { GET } from './route';
 
 beforeEach(() => {
   asked.length = 0;
+  registryError = null;
+  rpcError = null;
   principal = { supabase: client };
 });
 
@@ -45,6 +53,20 @@ describe('GET /api/releases', () => {
     body = await (await GET()).json();
     expect(body.releases.map((r: { tag: string; has_snapshot: boolean }) => [r.tag, r.has_snapshot]))
       .toEqual([['nirspec-v1.0', true], ['nirspec-v0.9', false]]);
+  });
+
+  it('a failed registry read or snapshot check is a JSON 500, never has_snapshot: false', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    registryError = { message: 'registry down' };
+    let res = await GET();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Internal server error' });
+    registryError = null;
+    rpcError = { message: 'rpc down' };
+    res = await GET();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Internal server error' });
+    err.mockRestore();
   });
 
   it('401 signed out', async () => {

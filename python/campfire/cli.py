@@ -1412,6 +1412,7 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
     release-aware presign; not with --public-only. The live tree and the live
     mirror are never touched."""
     from .config import resolve_data_dir
+    from .dr_member import has_part
     from .dr_store import (ReleaseFiles, SignedOutSession, load_release, open_store, release_dir,
                            sync_local_state)
     from .exceptions import CampfireError, DRLoadError
@@ -1508,13 +1509,22 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
                                  max_workers=workers, download_session=create_download_session(workers),
                                  gratings=grating_list, fields=target_fields, filters=filter_list,
                                  tiles=tile_list, dr=tag)
+        # the other store of the release learns of the files too (they share products/): the
+        # release's own after a pull with the member's part, the one with a part kept from an
+        # earlier pull after a pull of the release alone (--public-only, or signed out)
+        other = None
         if part:
-            # the release's own store learns of the files too (they share products/)
-            public = open_store(root, public_only=True)
+            other = open_store(root, public_only=True)
+        elif has_part(root):
             try:
-                sync_local_state(store, public)
+                other = open_store(root)
+            except DRLoadError:
+                other = None      # rebuilt on its next open, carrying what is on disk
+        if other is not None:
+            try:
+                sync_local_state(store, other)
             finally:
-                public.close()
+                other.close()
         click.echo(f"\n✓ Release {tag}: {stats.get('downloaded', 0)} file(s) fetched into {products}")
         if stats.get("failed"):
             click.echo(f"  Files failed: {stats['failed']} (run the same pull again)")

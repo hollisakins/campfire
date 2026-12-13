@@ -312,3 +312,18 @@ def test_a_gzipped_file_is_verified_against_its_frozen_decompressed_hash(tmp_pat
     ok = dict(row, content_hash='sha256:' + hashlib.sha256(plain).hexdigest())
     res = _download_and_verify_key(ok, 'https://x/y.gz', products, _GzSession(plain))
     assert (products / res['local_path']).read_bytes() == plain and not res['local_path'].endswith('.gz')
+
+
+@pytest.mark.parametrize('damage', ['corrupt', 'truncated'])
+def test_a_damaged_gzip_stream_is_a_download_error_and_leaves_nothing(tmp_path, damage):
+    """A corrupt or cut-short gzip stream is refused as a failed download, with
+    no hash to check it against too, and no partial file is left behind."""
+    from campfire.exceptions import DownloadError
+    from campfire.sync import _download_and_verify_key
+    session = _GzSession(b'SIMPLE  = T' * 500)
+    session.body = (session.body[:10] + b'\xff' * 40 + session.body[50:] if damage == 'corrupt'
+                    else session.body[:len(session.body) // 2])
+    products = tmp_path / 'products'
+    with pytest.raises(DownloadError, match='Failed to download'):
+        _download_and_verify_key({'storage_key': MOSAIC, 'content_hash': None}, 'https://x/y.gz', products, session)
+    assert not [p for p in products.rglob('*') if p.is_file()]

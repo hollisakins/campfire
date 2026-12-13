@@ -268,6 +268,143 @@ def test_fetch_part_writes_nothing_when_there_is_no_snapshot(tmp_path):
     assert read_release_json(tmp_path) is None
 
 
+def test_a_shared_object_s_match_names_the_programs_of_the_object_row_it_takes(tmp_path):
+    """A match's programs are its object's programs: on the store of both, the
+    release's match of a shared object follows the part's object row (and stays
+    the release's row); in the release alone it keeps the release's value."""
+    pull(tmp_path, member_server())
+    root = release_dir(tmp_path, TAG)
+
+    def match(db):
+        conn = sqlite3.connect(str(db))
+        conn.row_factory = sqlite3.Row
+        try:
+            return dict(conn.execute('SELECT * FROM catalog_matches WHERE match_id = 131857').fetchone())
+        finally:
+            conn.close()
+    both, alone = match(root / 'meta' / FULL_DB), match(root / 'meta' / 'campfire.db')
+    assert both['release_part'] == 'public' and json.loads(both['programs']) == ['ceers', 'ember']
+    assert 'ember' not in json.loads(alone['programs'])
+
+
+class _Refusing(FakeServer):
+    """A member's server whose snapshot routes answer *status* (or raise *error*)."""
+
+    def __init__(self, status=None, error=None, **kw):
+        super().__init__(authors=[{'name': 'Ada Lovelace'}], **kw)
+        self.snapshot = snapshot()
+        self.refuse_status, self.refuse_error = status, error
+
+    def get(self, path, timeout=None, allow_redirects=True, **kw):
+        if '/snapshot' in path:
+            self.calls.append(path)
+            if self.refuse_error is not None:
+                raise self.refuse_error
+            resp = super().get(f'/nothing{path}')
+            resp.status_code = self.refuse_status
+            resp.text = 'refused'
+            return resp
+        return super().get(path, timeout=timeout, allow_redirects=allow_redirects, **kw)
+
+
+@pytest.mark.parametrize('status,error,raised', [
+    (401, None, 'campfire login'),
+    (403, None, 'Access denied'),
+    (500, None, 'answered 500'),
+    (502, None, 'answered 502'),
+    (None, 'timeout', 'timed out'),
+])
+def test_a_failed_snapshot_answer_keeps_the_part_and_the_store_of_both(tmp_path, status, error, raised):
+    """Only a 404 (no snapshot, or none for this account) or a summary with no
+    proprietary program removes a kept part: an expired login, a proxy's
+    refusal, a server error or a timeout says nothing about the caller's programs."""
+    import requests
+    from campfire.dr_store import load_release
+    from campfire.exceptions import CampfireError
+    pull(tmp_path, member_server())
+    root = release_dir(tmp_path, TAG)
+    before = read_fetched(root)
+    full = (root / 'meta' / FULL_DB).read_bytes()
+    server = _Refusing(status, requests.Timeout('timed out') if error else None)
+    with pytest.raises((CampfireError, requests.RequestException), match=raised):
+        load_release(server, TAG, data_dir=tmp_path, fetch=server.fetch)
+    assert any('/snapshot' in c for c in server.calls)
+    assert read_fetched(root) == before and (root / 'meta' / FULL_DB).read_bytes() == full
+    assert len(Campfire(dr=TAG, data_dir=tmp_path).query_spectra()) == 6
+
+
+def test_a_401_is_an_authentication_error_and_a_404_removes_the_part(tmp_path):
+    from campfire.exceptions import AuthenticationError
+    pull(tmp_path, member_server())
+    root = release_dir(tmp_path, TAG)
+    with pytest.raises(AuthenticationError, match="Run 'campfire login'"):
+        fetch_part(_Refusing(401), TAG, root, PUBLIC)
+    assert read_fetched(root) is not None
+    # 404: the release has no snapshot for this account; the part goes
+    assert fetch_part(_Refusing(404), TAG, root, PUBLIC) is None and read_fetched(root) is None
+
+
+def test_long_values_are_sent_in_requests_of_bounded_size(tmp_path):
+    """An ``in`` node is held to an encoded size as well as a count: the tree
+    travels in the URL (Node's 16 KB header limit, the gateways in front) and
+    a tree is at most 20 kB in the database."""
+    from urllib.parse import urlencode
+
+    from campfire.dr_member import CHUNK, _in
+    names = [f'goods_s_transients_cyc4_p9_{i:06d}_{"x" * 30}' for i in range(CHUNK)]
+    sizes, seen = [], []
+
+    class Server:
+        def get(self, path, params=None, timeout=None):
+            sizes.append(len(path) + len(urlencode(params)))
+            seen.extend(json.loads(params['q'])['v'])
+
+            class R:
+                status_code = 200
+
+                def json(self):
+                    return {'rows': [], 'next': None}
+            return R()
+    _in(Server(), TAG, 'shutters', 'target_name', names)
+    assert sorted(seen) == sorted(names)                     # every value, once
+    assert len(sizes) > 1 and max(sizes) < 8000
+    # short integer keys still go CHUNK at a time
+    sizes.clear(), seen.clear()
+    _in(Server(), TAG, 'objects', 'object_id', list(range(2 * CHUNK)))
+    assert len(sizes) == 2 and sorted(seen) == list(range(2 * CHUNK))
+
+
+def test_a_pull_of_the_release_alone_records_its_files_on_the_store_of_both(tmp_path, monkeypatch):
+    """With a part kept from an earlier pull, a ``--public-only`` (or signed
+    out) pull's files are on disk for ``Campfire(dr=TAG)`` too: the two stores
+    share products/."""
+    monkeypatch.setenv('CAMPFIRE_ROOT', str(tmp_path))
+    server = member_server()
+    key = 'data/products/nirspec/ceers2/ceers2_prism_clear_80041_spec.fits'
+
+    def fake_download(obj, url, products_dir, session):
+        return {'storage_key': obj['storage_key'], 'local_path': 'x', 'local_file_hash': obj['content_hash'],
+                'local_file_size': 1, 'local_file_mtime': 1.0}
+
+    with patch('campfire.cli._reader_session', return_value=server), \
+            patch('campfire.dr_store._default_fetch', side_effect=server.fetch), \
+            patch('campfire.sync._download_and_verify_key', side_effect=fake_download):
+        res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG])           # the part, no files
+        assert res.exit_code == 0, res.output
+        res = CliRunner().invoke(main_cli.cli, ['pull', 'spec', '--dr', TAG, '--public-only', '--obs', 'ceers2',
+                                                '--yes'])
+        assert res.exit_code == 0, res.output
+        assert '1 file(s) fetched' in res.output
+    root = release_dir(tmp_path, TAG)
+    for name in ('campfire.db', FULL_DB):
+        conn = sqlite3.connect(str(root / 'meta' / name))
+        try:
+            got = conn.execute('SELECT local_path FROM storage_objects WHERE storage_key = ?', (key,)).fetchone()
+        finally:
+            conn.close()
+        assert got == ('x',), name
+
+
 def test_a_mixed_object_takes_the_snapshot_s_scoped_aggregates(tmp_path):
     """The server scopes a mixed object's lists and counts to what the member
     reads (the release's public spectra and their own proprietary ones, the

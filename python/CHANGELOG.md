@@ -28,7 +28,8 @@ pip install campfire-jwst==X.Y.Z
   alone. `Campfire(dr=TAG)` reads both, with a `release_part` column
   (`public` or `proprietary`) on every row, `Campfire(dr=TAG,
   public_only=True)` the release alone, and `cite()` names the proprietary
-  programs on a line of their own.
+  programs on a line of their own. An expired login or a failed answer stops
+  the pull and keeps the programs fetched before.
 
 - Data releases are read without an account. `campfire pull spec --dr TAG`
   now downloads the release's bundle (its tables, data model and checksums,
@@ -96,6 +97,8 @@ pip install campfire-jwst==X.Y.Z
   is a full one. A local catalog of another version is no longer deleted.
   Emission lines and photometry bands are tables of their own in it (`lines`,
   `photometry`).
+- A corrupt or cut-short gzipped download (a mosaic) is reported as a failed
+  download, and no partial file is left behind.
 
 ## v1.0.0 — 2026-12-10
 

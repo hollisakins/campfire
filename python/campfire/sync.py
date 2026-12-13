@@ -778,6 +778,9 @@ def _download_and_verify_key(
                 if tail:
                     f.write(tail)
                     hasher.update(tail)
+                if not decompressor.eof:
+                    # a gzip stream cut short: no hash may be there to catch it
+                    raise zlib.error("the gzip stream ended before its end of stream")
 
         computed_hash = f"sha256:{hasher.hexdigest()}"
 
@@ -800,7 +803,7 @@ def _download_and_verify_key(
         }
     except DownloadError:
         raise
-    except requests.RequestException as e:
+    except (requests.RequestException, zlib.error) as e:
         if tmp_path.exists():
             tmp_path.unlink()
         raise DownloadError(f"Failed to download {key}: {e}")

@@ -60,7 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from .exceptions import DRLoadError
+from .exceptions import AuthenticationError, DRLoadError
 
 PART_DIR = 'proprietary'
 FETCHED = 'fetched.json'
@@ -69,7 +69,9 @@ TABLES = ('programs', 'observations', 'spectra', 'targets', 'manifest', 'objects
           'catalog_matches', 'photometry', 'shutters')
 #: Columns of the snapshot's rows the release has no use for (the spectra's thumbnails are large).
 _DROP = {'thumbnail_svg_fnu', 'thumbnail_svg_flambda', 'search_text'}
-#: Values per ``in`` node: a tree is at most 20 kB.
+#: Values per ``in`` node, at most; each node is also held to the encoded
+#: size of ``deploy.url_batches`` (the tree travels in the URL, and a tree is
+#: at most 20 kB).
 CHUNK = 400
 PAGE = 1000
 
@@ -92,9 +94,18 @@ def read_fetched(root: Path) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 def _get(session, path: str, params: Optional[dict] = None):
+    """The route's JSON answer, or None for a 404: no sealed snapshot, or none
+    for this account (the only answer that means "nothing for this caller").
+    A refused credential raises, as does any other failure, so a kept part is
+    never removed on an answer that says nothing about the caller's programs."""
     resp = session.get(path, params=params, timeout=120)
-    if resp.status_code in (401, 403, 404):
+    if resp.status_code == 404:
         return None
+    if resp.status_code == 401:
+        raise AuthenticationError("Invalid or expired token. Run 'campfire login' to re-authenticate.")
+    if resp.status_code == 403:
+        # the snapshot routes never answer 403 (a non-member gets 404): a proxy's refusal, not the database's
+        raise AuthenticationError(f"Access denied: {path}")
     if resp.status_code != 200:
         raise DRLoadError(f"the snapshot route answered {resp.status_code}: {resp.text[:200]}")
     return resp.json()
@@ -120,10 +131,21 @@ def _pages(session, tag: str, table: str, tree: Optional[dict]) -> list[dict]:
 
 
 def _in(session, tag: str, table: str, col: str, values) -> list[dict]:
+    from .deploy.url_batches import MAX_FILTER_BYTES, encoded_len
     values = sorted({v for v in values if v is not None}, key=str)
+    batches: list[list] = [[]]
+    used = 0
+    for v in values:
+        n = encoded_len(v)
+        if batches[-1] and (len(batches[-1]) >= CHUNK or used + n > MAX_FILTER_BYTES):
+            batches.append([])
+            used = 0
+        batches[-1].append(v)
+        used += n
     out: list[dict] = []
-    for i in range(0, len(values), CHUNK):
-        out += _pages(session, tag, table, {'col': col, 'op': 'in', 'v': values[i:i + CHUNK]})
+    for batch in batches:
+        if batch:
+            out += _pages(session, tag, table, {'col': col, 'op': 'in', 'v': batch})
     return out
 
 

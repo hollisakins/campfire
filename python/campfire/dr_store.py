@@ -501,7 +501,10 @@ class ReleaseStore(LocalStore):
         ``public`` on the release's rows and ``proprietary`` on the part's. An
         object the release also holds takes the part's row (its aggregates
         cover the member's spectra, as the snapshot browser shows it); a row of
-        any other table the release already holds is kept as the release's.
+        any other table the release already holds is kept as the release's,
+        except that a match's ``programs`` (its object's programs, as the
+        release builds it) follows the object's row it takes: the match stays
+        ``public``, its programs name the member's program too.
         Returns ``{table: rows added}``."""
         counts = {}
         for table, recs in rows.items():
@@ -515,6 +518,13 @@ class ReleaseStore(LocalStore):
             self._write(table, [{**r, PART_COLUMN: PROPRIETARY} for r in recs], replace=(table == 'objects'))
             after = self._conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             counts[table] = (len(recs) if table == 'objects' else after - before)
+        if (self._has('catalog_matches', 'programs', 'object_id', PART_COLUMN)
+                and self._has('objects', 'programs', 'object_id', PART_COLUMN)):
+            self._conn.execute(
+                f"""UPDATE catalog_matches SET programs = (
+                        SELECT o.programs FROM objects o WHERE o.object_id = catalog_matches.object_id)
+                     WHERE "{PART_COLUMN}" = 'public' AND object_id IN (
+                        SELECT object_id FROM objects WHERE "{PART_COLUMN}" = '{PROPRIETARY}')""")
         self._derive(record)
         self.set_meta(_COLUMNS_META, json.dumps({t: [list(x) for x in c] for t, c in self._cols.items()}))
         self.set_meta('release_part_fetched_at', fetched.get('fetched_at') or '')
