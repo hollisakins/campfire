@@ -179,7 +179,16 @@ class RomanField(Field):
     def plan_tokens(self, config, filter_name):
         """For the manifests of a region field's cells: a function giving a
         tile's plan token (``plan.cell_tokens``), or ``None`` for a tile that
-        has none. Computed on first use, once per run."""
+        has none. Computed on first use, once per run.
+
+        The token says a cell holds everything the planner counts for it, so
+        a cell gets one only when the exposures of its block are all there:
+        processed, and in the map table when the field aligns. A combine run
+        without them (a plain ``combine`` after a scratch purge and a partial
+        ``process``) builds the cell from what it finds, and with no token
+        the planner keeps listing it until it is built from all of them. A
+        block job has checked this already (``orchestrate.run_block``).
+        """
         if not self.region:
             return None
         memo = {}
@@ -188,8 +197,29 @@ class RomanField(Field):
             if 'tokens' not in memo:
                 from campfire_pipeline.roman import plan
                 memo['tokens'] = plan.cell_tokens(self, config, filter_name)
+                memo['complete'] = self._complete_cells(config, filter_name)
+            if tile not in memo['complete']:
+                return None
             return memo['tokens'].get(tile)
         return token
+
+    def _complete_cells(self, config, filter_name):
+        """The covered cells whose block's exposures are all processed, and
+        aligned when the field aligns (:meth:`plan_tokens`)."""
+        if self._job is not None:
+            return set(self._job.cells)
+        from campfire_pipeline.roman import plan
+        maps = self.tie_maps(filter_name) if self.align_enabled else None
+        complete = set()
+        for block in plan.config_blocks(self, config, filter_name):
+            if plan.missing_exposures(self, block):
+                continue
+            if maps is not None and any(
+                    os.path.basename(self.exposure_path(p)) not in maps
+                    for p in block.compared):
+                continue
+            complete.update(block.cells)
+        return complete
 
     def filter_dir(self, filter_name, work=False):
         """The field's own products directory for a filter (mosaics,

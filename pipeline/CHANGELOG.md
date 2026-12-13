@@ -111,6 +111,19 @@ published to PyPI when that PR merges.
   Existing cell mosaics are not rebuilt by this change alone.
 
 ### Infrastructure
+- **Three gaps in how a Roman sky cell is counted done.**
+  - A cell gets its plan token only when its block's exposures are all
+    processed (and in the map table when the field aligns). A plain
+    `combine` after a scratch purge and a partial `process` builds a cell
+    from what it finds; with no token, `plan` keeps listing it until it is
+    built from all of them. Block jobs already stopped on a missing exposure.
+  - With `keep_i2d = false`, a cell counts as built when its `_sci`, `_err`
+    and `_wht` are all there, not `_sci` alone: one missing, with no i2d to
+    cut it from, is drizzled again (it used to log `up-to-date` and stay
+    stale for `plan`).
+  - An epoch holding every input of a sky cell links to the cell's files
+    even though the cell keeps no `_i2d.fits` (it used to skip, asking for a
+    full-field combine that could not help).
 - **A Roman field's map tables are kept in `reference/romanwfi/<field>/align/`**
   (`<field>_<filter>_maps.ecsv`; new layout kind `romanwfi_align`), not in
   the field's NIRCam catalog directory under `tie/` with a `_tie_maps` name.

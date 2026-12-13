@@ -265,6 +265,29 @@ def resample_step(filtname, exposure_files, field, step_config,
             log(f"  no exposures overlap {tile}; skipping")
             return None
 
+        # A sky cell keeps its separate files alone unless the config says
+        # otherwise (keep_i2d, keep_pre_bkgsub): the i2d holds the same
+        # planes again, and a survey has a great many cells. The i2d is
+        # removed last (finish), so a cell without one is complete when its
+        # science, error and weight files are there (an i2d left means the
+        # build was interrupted, and it is finished from that i2d); with one
+        # of them missing and no i2d to cut it from, it is drizzled again.
+        def keeps(key):
+            value = step_config.get(key)
+            return (not in_block) if value is None else bool(value)
+        keep_i2d = keeps('keep_i2d')
+        if not keep_i2d and not step_config.get('split_extensions', True):
+            raise ValueError(
+                "resample: keep_i2d = false needs split_extensions = true "
+                "(the separate files are then all a mosaic has)")
+
+        def has_mosaic(name):
+            base = os.path.join(mosaic_outdir, name)
+            return os.path.exists(f'{base}_i2d.fits') or (
+                not keep_i2d and all(
+                    os.path.exists(f'{base}{suffix}')
+                    for suffix in ('_sci.fits', '_err.fits', '_wht.fits')))
+
         if epoch:
             full_name = build_mosaic_name(
                 filtname, field.name, pixel_scale_str, tile,
@@ -282,8 +305,7 @@ def resample_step(filtname, exposure_files, field, step_config,
                     full_manifest, selected, flags_dir=flags_dir)
                 stale = stale or check_config_changed(
                     full_manifest, {'resample': step_config}, pixel_scale_str)
-                if stale or not os.path.exists(
-                        os.path.join(mosaic_outdir, f'{full_name}_i2d.fits')):
+                if stale or not has_mosaic(full_name):
                     log(f"  epoch {epoch} has every {tile} exposure, but the "
                         f"full-field mosaic is missing or stale; run combine "
                         f"without --epoch first. Skipping")
@@ -297,24 +319,9 @@ def resample_step(filtname, exposure_files, field, step_config,
             # so the drizzle can't write through them into the full mosaic.
             _clear_alias(mosaic_outdir, mosaic_name)
 
-        # A sky cell keeps its separate files alone unless the config says
-        # otherwise (keep_i2d, keep_pre_bkgsub): the i2d holds the same
-        # planes again, and a survey has a great many cells. The i2d is
-        # removed last (finish), so a cell without one is complete when its
-        # science file is there, and one with an i2d was interrupted.
-        def keeps(key):
-            value = step_config.get(key)
-            return (not in_block) if value is None else bool(value)
-        keep_i2d = keeps('keep_i2d')
-        if not keep_i2d and not step_config.get('split_extensions', True):
-            raise ValueError(
-                "resample: keep_i2d = false needs split_extensions = true "
-                "(the separate files are then all a mosaic has)")
         # a sky cell left without files for too little sky (finish) is
         # built too: its inputs are compared like any other's
-        built = os.path.exists(mosaic_file) or (
-            not keep_i2d and os.path.exists(
-                mosaic_file.replace('_i2d.fits', '_sci.fits'))) or (
+        built = has_mosaic(mosaic_name) or (
             in_block and bool(
                 (load_manifest(manifest_path) or {}).get('empty')))
 
