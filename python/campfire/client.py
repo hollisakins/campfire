@@ -120,13 +120,14 @@ class Campfire:
         ``download``, cutouts) raises :class:`~campfire.DRModeError` instead
         of silently falling back. Tables carry ``meta["channel"] == "dr"`` and
         ``meta["release"]``; ``query_lines`` drops stale fits by default.
-        When this machine pulled the release signed in as a member of
-        programs that were proprietary at the freeze, those programs are read
-        too, beside the release; every row then says which part it is from
-        (``release_part``: ``public`` or ``proprietary``).
+        When you have pulled the release's proprietary data to this machine
+        (signed in, with access to programs that were proprietary when the
+        release was frozen), it is read beside the public release; every row
+        then says which it is from (``release_part``: ``public`` or
+        ``proprietary``).
     public_only : bool, optional
-        With ``dr``: read the release alone (its public data), even when the
-        proprietary part of a member is on this machine.
+        With ``dr``: read the public release only, even when proprietary data
+        you have pulled is on this machine.
 
     Examples
     --------

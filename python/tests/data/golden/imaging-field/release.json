@@ -41,9 +41,9 @@
     {
       "file": "tables/mosaics.ecsv",
       "fits": "tables/mosaics.fits",
-      "fits_sha256": "sha256:7ed9ab50592f055ef8303777bffd09bdb833826c1c8b16d0e5e97a443cf4c62a",
+      "fits_sha256": "sha256:84584367f177476a387b51623338d66ad3028d506211d80667a397e6972ccc73",
       "rows": 4,
-      "sha256": "sha256:2e81518dc9dbf1173f434fc76d70697bbfca5aa853080c9105b36a14b8abe5c5"
+      "sha256": "sha256:edf5864a4fae5d7cd8039f862014769d965d96774e92869d431f7430db32a545"
     },
     {
       "file": "tables/mosaic_inputs.ecsv",

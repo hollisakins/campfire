@@ -61,7 +61,7 @@ Key: `spectrum_id`.
 | `redshift_auto` | float64 |  | Redshift derived from automatic template-fitting of this spectrum. |
 | `chi2_min` | float64 |  | Chi-squared of the best template fit. |
 | `confidence` | float64 |  | Confidence of the template-fit redshift. |
-| `dq_flags` | int64 |  | Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md). |
+| `dq_flags` | int64 |  | Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release's docs/data-model.md). |
 | `date_obs` | string |  | Date of the observation. |
 | `reduced_at` | timestamp |  | Time the spectrum was reduced (UTC). |
 | `cfpipe_version` | string |  | Version of the CAMPFIRE pipeline that reduced it. |
@@ -153,7 +153,7 @@ Key: `spectrum_id`, `line`.
 | `sigma_v` | float64 | km / s | Intrinsic velocity dispersion of the line. |
 | `sigma_v_err` | float64 | km / s | Uncertainty of sigma_v. Empty when sigma_v was fixed. |
 | `sigma_lsf_kms` | float64 | km / s | Instrumental dispersion (line-spread function) at the line. |
-| `flags` | int64 |  | Bitmask describing how the line was fit (the bits are listed in docs/data-model.md). |
+| `flags` | int64 |  | Bitmask describing how the line was fit (the bits are listed in model_columns and a release's docs/data-model.md). |
 | `complex` | int64 |  | Index of the group of lines fitted together that this line belongs to, within its spectrum's fit. |
 | `blend_into` | string |  | Name of the line this one is folded into when unresolved (flags bit 2). |
 | `tied_to` | string |  | Name of the line this one's kinematics are tied to. |
@@ -219,14 +219,14 @@ Key: `match_id`, `band`.
 
 ## photometry_bands
 
-One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.
+One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.
 
 Key: `catalog_name`, `band`.
 
 | Column | Type | Unit | Description |
 |---|---|---|---|
 | `catalog_name` | string |  | Photometric catalog, with its version (catalog_matches.catalog_name). |
-| `band` | string |  | Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table. |
+| `band` | string |  | Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table. |
 | `wav` | float64 | um | Effective wavelength of the band. |
 | `wav_min` | float64 | um | Short-wavelength edge of the band. |
 | `wav_max` | float64 | um | Long-wavelength edge of the band. |

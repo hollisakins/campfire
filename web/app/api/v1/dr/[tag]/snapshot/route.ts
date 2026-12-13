@@ -21,13 +21,15 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
   if (!principal) {
     return NextResponse.json({ error: 'Invalid or missing authentication' }, { status: 401, headers: noStore });
   }
+  const notFound = () => NextResponse.json(
+    { error: 'No proprietary data found for this release', code: 'not_found' }, { status: 404, headers: noStore });
   const tag = parseDrTag((await context.params).tag);
-  if (!tag) return NextResponse.json({ error: 'not_found' }, { status: 404, headers: noStore });
+  if (!tag) return notFound();
   try {
     const supabase = await callerClient(principal.userId);
     const { data, error } = await supabase.rpc('snapshot_summary', { p_tag: tag });
     if (error) throw new Error(error.message);
-    if (data == null) return NextResponse.json({ error: 'not_found' }, { status: 404, headers: noStore });
+    if (data == null) return notFound();
     return NextResponse.json({ tag, ...(data as Record<string, unknown>) }, { headers: noStore });
   } catch (error) {
     console.error(`Error in GET /api/v1/dr/${tag}/snapshot:`, error);

@@ -40,19 +40,23 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
   const dr400 = rejectReleaseParam(q);
   if (dr400) return dr400;
   const noStore = { 'Cache-Control': 'private, no-store' };
-  const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers: noStore });
+  const fail = (status: number, error: string, code?: string) =>
+    NextResponse.json(code ? { error, code } : { error }, { status, headers: noStore });
+  const notFound = () => fail(404, 'No proprietary data found for this release', 'not_found');
 
   const principal = await authenticateApiRequest(request);
   if (!principal) return fail(401, 'Invalid or missing authentication');
   const params = await context.params;
   const tag = parseDrTag(params.tag);
-  if (!tag) return fail(404, 'not_found');
-  if (!TABLES.has(params.table)) return fail(400, `no table ${params.table}`);
+  if (!tag) return notFound();
+  if (!TABLES.has(params.table)) return fail(400, `Unknown table: ${params.table}`);
   const tree = json(q.get('q'));
   const after = json(q.get('after'));
-  if (!tree.ok || !after.ok) return fail(400, 'q and after are JSON');
+  if (!tree.ok || !after.ok) return fail(400, 'The q and after parameters must be valid JSON');
   const limit = q.has('limit') ? Number(q.get('limit')) : MAX_LIMIT;
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) return fail(400, `limit is between 1 and ${MAX_LIMIT}`);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    return fail(400, `limit must be an integer between 1 and ${MAX_LIMIT}`);
+  }
 
   try {
     const supabase = await callerClient(principal.userId);
@@ -64,7 +68,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tag
       if (error.code === '22023') return fail(400, error.message);
       throw new Error(error.message);
     }
-    if (data == null) return fail(404, 'not_found');
+    if (data == null) return notFound();
     const page = data as { rows?: unknown[]; next?: unknown };
     return NextResponse.json({ rows: page.rows ?? [], next: page.next ?? null }, { headers: noStore });
   } catch (error) {

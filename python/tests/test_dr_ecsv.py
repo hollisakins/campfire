@@ -114,7 +114,8 @@ def test_the_data_model_document_lists_every_table_and_column():
 
 def test_a_bitmask_lists_its_bits_under_the_table_and_they_are_the_clients():
     """The bits are too long for a column description: the document lists them
-    under the table, and the description (the one an ECSV column carries) points there."""
+    under the table, and the description (the one an ECSV column carries) points there,
+    and to model_columns for a reader of the SQL views."""
     from campfire.flags import DQFlags, LineFlags
     md = dr_ecsv.data_model_markdown('spectroscopy')
     assert '\n### Bits of `lines.flags`\n' in md and '| 2048 | resolved: ' in md
@@ -122,7 +123,8 @@ def test_a_bitmask_lists_its_bits_under_the_table_and_they_are_the_clients():
     for table, column, flags in (('lines', 'flags', LineFlags), ('spectra', 'dq_flags', DQFlags)):
         spec = M.column(table, column)
         assert {int(k): v.split(':')[0] for k, v in spec.bits.items()} == {int(f): f.name.lower() for f in flags}
-        assert 'docs/data-model.md' in spec.description and len(spec.description) < 120
+        assert 'docs/data-model.md' in spec.description and 'model_columns' in spec.description
+        assert len(spec.description) < 120
 
 
 def test_the_tables_leave_out_what_a_reader_does_not_need():

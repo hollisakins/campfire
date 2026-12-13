@@ -153,7 +153,7 @@ export function spectroscopy1(reader: SchemaReader): CatalogAdapter {
     const objectsView = root === 'objects';
     let tree: TreeNode | null;
     try {
-      if (filters.search.trim() && filters.search_scope !== 'target_name') throw new UnsupportedFilter('A release has no comments to search.');
+      if (filters.search.trim() && filters.search_scope !== 'target_name') throw new UnsupportedFilter('Comments cannot be searched in a release.');
       // the tree the live catalog selects with (the line / band pill bounds the
       // row's aggregate, see `aggregateForm`), in the release's terms
       tree = releaseTree(treeOf(selectionNodes(filters, root)) as TreeNode | null, root);

@@ -18593,8 +18593,10 @@ AS $$
 BEGIN
   IF p_schema LIKE 'snap\_%' AND p_table = 'objects' THEN
     IF to_regclass(format('%I.objects_scoped', p_schema)) IS NULL THEN
+      -- the routes pass MESSAGE on to the reader (22023); DETAIL is for operators only
       RAISE EXCEPTION USING ERRCODE = '22023',
-        MESSAGE = format('release_query: the snapshot %s was sealed before its objects were read as the reader''s; drop and rebuild it', p_schema);
+        MESSAGE = 'The proprietary data for this release must be rebuilt before it can be read.',
+        DETAIL = format('release_query: the snapshot %s was sealed before its objects were read as the reader''s; drop and rebuild it', p_schema);
     END IF;
     RETURN format('%I.objects_scoped', p_schema);
   END IF;

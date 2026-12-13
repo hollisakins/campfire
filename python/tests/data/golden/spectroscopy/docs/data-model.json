@@ -315,7 +315,7 @@
      "name": "dq_flags",
      "type": "int64",
      "unit": null,
-     "description": "Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md).",
+     "description": "Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release's docs/data-model.md).",
      "bits": {
       "1": "chip_gap: spectrum affected by a detector chip gap",
       "2": "contamination: contamination from a nearby source or open shutter",
@@ -766,7 +766,7 @@
      "name": "flags",
      "type": "int64",
      "unit": null,
-     "description": "Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).",
+     "description": "Bitmask describing how the line was fit (the bits are listed in model_columns and a release's docs/data-model.md).",
      "bits": {
       "1": "tied: flux is ratio-tied to its doublet primary",
       "2": "blended: unresolved, folded into a blend primary; no flux of its own",
@@ -993,7 +993,7 @@
   },
   "photometry_bands": {
    "name": "photometry_bands",
-   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.",
+   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.",
    "key": [
     "catalog_name",
     "band"
@@ -1016,7 +1016,7 @@
      "name": "band",
      "type": "string",
      "unit": null,
-     "description": "Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table."
+     "description": "Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table."
     },
     {
      "name": "wav",

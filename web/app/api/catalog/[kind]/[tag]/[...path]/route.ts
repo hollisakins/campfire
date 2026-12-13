@@ -94,7 +94,7 @@ async function respond(catalog: OpenCatalog, path: string[], request: NextReques
       return new Response(out.csv, {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
-          'Content-Disposition': `attachment; filename="campfire-${catalog.tag}-${catalog.kind === 'snapshot' ? 'snapshot-' : ''}${viewMode}.csv"`,
+          'Content-Disposition': `attachment; filename="campfire-${catalog.tag}-${catalog.kind === 'snapshot' ? 'proprietary-' : ''}${viewMode}.csv"`,
           'Cache-Control': 'private, no-store',
         },
       });

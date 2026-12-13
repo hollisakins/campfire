@@ -930,7 +930,7 @@ def _merged_transfer(ctx, **local):
               help="From a data release: its catalog into dr/TAG/meta, its frozen spectra "
                    "into dr/TAG/products (never the live tree)")
 @click.option("--public-only", "public_only", is_flag=True,
-              help="With --dr: the public release alone, without your proprietary programs")
+              help="With --dr: pull the public release only, without proprietary data")
 @click.option("--no-annotations", "no_annotations", is_flag=True,
               help="Skip regenerating review annotations and inspected redshifts")
 @_transfer_options
@@ -966,7 +966,7 @@ def pull_spectroscopy(ctx, obs_filter, program_filter, field_filter, download_al
         gratings=normalize_names(grating_filter))
     sel.products = resolve_products(SPECTROSCOPY, sel.instruments, products, verb="pull")
     if public_only and not dr_tag:
-        click.echo("✗ --public-only goes with --dr TAG.", err=True)
+        click.echo("✗ --public-only can only be used with --dr TAG.", err=True)
         sys.exit(2)
     if dr_tag:
         _pull_release(dr_tag, sel, t["workers"], t["yes"], t["dry_run"], t["base_url"], public_only=public_only)
@@ -1453,8 +1453,8 @@ def _pull_release(tag, sel, workers, yes, dry_run, base_url, public_only=False):
     part = report.part
     if part:
         c = part.get("counts") or {}
-        click.echo(f"  proprietary programs you can read: {', '.join(part['programs'])} "
-                   f"({c.get('objects', 0)} objects, {c.get('spectra', 0)} spectra), not part of the public release")
+        click.echo(f"  Proprietary data included: {', '.join(part['programs'])} "
+                   f"({c.get('objects', 0)} objects, {c.get('spectra', 0)} spectra). Not part of the public release.")
 
     root = release_dir(data_dir, tag)
     products = root / "products"
@@ -1758,12 +1758,17 @@ def tag_remove(slug, object_names, from_file, as_json, base_url):
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable: tag, DOI, programs, the sentence")
 @click.option("--base-url", default=None, help="API base URL")
 def cite(tag, programs, observations, as_json, base_url):
-    """The citation sentence for data release TAG (P5-3).
+    """The citation for data release TAG: its authors, date, name and DOI.
 
-    One DOI per release; proprietary programs are described, not cited:
-    "CAMPFIRE DR2026.1 (doi:...), plus programs ember and zenith reduced with
-    cfpipe 0.7.0 and CRDS context jwst_1535.pmap as in that release." Read
-    from the pulled release under dr/TAG/ when there is one (no network),
+    One DOI per release. Proprietary data you hold is not cited through it
+    but named on a second line, with the pipeline versions it was reduced
+    with:
+
+    \b
+      A. Author, B. Author (December 2026). CAMPFIRE NIRSpec release v1.0. doi:...
+      Additional proprietary data included: EMBER v1.0 (cfpipe 0.7.0, CRDS context jwst_1535.pmap).
+
+    Read from the pulled release under dr/TAG/ when there is one (no network),
     else from the server. Work from live has no citation yet: write a
     provenance file (campfire provenance).
     """

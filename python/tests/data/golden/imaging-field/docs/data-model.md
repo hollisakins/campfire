@@ -26,7 +26,7 @@ Key: `path`.
 
 ## mosaics
 
-One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.
+One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.
 
 Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`.
 
@@ -39,10 +39,10 @@ Key: `instrument`, `field`, `tile`, `filter`, `pixel_scale`, `epoch`.
 | `filter` | string |  | Filter of the mosaic. |
 | `pixel_scale` | string |  | Pixel scale of the mosaic (e.g. 30mas). |
 | `epoch` | string |  | Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs. |
-| `sci_path` | string |  | Path of the science image (files.path). |
-| `err_path` | string |  | Path of the uncertainty image (files.path). |
-| `wht_path` | string |  | Path of the weight image (files.path). |
-| `srcmask_path` | string |  | Path of the source mask (files.path). |
+| `sci_path` | string |  | Path of the science image (in a release, files.path). |
+| `err_path` | string |  | Path of the uncertainty image (in a release, files.path). |
+| `wht_path` | string |  | Path of the weight image (in a release, files.path). |
+| `srcmask_path` | string |  | Path of the source mask (in a release, files.path). |
 | `size_bytes` | int64 | byte | Size of the mosaic's files together, as they download. |
 
 ## mosaic_inputs

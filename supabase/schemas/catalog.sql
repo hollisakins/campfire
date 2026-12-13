@@ -141,7 +141,7 @@ COMMENT ON COLUMN "catalog"."spectra"."exposure_time" IS 'Effective exposure tim
 COMMENT ON COLUMN "catalog"."spectra"."redshift_auto" IS 'Redshift derived from automatic template-fitting of this spectrum.';
 COMMENT ON COLUMN "catalog"."spectra"."chi2_min" IS 'Chi-squared of the best template fit.';
 COMMENT ON COLUMN "catalog"."spectra"."confidence" IS 'Confidence of the template-fit redshift.';
-COMMENT ON COLUMN "catalog"."spectra"."dq_flags" IS 'Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md).';
+COMMENT ON COLUMN "catalog"."spectra"."dq_flags" IS 'Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release''s docs/data-model.md).';
 COMMENT ON COLUMN "catalog"."spectra"."date_obs" IS 'Date of the observation.';
 COMMENT ON COLUMN "catalog"."spectra"."reduced_at" IS 'Time the spectrum was reduced (UTC).';
 COMMENT ON COLUMN "catalog"."spectra"."cfpipe_version" IS 'Version of the CAMPFIRE pipeline that reduced it.';
@@ -280,7 +280,7 @@ COMMENT ON COLUMN "catalog"."lines"."dv_err" IS 'Uncertainty of dv. Empty when d
 COMMENT ON COLUMN "catalog"."lines"."sigma_v" IS 'Intrinsic velocity dispersion of the line. [km / s]';
 COMMENT ON COLUMN "catalog"."lines"."sigma_v_err" IS 'Uncertainty of sigma_v. Empty when sigma_v was fixed. [km / s]';
 COMMENT ON COLUMN "catalog"."lines"."sigma_lsf_kms" IS 'Instrumental dispersion (line-spread function) at the line. [km / s]';
-COMMENT ON COLUMN "catalog"."lines"."flags" IS 'Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).';
+COMMENT ON COLUMN "catalog"."lines"."flags" IS 'Bitmask describing how the line was fit (the bits are listed in model_columns and a release''s docs/data-model.md).';
 COMMENT ON COLUMN "catalog"."lines"."complex" IS 'Index of the group of lines fitted together that this line belongs to, within its spectrum''s fit.';
 COMMENT ON COLUMN "catalog"."lines"."blend_into" IS 'Name of the line this one is folded into when unresolved (flags bit 2).';
 COMMENT ON COLUMN "catalog"."lines"."tied_to" IS 'Name of the line this one''s kinematics are tied to.';
@@ -365,9 +365,9 @@ WHERE o.is_public AND o.is_active AND o.has_published_spectrum
               WHERE t.object_id = o.object_id AND s.is_public AND s.deploy_status = 'published')
 ORDER BY m.catalog_name, p.band, (p.wav IS NULL), p.match_id;
 ALTER VIEW "catalog"."photometry_bands" OWNER TO "postgres";
-COMMENT ON VIEW "catalog"."photometry_bands" IS 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.';
+COMMENT ON VIEW "catalog"."photometry_bands" IS 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.';
 COMMENT ON COLUMN "catalog"."photometry_bands"."catalog_name" IS 'Photometric catalog, with its version (catalog_matches.catalog_name).';
-COMMENT ON COLUMN "catalog"."photometry_bands"."band" IS 'Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.';
+COMMENT ON COLUMN "catalog"."photometry_bands"."band" IS 'Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.';
 COMMENT ON COLUMN "catalog"."photometry_bands"."wav" IS 'Effective wavelength of the band. [um]';
 COMMENT ON COLUMN "catalog"."photometry_bands"."wav_min" IS 'Short-wavelength edge of the band. [um]';
 COMMENT ON COLUMN "catalog"."photometry_bands"."wav_max" IS 'Long-wavelength edge of the band. [um]';
@@ -511,7 +511,7 @@ FROM public.mosaics ms
 WHERE ms.deploy_status = 'published'
 GROUP BY ms.instrument, ms.field, ms.tile, ms.filter, ms.pixel_scale, ms.epoch;
 ALTER VIEW "catalog"."mosaics" OWNER TO "postgres";
-COMMENT ON VIEW "catalog"."mosaics" IS 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.';
+COMMENT ON VIEW "catalog"."mosaics" IS 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.';
 COMMENT ON COLUMN "catalog"."mosaics"."instrument" IS 'Instrument of the mosaic (nircam, miri, ...).';
 COMMENT ON COLUMN "catalog"."mosaics"."telescope" IS 'Telescope the instrument is on (JWST, HST).';
 COMMENT ON COLUMN "catalog"."mosaics"."field" IS 'Field of the mosaic.';
@@ -519,10 +519,10 @@ COMMENT ON COLUMN "catalog"."mosaics"."tile" IS 'Tile of the field the mosaic co
 COMMENT ON COLUMN "catalog"."mosaics"."filter" IS 'Filter of the mosaic.';
 COMMENT ON COLUMN "catalog"."mosaics"."pixel_scale" IS 'Pixel scale of the mosaic (e.g. 30mas).';
 COMMENT ON COLUMN "catalog"."mosaics"."epoch" IS 'Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs.';
-COMMENT ON COLUMN "catalog"."mosaics"."sci_path" IS 'Path of the science image (files.path).';
-COMMENT ON COLUMN "catalog"."mosaics"."err_path" IS 'Path of the uncertainty image (files.path).';
-COMMENT ON COLUMN "catalog"."mosaics"."wht_path" IS 'Path of the weight image (files.path).';
-COMMENT ON COLUMN "catalog"."mosaics"."srcmask_path" IS 'Path of the source mask (files.path).';
+COMMENT ON COLUMN "catalog"."mosaics"."sci_path" IS 'Path of the science image (in a release, files.path).';
+COMMENT ON COLUMN "catalog"."mosaics"."err_path" IS 'Path of the uncertainty image (in a release, files.path).';
+COMMENT ON COLUMN "catalog"."mosaics"."wht_path" IS 'Path of the weight image (in a release, files.path).';
+COMMENT ON COLUMN "catalog"."mosaics"."srcmask_path" IS 'Path of the source mask (in a release, files.path).';
 COMMENT ON COLUMN "catalog"."mosaics"."size_bytes" IS 'Size of the mosaic''s files together, as they download. [byte]';
 REVOKE ALL ON TABLE "catalog"."mosaics" FROM PUBLIC, "anon", "authenticated";
 GRANT SELECT ON TABLE "catalog"."mosaics" TO "campfire_reader", "service_role";
@@ -561,7 +561,7 @@ FROM (VALUES ('objects'::text, ARRAY['spectroscopy/1']::text[], 1::integer, 'One
              ('lines', ARRAY['spectroscopy/1'], 4, 'One row per emission line of a line fit. Joins to line_fits and to spectra on spectrum_id.', ARRAY['spectrum_id', 'line'], ARRAY['catalog', 'release']),
              ('catalog_matches', ARRAY['spectroscopy/1'], 5, 'One row per match of an object to a source of an external photometric catalog. Its fluxes are in the photometry table, one row per band.', ARRAY['match_id'], ARRAY['catalog', 'release']),
              ('photometry', ARRAY['spectroscopy/1'], 6, 'One row per band of each match of an object to a source of an external photometric catalog: that catalog''s flux in the band. Joins to catalog_matches on match_id; the band''s wavelengths are in photometry_bands (catalog_matches.catalog_name, band).', ARRAY['match_id', 'band'], ARRAY['catalog', 'release']),
-             ('photometry_bands', ARRAY['spectroscopy/1'], 7, 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.', ARRAY['catalog_name', 'band'], ARRAY['catalog', 'release']),
+             ('photometry_bands', ARRAY['spectroscopy/1'], 7, 'One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.', ARRAY['catalog_name', 'band'], ARRAY['catalog', 'release']),
              ('photometry_wide', ARRAY['spectroscopy/1'], 8, 'One row per match of an object to a source of an external photometric catalog, with that catalog''s photometry.', ARRAY['match_id'], ARRAY['release']),
              ('photometry_pz', ARRAY['spectroscopy/1'], 9, 'One row per photometry match that has a photometric-redshift fit from its catalog: the probability curve P(z) and the best-fit template at a fixed resolution. Joins to catalog_matches on match_id. The two list columns hold numbers, comma-separated.', ARRAY['match_id'], ARRAY['release']),
              ('programs', ARRAY['spectroscopy/1'], 10, 'One row per program with a spectrum in this catalog: its name, principal investigator and JWST program numbers. Joins to spectra on program_slug.', ARRAY['program_slug'], ARRAY['catalog', 'release']),
@@ -569,7 +569,7 @@ FROM (VALUES ('objects'::text, ARRAY['spectroscopy/1']::text[], 1::integer, 'One
              ('pointings', ARRAY['spectroscopy/1'], 12, 'One row per NIRSpec MSA pointing of an observation in this catalog: one mask configuration observed in one visit, with where the instrument pointed, what was taken and the outline of the four MSA quadrants on the sky. Joins to observations on observation.', ARRAY['observation', 'pointing_id'], ARRAY['catalog', 'release']),
              ('shutters', ARRAY['spectroscopy/1'], 13, 'One row per aperture placed on a target of this catalog: an MSA shutter of its slitlet at one nod position, or a fixed slit. Joins to spectra on target_name.', ARRAY['shutter_id'], ARRAY['catalog', 'release']),
              ('files', ARRAY['spectroscopy/1', 'imaging-field/1'], 14, 'One row per file of the release: where it is, how large, and the sha256 that verifies it.', ARRAY['path'], ARRAY['release']),
-             ('mosaics', ARRAY['imaging-field/1'], 15, 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch'], ARRAY['catalog', 'release']),
+             ('mosaics', ARRAY['imaging-field/1'], 15, 'One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch'], ARRAY['catalog', 'release']),
              ('mosaic_inputs', ARRAY['imaging-field/1'], 16, 'One row per exposure that went into a mosaic, from the mosaic''s manifest file. The exposures are not files of the release; their names are the pipeline''s, which start with the archive''s exposure name.', ARRAY['instrument', 'field', 'tile', 'filter', 'pixel_scale', 'epoch', 'exposure'], ARRAY['release']),
              ('fields', ARRAY['imaging-field/1'], 17, 'One row per imaging field with a published mosaic: its center and the filters, tiles and epochs of its mosaics. Joins to mosaics on field.', ARRAY['field'], ARRAY['catalog', 'release'])) AS v(table_name, data_models, position, description, key, surfaces);
 ALTER VIEW "catalog"."model_tables" OWNER TO "postgres";
@@ -621,7 +621,7 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('spectra', 'redshift_auto', 13, 'float64', NULL, 'Redshift derived from automatic template-fitting of this spectrum.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'chi2_min', 14, 'float64', NULL, 'Chi-squared of the best template fit.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'confidence', 15, 'float64', NULL, 'Confidence of the template-fit redshift.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('spectra', 'dq_flags', 16, 'int64', NULL, 'Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "chip_gap: spectrum affected by a detector chip gap", "2": "contamination: contamination from a nearby source or open shutter", "4": "stuck_shutter: possible stuck closed shutter", "8": "multiple_sources: multiple sources in the slitlet", "16": "no_detection: no source detected in the spectrum", "32": "low_snr: low signal-to-noise ratio", "64": "spectral_overlap: spectral overlap in a grating spectrum", "128": "prism_corrupted: PRISM data corrupted or unusable", "256": "grating_corrupted: grating data corrupted or unusable"}'),
+             ('spectra', 'dq_flags', 16, 'int64', NULL, 'Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release''s docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "chip_gap: spectrum affected by a detector chip gap", "2": "contamination: contamination from a nearby source or open shutter", "4": "stuck_shutter: possible stuck closed shutter", "8": "multiple_sources: multiple sources in the slitlet", "16": "no_detection: no source detected in the spectrum", "32": "low_snr: low signal-to-noise ratio", "64": "spectral_overlap: spectral overlap in a grating spectrum", "128": "prism_corrupted: PRISM data corrupted or unusable", "256": "grating_corrupted: grating data corrupted or unusable"}'),
              ('spectra', 'date_obs', 17, 'string', NULL, 'Date of the observation.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'reduced_at', 18, 'timestamp', NULL, 'Time the spectrum was reduced (UTC).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('spectra', 'cfpipe_version', 19, 'string', NULL, 'Version of the CAMPFIRE pipeline that reduced it.', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -681,7 +681,7 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('lines', 'sigma_v', 19, 'float64', 'km / s', 'Intrinsic velocity dispersion of the line.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('lines', 'sigma_v_err', 20, 'float64', 'km / s', 'Uncertainty of sigma_v. Empty when sigma_v was fixed.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('lines', 'sigma_lsf_kms', 21, 'float64', 'km / s', 'Instrumental dispersion (line-spread function) at the line.', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('lines', 'flags', 22, 'int64', NULL, 'Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "tied: flux is ratio-tied to its doublet primary", "2": "blended: unresolved, folded into a blend primary; no flux of its own", "4": "blend: this line''s flux includes blended companions", "8": "edge: fit window truncated by the valid wavelength range", "16": "kin_global: velocity offset and width fixed to the spectrum''s global kinematics", "32": "kin_default: velocity offset and width fixed to defaults (no anchoring complex)", "64": "broad: a broad component was accepted on this line", "128": "no_continuum: continuum undetected at the line; no equivalent width", "256": "fit_failed: nonlinear refinement failed; the grid/linear solution is kept", "512": "masked: more than 30% of the window pixels were masked", "1024": "sigma_unresolved: intrinsic width not constrained by the line-spread function", "2048": "resolved: doublet total whose members were fit as separate components"}'),
+             ('lines', 'flags', 22, 'int64', NULL, 'Bitmask describing how the line was fit (the bits are listed in model_columns and a release''s docs/data-model.md).', false, ARRAY['catalog', 'release'], NULL, '{"1": "tied: flux is ratio-tied to its doublet primary", "2": "blended: unresolved, folded into a blend primary; no flux of its own", "4": "blend: this line''s flux includes blended companions", "8": "edge: fit window truncated by the valid wavelength range", "16": "kin_global: velocity offset and width fixed to the spectrum''s global kinematics", "32": "kin_default: velocity offset and width fixed to defaults (no anchoring complex)", "64": "broad: a broad component was accepted on this line", "128": "no_continuum: continuum undetected at the line; no equivalent width", "256": "fit_failed: nonlinear refinement failed; the grid/linear solution is kept", "512": "masked: more than 30% of the window pixels were masked", "1024": "sigma_unresolved: intrinsic width not constrained by the line-spread function", "2048": "resolved: doublet total whose members were fit as separate components"}'),
              ('lines', 'complex', 23, 'int64', NULL, 'Index of the group of lines fitted together that this line belongs to, within its spectrum''s fit.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('lines', 'blend_into', 24, 'string', NULL, 'Name of the line this one is folded into when unresolved (flags bit 2).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('lines', 'tied_to', 25, 'string', NULL, 'Name of the line this one''s kinematics are tied to.', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -710,7 +710,7 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('photometry', 'snr', 6, 'float64', NULL, 'flux / flux_err; empty when flux_err is missing or not positive.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('photometry', 'mag', 7, 'float64', 'mag(AB)', 'AB magnitude, 23.9 - 2.5 log10(flux / uJy); empty for a flux that is not positive.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('photometry_bands', 'catalog_name', 1, 'string', NULL, 'Photometric catalog, with its version (catalog_matches.catalog_name).', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('photometry_bands', 'band', 2, 'string', NULL, 'Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.', true, ARRAY['catalog', 'release'], NULL, NULL),
+             ('photometry_bands', 'band', 2, 'string', NULL, 'Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('photometry_bands', 'wav', 3, 'float64', 'um', 'Effective wavelength of the band.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('photometry_bands', 'wav_min', 4, 'float64', 'um', 'Short-wavelength edge of the band.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('photometry_bands', 'wav_max', 5, 'float64', 'um', 'Long-wavelength edge of the band.', false, ARRAY['catalog', 'release'], NULL, NULL),
@@ -804,10 +804,10 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('mosaics', 'filter', 5, 'string', NULL, 'Filter of the mosaic.', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('mosaics', 'pixel_scale', 6, 'string', NULL, 'Pixel scale of the mosaic (e.g. 30mas).', true, ARRAY['catalog', 'release'], NULL, NULL),
              ('mosaics', 'epoch', 7, 'string', NULL, 'Epoch of a single-epoch mosaic. Empty for the mosaic of all epochs.', true, ARRAY['catalog', 'release'], NULL, NULL),
-             ('mosaics', 'sci_path', 8, 'string', NULL, 'Path of the science image (files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('mosaics', 'err_path', 9, 'string', NULL, 'Path of the uncertainty image (files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('mosaics', 'wht_path', 10, 'string', NULL, 'Path of the weight image (files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('mosaics', 'srcmask_path', 11, 'string', NULL, 'Path of the source mask (files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('mosaics', 'sci_path', 8, 'string', NULL, 'Path of the science image (in a release, files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('mosaics', 'err_path', 9, 'string', NULL, 'Path of the uncertainty image (in a release, files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('mosaics', 'wht_path', 10, 'string', NULL, 'Path of the weight image (in a release, files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
+             ('mosaics', 'srcmask_path', 11, 'string', NULL, 'Path of the source mask (in a release, files.path).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('mosaics', 'size_bytes', 12, 'int64', 'byte', 'Size of the mosaic''s files together, as they download.', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('mosaic_inputs', 'instrument', 1, 'string', NULL, 'Instrument of the mosaic (mosaics.instrument).', true, ARRAY['release'], NULL, NULL),
              ('mosaic_inputs', 'field', 2, 'string', NULL, 'Field of the mosaic (mosaics.field).', true, ARRAY['release'], NULL, NULL),

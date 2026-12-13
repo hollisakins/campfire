@@ -70,9 +70,9 @@
     {
       "file": "tables/spectra.ecsv",
       "fits": "tables/spectra.fits",
-      "fits_sha256": "sha256:0171925787c2b3f15c58ae6bee0ed2c7a317fdf417fc516b9f6b2b31fc288ad8",
+      "fits_sha256": "sha256:78c15c5133553924a27f8af403383990b0c9d69b203523a6fd93a63796650d1c",
       "rows": 4,
-      "sha256": "sha256:4ecb700489d44d2c61ed7570941267674be9eae87d053b7e060bf9d63526c0b9"
+      "sha256": "sha256:725a181590ca4acbe50cb8e5702e65ddbb328e79b75b51a393a0827df29d538c"
     },
     {
       "file": "tables/line_fits.ecsv",
@@ -84,9 +84,9 @@
     {
       "file": "tables/lines.ecsv",
       "fits": "tables/lines.fits",
-      "fits_sha256": "sha256:ca7f5863d9d4d17de58e76795364b99c7b2088b2c406a4c460e7f38286bf2f6c",
+      "fits_sha256": "sha256:7a4c5c623c086af687cea746716ae6dfbd38365579ab281d0395e0d8fb2f2f61",
       "rows": 40,
-      "sha256": "sha256:1408c6e7e458be0b128eb4d8bef5b15ff7d3598386e24b64c701469c5406a2e5"
+      "sha256": "sha256:36669b149e0a9cf20422f76f39cd7ff500c43f21c601c288881e6a7acbf23316"
     },
     {
       "file": "tables/catalog_matches.ecsv",
@@ -105,9 +105,9 @@
     {
       "file": "tables/photometry_bands.ecsv",
       "fits": "tables/photometry_bands.fits",
-      "fits_sha256": "sha256:f813d14d4ba65802215c6bcb6636925b9e91865d67ee5bd318d7ea596003b1d9",
+      "fits_sha256": "sha256:66a9f31547e9d5135fec3a79bdccc1cd2ff4cab3ccad228e649027b1f847089a",
       "rows": 57,
-      "sha256": "sha256:806176752cebc5c7afae7f6e86623fd30f1a3826ee874aefc39dfed88cababeb"
+      "sha256": "sha256:9afd70c0a4efb87f62b4255e938ba821126d0bc4952f3f5de619408d970bae68"
     },
     {
       "file": "tables/photometry_wide.ecsv",

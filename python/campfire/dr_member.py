@@ -93,11 +93,12 @@ def read_fetched(root: Path) -> Optional[dict]:
 # fetching
 # ---------------------------------------------------------------------------
 
-def _get(session, path: str, params: Optional[dict] = None):
+def _get(session, tag: str, path: str, params: Optional[dict] = None):
     """The route's JSON answer, or None for a 404: no sealed snapshot, or none
     for this account (the only answer that means "nothing for this caller").
     A refused credential raises, as does any other failure, so a kept part is
-    never removed on an answer that says nothing about the caller's programs."""
+    never removed on an answer that says nothing about the caller's programs.
+    The body of a failed answer is not shown (this module has no debug output)."""
     resp = session.get(path, params=params, timeout=120)
     if resp.status_code == 404:
         return None
@@ -105,9 +106,9 @@ def _get(session, path: str, params: Optional[dict] = None):
         raise AuthenticationError("Invalid or expired token. Run 'campfire login' to re-authenticate.")
     if resp.status_code == 403:
         # the snapshot routes never answer 403 (a non-member gets 404): a proxy's refusal, not the database's
-        raise AuthenticationError(f"Access denied: {path}")
+        raise AuthenticationError(f"Access denied while fetching proprietary data for release {tag}.")
     if resp.status_code != 200:
-        raise DRLoadError(f"the snapshot route answered {resp.status_code}: {resp.text[:200]}")
+        raise DRLoadError(f"Could not fetch proprietary data for release {tag} ({resp.status_code}).")
     return resp.json()
 
 
@@ -121,9 +122,10 @@ def _pages(session, tag: str, table: str, tree: Optional[dict]) -> list[dict]:
             params['q'] = json.dumps(tree, separators=(',', ':'))
         if after is not None:
             params['after'] = json.dumps(after, separators=(',', ':'))
-        page = _get(session, f'/dr/{tag}/snapshot/{table}', params)
+        page = _get(session, tag, f'/dr/{tag}/snapshot/{table}', params)
         if page is None:
-            raise DRLoadError(f"the snapshot of release {tag} stopped answering for {table}")
+            raise DRLoadError(f"The server stopped responding while sending proprietary data for release {tag}. "
+                              f"Run the pull again.")
         rows += [{k: v for k, v in r.items() if k not in _DROP} for r in page.get('rows') or []]
         after = page.get('next')
         if after is None or not page.get('rows'):
@@ -217,7 +219,7 @@ def fetch_part(session, tag: str, root: Path, public_programs, *, frozen_at: Opt
     """Fetch the caller's proprietary part of *tag* into *root* and return its
     ``fetched.json`` record; None (and no part kept) when the release has no
     snapshot or the caller reads no program of it beyond *public_programs*."""
-    summary = _get(session, f'/dr/{tag}/snapshot')
+    summary = _get(session, tag, f'/dr/{tag}/snapshot')
     programs = proprietary_programs(summary, set(public_programs)) if summary else []
     if not programs:
         remove_part(root)
@@ -235,7 +237,7 @@ def read_part(root: Path) -> tuple[dict, dict[str, list[dict]]]:
     checked against the record."""
     record = read_fetched(root)
     if record is None:
-        raise DRLoadError(f"no proprietary part under {root}")
+        raise DRLoadError(f"No proprietary data for this release has been pulled into {root}.")
     tables = {}
     for name in TABLES:
         p = part_dir(root) / f'{name}.jsonl.gz'

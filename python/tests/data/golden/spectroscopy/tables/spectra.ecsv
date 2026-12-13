@@ -17,7 +17,7 @@
 # - {"name":"redshift_auto","datatype":"float64","description":"Redshift derived from automatic template-fitting of this spectrum."}
 # - {"name":"chi2_min","datatype":"float64","description":"Chi-squared of the best template fit."}
 # - {"name":"confidence","datatype":"float64","description":"Confidence of the template-fit redshift."}
-# - {"name":"dq_flags","datatype":"int64","description":"Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md)."}
+# - {"name":"dq_flags","datatype":"int64","description":"Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release's docs/data-model.md)."}
 # - {"name":"date_obs","datatype":"string","description":"Date of the observation."}
 # - {"name":"reduced_at","datatype":"string","description":"Time the spectrum was reduced (UTC)."}
 # - {"name":"cfpipe_version","datatype":"string","description":"Version of the CAMPFIRE pipeline that reduced it."}

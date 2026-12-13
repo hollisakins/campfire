@@ -541,7 +541,7 @@
      "name": "dq_flags",
      "type": "int64",
      "unit": null,
-     "description": "Data quality flags applied to the spectrum (bitmask; the bits are listed in docs/data-model.md).",
+     "description": "Data quality flags of the spectrum (bitmask; the bits are listed in model_columns and a release's docs/data-model.md).",
      "kind": "direct",
      "sql": "s.dq_flags",
      "bits": {
@@ -1148,7 +1148,7 @@
      "name": "flags",
      "type": "int64",
      "unit": null,
-     "description": "Bitmask describing how the line was fit (the bits are listed in docs/data-model.md).",
+     "description": "Bitmask describing how the line was fit (the bits are listed in model_columns and a release's docs/data-model.md).",
      "kind": "direct",
      "sql": "l.flags",
      "bits": {
@@ -1471,7 +1471,7 @@
    ]
   },
   "photometry_bands": {
-   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band, the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.",
+   "description": "One row per band of each photometric catalog in this catalog: the wavelength its fluxes (photometry.band; in a release, also the <band>_flux columns of photometry_wide) are measured at. Joins to catalog_matches on catalog_name.",
    "key": [
     "catalog_name",
     "band"
@@ -1521,7 +1521,7 @@
      "name": "band",
      "type": "string",
      "unit": null,
-     "description": "Band (photometry.band): the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.",
+     "description": "Band (photometry.band). In a release, also the prefix of its <band>_flux and <band>_flux_err columns in the photometry_wide table.",
      "kind": "direct",
      "sql": "p.band"
     },
@@ -2381,7 +2381,7 @@
    ]
   },
   "mosaics": {
-   "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images in the files table. An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
+   "description": "One row per mosaic: one filter of one instrument on one tile at one pixel scale (and epoch), with the path of each of its images (in a release, a path of the files table). An epoch whose mosaic is the mosaic of all epochs has a row of its own that names the same files.",
    "key": [
     "instrument",
     "field",
@@ -2496,7 +2496,7 @@
      "name": "sci_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the science image (files.path).",
+     "description": "Path of the science image (in a release, files.path).",
      "kind": "computed",
      "sql": "max(regexp_replace(ms.file_path, '^data/products/', '')) FILTER (WHERE ms.extension = 'sci')"
     },
@@ -2504,7 +2504,7 @@
      "name": "err_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the uncertainty image (files.path).",
+     "description": "Path of the uncertainty image (in a release, files.path).",
      "kind": "computed",
      "sql": "max(regexp_replace(ms.file_path, '^data/products/', '')) FILTER (WHERE ms.extension = 'err')"
     },
@@ -2512,7 +2512,7 @@
      "name": "wht_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the weight image (files.path).",
+     "description": "Path of the weight image (in a release, files.path).",
      "kind": "computed",
      "sql": "max(regexp_replace(ms.file_path, '^data/products/', '')) FILTER (WHERE ms.extension = 'wht')"
     },
@@ -2520,7 +2520,7 @@
      "name": "srcmask_path",
      "type": "string",
      "unit": null,
-     "description": "Path of the source mask (files.path).",
+     "description": "Path of the source mask (in a release, files.path).",
      "kind": "computed",
      "sql": "max(regexp_replace(ms.file_path, '^data/products/', '')) FILTER (WHERE ms.extension = 'srcmask')"
     },

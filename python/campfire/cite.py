@@ -10,9 +10,8 @@ cfpipe_versions, crds_contexts}}`` for the programs public at the freeze, the
 set the DOI record holds, plus the reader's own proprietary ones; never stored
 on the release row, which every account reads whole)::
 
-    CAMPFIRE DR2026.1 (doi:10.5281/zenodo.123456), plus programs ember and
-    zenith reduced with cfpipe 0.7.0 and CRDS context jwst_1535.pmap as in
-    that release.
+    A. Author, B. Author (December 2026). CAMPFIRE NIRSpec release v1.0. doi:10.5281/zenodo.123456
+    Additional proprietary data included: EMBER v1.0 (cfpipe 0.7.0, CRDS context jwst_1535.pmap).
 
 Work from live has no citation: generate a provenance file instead
 (``campfire provenance``).
@@ -161,7 +160,7 @@ def with_part(release: dict, store) -> dict:
 
 def cite_name(release: dict) -> str:
     """What a release is called in a citation, after "CAMPFIRE": a release has
-    one scope and is named by it and its version (``NIRSpec data release
+    one scope and is named by it and its version (``NIRSpec release
     v1.0``, ``COSMOS imaging release v1.3``), never by a bare version. A release
     without a version label is named by its tag."""
     version, scope = release.get('version_label'), release.get('scope')

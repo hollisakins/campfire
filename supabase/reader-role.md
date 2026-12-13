@@ -123,7 +123,7 @@ field in `dr_fields` and its files in `dr_manifest`, each keyed by `tag`.
 `dr_errata` its dated errata.
 
 Nothing else: no live table, no user tables, no storage registry, no
-function beyond the two pure ones the views call, no unpublished or private
+function beyond the two pure ones the views call, no unpublished or proprietary
 row under any query (`supabase/tests/check_reader_role.sql` is the guard; the
 views are generated from `model/model.json` into `supabase/schemas/catalog.sql`,
 the registry policies are `reader_select_dr_*` in `policies.sql`). Proprietary
