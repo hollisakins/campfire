@@ -49,6 +49,11 @@ import { createServiceClient } from '@/lib/supabase/service';
  * instrument. A client from before cannot deploy a field or sync review
  * state (it names the old tables), so the floor moves with the rename. The
  * sync endpoints themselves did not change: SYNC_CLIENT_FLOOR stays 0.5.0.
+ * 2.0.0 (floor): the catalog's renamed keys (`<thing>_id` is the integer key,
+ * `<thing>_name` the name) and the bundle format of the primary data model. A
+ * 1.x client reads names where keys now are and corrupts its mirror, so the
+ * enforced floor moves too, in the release commit (`release-pr.sh --client
+ * 2.0.0 --enforce-floor`): before it the branch's own client reports 1.0.0.
  */
 
 // Read the database on each request. Without this the route is rendered once
@@ -58,7 +63,7 @@ export async function GET() {
   const catalogModel = await readCatalogModel();
   const response = NextResponse.json({
     latest: '1.0.0',
-    minimum: '1.0.0',
+    minimum: '2.0.0',
     enforced_minimum: ENFORCED_CLIENT_FLOOR,
     ...(catalogModel ? { catalog_model: catalogModel } : {}),
   });

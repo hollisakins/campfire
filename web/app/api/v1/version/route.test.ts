@@ -12,6 +12,7 @@ vi.mock('@/lib/supabase/service', () => ({
 }));
 
 import { GET } from './route';
+import { ENFORCED_CLIENT_FLOOR, compareRelease, parseRelease } from '@/lib/api-client-floor';
 
 beforeEach(() => {
   rpc.mockReset();
@@ -29,9 +30,21 @@ describe('GET /api/v1/version', () => {
     expect(body).toEqual({
       latest: expect.any(String),
       minimum: expect.any(String),
-      enforced_minimum: '0.5.0',
+      enforced_minimum: ENFORCED_CLIENT_FLOOR,
       catalog_model: { major: 0, minor: 0 },
     });
+  });
+
+  it('enforces the 2.0.0 floor once 2.0.0 or later ships', async () => {
+    // A 1.x client reads the renamed keys as names and corrupts its mirror:
+    // the release that ships 2.0.0 must raise ENFORCED_CLIENT_FLOOR with it
+    // (scripts/release-pr.sh --client X.Y.Z --enforce-floor).
+    rpc.mockResolvedValue({ data: null, error: null });
+    const { latest } = await (await GET()).json();
+    const renamedKeys = [2, 0, 0] as const;
+    const shipped = compareRelease(parseRelease(latest)!, renamedKeys) >= 0;
+    const enforced = compareRelease(parseRelease(ENFORCED_CLIENT_FLOOR)!, renamedKeys) >= 0;
+    expect(shipped && !enforced, `latest ${latest} with ENFORCED_CLIENT_FLOOR ${ENFORCED_CLIENT_FLOOR}`).toBe(false);
   });
 
   it('omits the catalog model when the database call fails', async () => {
@@ -40,7 +53,7 @@ describe('GET /api/v1/version', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).not.toHaveProperty('catalog_model');
-    expect(body.enforced_minimum).toBe('0.5.0');
+    expect(body.enforced_minimum).toBe(ENFORCED_CLIENT_FLOOR);
   });
 
   it('omits the catalog model when the client cannot be created', async () => {

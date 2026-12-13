@@ -19,7 +19,7 @@
   },
   "format_version": 1,
   "frozen_at": "2026-12-01T00:00:00Z",
-  "install": "pip install campfire-jwst==1.0.0",
+  "install": "pip install campfire-jwst==2.0.0",
   "jwst_program_ids": [
     1345,
     1871,

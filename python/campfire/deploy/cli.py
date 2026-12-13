@@ -11,7 +11,6 @@ Usage (as subcommand of campfire):
     campfire deploy --obs ember_uds_p4 --source-ids 12345 67890
 
     campfire deploy json  --obs ember_uds_p4 --source-ids 12345
-    campfire deploy zfit  --obs ember_uds_p4 --force-overwrite
     campfire deploy thumbnails --obs ember_uds_p4
     campfire deploy remove --obs ember_uds_p4 --dry-run
 
@@ -75,7 +74,6 @@ from campfire.deploy.deploy import (
     deploy_pointings,
     deploy_shutters,
     deploy_thumbnails,
-    deploy_zfit,
 )
 from campfire.deploy.supabase import (
     get_supabase_client, upsert_programs, refresh_filter_options,
@@ -252,7 +250,7 @@ def _under_observation_lease(config: dict, obs_name: str, dry_run: bool, fn, /, 
     """Run a standalone per-observation writer under the observation's deploy lease.
 
     The full `campfire deploy --obs` takes the lease itself; the standalone
-    `deploy json` / `zfit` / `lines` commands write registry rows, spectra and
+    `deploy json` / `lines` commands write registry rows, spectra and
     line fits too, so they hold it as well: begin_deploy_scope refuses while a
     data-release freeze runs, and a live lease makes the freeze refuse, so no
     freeze can snapshot one of them half-way (Codex on #599). Claimed on
@@ -792,26 +790,6 @@ def json_cmd(ctx, config_path, obs, dry_run, local, source_ids):
             obs_name, config,
             dry_run=dry_run,
             source_ids=list(source_ids) if source_ids else None,
-        )
-
-
-@deploy_group.command()
-@shared_options
-@source_ids_option
-@click.option('--force-overwrite', is_flag=True, help='Reset inspection data.')
-@click.option('--auto-approve', is_flag=True, help='Skip confirmation prompts.')
-@click.pass_context
-def zfit(ctx, config_path, obs, dry_run, local, source_ids, force_overwrite, auto_approve):
-    """Deploy zfit JSON files and update redshift_auto."""
-    config = load_config(config_path, local=_resolve_local(ctx, local))
-    for obs_name in obs:
-        _under_observation_lease(
-            config, obs_name, dry_run, deploy_zfit,
-            obs_name, config,
-            dry_run=dry_run,
-            force_overwrite=force_overwrite,
-            source_ids=list(source_ids) if source_ids else None,
-            auto_approve=auto_approve,
         )
 
 

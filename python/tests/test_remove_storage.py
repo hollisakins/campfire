@@ -133,6 +133,44 @@ def test_fetch_inspected_counts_reviewed_and_dq_flagged_spectra():
                    'obs_prism_clear_2': 'dq_flags=0x4'}
 
 
+def _inspected_object(reviewed, spectra):
+    from tests.fakes import FakePostgrest
+    return FakePostgrest(tables={
+        'targets': [{'target_id': 1, 'target_name': 'obs_1', 'object_id': 5, 'observation': 'obs'}],
+        'spectra': [{'spectrum_id': sid, 'spectrum_name': name, 'target_name': 'obs_1', 'dq_flags': 0,
+                     'observation': 'obs', 'deploy_status': status, 'created_at': created}
+                    for sid, name, status, created in spectra],
+        'objects': [{'object_id': 5, 'object_name': 'J1', 'reviewed_spectrum_ids': reviewed,
+                     'last_inspected_at': '2026-12-01T12:00:00.123+00:00'}],
+    })
+
+
+def test_fetch_inspected_counts_a_draft_that_existed_at_the_inspection():
+    """The stamp holds published spectra only: a draft of an inspected object
+    whose row existed at the inspection counts (spectra.created_at, a UTC
+    timestamp without time zone, against objects.last_inspected_at); a draft
+    deployed after it, or a published spectrum the stamp left out, does not."""
+    client = _inspected_object([11], [
+        (11, 'obs_prism_clear_1', 'published', '2026-11-01T00:00:00'),
+        (12, 'obs_g395m_f290lp_1', 'draft', '2026-12-01T11:59:59.5'),       # before: counts
+        (13, 'obs_g235m_f170lp_1', 'draft', '2026-12-01T12:00:01'),         # after: does not
+        (14, 'obs_g140m_f100lp_1', 'published', '2026-11-02T00:00:00'),     # not in the stamp
+    ])
+    got = {r['spectrum_name']: r['why'] for r in rm._fetch_inspected(client, 'obs')}
+    assert got == {'obs_prism_clear_1': 'reviewed at the last inspection',
+                   'obs_g395m_f290lp_1': 'its object was inspected (unpublished spectrum)'}
+
+
+def test_fetch_inspected_counts_every_spectrum_of_an_inspected_object_with_no_stamp():
+    client = _inspected_object(None, [
+        (11, 'obs_prism_clear_1', 'published', '2026-11-01T00:00:00'),
+        (13, 'obs_g235m_f170lp_1', 'draft', '2026-12-02T00:00:00'),
+    ])
+    got = {r['spectrum_name']: r['why'] for r in rm._fetch_inspected(client, 'obs')}
+    assert got == {n: 'its object was inspected (no record of the spectra it covered)'
+                   for n in ('obs_prism_clear_1', 'obs_g235m_f170lp_1')}
+
+
 def test_fetch_inspected_reads_past_the_first_page(monkeypatch):
     """Claude on #818: an inspected spectrum beyond PostgREST's row cap must still
     be reported, or the removal proceeds without --force."""

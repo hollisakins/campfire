@@ -219,7 +219,7 @@ def test_a_field_bundle_holds_the_fields_file_list():
     record = json.loads(got[root + 'release.json'])
     assert record['data_model'] == 'imaging-field/1' and record['files'] == {
         'count': 4, 'size_bytes': 75 + len(manifest), 'download_base': 'https://download.campfire-jwst.org'}
-    assert record['install'] == 'pip install campfire-jwst==1.0.0'
+    assert record['install'] == 'pip install campfire-jwst==2.0.0'
     # one file list of both instruments, each file naming its own
     files = got[root + 'tables/files.ecsv'].decode().splitlines()
     assert files[-4].startswith('miri/cosmos/f770w/') and ',miri_mosaic,miri,' in files[-4]

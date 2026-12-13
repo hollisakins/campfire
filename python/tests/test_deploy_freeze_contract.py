@@ -21,7 +21,6 @@ LEASE_MARKERS = ('_under_scope_lease', '_under_observation_lease', '_confirm_the
 LEASED = {
     '': dcli.deploy_group,                 # the full deploy (deploy_observation / deploy_nircam)
     'json': dcli.json_cmd,
-    'zfit': dcli.zfit,
     'lines': dcli.lines,
     'shutters': dcli.shutters,              # frozen with a release (dr_shutters); delete + batched inserts
     'photometry': dcli.photometry,

@@ -71,8 +71,9 @@ DOWNLOAD_BASE = 'https://download.campfire-jwst.org'
 #: The first client version that reads each data model. A release names it in
 #: its install line, so the line is a fact of the release's data model and not
 #: of the client that happened to build the bundle (the bundle's bytes do not
-#: change with a client release).
-CLIENT_VERSION = {'spectroscopy': '1.0.0', 'imaging-field': '1.0.0'}
+#: change with a client release). 2.0.0 is the first that reads a bundle of
+#: the primary data model (1.0.0 reads the export files of before).
+CLIENT_VERSION = {'spectroscopy': '2.0.0', 'imaging-field': '2.0.0'}
 
 
 def install_line(model: str) -> str:

@@ -17,13 +17,17 @@ data release that still needs the live bytes refuses the removal up front.
 
 Refuses to run if any spectrum of the observation was inspected (it is in its
 object's ``reviewed_spectrum_ids``, the set stamped at the object's last
-inspection, or it carries ``dq_flags``) unless ``force=True``.
+inspection, or it carries ``dq_flags``, or its object was inspected where that
+set cannot speak for it: the set holds published spectra only, so a draft
+that existed at the inspection counts, and an inspected object with no set
+counts whole) unless ``force=True``.
 
 Comments and ``flag_audit_log`` rows attached to affected targets are
 removed via the existing ``ON DELETE CASCADE`` foreign-key constraints.
 """
 
 import time
+from datetime import datetime, timezone
 
 from supabase import Client
 
@@ -127,7 +131,15 @@ def _fetch_live_objects(sb: Client, obs_name: str) -> list[dict]:
 def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
     """The observation's inspected spectra: ``[{spectrum_name, why}]``. A spectrum is
     inspected when its object's last inspection covered it
-    (objects.reviewed_spectrum_ids) or it carries DQ flags."""
+    (objects.reviewed_spectrum_ids) or it carries DQ flags. The stamp
+    (``stamp_reviewed_spectra``) holds published spectra only, so a spectrum
+    of an inspected object (``last_inspected_at`` set) also counts when it is
+    not published and its row existed at that inspection, or when the object
+    has no stamp at all (inspected before stamps were kept, never seeded).
+    "Existed at" compares ``spectra.created_at`` (timestamp without time
+    zone, ``now()`` on a UTC server: read as UTC) with
+    ``objects.last_inspected_at`` (timestamptz), as ``seed_reviewed_spectra``
+    does; a spectrum without ``created_at`` counts."""
     def paged(table: str, columns: str, key: str) -> list[dict]:
         # every row, not PostgREST's first max-rows: a spectrum past the cut would
         # go unreported and the removal would proceed
@@ -143,20 +155,46 @@ def _fetch_inspected(sb: Client, obs_name: str) -> list[dict]:
 
     targets = paged('targets', 'target_id, target_name, object_id', 'target_id')
     object_of = {t['target_name']: t['object_id'] for t in targets}
-    spectra = paged('spectra', 'spectrum_id, spectrum_name, target_name, dq_flags', 'spectrum_id')
+    spectra = paged('spectra', 'spectrum_id, spectrum_name, target_name, dq_flags, deploy_status, created_at',
+                    'spectrum_id')
     object_ids = sorted({o for o in object_of.values() if o is not None})
     reviewed: dict[int, set[int]] = {}
+    inspected_at: dict[int, datetime] = {}     # objects with a last inspection
+    unstamped: set[int] = set()                # ... and no reviewed set
     for i in range(0, len(object_ids), BATCH_SIZE):
-        for o in (sb.table('objects').select('object_id, reviewed_spectrum_ids')
+        for o in (sb.table('objects').select('object_id, reviewed_spectrum_ids, last_inspected_at')
                   .in_('object_id', object_ids[i:i + BATCH_SIZE]).execute().data) or []:
             reviewed[o['object_id']] = set(o.get('reviewed_spectrum_ids') or [])
+            at = _utc(o.get('last_inspected_at'))
+            if at is not None:
+                inspected_at[o['object_id']] = at
+                if o.get('reviewed_spectrum_ids') is None:
+                    unstamped.add(o['object_id'])
     out = []
     for s in spectra:
-        if s['spectrum_id'] in reviewed.get(object_of.get(s['target_name']), set()):
+        oid = object_of.get(s['target_name'])
+        at = inspected_at.get(oid)
+        created = _utc(s.get('created_at'))
+        if s['spectrum_id'] in reviewed.get(oid, set()):
             out.append({'spectrum_name': s['spectrum_name'], 'why': 'reviewed at the last inspection'})
         elif s.get('dq_flags'):
             out.append({'spectrum_name': s['spectrum_name'], 'why': f"dq_flags=0x{s['dq_flags']:x}"})
+        elif at is not None and oid in unstamped:
+            out.append({'spectrum_name': s['spectrum_name'],
+                        'why': 'its object was inspected (no record of the spectra it covered)'})
+        elif (at is not None and s.get('deploy_status') != 'published'
+              and (created is None or created <= at)):
+            out.append({'spectrum_name': s['spectrum_name'], 'why': 'its object was inspected (unpublished spectrum)'})
     return out
+
+
+def _utc(value) -> 'datetime | None':
+    """A PostgREST timestamp as an aware UTC datetime; one without an offset
+    (a ``timestamp without time zone`` column written on a UTC server) is read as UTC."""
+    if not value:
+        return None
+    t = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 
 def _count_live_objects(sb: Client, obs_name: str) -> int:

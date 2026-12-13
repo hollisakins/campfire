@@ -9,7 +9,6 @@ Each public function follows the same pattern:
   5. Upsert to Supabase
 """
 
-import json
 import re
 import shutil
 import sys
@@ -62,7 +61,6 @@ from campfire.deploy.supabase import (
     refresh_observations_overview,
     update_latest_deployment,
     update_observation_pointings,
-    update_spectra_zfit_scalars,
     upsert_observation,
     upsert_programs,
 )
@@ -75,7 +73,6 @@ from campfire.deploy.summary import (
     get_spec_paths,
     get_spectra_records,
     get_unique_objects,
-    get_zfit_scalar_updates,
     get_zfit_paths,
     load_summary,
     spectrum_key,
@@ -1186,113 +1183,6 @@ def deploy_json(
     finally:
         if temp_dir.exists():
             shutil.rmtree(temp_dir)
-
-
-def deploy_zfit(
-    obs_name: str,
-    config: dict,
-    *,
-    dry_run: bool = False,
-    force_overwrite: bool = False,
-    source_ids: list[int] | None = None,
-    auto_approve: bool = False,
-) -> None:
-    """Deploy zfit JSON files and update the spectra's zfit scalars (redshift_auto,
-    chi2_min, confidence)."""
-    obs_dir = resolve_obs_dir(obs_name)
-    summary = load_summary(obs_dir, obs_name)
-
-    if source_ids:
-        summary = filter_by_source_ids(summary, source_ids)
-
-    zfit_paths = get_zfit_paths(summary, obs_dir)
-    objects = get_unique_objects(summary)
-
-    print(f"Found {len(zfit_paths)} zfit files for {len(objects)} objects")
-
-    if not zfit_paths:
-        print("No zfit files to deploy.")
-        return
-
-    if dry_run:
-        print("=== DRY RUN ===")
-        if force_overwrite:
-            print("!! FORCE OVERWRITE: inspection data will be reset")
-        print(f"Would upload {len(zfit_paths)} zfit JSON files")
-        print(f"Would update the zfit scalars of the spectra of {len(objects)} targets")
-        return
-
-    # Confirm the destructive part before anything lands: once the sidecars
-    # are uploaded and the spectra scalars rewritten, "Aborted" would be a
-    # lie (the fit is already live; only the object reset would be skipped).
-    sb = get_supabase_client(config)
-    if force_overwrite:
-        existing = check_existing_objects(sb, [o['target_name'] for o in objects])
-        if existing and not auto_approve:
-            print(f"  {len(existing)} objects exist. FORCE OVERWRITE will reset inspection data!")
-            resp = input("  Are you sure? [y/N]: ")
-            if resp.lower() != 'y':
-                print("Aborted.")
-                return
-
-    # Upload zfit JSONs
-    temp_dir = new_deploy_temp_dir(obs_dir)
-
-    try:
-        print("Generating zfit JSON files...")
-        scope = Scope(obs=obs_name)
-        tasks = []
-        zfit_results_by_key: dict[str, tuple[str, dict]] = {}
-        for path in zfit_paths:
-            json_path = generate_zfit_json(path, temp_dir)
-            key = storage_key('zfit', scope, json_path.name, scheme=KeyScheme.CANONICAL)
-            tasks.append(UploadTask(json_path, key, 'application/json'))
-            with open(json_path) as f:
-                zfit_results_by_key[key] = (path.name, json.load(f))
-
-        print("Uploading to OSN...")
-        uploaded_keys: set[str] = set()
-        success, failed, failed_msgs = upload_files_parallel(
-            config, tasks, desc="Zfit JSON", succeeded_out=uploaded_keys, backend='osn')
-
-        if failed_msgs:
-            print(f"\n  {failed} failed:")
-            for msg in failed_msgs[:5]:
-                print(f"    - {msg}")
-
-        print(f"Uploaded {success}/{len(zfit_paths)} zfit JSON files")
-
-        # Refresh registry rows for the re-uploaded canonical objects so the served
-        # OSN bytes and the recorded sha256 stay consistent (epic #210 / #216).
-        # Must run before `finally` removes temp_dir (build_registry_rows hashes the
-        # local files). deployment_id stays NULL (content-only refresh).
-        if uploaded_keys:
-            from campfire.deploy.registry import build_registry_rows, upsert_storage_objects
-            reg_rows = build_registry_rows(tasks, backend='osn', succeeded_keys=uploaded_keys)
-            n_reg = upsert_storage_objects(sb, reg_rows)
-            print(f"Registered {n_reg} storage objects")
-    finally:
-        if temp_dir.exists():
-            shutil.rmtree(temp_dir)
-
-    # Update redshift_auto in Supabase.
-    # Keep the row-backed fit values in lockstep with the exact JSON artifacts
-    # that landed. RedshiftFitSummary trusts these columns when present, so a
-    # standalone re-fit must replace them too. Failed uploads are deliberately
-    # excluded: their old artifact and old scalar row remain a coherent pair.
-    uploaded_results = {
-        filename: result
-        for key, (filename, result) in zfit_results_by_key.items()
-        if key in uploaded_keys
-    }
-    scalar_updates = get_zfit_scalar_updates(summary, uploaded_results)
-    n_scalars = update_spectra_zfit_scalars(sb, scalar_updates)
-    print(f"  Updated zfit scalars for {n_scalars} spectra")
-
-    refresh_filter_options(sb)
-    refresh_programs_overview(sb)
-    refresh_observations_overview(sb)
-    print(f"Deployed {len(zfit_paths)} zfit files, updated {n_scalars} spectra")
 
 
 def deploy_thumbnails(

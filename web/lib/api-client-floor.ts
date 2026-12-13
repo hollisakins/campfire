@@ -17,9 +17,11 @@
 import { NextResponse } from 'next/server';
 
 /**
- * Lowest Python client release the API serves. 0.5.0 is where the sync walk
- * became keyset-only (lib/api-sync-pagination.ts, whose SYNC_CLIENT_FLOOR is
- * this constant).
+ * Lowest Python client release the API serves (also SYNC_CLIENT_FLOOR,
+ * lib/api-sync-pagination.ts). 0.5.0 is where the sync walk became
+ * keyset-only; 2.0.0 (the renamed keys) is set by the release commit,
+ * `scripts/release-pr.sh --client 2.0.0 --enforce-floor`, never by a PR: the
+ * dev branch's own client reports the previous release until then.
  */
 export const ENFORCED_CLIENT_FLOOR = '0.5.0';
 

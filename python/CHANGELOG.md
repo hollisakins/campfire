@@ -59,9 +59,13 @@ pip install campfire-jwst==X.Y.Z
   table no longer exists). `campfire deploy objects split --move` takes
   target names, and `--object` / `--into` take an object's name or its
   integer key. `campfire deploy remove` refuses when spectra of the
-  observation were inspected (reviewed at the last inspection or
-  DQ-flagged) unless `--force`. `campfire deploy zfit` updates only
-  the spectra's fit values and no longer rewrites the targets.
+  observation were inspected (reviewed at the last inspection, DQ-flagged,
+  an unpublished spectrum that existed when its object was last inspected,
+  or any spectrum of an inspected object with no record of what its
+  inspection covered) unless `--force`.
+- Removed: `campfire deploy zfit`. A re-run redshift fit reaches the catalog
+  with the observation's full deploy (`campfire deploy --obs OBS`), which
+  also recomputes the objects' redshifts.
 
 - **Breaking: the client follows the catalog's renamed keys.** `<thing>_id`
   is now always the integer key and `<thing>_name` the text name; there are no

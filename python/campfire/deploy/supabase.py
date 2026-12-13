@@ -1288,54 +1288,6 @@ def batch_upsert_line_fits(client: Client, rows: list[dict], batch_size: int = 1
     return len(rows)
 
 
-def update_spectra_zfit_scalars(
-    client: Client,
-    spectra: list[dict],
-) -> int:
-    """Update row-backed zfit scalars without touching spectrum metadata.
-
-    ``deploy zfit`` replaces only the fit artifact, so a full spectra upsert
-    would risk copying unrelated, stale ECSV metadata. Each spectrum
-    (``(target_name, grating, filter)``, resolved to its key) gets a plain UPDATE
-    of just the three scalar columns, which also fires
-    ``bump_spectra_updated_at`` so incremental sync sees the row.
-
-    Not an upsert: PostgREST would send ``INSERT ... ON CONFLICT DO UPDATE``
-    with only these columns, and Postgres checks NOT NULL (fits_path,
-    program_slug, observation) on the proposed row *before* the conflict is
-    resolved, so a partial upsert fails even when the row exists.
-
-    Every spectrum must already exist: a standalone re-fit never creates
-    spectra rows, so a missing one means the ECSV and the catalog disagree,
-    and nothing is written.
-    """
-    if not spectra:
-        return 0
-
-    keys = [spectrum_key(s) for s in spectra]
-    ids = fetch_spectrum_ids(client, keys)
-    missing = sorted({k for k in keys if k not in ids}, key=lambda k: (k[0], k[1], k[2] or ''))
-    if missing:
-        shown = ', '.join('/'.join(p for p in k if p) for k in missing[:5])
-        more = f' (+{len(missing) - 5} more)' if len(missing) > 5 else ''
-        raise RuntimeError(
-            f'zfit scalar update matched 0 spectra rows for {shown}{more}'
-        )
-
-    for s, key in zip(spectra, keys):
-        (
-            client.table('spectra')
-            .update({
-                'redshift_auto': s['redshift_auto'],
-                'chi2_min': s['chi2_min'],
-                'confidence': s['confidence'],
-            })
-            .eq('spectrum_id', ids[key])
-            .execute()
-        )
-    return len(spectra)
-
-
 def recompute_target_aggregates(
     client: Client,
     target_names: list[str],

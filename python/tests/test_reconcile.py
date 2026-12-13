@@ -21,7 +21,7 @@ from campfire.deploy.reconcile import (
     apply_proposals,
     classify,
 )
-from campfire.deploy.supabase import batch_upsert_spectra, update_spectra_zfit_scalars
+from campfire.deploy.supabase import batch_upsert_spectra
 
 
 def _mock_supabase_client(existing_rows: list[dict]) -> MagicMock:
@@ -267,53 +267,6 @@ def test_batch_upsert_spectra_falls_back_to_file_hash_without_a_science_hash():
     assert changed == {('t1', 'prism', 'CLEAR')}
 
 
-def test_update_spectra_zfit_scalars_updates_only_the_scalars_per_row():
-    # A plain UPDATE per spectrum (resolved to its id), never an upsert: a
-    # partial upsert trips the NOT NULL columns (fits_path, ...) before ON CONFLICT.
-    client = _mock_supabase_client([{'spectrum_id': 7, 'target_name': 't1', 'grating': 'prism', 'filter': 'CLEAR'}])
-    n = update_spectra_zfit_scalars(client, [{
-        'target_name': 't1', 'grating': 'prism', 'filter': 'CLEAR',
-        'redshift_auto': 2.75, 'chi2_min': 41.25, 'confidence': 87.5,
-    }])
-    assert n == 1
-    client.table.return_value.select.return_value.in_.assert_called_once_with('target_name', ['t1'])
-    table = client.table.return_value
-    table.update.assert_called_once_with(
-        {'redshift_auto': 2.75, 'chi2_min': 41.25, 'confidence': 87.5},
-    )
-    table.update.return_value.eq.assert_called_once_with('spectrum_id', 7)
-    table.update.return_value.eq.return_value.execute.assert_called_once_with()
-    table.upsert.assert_not_called()
-
-
-def test_update_spectra_zfit_scalars_writes_nothing_if_a_spectrum_row_is_missing():
-    # The existence check is per spectrum: a target with only a prism row
-    # must not accept a g395m patch, which would insert a stub.
-    client = _mock_supabase_client([{'spectrum_id': 7, 'target_name': 't1', 'grating': 'prism', 'filter': 'CLEAR'}])
-    with pytest.raises(RuntimeError, match='matched 0 spectra rows for t1/g395m/F290LP'):
-        update_spectra_zfit_scalars(client, [
-            {'target_name': 't1', 'grating': 'prism',
-             'redshift_auto': 1.0, 'chi2_min': 1.0, 'confidence': 1.0},
-            {'target_name': 't1', 'grating': 'g395m',
-             'redshift_auto': None, 'chi2_min': None, 'confidence': None},
-        ])
-    client.table.return_value.update.assert_not_called()
-
-
-def test_update_spectra_zfit_scalars_picks_the_filter():
-    # #683: G140M/F070LP and G140M/F100LP of one target are two rows; the
-    # patch for one never lands on the other.
-    client = _mock_supabase_client([
-        {'spectrum_id': 1, 'target_name': 't1', 'grating': 'G140M', 'filter': 'F070LP'},
-        {'spectrum_id': 2, 'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP'},
-    ])
-    update_spectra_zfit_scalars(client, [{
-        'target_name': 't1', 'grating': 'G140M', 'filter': 'F100LP',
-        'redshift_auto': 2.0, 'chi2_min': 1.0, 'confidence': 1.0,
-    }])
-    client.table.return_value.update.return_value.eq.assert_called_once_with('spectrum_id', 2)
-
-
 def test_batch_upsert_spectra_keys_on_the_filter():
     # Two filters of one grating are two spectra: only the re-reduced one is
     # flagged, and the upsert conflicts on (target_name, grating, filter).
@@ -347,12 +300,6 @@ def test_fetch_spectrum_ids_resolves_a_missing_filter_only_when_unambiguous():
         ('t1', 'G140M', 'F100LP'), ('t1', 'G140M', None), ('t2', 'G140M', None),
     ])
     assert ids == {('t1', 'G140M', 'F100LP'): 2, ('t2', 'G140M', None): 3}
-
-
-def test_update_spectra_zfit_scalars_empty_is_a_noop():
-    client = _mock_supabase_client([])
-    assert update_spectra_zfit_scalars(client, []) == 0
-    client.table.assert_not_called()
 
 
 def test_unchanged_1to1_match_is_skipped_not_updated():
