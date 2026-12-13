@@ -479,8 +479,10 @@ def _matches(name, globs):
 def _field_filesets(field, rows, filters, rejected=None):
     """The file sets among search *rows* that the field would take: science
     imaging in *filters*, matching a `files` glob and no `skip` glob, and
-    touching the field's region. *rejected* counts the rest by reason."""
-    areas = [region_area(field.region)] if field.region else None
+    touching the field's region, or its tiles when it has none
+    (``RomanField.membership_areas``, the test the field's membership
+    applies on disk). *rejected* counts the rest by reason."""
+    areas = field.membership_areas()
     filesets = select_filesets(rows, filters, areas, rejected=rejected)
     out = {}
     for n, fs in filesets.items():

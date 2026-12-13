@@ -289,24 +289,30 @@ def test_step_config_routing(fields_file):
     assert b['striping']['rows'] is True             # the Roman default
     o = get_nircam_step_config('outlier', cfg, f)
     assert o['snr'] == '4.0 3.0'                     # the field's override
-    assert o['scope'] == 'filter'                    # the Roman default
+    assert o['scope'] == 'block'                     # the Roman default
     a = get_nircam_step_config('align', cfg, f)
     assert a['enabled'] is True and a['absolute'] == 'deep_gaia.ecsv'
     assert a['tie']['detector_shift'] == 'all'       # [romanwfi.align.tie]
     d = get_nircam_step_config('detect', cfg, f)
     assert d['minarea'] == 5 and d['fwhm_by_filter']['f158'] == 1.6
     r = get_nircam_step_config('resample', cfg, f)
-    assert r['pixel_scale'] == '55mas'
+    assert r['pixel_scale'] == '60mas'                # nests in NIRCam's 30 mas
     assert 'romanwfi' in r['mosaic_name']
 
 
-def test_align_is_off_unless_the_field_enables_it(fields_file):
+def test_align_is_on_unless_the_field_disables_it(fields_file, tmp_path):
     from campfire_pipeline.roman import orchestrate
 
     cfg = load_config()
+    assert cfg['romanwfi']['align']['method'] == 'detector'
     assert orchestrate.align_enabled(RomanField.load('deep', fields_file), cfg)
-    assert not orchestrate.align_enabled(
+    assert orchestrate.align_enabled(
         RomanField.load('roman_only', fields_file), cfg)
+    off = tmp_path / 'off.toml'
+    off.write_text('[plain]\ntangent_point = [10.0, -45.0]\n'
+                   '[plain.romanwfi]\nfilters = ["f087"]\nfiles = ["r00342*"]\n'
+                   '[plain.romanwfi.align]\nenabled = false\n')
+    assert not orchestrate.align_enabled(RomanField.load('plain', str(off)), cfg)
 
 
 def test_keyset_order_and_stamp(tmp_path):
@@ -761,11 +767,21 @@ def test_bkg_detects_the_sources_in_the_same_write(tmp_path):
     path = write_exposure(tmp_path, 1, 'wfi12', frame, sigma=0.02, wcs=wcs)
     with fits.open(path, mode='update') as hdul:
         hdul[0].header['FILTER'] = 'F087'
-    f = type('F', (), {'name': 'deep'})()
+    from campfire_pipeline.roman import sources as sources_mod
+    from test_roman_tie import _field
+    f = _field(tmp_path)
     cfg = load_config()['romanwfi']['detect']
     bkg.bkg_step(path, f, _bkg_config(), detect_config=cfg)
     with fits.open(path) as hdul:
         hdr, cat = hdul[0].header, hdul['ALGNCAT'].data
+    # the detections are also in a file of their own, off scratch
+    kept = sources_mod.path_of(f, path, 'f087')
+    with fits.open(kept) as hdul:
+        np.testing.assert_array_equal(hdul['ALGNCAT'].data['ra'], cat['ra'])
+        assert hdul[0].header['SRCFP'] == hdr['SRCFP']
+    stamp = os.stat(kept).st_mtime_ns
+    assert sources_mod.sync(f, path) == kept          # unchanged: not written
+    assert os.stat(kept).st_mtime_ns == stamp
     assert cfp.step_value(hdr, 'CFP_SRC', keyset=cfp.ROMANWFI)
     assert hdr['SRCFP'] == detect.fingerprint(detect.settings(cfg, 'f087'))
     assert len(cat) > 0
@@ -783,6 +799,7 @@ def test_bkg_detects_the_sources_in_the_same_write(tmp_path):
         assert detect.current(hdul[0].header, dict(cfg, minarea=9))
         np.testing.assert_array_equal(hdul['SCI'].data, sci)
         assert cfp.has_step(path, 'CFP_BKG', keyset=cfp.ROMANWFI)
+    assert fits.getheader(kept)['SRCFP'] != hdr['SRCFP']
 
 # --- ingest -------------------------------------------------------------------
 
@@ -843,6 +860,34 @@ def _write_level2(path, *, with_rnoise=False, file_date=None):
         tree['roman']['meta']['file_date'] = Time(file_date, scale='utc')
     asdf.AsdfFile(tree).write_to(path)
     return data, err, vp
+
+
+def test_ingest_takes_the_mid_time_halfway_when_the_level2_has_none(tmp_path):
+    import asdf
+    l2 = str(tmp_path / f'{VISIT}_0002_wfi11_f087_cal.asdf')
+    _write_level2(l2)
+    with asdf.open(l2, mode='rw') as af:
+        del af['roman']['meta']['exposure']['mid_time']
+        af.update()
+    out = str(tmp_path / rx.canonical_name(l2))
+    ingest.convert(l2, out, reduction_version='abc1234')
+    p = fits.getheader(out)
+    assert p['EXPMID'] == pytest.approx((p['EXPSTART'] + p['EXPEND']) / 2, abs=1e-8)
+
+
+def test_a_mosaic_carries_the_fits_time_cards(tmp_path):
+    a = write_exposure(tmp_path, 1, 'wfi01', np.ones((8, 8)))
+    b = write_exposure(tmp_path, 2, 'wfi01', np.ones((8, 8)))
+    with fits.open(b, mode='update') as hdul:     # one ingested without EXPMID
+        h = hdul[0].header
+        del h['EXPMID']
+        h['EXPSTART'], h['EXPEND'] = 61001.0, 61001.004
+    chips = [rx.open_chip(a), rx.open_chip(b)]
+    assert chips[1].mid_mjd == pytest.approx(61001.002)
+    _, sci = rx.RomanChip.mosaic_header(chips)
+    cards = {k: v for k, v, _ in sci}
+    assert cards['MJD-BEG'] == 61000.0 and cards['MJD-END'] == 61001.004
+    assert cards['MJD-AVG'] == pytest.approx((61000.002 + 61001.002) / 2)
 
 
 def test_ingest_converts_a_level2_file(tmp_path):
@@ -1576,6 +1621,26 @@ def _field_download_setup(tmp_path, monkeypatch, files):
     return f, root / 'raw', fetched, sizes
 
 
+def test_a_field_without_a_region_downloads_only_what_touches_its_tiles(
+        tmp_path, monkeypatch):
+    from campfire_pipeline.roman import download
+    f, raw, fetched, _ = _field_download_setup(tmp_path, monkeypatch,
+                                               '["r01084*"]')
+    p = tmp_path / 'fields.toml'
+    p.write_text('[deep]\ntangent_point = [263.55, 73.25]\n'
+                 '[deep.t1]\nrotation = 0\n[deep.t1.30mas]\n'
+                 'crpix = [3001, 3001]\nnaxis = [6000, 6000]\n'
+                 '[deep.romanwfi]\nfilters = ["f158"]\nfiles = ["r01084*"]\n')
+    f = RomanField.load('deep', str(p))
+    f.setup_workspace(str(tmp_path / 'root'))
+    n = lambda i: f'r0108401001001001001_000{i}_wfi01_f158'
+    rows = [(n(1), 'F158', 100.0, _IN_NEP, '-', 'WFI_IMAGE', '2026-12-05T10:00:00'),
+            (n(2), 'F158', 100.0, _OUT_NEP, '-', 'WFI_IMAGE', '2026-12-05T10:00:00')]
+    download.download_roman_field(f, str(raw), client=_FieldMissions(rows),
+                                  workers=1)
+    assert [x.name for x in fetched] == [f'{n(1)}_cal.asdf']
+
+
 def test_field_download_fetches_new_and_stale_files_only(tmp_path, monkeypatch):
     from campfire_pipeline.roman import download
     f, raw, fetched, sizes = _field_download_setup(tmp_path, monkeypatch,
@@ -1794,3 +1859,40 @@ def test_region_search_takes_the_narrower_range_and_splits_at_the_cap(monkeypatc
     mid = (lo + hi) / 2
     assert [c['dec'] for c in calls[1:]] == [f'{lo:.6f}..{mid:.6f}',
                                             f'{mid:.6f}..{hi:.6f}']
+
+
+def test_disk_index_scan_keeps_what_it_read_when_stopped(tmp_path,
+                                                         monkeypatch):
+    """The index is saved as the scan goes, so a scan that is stopped is
+    picked up where it was, and it says how far it is."""
+    from campfire_pipeline.roman import disk_index
+    _fake_l2_reader(monkeypatch)
+    monkeypatch.setattr(disk_index, 'SAVE_EVERY', 2)
+    raw = tmp_path / 'romanwfi'
+    files = [raw / '342' / 'f158' / f'{VISIT}_0001_wfi{n:02d}_f158_cal.asdf'
+             for n in range(1, 6)]
+    for p in files:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * 10)
+    real = disk_index.read_file_or_flag
+    reads = []
+
+    def stops(path):
+        if len(reads) == 3:
+            raise KeyboardInterrupt
+        reads.append(path)
+        return real(path)
+
+    with pytest.raises(KeyboardInterrupt):
+        disk_index.scan(raw, read=stops)
+    reads.clear()
+    said = []
+    rows = disk_index.scan(raw, read=lambda p: reads.append(p) or real(p),
+                           log=said.append)
+    assert len(rows) == 5 and len(reads) == 3        # two were kept
+    assert any('reading 3 of 5' in line for line in said)
+    assert any('2 of 3 read' in line for line in said)
+    # with worker processes (which read the fake files as they are:
+    # unreadable), every file still gets its row
+    (raw / 'index.ecsv').unlink()
+    assert sorted(disk_index.scan(raw, processes=2)) == sorted(rows)

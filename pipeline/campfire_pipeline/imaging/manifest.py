@@ -398,8 +398,11 @@ RESAMPLE_NON_PIXEL_KEYS = {
     'mosaic_name': 'the file name',
     'compress_context': 'how the CON extension is stored',
     'write_context': 'whether the CON extension is written',
+    'block_cells': 'how many sky cells are drizzled at once; a cell is the '
+                   'same from any block (imaging/blocks.py)',
     'blendheaders': 'header keywords only',
     'keep_pre_bkgsub': 'keeps a rollback copy',
+    'keep_i2d': 'which files are kept',
     'crop_to_coverage': 'same pixels as the full-image path',
     'split_extensions': 'which files are written',
     'plot': 'plots', 'plot_downsample': 'plots',
@@ -617,6 +620,9 @@ def create_manifest(mosaic_name, field, filtname, tile, pixel_scale,
         'config': _json_safe(provenance.get('config')),
         'tile_def': tile_def,
         'alignment': _json_safe(provenance.get('alignment')),
+        # set by a field that plans its tiles (roman/plan.py): what the
+        # planner tells a current tile by
+        'plan_token': _json_safe(provenance.get('plan_token')),
         'software': software_versions(reduction_version),
         'outputs': [],
     }

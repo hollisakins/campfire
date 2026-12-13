@@ -352,6 +352,7 @@ export function parseRelpath(relpath: string): ParsedKey {
     const fname = seg[5];
     if (fname.endsWith('_preview.png')) return live({ productType: 'romanwfi_exposure_preview', scope, filename: fname });
     if (fname.endsWith('_full.png')) return live({ productType: 'romanwfi_exposure_full', scope, filename: fname });
+    if (fname.endsWith('_cat.fits')) return live({ productType: 'romanwfi_exposure_sources', scope, filename: fname });
     if (fname.endsWith('.fits')) return live({ productType: 'romanwfi_exposure', scope, filename: fname });
   }
   if (tree === 'products' && seg.length === 5 && (seg[1] === 'miri' || seg[1] === 'romanwfi')
@@ -400,6 +401,7 @@ export function parseRelpath(relpath: string): ParsedKey {
   if (tree === 'raw' && seg.length >= 5 && seg[1] === 'nircam') return live({ productType: 'raw_nircam', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
   if (tree === 'raw' && seg.length >= 5 && seg[1] === 'miri') return live({ productType: 'raw_miri', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
   if (tree === 'reference' && seg.length >= 5 && seg[1] === 'romanwfi' && seg[3] === 'masks') return live({ productType: 'romanwfi_mask', scope: { field: seg[2] }, filename: seg[seg.length - 1] });
+  if (tree === 'reference' && seg.length >= 5 && seg[1] === 'romanwfi' && seg[3] === 'align') return live({ productType: 'romanwfi_align', scope: { field: seg[2] }, filename: seg[seg.length - 1] });
   if (tree === 'raw' && seg.length >= 5 && seg[1] === 'romanwfi') return live({ productType: 'raw_romanwfi', scope: { pid: seg[2], filt: seg[3] }, filename: seg[seg.length - 1] });
 
   throw new LayoutError(`unrecognized relpath '${relpath}'`);

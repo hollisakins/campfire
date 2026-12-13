@@ -30,6 +30,7 @@ def process_exposure(l2_file, steps, field, configs, reduction_version='unknown'
     canonical path."""
     from campfire_pipeline.nircam.steps import preview
     from campfire_pipeline.roman.exposure import Model
+    from campfire_pipeline.roman import sources
     from campfire_pipeline.roman.steps import bkg, detect, ingest
 
     steps = [s for s in STEPS if s in set(steps)]
@@ -61,5 +62,8 @@ def process_exposure(l2_file, steps, field, configs, reduction_version='unknown'
                 updates.update(cfp.format(keyset=cfp.ROMANWFI, CFP_PREV=kind))
         if updates or extra:
             atomic_save(model, out, header_updates=updates, extra_hdus=extra)
+    if {'bkg', 'detect'} & set(steps):
+        # the detections, also where a scratch purge leaves them
+        sources.sync(field, out)
     log(f"process [{', '.join(steps)}] done: {rootname}")
     return out

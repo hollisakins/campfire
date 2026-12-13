@@ -232,5 +232,8 @@ def bkg_step(exposure_file, field, step_config, overwrite=False, status=None,
             detect_config=detect_config)
         atomic_save(model, exposure_file, header_updates=updates,
                     extra_hdus=extra)
+    if detect_config is not None:
+        from campfire_pipeline.roman import sources
+        sources.sync(field, exposure_file)
     log(f"bkg done (level={level:.5e}, var_factor={factor:.2f}): "
             f"{rootname}")
