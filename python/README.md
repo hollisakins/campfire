@@ -136,7 +136,7 @@ A release pull never touches the live tree or the live mirror: the catalog
 goes to `dr/<tag>/meta/campfire.db` (built from the release's bundle, verified
 against its checksums) and the bytes to `dr/<tag>/products/`, verified against
 the release's file list and resumable at file granularity. The data of a
-release needs a CAMPFIRE account, which anyone can create: run `campfire login`
+release needs a CAMPFIRE account: run `campfire login`
 first (any account reads a published release; `campfire dr list` and
 `campfire pull --dr` say so when you are not logged in). A release already
 pulled is read with no login and no network. The pull also

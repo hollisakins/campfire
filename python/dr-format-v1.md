@@ -173,13 +173,12 @@ Beside the tables the bundle holds `release.json` (the release's facts; its
 campfire-jwst==X.Y.Z` with the first version that reads the data model, and a
 field release's `contents` are keyed by component), the citation,
 `LICENSE.txt` (CC BY 4.0), the data model as `docs/data-model.md` and
-`docs/data-model.json`, `download.sh` and `SHA256SUMS`. `download.sh` needs
-`curl` and a sha256 tool, nothing of CAMPFIRE: it reads the first four columns
-of `tables/files.ecsv` (`path`, `url`, `size_bytes`, `sha256`, which must stay
-the first four), saves each file at its path, verifies it, resumes, and takes
-a shell pattern for a subset. `SHA256SUMS` covers every other file of the
-bundle, the file list among them, so the bundle's own hash anchors every
-product.
+`docs/data-model.json`, and `SHA256SUMS`. The data files are not in the
+bundle and need a CAMPFIRE account: its `README.md` ends with the client
+commands that fetch them (`pip install campfire-jwst`, `campfire login`, then
+`campfire pull spec --dr TAG --all`, or `campfire pull im --dr TAG --all` for a
+field release). `SHA256SUMS` covers every other file of the bundle, the file
+list among them, so the bundle's own hash covers every product.
 
 ## Row shapes
 

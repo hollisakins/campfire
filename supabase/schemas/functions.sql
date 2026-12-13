@@ -19311,7 +19311,7 @@ BEGIN
              CASE WHEN v_sha IS NOT NULL AND m.stamped_hash = v_sha THEN 'stamped'
                   -- delivered_hash: the bytes as a release serves them (a
                   -- mosaic is stored gzipped; its content_hash is of the
-                  -- image inside), which is what a reader of download.sh hashes
+                  -- image inside), which is what a reader who downloaded it hashes
                   WHEN v_sha IS NOT NULL AND (m.content_hash = v_sha OR m.delivered_hash = v_sha OR ds.file_hash = v_sha) THEN 'file'
                   ELSE 'science' END AS match
         FROM visible v

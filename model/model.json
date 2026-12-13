@@ -2057,7 +2057,7 @@
      "name": "path",
      "type": "string",
      "unit": null,
-     "description": "Path of the file within the release: the key of this table. download.sh saves the file there."
+     "description": "Path of the file within the release: the key of this table."
     },
     {
      "name": "url",

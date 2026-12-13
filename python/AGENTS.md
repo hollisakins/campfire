@@ -165,8 +165,8 @@ docstring of `deploy/nirspec_flags.py` before changing it;
   columns from the data model, `model/model.json` read through
   `campfire.model`); the JSON Lines export files are for the API, and the
   client reads the bundle (`dr_store.py`). These are the only writers: the web app redirects to the tables built
-  here. `download.sh` reads the first four columns of `files.ecsv`
-  (`path`, `url`, `size_bytes`, `sha256`): keep them first.
+  here. The bundle has no download script: the data files need an
+  account, and its README gives the client commands (`dr_bundle.files_note`).
 - `model/model.json` is the release's data model (edit it there and
   regenerate with `scripts/sync_model.py`). Every release column needs a
   description and an explicit `unit` (`null` when dimensionless); a test and

@@ -34,9 +34,9 @@
     {
       "file": "tables/files.ecsv",
       "fits": "tables/files.fits",
-      "fits_sha256": "sha256:ee87f3d2ff3776ed45c5761c5697866293aebe87b223658ef91c5e1584293d7f",
+      "fits_sha256": "sha256:e6db0fcae6b58b5e25bb7603e1aea9522e0c832a784d41dc89668a05813c25bf",
       "rows": 19,
-      "sha256": "sha256:ff6c04692d5a5284b95983a7fcb9d17057470bb1bef3f7d2ab11060f977e5bd2"
+      "sha256": "sha256:4b68ba33bd9a5465ea25cdbb22261c57cd9333d38604724728690aa271f29986"
     },
     {
       "file": "tables/mosaics.ecsv",

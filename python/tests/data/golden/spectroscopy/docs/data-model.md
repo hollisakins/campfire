@@ -262,7 +262,7 @@ Key: `path`.
 
 | Column | Type | Unit | Description |
 |---|---|---|---|
-| `path` | string |  | Path of the file within the release: the key of this table. download.sh saves the file there. |
+| `path` | string |  | Path of the file within the release: the key of this table. |
 | `url` | string |  | Address the file downloads from, signed out. Empty while the release's copy is not made. |
 | `size_bytes` | int64 | byte | Size of the file as it downloads. |
 | `sha256` | string |  | sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded. |

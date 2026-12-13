@@ -40,7 +40,7 @@ pip install campfire-jwst==X.Y.Z
   login or a failed answer stops the pull and keeps the proprietary data
   fetched before.
 
-- Data releases need a CAMPFIRE account, which anyone can create:
+- Data releases need a CAMPFIRE account:
   `campfire pull spec --dr TAG` and `campfire dr list` need `campfire login`
   and say so when you are not logged in. A release already pulled is opened
   and cited with no login and no network. `campfire pull spec --dr TAG` now
@@ -54,6 +54,11 @@ pip install campfire-jwst==X.Y.Z
   holds only its public tables; proprietary data is kept beside it (see
   above). A release pulled with an earlier client needs one
   `campfire pull spec --dr TAG` to be read.
+
+- A release bundle no longer carries `download.sh`. Its `README.md` ends with
+  the commands that fetch the data files with an account: `pip install
+  campfire-jwst`, `campfire login`, then `campfire pull spec --dr TAG --all`
+  (or `campfire pull im --dr TAG --all` for an imaging release).
 
 - The client now knows which version of the catalog's tables it was written
   for. `campfire sync` compares it with the one the server serves and stops,

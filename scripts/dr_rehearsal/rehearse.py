@@ -10,8 +10,9 @@
 After `supabase db reset` the seed holds published releases as rows only. `run`
 puts a small synthetic file behind every member (synth.py), then takes each
 release through the real code in python/campfire: byte pass, export, bundle,
-index schema and snapshot (spectroscopy), and finally downloads each bundle
-with its own download.sh and checks it with scripts/verify_release_tree.py.
+index schema and snapshot (spectroscopy), and finally downloads the files of
+each bundle from the addresses of its file list (the local stand-in serves the
+public pool with no account) and checks it with scripts/verify_release_tree.py.
 
 With --deposit the releases go out through the real publish sequence
 (python/campfire/dr_deposit.py: DOI reserved, bundle built with it, checked,
@@ -236,12 +237,30 @@ def check_sums(tree: Path) -> int:
     return len(lines)
 
 
+def fetch_files(tree: Path) -> int:
+    """Every file of the bundle's file list, from its address, at its path
+    beside the bundle's own files (verify_release_tree.py checks them)."""
+    import csv
+    import urllib.request
+    lines = [line for line in (tree / 'tables' / 'files.ecsv').read_text().splitlines() if line and not line.startswith('#')]
+    count = 0
+    for r in csv.DictReader(lines):
+        if not r['url']:
+            continue
+        target = tree / r['path']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(r['url']) as answer:
+            target.write_bytes(answer.read())
+        count += 1
+    return count
+
+
 def download_and_verify(bundle: Path, out: Path) -> None:
     with tarfile.open(bundle) as tar:
         tar.extractall(out, filter='data')
     tree = out / bundle.name[:-len('.tar.gz')]
     print(f"{tree.name}: bundle, {check_sums(tree)} files checked against SHA256SUMS")
-    subprocess.run(['sh', 'download.sh'], cwd=tree, check=True, stdout=subprocess.DEVNULL)
+    fetch_files(tree)
     subprocess.run([sys.executable, str(REPO / 'scripts' / 'verify_release_tree.py'), str(tree), '--complete'], check=True)
 
 

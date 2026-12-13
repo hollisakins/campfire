@@ -755,7 +755,7 @@ FROM (VALUES ('objects'::text, 'object_id'::text, 1::integer, 'int64'::text, NUL
              ('shutters', 'aperture_name', 12, 'string', NULL, 'Aperture: MSA for a micro-shutter, else the fixed slit (for example S200A2).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('shutters', 'aperture_width_arcsec', 13, 'float64', 'arcsec', 'Extent of the aperture across the slit (dispersion direction).', false, ARRAY['catalog', 'release'], NULL, NULL),
              ('shutters', 'aperture_height_arcsec', 14, 'float64', 'arcsec', 'Extent of the aperture along the slit (spatial direction).', false, ARRAY['catalog', 'release'], NULL, NULL),
-             ('files', 'path', 1, 'string', NULL, 'Path of the file within the release: the key of this table. download.sh saves the file there.', true, ARRAY['release'], NULL, NULL),
+             ('files', 'path', 1, 'string', NULL, 'Path of the file within the release: the key of this table.', true, ARRAY['release'], NULL, NULL),
              ('files', 'url', 2, 'string', NULL, 'Address the file downloads from, signed out. Empty while the release''s copy is not made.', false, ARRAY['release'], NULL, NULL),
              ('files', 'size_bytes', 3, 'int64', 'byte', 'Size of the file as it downloads.', false, ARRAY['release'], NULL, NULL),
              ('files', 'sha256', 4, 'string', NULL, 'sha256 (hex) of the file as it downloads. Empty for a compressed mosaic whose download checksum is not recorded.', false, ARRAY['release'], NULL, NULL),

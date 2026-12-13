@@ -16,7 +16,7 @@ const URL_TTL_SECONDS = 3600;
  * GET /api/dr/file/public/<sha256>/<relpath>
  *
  * A file of the archive's public pool: a redirect to a short-lived link in
- * the object store. This is what a release's file list and `download.sh`
+ * the object store. This is what the addresses of a release's file list
  * reach through the download host (`download.campfire-jwst.org/public/…`
  * redirects here), and what a field release's browser shows.
  *

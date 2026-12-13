@@ -319,10 +319,11 @@ function ReleaseBody({ detail, dataReadable, dataSignedOut }: {
   // own browser (the catalog, or the field's mosaics), for everyone who
   // reads the release's data (a signed-out visitor is asked to sign in).
   const browseHref = `/releases/${encodeURIComponent(r.tag)}/browse`;
-  // Every data file of the release, fetched and verified by the script its
-  // bundle carries. A retired release has no files left to fetch.
+  // Every data file of the release, fetched with the client (the files need
+  // an account; the client reads the bundle first). A retired release has no
+  // files left to fetch.
   const fetchAll = bundle && published && !retired
-    ? `curl -L "${SITE_URL.replace(/\/$/, '')}/api/dr/bundle?tag=${encodeURIComponent(r.tag)}" | tar xz\nsh campfire-${r.tag}/download.sh`
+    ? `pip install campfire-jwst\ncampfire login\ncampfire pull ${imaging ? 'im' : 'spec'} --dr ${r.tag} --all`
     : null;
   const browse = !published
     ? null
@@ -441,7 +442,7 @@ function ReleaseBody({ detail, dataReadable, dataSignedOut }: {
               >
                 <Download className="h-5 w-5 text-primary" />
                 <span className="font-semibold text-text-primary">Release bundle</span>
-                <span className="text-sm text-text-secondary">tables, documentation, citation, download script</span>
+                <span className="text-sm text-text-secondary">tables, documentation, citation</span>
                 <span className="ml-auto text-sm tabular-nums text-text-tertiary">{formatBytes(bundle.size)}</span>
               </a>
             )}

@@ -95,7 +95,7 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     got = _members(out.read_bytes())
     root = f'campfire-{TAG}/'
     assert sorted(got) == sorted(root + n for n in (
-        'README.md', 'CITATION.txt', 'CITATION.bib', 'LICENSE.txt', 'SHA256SUMS', 'release.json', 'download.sh',
+        'README.md', 'CITATION.txt', 'CITATION.bib', 'LICENSE.txt', 'SHA256SUMS', 'release.json',
         'docs/reduction.md', 'nz.png', 'docs/data-model.md', 'docs/data-model.json',
         'tables/objects.ecsv', 'tables/spectra.ecsv', 'tables/files.ecsv',
         'tables/objects.fits', 'tables/spectra.fits', 'tables/files.fits',
@@ -115,11 +115,12 @@ def test_the_bundle_holds_the_public_release_and_nothing_proprietary(tmp_path):
     sums = dict(reversed(line.split('  ', 1)) for line in got[root + 'SHA256SUMS'].decode().splitlines())
     assert sorted(sums) == sorted(k[len(root):] for k in got if k != root + 'SHA256SUMS')
     assert all(hashlib.sha256(got[root + name]).hexdigest() == sha for name, sha in sums.items())
-    # download.sh needs curl alone (no client, no account), and is valid shell
-    script = got[root + 'download.sh']
-    assert b'curl -fL' in script and b'campfire pull' not in script and b'pip install' not in script
-    import subprocess
-    assert subprocess.run(['sh', '-n'], input=script).returncode == 0
+    # no download script: the data files need an account, and the README says how to fetch them with the client
+    readme = got[root + 'README.md'].decode()
+    assert not [k for k in got if k.endswith('.sh')]
+    assert readme.endswith(B.files_note({'tag': TAG}))
+    assert '](https://campfire-jwst.org/signup)' in readme and f'](https://campfire-jwst.org/releases/{TAG})' in readme
+    assert f'pip install campfire-jwst\ncampfire login\ncampfire pull spec --dr {TAG} --all\n' in readme
     record = json.loads(got[root + 'release.json'])
     assert record['name'] == 'NIRSpec release v1.0' and record['contents'] == {'spectra': 4, 'programs': 2}
     # the data model's tables, in its order (a release carries no photometry)
@@ -255,7 +256,8 @@ def test_a_field_bundle_holds_the_fields_file_list():
     assert root + 'tables/mosaics.fits' in got and b'## mosaics' in got[root + 'docs/data-model.md']
     assert b'# Data model: imaging-field/1' in got[root + 'docs/data-model.md']
     # the written page (here, the title alone), then where the data files are and what outlives them
-    assert got[root + 'README.md'] == (b'# COSMOS imaging release v1.3\n\n' + B.FILES_NOTE.encode())
+    assert got[root + 'README.md'] == (b'# COSMOS imaging release v1.3\n\n' + B.files_note(rel).encode())
+    assert b'campfire pull im --dr cosmos-v1.3 --all\n' in got[root + 'README.md']
     assert b'may be retired' in got[root + 'README.md']
     assert record['contents'] == {'miri/cosmos': {'mosaics': 1}, 'nircam/cosmos': {'area_arcmin2': 148.4}}
     # an instrument of the release without its file list stops the bundle
@@ -306,57 +308,6 @@ def test_the_file_list_gives_each_file_a_path_an_address_and_the_checksum_it_dow
                         'product_type': 'nircam_align_catalog', 'content_hash': 'sha256:' + 'f' * 64, 'size_bytes': 7,
                         'byte_state': 'copied', 'archive_key': 'public/' + 'f' * 64 + '/products/nircam/cosmos/astrom_cat_0123456789ab_ref.fits.gz'}])[0]
     assert cat['sha256'] == 'f' * 64 and cat['size_bytes'] == 7
-
-
-def test_download_sh_fetches_verifies_resumes_and_takes_a_subset(tmp_path, monkeypatch):
-    """The script against a local HTTP server: every file lands at its path and
-    is verified; a second run downloads nothing; a pattern takes a subset; a
-    file whose bytes do not match its sha256 is refused."""
-    import functools
-    import http.server
-    import shutil
-    import subprocess
-    import threading
-    if not shutil.which('curl'):
-        pytest.skip('curl is not installed')
-    served = tmp_path / 'served'
-    rows = []
-    for r in MANIFEST[:2]:
-        body = SPEC if r['byte_state'] == 'stamped' else b'{}'
-        target = served / r['archive_key']
-        target.parent.mkdir(parents=True)
-        target.write_bytes(body)
-        rows.append(r)
-    wrong = {**MANIFEST[1], 'storage_key': 'data/products/nirspec/ceers2/bad_1d.json',
-             'archive_key': MANIFEST[1]['archive_key'], 'content_hash': 'sha256:' + 'f' * 64}
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        monkeypatch.setenv('CAMPFIRE_DR_DOWNLOAD_BASE', f'http://127.0.0.1:{server.server_address[1]}')
-        tree = tmp_path / 'campfire-x'
-        (tree / 'tables').mkdir(parents=True)
-        release = {'tag': TAG, 'scope': 'nirspec', 'field': None, 'version_label': 'v1.0'}
-        (tree / 'download.sh').write_text(B.download_script(release))
-
-        def run(rows, *args):
-            from campfire.dr_ecsv import to_ecsv
-            (tree / 'tables' / 'files.ecsv').write_text(to_ecsv('files', B.file_rows(rows)))
-            return subprocess.run(['sh', str(tree / 'download.sh'), *args], capture_output=True, text=True)
-
-        listed = run(rows, '-n', '*_spec.fits')
-        assert listed.stdout.split() == ['nirspec/ceers1/ceers1_prism_clear_7_spec.fits'] and not list(tree.glob('nirspec'))
-        subset = run(rows, '*_1d.json')
-        assert subset.returncode == 0 and '1 downloaded, 0 already present, 0 failed' in subset.stdout
-        first = run(rows)
-        assert first.returncode == 0 and '1 downloaded, 1 already present, 0 failed' in first.stdout
-        assert (tree / 'nirspec/ceers1/ceers1_prism_clear_7_spec.fits').read_bytes() == SPEC
-        assert '0 downloaded, 2 already present, 0 failed' in run(rows).stdout
-        bad = run(rows + [wrong])
-        assert bad.returncode != 0 and 'sha256 mismatch: nirspec/ceers2/bad_1d.json' in bad.stderr
-        assert not (tree / 'nirspec/ceers2').exists() or not list((tree / 'nirspec/ceers2').iterdir())
-    finally:
-        server.shutdown()
 
 
 def test_the_file_list_has_the_declared_columns_and_no_storage_detail():

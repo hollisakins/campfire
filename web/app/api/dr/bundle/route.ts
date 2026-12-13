@@ -14,7 +14,7 @@ const URL_TTL_SECONDS = 3600;
  * GET /api/dr/bundle?tag=<tag>
  *
  * The release bundle: the one small archive of a release a reader keeps (its
- * tables, written page, docs, citation, file list and download script; built
+ * tables, written page, docs, citation and file list; built
  * by `campfire dr bundle`). The release row is read as the viewer, so RLS
  * decides whether the release exists for them; the bundle holds only the
  * release's public data, so whoever reads the release's data may have it:
